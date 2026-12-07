@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_design::palette;
 
-use super::GainModeSetting;
+use super::{GainModeSetting, keys};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,7 +58,7 @@ pub struct MenuStates(pub u64);
 
 impl gpui::Global for MenuStates {}
 
-fn menu_states_moved(cx: &mut App) {
+pub(super) fn menu_states_moved(cx: &mut App) {
     cx.default_global::<MenuStates>().0 += 1;
 }
 
@@ -191,16 +191,12 @@ pub fn set_rating_dots(on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-static HIDE_MENUBAR: AtomicBool = AtomicBool::new(false);
-
 pub fn hide_menubar() -> bool {
-    HIDE_MENUBAR.load(Ordering::Relaxed)
+    keys::HIDE_MENUBAR.now()
 }
 
 pub fn set_hide_menubar(on: bool, cx: &mut App) {
-    HIDE_MENUBAR.store(on, Ordering::Relaxed);
-    menu_states_moved(cx);
-    cx.refresh_windows();
+    keys::HIDE_MENUBAR.apply(on, cx);
 }
 
 /// Which of the menubar's status-side buttons draw.

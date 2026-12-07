@@ -910,7 +910,7 @@ fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     settings::set_rating_style(a.rating_style, cx);
     settings::set_rating_dots(a.rating_dots, cx);
     tokens::set_slider_look(a.slider, cx);
-    settings::set_hide_menubar(a.hide_menubar, cx);
+    settings::keys::seed_look(a, cx);
     settings::set_menubar_buttons(a.menubar_buttons, cx);
     settings::set_os_decorations(a.os_decorations);
     settings::set_bare_child_windows(a.bare_child_windows);

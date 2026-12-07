@@ -81,12 +81,6 @@ impl SettingsWindow {
         self.font_size = palette::app_font_size();
     }
 
-    fn set_hide_menubar(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_hide_menubar(on, cx);
-        Settings::update(move |s| s.look.bundle.appearance.hide_menubar = on);
-        cx.notify();
-    }
-
     fn set_reduce_motion(&mut self, choice: ReduceMotion, cx: &mut Context<Self>) {
         settings::set_reduce_motion(choice, cx);
         Settings::update(move |s| s.reduce_motion = choice);
@@ -725,11 +719,7 @@ impl SettingsWindow {
                         &["edit", "layout", "rearrange", "lock"],
                         panel::toggle(settings::design_mode(), Self::set_design_mode, cx),
                     )
-                    .keyed(
-                        "settings-appearance-hide-menubar",
-                        &["menu bar", "toolbar", "alt"],
-                        panel::toggle(settings::hide_menubar(), Self::set_hide_menubar, cx),
-                    )
+                    .declared(&keys::HIDE_MENUBAR, cx)
                     .keyed(
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],

@@ -75,12 +75,11 @@ use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
     set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_design_mode,
-    set_fold_case, set_gain_mode, set_hide_menubar, set_language, set_leading_zero,
-    set_menubar_buttons, set_os_decorations, set_plugin_favourites, set_plugins_enabled,
-    set_quit_to_tray, set_rating_dots, set_rating_style, set_reduce_motion, set_resize_border,
-    set_resize_lock, set_seams, set_show_readings, set_tempo_analysis, set_theme,
-    set_track_notifications, set_unknown_plugin, set_workspace_migrator, split_folders,
-    window_decorations,
+    set_fold_case, set_gain_mode, set_language, set_leading_zero, set_menubar_buttons,
+    set_os_decorations, set_plugin_favourites, set_plugins_enabled, set_quit_to_tray,
+    set_rating_dots, set_rating_style, set_reduce_motion, set_resize_border, set_resize_lock,
+    set_seams, set_show_readings, set_tempo_analysis, set_theme, set_track_notifications,
+    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -500,7 +499,7 @@ fn main() {
         set_rating_style(settings.look.bundle.appearance.rating_style, cx);
         set_rating_dots(settings.look.bundle.appearance.rating_dots, cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
-        set_hide_menubar(settings.look.bundle.appearance.hide_menubar, cx);
+        rox_core::settings::keys::seed_look(&settings.look.bundle.appearance, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);
         set_os_decorations(settings.look.bundle.appearance.os_decorations);
         set_bare_child_windows(settings.look.bundle.appearance.bare_child_windows);

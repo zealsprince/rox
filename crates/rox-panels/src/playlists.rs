@@ -48,6 +48,7 @@ use rox_library::playlists::{PlaylistKind, PlaylistTrack};
 use rox_library::projection::{FilterSet, Filterable, Term, parse_query};
 use rox_panel_kit::config::default_true;
 
+mod drop;
 mod rows;
 mod settings_pages;
 
@@ -1418,93 +1419,6 @@ impl PlaylistsPanel {
             .selection
             .update(cx, |selection, cx| selection.set(Vec::new(), source, cx));
         cx.notify();
-    }
-
-    fn drop_target(&self, target: usize, moving: &[i64]) -> Option<(i64, Option<i64>)> {
-        match self.rows.get(target) {
-            Some(Row::Head { id, .. }) => Some((*id, None)),
-
-            Some(Row::Track(t)) if self.is_reversed(t.playlist_id) => {
-                let above = self.rows[..target]
-                    .iter()
-                    .rev()
-                    .take_while(|row| !matches!(row, Row::Head { .. }))
-                    .find_map(|row| match row {
-                        Row::Track(u) if !moving.contains(&u.member_id) => Some(u.member_id),
-                        _ => None,
-                    });
-                Some((t.playlist_id, above))
-            }
-
-            Some(Row::Track(t)) => Some((t.playlist_id, Some(t.member_id))),
-
-            Some(Row::Album(_) | Row::AlbumMeta(_)) | None => None,
-        }
-    }
-
-    fn drop_on(&mut self, drag: &TrackDrag, target: usize, cx: &mut Context<Self>) {
-        if self
-            .member_at(target)
-            .is_some_and(|m| drag.members.contains(&m))
-        {
-            return;
-        }
-
-        let Some((playlist_id, before)) = self.drop_target(target, &drag.members) else {
-            return;
-        };
-
-        if self.is_smart(playlist_id) {
-            self.refuse(rox_i18n::t!("playlists-refuse-smart-source"), cx);
-            return;
-        }
-
-        if drag.members.iter().any(|&member| member < 0) {
-            self.refuse(rox_i18n::t!("playlists-refuse-drag-out"), cx);
-            return;
-        }
-
-        let mut members = drag.members.to_vec();
-        if self.is_reversed(playlist_id) {
-            members.reverse();
-        }
-
-        self.state.library.update(cx, |library, cx| {
-            library.place_playlist_members(playlist_id, &members, before, cx);
-        });
-    }
-
-    fn drop_tracks(&mut self, drag: &PlayDrag, target: usize, cx: &mut Context<Self>) {
-        let Some((playlist_id, before)) = self.drop_target(target, &[]) else {
-            return;
-        };
-
-        if self.is_smart(playlist_id) {
-            self.refuse(rox_i18n::t!("playlists-refuse-smart-source"), cx);
-            return;
-        }
-
-        let mut ids: Vec<i64> = if drag.ids.is_empty() {
-            let library = self.state.library.read(cx);
-            drag.keys
-                .iter()
-                .filter_map(|key| library.id_for_key(key))
-                .collect()
-        } else {
-            drag.ids.to_vec()
-        };
-
-        if ids.is_empty() {
-            return;
-        }
-
-        if self.is_reversed(playlist_id) {
-            ids.reverse();
-        }
-
-        self.state.library.update(cx, |library, cx| {
-            library.add_to_playlist_at(playlist_id, &ids, before, cx);
-        });
     }
 
     fn new_playlist_item(&self, menu: PopupMenu) -> PopupMenu {

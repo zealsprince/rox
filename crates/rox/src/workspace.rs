@@ -148,7 +148,9 @@ fn typed_workspace(workspace: &gpui::AnyWeakEntity) -> Option<Entity<Workspace>>
     workspace.upgrade()?.downcast::<Workspace>().ok()
 }
 
-fn flush_pending_layouts(cx: &mut App) {
+/// Every quit ends here, including the ones that never reach a workspace: a signal, the tray, or
+/// the Quit key pressed in a settings window. So the session and layout are written here.
+fn persist_open_workspaces(cx: &mut App) {
     let open: Vec<_> = cx
         .try_global::<WorkspaceWindows>()
         .map(|windows| {
@@ -166,11 +168,7 @@ fn flush_pending_layouts(cx: &mut App) {
         };
 
         let _ = handle.update(cx, |_, window, cx| {
-            workspace.update(cx, |this, cx| {
-                if this.save_task.is_some() {
-                    this.persist(window, cx);
-                }
-            });
+            workspace.update(cx, |this, cx| this.persist(window, cx));
         });
     }
 }
@@ -1361,11 +1359,6 @@ impl Render for Workspace {
                     if this.dialog_key(event, window, cx) || this.menu_key(event, window, cx) {
                         cx.stop_propagation();
                     }
-                }))
-                // Quit bypasses the window close hook, so dump the layout and frame here.
-                .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                    this.persist(window, cx);
-                    cx.quit();
                 }))
                 .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                     this.note_modifiers(event.modifiers, cx);

@@ -111,7 +111,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {
-        flush_pending_layouts(cx);
+        persist_open_workspaces(cx);
         async {}
     })
     .detach();

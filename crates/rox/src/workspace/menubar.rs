@@ -170,10 +170,7 @@ impl Workspace {
                     window.remove_window();
                 });
             }
-            MenuAction::Quit => {
-                self.persist(window, cx);
-                cx.quit();
-            }
+            MenuAction::Quit => cx.quit(),
         }
     }
 

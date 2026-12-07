@@ -635,6 +635,19 @@ fn ab_section(a: f64, b: f64) -> Option<(f64, f64)> {
     (b - a >= engine::AB_MIN_SECS).then_some((a, b))
 }
 
+/// Past B it carries on from A, as playback would. Before A it stops at A.
+fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
+    let len = b - a;
+    if len <= 0.0 || target < a {
+        return a;
+    }
+    if target < b {
+        return target;
+    }
+
+    a + (target - b) % len
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum SleepStep {
     Nothing,
@@ -3768,7 +3781,13 @@ impl Player {
             return;
         }
 
-        let _ = session.tx.send(Cmd::Seek((secs + delta).max(0.0)));
+        // A relative seek stays inside a looping section. A seek to a position, on the seek bar or
+        // from a bookmark, is still how you leave it.
+        let target = match session.shared.ab() {
+            Some((a, b)) => seek_in_loop(secs + delta, a, b),
+            None => (secs + delta).max(0.0),
+        };
+        let _ = session.tx.send(Cmd::Seek(target));
     }
 
     pub fn step_by(&self, back: bool) {
@@ -4671,6 +4690,26 @@ mod tests {
             AbStep::Send(None)
         );
         assert_eq!(ab_step(AbState::Off, 3.0), AbStep::Pending(3.0));
+    }
+
+    #[test]
+    fn a_relative_seek_stays_inside_a_looping_section() {
+        assert_eq!(seek_in_loop(14.0, 12.0, 18.0), 14.0);
+
+        assert_eq!(seek_in_loop(9.0, 12.0, 18.0), 12.0, "before A stops at A");
+        assert_eq!(seek_in_loop(12.0, 12.0, 18.0), 12.0);
+
+        assert_eq!(seek_in_loop(18.0, 12.0, 18.0), 12.0, "B is the wrap point");
+        assert_eq!(
+            seek_in_loop(20.0, 12.0, 18.0),
+            14.0,
+            "past B carries on from A"
+        );
+        assert_eq!(
+            seek_in_loop(27.0, 12.0, 18.0),
+            15.0,
+            "more than a lap past B"
+        );
     }
 
     #[test]

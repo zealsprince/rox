@@ -1082,9 +1082,11 @@ impl Engine {
         if let Some(landed) = landed {
             self.register_segment(landed);
 
+            // By the position asked for. The decoder can land a frame or a packet before A, which
+            // is where every pass of the loop lands too.
             let rate = self.device_rate as f64;
             let outside = self.ab.is_some_and(|ab| {
-                ab.track != self.idx || landed < ab.a as f64 / rate || landed > ab.b as f64 / rate
+                ab.track != self.idx || secs < ab.a as f64 / rate || secs > ab.b as f64 / rate
             });
             if outside {
                 self.clear_ab();
@@ -3063,6 +3065,26 @@ mod tests {
             None,
             "and a seek past B is how you leave the section"
         );
+    }
+
+    #[test]
+    fn a_seek_to_a_keeps_the_section_when_the_decoder_lands_before_it() {
+        let fx = Fixtures::new("ab-seek-a");
+        let mut e = engine_over(vec![local(fx.wav("a.wav", 4.0))]);
+        // The 48 kHz file's frames don't line up with this device rate, so A sits between two.
+        e.device_rate = 44_100;
+        let source = ready_to_skip(&mut e, 0);
+        e.ab = Some(AbLoop {
+            track: 0,
+            a: 44_101,
+            b: 132_300,
+        });
+        e.publish_ab();
+        let (a, _) = e.shared.ab().expect("the section is published");
+
+        let source = e.seek_to(source, a);
+        assert!(source.is_some(), "the seek stays on the track");
+        assert!(e.shared.ab().is_some(), "a seek to A is inside the section");
     }
 
     #[test]

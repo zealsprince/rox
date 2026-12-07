@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use rox_package::text::single_line;
+
 use crate::playlists::ExportTrack;
 
 pub fn to_xspf(rows: &[ExportTrack]) -> String {
@@ -13,13 +15,10 @@ pub fn to_xspf(rows: &[ExportTrack]) -> String {
             escape(&location(&row.path))
         ));
         if !row.title.is_empty() {
-            out.push_str(&format!("      <title>{}</title>\n", escape(&row.title)));
+            out.push_str(&format!("      <title>{}</title>\n", text(&row.title)));
         }
         if !row.artist.is_empty() {
-            out.push_str(&format!(
-                "      <creator>{}</creator>\n",
-                escape(&row.artist)
-            ));
+            out.push_str(&format!("      <creator>{}</creator>\n", text(&row.artist)));
         }
         if row.duration_secs > 0 {
             out.push_str(&format!(
@@ -89,6 +88,12 @@ fn split_fragment(path: &str) -> (&str, Option<u16>) {
         },
         None => (path, None),
     }
+}
+
+/// XML 1.0 has no way to write a control character, not even as a reference, so one in a tag
+/// would leave a file no reader opens.
+fn text(tag: &str) -> String {
+    escape(&single_line(tag, usize::MAX))
 }
 
 fn escape(text: &str) -> String {
@@ -180,5 +185,18 @@ mod tests {
     #[test]
     fn malformed_xml_yields_nothing() {
         assert!(parse("<playlist><trackList>").is_empty());
+    }
+
+    #[test]
+    fn a_control_character_in_a_tag_leaves_the_file_readable() {
+        let rows = [row("/m/one.mp3", "Gen\u{1b}[31m", "NUL\0HERE\u{7}", 5)];
+        let xspf = to_xspf(&rows);
+
+        assert!(xspf.contains("<title>NUL HERE</title>"));
+        assert_eq!(parse(&xspf), ["/m/one.mp3"]);
+
+        // What the writer used to put out. Escaping alone doesn't help, no reader takes it.
+        let raw = xspf.replace("NUL HERE", "NUL\0HERE\u{7}");
+        assert!(parse(&raw).is_empty());
     }
 }

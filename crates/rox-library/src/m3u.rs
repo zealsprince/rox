@@ -1,3 +1,5 @@
+use rox_package::text::single_line;
+
 use crate::playlists::ExportTrack;
 
 pub fn to_m3u8(rows: &[ExportTrack]) -> String {
@@ -13,6 +15,8 @@ pub fn to_m3u8(rows: &[ExportTrack]) -> String {
         } else {
             format!("{} - {}", row.artist, row.title)
         };
+        // A break in a tag would start a line the player reads as another entry.
+        let display = single_line(&display, usize::MAX);
         out.push_str(&format!("#EXTINF:{secs},{display}\n"));
         out.push_str(&row.path);
         out.push('\n');
@@ -73,5 +77,17 @@ mod tests {
         ];
         let back = parse(&to_m3u8(&rows));
         assert_eq!(back, ["/m/a.flac", "/m/b.flac"]);
+    }
+
+    #[test]
+    fn a_break_in_a_tag_adds_no_entry() {
+        let rows = [row("/m/one.mp3", "A\0B", "One\n/m/planted.mp3", 5)];
+        let m3u = to_m3u8(&rows);
+
+        assert!(m3u.contains("#EXTINF:5,A B - One /m/planted.mp3\n"));
+        assert_eq!(parse(&m3u), ["/m/one.mp3"]);
+
+        let raw = m3u.replace("One /m/planted", "One\n/m/planted");
+        assert_eq!(parse(&raw), ["/m/planted.mp3", "/m/one.mp3"]);
     }
 }

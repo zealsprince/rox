@@ -1,3 +1,5 @@
+use rox_package::text::single_line;
+
 use crate::playlists::ExportTrack;
 
 pub fn to_pls(rows: &[ExportTrack]) -> String {
@@ -14,6 +16,8 @@ pub fn to_pls(rows: &[ExportTrack]) -> String {
         } else {
             format!("{} - {}", row.artist, row.title)
         };
+        // A break in a tag would start a line the player reads as another key.
+        let display = single_line(&display, usize::MAX);
         out.push_str(&format!("File{n}={}\n", row.path));
         out.push_str(&format!("Title{n}={display}\n"));
         out.push_str(&format!("Length{n}={secs}\n"));
@@ -111,5 +115,12 @@ mod tests {
                     NumberOfEntries=1\n\
                     Version=2\n";
         assert_eq!(parse(text), ["/m/one.mp3"]);
+    }
+
+    #[test]
+    fn a_break_in_a_tag_adds_no_entry() {
+        let rows = [row("/m/one.mp3", "A", "One\r\nFile2=/m/planted.mp3", 5)];
+
+        assert_eq!(parse(&to_pls(&rows)), ["/m/one.mp3"]);
     }
 }

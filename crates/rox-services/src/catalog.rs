@@ -400,6 +400,12 @@ impl Library {
         this.busy = Some(rox_i18n::t!("library-busy-loading"));
         cx.spawn(async move |this, cx| {
             let Ok(launched) = launched.recv().await else {
+                // The job gave an unclaimed result up, so this opens as it would with no prestart.
+                this.update(cx, |this, cx| {
+                    let settling = store::settling(&this.db_path);
+                    this.attempt_open(settling, plan, 0, cx)
+                })
+                .ok();
                 return;
             };
             this.update(cx, |this, cx| this.land_launch(launched, plan, 0, cx))
@@ -3073,19 +3079,36 @@ static PRESTARTED: Mutex<Option<Prestarted>> = Mutex::new(None);
 /// writes. If no Library ever takes it over, the job runs to the end and its result is dropped.
 pub fn prestart(settings: rox_core::settings::Settings) {
     let db_path = rox_core::settings::data_dir().join("library.db");
-    *PRESTARTED.lock().unwrap() = prestart_at(db_path, settings);
+    *PRESTARTED.lock().unwrap() = prestart_at(db_path, settings, UNCLAIMED);
 }
 
-fn prestart_at(db_path: PathBuf, settings: rox_core::settings::Settings) -> Option<Prestarted> {
+/// How long a prestart that found the file locked waits for a Library to take it over. Its result
+/// keeps the hold, which would refuse every open for the rest of the process.
+const UNCLAIMED: Duration = Duration::from_secs(10);
+
+fn prestart_at(
+    db_path: PathBuf,
+    settings: rox_core::settings::Settings,
+    unclaimed: Duration,
+) -> Option<Prestarted> {
     let plan = Arc::new(launch_plan(&settings));
     let settling = store::settling(&db_path);
     let (done, launched) = async_channel::bounded(1);
+    let reclaim = launched.clone();
 
     let job = plan.clone();
     let spawned = std::thread::Builder::new()
         .name("library-open".to_string())
         .spawn(move || {
-            let _ = done.send_blocking(launch_attempt(settling, &job, false));
+            let launched = launch_attempt(settling, &job, false);
+            let locked = matches!(launched, Launched::Locked(_));
+            let _ = done.send_blocking(launched);
+
+            if locked {
+                std::thread::sleep(unclaimed);
+                // Dropping it lets the hold go. A Library that comes later opens on its own.
+                drop(reclaim.try_recv());
+            }
         });
     spawned.ok()?;
 
@@ -3887,7 +3910,9 @@ mod tests {
         use rox_library::rusqlite::Connection;
         use rox_library::store;
 
-        use crate::catalog::{LOCK_RETRY, Library, LibraryEvent, Prestarted, prestart_at};
+        use crate::catalog::{
+            LOCK_RETRY, Library, LibraryEvent, Prestarted, UNCLAIMED, prestart_at,
+        };
 
         fn library(
             db: &Path,
@@ -3945,6 +3970,8 @@ mod tests {
             assert!(store::open(&db).is_ok());
         }
 
+        const LATE: std::time::Duration = std::time::Duration::from_millis(20);
+
         /// The job runs on a thread of its own, outside the test executor.
         fn finished(prestarted: &Prestarted) {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -3973,7 +4000,7 @@ mod tests {
         fn a_library_takes_over_the_job_begun_before_the_window(cx: &mut TestAppContext) {
             let tmp = tempfile::tempdir().unwrap();
             let db = tmp.path().join("library.db");
-            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            let prestarted = prestart_at(db.clone(), Settings::default(), UNCLAIMED).unwrap();
             finished(&prestarted);
 
             let library = cx.new(|cx| Library::adopt(prestarted, cx));
@@ -3995,7 +4022,7 @@ mod tests {
             let db = tmp.path().join("library.db");
             std::fs::write(&db, vec![0x5a; 65536]).unwrap();
 
-            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            let prestarted = prestart_at(db.clone(), Settings::default(), UNCLAIMED).unwrap();
             finished(&prestarted);
             assert!(!store::is_settling(&db), "a failed open lets the hold go");
 
@@ -4015,7 +4042,7 @@ mod tests {
             let db = tmp.path().join("library.db");
             let holder = lock_out(&db);
 
-            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            let prestarted = prestart_at(db.clone(), Settings::default(), UNCLAIMED).unwrap();
             finished(&prestarted);
             assert!(store::is_settling(&db), "the locked result keeps the hold");
 
@@ -4040,10 +4067,51 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let db = tmp.path().join("library.db");
 
-            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            let prestarted = prestart_at(db.clone(), Settings::default(), UNCLAIMED).unwrap();
             finished(&prestarted);
             assert!(store::open(&db).is_ok());
             drop(prestarted);
+        }
+
+        /// Until the job has given its locked result up and finished.
+        fn given_up(db: &Path, prestarted: &Prestarted) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while store::is_settling(db) || prestarted.launched.sender_count() > 0 {
+                assert!(std::time::Instant::now() < deadline, "never gave up");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        #[test]
+        fn a_locked_prestart_nobody_takes_over_gives_its_hold_up() {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let holder = lock_out(&db);
+
+            let prestarted = prestart_at(db.clone(), Settings::default(), LATE).unwrap();
+            given_up(&db, &prestarted);
+            assert!(prestarted.launched.is_empty());
+
+            drop(holder);
+            assert!(store::open(&db).is_ok());
+        }
+
+        #[gpui::test]
+        fn a_library_after_the_give_up_opens_on_its_own(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let holder = lock_out(&db);
+
+            let prestarted = prestart_at(db.clone(), Settings::default(), LATE).unwrap();
+            given_up(&db, &prestarted);
+            drop(holder);
+
+            let library = cx.new(|cx| Library::adopt(prestarted, cx));
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(library.opened());
+            });
         }
 
         #[gpui::test]

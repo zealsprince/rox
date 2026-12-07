@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::settings::workspace_schema;
@@ -75,4 +77,49 @@ fn declared_names_are_unique() {
         .collect();
 
     assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
+}
+
+// Its own running copy, so flipping it can't reach another test through a shared static.
+static PROBE: Toggle<Settings> = Toggle {
+    name: "fold_case",
+    label: "",
+    search: &[],
+    shape: (),
+    get: |s| s.fold_case,
+    put: |s, on| s.fold_case = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: |_| {},
+    socket: false,
+    app: OnceLock::new(),
+};
+
+#[test]
+fn only_a_value_that_moved_differs() {
+    let mut settings = Settings::default();
+    assert!(
+        !PROBE.differs(&settings),
+        "the running copy matches the file"
+    );
+
+    settings.fold_case = true;
+    assert!(PROBE.differs(&settings), "a hand edit moved it");
+}
+
+#[test]
+fn a_half_saved_file_reads_as_nothing() {
+    let whole = serde_json::to_string(&Settings::default()).unwrap();
+    let half = &whole[..whole.len() / 2];
+
+    assert!(Settings::from_edit(half).is_none());
+    assert!(Settings::from_edit("").is_none());
+    assert!(Settings::from_edit(&whole).is_some());
+}
+
+#[test]
+fn an_edit_comes_back_inside_its_bounds() {
+    let text = r#"{"app_font_size": 900.0, "fold_case": true}"#;
+    let edited = Settings::from_edit(text).expect("a short file fills in the defaults");
+
+    assert!(edited.fold_case);
+    assert!(edited.app_font_size <= rox_design::palette::FONT_SIZE_MAX);
 }

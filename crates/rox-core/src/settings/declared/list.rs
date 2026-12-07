@@ -385,3 +385,18 @@ pub fn seed_core(settings: &Settings, cx: &mut App) {
         declared.seed(settings, cx);
     }
 }
+
+/// After the settings file changed on disk. Only a value that differs from the running one is
+/// applied, so rox's own save changes nothing and can't start a loop. Gives the names it applied.
+pub fn reseed_core(settings: &Settings, cx: &mut App) -> Vec<&'static str> {
+    let mut applied = Vec::new();
+
+    for declared in EARLY.iter().chain(CORE) {
+        if declared.differs(settings) {
+            declared.reseed(settings, cx);
+            applied.push(declared.name());
+        }
+    }
+
+    applied
+}

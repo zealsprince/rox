@@ -1625,6 +1625,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The settings file's text after a hand edit. None when it doesn't parse, which may be a
+    /// save caught halfway. It skips the guard, which would set such a file aside and hand back
+    /// the defaults.
+    pub fn from_edit(text: &str) -> Option<Settings> {
+        let mut settings: Settings = serde_json::from_str(text).ok()?;
+        declared::bound_all(&mut settings, &Settings::default());
+        Some(settings)
+    }
+
     pub fn load() -> Settings {
         snapshot::STORE.load(&data_dir_unmade(), data_dir)
     }

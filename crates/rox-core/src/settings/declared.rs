@@ -454,6 +454,11 @@ pub trait Seed<S>: Reach {
     fn running(&self) -> Option<Value>;
     /// Brings a loaded value back inside its bounds; true when that changed it.
     fn bound(&self, settings: &mut Settings, stock: &Settings) -> bool;
+    /// True when the shard holds a value other than the running one.
+    fn differs(&self, shard: &S) -> bool;
+    /// A value a hand edit changed. Unlike the startup seed this runs the app hook, since nothing
+    /// else will bring the windows, the tray or the notifications in line.
+    fn reseed(&self, shard: &S, cx: &mut App);
 }
 
 impl<S: Shard, V: Held> Seed<S> for Declared<S, V> {
@@ -481,6 +486,18 @@ impl<S: Shard, V: Held> Seed<S> for Declared<S, V> {
 
         self.write(settings, fixed);
         true
+    }
+
+    fn differs(&self, shard: &S) -> bool {
+        (self.get)(shard) != self.now()
+    }
+
+    fn reseed(&self, shard: &S, cx: &mut App) {
+        self.seed(shard, cx);
+
+        if let Some(app) = self.app.get() {
+            app(cx);
+        }
     }
 }
 

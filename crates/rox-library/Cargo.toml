@@ -37,7 +37,7 @@ encoding_rs = "0.8"
 # Tag reads for the scanner per ADR 4: lofty is the single metadata layer.
 lofty = "0.24"
 # Thumbnail decode, downscale, and re-encode for the artwork service.
-image = "0.25"
+image = { workspace = true }
 # Saying so when the store refuses to write something. Rare enough that the
 # facade costs nothing without a logger behind it, and the alternative is a
 # refusal nobody can see.

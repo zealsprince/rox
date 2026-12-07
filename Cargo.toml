@@ -64,9 +64,10 @@ opt-level = 3
 [profile.dev.package.rox-playback]
 opt-level = 3
 
-# Debug symbols are a third of the binary (68 MB down to 54 MB) and release
-# builds aren't what we debug with. Thin LTO was tried and bought nothing
-# here (62 vs 63 MB, noise) at +75s link time, so it stays off.
+# Symbols and debug info are a third of the binary (287 MB down to 197 MB at
+# 50c2aadc) and release builds aren't what we debug with. Thin LTO makes it
+# bigger (193 vs 191 MB). Fat LTO at one codegen unit gets it to 158 MB but
+# took the build from 10 to 35 minutes, so both stay off.
 [profile.release]
 strip = true
 
@@ -79,6 +80,14 @@ gpui = "=0.2.2"
 # crate bundles the icon SVGs the widgets reference.
 gpui-component = "=0.5.1"
 gpui-component-assets = "=0.5.1"
+
+# image's defaults include the AVIF encoder (rav1e, about 5 MB of the release
+# binary). Nothing here writes AVIF, and reading it needs avif-native, which
+# was never on. patches/gpui narrows gpui's own image dependency the same way.
+image = { version = "0.25", default-features = false, features = [
+    "rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi",
+    "tga", "tiff", "webp",
+] }
 
 # These build from the pinned crates.io source with rox's patches
 # applied on top. vendor/ is generated, never checked in: scripts/vendor-gpui.sh

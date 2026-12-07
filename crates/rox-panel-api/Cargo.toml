@@ -27,7 +27,7 @@ log = "0.4"
 # Hashes shader sources for the approval gate.
 sha2 = "0.10"
 # Decodes the images a shader chain declares.
-image = "0.25"
+image = { workspace = true }
 # Validates shader-editor buffers without registering a pipeline per pause.
 # Keep the version in step with the window API's naga so the verdicts match.
 naga = { version = "25.0", features = ["wgsl-in"] }

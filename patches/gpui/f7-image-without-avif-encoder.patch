@@ -1,0 +1,19 @@
+Build image without its AVIF encoder.
+
+image's default features pull in ravif and rav1e, an AV1 encoder that adds
+about 5 MB to rox's release binary and is one of the slower crates to
+compile. gpui only decodes images, and decoding AVIF needs the separate
+avif-native feature, which nothing enables. This keeps every other default
+format. rox's workspace Cargo.toml asks image for the same list.
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -283,6 +283,8 @@
+ 
+ [dependencies.image]
+ version = "0.25.1"
++default-features = false
++features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"]
+ 
+ [dependencies.inventory]
+ version = "0.3.19"

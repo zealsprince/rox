@@ -126,6 +126,8 @@ enum Push {
     Close,
     #[cfg(target_os = "linux")]
     Bus(zbus::Connection),
+    #[cfg(target_os = "linux")]
+    Lost,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     Enable,
 }
@@ -165,15 +167,33 @@ fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
             .spawn(async move { session_bus::connect(&executor).await })
             .await;
 
-        if let Err(err) = &bus {
-            log::warn!("notifications: no session bus, no track notifications: {err}");
-            cx.update(|cx| session_bus::when_bus_appears(Waiter::Notifications, cx, retry))
-                .ok();
-        }
+        match &bus {
+            Ok(_) => cx.update(watch_loss).ok(),
+            Err(err) => {
+                log::warn!("notifications: no session bus, no track notifications: {err}");
+                cx.update(|cx| session_bus::when_bus_appears(Waiter::Notifications, cx, retry))
+                    .ok()
+            }
+        };
 
-        cx.background_executor().spawn(serve(bus.ok(), rx)).detach();
+        let executor = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(serve(executor, bus.ok(), rx))
+            .detach();
     })
     .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn watch_loss(cx: &mut App) {
+    use crate::integrations::session_bus::{self, Waiter};
+
+    session_bus::when_bus_lost(Waiter::Notifications, cx, |cx| {
+        if let Some(tx) = cx.default_global::<Notifier>().tx.as_ref() {
+            let _ = tx.try_send(Push::Lost);
+        }
+        session_bus::when_bus_returns(Waiter::Notifications, cx, retry);
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -182,21 +202,24 @@ fn retry(cx: &mut App) {
         return;
     };
 
-    let executor = cx.background_executor().clone();
-    cx.background_executor()
-        .spawn(async move {
-            match crate::integrations::session_bus::connect(&executor).await {
-                Ok(conn) => {
-                    log::info!("notifications: the session bus appeared, track notifications on");
-                    let _ = tx.send(Push::Bus(conn)).await;
-                }
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let bus = cx
+            .background_executor()
+            .spawn(async move { crate::integrations::session_bus::connect(&executor).await })
+            .await;
 
-                Err(err) => {
-                    log::warn!("notifications: still no session bus after it appeared: {err}")
-                }
+        match bus {
+            Ok(conn) => {
+                log::info!("notifications: the session bus appeared, track notifications on");
+                let _ = tx.send(Push::Bus(conn)).await;
+                cx.update(watch_loss).ok();
             }
-        })
-        .detach();
+
+            Err(err) => log::warn!("notifications: still no session bus after it appeared: {err}"),
+        }
+    })
+    .detach();
 }
 
 #[cfg(target_os = "linux")]
@@ -233,44 +256,67 @@ const DEST: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
 #[cfg(target_os = "linux")]
-async fn serve(conn: Option<zbus::Connection>, rx: async_channel::Receiver<Push>) {
-    let conn = match conn {
-        Some(conn) => conn,
-        None => match late_bus(&rx).await {
-            Some(conn) => conn,
-            None => return,
-        },
-    };
-
+async fn serve(
+    executor: gpui::BackgroundExecutor,
+    mut conn: Option<zbus::Connection>,
+    rx: async_channel::Receiver<Push>,
+) {
     let mut shown = 0u32;
     let mut markup = None;
     let mut warned = false;
     while let Ok(push) = rx.recv().await {
+        // Behind a slow server only the newest notice is worth showing. Pushes that come while
+        // there's no bus are dropped.
+        let mut newest = None;
+        for push in std::iter::once(push).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+            match push {
+                Push::Bus(late) => {
+                    conn = Some(late);
+                    shown = 0;
+                    markup = None;
+                }
+
+                Push::Lost => conn = None,
+
+                push => newest = Some(push),
+            }
+        }
+        let (Some(conn), Some(push)) = (conn.as_ref(), newest) else {
+            continue;
+        };
+
         let sent = match push {
             Push::Show(notice, cover) => {
+                // Asked once per server. One that doesn't say gets its body as plain text.
                 if markup.is_none() {
-                    markup = body_markup(&conn).await;
+                    markup = Some(bounded(&executor, body_markup(conn)).await.unwrap_or(false));
                 }
 
                 let body = match markup {
                     Some(true) => escape_markup(&notice.body),
                     _ => notice.body,
                 };
-                notify(&conn, shown, &notice.summary, &body, cover.as_deref())
-                    .await
-                    .map(|id| shown = id)
+                bounded(
+                    &executor,
+                    notify(conn, shown, &notice.summary, &body, cover.as_deref()),
+                )
+                .await
+                .map(|id| shown = id)
             }
 
             Push::Close if shown == 0 => Ok(()),
 
             Push::Close => {
                 let id = std::mem::take(&mut shown);
-                conn.call_method(Some(DEST), PATH, Some(DEST), "CloseNotification", &(id,))
-                    .await
-                    .map(|_| ())
+                let close = async {
+                    conn.call_method(Some(DEST), PATH, Some(DEST), "CloseNotification", &(id,))
+                        .await
+                        .map(|_| ())
+                };
+                bounded(&executor, close).await
             }
 
-            Push::Bus(_) => Ok(()),
+            Push::Bus(_) | Push::Lost => Ok(()),
         };
 
         if let Err(err) = sent {
@@ -284,15 +330,15 @@ async fn serve(conn: Option<zbus::Connection>, rx: async_channel::Receiver<Push>
     }
 }
 
-/// Waits for the connection a retry hands over. Pushes that come before it are dropped.
+/// A server that never answers would otherwise hold every notice after this one.
 #[cfg(target_os = "linux")]
-async fn late_bus(rx: &async_channel::Receiver<Push>) -> Option<zbus::Connection> {
-    while let Ok(push) = rx.recv().await {
-        if let Push::Bus(conn) = push {
-            return Some(conn);
-        }
-    }
-    None
+async fn bounded<T>(
+    executor: &gpui::BackgroundExecutor,
+    call: impl std::future::Future<Output = zbus::Result<T>>,
+) -> zbus::Result<T> {
+    crate::integrations::session_bus::answered(executor, call)
+        .await
+        .unwrap_or_else(|| Err(zbus::Error::Failure("no answer in time".into())))
 }
 
 #[cfg(target_os = "linux")]
@@ -335,13 +381,12 @@ async fn notify(
 }
 
 #[cfg(target_os = "linux")]
-async fn body_markup(conn: &zbus::Connection) -> Option<bool> {
+async fn body_markup(conn: &zbus::Connection) -> zbus::Result<bool> {
     let reply = conn
         .call_method(Some(DEST), PATH, Some(DEST), "GetCapabilities", &())
-        .await
-        .ok()?;
-    let caps = reply.body().deserialize::<Vec<String>>().ok()?;
-    Some(caps.iter().any(|cap| cap == "body-markup"))
+        .await?;
+    let caps = reply.body().deserialize::<Vec<String>>()?;
+    Ok(caps.iter().any(|cap| cap == "body-markup"))
 }
 
 /// A server that reads body markup would take "Rock & Roll" for a broken entity.

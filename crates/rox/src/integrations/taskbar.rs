@@ -68,6 +68,7 @@ enum Push {
     Set(Option<u8>),
     Clear(async_channel::Sender<()>),
     Bus(zbus::Connection),
+    Lost,
 }
 
 #[cfg(target_os = "linux")]
@@ -115,15 +116,30 @@ fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
             .spawn(async move { session_bus::connect(&executor).await })
             .await;
 
-        if let Err(err) = &bus {
-            log::warn!("taskbar: no session bus, no launcher progress: {err}");
-            cx.update(|cx| session_bus::when_bus_appears(Waiter::Taskbar, cx, retry))
-                .ok();
-        }
+        match &bus {
+            Ok(_) => cx.update(watch_loss).ok(),
+            Err(err) => {
+                log::warn!("taskbar: no session bus, no launcher progress: {err}");
+                cx.update(|cx| session_bus::when_bus_appears(Waiter::Taskbar, cx, retry))
+                    .ok()
+            }
+        };
 
         cx.background_executor().spawn(serve(bus.ok(), rx)).detach();
     })
     .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn watch_loss(cx: &mut App) {
+    use crate::integrations::session_bus::{self, Waiter};
+
+    session_bus::when_bus_lost(Waiter::Taskbar, cx, |cx| {
+        if let Some(tx) = cx.default_global::<Taskbar>().unity.as_ref() {
+            let _ = tx.try_send(Push::Lost);
+        }
+        session_bus::when_bus_returns(Waiter::Taskbar, cx, retry);
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -132,19 +148,24 @@ fn retry(cx: &mut App) {
         return;
     };
 
-    let executor = cx.background_executor().clone();
-    cx.background_executor()
-        .spawn(async move {
-            match crate::integrations::session_bus::connect(&executor).await {
-                Ok(conn) => {
-                    log::info!("taskbar: the session bus appeared, launcher progress on");
-                    let _ = tx.send(Push::Bus(conn)).await;
-                }
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let bus = cx
+            .background_executor()
+            .spawn(async move { crate::integrations::session_bus::connect(&executor).await })
+            .await;
 
-                Err(err) => log::warn!("taskbar: still no session bus after it appeared: {err}"),
+        match bus {
+            Ok(conn) => {
+                log::info!("taskbar: the session bus appeared, launcher progress on");
+                let _ = tx.send(Push::Bus(conn)).await;
+                cx.update(watch_loss).ok();
             }
-        })
-        .detach();
+
+            Err(err) => log::warn!("taskbar: still no session bus after it appeared: {err}"),
+        }
+    })
+    .detach();
 }
 
 #[cfg(target_os = "linux")]
@@ -159,6 +180,11 @@ async fn serve(mut conn: Option<zbus::Connection>, rx: async_channel::Receiver<P
             Push::Bus(late) => {
                 conn = Some(late);
                 (last, None)
+            }
+
+            Push::Lost => {
+                conn = None;
+                continue;
             }
         };
         last = percent;

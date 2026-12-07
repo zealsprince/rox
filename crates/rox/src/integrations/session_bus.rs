@@ -39,6 +39,17 @@ struct BusWatch {
 
 impl Global for BusWatch {}
 
+/// Who holds something on the session bus that it must drop and redo if the bus goes away.
+#[derive(Default)]
+struct Loss {
+    watching: bool,
+    lost: HashMap<Waiter, Retry>,
+    returning: bool,
+    back: HashMap<Waiter, Retry>,
+}
+
+impl Global for Loss {}
+
 enum Armed {
     Watching,
     AlreadyUp,
@@ -93,12 +104,119 @@ pub(crate) fn went_quiet() -> bool {
 }
 
 /// The error for a socket that said nothing, which also stops anyone waiting on it from now on.
-pub(crate) fn no_answer() -> zbus::Error {
+fn no_answer() -> zbus::Error {
     WENT_QUIET.store(true, Ordering::Relaxed);
     zbus::Error::Failure(format!(
         "the socket took the connection and said nothing for {} s",
         ANSWER.as_secs()
     ))
+}
+
+/// Runs `lost` once if the session bus goes away after this, such as a bus that crashed or was
+/// restarted. One connection of its own watches for every caller.
+pub(crate) fn when_bus_lost(waiter: Waiter, cx: &mut App, lost: impl FnOnce(&mut App) + 'static) {
+    let loss = cx.default_global::<Loss>();
+    loss.lost.insert(waiter, Box::new(lost));
+    if loss.watching {
+        return;
+    }
+    loss.watching = true;
+
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let watched = cx
+            .background_executor()
+            .spawn(async move {
+                let conn = answered(&executor, zbus::Connection::session())
+                    .await?
+                    .ok()?;
+                let mut stream = zbus::MessageStream::from(&conn);
+
+                // The stream yields an error once the socket is gone, and ends after it.
+                std::future::poll_fn(|task| {
+                    loop {
+                        use zbus::export::futures_core::Stream as _;
+
+                        match std::pin::Pin::new(&mut stream).poll_next(task) {
+                            Poll::Ready(Some(Ok(_))) => continue,
+                            Poll::Ready(_) => return Poll::Ready(Some(())),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                })
+                .await
+            })
+            .await;
+
+        cx.update(|cx| {
+            let loss = cx.default_global::<Loss>();
+            loss.watching = false;
+
+            // No connection to watch, so the callers stay registered for the next try.
+            if watched.is_none() {
+                return;
+            }
+
+            log::warn!("session bus: it went away, waiting for it to come back");
+            let lost: Vec<Retry> = loss.lost.drain().map(|(_, lost)| lost).collect();
+            for lost in lost {
+                lost(cx);
+            }
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// After the bus went away, runs `retry` once a connection to it goes through again.
+///
+/// The socket file can outlive a bus that died, so this tries a connection instead of watching
+/// for the file. The tries back off from 1 s to 30 s and hold no thread.
+pub(crate) fn when_bus_returns(
+    waiter: Waiter,
+    cx: &mut App,
+    retry: impl FnOnce(&mut App) + 'static,
+) {
+    let loss = cx.default_global::<Loss>();
+    loss.back.insert(waiter, Box::new(retry));
+    if loss.returning {
+        return;
+    }
+    loss.returning = true;
+
+    cx.spawn(async move |cx| {
+        let mut wait = Duration::from_secs(1);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = (wait * 2).min(Duration::from_secs(30));
+
+            let executor = cx.background_executor().clone();
+            let back = cx
+                .background_executor()
+                .spawn(async move {
+                    matches!(
+                        answered(&executor, zbus::Connection::session()).await,
+                        Some(Ok(_))
+                    )
+                })
+                .await;
+            if back {
+                break;
+            }
+        }
+
+        cx.update(|cx| {
+            log::info!("session bus: it's back");
+            let loss = cx.default_global::<Loss>();
+            loss.returning = false;
+            let back: Vec<Retry> = loss.back.drain().map(|(_, retry)| retry).collect();
+            for retry in back {
+                retry(cx);
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 fn wait_for(

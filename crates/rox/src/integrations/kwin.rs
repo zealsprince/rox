@@ -149,8 +149,28 @@ fn attach(
         // The quit hook comes with the connection, so a quit while still waiting doesn't wait
         // on it.
         let (quit, quit_rx) = async_channel::bounded::<async_channel::Sender<()>>(1);
+        let (lost, lost_rx) = async_channel::bounded::<()>(1);
+        let (queue_again, events_again) = (queue.clone(), events.clone());
         cx.update(|cx| {
+            session_bus::when_bus_lost(Waiter::Kwin, cx, move |cx| {
+                let _ = lost.try_send(());
+                let kwin = cx.default_global::<Kwin>();
+                kwin.live = false;
+                kwin.frames.clear();
+                cx.refresh_windows();
+
+                session_bus::when_bus_returns(Waiter::Kwin, cx, move |cx| {
+                    while queue_again.try_recv().is_ok() {}
+                    attach(queue_again, events_again, true, cx);
+                });
+            });
+
             cx.on_app_quit(move |_| {
+                // A load still waiting on KWin would leave its file behind.
+                if let Some(path) = script_path() {
+                    let _ = std::fs::remove_file(path);
+                }
+
                 let quit = quit.clone();
                 async move {
                     let (done, landed) = async_channel::bounded(1);
@@ -163,8 +183,9 @@ fn attach(
         })
         .ok();
 
+        let executor = cx.background_executor().clone();
         cx.background_executor()
-            .spawn(serve(conn, queue, events, quit_rx))
+            .spawn(serve(executor, conn, queue, events, quit_rx, lost_rx))
             .detach();
     })
     .detach();
@@ -306,12 +327,14 @@ fn handle(event: Event, cx: &mut App) {
 }
 
 async fn serve(
+    executor: gpui::BackgroundExecutor,
     conn: zbus::Connection,
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
     quit: async_channel::Receiver<async_channel::Sender<()>>,
+    lost: async_channel::Receiver<()>,
 ) {
-    let plugin = match connect(&conn, queue, events).await {
+    let plugin = match connect(&executor, &conn, queue, events).await {
         Ok(plugin) => plugin,
         Err(err) => {
             log::info!("kwin: no window placement: {err:#}");
@@ -320,7 +343,20 @@ async fn serve(
     };
     log::info!("kwin: placement script loaded as {plugin}");
 
-    if let Ok(done) = quit.recv().await {
+    // A lost bus took the script with it, and dropping the connection here lets a new one start.
+    let mut quitting = std::pin::pin!(quit.recv());
+    let mut gone = std::pin::pin!(lost.recv());
+    let asked = std::future::poll_fn(|task| {
+        use std::task::Poll;
+
+        if gone.as_mut().poll(task).is_ready() {
+            return Poll::Ready(None);
+        }
+        quitting.as_mut().poll(task).map(Result::ok)
+    })
+    .await;
+
+    if let Some(done) = asked {
         let unloaded = conn
             .call_method(
                 Some(KWIN),
@@ -337,7 +373,13 @@ async fn serve(
     }
 }
 
+fn script_path() -> Option<std::path::PathBuf> {
+    let plugin = format!("rox-{}", std::process::id());
+    Some(dirs::runtime_dir()?.join(format!("{plugin}.js")))
+}
+
 async fn connect(
+    executor: &gpui::BackgroundExecutor,
     conn: &zbus::Connection,
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
@@ -377,13 +419,12 @@ async fn connect(
         include_str!("kwin.js"),
     );
 
-    let path = dirs::runtime_dir()
-        .context("no runtime dir")?
-        .join(format!("{plugin}.js"));
+    let path = script_path().context("no runtime dir")?;
     std::fs::write(&path, source)?;
-    let loaded = load(conn, &path, &plugin).await;
+    let loaded =
+        crate::integrations::session_bus::answered(executor, load(conn, &path, &plugin)).await;
     let _ = std::fs::remove_file(&path);
-    loaded?;
+    loaded.context("KWin didn't answer the script load in time")??;
 
     Ok(plugin)
 }

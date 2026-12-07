@@ -62,6 +62,12 @@ mod platform {
 
                 settings::note_system_reduces_motion(reduces.unwrap_or(false), cx);
 
+                // The held connection dies with the bus, and reads on it would only fail.
+                session_bus::when_bus_lost(Waiter::Appearance, cx, |cx| {
+                    *BUS.lock().unwrap() = None;
+                    session_bus::when_bus_returns(Waiter::Appearance, cx, super::reread);
+                });
+
                 if let Some(dark) = dark {
                     let appearance = if dark {
                         WindowAppearance::Dark

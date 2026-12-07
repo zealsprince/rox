@@ -100,6 +100,14 @@ impl MediaKeys {
         Some(keys)
     }
 
+    /// Ends a thread left by a bus that went away. souvlaki's attach won't start a new one while
+    /// the old one's panic is still unjoined.
+    fn reset(&mut self) {
+        if let Some(controls) = self.controls.as_mut() {
+            let _ = controls.detach();
+        }
+    }
+
     /// souvlaki's MPRIS thread unwraps its connection and panics without a session bus.
     fn attach(&mut self) -> bool {
         let Some(controls) = self.controls.as_mut() else {
@@ -267,6 +275,7 @@ impl MediaSession {
                 return;
             }
 
+            let weak = this.clone();
             this.update(cx, |this, cx| {
                 if !this.keys.attach() {
                     return;
@@ -275,6 +284,16 @@ impl MediaSession {
                 if retried {
                     log::info!("media controls: the session bus appeared, media keys attached");
                 }
+
+                session_bus::when_bus_lost(Waiter::MediaKeys, cx, move |cx| {
+                    session_bus::when_bus_returns(Waiter::MediaKeys, cx, move |cx| {
+                        weak.update(cx, |this, cx| {
+                            this.keys.reset();
+                            this.attach_when_bus_answers(true, cx);
+                        })
+                        .ok();
+                    });
+                });
 
                 this.track = None;
                 this.live_rev = None;

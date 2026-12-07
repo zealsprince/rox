@@ -4,6 +4,7 @@
 //! while there's no session. Transport presses during the wait edit it instead of a session.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use gpui::Task;
 use rox_library::cue::TrackKey;
@@ -39,6 +40,36 @@ pub(crate) struct PendingPlay {
     pub(crate) parked: bool,
     /// Fires the stuck error at the limit. Dropping the request cancels it.
     pub(crate) limit: Option<Task<()>>,
+    /// When this attempt was asked for. Opening it again counts as a new ask.
+    pub(crate) asked: Instant,
+}
+
+/// How long after its ask a parked play may still start when its open finally answers. Past it,
+/// music starting would surprise someone who has likely walked away. Late opens landed at 14 and
+/// 21 s on a bus answering every 1 and 3 s.
+pub(crate) const LATE_START: Duration = Duration::from_secs(60);
+
+/// What becomes of an open left behind at its limit once it comes back.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LateOpen {
+    /// The play it was for is still parked on it, so it plays after all.
+    Land,
+    /// A newer play, a stop, a reopen after device loss, or a play asked for too long ago: nobody
+    /// wants the stream.
+    Close,
+}
+
+/// A parked play keeps its id and takes a new one when it opens again, so a parked play with the
+/// open's id has had no other open since.
+pub(crate) fn late_open(pending: Option<&PendingPlay>, id: u64, now: Instant) -> LateOpen {
+    match pending {
+        Some(play)
+            if play.parked && play.id == id && now.duration_since(play.asked) <= LATE_START =>
+        {
+            LateOpen::Land
+        }
+        _ => LateOpen::Close,
+    }
 }
 
 impl PendingPlay {
@@ -62,6 +93,7 @@ impl PendingPlay {
             added: Vec::new(),
             parked: false,
             limit: None,
+            asked: Instant::now(),
         }
     }
 
@@ -160,6 +192,55 @@ mod tests {
             false,
             paused_at,
         )
+    }
+
+    fn parked(id: u64) -> PendingPlay {
+        let mut pending = play(None);
+        pending.id = id;
+        pending.parked = true;
+        pending
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(20)
+    }
+
+    #[test]
+    fn a_late_open_past_the_late_start_is_closed() {
+        let play = parked(4);
+        assert_eq!(
+            late_open(Some(&play), 4, play.asked + LATE_START),
+            LateOpen::Land
+        );
+
+        let late = play.asked + LATE_START + Duration::from_millis(1);
+        assert_eq!(late_open(Some(&play), 4, late), LateOpen::Close);
+    }
+
+    #[test]
+    fn a_late_open_lands_only_for_the_play_still_parked_on_it() {
+        assert_eq!(late_open(Some(&parked(4)), 4, soon()), LateOpen::Land);
+    }
+
+    #[test]
+    fn a_late_open_is_closed_once_a_newer_play_waits() {
+        let mut waiting = play(None);
+        waiting.id = 5;
+        assert_eq!(late_open(Some(&waiting), 4, soon()), LateOpen::Close);
+        assert_eq!(late_open(Some(&parked(5)), 4, soon()), LateOpen::Close);
+    }
+
+    #[test]
+    fn a_late_open_is_closed_after_a_stop_or_for_a_swap() {
+        // Stopped, or a session running: no pending play. A swap's reopen always meets this.
+        assert_eq!(late_open(None, 4, soon()), LateOpen::Close);
+    }
+
+    #[test]
+    fn a_play_opening_again_disowns_its_late_open() {
+        let mut opening = parked(4);
+        opening.parked = false;
+        assert_eq!(late_open(Some(&opening), 4, soon()), LateOpen::Close);
     }
 
     #[test]

@@ -39,7 +39,7 @@ use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
-use crate::pending_play::{PendingPlay, Then};
+use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::sources_registry;
 use crate::undo::History;
@@ -769,7 +769,8 @@ pub struct Player {
     /// A lost device reopening under the running engine.
     swapping: Option<OutputOpen>,
     swap_limit: Option<Task<()>>,
-    stuck: Vec<output::Opening>,
+    /// Opens past their limit. Each keeps its wake, so one that comes back is seen at once.
+    stuck: Vec<OutputOpen>,
     /// The last session's stream on its way out. The next open waits for it on its own thread.
     released: Option<output::Released>,
     open_ids: u64,
@@ -1800,7 +1801,7 @@ impl Player {
     /// Starts the open for the pending play, unless one is already running. A healthy open lands
     /// inside the budget and the play goes on in line. A slow one lands through `collect`.
     fn open_pending(&mut self, cx: &mut Context<Self>) {
-        self.stuck.retain(|opening| !opening.settled());
+        self.sweep_stuck(cx);
 
         let Some(pending) = self.pending.as_mut().filter(|p| !p.parked) else {
             return;
@@ -1859,15 +1860,73 @@ impl Player {
     }
 
     fn collect(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.stuck.retain(|opening| !opening.settled());
-
         let result = self
             .opener
             .as_ref()
             .filter(|open| open.id == id)
             .and_then(|open| open.opening.take());
         if let Some(result) = result {
+            self.sweep_stuck(cx);
             self.settle(result, cx);
+            return;
+        }
+
+        // A stuck open came back. It frees a slot a waiting play may need.
+        self.open_pending(cx);
+        cx.notify();
+    }
+
+    /// Takes every stuck open that has come back since the last look.
+    fn sweep_stuck(&mut self, cx: &mut Context<Self>) {
+        let mut at = 0;
+        while at < self.stuck.len() {
+            let Some(result) = self.stuck[at].opening.take() else {
+                at += 1;
+                continue;
+            };
+
+            let open = self.stuck.remove(at);
+            // This can run inside its wake, so it finishes on its own rather than being dropped.
+            open.woke.detach();
+            self.late(open.id, open.shared, result, cx);
+        }
+    }
+
+    /// An open left behind at its limit has come back. If the play it was for is still parked
+    /// on it, and not long ago, the play goes on after all. Anything else closes the stream.
+    fn late(
+        &mut self,
+        id: u64,
+        shared: Arc<Shared>,
+        result: Result<output::Opened, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let secs = self
+            .pending
+            .as_ref()
+            .map_or(0, |p| p.asked.elapsed().as_secs());
+
+        match (late_open(self.pending.as_ref(), id, Instant::now()), result) {
+            (LateOpen::Land, Ok(opened)) => {
+                log::info!("audio output: the open left behind answered after {secs} s, playing");
+                if let Some(pending) = self.pending.as_mut() {
+                    pending.parked = false;
+                }
+                self.error = None;
+                self.land(shared, opened, cx);
+            }
+
+            (LateOpen::Land, Err(e)) => {
+                log::warn!("audio output: the open left behind failed after {secs} s: {e}");
+                self.park(rox_i18n::t!("player-error-output", reason = e), cx);
+            }
+
+            (LateOpen::Close, Ok(opened)) => {
+                log::info!("audio output: an open nobody wants any more answered, closing it");
+                self.released = Some(opened.hold.release());
+            }
+
+            (LateOpen::Close, Err(_)) => {}
         }
     }
 
@@ -1919,12 +1978,10 @@ impl Player {
             limit.detach();
         }
 
+        let waited = pending.asked.elapsed().as_secs();
         if let Some(open) = self.opener.take() {
-            log::warn!(
-                "audio output: no answer after {} s, leaving that open behind",
-                open.since.elapsed().as_secs()
-            );
-            self.stuck.push(open.opening);
+            log::warn!("audio output: no answer after {waited} s, leaving that open behind");
+            self.stuck.push(open);
         }
 
         let secs = OPEN_LIMIT.as_secs();
@@ -1951,6 +2008,7 @@ impl Player {
         };
 
         pending.id = id;
+        pending.asked = Instant::now();
         pending.parked = false;
         pending.limit = None;
         self.error = None;
@@ -2605,7 +2663,12 @@ impl Player {
             .and_then(|open| open.opening.take());
         if let Some(result) = result {
             self.settle_swap(result, cx);
+            return;
         }
+
+        // A reopen left behind came back. It frees a slot a waiting play may need.
+        self.open_pending(cx);
+        cx.notify();
     }
 
     fn settle_swap(&mut self, result: Result<output::Opened, String>, cx: &mut Context<Self>) {
@@ -2677,7 +2740,7 @@ impl Player {
 
         if let Some(open) = self.swapping.take() {
             log::warn!("audio output: reopen after device loss didn't answer, leaving it behind");
-            self.stuck.push(open.opening);
+            self.stuck.push(open);
         }
         self.rebuild_after_loss(cx);
     }

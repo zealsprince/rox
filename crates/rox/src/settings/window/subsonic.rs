@@ -35,6 +35,15 @@ pub(super) const KEYWORDS: &[&str] = &[
 
 type Write = fn(&mut SubsonicAccount, String);
 
+/// In the order of `SubsonicForm::inputs`.
+const WRITES: [Write; 4] = [
+    |a, value| a.name = value.trim().to_string(),
+    |a, value| a.url = value.trim().to_string(),
+    |a, value| a.user = value.trim().to_string(),
+    // Stored exactly as typed: a password can end in a space.
+    |a, value| a.password = value,
+];
+
 pub(crate) struct SubsonicForm {
     id: u64,
     name: Entity<InputState>,
@@ -50,6 +59,8 @@ pub(crate) struct SubsonicForm {
     stats: Stats,
     last_sync: i64,
     dirty: bool,
+    /// Typed into since the last save.
+    typed: bool,
     _changes: Vec<Subscription>,
 }
 
@@ -98,23 +109,23 @@ impl SubsonicForm {
             true,
         );
 
-        let fields: [(&Entity<InputState>, Write, bool); 4] = [
-            (&name, |a, value| a.name = value.trim().to_string(), false),
-            (&url, |a, value| a.url = value.trim().to_string(), true),
-            (&user, |a, value| a.user = value.trim().to_string(), true),
-            // Stored exactly as typed: a password can end in a space.
-            (&password, |a, value| a.password = value, true),
+        // Whether a change moves the connection, which a name doesn't.
+        let fields: [(&Entity<InputState>, bool); 4] = [
+            (&name, false),
+            (&url, true),
+            (&user, true),
+            (&password, true),
         ];
 
         let _changes = fields
             .into_iter()
-            .map(|(input, write, moves)| {
+            .map(|(input, moves)| {
                 let on_event =
                     move |this: &mut SettingsWindow,
                           input: Entity<InputState>,
                           event: &InputEvent,
                           cx: &mut Context<SettingsWindow>| {
-                        this.subsonic_field_event(id, &input, event, write, moves, cx)
+                        this.subsonic_field_event(id, &input, event, moves, cx)
                     };
 
                 cx.subscribe(input, on_event)
@@ -137,6 +148,7 @@ impl SubsonicForm {
             stats: source_stats(library, account, cx),
             last_sync: account.last_sync,
             dirty: false,
+            typed: false,
             _changes,
         }
     }
@@ -152,6 +164,10 @@ impl SubsonicForm {
             report_plays: self.report_plays,
             sync_at_launch: self.sync_at_launch,
         }
+    }
+
+    fn inputs(&self) -> [&Entity<InputState>; 4] {
+        [&self.name, &self.url, &self.user, &self.password]
     }
 
     fn label(&self, cx: &App) -> SharedString {
@@ -553,17 +569,13 @@ impl SettingsWindow {
     fn subsonic_field_event(
         &mut self,
         id: u64,
-        input: &Entity<InputState>,
+        _input: &Entity<InputState>,
         event: &InputEvent,
-        write: Write,
         moves: bool,
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::Change => {
-                let value = input.read(cx).value().to_string();
-                self.subsonic_write(id, value, write, moves, cx);
-            }
+            InputEvent::Change => self.subsonic_typed(id, moves, cx),
 
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.subsonic_moved(cx);
@@ -574,31 +586,48 @@ impl SettingsWindow {
         }
     }
 
-    fn subsonic_write(
-        &mut self,
-        id: u64,
-        value: String,
-        write: Write,
-        moves: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn subsonic_typed(&mut self, id: u64, moves: bool, cx: &mut Context<Self>) {
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
 
-        Settings::update(move |s| {
-            if let Some(account) = s.accounts.subsonic_servers.get_mut(ix) {
-                write(account, value);
-            }
-        });
-
         let form = &mut self.subsonic[ix];
+        form.typed = true;
         form.dirty = true;
         if moves {
             form.status = None;
         }
 
         cx.notify();
+    }
+
+    /// Writes what the typed-into forms hold. Anything that reads the saved accounts, a ping or
+    /// a sync, saves first, since a click on its button leaves the field focused.
+    fn subsonic_save(&mut self, cx: &App) {
+        let mut typed: Vec<(usize, [String; 4])> = Vec::new();
+        for (ix, form) in self.subsonic.iter_mut().enumerate() {
+            if std::mem::take(&mut form.typed) {
+                let values = form
+                    .inputs()
+                    .map(|input| input.read(cx).value().to_string());
+                typed.push((ix, values));
+            }
+        }
+        if typed.is_empty() {
+            return;
+        }
+
+        Settings::update(move |s| {
+            for (ix, values) in typed {
+                let Some(account) = s.accounts.subsonic_servers.get_mut(ix) else {
+                    continue;
+                };
+
+                for (write, value) in WRITES.into_iter().zip(values) {
+                    write(account, value);
+                }
+            }
+        });
     }
 
     pub(super) fn add_subsonic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -670,6 +699,8 @@ impl SettingsWindow {
             return;
         }
 
+        self.subsonic_save(cx);
+
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
@@ -691,6 +722,8 @@ impl SettingsWindow {
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
+
+        self.subsonic_save(cx);
 
         self.subsonic[ix].enabled = on;
         Settings::update(move |s| {
@@ -746,6 +779,7 @@ impl SettingsWindow {
         this: WeakEntity<Self>,
         cx: &mut App,
     ) -> Option<Task<()>> {
+        self.subsonic_save(cx);
         if !self.subsonic.iter().any(|form| form.dirty) {
             return None;
         }
@@ -791,6 +825,8 @@ impl SettingsWindow {
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
+
+        self.subsonic_save(cx);
 
         let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let form = &self.subsonic[ix];
@@ -843,6 +879,7 @@ impl SettingsWindow {
             return;
         };
 
+        self.subsonic_save(cx);
         self.subsonic_syncing = true;
         self.subsonic[ix].status = None;
 

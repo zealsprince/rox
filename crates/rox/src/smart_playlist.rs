@@ -566,5 +566,13 @@ mod tests {
         assert!(query_note("stronger").is_none());
         assert!(query_note("year:1997 rating:>=4 added:<90d folder:live").is_none());
         assert!(query_note("artist:\"ac:dc\"").is_none());
+        assert!(query_note("composer:bach -composer:telemann -composer").is_none());
+    }
+
+    #[test]
+    fn the_sort_list_offers_the_optional_columns_as_it_offers_the_comment() {
+        let keys: Vec<Option<SortKey>> = sorts().into_iter().map(|(_, key)| key).collect();
+        assert!(!keys.contains(&Some(SortKey::Comment)));
+        assert!(!keys.contains(&Some(SortKey::Composer)));
     }
 }

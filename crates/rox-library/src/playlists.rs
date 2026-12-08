@@ -902,6 +902,81 @@ mod tests {
         assert_eq!(everything.ids(&projection, order).len(), 1);
     }
 
+    fn composed_library() -> (Projection, Arc<Vec<u32>>) {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let mut bach = track("/m/1.mp3", "Air", "Orchestra", "Suites");
+        bach.composer = "Johann Sebastian Bach".into();
+        let mut pair = track("/m/2.mp3", "Lied", "Bach Choir", "Songs");
+        pair.composer = "Clara Schumann; Robert Schumann".into();
+        let plain = track("/m/3.mp3", "Bach Remixed", "D", "Fourth");
+        store::insert_batch(&mut conn, &[bach, pair, plain]).unwrap();
+        let projection = Projection::load_serial(&conn, true).unwrap();
+        let order = Arc::new(projection.sort_canonical());
+        (projection, order)
+    }
+
+    #[test]
+    fn a_definition_from_before_composer_matches_what_it_did() {
+        let (projection, order) = composed_library();
+        let saved = r#"{"query":"bach","filter":{"fields":[["Artist",["Bach Choir","D"]]],"ids":null},"sort":["Title",false],"limit":null}"#;
+        let def: SmartDef = serde_json::from_str(saved).unwrap();
+
+        assert_eq!(def.ids(&projection, order), [3, 2]);
+    }
+
+    #[test]
+    fn a_composer_definition_resolves_and_round_trips() {
+        let conn = seed();
+        let (projection, order) = composed_library();
+        let mut filter = FilterSet::default();
+        filter.toggle(crate::projection::FilterField::Composer, "Robert Schumann");
+        let picked = SmartDef {
+            filter,
+            ..SmartDef::default()
+        };
+        let pinned = SmartDef {
+            query: "composer:bach".into(),
+            ..SmartDef::default()
+        };
+
+        assert_eq!(picked.ids(&projection, order.clone()), [2]);
+        assert_eq!(pinned.ids(&projection, order), [1]);
+        for def in [picked, pinned] {
+            let id = create_smart(&conn, "Composed", &def, 100).unwrap();
+            assert_eq!(definition(&conn, id).unwrap(), Some(def));
+        }
+    }
+
+    /// What this build does with a definition a newer rox wrote: it reads as no definition,
+    /// the playlists panel lists it empty, and the smart editor opens it blank, so saving
+    /// there writes the blank one over it.
+    #[test]
+    fn a_definition_naming_a_field_this_build_lacks_reads_as_none_and_stays_stored() {
+        let conn = seed();
+        let id = create_smart(&conn, "Newer", &SmartDef::default(), 100).unwrap();
+        for newer in [
+            r#"{"query":"","filter":{"fields":[["Lyricist",["Kim"]]],"ids":null}}"#,
+            r#"{"query":"","sort":["Mood",true]}"#,
+        ] {
+            conn.execute(
+                "UPDATE playlists SET definition = ?2 WHERE id = ?1",
+                rusqlite::params![id, newer],
+            )
+            .unwrap();
+
+            assert_eq!(definition(&conn, id).unwrap(), None);
+            let stored: String = conn
+                .query_row(
+                    "SELECT definition FROM playlists WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored, newer);
+        }
+    }
+
     #[test]
     fn a_never_played_list_drops_a_track_once_it_plays() {
         let mut conn = Connection::open_in_memory().unwrap();

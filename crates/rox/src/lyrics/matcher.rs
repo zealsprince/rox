@@ -1,16 +1,14 @@
 use gpui::{
-    App, Bounds, Context, Div, Entity, Global, ScrollHandle, SharedString, Subscription, Task,
-    Window, WindowHandle, div, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, ScrollHandle, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, size,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Root, Sizable as _};
 
 use rox_core::fmt::fmt_ms;
 use rox_library::lyrics::{self, Subject};
 
-use crate::matching::{
-    Phase, WindowRegistry, confidence_badge, confidence_bar, note, open_or_focus,
-};
+use crate::matching::{Phase, confidence_badge, confidence_bar, note, open_or_focus};
 use rox_core::settings::lyrics_dir;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -26,17 +24,7 @@ const DEFAULT_SIZE: (f32, f32) = (720., 560.);
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
-#[derive(Default)]
-struct OpenMatchers(Vec<(Subject, WindowHandle<Root>)>);
-
-impl Global for OpenMatchers {}
-
-impl WindowRegistry for OpenMatchers {
-    type Key = Subject;
-    fn entries(&mut self) -> &mut Vec<(Subject, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenMatchers, Subject);
 
 pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
     open_or_focus::<OpenMatchers>(

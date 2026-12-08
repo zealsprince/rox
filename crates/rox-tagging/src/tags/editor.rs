@@ -3,22 +3,22 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, Global,
+    App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
     KeyBinding, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Stateful, Subscription,
-    WeakEntity, Window, WindowHandle, actions, div, prelude::*, px, size, svg,
+    WeakEntity, Window, actions, div, prelude::*, px, size, svg,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
-use gpui_component::{Root, Sizable, Size};
+use gpui_component::{Sizable, Size};
 use rox_panel_api::spin::Spinner;
 
 use rox_library::cue::{TrackKey, local};
 use rox_library::rating;
 use rox_library::writer::{self, Change, Edit, Field, UnknownValue};
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use crate::tags::guess;
 use crate::tags::replace;
 use rox_core::settings::{RatingStyle, Settings, rating_style};
@@ -530,17 +530,7 @@ fn accept_then_focus(
     cx.stop_propagation();
 }
 
-#[derive(Default)]
-struct OpenTagEditors(Vec<(Vec<i64>, WindowHandle<Root>)>);
-
-impl Global for OpenTagEditors {}
-
-impl WindowRegistry for OpenTagEditors {
-    type Key = Vec<i64>;
-    fn entries(&mut self) -> &mut Vec<(Vec<i64>, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenTagEditors, Vec<i64>);
 
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     if ids.is_empty() {

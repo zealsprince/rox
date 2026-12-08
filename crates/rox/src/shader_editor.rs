@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Focusable, Global, KeyBinding, KeyDownEvent, SharedString,
-    Stateful, Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, Focusable, KeyBinding, KeyDownEvent, SharedString, Stateful,
+    Subscription, Window, actions, div, prelude::*, px, size,
 };
+use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Root, Sizable};
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::AppState;
@@ -48,17 +48,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     )]
 }
 
-#[derive(Default)]
-struct OpenEditors(Vec<(EditKey, WindowHandle<Root>)>);
-
-impl Global for OpenEditors {}
-
-impl WindowRegistry for OpenEditors {
-    type Key = EditKey;
-    fn entries(&mut self) -> &mut Vec<(EditKey, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenEditors, EditKey);
 
 pub fn open(state: AppState, target: ShaderEditTarget, cx: &mut App) {
     open_or_focus::<OpenEditors>(

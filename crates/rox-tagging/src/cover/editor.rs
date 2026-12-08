@@ -3,17 +3,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, Global, Image, ImageFormat, KeyBinding,
-    MouseButton, ObjectFit, PathPromptOptions, SharedString, Stateful, Subscription, Window,
-    WindowHandle, actions, div, img, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, FocusHandle, Image, ImageFormat, KeyBinding, MouseButton,
+    ObjectFit, PathPromptOptions, SharedString, Stateful, Subscription, Window, actions, div, img,
+    prelude::*, px, size,
 };
-use gpui_component::Root;
 
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{TrackKey, local};
 use rox_library::writer::{self, Edit, PicChange, PicKind};
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers;
@@ -50,17 +49,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
 
-#[derive(Default)]
-struct OpenCoverEditors(Vec<(Vec<i64>, WindowHandle<Root>)>);
-
-impl Global for OpenCoverEditors {}
-
-impl WindowRegistry for OpenCoverEditors {
-    type Key = Vec<i64>;
-    fn entries(&mut self) -> &mut Vec<(Vec<i64>, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenCoverEditors, Vec<i64>);
 
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     if ids.is_empty() {

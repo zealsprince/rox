@@ -54,6 +54,25 @@ pub trait WindowRegistry: Global + Default {
     fn entries(&mut self) -> &mut Vec<(Self::Key, WindowHandle<Root>)>;
 }
 
+/// Declares a window registry for `open_or_focus`: the open windows keyed by what each one
+/// shows. Each call makes its own type, so two dialogs keyed alike never share a list.
+#[macro_export]
+macro_rules! window_registry {
+    ($name:ident, $key:ty) => {
+        #[derive(Default)]
+        struct $name(Vec<($key, gpui::WindowHandle<gpui_component::Root>)>);
+
+        impl gpui::Global for $name {}
+
+        impl $crate::matching::WindowRegistry for $name {
+            type Key = $key;
+            fn entries(&mut self) -> &mut Vec<($key, gpui::WindowHandle<gpui_component::Root>)> {
+                &mut self.0
+            }
+        }
+    };
+}
+
 pub fn open_or_focus<R: WindowRegistry>(
     key: R::Key,
     build: impl FnOnce(&mut App) -> WindowHandle<Root>,

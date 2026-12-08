@@ -4,12 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Focusable as _, Global, KeyBinding, ScrollHandle,
-    SharedString, Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, Focusable as _, KeyBinding, ScrollHandle, SharedString,
+    Subscription, Window, actions, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Root, Sizable, Size};
+use gpui_component::{Sizable, Size};
 use rox_panel_api::spin::Spinner;
 
 use rox_core::settings::Settings;
@@ -23,7 +23,7 @@ use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::player::Player;
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use crate::tags::guess;
 
 const DEFAULT_PATTERN: &str = "%albumartist%/%album%/%track% - %title%";
@@ -38,17 +38,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Apply, Some(CONTEXT))]
 }
 
-#[derive(Default)]
-struct OpenRenamers(Vec<(Vec<i64>, WindowHandle<Root>)>);
-
-impl Global for OpenRenamers {}
-
-impl WindowRegistry for OpenRenamers {
-    type Key = Vec<i64>;
-    fn entries(&mut self) -> &mut Vec<(Vec<i64>, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenRenamers, Vec<i64>);
 
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     if ids.is_empty() {

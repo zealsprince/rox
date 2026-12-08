@@ -1,13 +1,13 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, Focusable, Global, KeyBinding, KeyDownEvent,
-    SharedString, Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Div, Entity, Focusable, KeyBinding, KeyDownEvent,
+    SharedString, Subscription, Window, actions, div, prelude::*, px, size,
 };
+use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState, Position};
-use gpui_component::{Root, Sizable};
 
 use rox_library::lyrics::{self, Source, Subject};
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use rox_core::settings::lyrics_dir;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -42,17 +42,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-#[derive(Default)]
-struct OpenEditors(Vec<(Subject, WindowHandle<Root>)>);
-
-impl Global for OpenEditors {}
-
-impl WindowRegistry for OpenEditors {
-    type Key = Subject;
-    fn entries(&mut self) -> &mut Vec<(Subject, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenEditors, Subject);
 
 pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
     open_or_focus::<OpenEditors>(

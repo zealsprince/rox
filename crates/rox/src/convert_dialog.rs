@@ -3,14 +3,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Focusable as _, Global, KeyBinding, PathPromptOptions,
-    ScrollHandle, SharedString, Subscription, Task, Window, WindowHandle, actions, div, prelude::*,
-    px, size,
+    App, Bounds, Context, Div, Entity, Focusable as _, KeyBinding, PathPromptOptions, ScrollHandle,
+    SharedString, Subscription, Task, Window, actions, div, prelude::*, px, size,
 };
+use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Root, Sizable};
 
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
@@ -21,20 +20,10 @@ use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 use crate::convert::{self, Custom, Entry, Format, Preset, Row, Span};
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use crate::tags::guess;
 
-#[derive(Default)]
-struct OpenConverters(Vec<(Vec<i64>, WindowHandle<Root>)>);
-
-impl Global for OpenConverters {}
-
-impl WindowRegistry for OpenConverters {
-    type Key = Vec<i64>;
-    fn entries(&mut self) -> &mut Vec<(Vec<i64>, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenConverters, Vec<i64>);
 
 actions!(convert_dialog, [Convert]);
 

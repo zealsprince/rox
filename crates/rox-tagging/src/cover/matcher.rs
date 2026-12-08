@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, EntityId, Global, Image, ObjectFit, ScrollHandle,
-    SharedString, Subscription, Task, WeakEntity, Window, WindowHandle, div, img, prelude::*, px,
-    size,
+    App, Bounds, Context, Div, Entity, EntityId, Image, ObjectFit, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, div, img, prelude::*, px, size,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Root, Sizable as _};
 
 use crate::cover::editor::{CoverEditor, decode, sniff_mime};
-use crate::matching::{Phase, WindowRegistry, note, open_or_focus};
+use crate::matching::{Phase, note, open_or_focus};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers::{self, ArtCandidate, TrackQuery};
@@ -23,17 +22,7 @@ const TILE: f32 = 132.0;
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
-#[derive(Default)]
-struct OpenMatchers(Vec<((EntityId, String), WindowHandle<Root>)>);
-
-impl Global for OpenMatchers {}
-
-impl WindowRegistry for OpenMatchers {
-    type Key = (EntityId, String);
-    fn entries(&mut self) -> &mut Vec<((EntityId, String), WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenMatchers, (EntityId, String));
 
 pub fn open(
     now_art: Entity<NowPlayingArt>,

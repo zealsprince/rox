@@ -1,8 +1,8 @@
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString,
-    Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, SharedString,
+    Subscription, Window, actions, div, prelude::*, px, size,
 };
-use gpui_component::Root;
+
 use gpui_component::input::{Input, InputEvent, InputState, SelectAll};
 
 use rox_design::assets::icons;
@@ -13,7 +13,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_kit::ui::{Seg, kbd_line, section, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
-use crate::matching::{WindowRegistry, open_or_focus};
+use crate::matching::open_or_focus;
 use rox_panel_kit::PlaceholderKey as _;
 
 actions!(track_title, [Save]);
@@ -24,17 +24,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
 
-#[derive(Default)]
-struct OpenTitles(Vec<(TrackKey, WindowHandle<Root>)>);
-
-impl Global for OpenTitles {}
-
-impl WindowRegistry for OpenTitles {
-    type Key = TrackKey;
-    fn entries(&mut self) -> &mut Vec<(TrackKey, WindowHandle<Root>)> {
-        &mut self.0
-    }
-}
+rox_panel_kit::window_registry!(OpenTitles, TrackKey);
 
 pub fn open(state: AppState, id: i64, cx: &mut App) {
     let library = state.library.read(cx);

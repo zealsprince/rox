@@ -578,6 +578,11 @@ fn hook_settings() {
         integrations::notifications::sync(cx);
         cx.refresh_windows();
     });
+    declared::VOLUME_BOOST.on_change(|cx| {
+        for state in workspace::running_states(cx) {
+            state.player.update(cx, |player, cx| player.fit_volume(cx));
+        }
+    });
     declared::QUIT_TO_TRAY.on_change(|cx| {
         integrations::tray::sync(cx);
         cx.refresh_windows();

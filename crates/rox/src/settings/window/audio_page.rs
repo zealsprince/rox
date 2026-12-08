@@ -25,6 +25,7 @@ impl SettingsWindow {
                     .custom(&["crossfade", "fade", "gapless", "album", "splice"], || {
                         self.crossfade_albums_row(cx).into_any_element()
                     })
+                    .toggle(&declared::VOLUME_BOOST, cx)
                 },
             ))
             .section(self.replay_gain_section(q, cx))

@@ -1219,6 +1219,8 @@ settings-audio-section-playback = Wiedergabe
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = Transport
     .description = Starten und stoppen, ohne diese Seite zu verlassen, denn jede Einstellung darunter wird nach Gehör beurteilt
+settings-audio-volume-boost = Lautstärke-Boost
+    .description = Lässt die Lautstärke über 100 % gehen, bis 200 %. Über 100 % können laute Titel verzerren, weil nichts den Pegel zurückhält
 
 ## Settings: integrations
 settings-integrations-discord-enable = Rich Presence aktivieren

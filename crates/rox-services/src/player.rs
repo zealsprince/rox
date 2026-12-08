@@ -844,7 +844,14 @@ pub struct Player {
 
 impl Player {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+
+        // A volume saved while Volume Boost was on comes back at 100% once it's off.
+        let ceiling = rox_core::settings::volume_ceiling();
+        if settings.session.volume > ceiling {
+            settings.session.volume = ceiling;
+            Settings::update(move |s| s.session.volume = ceiling);
+        }
 
         let last_continuation = match settings.session.continuation {
             continuation::Mode::Off => continuation::Mode::default(),
@@ -3851,10 +3858,30 @@ impl Player {
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        let volume = volume.clamp(0.0, 2.0);
+        let volume = volume.clamp(0.0, rox_core::settings::volume_ceiling());
         self.settings.session.volume = volume;
         self.settings.session.muted = false;
         self.send(Cmd::Volume(volume));
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
+    /// The wheel and the volume keys. A step from a volume above the ceiling lands on it, so
+    /// nothing louder than the setting allows comes back.
+    pub fn nudge_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.set_volume(self.volume() + delta, cx);
+    }
+
+    /// Lowers a volume above the ceiling to it, keeping mute as it is. For Volume Boost going
+    /// off.
+    pub fn fit_volume(&mut self, cx: &mut Context<Self>) {
+        let ceiling = rox_core::settings::volume_ceiling();
+        if self.settings.session.volume <= ceiling {
+            return;
+        }
+
+        self.settings.session.volume = ceiling;
+        self.send(Cmd::Volume(self.effective_volume()));
         self.persist_playback_soon(cx);
         cx.notify();
     }

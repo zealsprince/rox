@@ -230,7 +230,12 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             let volume = params
                 .get("volume")
                 .and_then(Value::as_f64)
-                .ok_or_else(|| RpcError::invalid_params("set_volume takes {\"volume\": 0..2}"))?;
+                .ok_or_else(|| {
+                    let ceiling = rox_core::settings::volume_ceiling();
+                    RpcError::invalid_params(format!(
+                        "set_volume takes {{\"volume\": 0..{ceiling}}}"
+                    ))
+                })?;
             state
                 .player
                 .update(cx, |player, cx| player.set_volume(volume as f32, cx));

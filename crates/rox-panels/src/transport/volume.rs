@@ -443,6 +443,7 @@ impl VolumePanel {
         let scrub = self.scrub.clone();
         let player = self.state.player.clone();
         let look = tokens::slider_look();
+        let ceiling = rox_core::settings::volume_ceiling();
         let slider = div()
             .flex_1()
             .min_w(tokens::SLIDER_MIN_W)
@@ -451,12 +452,13 @@ impl VolumePanel {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     this.scrub.begin();
                     if let Some(fraction) = this.scrub.fraction(event.position.x) {
+                        let volume = panel::fraction_volume(fraction, ceiling);
                         this.state
                             .player
-                            .update(cx, |player, cx| player.set_volume(fraction, cx));
+                            .update(cx, |player, cx| player.set_volume(volume, cx));
                     }
                     cx.notify();
                 }),
@@ -468,11 +470,12 @@ impl VolumePanel {
                         move |bounds, _, _| scrub.set_bounds(bounds)
                     },
                     move |bounds, _, window, _| {
-                        panel::paint_slider(volume, muted, look, bounds, window);
+                        panel::paint_volume_slider(volume, ceiling, muted, look, bounds, window);
                         panel::scrub_on_paint(&scrub, window, {
                             let player = player.clone();
                             move |fraction, cx| {
-                                player.update(cx, |player, cx| player.set_volume(fraction, cx))
+                                let volume = panel::fraction_volume(fraction, ceiling);
+                                player.update(cx, |player, cx| player.set_volume(volume, cx))
                             }
                         });
                     },

@@ -1225,6 +1225,8 @@ settings-audio-section-playback = Reprodução
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = Transporte
     .description = Iniciar e parar sem sair desta página, já que toda configuração abaixo é julgada de ouvido
+settings-audio-volume-boost = Reforço de volume
+    .description = Deixa o volume passar de 100%, até 200%. Acima de 100% faixas altas podem distorcer, já que nada segura o nível
 
 ## Settings: integrations
 settings-integrations-discord-enable = Ativar Rich Presence

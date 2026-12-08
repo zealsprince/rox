@@ -827,6 +827,7 @@ impl TransportPanel {
         let scrub = self.volume_scrub.clone();
         let player = self.state.player.clone();
         let look = tokens::slider_look();
+        let ceiling = rox_core::settings::volume_ceiling();
         let card = div()
             .occlude()
             .flex()
@@ -846,15 +847,19 @@ impl TransportPanel {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this: &mut Self, event: &gpui::MouseDownEvent, _, cx| {
-                            this.volume_scrub.begin();
-                            if let Some(fraction) = this.volume_scrub.fraction(event.position.x) {
-                                this.state
-                                    .player
-                                    .update(cx, |player, cx| player.set_volume(fraction, cx));
-                            }
-                            cx.notify();
-                        }),
+                        cx.listener(
+                            move |this: &mut Self, event: &gpui::MouseDownEvent, _, cx| {
+                                this.volume_scrub.begin();
+                                if let Some(fraction) = this.volume_scrub.fraction(event.position.x)
+                                {
+                                    let volume = panel::fraction_volume(fraction, ceiling);
+                                    this.state
+                                        .player
+                                        .update(cx, |player, cx| player.set_volume(volume, cx));
+                                }
+                                cx.notify();
+                            },
+                        ),
                     )
                     .child(
                         canvas(
@@ -863,13 +868,15 @@ impl TransportPanel {
                                 move |bounds, _, _| scrub.set_bounds(bounds)
                             },
                             move |bounds, _, window, _| {
-                                panel::paint_slider(volume, muted, look, bounds, window);
+                                panel::paint_volume_slider(
+                                    volume, ceiling, muted, look, bounds, window,
+                                );
                                 panel::scrub_on_paint(&scrub, window, {
                                     let player = player.clone();
                                     move |fraction, cx| {
-                                        player.update(cx, |player, cx| {
-                                            player.set_volume(fraction, cx)
-                                        })
+                                        let volume = panel::fraction_volume(fraction, ceiling);
+                                        player
+                                            .update(cx, |player, cx| player.set_volume(volume, cx))
                                     }
                                 });
                             },

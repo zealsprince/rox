@@ -1842,7 +1842,7 @@ fn settings_file_carries_only_preferences() {
         "tag_editor",
         "queue_view",
         "session",
-        "volume",
+        "\"volume\"",
         "muted",
         "shuffle",
         "last_queue",
@@ -1856,6 +1856,13 @@ fn settings_file_carries_only_preferences() {
     ] {
         assert!(!json.contains(key), "settings.json still carries {key}");
     }
+}
+
+// No test turns Volume Boost on, so its running copy is the default here.
+#[test]
+fn volume_boost_starts_off_and_holds_the_ceiling_at_100_percent() {
+    assert!(!Settings::default().volume_boost);
+    assert_eq!(volume_ceiling(), 1.0);
 }
 
 #[test]

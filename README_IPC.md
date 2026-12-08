@@ -47,7 +47,7 @@ did without a second round trip.
 | `transport.status`                                         |                                               | playing, position, duration, volume, mute, A-B section, queue revision, and the current track as a [track row](#track-rows) |
 | `transport.toggle` `.play` `.pause` `.next` `.prev` `.stop` |                                               | status                                                                 |
 | `transport.seek`                                           | `{"to": secs}` or `{"by": secs}`              | status                                                                 |
-| `transport.set_volume`                                     | `{"volume": 0..2}`                            | status                                                                 |
+| `transport.set_volume`                                     | `{"volume": 0..1}`, 0..2 with Volume Boost    | status                                                                 |
 | `transport.ab`                                             | `{"action": "mark"/"clear"}` or `{"a": secs, "b": secs}` | status                                                      |
 | `queue.list`                                               |                                               | every entry with its stable id, path, explicit flag, current marker, and its track row under `track` |
 | `queue.add`                                                | `{"paths": [..], "mode": "end"/"next"/"now"}` | `{"queued": n}`                                                        |
@@ -349,7 +349,7 @@ commands:
   toggle | play | pause      the deck
   next | prev | stop
   seek <secs|+secs|-secs>    absolute, or relative when signed
-  volume <0..2>
+  volume <0..1>               up to 2 with Volume Boost on
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids

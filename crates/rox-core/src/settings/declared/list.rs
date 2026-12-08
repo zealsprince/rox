@@ -324,6 +324,19 @@ pub static TRACK_NOTIFICATIONS: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static VOLUME_BOOST: Toggle<Settings> = Toggle {
+    name: "volume_boost",
+    label: "settings-audio-volume-boost",
+    search: &["volume", "boost", "louder", "gain", "200"],
+    shape: (),
+    get: |s| s.volume_boost,
+    put: |s, on| s.volume_boost = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static DESIGN_MODE: Toggle<Settings> = Toggle {
     name: "design_mode",
     label: "settings-appearance-design-mode",
@@ -364,6 +377,7 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &BREAK_HARD_LINKS,
     &QUIT_TO_TRAY,
     &TRACK_NOTIFICATIONS,
+    &VOLUME_BOOST,
     &DESIGN_MODE,
     &RESIZE_LOCK,
 ];

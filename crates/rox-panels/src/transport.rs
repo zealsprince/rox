@@ -22,10 +22,7 @@ pub(crate) fn volume_wheel(player: &Entity<Player>, event: &ScrollWheelEvent, cx
         ScrollDelta::Lines(lines) => lines.y,
         ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
     };
-    player.update(cx, |player, cx| {
-        let volume = (player.volume() + lines / 3.0 * 0.05).clamp(0.0, 1.0);
-        player.set_volume(volume, cx);
-    });
+    player.update(cx, |player, cx| player.nudge_volume(lines / 3.0 * 0.05, cx));
 }
 
 macro_rules! transport_panel {

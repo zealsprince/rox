@@ -1261,6 +1261,8 @@ settings-audio-section-playback = Playback
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = Transport
     .description = Start and stop without leaving this page, since every setting below is judged by ear
+settings-audio-volume-boost = Volume Boost
+    .description = Let the volume go past 100%, up to 200%. Above 100% loud tracks can distort, since nothing holds the level back
 
 ## Settings: integrations
 

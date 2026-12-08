@@ -91,6 +91,65 @@ pub fn paint_slider(
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
+    paint_slider_marked(fraction, None, dimmed, look, bounds, window);
+}
+
+/// Where 100% sits on a volume slider that reaches past it.
+pub const VOLUME_UNITY: f32 = 0.75;
+
+/// A volume's place on its slider. Under a ceiling of 100% that's the volume itself; above it,
+/// 0 to 100% takes the first three quarters and the boost the last quarter.
+pub fn volume_fraction(volume: f32, ceiling: f32) -> f32 {
+    if ceiling <= 1.0 {
+        return volume.clamp(0.0, 1.0);
+    }
+
+    let fraction = if volume <= 1.0 {
+        volume * VOLUME_UNITY
+    } else {
+        VOLUME_UNITY + (volume - 1.0) / (ceiling - 1.0) * (1.0 - VOLUME_UNITY)
+    };
+    fraction.clamp(0.0, 1.0)
+}
+
+/// The volume at a place on its slider, the inverse of `volume_fraction`.
+pub fn fraction_volume(fraction: f32, ceiling: f32) -> f32 {
+    let fraction = fraction.clamp(0.0, 1.0);
+    if ceiling <= 1.0 {
+        return fraction;
+    }
+
+    if fraction <= VOLUME_UNITY {
+        fraction / VOLUME_UNITY
+    } else {
+        1.0 + (fraction - VOLUME_UNITY) / (1.0 - VOLUME_UNITY) * (ceiling - 1.0)
+    }
+}
+
+/// With boost allowed, a tick marks 100% and the fill past it is red. The warning tone is amber,
+/// which the stock dark accent is too, so it wouldn't show there. Without boost,
+/// it's the plain slider.
+pub fn paint_volume_slider(
+    volume: f32,
+    ceiling: f32,
+    dimmed: bool,
+    look: tokens::SliderLook,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let unity = (ceiling > 1.0).then_some(VOLUME_UNITY);
+    let fraction = volume_fraction(volume, ceiling);
+    paint_slider_marked(fraction, unity, dimmed, look, bounds, window);
+}
+
+fn paint_slider_marked(
+    fraction: f32,
+    unity: Option<f32>,
+    dimmed: bool,
+    look: tokens::SliderLook,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let track_h = tokens::SLIDER_TRACK_H;
     let knob = if look.knob { tokens::SLIDER_KNOB } else { 0.0 };
 
@@ -100,7 +159,8 @@ pub fn paint_slider(
         return;
     }
 
-    let knob_x = knob / 2.0 + fraction.clamp(0.0, 1.0) * (w - knob);
+    let at = |fraction: f32| knob / 2.0 + fraction.clamp(0.0, 1.0) * (w - knob);
+    let knob_x = at(fraction);
     let track_y = bounds.origin.y + px((h - track_h) / 2.0);
     let track_r = px(look.rounding.min(track_h / 2.0));
 
@@ -113,20 +173,52 @@ pub fn paint_slider(
     );
 
     let dimmed_fill = if look.knob { 0x33 } else { 0x80 };
+    let tone = |color| match dimmed {
+        true => palette::alpha(color, dimmed_fill),
+        false => color,
+    };
     window.paint_quad(
         fill(
             Bounds::new(
                 point(bounds.origin.x, track_y),
                 size(px(knob_x), px(track_h)),
             ),
-            if dimmed {
-                palette::alpha(palette::accent(), dimmed_fill)
-            } else {
-                palette::accent()
-            },
+            tone(palette::accent()),
         )
         .corner_radii(track_r.min(px(knob_x / 2.0))),
     );
+
+    if let Some(unity) = unity {
+        let unity_x = at(unity);
+
+        // The boost part of the fill, over the plain fill it extends.
+        if knob_x > unity_x {
+            let boost_w = knob_x - unity_x;
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        point(bounds.origin.x + px(unity_x), track_y),
+                        size(px(boost_w), px(track_h)),
+                    ),
+                    tone(palette::tone_bad()),
+                )
+                .corner_radii(track_r.min(px(boost_w / 2.0))),
+            );
+        }
+
+        let tick_w = 2.0;
+        let tick_h = (track_h * 3.0).min(h);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(
+                    bounds.origin.x + px(unity_x - tick_w / 2.0),
+                    bounds.origin.y + px((h - tick_h) / 2.0),
+                ),
+                size(px(tick_w), px(tick_h)),
+            ),
+            palette::text_muted(),
+        ));
+    }
 
     if !look.knob {
         return;
@@ -449,7 +541,32 @@ pub fn scrub_on_paint(
 
 #[cfg(test)]
 mod tests {
-    use super::{FlickState, ScrubState, forget_press_scrub, press_scrubs};
+    use super::{
+        FlickState, ScrubState, VOLUME_UNITY, forget_press_scrub, fraction_volume, press_scrubs,
+        volume_fraction,
+    };
+
+    #[test]
+    fn without_boost_the_volume_slider_is_the_volume() {
+        for volume in [0.0, 0.25, 0.5, 1.0] {
+            assert_eq!(volume_fraction(volume, 1.0), volume);
+            assert_eq!(fraction_volume(volume, 1.0), volume);
+        }
+        assert_eq!(volume_fraction(1.5, 1.0), 1.0);
+    }
+
+    #[test]
+    fn with_boost_100_percent_sits_at_three_quarters() {
+        assert_eq!(volume_fraction(1.0, 2.0), VOLUME_UNITY);
+        assert_eq!(volume_fraction(0.5, 2.0), 0.375);
+        assert_eq!(volume_fraction(1.5, 2.0), 0.875);
+        assert_eq!(volume_fraction(2.0, 2.0), 1.0);
+
+        for volume in [0.0, 0.3, 1.0, 1.2, 2.0] {
+            let back = fraction_volume(volume_fraction(volume, 2.0), 2.0);
+            assert!((back - volume).abs() < 1e-5, "{volume} came back as {back}");
+        }
+    }
 
     #[test]
     fn a_scrub_claims_the_press_it_began_on() {

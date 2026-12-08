@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_design::palette;
 
-use super::{GainModeSetting, declared};
+use super::{GainModeSetting, VOLUME_BOOST_MAX, declared};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -348,6 +348,15 @@ pub fn quit_to_tray() -> bool {
 
 pub fn track_notifications() -> bool {
     declared::TRACK_NOTIFICATIONS.now()
+}
+
+/// The loudest any control may set. Past 100% is boost, and only with the setting on.
+pub fn volume_ceiling() -> f32 {
+    if declared::VOLUME_BOOST.now() {
+        VOLUME_BOOST_MAX
+    } else {
+        1.0
+    }
 }
 
 static PLUGINS_ENABLED: AtomicBool = AtomicBool::new(false);

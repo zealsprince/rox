@@ -1244,6 +1244,8 @@ settings-audio-section-playback = Lecture
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = Transport
     .description = Lancer et arrêter sans quitter cette page, puisque chaque réglage ci-dessous se juge à l'oreille
+settings-audio-volume-boost = Amplification du volume
+    .description = Laisse le volume dépasser 100 %, jusqu'à 200 %. Au-delà de 100 %, les morceaux forts peuvent saturer, car rien ne retient le niveau
 
 ## Settings: integrations
 settings-integrations-discord-enable = Activer la présence enrichie

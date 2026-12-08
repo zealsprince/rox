@@ -1207,6 +1207,8 @@ settings-audio-section-playback = 再生
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = 再生操作
     .description = 下の設定はどれも耳で判断するものなので、このページを離れずに再生と停止ができる
+settings-audio-volume-boost = 音量ブースト
+    .description = 音量を 100% より上、200% まで上げられるようにする。100% を超えると、レベルを抑えるものがないため大きな曲は歪むことがある
 
 ## Settings: integrations
 settings-integrations-discord-enable = リッチプレゼンスを有効にする

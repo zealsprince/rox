@@ -412,10 +412,9 @@ pub(super) const VOLUME_STEP: f32 = 0.05;
 
 pub(super) fn nudge_volume(delta: f32, cx: &mut App) {
     with_front_workspace(cx, move |ws, _, cx| {
-        ws.state.player.update(cx, |player, cx| {
-            let volume = (player.volume() + delta).clamp(0.0, 1.0);
-            player.set_volume(volume, cx);
-        });
+        ws.state
+            .player
+            .update(cx, |player, cx| player.nudge_volume(delta, cx));
     });
 }
 

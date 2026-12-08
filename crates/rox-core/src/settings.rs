@@ -186,6 +186,7 @@ pub struct Settings {
     pub live_buffer_secs: u32,
     pub quit_to_tray: bool,
     pub track_notifications: bool,
+    pub volume_boost: bool,
     pub design_mode: bool,
     pub resize_lock: bool,
     pub check_updates: bool,
@@ -438,6 +439,9 @@ pub struct UpdateCache {
 }
 
 pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;
+
+/// Volume Boost's ceiling, and every stored volume's outer bound.
+pub const VOLUME_BOOST_MAX: f32 = 2.0;
 
 pub const DEFAULT_STEP_MS: f32 = 25.0;
 
@@ -1605,6 +1609,7 @@ impl Default for Settings {
             live_buffer_secs: DEFAULT_LIVE_BUFFER_SECS,
             quit_to_tray: false,
             track_notifications: false,
+            volume_boost: false,
             design_mode: true,
             resize_lock: false,
             check_updates: true,
@@ -1706,7 +1711,7 @@ impl Settings {
 
         let mut changed = fix(&mut self.session.volume, |volume| {
             if volume.is_finite() {
-                volume.clamp(0.0, 2.0)
+                volume.clamp(0.0, VOLUME_BOOST_MAX)
             } else {
                 1.0
             }

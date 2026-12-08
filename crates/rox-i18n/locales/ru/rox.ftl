@@ -1236,6 +1236,8 @@ settings-audio-section-playback = Воспроизведение
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = Транспорт
     .description = Запуск и остановка не выходя с этой страницы, ведь каждую настройку ниже судят на слух
+settings-audio-volume-boost = Усиление громкости
+    .description = Позволяет поднять громкость выше 100 %, до 200 %. Выше 100 % громкие треки могут искажаться, потому что уровень ничем не сдерживается
 
 ## Settings: integrations
 settings-integrations-discord-enable = Включить Rich Presence

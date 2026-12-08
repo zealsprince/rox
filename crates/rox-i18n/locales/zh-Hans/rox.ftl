@@ -1207,6 +1207,8 @@ settings-audio-section-playback = 播放
 settings-audio-section-replaygain = ReplayGain
 settings-audio-transport = 播放控制
     .description = 不用离开这一页就能起停，因为下面每一项设置都得用耳朵判断
+settings-audio-volume-boost = 音量增强
+    .description = 让音量超过 100%，最高到 200%。超过 100% 时响亮的曲目可能失真，因为没有东西压住电平
 
 ## Settings: integrations
 settings-integrations-discord-enable = 启用 Rich Presence

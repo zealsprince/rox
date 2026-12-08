@@ -72,7 +72,7 @@ commands:
                              edge, since a broadcast has no position
   seek live [secs]           a station only: jump to the live edge, or that
                              many seconds behind it
-  volume <0..2>
+  volume <0..1>               up to 2 with Volume Boost on
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids
@@ -252,7 +252,9 @@ fn run(
             }
         }
         "volume" => {
-            let arg = args.first().ok_or("volume takes a level, 0 to 2")?;
+            let arg = args
+                .first()
+                .ok_or("volume takes a level, 0 to 1, or up to 2 with Volume Boost on")?;
             let volume: f64 = arg.parse().map_err(|_| format!("not a level: {arg}"))?;
             ("transport.set_volume".into(), json!({ "volume": volume }))
         }

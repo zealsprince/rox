@@ -161,6 +161,59 @@ pub fn count_coverage(
     })
 }
 
+/// What the Stats window shows from the listen history: about 50 ms of queries on 100,000
+/// listens, rerun on every play while the window is open.
+#[derive(Clone, Default)]
+pub struct ListenStats {
+    pub week: u64,
+    pub month: u64,
+    pub year: u64,
+    pub total: u64,
+    pub range_total: u64,
+    pub imported: u64,
+    pub bars: Vec<u64>,
+    pub artists: Vec<listens::NamePlays>,
+    pub albums: Vec<listens::NamePlays>,
+    pub genres: Vec<listens::NamePlays>,
+    pub top_tracks: Vec<listens::TrackPlays>,
+    pub recents: Vec<listens::TrackPlays>,
+}
+
+/// The window's own query shapes: `since`/`until` for the range, `chart` as
+/// (since, bucket, end) for the histogram, and the row limits.
+pub struct ListenAsk {
+    pub now: i64,
+    pub since: i64,
+    pub until: i64,
+    pub chart: (i64, i64, i64),
+    pub names: usize,
+    pub genres: usize,
+    pub recents: usize,
+    pub fold: bool,
+}
+
+pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<ListenStats> {
+    const DAY: i64 = 86_400;
+    let (since, until) = (ask.since, ask.until);
+    let rollup = |by, limit| listens::rollup(conn, by, since, until, limit, ask.fold);
+    let (chart_since, bucket, chart_end) = ask.chart;
+
+    Ok(ListenStats {
+        week: listens::count_between(conn, ask.now - 7 * DAY, i64::MAX)?,
+        month: listens::count_between(conn, ask.now - 30 * DAY, i64::MAX)?,
+        year: listens::count_between(conn, ask.now - 365 * DAY, i64::MAX)?,
+        total: listens::count_between(conn, 0, i64::MAX)?,
+        range_total: listens::count_between(conn, since, until)?,
+        imported: listens::tally(conn)?.imported,
+        bars: listens::histogram(conn, chart_since, bucket, chart_end, until)?,
+        artists: rollup(listens::Rollup::Artist, ask.names)?,
+        albums: rollup(listens::Rollup::Album, ask.names)?,
+        genres: rollup(listens::Rollup::Genre, ask.genres)?,
+        top_tracks: listens::top_tracks(conn, since, until, ask.names)?,
+        recents: listens::recent(conn, since, until, ask.recents)?,
+    })
+}
+
 /// inotify's per-user `max_user_watches` is shared with every watching app,
 /// so the library claims at most half. None off Linux.
 pub fn watch_limit_dirs() -> Option<u64> {
@@ -3399,8 +3452,8 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Failed, First, LAUNCH_WAIT, Library, Phase, Touched, briefly, count_coverage, keys_from,
-        read_failed, resolve_m3u_entry, watch_sync,
+        Failed, First, LAUNCH_WAIT, Library, ListenAsk, Phase, Touched, briefly, count_coverage,
+        keys_from, listen_stats, read_failed, resolve_m3u_entry, watch_sync,
     };
     use rox_library::exclude::Exclusions;
     use rox_library::store;
@@ -3459,6 +3512,90 @@ mod tests {
         assert_eq!(counted.gain, library.replaygain_breakdown());
         assert_eq!(counted.bpm, library.bpm_breakdown());
         assert_eq!(counted.recordings, Some(library.unidentified_recordings()));
+    }
+
+    #[test]
+    fn the_listen_stats_match_the_librarys_own_reads() {
+        use rox_library::listens::{self, Listen, NamePlays, Rollup, TrackPlays};
+
+        const DAY: i64 = 86_400;
+        let now = 1_800_000_000;
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+
+        // Listens spread over two years, across three artists and two genres.
+        for i in 0..400i64 {
+            let listen = Listen {
+                track_id: 0,
+                played_at: now - i * 2 * DAY + i,
+                title: format!("t{}", i % 7),
+                artist: ["A", "B", "C"][(i % 3) as usize].into(),
+                album: format!("al{}", i % 5),
+                genre: ["Rock", "Jazz"][(i % 2) as usize].into(),
+                path: format!("/m/{}.flac", i % 7),
+            };
+            listens::append(&conn, &listen).unwrap();
+        }
+
+        let ask = ListenAsk {
+            now,
+            since: now - 30 * DAY,
+            until: i64::MAX,
+            chart: (now - 30 * DAY, DAY, now),
+            names: 10,
+            genres: 8,
+            recents: 50,
+            fold: true,
+        };
+        let stats = listen_stats(&conn, &ask).unwrap();
+        assert_eq!(stats.total, 400);
+        assert!(stats.range_total > 0 && !stats.recents.is_empty());
+
+        let names = |rows: &[NamePlays]| -> Vec<(String, u64)> {
+            rows.iter().map(|r| (r.name.clone(), r.plays)).collect()
+        };
+        let tracks = |rows: &[TrackPlays]| -> Vec<(String, u64, i64)> {
+            rows.iter()
+                .map(|r| (r.title.clone(), r.plays, r.last_played))
+                .collect()
+        };
+
+        // The synchronous reads the Stats window made before, one per field.
+        let library = Library::loaded_at(db);
+        let (since, until) = (ask.since, ask.until);
+        assert_eq!(stats.week, library.listens_since(now - 7 * DAY));
+        assert_eq!(stats.month, library.listens_since(now - 30 * DAY));
+        assert_eq!(stats.year, library.listens_since(now - 365 * DAY));
+        assert_eq!(stats.total, library.listens_since(0));
+        assert_eq!(stats.range_total, library.listens_between(since, until));
+        assert_eq!(stats.imported, library.listens_tally().imported);
+        assert_eq!(
+            stats.bars,
+            library.listen_histogram(now - 30 * DAY, DAY, now, until)
+        );
+        for (got, by, limit) in [
+            (&stats.artists, Rollup::Artist, 10),
+            (&stats.albums, Rollup::Album, 10),
+            (&stats.genres, Rollup::Genre, 8),
+        ] {
+            let old = library.listen_rollup(by, since, until, limit);
+            assert_eq!(names(got), names(&old));
+        }
+        assert_eq!(
+            tracks(&stats.top_tracks),
+            tracks(&library.top_tracks(since, until, 10))
+        );
+        assert_eq!(
+            tracks(&stats.recents),
+            tracks(&library.recent_listens(since, until, 50))
+        );
+
+        // The grid's last-played labels read the same map the Library handed out.
+        let last_played = listens::last_played(&conn).unwrap();
+        assert!(!last_played.is_empty());
+        assert_eq!(last_played, library.last_played());
     }
 
     const SCAN: Phase = Phase::Scanning {

@@ -21,10 +21,13 @@ use rox_core::settings::{Settings, StatsWindowState};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::charts;
+use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, dialog_button, section};
 use rox_services::backdrop::WindowBackdrop;
-use rox_services::catalog::{Library, LibraryEvent, LocalCopy};
+use rox_services::catalog::{
+    Library, LibraryEvent, ListenAsk, ListenStats, LocalCopy, listen_stats,
+};
 use rox_services::history::HistoryEvent;
 use rox_services::thumbs::Thumb;
 use rox_services::{plugins, unknown_resolver};
@@ -96,6 +99,23 @@ impl StatsRange {
             "month" => StatsRange::Month,
             "week" => StatsRange::Week,
             _ => StatsRange::All,
+        }
+    }
+
+    /// The histogram's (since, bucket, end): All spans from the first listen.
+    fn chart(self, now: i64, first: Option<i64>) -> (i64, i64, i64) {
+        match self {
+            StatsRange::Week => (now - 7 * DAY, DAY / 4, now),
+            StatsRange::Month => (now - 30 * DAY, DAY, now),
+            StatsRange::Year => (now - 365 * DAY, 7 * DAY, now),
+            StatsRange::All => match first {
+                Some(first) if first < now => {
+                    let span = (now - first).max(DAY);
+                    (first, (span / 48).max(DAY), now)
+                }
+                _ => (now - 30 * DAY, DAY, now),
+            },
+            StatsRange::Span { since, until } => (since, ((until - since) / 24).max(60), until - 1),
         }
     }
 
@@ -218,6 +238,7 @@ struct StatsWindow {
     state: AppState,
     range: StatsRange,
     data: StatsData,
+    listened_read: LibraryRead,
     bar_hover: charts::BarHover,
     clearing: bool,
     dialog_focus: FocusHandle,
@@ -266,6 +287,7 @@ impl StatsWindow {
             state,
             range,
             data: StatsData::default(),
+            listened_read: LibraryRead::default(),
             bar_hover: charts::BarHover::default(),
             clearing: false,
             dialog_focus: cx.focus_handle(),
@@ -281,49 +303,61 @@ impl StatsWindow {
         this
     }
 
+    /// Every query runs off the UI thread: the window rereads on each play while it's open.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let since = self.range.since(now);
-        let until = self.range.until();
-        let library = self.state.library.read(cx);
+        let range = self.range;
+        let fold = rox_core::settings::fold_case();
+        let library = self.state.library.clone();
 
-        let (chart_since, bucket, chart_end) = match self.range {
-            StatsRange::Week => (now - 7 * DAY, DAY / 4, now),
-            StatsRange::Month => (now - 30 * DAY, DAY, now),
-            StatsRange::Year => (now - 365 * DAY, 7 * DAY, now),
-            StatsRange::All => match library.first_listen() {
-                Some(first) if first < now => {
-                    let span = (now - first).max(DAY);
-                    (first, (span / 48).max(DAY), now)
-                }
-                _ => (now - 30 * DAY, DAY, now),
+        self.listened_read.read(
+            &library,
+            "stats",
+            cx,
+            |this| &mut this.listened_read,
+            move |conn| {
+                let chart = range.chart(now, listens::earliest(conn)?);
+                let ask = ListenAsk {
+                    now,
+                    since: range.since(now),
+                    until: range.until(),
+                    chart,
+                    names: TOP_NAMES,
+                    genres: TOP_GENRES,
+                    recents: RECENT_ROWS,
+                    fold,
+                };
+                Ok((chart, listen_stats(conn, &ask)?))
             },
-            StatsRange::Span { since, until } => (since, ((until - since) / 24).max(60), until - 1),
-        };
-        let recents = library.recent_listens(since, until, RECENT_ROWS);
-        let recent_files = local_files(library, &recents);
-        let top_tracks = library.top_tracks(since, until, TOP_NAMES);
-        let top_files = local_files(library, &top_tracks);
+            |this, (chart, stats), cx| this.land(chart, stats, cx),
+        );
+    }
+
+    fn land(&mut self, chart: (i64, i64, i64), stats: ListenStats, cx: &mut Context<Self>) {
+        let library = self.state.library.read(cx);
+        let recent_files = local_files(library, &stats.recents);
+        let top_files = local_files(library, &stats.top_tracks);
+        let (chart_since, bucket, _) = chart;
 
         self.data = StatsData {
-            week: library.listens_since(now - 7 * DAY),
-            month: library.listens_since(now - 30 * DAY),
-            year: library.listens_since(now - 365 * DAY),
-            total: library.listens_since(0),
-            range_total: library.listens_between(since, until),
-            imported: library.listens_tally().imported,
-            bars: library.listen_histogram(chart_since, bucket, chart_end, until),
+            week: stats.week,
+            month: stats.month,
+            year: stats.year,
+            total: stats.total,
+            range_total: stats.range_total,
+            imported: stats.imported,
+            bars: stats.bars,
             chart_since,
             bucket,
-            artists: library.listen_rollup(Rollup::Artist, since, until, TOP_NAMES),
-            albums: library.listen_rollup(Rollup::Album, since, until, TOP_NAMES),
-            genres: library.listen_rollup(Rollup::Genre, since, until, TOP_GENRES),
-            top_tracks,
+            artists: stats.artists,
+            albums: stats.albums,
+            genres: stats.genres,
+            top_tracks: stats.top_tracks,
             top_files,
-            recents,
+            recents: stats.recents,
             recent_files,
             tracks: library.projection().map_or(0, |p| p.browse_len()),
             heap_bytes: library.projection().map_or(0, |p| p.heap_bytes()),
@@ -1368,29 +1402,34 @@ impl Render for StatsWindow {
                     .min_w_0(),
                 )
                 .child(clear_button(self.data.total == 0, cx));
-            let page = div()
-                .flex()
-                .flex_col()
-                .gap(SECTION_GAP)
-                .child(self.listens_section(cx))
-                .child(self.chart_section(cx))
-                .child(self.name_section(
-                    rox_i18n::t_static("stats-section-top-artists"),
-                    Rollup::Artist,
-                    &self.data.artists,
-                    ArtShape::Circle,
-                    cx,
-                ))
-                .child(self.name_section(
-                    rox_i18n::t_static("stats-section-top-albums"),
-                    Rollup::Album,
-                    &self.data.albums,
-                    ArtShape::Square,
-                    cx,
-                ))
-                .child(self.track_section(cx))
-                .child(self.genre_section(&self.data.genres, cx))
-                .child(self.recents_section(cx));
+            let page = div().flex().flex_col().gap(SECTION_GAP);
+            let page = if !self.listened_read.landed() {
+                page.child(
+                    div()
+                        .text_color(palette::text_muted())
+                        .child(rox_i18n::t!("library-wait-loading")),
+                )
+            } else {
+                page.child(self.listens_section(cx))
+                    .child(self.chart_section(cx))
+                    .child(self.name_section(
+                        rox_i18n::t_static("stats-section-top-artists"),
+                        Rollup::Artist,
+                        &self.data.artists,
+                        ArtShape::Circle,
+                        cx,
+                    ))
+                    .child(self.name_section(
+                        rox_i18n::t_static("stats-section-top-albums"),
+                        Rollup::Album,
+                        &self.data.albums,
+                        ArtShape::Square,
+                        cx,
+                    ))
+                    .child(self.track_section(cx))
+                    .child(self.genre_section(&self.data.genres, cx))
+                    .child(self.recents_section(cx))
+            };
 
             div()
                 .size_full()

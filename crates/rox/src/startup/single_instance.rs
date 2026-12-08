@@ -80,12 +80,17 @@ pub fn claim(args: &LaunchArgs) -> Option<Server> {
     let paths = socket_paths();
     let payload = serde_json::to_vec(&Launch::new(args)).unwrap_or_default();
     for path in &paths {
-        match hand_off(path, &payload, ANSWER_WAIT) {
+        match hand_off_settled(path, &payload, ANSWER_WAIT, RETRY_PAUSE) {
             HandOff::Taken => return None,
             HandOff::Nobody => {}
 
             // Starting beside it would put two rox on one data folder, the thing the guard is for.
             HandOff::Silent(pid) => crate::startup::no_window::give_up(|| not_answering(pid)),
+            HandOff::Older => crate::startup::refusal::show(
+                crate::startup::refusal::Refusal::OlderRunning,
+                rox_core::settings::data_dir_unmade(),
+            ),
+            HandOff::Closed => unreachable!("a settled hand-off never ends closed"),
         }
     }
 
@@ -105,9 +110,23 @@ pub fn claim(args: &LaunchArgs) -> Option<Server> {
 #[cfg(unix)]
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a launch waits after the socket closed without an answer before it asks again. A rox 2
+/// that's quitting has removed its socket by then.
+#[cfg(unix)]
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// The running rox's answer once it has taken a launch.
 #[cfg(unix)]
 const TAKEN: &[u8] = b"ok\n";
+
+/// The answer of a rox 2 that's quitting: it hasn't taken the launch.
+#[cfg(unix)]
+const LEAVING: &[u8] = b"bye\n";
+
+/// What the retry sends. 1.x adopts whatever it reads, so the files go across once, and a launch
+/// with nothing in it only raises its window.
+#[cfg(unix)]
+const PROBE: &[u8] = br#"{"enqueue":true,"files":[]}"#;
 
 #[cfg(unix)]
 #[derive(Debug, PartialEq)]
@@ -119,6 +138,38 @@ enum HandOff {
 
     /// A rox holds the socket but didn't answer in time, the peer's process id with it when known.
     Silent(Option<u32>),
+
+    /// The socket closed without an answer, or said it's quitting.
+    Closed,
+
+    /// Closed on the retry too: a rox from before the answer, most likely 1.x.
+    Older,
+}
+
+/// One retry after a closed socket, so a rox 2 caught quitting isn't taken for an older one.
+#[cfg(unix)]
+fn hand_off_settled(
+    path: &Path,
+    payload: &[u8],
+    wait: std::time::Duration,
+    pause: std::time::Duration,
+) -> HandOff {
+    let first = hand_off(path, payload, wait);
+    if first != HandOff::Closed {
+        return first;
+    }
+
+    std::thread::sleep(pause);
+    match hand_off(path, PROBE, wait) {
+        HandOff::Closed => HandOff::Older,
+
+        // A rox 2 came up in the pause and took the probe, so it still needs the launch.
+        HandOff::Taken => match hand_off(path, payload, wait) {
+            HandOff::Closed => HandOff::Older,
+            answer => answer,
+        },
+        answer => answer,
+    }
 }
 
 #[cfg(unix)]
@@ -137,16 +188,20 @@ fn hand_off(path: &Path, payload: &[u8], wait: std::time::Duration) -> HandOff {
     }
 
     // A connect and a write both land in the socket's backlog even when the rox behind it is
-    // stopped, so only a reply says it's alive. A build from before the reply reads the payload
-    // and closes without one, which arrives as an empty read and counts as taken.
+    // stopped, so only a reply says it's alive. An older rox reads the payload and closes without
+    // one, and so does a rox 2 that's going away.
     let _ = stream.set_read_timeout(Some(wait));
-    let mut answer = [0; TAKEN.len()];
-    match stream.read(&mut answer) {
-        Ok(_) => HandOff::Taken,
-        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            HandOff::Silent(peer_pid(&stream))
-        }
-        Err(_) => HandOff::Nobody,
+    let mut answer = Vec::new();
+    let read = (&stream)
+        .take(LEAVING.len() as u64)
+        .read_to_end(&mut answer);
+    match read {
+        Err(err) if answer.is_empty() => match err.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => HandOff::Silent(peer_pid(&stream)),
+            _ => HandOff::Nobody,
+        },
+        _ if answer.is_empty() || answer.starts_with(LEAVING) => HandOff::Closed,
+        _ => HandOff::Taken,
     }
 }
 
@@ -260,7 +315,9 @@ pub fn serve(server: Server, cx: &mut App) {
             }
             match serde_json::from_slice::<Launch>(&payload) {
                 Ok(launch) => {
-                    if tx.send_blocking((launch, stream)).is_err() {
+                    if let Err(refused) = tx.send_blocking((launch, stream)) {
+                        let (_, mut stream) = refused.into_inner();
+                        let _ = stream.write_all(LEAVING);
                         break;
                     }
                 }
@@ -271,6 +328,7 @@ pub fn serve(server: Server, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok((launch, mut stream)) = launches.recv().await {
             if cx.update(|cx| adopt(launch, cx)).is_err() {
+                let _ = stream.write_all(LEAVING);
                 break;
             }
 
@@ -442,12 +500,105 @@ mod tests {
         }
 
         #[test]
-        fn an_older_rox_closing_without_an_answer_still_took_it() {
+        fn closing_without_an_answer_is_closed() {
             let path = scratch("older");
             let rox = running(&path, false);
 
-            assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Taken);
+            assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Closed);
             rox.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+        }
+
+        const PAUSE: Duration = Duration::from_millis(100);
+
+        /// A peer that takes one connection per answer, reads the launch and replies with the
+        /// answer (nothing for `None`), then lets go of the socket.
+        fn peer(
+            path: &Path,
+            answers: Vec<Option<&'static [u8]>>,
+        ) -> std::thread::JoinHandle<Vec<Vec<u8>>> {
+            let listener = UnixListener::bind(path).unwrap();
+
+            std::thread::spawn(move || {
+                let mut launches = Vec::new();
+                for answer in answers {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut payload = Vec::new();
+                    stream.read_to_end(&mut payload).unwrap();
+                    if let Some(answer) = answer {
+                        stream.write_all(answer).unwrap();
+                    }
+                    launches.push(payload);
+                }
+                launches
+            })
+        }
+
+        #[test]
+        fn no_answer_then_gone_starts_normally() {
+            let path = scratch("quitting");
+            let rox = peer(&path, vec![None]);
+
+            assert_eq!(
+                hand_off_settled(&path, b"{}", SHORT, PAUSE),
+                HandOff::Nobody
+            );
+            assert_eq!(rox.join().unwrap(), [b"{}".to_vec()]);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn no_answer_twice_is_an_older_rox() {
+            let path = scratch("v1");
+            let rox = peer(&path, vec![None, None]);
+            let started = std::time::Instant::now();
+
+            assert_eq!(hand_off_settled(&path, b"{}", SHORT, PAUSE), HandOff::Older);
+
+            // The retry is the only wait: the older rox closes as soon as it has read.
+            let took = started.elapsed();
+            assert!(took >= PAUSE && took < PAUSE + SHORT, "{took:?}");
+            assert_eq!(
+                rox.join().unwrap(),
+                [b"{}".to_vec(), PROBE.to_vec()],
+                "the files go across once"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn bye_then_gone_starts_normally() {
+            let path = scratch("bye");
+            let rox = peer(&path, vec![Some(LEAVING)]);
+
+            assert_eq!(
+                hand_off_settled(&path, b"{}", SHORT, PAUSE),
+                HandOff::Nobody
+            );
+            rox.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn ok_is_taken_at_once() {
+            let path = scratch("ok");
+            let rox = peer(&path, vec![Some(TAKEN)]);
+            let started = std::time::Instant::now();
+
+            assert_eq!(hand_off_settled(&path, b"{}", SHORT, PAUSE), HandOff::Taken);
+            assert!(started.elapsed() < PAUSE);
+            assert_eq!(rox.join().unwrap().len(), 1);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn a_hung_peer_is_still_silent() {
+            let path = scratch("hung");
+            let _listener = UnixListener::bind(&path).unwrap();
+
+            let answer = hand_off_settled(&path, b"{}", SHORT, PAUSE);
+
+            assert!(matches!(answer, HandOff::Silent(_)), "{answer:?}");
             let _ = std::fs::remove_file(&path);
         }
 

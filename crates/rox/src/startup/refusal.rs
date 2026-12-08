@@ -19,6 +19,11 @@ pub enum Refusal {
     Older,
     Newer,
     Backup(String),
+
+    /// The socket took a launch twice without an answer, so the rox holding the folder is older
+    /// than the reply. That's all it proves. Only the unix socket reports it.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    OlderRunning,
 }
 
 impl Refusal {
@@ -35,6 +40,7 @@ impl Refusal {
             Refusal::Older => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
             Refusal::Backup(_) => rox_i18n::t!("launch-refused-backup-title"),
+            Refusal::OlderRunning => rox_i18n::t!("launch-refused-running-title"),
         }
     }
 
@@ -47,10 +53,12 @@ impl Refusal {
                 version = LAST_V1,
                 reason = reason.clone()
             ),
+            Refusal::OlderRunning => rox_i18n::t!("launch-refused-running"),
         }
     }
 
-    /// The button's label and the page it opens. A failed backup has no rox to send anyone to.
+    /// The button's label and the page it opens. A failed backup or a running rox has no rox to
+    /// send anyone to.
     fn link(&self) -> Option<(SharedString, String)> {
         match self {
             Refusal::Older => Some((
@@ -61,7 +69,7 @@ impl Refusal {
                 rox_i18n::t!("launch-refused-get-latest"),
                 release::releases_page(),
             )),
-            Refusal::Backup(_) => None,
+            Refusal::Backup(_) | Refusal::OlderRunning => None,
         }
     }
 
@@ -214,6 +222,7 @@ mod tests {
         let (_, url) = Refusal::Older.link().unwrap();
         assert!(url.ends_with(&format!("/releases/tag/v{LAST_V1}")), "{url}");
         assert!(Refusal::Backup("full".into()).link().is_none());
+        assert!(Refusal::OlderRunning.link().is_none());
     }
 
     #[test]

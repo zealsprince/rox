@@ -1929,18 +1929,16 @@ impl Library {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
-        let now = now_secs();
-        let mut changed = false;
-        for &id in track_ids {
-            for member in links::members(conn, id).unwrap_or_else(|_| vec![id]) {
-                match playlists::set_favourite(conn, member, on, now) {
-                    Ok(()) => changed = true,
-                    Err(e) => log::warn!("library: setting favourite {on} on {member} failed: {e}"),
-                }
-            }
+        if track_ids.is_empty() {
+            return;
         }
-        if changed {
-            cx.emit(LibraryEvent::PlaylistsChanged);
+
+        match playlists::set_favourites(conn, track_ids, on, now_secs()) {
+            Ok(()) => cx.emit(LibraryEvent::PlaylistsChanged),
+            Err(e) => log::warn!(
+                "library: setting favourite {on} on {} tracks failed: {e}",
+                track_ids.len()
+            ),
         }
     }
 
@@ -2973,13 +2971,11 @@ fn share_hearts(conn: &mut Connection, tracks: &[i64]) -> bool {
             .iter()
             .map(|&member| playlists::is_favourite(conn, member).unwrap_or(false))
             .collect();
-        if !hearted.contains(&true) {
+        if !hearted.contains(&true) || !hearted.contains(&false) {
             continue;
         }
 
-        for (&member, _) in group.iter().zip(&hearted).filter(|(_, on)| !**on) {
-            added |= playlists::set_favourite(conn, member, true, now).is_ok();
-        }
+        added |= playlists::set_favourites(conn, &[id], true, now).is_ok();
     }
 
     added

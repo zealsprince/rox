@@ -393,6 +393,28 @@ pub fn set_favourite(
     on: bool,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let tx = crate::store::write_transaction(conn)?;
+    set_favourite_in(&tx, track_id, on, now)?;
+    tx.commit()
+}
+
+/// Hearts or unhearts each track and every track linked to it, all of them or none.
+pub fn set_favourites(
+    conn: &mut Connection,
+    track_ids: &[i64],
+    on: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let tx = crate::store::write_transaction(conn)?;
+    for &id in track_ids {
+        for member in crate::links::members(&tx, id).unwrap_or_else(|_| vec![id]) {
+            set_favourite_in(&tx, member, on, now)?;
+        }
+    }
+    tx.commit()
+}
+
+fn set_favourite_in(conn: &Connection, track_id: i64, on: bool, now: i64) -> rusqlite::Result<()> {
     let fav = ensure_favourites(conn, now)?;
     let member = conn
         .query_row(
@@ -403,7 +425,7 @@ pub fn set_favourite(
         .optional()?
         .is_some();
     match (on, member) {
-        (true, false) => add(conn, fav, &[track_id], now).map(|_| ()),
+        (true, false) => add_in(conn, fav, &[track_id], now).map(|_| ()),
         (false, true) => {
             conn.execute(
                 "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
@@ -429,7 +451,19 @@ pub fn add(
         return Ok(Vec::new());
     }
     let tx = crate::store::write_transaction(conn)?;
-    let mut next: i64 = tx
+    let added = add_in(&tx, playlist_id, track_ids, now)?;
+    tx.commit()?;
+
+    Ok(added)
+}
+
+fn add_in(
+    conn: &Connection,
+    playlist_id: i64,
+    track_ids: &[i64],
+    now: i64,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut next: i64 = conn
         .query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
             [playlist_id],
@@ -438,7 +472,7 @@ pub fn add(
         .unwrap_or(0);
     let mut added_ids: Vec<i64> = Vec::with_capacity(track_ids.len());
     {
-        let mut insert = tx.prepare_cached(
+        let mut insert = conn.prepare_cached(
             "INSERT INTO playlist_tracks
                 (playlist_id, track_id, position, title, artist, album, path, source)
              SELECT ?1, t.id, ?3, t.title, t.artist, t.album, t.path, t.source
@@ -450,26 +484,25 @@ pub fn add(
             let added = insert.execute(rusqlite::params![playlist_id, track_id, next])?;
 
             if added > 0 {
-                added_ids.push(tx.last_insert_rowid());
+                added_ids.push(conn.last_insert_rowid());
                 next += 1;
             }
         }
     }
-    if favourites_id(&tx)? == Some(playlist_id) {
-        dedupe_favourite_members(&tx, playlist_id)?;
+    if favourites_id(conn)? == Some(playlist_id) {
+        dedupe_favourite_members(conn, playlist_id)?;
 
         let alive: std::collections::HashSet<i64> = {
-            let mut stmt = tx.prepare("SELECT id FROM playlist_tracks WHERE playlist_id = ?1")?;
+            let mut stmt = conn.prepare("SELECT id FROM playlist_tracks WHERE playlist_id = ?1")?;
             let rows = stmt.query_map([playlist_id], |row| row.get::<_, i64>(0))?;
             rows.filter_map(Result::ok).collect()
         };
         added_ids.retain(|id| alive.contains(id));
     }
-    tx.execute(
+    conn.execute(
         "UPDATE playlists SET updated = ?2 WHERE id = ?1",
         rusqlite::params![playlist_id, now],
     )?;
-    tx.commit()?;
 
     Ok(added_ids)
 }
@@ -1512,5 +1545,38 @@ mod tests {
         lands_after_the_holder(&path, || remove_members(&mut conn, &added[2..3], 6));
         assert_eq!(ids(&conn, other).unwrap(), vec![tracks[0]]);
         assert_eq!(ids(&conn, list).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_heart_that_fails_part_way_through_a_link_group_changes_none_of_it() {
+        let mut conn = seed();
+        let group = [1, 2, 3];
+        crate::links::link(&mut conn, &group).unwrap();
+        let hearted = |conn: &Connection| -> Vec<bool> {
+            group
+                .iter()
+                .map(|&id| is_favourite(conn, id).unwrap())
+                .collect()
+        };
+
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE INSERT ON playlist_tracks WHEN NEW.track_id = 2
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )
+        .unwrap();
+        assert!(set_favourites(&mut conn, &[1], true, 10).is_err());
+        assert_eq!(hearted(&conn), [false, false, false]);
+
+        conn.execute_batch("DROP TRIGGER refuse").unwrap();
+        set_favourites(&mut conn, &[1], true, 11).unwrap();
+        assert_eq!(hearted(&conn), [true, true, true]);
+
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE DELETE ON playlist_tracks WHEN OLD.track_id = 2
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )
+        .unwrap();
+        assert!(set_favourites(&mut conn, &[3], false, 12).is_err());
+        assert_eq!(hearted(&conn), [true, true, true]);
     }
 }

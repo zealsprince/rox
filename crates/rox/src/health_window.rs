@@ -17,12 +17,14 @@ use rox_design::{palette, tokens};
 use rox_library::duplicates::match_duplicates;
 use rox_library::health::{self, Check};
 use rox_library::projection::Projection;
+use rox_library::rusqlite;
 use rox_library::{art, store};
 use rox_panel_api::charts;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, section};
 use rox_services::backdrop::WindowBackdrop;
-use rox_services::catalog::LibraryEvent;
+use rox_services::catalog::{Coverage, LibraryEvent, count_coverage};
+use rox_services::library_io;
 
 use crate::pass_prompt;
 use crate::quick_play;
@@ -252,9 +254,7 @@ impl Pass {
 }
 
 struct Inputs {
-    gain: store::GainCoverage,
-    bpm: store::BpmCoverage,
-    acoustic: rox_library::embeddings::Coverage,
+    counts: Option<Task<rusqlite::Result<Coverage>>>,
     projection: Option<Arc<Projection>>,
 }
 
@@ -364,12 +364,14 @@ impl HealthWindow {
             }) else {
                 return;
             };
-            let Inputs {
-                gain,
-                bpm,
-                acoustic,
-                projection,
-            } = inputs;
+            let Inputs { counts, projection } = inputs;
+            let counts = match counts {
+                Some(counts) => counts
+                    .await
+                    .inspect_err(|e| log::warn!("health: reading from the library failed: {e}"))
+                    .ok(),
+                None => None,
+            };
             let walked = match projection.clone() {
                 Some(projection) => {
                     cx.background_executor()
@@ -386,6 +388,11 @@ impl HealthWindow {
                 if this.scan_generation != generation {
                     return;
                 }
+                // A library still opening, or a failed read, keeps the counts it showed.
+                let (gain, bpm, acoustic) = match counts {
+                    Some(counted) => (counted.gain, counted.bpm, counted.acoustic),
+                    None => (this.data.gain, this.data.bpm, this.data.acoustic),
+                };
                 this.data = HealthData {
                     gain,
                     bpm,
@@ -400,13 +407,12 @@ impl HealthWindow {
     }
 
     fn inputs(&self, cx: &Context<Self>) -> Inputs {
-        let model = rox_services::acoustic::acoustic_source();
-        let library = self.state.library.read(cx);
+        let model = rox_services::acoustic::acoustic_source().id().to_string();
         Inputs {
-            gain: library.replaygain_breakdown(),
-            bpm: library.bpm_breakdown(),
-            acoustic: library.acoustic_coverage(model.id()),
-            projection: library.projection().cloned(),
+            counts: library_io::read(&self.state.library, cx, move |conn| {
+                count_coverage(conn, &model, false)
+            }),
+            projection: self.state.library.read(cx).projection().cloned(),
         }
     }
 

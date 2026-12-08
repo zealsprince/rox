@@ -1,6 +1,43 @@
 use super::*;
 
 impl SettingsWindow {
+    /// The counts take tens of milliseconds on a big library, so they're read off the UI thread
+    /// and only for a page that shows them. Until the first read lands the pages say so.
+    pub(super) fn read_coverage_if_shown(&mut self, cx: &mut Context<Self>) {
+        let shown = [Page::Audio, Page::Library, Page::Storage]
+            .into_iter()
+            .any(|page| self.shows(page, cx));
+        if !shown || !self.coverage_owed {
+            return;
+        }
+
+        // Refused while the library opens, and its landing owes the read again.
+        self.coverage_owed = false;
+        let library = self.library.clone();
+        let model = self.acoustic_source.id().to_string();
+        self.coverage_read.read(
+            &library,
+            "settings coverage",
+            cx,
+            |this| &mut this.coverage_read,
+            move |conn| rox_services::catalog::count_coverage(conn, &model, false),
+            |this, counted, _| {
+                this.rg_coverage = counted.gain;
+                this.bpm_coverage = counted.bpm;
+                this.acoustic_coverage = counted.acoustic;
+            },
+        );
+    }
+
+    pub(super) fn owe_coverage(&mut self, cx: &mut Context<Self>) {
+        self.coverage_owed = true;
+        self.read_coverage_if_shown(cx);
+    }
+
+    pub(super) fn coverage_wait(&self) -> Option<String> {
+        (!self.coverage_read.landed()).then(|| rox_i18n::t!("library-wait-loading").to_string())
+    }
+
     fn set_acoustic_analysis(&mut self, on: bool, cx: &mut Context<Self>) {
         Settings::update(move |s| s.acoustic_analysis = on);
         embeddings::set_analysis(on, cx);
@@ -14,8 +51,8 @@ impl SettingsWindow {
             return;
         }
 
-        self.acoustic_coverage = self.library.read(cx).acoustic_coverage(running.id());
         self.acoustic_source = running;
+        self.owe_coverage(cx);
     }
 
     fn set_acoustic_auto(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -169,6 +206,9 @@ impl SettingsWindow {
             }
             return line;
         }
+        if let Some(wait) = self.coverage_wait() {
+            return wait;
+        }
         let coverage = self.acoustic_coverage;
         if coverage.total == 0 {
             return rox_i18n::t!("settings-analyze-nothing-scanned").to_string();
@@ -251,10 +291,7 @@ impl SettingsWindow {
                     this.model_job = embeddings::models::progress(cx);
 
                     if was_analyzing && this.acoustic_job.is_none() {
-                        this.acoustic_coverage = this
-                            .library
-                            .read(cx)
-                            .acoustic_coverage(this.acoustic_source.id());
+                        this.owe_coverage(cx);
                         this.acoustic_pace = Settings::load().session.acoustic_pace.clone();
                     }
                     if was_downloading && this.model_job.is_none() {
@@ -363,6 +400,9 @@ impl SettingsWindow {
                 ));
             }
             return line;
+        }
+        if let Some(wait) = self.coverage_wait() {
+            return wait;
         }
         let split = self.bpm_coverage;
         let total = split.total();
@@ -518,7 +558,7 @@ impl SettingsWindow {
                     let was = this.tempo_job.is_some();
                     this.tempo_job = tempo_job::progress(cx);
                     if was && this.tempo_job.is_none() {
-                        this.bpm_coverage = this.library.read(cx).bpm_breakdown();
+                        this.owe_coverage(cx);
                         this.tempo_pace = Settings::load().session.tempo_pace;
                     }
                     cx.notify();
@@ -558,12 +598,7 @@ impl pass_prompt::Host for SettingsWindow {
         self.acoustic_pace = settings.session.acoustic_pace.clone();
         self.rg_pace = settings.session.replaygain_pace;
         self.tempo_pace = settings.session.tempo_pace;
-        self.acoustic_coverage = self
-            .library
-            .read(cx)
-            .acoustic_coverage(self.acoustic_source.id());
-        self.rg_coverage = self.library.read(cx).replaygain_breakdown();
-        self.bpm_coverage = self.library.read(cx).bpm_breakdown();
+        self.owe_coverage(cx);
         let (was_analyzing, was_measuring) = (self.acoustic_job.is_some(), self.rg_job.is_some());
         let was_timing = self.tempo_job.is_some();
         self.acoustic_job = embeddings::progress(cx);

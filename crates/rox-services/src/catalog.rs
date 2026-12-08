@@ -135,6 +135,32 @@ const LAUNCH_WAIT: Duration = Duration::from_millis(100);
 pub(crate) const LOCK_RETRY: Duration = Duration::from_secs(1);
 const LOCK_TRIES: u32 = 120;
 
+/// The coverage counts the Tasks, Health and Settings windows show. On 50,000 tracks they take
+/// tens of milliseconds, the recordings backlog the most, so callers read them off the UI thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub acoustic: embeddings::Coverage,
+    pub gain: store::GainCoverage,
+    pub bpm: store::BpmCoverage,
+    /// None unless asked for.
+    pub recordings: Option<u64>,
+}
+
+pub fn count_coverage(
+    conn: &Connection,
+    model: &str,
+    recordings: bool,
+) -> rusqlite::Result<Coverage> {
+    Ok(Coverage {
+        acoustic: embeddings::coverage(conn, model)?,
+        gain: store::replaygain_breakdown(conn)?,
+        bpm: store::bpm_breakdown(conn)?,
+        recordings: recordings
+            .then(|| links::unidentified_count(conn))
+            .transpose()?,
+    })
+}
+
 /// inotify's per-user `max_user_watches` is shared with every watching app,
 /// so the library claims at most half. None off Linux.
 pub fn watch_limit_dirs() -> Option<u64> {
@@ -3373,11 +3399,67 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Failed, First, LAUNCH_WAIT, Phase, Touched, briefly, keys_from, read_failed,
-        resolve_m3u_entry, watch_sync,
+        Failed, First, LAUNCH_WAIT, Library, Phase, Touched, briefly, count_coverage, keys_from,
+        read_failed, resolve_m3u_entry, watch_sync,
     };
     use rox_library::exclude::Exclusions;
     use rox_library::store;
+
+    #[test]
+    fn the_coverage_counts_match_the_librarys_own_reads() {
+        use rox_library::rusqlite::params;
+
+        const MODEL: &str = "probe";
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+
+        // Every kind of gain and tempo, one described track, and title twins on different
+        // albums, so a recording lookup has rows to ask about.
+        let rows = [
+            (Some(-6.0), 0, Some(120.0), 0),
+            (Some(-3.0), 1, Some(90.0), 1),
+            (None, 0, None, 2),
+            (None, 0, None, 0),
+        ];
+        for (i, (gain, rg_source, bpm, bpm_source)) in rows.into_iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
+                                     disc_no, track_no, duration_ms, codec, bitrate,
+                                     sample_rate, bit_depth, size, mtime, rg_track_gain,
+                                     rg_source, bpm, bpm_source)
+                 VALUES (?1, 'Yesterday', 'The Beatles', '', ?1, '', 1965, 0, 1, 125000,
+                         'flac', 900, 44100, 16, 1, 1, ?2, ?3, ?4, ?5)",
+                params![
+                    format!("/m/{i}/yesterday.flac"),
+                    gain,
+                    rg_source,
+                    bpm,
+                    bpm_source
+                ],
+            )
+            .unwrap();
+        }
+        rox_library::embeddings::upsert(&conn, 1, MODEL, &[0.5; 4]).unwrap();
+
+        let counted = count_coverage(&conn, MODEL, true).unwrap();
+        assert_eq!(counted.gain.total(), 4);
+        assert_eq!(counted.bpm.refused, 1);
+        assert_eq!(counted.acoustic.embedded, 1);
+        assert!(counted.recordings.unwrap() > 0);
+        assert_eq!(
+            count_coverage(&conn, MODEL, false).unwrap().recordings,
+            None
+        );
+
+        // The synchronous reads every window made before.
+        let library = Library::loaded_at(db);
+        assert_eq!(counted.acoustic, library.acoustic_coverage(MODEL));
+        assert_eq!(counted.gain, library.replaygain_breakdown());
+        assert_eq!(counted.bpm, library.bpm_breakdown());
+        assert_eq!(counted.recordings, Some(library.unidentified_recordings()));
+    }
 
     const SCAN: Phase = Phase::Scanning {
         done: 40,

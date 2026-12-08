@@ -464,6 +464,8 @@ struct SettingsWindow {
     acoustic_coverage: rox_library::embeddings::Coverage,
     acoustic_job: Option<Arc<rox_acoustic::Progress>>,
     bpm_coverage: BpmCoverage,
+    coverage_read: LibraryRead,
+    coverage_owed: bool,
     tempo_job: Option<Arc<tempo_job::Progress>>,
     acoustic_source: rox_acoustic::Source,
     acoustic_ml_source: rox_acoustic::Source,
@@ -564,7 +566,6 @@ impl SettingsWindow {
         let root_stats = seed_root_stats(&library, cx);
         Self::measure_root_stats(&library, cx);
         Self::check_cjk_fonts(&library, cx);
-        let rg_coverage = library.read(cx).replaygain_breakdown();
 
         let rg_job = replaygain_job::progress(cx);
         if rg_job.is_some() {
@@ -572,7 +573,6 @@ impl SettingsWindow {
         }
         let acoustic_source = rox_services::acoustic::acoustic_source();
         let acoustic_ml_source = rox_services::acoustic::acoustic_ml_source();
-        let acoustic_coverage = library.read(cx).acoustic_coverage(acoustic_source.id());
         let acoustic_job = embeddings::progress(cx);
         let model_job = embeddings::models::progress(cx);
         if acoustic_job.is_some() || model_job.is_some() {
@@ -582,7 +582,6 @@ impl SettingsWindow {
         if dictionary_job.is_some() {
             Self::poll_dictionary(cx);
         }
-        let bpm_coverage = library.read(cx).bpm_breakdown();
         let tempo_job = tempo_job::progress(cx);
         if tempo_job.is_some() {
             Self::poll_timing(cx);
@@ -597,8 +596,8 @@ impl SettingsWindow {
                     this.root_stats = seed_root_stats(&library, cx);
                 }
                 Self::measure_root_stats(&library, cx);
-                this.rg_coverage = library.read(cx).replaygain_breakdown();
-                this.bpm_coverage = library.read(cx).bpm_breakdown();
+                this.coverage_owed = true;
+                this.read_coverage_if_shown(cx);
                 if this.page == Page::Storage {
                     this.refresh_storage(cx);
                 }
@@ -925,6 +924,7 @@ impl SettingsWindow {
                     }
                     this.read_stations_if_shown(cx);
                     this.read_source_stats_if_shown(cx);
+                    this.read_coverage_if_shown(cx);
                     cx.notify();
                 }
                 // An empty search has no use for Escape, so it closes the window like anywhere else.
@@ -1073,7 +1073,7 @@ impl SettingsWindow {
             storage_remeasure: false,
             root_stats,
             unreachable_roots: Vec::new(),
-            rg_coverage,
+            rg_coverage: GainCoverage::default(),
             rg_job,
             layout_name: cx.new(|cx| {
                 InputState::new(window, cx).placeholder_key(
@@ -1115,9 +1115,11 @@ impl SettingsWindow {
             acoustic_pace: settings.session.acoustic_pace.clone(),
             rg_pace: settings.session.replaygain_pace,
             tempo_pace: settings.session.tempo_pace,
-            acoustic_coverage,
+            acoustic_coverage: rox_library::embeddings::Coverage::default(),
             acoustic_job,
-            bpm_coverage,
+            bpm_coverage: BpmCoverage::default(),
+            coverage_read: LibraryRead::default(),
+            coverage_owed: true,
             tempo_job,
             models_kind: match &settings.acoustic_local_model {
                 Some(local) if local.id == acoustic_ml_source.id() => ModelKind::Custom,
@@ -1298,6 +1300,7 @@ impl SettingsWindow {
         }
         self.read_stations_if_shown(cx);
         self.read_source_stats_if_shown(cx);
+        self.read_coverage_if_shown(cx);
 
         // Disk state can change behind the window, so opening the page measures it fresh.
         self.dictionary_disk = None;

@@ -438,10 +438,7 @@ impl SettingsWindow {
         embeddings::use_extractor(id, Some(&library), cx);
 
         self.acoustic_source = rox_services::acoustic::acoustic_source();
-        self.acoustic_coverage = self
-            .library
-            .read(cx)
-            .acoustic_coverage(self.acoustic_source.id());
+        self.owe_coverage(cx);
     }
 
     fn download_model(

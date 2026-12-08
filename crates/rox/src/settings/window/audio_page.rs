@@ -122,6 +122,8 @@ impl SettingsWindow {
         let total = split.total();
         let note: Option<String> = if let Some(job) = &self.rg_job {
             Some(Self::measure_progress_line(job))
+        } else if let Some(wait) = self.coverage_wait() {
+            Some(wait)
         } else if total == 0 {
             None
         } else if split.covered() == 0 {

@@ -17,9 +17,10 @@ use crate::{
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel;
 use rox_panel_kit::ui as settings_ui;
-use rox_services::catalog::{Library, LibraryEvent, ScanStatus};
+use rox_services::catalog::{Coverage, Library, LibraryEvent, ScanStatus, count_coverage};
 use rox_services::plugin_actions;
 
 const TICK: Duration = Duration::from_millis(500);
@@ -284,6 +285,14 @@ const JOBS: [Job; 7] = [
 const LATER: [Job; 4] = [Job::LovedImport, Job::PlaysImport, Job::Convert, Job::Bake];
 
 impl Job {
+    /// Rows whose facts come from the database read rather than the projection.
+    fn counted(self) -> bool {
+        matches!(
+            self,
+            Job::Acoustic | Job::ReplayGain | Job::Tempo | Job::Recordings
+        )
+    }
+
     fn label(self) -> SharedString {
         match self {
             Job::Scan => rox_i18n::t!("tasks-job-scan"),
@@ -678,6 +687,8 @@ struct TasksWindow {
     recordings_found: usize,
     recordings_key_refused: bool,
     facts: Facts,
+    counts: Coverage,
+    counts_read: LibraryRead,
     prompt: Option<pass_prompt::Prompt>,
     value_edit: panel::ValueEdit,
     dialog_focus: FocusHandle,
@@ -750,7 +761,20 @@ impl TasksWindow {
         }));
         let focus = cx.focus_handle();
         window.focus(&focus);
-        let mut this = TasksWindow {
+        let mut this = Self::built(player, library, subs, focus, cx);
+        this.read_facts(cx);
+        this.sample(cx);
+        this
+    }
+
+    fn built(
+        player: Option<EntityId>,
+        library: Option<Entity<Library>>,
+        subs: Vec<Subscription>,
+        focus: FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        TasksWindow {
             player,
             library: library.map(|library| library.downgrade()),
             _subs: subs,
@@ -765,37 +789,65 @@ impl TasksWindow {
             recordings_found: 0,
             recordings_key_refused: false,
             facts: Facts::default(),
+            counts: Coverage::default(),
+            counts_read: LibraryRead::default(),
             prompt: None,
             value_edit: panel::ValueEdit::default(),
             dialog_focus: cx.focus_handle(),
-            focus: focus.clone(),
+            focus,
             scroll: ScrollHandle::new(),
-        };
-        this.read_facts(cx);
-        this.sample(cx);
-        this
+        }
     }
 
     fn library(&self) -> Option<Entity<Library>> {
         self.library.as_ref().and_then(|library| library.upgrade())
     }
 
+    /// Refreshes what the projection answers now, and counts the rest off the UI thread: about
+    /// 120 ms on 50,000 tracks, on every library update and window activation.
     fn read_facts(&mut self, cx: &mut Context<Self>) {
+        let Some(library) = self.library() else {
+            return;
+        };
+
+        self.build_facts(cx);
+        self.count(&library, cx);
+    }
+
+    fn count(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
+        let model = rox_services::acoustic::acoustic_source().id().to_string();
+        self.counts_read.read(
+            library,
+            "tasks",
+            cx,
+            |this| &mut this.counts_read,
+            move |conn| count_coverage(conn, &model, true),
+            |this, counts, cx| {
+                this.counts = counts;
+                this.build_facts(cx);
+            },
+        );
+    }
+
+    fn build_facts(&mut self, cx: &mut Context<Self>) {
         let Some(library) = self.library() else {
             return;
         };
         let settings = Settings::load();
         let source = rox_services::acoustic::acoustic_source();
         let library = library.read(cx);
-        let acoustic = library.acoustic_coverage(source.id());
-        let gains = library.replaygain_breakdown();
-        let bpm = library.bpm_breakdown();
+        let Coverage {
+            acoustic,
+            gain: gains,
+            bpm,
+            recordings,
+        } = self.counts;
+        let recordings = recordings.unwrap_or(0);
         let sort = sortnames_job::coverage(library.projection().map(|p| p.as_ref()));
         let romanize = romanize_job::coverage(
             library.projection().map(|p| p.as_ref()),
             &romanize_job::stale(&library.db_path()),
         );
-        let recordings = recordings_job::backlog(library);
         self.facts =
             Facts {
                 roots: library.roots().len(),
@@ -942,6 +994,10 @@ impl TasksWindow {
     }
 
     fn idle_lines(&self, job: Job, cx: &App) -> Vec<String> {
+        if job.counted() && !self.counts_read.landed() {
+            return vec![rox_i18n::t!("library-wait-loading").to_string()];
+        }
+
         let mut lines = Vec::new();
         match job {
             Job::Scan => {
@@ -1249,6 +1305,10 @@ impl TasksWindow {
                 rox_i18n::t!("tasks-library-busy")
             })));
         }
+        if job.counted() && !self.counts_read.landed() {
+            return Some(Blocked(None));
+        }
+
         match job {
             Job::Scan => (!library.read(cx).can_rescan()).then_some(Blocked(None)),
             Job::Acoustic => {
@@ -1538,8 +1598,46 @@ fn icon(path: &'static str) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
+    use rox_library::store;
 
     use super::*;
+
+    #[gpui::test]
+    fn the_counted_rows_wait_for_the_read_and_the_rest_do_not(cx: &mut TestAppContext) {
+        cx.update(gpui_component::theme::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+        let library = cx.new(|cx| Library::at(db.clone(), Settings::default(), cx));
+        cx.run_until_parked();
+        let wait = vec![rox_i18n::t!("library-wait-loading").to_string()];
+
+        // Built without the facts the constructor reads, which load the real settings.
+        let window = cx.add_window(|_, cx| {
+            let focus = cx.focus_handle();
+            let mut this = TasksWindow::built(None, Some(library.clone()), Vec::new(), focus, cx);
+            this.count(&library, cx);
+            this
+        });
+        window
+            .update(cx, |this, _, cx| {
+                assert!(
+                    !this.counts_read.landed(),
+                    "the count is out, nothing landed yet"
+                );
+                for job in [Job::Acoustic, Job::ReplayGain, Job::Tempo, Job::Recordings] {
+                    assert_eq!(this.idle_lines(job, cx), wait, "{}", job.label());
+                    assert!(
+                        this.blocked(job, cx).is_some(),
+                        "{} can't start",
+                        job.label()
+                    );
+                }
+                assert_ne!(this.idle_lines(Job::SortNames, cx), wait);
+                assert_ne!(this.idle_lines(Job::Romanize, cx), wait);
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn a_plays_import_counts_toward_the_taskbar(cx: &mut TestAppContext) {

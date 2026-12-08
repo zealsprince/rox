@@ -1,3 +1,7 @@
+use rox_library::rusqlite;
+use rox_panel_api::library_wait;
+use rox_services::library_io;
+
 use super::*;
 
 impl SettingsWindow {
@@ -30,7 +34,9 @@ impl SettingsWindow {
             .into_any_element();
 
         let mut table = div().flex().flex_col();
-        if self.stations.is_empty() {
+        if !self.stations_read.landed() {
+            table = table.child(library_wait::wait(&self.library_wait));
+        } else if self.stations.is_empty() {
             table = table.child(
                 div()
                     .py(tokens::SPACE_XS)
@@ -152,22 +158,41 @@ impl SettingsWindow {
             ))
     }
 
-    fn write_stations(&mut self, stations: &[Station], cx: &mut Context<Self>) -> bool {
-        let path = self.library.read(cx).db_path();
-        let Ok(mut conn) = rox_library::store::open(&path) else {
-            return false;
-        };
-
-        if let Err(e) = stations::put(&mut conn, stations) {
-            log::warn!("stations: writing {} rows failed: {e}", stations.len());
-            return false;
+    pub(super) fn read_stations_if_shown(&mut self, cx: &mut Context<Self>) {
+        let shown = self.page == Page::Radio || !self.search.read(cx).query().trim().is_empty();
+        if !shown || !self.stations_owed {
+            return;
         }
 
-        self.library
-            .update(cx, |library, cx| library.reload_projection(cx));
-        self.stations = read_stations(&self.library, cx);
-        cx.notify();
-        true
+        // Refused while the library opens, and its landing owes the read again.
+        self.stations_owed = false;
+        let library = self.library.clone();
+        self.stations_read.read(
+            &library,
+            "settings radio",
+            cx,
+            |this| &mut this.stations_read,
+            stations::all,
+            |this, rows, _| this.stations = rows,
+        );
+    }
+
+    /// The list follows from the reload after it. Writes queue on the library's one writer, so two
+    /// quick ones land in the order they were asked for.
+    fn write_stations(
+        &mut self,
+        found: Vec<Station>,
+        cx: &mut Context<Self>,
+    ) -> Task<rusqlite::Result<()>> {
+        library_io::write(&self.library, cx, move |conn| {
+            match stations::put(conn, &found) {
+                Ok(()) => Ok(((), true)),
+                Err(e) => {
+                    log::warn!("stations: writing {} rows failed: {e}", found.len());
+                    Err(e)
+                }
+            }
+        })
     }
 
     pub(super) fn add_station(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +224,6 @@ impl SettingsWindow {
             let answer = ask.await;
 
             this.update_in(cx, |this, window, cx| {
-                this.station_probing = false;
                 this.finish_add_station(url, name, answer, window, cx);
             })
             .ok();
@@ -218,33 +242,45 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         if let Probe::Document { content_type } = answer {
+            self.station_probing = false;
             self.station_notice = Some(rox_i18n::t!("stations-not-audio", kind = content_type));
             cx.notify();
             return;
         }
 
-        let station = Station {
-            url,
-            name,
-            genre: String::new(),
-        };
-
-        if !self.write_stations(&[station], cx) {
-            return;
-        }
-
-        self.station_notice = match answer {
+        let notice = match answer {
             Probe::Unknown { reason } => {
                 Some(rox_i18n::t!("stations-added-unchecked", reason = reason))
             }
 
             _ => None,
         };
+        let station = Station {
+            url,
+            name,
+            genre: String::new(),
+        };
+        let wrote = self.write_stations(vec![station], cx);
 
-        self.station_url
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.station_name
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        // Still probing until the write lands, so a second Add can't slip in meanwhile. A closed
+        // window lets the write finish and skips this, and a failed write keeps the fields.
+        cx.spawn_in(window, async move |this, cx| {
+            let wrote = wrote.await;
+
+            this.update_in(cx, |this, window, cx| {
+                this.station_probing = false;
+                if wrote.is_ok() {
+                    this.station_notice = notice;
+                    this.station_url
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    this.station_name
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn import_stations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,37 +307,42 @@ impl SettingsWindow {
             };
 
             let found = stations::import(&text);
-            this.update(cx, |this, cx| {
+            let wrote = this.update(cx, |this, cx| {
                 if found.is_empty() {
                     this.station_notice = Some(rox_i18n::t!("stations-import-empty"));
                     cx.notify();
-                    return;
+                    return None;
                 }
 
-                if this.write_stations(&found, cx) {
+                Some(this.write_stations(found, cx))
+            });
+            let Ok(Some(wrote)) = wrote else {
+                return;
+            };
+
+            if wrote.await.is_ok() {
+                this.update(cx, |this, cx| {
                     this.station_notice = None;
-                }
-            })
-            .ok();
+                    cx.notify();
+                })
+                .ok();
+            }
         })
         .detach();
     }
 
     pub(super) fn remove_station(&mut self, url: &str, cx: &mut Context<Self>) {
-        let path = self.library.read(cx).db_path();
-        let Ok(mut conn) = rox_library::store::open(&path) else {
-            return;
-        };
-
-        if let Err(e) = stations::remove(&mut conn, url) {
-            log::warn!("stations: removing a station failed: {e}");
-            return;
-        }
-
-        self.library
-            .update(cx, |library, cx| library.reload_projection(cx));
-        self.stations = read_stations(&self.library, cx);
-        cx.notify();
+        let url = url.to_string();
+        library_io::write(&self.library, cx, move |conn| {
+            match stations::remove(conn, &url) {
+                Ok(()) => Ok(((), true)),
+                Err(e) => {
+                    log::warn!("stations: removing a station failed: {e}");
+                    Err(e)
+                }
+            }
+        })
+        .detach();
     }
 
     fn capture_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
@@ -546,16 +587,4 @@ impl SettingsWindow {
         })
         .detach();
     }
-}
-
-pub(super) fn read_stations(library: &Entity<Library>, cx: &App) -> Vec<Station> {
-    let db = library.read(cx).db_path();
-    if !db.exists() {
-        return Vec::new();
-    }
-
-    rox_library::store::open(&db)
-        .ok()
-        .and_then(|conn| stations::all(&conn).ok())
-        .unwrap_or_default()
 }

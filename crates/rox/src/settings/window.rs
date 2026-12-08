@@ -44,6 +44,8 @@ use rox_library::store::{BpmCoverage, GainCoverage, Stats, Storage};
 use rox_net::lastfm::{AuthPhase, has_builtin_keys};
 use rox_net::providers;
 use rox_net::sources::stream_probe::Probe;
+use rox_panel_api::library_read::LibraryRead;
+use rox_panel_api::library_wait::LibraryWait;
 use rox_panel_api::panel::{self, AppState, PatternNote};
 use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
@@ -93,7 +95,6 @@ use typed::{Typed, TypedFields};
 use audio_page::output_mode;
 use library_page::seed_root_stats;
 use ml_models_page::ModelKind;
-use radio_page::read_stations;
 use rox_panel_kit::PlaceholderKey as _;
 use storage_page::StorageInfo;
 
@@ -405,6 +406,10 @@ struct SettingsWindow {
     plugins: Vec<(PluginRecord, Stats)>,
     plugin_page: plugins_page::PluginsPage,
     stations: Vec<Station>,
+    stations_read: LibraryRead,
+    // Read when the radio page or a search shows the list, not on every landing behind it.
+    stations_owed: bool,
+    library_wait: Entity<LibraryWait>,
     station_url: Entity<InputState>,
     station_name: Entity<InputState>,
     station_notice: Option<SharedString>,
@@ -596,7 +601,8 @@ impl SettingsWindow {
                     this.refresh_storage(cx);
                 }
 
-                this.stations = read_stations(&library, cx);
+                this.stations_owed = true;
+                this.read_stations_if_shown(cx);
                 cx.notify();
             },
         );
@@ -809,7 +815,6 @@ impl SettingsWindow {
                 cx,
             )
         });
-        let stations = read_stations(&library, cx);
         let _station_submit = [&station_url, &station_name]
             .into_iter()
             .map(|input| {
@@ -918,6 +923,7 @@ impl SettingsWindow {
                     if !search.read(cx).query().trim().is_empty() && this.storage.is_none() {
                         this.refresh_storage(cx);
                     }
+                    this.read_stations_if_shown(cx);
                     cx.notify();
                 }
                 // An empty search has no use for Escape, so it closes the window like anywhere else.
@@ -941,6 +947,7 @@ impl SettingsWindow {
             ));
             pickers.push(picker);
         }
+        let library_wait = cx.new(|_| LibraryWait::new(library.clone()));
         SettingsWindow {
             page: Page::Appearance,
             search,
@@ -1044,7 +1051,10 @@ impl SettingsWindow {
             subsonic_follow: None,
             plugins,
             plugin_page: Default::default(),
-            stations,
+            stations: Vec::new(),
+            stations_read: LibraryRead::default(),
+            stations_owed: true,
+            library_wait,
             station_url,
             station_name,
             station_notice: None,
@@ -1278,6 +1288,7 @@ impl SettingsWindow {
         if page == Page::Storage {
             self.refresh_storage(cx);
         }
+        self.read_stations_if_shown(cx);
 
         // Disk state can change behind the window, so opening the page measures it fresh.
         self.dictionary_disk = None;

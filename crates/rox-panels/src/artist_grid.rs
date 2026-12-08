@@ -402,22 +402,15 @@ impl ArtistGridPanel {
     }
 
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
-        let Some(cell_ix) = self.core.playing_ix else {
-            return;
-        };
-        self.core.letter_hold = None;
-
-        self.core.glide_to = Some(cell_ix / self.lanes());
-        cx.notify();
+        let lanes = self.lanes();
+        self.core.follow(lanes, cx);
     }
 
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(cell_ix) = self.core.playing_ix else {
             return;
         };
-        self.core.selected = HashSet::from([cell_ix]);
-        self.core.anchor = Some(cell_ix);
-        self.core.cursor = Some(cell_ix);
+        self.core.select_only(cell_ix);
         self.publish(cx);
         self.follow_playing(cx);
     }
@@ -696,49 +689,14 @@ impl ArtistGridPanel {
     }
 
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
-        self.core.cursor = Some(ix);
-        if modifiers.shift {
-            let anchor = self.core.anchor.unwrap_or(ix);
-            let (lo, hi) = (anchor.min(ix), anchor.max(ix));
-
-            if modifiers.secondary() {
-                self.core.selected.extend(lo..=hi);
-            } else {
-                self.core.selected = (lo..=hi).collect();
-            }
-            if self.core.anchor.is_none() {
-                self.core.anchor = Some(anchor);
-            }
-        } else if modifiers.secondary() {
-            if !self.core.selected.insert(ix) {
-                self.core.selected.remove(&ix);
-            }
-            self.core.anchor = Some(ix);
-        } else {
-            if self.core.selected.len() == 1 && self.core.selected.contains(&ix) {
-                self.core.selected.clear();
-            } else {
-                self.core.selected = HashSet::from([ix]);
-            }
-            self.core.anchor = Some(ix);
-        }
+        self.core.select(ix, modifiers, true);
         self.publish(cx);
         cx.notify();
     }
 
     fn set_cursor(&mut self, ix: usize, extend: bool, cx: &mut Context<Self>) {
-        if ix >= self.cells.len() {
+        if !self.core.set_cursor(ix, extend, self.cells.len()) {
             return;
-        }
-        self.core.cursor = Some(ix);
-        if extend {
-            let anchor = self.core.anchor.unwrap_or(ix);
-            let (lo, hi) = (anchor.min(ix), anchor.max(ix));
-            self.core.selected = (lo..=hi).collect();
-            self.core.anchor = Some(anchor);
-        } else {
-            self.core.selected = HashSet::from([ix]);
-            self.core.anchor = Some(ix);
         }
         self.publish(cx);
         self.core.scroll_to_cell(ix, self.lanes(), cx);
@@ -756,8 +714,7 @@ impl ArtistGridPanel {
     }
 
     fn publish_selection(&mut self, cx: &mut Context<Self>) {
-        let mut ixs: Vec<usize> = self.core.selected.iter().copied().collect();
-        ixs.sort_unstable();
+        let ixs = self.core.sorted_selection();
         let ids: Vec<i64> = ixs
             .iter()
             .flat_map(|&ix| self.ids_for(ix, cx))
@@ -773,8 +730,7 @@ impl ArtistGridPanel {
         if !self.config.pick_filters {
             return;
         }
-        let mut ixs: Vec<usize> = self.core.selected.iter().copied().collect();
-        ixs.sort_unstable();
+        let ixs = self.core.sorted_selection();
         let names: Vec<String> = ixs.iter().map(|&ix| self.cell_name(ix, cx)).collect();
         let field = self.config.group.field();
         self.state.query.clone().update(cx, |query, cx| {
@@ -854,14 +810,10 @@ impl ArtistGridPanel {
     }
 
     fn deselect(&mut self, cx: &mut Context<Self>) {
-        if self.core.selected.is_empty() {
-            return;
+        if self.core.deselect() {
+            self.publish(cx);
+            cx.notify();
         }
-        self.core.selected.clear();
-        self.core.anchor = None;
-        self.core.cursor = None;
-        self.publish(cx);
-        cx.notify();
     }
 
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
@@ -878,13 +830,7 @@ impl ArtistGridPanel {
             return;
         }
         let needle = self.core.type_ahead.to_lowercase();
-        let anchor = self
-            .core
-            .selected
-            .iter()
-            .copied()
-            .min()
-            .or(self.core.anchor);
+        let anchor = self.core.type_anchor();
         let start = match anchor {
             Some(ix) if grown => ix,
             Some(ix) => ix + 1,
@@ -902,9 +848,7 @@ impl ArtistGridPanel {
             })
         };
         if let Some(ix) = hit {
-            self.core.selected = HashSet::from([ix]);
-            self.core.anchor = Some(ix);
-            self.core.cursor = Some(ix);
+            self.core.select_only(ix);
             self.publish(cx);
             self.core.scroll_to_cell(ix, self.lanes(), cx);
         }
@@ -920,13 +864,7 @@ impl ArtistGridPanel {
         }
         cx.notify();
         let needle = self.core.type_ahead.to_lowercase();
-        let anchor = self
-            .core
-            .selected
-            .iter()
-            .copied()
-            .min()
-            .or(self.core.anchor);
+        let anchor = self.core.type_anchor();
         let hit = {
             let library = self.state.library.read(cx);
             library.projection().and_then(|projection| {
@@ -939,9 +877,7 @@ impl ArtistGridPanel {
             })
         };
         if let Some(ix) = hit {
-            self.core.selected = HashSet::from([ix]);
-            self.core.anchor = Some(ix);
-            self.core.cursor = Some(ix);
+            self.core.select_only(ix);
             self.publish(cx);
             self.core.scroll_to_cell(ix, self.lanes(), cx);
         }
@@ -1845,9 +1781,7 @@ impl ArtistGridPanel {
                                 this.publish(cx);
                                 cx.notify();
                             }
-                            let mut ixs: Vec<usize> = this.core.selected.iter().copied().collect();
-                            ixs.sort_unstable();
-                            ixs
+                            this.core.sorted_selection()
                         });
                         let label = if ixs.len() > 1 {
                             rox_i18n::t!("artist-grid-play-artists", count = ixs.len() as u64)

@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    App, Div, Entity, EntityId, IntoElement, Pixels, ScrollStrategy, SharedString, WeakEntity, div,
-    prelude::*, px,
+    App, Div, Entity, EntityId, IntoElement, Modifiers, Pixels, ScrollStrategy, SharedString,
+    WeakEntity, div, prelude::*, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use rox_dock::TabPanel;
@@ -137,8 +137,7 @@ impl GridCore {
 
     /// What Enter plays: the selection when it holds more than one tile, else the cursor's.
     pub(crate) fn cursor_targets(&self) -> Vec<usize> {
-        let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
-        ixs.sort_unstable();
+        let ixs = self.sorted_selection();
         if ixs.len() > 1 {
             return ixs;
         }
@@ -192,6 +191,94 @@ impl GridCore {
 
         self.playing_key = path;
         self.dim_fading = true;
+        true
+    }
+
+    pub(crate) fn follow(&mut self, lanes: usize, cx: &mut App) {
+        let Some(cell_ix) = self.playing_ix else {
+            return;
+        };
+
+        self.letter_hold = None;
+        self.glide_to = Some(cell_ix / lanes);
+        cx.notify(self.entity);
+    }
+
+    pub(crate) fn sorted_selection(&self) -> Vec<usize> {
+        let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
+        ixs.sort_unstable();
+        ixs
+    }
+
+    pub(crate) fn select_only(&mut self, ix: usize) {
+        self.selected = HashSet::from([ix]);
+        self.anchor = Some(ix);
+        self.cursor = Some(ix);
+    }
+
+    /// Where a type-ahead search starts from.
+    pub(crate) fn type_anchor(&self) -> Option<usize> {
+        self.selected.iter().copied().min().or(self.anchor)
+    }
+
+    /// False when `ix` is past the last of `len` tiles, leaving the selection alone.
+    pub(crate) fn set_cursor(&mut self, ix: usize, extend: bool, len: usize) -> bool {
+        if ix >= len {
+            return false;
+        }
+
+        self.cursor = Some(ix);
+        if extend {
+            let anchor = self.anchor.unwrap_or(ix);
+            let (lo, hi) = (anchor.min(ix), anchor.max(ix));
+            self.selected = (lo..=hi).collect();
+            self.anchor = Some(anchor);
+        } else {
+            self.selected = HashSet::from([ix]);
+            self.anchor = Some(ix);
+        }
+        true
+    }
+
+    /// `toggle_single` lets a plain click on the only selected tile clear it, as the genre and
+    /// artist grids do; the album grid keeps it selected.
+    pub(crate) fn select(&mut self, ix: usize, modifiers: Modifiers, toggle_single: bool) {
+        self.cursor = Some(ix);
+        if modifiers.shift {
+            let anchor = self.anchor.unwrap_or(ix);
+            let (lo, hi) = (anchor.min(ix), anchor.max(ix));
+            if modifiers.secondary() {
+                self.selected.extend(lo..=hi);
+            } else {
+                self.selected = (lo..=hi).collect();
+            }
+            if self.anchor.is_none() {
+                self.anchor = Some(anchor);
+            }
+        } else if modifiers.secondary() {
+            if !self.selected.insert(ix) {
+                self.selected.remove(&ix);
+            }
+            self.anchor = Some(ix);
+        } else {
+            if toggle_single && self.selected.len() == 1 && self.selected.contains(&ix) {
+                self.selected.clear();
+            } else {
+                self.selected = HashSet::from([ix]);
+            }
+            self.anchor = Some(ix);
+        }
+    }
+
+    /// False when nothing was selected.
+    pub(crate) fn deselect(&mut self) -> bool {
+        if self.selected.is_empty() {
+            return false;
+        }
+
+        self.selected.clear();
+        self.anchor = None;
+        self.cursor = None;
         true
     }
 

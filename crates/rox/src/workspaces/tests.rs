@@ -2137,3 +2137,48 @@ mod hand_written {
         });
     }
 }
+
+mod playback {
+    use rox_core::settings::{GainModeSetting, ReplayGainSave, Settings};
+
+    use super::super::Playback;
+
+    type Edit = fn(&mut Settings);
+
+    #[test]
+    fn each_playback_value_is_seen_changing_alone() {
+        let base = Settings::default();
+        let edits: [(Playback, Edit); 10] = [
+            (Playback::GainMode, |s| {
+                s.replay_gain.mode = GainModeSetting::Album
+            }),
+            (Playback::GainPreamp, |s| s.replay_gain.preamp_db += 1.0),
+            (Playback::GainFallback, |s| s.replay_gain.fallback_db += 1.0),
+            (Playback::GainSave, |s| {
+                s.replay_gain.save = ReplayGainSave::Tags
+            }),
+            (Playback::GainAuto, |s| {
+                s.replay_gain.auto = !s.replay_gain.auto
+            }),
+            (Playback::Crossfade, |s| s.crossfade_secs += 1.0),
+            (Playback::CrossfadeAlbums, |s| {
+                s.crossfade_albums = !s.crossfade_albums
+            }),
+            (Playback::Step, |s| s.step_ms += 1.0),
+            (Playback::StepPreview, |s| s.step_preview_ms += 1.0),
+            (Playback::LiveBuffer, |s| s.live_buffer_secs += 1),
+        ];
+        assert_eq!(edits.len(), Playback::ALL.len());
+
+        for (value, edit) in edits {
+            let mut edited = base.clone();
+            edit(&mut edited);
+
+            let seen: Vec<Playback> = Playback::ALL
+                .into_iter()
+                .filter(|playback| playback.differs(&base, &edited))
+                .collect();
+            assert_eq!(seen, vec![value]);
+        }
+    }
+}

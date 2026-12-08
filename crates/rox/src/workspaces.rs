@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use gpui::{App, SharedString};
+use gpui::{App, Context, SharedString};
 
 use rox_core::settings::assets as asset_store;
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
@@ -16,6 +16,7 @@ use rox_design::palette::{self, Palette};
 use rox_design::tokens;
 use rox_package::preview::{self, Preview};
 use rox_panel_api::panel::shader;
+use rox_services::player::Player;
 
 pub struct Entry {
     pub name: String,
@@ -1368,6 +1369,7 @@ pub(crate) fn watch(cx: &mut App) {
     let mut seen = LiveSeen {
         layout: Settings::load().look.layout,
     };
+    let mut core_seen = Settings::load();
     cx.spawn(async move |cx| {
         let _hold = debouncer;
         while let Ok(touched) = events.recv().await {
@@ -1379,7 +1381,7 @@ pub(crate) fn watch(cx: &mut App) {
                     reload_live(&file, &mut seen, cx);
                 }
                 if touched.core {
-                    reload_core(&core, cx);
+                    reload_core(&core, &mut core_seen, cx);
                 }
             });
 
@@ -1392,7 +1394,7 @@ pub(crate) fn watch(cx: &mut App) {
 }
 
 /// A missing, unreadable or half-written file changes nothing: the next event brings the rest.
-fn reload_core(file: &Path, cx: &mut App) {
+fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
     // Lands a change rox held while the file didn't parse, so the text below already has it.
     Settings::load();
 
@@ -1407,9 +1409,11 @@ fn reload_core(file: &Path, cx: &mut App) {
         );
         return;
     };
+    let before = std::mem::replace(seen, edited.clone());
 
     let mut applied = settings::declared::reseed_core(&edited, cx);
     applied.extend(reseed_hand_written(&edited, cx));
+    applied.extend(reseed_playback(&before, &edited, cx));
     if applied.is_empty() {
         return;
     }
@@ -1451,6 +1455,142 @@ fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
     }
 
     applied
+}
+
+/// Only what the file itself changed is applied, on every running player. Against the player's
+/// copy instead, a slider still settling would be pulled back to the file it hasn't written yet.
+fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    let changed: Vec<Playback> = Playback::ALL
+        .into_iter()
+        .filter(|value| value.differs(before, edited))
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+
+    let mut applied = Vec::new();
+    for state in crate::workspace::running_states(cx) {
+        state.player.update(cx, |player, cx| {
+            for value in &changed {
+                if value.apply(edited, player, cx) && !applied.contains(&value.key()) {
+                    applied.push(value.key());
+                }
+            }
+        });
+    }
+    applied
+}
+
+/// The playback values the player keeps its own copy of and writes back. Each applies through
+/// the setter its Settings page row calls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Playback {
+    GainMode,
+    GainPreamp,
+    GainFallback,
+    GainSave,
+    GainAuto,
+    Crossfade,
+    CrossfadeAlbums,
+    Step,
+    StepPreview,
+    LiveBuffer,
+}
+
+impl Playback {
+    const ALL: [Playback; 10] = [
+        Playback::GainMode,
+        Playback::GainPreamp,
+        Playback::GainFallback,
+        Playback::GainSave,
+        Playback::GainAuto,
+        Playback::Crossfade,
+        Playback::CrossfadeAlbums,
+        Playback::Step,
+        Playback::StepPreview,
+        Playback::LiveBuffer,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Playback::GainMode => "replay_gain.mode",
+            Playback::GainPreamp => "replay_gain.preamp_db",
+            Playback::GainFallback => "replay_gain.fallback_db",
+            Playback::GainSave => "replay_gain.save",
+            Playback::GainAuto => "replay_gain.auto",
+            Playback::Crossfade => "crossfade_secs",
+            Playback::CrossfadeAlbums => "crossfade_albums",
+            Playback::Step => "step_ms",
+            Playback::StepPreview => "step_preview_ms",
+            Playback::LiveBuffer => "live_buffer_secs",
+        }
+    }
+
+    fn differs(self, before: &Settings, edited: &Settings) -> bool {
+        let (was, now) = (&before.replay_gain, &edited.replay_gain);
+
+        match self {
+            Playback::GainMode => was.mode != now.mode,
+            Playback::GainPreamp => was.preamp_db != now.preamp_db,
+            Playback::GainFallback => was.fallback_db != now.fallback_db,
+            Playback::GainSave => was.save != now.save,
+            Playback::GainAuto => was.auto != now.auto,
+            Playback::Crossfade => before.crossfade_secs != edited.crossfade_secs,
+            Playback::CrossfadeAlbums => before.crossfade_albums != edited.crossfade_albums,
+            Playback::Step => before.step_ms != edited.step_ms,
+            Playback::StepPreview => before.step_preview_ms != edited.step_preview_ms,
+            Playback::LiveBuffer => before.live_buffer_secs != edited.live_buffer_secs,
+        }
+    }
+
+    /// True when the player's value moved.
+    fn apply(self, edited: &Settings, player: &mut Player, cx: &mut Context<Player>) -> bool {
+        let gain = edited.replay_gain;
+
+        match self {
+            Playback::GainMode => moved(player, cx, Player::replay_gain, |p, cx| {
+                p.set_replay_gain_mode(gain.mode, cx)
+            }),
+            Playback::GainPreamp => moved(player, cx, Player::replay_gain, |p, cx| {
+                p.set_replay_gain_preamp(gain.preamp_db, cx)
+            }),
+            Playback::GainFallback => moved(player, cx, Player::replay_gain, |p, cx| {
+                p.set_replay_gain_fallback(gain.fallback_db, cx)
+            }),
+            Playback::GainSave => moved(player, cx, Player::replay_gain, |p, cx| {
+                p.set_replay_gain_save(gain.save, cx)
+            }),
+            Playback::GainAuto => moved(player, cx, Player::replay_gain, |p, cx| {
+                p.set_replay_gain_auto(gain.auto, cx)
+            }),
+            Playback::Crossfade => moved(player, cx, Player::crossfade_secs, |p, cx| {
+                p.set_crossfade_secs(edited.crossfade_secs, cx)
+            }),
+            Playback::CrossfadeAlbums => moved(player, cx, Player::crossfade_albums, |p, cx| {
+                p.set_crossfade_albums(edited.crossfade_albums, cx)
+            }),
+            Playback::Step => moved(player, cx, Player::step_ms, |p, cx| {
+                p.set_step_ms(edited.step_ms, cx)
+            }),
+            Playback::StepPreview => moved(player, cx, Player::step_preview_ms, |p, cx| {
+                p.set_step_preview_ms(edited.step_preview_ms, cx)
+            }),
+            Playback::LiveBuffer => moved(player, cx, Player::live_buffer_secs, |p, cx| {
+                p.set_live_buffer_secs(edited.live_buffer_secs, cx)
+            }),
+        }
+    }
+}
+
+fn moved<T: PartialEq>(
+    player: &mut Player,
+    cx: &mut Context<Player>,
+    read: fn(&Player) -> T,
+    set: impl FnOnce(&mut Player, &mut Context<Player>),
+) -> bool {
+    let was = read(player);
+    set(player, cx);
+    read(player) != was
 }
 
 fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {

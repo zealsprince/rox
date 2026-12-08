@@ -4044,11 +4044,7 @@ impl LibraryPanel {
             _ => self.track_list().into_any_element(),
         };
 
-        let headerless = self
-            .tab_panel
-            .as_ref()
-            .and_then(|tabs| tabs.upgrade())
-            .is_none_or(|tabs| tabs.read(cx).panels_count() < 2);
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         // The dock lays the panel out as a cached absolute root, where flex_1 has no flex parent.
         div()
             .size_full()

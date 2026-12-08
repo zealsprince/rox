@@ -1972,12 +1972,7 @@ impl Render for MetadataPanel {
 
 impl MetadataPanel {
     fn body(&mut self, cx: &mut Context<Self>) -> Div {
-        let me = cx.entity_id();
-        let headerless = self
-            .tab_panel
-            .as_ref()
-            .and_then(|tabs| tabs.upgrade())
-            .is_none_or(|tabs| !tabs.read(cx).strip_carries(me));
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
 
         let show_toggle = !self.config.chrome.hide_controls
             && (self.edit.is_some() || self.editable_track(cx).is_some());

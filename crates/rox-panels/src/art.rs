@@ -1306,11 +1306,7 @@ impl ArtPanel {
             window.request_animation_frame();
         }
 
-        let headerless = self
-            .tab_panel
-            .as_ref()
-            .and_then(|tabs| tabs.upgrade())
-            .is_none_or(|tabs| tabs.read(cx).panels_count() < 2);
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .flex()
             .flex_col()

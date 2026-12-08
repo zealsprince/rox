@@ -581,19 +581,14 @@ impl TabPanel {
         crate::is_nested_area(self.dock_area.entity_id(), cx)
     }
 
-    /// The raw count: a visibility filter reads every panel entity, and a panel asking from its own
-    /// render would deadlock on itself.
-    pub fn panels_count(&self) -> usize {
-        self.panels.len()
-    }
-
     pub fn panels(&self) -> &[Arc<dyn PanelView>] {
         &self.panels
     }
 
     /// Whether the tab strip draws `panel`'s title suffix while it shows. A panel hosted in a
-    /// group or drawer isn't one of these tabs, so the strip asks its host instead. Ids only, as
-    /// in `panels_count`, so a panel can ask from its own render.
+    /// group or drawer isn't one of these tabs, so the strip asks its host instead. Raw ids with
+    /// no visibility filter: that reads every panel entity, and a panel asking from its own
+    /// render would deadlock on itself.
     pub fn strip_carries(&self, panel: EntityId) -> bool {
         self.panels.len() > 1 && self.panels.iter().any(|p| p.view().entity_id() == panel)
     }

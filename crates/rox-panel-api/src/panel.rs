@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use gpui::{
     AbsoluteLength, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context, DismissEvent,
-    Div, Element, Entity, EventEmitter, FocusHandle, Focusable as _, GlobalElementId,
+    Div, Element, Entity, EntityId, EventEmitter, FocusHandle, Focusable as _, GlobalElementId,
     HighlightStyle, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, Rgba, SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions,
     WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, fill,
@@ -381,6 +381,20 @@ pub fn refresh_tab_panel(tab_panel: &Option<WeakEntity<TabPanel>>, cx: &mut App)
     if let Some(tabs) = tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
         tabs.update(cx, |_, cx| cx.notify());
     }
+}
+
+/// Whether a panel draws its own header row, where its title suffix would otherwise sit in the
+/// tab strip. A panel hosted in a group or drawer is told the outer tab panel but isn't one of
+/// its tabs, so it draws its own.
+pub fn draws_own_header(
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+    panel: EntityId,
+    cx: &App,
+) -> bool {
+    tab_panel
+        .as_ref()
+        .and_then(|tabs| tabs.upgrade())
+        .is_none_or(|tabs| !tabs.read(cx).strip_carries(panel))
 }
 
 pub fn config_from_info<C: Default + serde::de::DeserializeOwned>(info: &PanelInfo) -> C {

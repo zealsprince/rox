@@ -1852,3 +1852,58 @@ fn schema_1_36_4() -> serde_json::Value {
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
+
+#[test]
+fn a_rescan_step_leaves_a_plugin_picks_age_and_the_pick_survives_expiry() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('plugin:demo', 'picked', 'P', 'A', 'A', 'B', '', 0, 0, 0, 0, ?1),
+                ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, ?1)",
+        [now],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO source_members (source, collection, path, position)
+         VALUES ('plugin:demo', ?1, 'picked', 0)",
+        [crate::members::PICKED],
+    )
+    .unwrap();
+
+    let ladder = [
+        crate::migrate::Migration {
+            name: "already-run",
+            up: |_| Ok(()),
+            rescan: false,
+        },
+        crate::migrate::Migration {
+            name: "owes-a-rescan",
+            up: |_| Ok(()),
+            rescan: true,
+        },
+    ];
+    run_ladder(&conn, &ladder).unwrap();
+
+    let mtime = |source: &str| -> i64 {
+        conn.query_row(
+            "SELECT mtime FROM tracks WHERE source = ?1",
+            [source],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(mtime("local"), 0, "the local file is owed a re-read");
+    assert_eq!(mtime("plugin:demo"), now, "the pick keeps its age");
+
+    let cutoff = now - crate::members::PICK_KEEP_SECS;
+    let expired =
+        crate::members::expire_picks(&mut conn, cutoff, &std::collections::HashSet::new());
+    assert_eq!(expired.unwrap(), 0);
+}

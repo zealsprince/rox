@@ -41,8 +41,9 @@ pub(super) fn run_ladder(
     crate::migrate::run_from_with_rescan(conn, LAST_V1_VERSION, steps, reset_mtimes)
 }
 
+/// Local files only. On a plugin row mtime is a pick's age, and a zero one expires the pick.
 fn reset_mtimes(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch("UPDATE tracks SET mtime = 0;")
+    conn.execute_batch("UPDATE tracks SET mtime = 0 WHERE source = 'local';")
 }
 
 fn baseline(conn: &Connection) -> rusqlite::Result<()> {

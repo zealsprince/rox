@@ -16,7 +16,7 @@ use rox_core::fmt::fmt_ago;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::listens::{Cursor, NeverOrder, TrackPlays};
-use rox_library::projection::{FilterSet, TrackFields, parse_query, track_matches};
+use rox_library::projection::{FilterSet, parse_query};
 use rox_panel_api::actions::JumpToPlaying;
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,10 @@ use crate::track_ui::track_columns::{
 use crate::unknown_play::{self, Lookup, Picker};
 use rox_services::catalog::LocalCopy;
 use rox_services::history::HistoryEvent;
+
+mod rows;
+
+use rows::{Ask, Listed, Listing, Page, Reads};
 
 const ROW_H: f32 = 30.;
 
@@ -328,6 +332,7 @@ pub struct HistoryPanel {
     albums: Vec<track_columns::AlbumGroup>,
     cursor: Option<Cursor>,
     paging: bool,
+    reads: Reads,
     finding: Option<SharedString>,
     finding_gen: u64,
     picker: Picker,
@@ -349,6 +354,41 @@ pub struct HistoryPanel {
     _query_changed: Subscription,
     _selection_changed: Subscription,
     _jumps: Subscription,
+}
+
+impl Listed for HistoryPanel {
+    fn reads(&mut self) -> &mut Reads {
+        &mut self.reads
+    }
+
+    fn land(&mut self, listing: Listing, cx: &mut Context<Self>) {
+        self.favourites = listing.favourites;
+        self.tracks = listing.tracks;
+        self.cursor = listing.cursor;
+        self.paging = false;
+
+        self.readings.clear();
+        self.locals.clear();
+        self.sources.clear();
+        self.resolve_rows(0, cx);
+
+        self.selected.clear();
+        self.anchor = None;
+        self.nav_cursor = None;
+        self.menu_row = None;
+        self.rebuild_rows();
+    }
+
+    fn land_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.paging = false;
+
+        let start = self.tracks.len();
+        self.tracks.extend(page.tracks);
+        self.cursor = page.cursor;
+
+        self.resolve_rows(start, cx);
+        self.rebuild_rows();
+    }
 }
 
 impl HistoryPanel {
@@ -418,6 +458,7 @@ impl HistoryPanel {
             albums: Vec::new(),
             cursor: None,
             paging: false,
+            reads: Reads::default(),
             finding: None,
             finding_gen: 0,
             picker: Picker::default(),
@@ -460,66 +501,46 @@ impl HistoryPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.refresh_query(cx);
-
-        let library = self.state.library.read(cx);
-        let (tracks, cursor) = match self.config.view {
-            HistoryView::Recent => {
-                let terms = parse_query(&self.applied_query);
-                let depth = self.tracks.len().max(ROWS_CAP);
-                library.recent_page(Cursor::START, depth, |t| self.matches(&terms, t))
-            }
-            HistoryView::Most => (library.most_played(ROWS_CAP), None),
-            HistoryView::Never => (
-                library.never_played(
-                    self.config.never_sort.order(),
-                    self.config.never_desc,
-                    ROWS_CAP,
-                ),
-                None,
-            ),
-        };
-        self.favourites = library.favourite_ids();
-        self.tracks = tracks;
-        self.cursor = cursor;
-
-        self.readings.clear();
-        self.locals.clear();
-        self.sources.clear();
-        self.resolve_rows(0, cx);
-
-        self.selected.clear();
-        self.anchor = None;
-        self.nav_cursor = None;
-        self.menu_row = None;
-        self.rebuild_rows();
-        cx.notify();
+        // As deep as the list already reached, so a new listen doesn't drop the reader back to
+        // the first page.
+        self.read_rows(self.tracks.len().max(ROWS_CAP), cx);
     }
 
+    /// Reads the view again from its first page, for a change that makes the rows already
+    /// read meaningless. They stay on show until the new ones land.
     fn reread(&mut self, cx: &mut Context<Self>) {
-        self.tracks.clear();
-        self.refresh(cx);
+        self.read_rows(ROWS_CAP, cx);
+    }
+
+    fn read_rows(&mut self, depth: usize, cx: &mut Context<Self>) {
+        // The Recent view filters as it reads, so the query goes first.
+        self.refresh_query(cx);
+
+        let ask = self.ask(depth);
+        let library = self.state.library.clone();
+        self.reads.refresh(&library, ask, cx);
+    }
+
+    fn ask(&self, depth: usize) -> Ask {
+        Ask {
+            view: self.config.view,
+            query: self.applied_query.clone(),
+            filter: self.applied_filter.clone(),
+            fold: crate::settings::fold_case(),
+            depth,
+            never: (self.config.never_sort.order(), self.config.never_desc),
+        }
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
-        self.paging = false;
         let Some(after) = self.cursor else {
+            self.paging = false;
             return;
         };
 
-        let terms = parse_query(&self.applied_query);
-        let (page, cursor) = self
-            .state
-            .library
-            .read(cx)
-            .recent_page(after, ROWS_CAP, |t| self.matches(&terms, t));
-        let start = self.tracks.len();
-        self.tracks.extend(page);
-        self.cursor = cursor;
-
-        self.resolve_rows(start, cx);
-        self.rebuild_rows();
-        cx.notify();
+        let ask = self.ask(ROWS_CAP);
+        let library = self.state.library.clone();
+        self.reads.more(&library, ask, after, cx);
     }
 
     fn resolve_rows(&mut self, start: usize, cx: &Context<Self>) {
@@ -571,22 +592,7 @@ impl HistoryPanel {
     }
 
     fn matches(&self, terms: &[rox_library::projection::Term], t: &TrackPlays) -> bool {
-        let fields = TrackFields {
-            db_id: Some(t.track_id),
-            title: &t.title,
-            artist: &t.artist,
-            album_artist: &t.album_artist,
-            album: &t.album,
-            genre: &t.genre,
-            year: t.year,
-            codec: &t.codec,
-            path: &t.path,
-            source: &t.source,
-        };
-        track_matches(terms, &fields)
-            && self
-                .applied_filter
-                .matches(&fields, crate::settings::fold_case())
+        rows::fits(terms, &self.applied_filter, crate::settings::fold_case(), t)
     }
 
     fn grouping(&self) -> bool {
@@ -1635,7 +1641,9 @@ impl HistoryPanel {
                 &self.search,
                 cx,
             ));
-        let content = if self.rows.is_empty() {
+        let content = if self.rows.is_empty() && !self.reads.landed() {
+            div().flex_1()
+        } else if self.rows.is_empty() {
             let searched = self.config.view == HistoryView::Recent
                 && (!self.applied_query.trim().is_empty() || !self.applied_filter.is_empty());
             let message = if !self.tracks.is_empty() || searched {

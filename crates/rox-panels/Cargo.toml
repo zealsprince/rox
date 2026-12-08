@@ -39,3 +39,4 @@ dirs = "5"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

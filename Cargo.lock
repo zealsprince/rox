@@ -7283,6 +7283,7 @@ dependencies = [
  "rox-viz",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

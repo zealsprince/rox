@@ -32,6 +32,7 @@ pub fn open_settling(settling: &Settling) -> rusqlite::Result<Connection> {
 
 fn open_unheld(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    conn.busy_handler(Some(poll_busy))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     Ok(conn)
@@ -102,8 +103,23 @@ pub(crate) fn lands_after_the_holder<T>(
     landed
 }
 
-/// How long a statement waits on another program's lock. rusqlite's own default.
+/// How long a statement waits on another connection's lock before it gives up as busy.
 pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+const BUSY_POLL_MS: u64 = 2;
+
+/// SQLite's own handler backs off to 100 ms sleeps after 228 ms, so a write behind the 180 ms
+/// listens relink at the end of a scan waited 228 ms, and longer ones up to 630. A fixed 2 ms poll
+/// lands it within a poll of the release. Over a 5 s held lock it costs the waiter about 11 ms of
+/// CPU, against 17 at 1 ms. Setting `busy_timeout` on a connection replaces this handler.
+fn poll_busy(retries: i32) -> bool {
+    if retries as u64 * BUSY_POLL_MS >= BUSY_WAIT.as_millis() as u64 {
+        return false;
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(BUSY_POLL_MS));
+    true
+}
 
 /// Another connection holds the lock. Waiting can fix it; nothing about the file is wrong.
 pub fn is_busy(err: &rusqlite::Error) -> bool {

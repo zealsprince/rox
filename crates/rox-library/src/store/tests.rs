@@ -2108,3 +2108,43 @@ fn a_scan_batch_waits_for_a_held_lock_once_a_measured_gain_exists() {
             .is_some()
     );
 }
+
+#[test]
+fn the_busy_poll_gives_up_after_the_promised_wait() {
+    let polls = (BUSY_WAIT.as_millis() as u64 / BUSY_POLL_MS) as i32;
+    assert!(poll_busy(polls - 1));
+    assert!(!poll_busy(polls));
+}
+
+#[test]
+fn every_library_connection_polls_instead_of_backing_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = open(&tmp.path().join("library.db")).unwrap();
+
+    // SQLite reports the timeout as zero once a custom handler replaces its own.
+    let timeout: i64 = conn
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(timeout, 0);
+}
+
+#[test]
+fn a_write_behind_a_lock_that_never_goes_gives_up_busy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("library.db");
+    let holder = open(&path).unwrap();
+    init_schema(&holder).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let conn = open(&path).unwrap();
+    let started = std::time::Instant::now();
+    let err = conn.execute("DELETE FROM tracks", []).unwrap_err();
+
+    // Sleeps never end early, so the poll can't give up before the full wait.
+    assert!(is_busy(&err), "{err}");
+    assert!(
+        started.elapsed() >= BUSY_WAIT,
+        "gave up after {:?}",
+        started.elapsed()
+    );
+}

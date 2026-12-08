@@ -410,7 +410,7 @@ pub(crate) fn receive(
 }
 
 #[cfg(any(unix, windows))]
-fn raise(cx: &mut App) {
+pub(crate) fn raise(cx: &mut App) {
     match rox_panel_api::windows::front_workspace(cx) {
         Some((window, _)) => {
             window

@@ -28,6 +28,8 @@ impl Global for Service {}
 struct Shared {
     now: Mutex<Now>,
     options: Mutex<PlayerOptions>,
+    /// The session lets rox bring its own window forward.
+    raises_windows: bool,
     commands: Mutex<Option<async_channel::Sender<MediaCommand>>>,
     /// The serving task for the current connection. None while there's no bus.
     notices: Mutex<Option<async_channel::Sender<Notice>>>,
@@ -65,6 +67,7 @@ struct Changed {
     loop_status: bool,
     loaded: bool,
     seekable: bool,
+    hidden: bool,
 }
 
 impl Changed {
@@ -75,6 +78,7 @@ impl Changed {
             loop_status: before.loop_mode != after.loop_mode,
             loaded: before.loaded != after.loaded,
             seekable: before.seekable != after.seekable,
+            hidden: before.hidden != after.hidden,
         }
     }
 }
@@ -159,6 +163,11 @@ impl Shared {
         }
     }
 
+    /// Hidden to the tray, Raise opens a window again, which every compositor shows.
+    fn can_raise(&self) -> bool {
+        self.raises_windows || lock(&self.options).hidden
+    }
+
     fn set_options(&self, options: PlayerOptions) {
         let before = std::mem::replace(&mut *lock(&self.options), options);
         let changed = Changed::between(&before, &options);
@@ -180,7 +189,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn start(cx: &mut App) -> Arc<Shared> {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared {
+        raises_windows: raises_windows(cx),
+        ..Shared::default()
+    });
     cx.set_global(Service(shared.clone()));
 
     let on_bus = {
@@ -202,6 +214,23 @@ fn start(cx: &mut App) -> Arc<Shared> {
     session_bus::attach(Waiter::MediaKeys, cx, on_bus, on_lost);
 
     shared
+}
+
+/// gpui's X11 activate sends _NET_ACTIVE_WINDOW. On Wayland it asks for an activation token of
+/// its own with no input behind it. In a private `kwin_wayland --virtual` (KWin 6.6.6) that
+/// still moved focus to rox from another app's window. Headless sway 1.12 turned it down: the
+/// window stayed put and wasn't marked urgent. Other Wayland compositors are untested.
+fn raises_windows(cx: &App) -> bool {
+    cx.compositor_name() == "X11" || on_kde(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
+}
+
+/// XDG_CURRENT_DESKTOP is a colon-separated list, and Plasma puts KDE in it.
+fn on_kde(desktop: Option<&str>) -> bool {
+    desktop.is_some_and(|names| {
+        names
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("KDE"))
+    })
 }
 
 /// The plain name scripts and desktop settings key on.
@@ -241,7 +270,14 @@ async fn serve(
 
 async fn register(conn: &zbus::Connection, shared: &Arc<Shared>) -> zbus::Result<()> {
     let server = conn.object_server();
-    server.at(PATH, Root).await?;
+    server
+        .at(
+            PATH,
+            Root {
+                shared: shared.clone(),
+            },
+        )
+        .await?;
     server
         .at(
             PATH,
@@ -293,6 +329,13 @@ async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
             }
             if changed.seekable {
                 player.can_seek_changed(emitter).await?;
+            }
+            if changed.hidden {
+                let root = conn.object_server().interface::<_, Root>(PATH).await?;
+                root.get()
+                    .await
+                    .can_raise_changed(root.signal_emitter())
+                    .await?;
             }
             Ok(())
         }
@@ -379,14 +422,22 @@ fn metadata(meta: Option<&Meta>) -> HashMap<String, Value<'static>> {
     dict
 }
 
-struct Root;
+struct Root {
+    shared: Arc<Shared>,
+}
 
-/// Raise and Quit are accepted and do nothing.
 #[zbus::interface(name = "org.mpris.MediaPlayer2")]
 impl Root {
-    fn raise(&self) {}
+    /// The spec has Raise do nothing while CanRaise is false.
+    fn raise(&self) {
+        if self.shared.can_raise() {
+            self.shared.command(MediaCommand::Raise);
+        }
+    }
 
-    fn quit(&self) {}
+    fn quit(&self) {
+        self.shared.command(MediaCommand::Quit);
+    }
 
     #[zbus(property)]
     fn can_quit(&self) -> bool {
@@ -395,7 +446,7 @@ impl Root {
 
     #[zbus(property)]
     fn can_raise(&self) -> bool {
-        true
+        self.shared.can_raise()
     }
 
     #[zbus(property)]
@@ -508,7 +559,8 @@ impl Player {
         lock(&self.shared.options).volume
     }
 
-    /// The spec reads a negative volume as 0.0. Above the ceiling, rox's own setter clamps it.
+    /// A negative volume reads as 0.0, as the spec asks, and one past Volume Boost's ceiling
+    /// as the ceiling, as rox's own setter does.
     #[zbus(property)]
     fn set_volume(&self, volume: f64) -> zbus::fdo::Result<()> {
         if !volume.is_finite() {
@@ -739,8 +791,15 @@ mod tests {
     }
 
     fn controls() -> (Controls, async_channel::Receiver<MediaCommand>) {
+        controls_raising(true)
+    }
+
+    fn controls_raising(raises_windows: bool) -> (Controls, async_channel::Receiver<MediaCommand>) {
         let (tx, rx) = async_channel::unbounded();
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            raises_windows,
+            ..Shared::default()
+        });
         *lock(&shared.commands) = Some(tx.clone());
         (
             Controls {
@@ -860,7 +919,11 @@ mod tests {
     }
 
     fn serve_on(bus: &Bus) -> Served {
-        let (controls, commands) = controls();
+        serve_raising(bus, true)
+    }
+
+    fn serve_raising(bus: &Bus, raises_windows: bool) -> Served {
+        let (controls, commands) = controls_raising(raises_windows);
         let (tx, rx) = async_channel::unbounded();
         *lock(&controls.shared.notices) = Some(tx);
 
@@ -946,6 +1009,8 @@ mod tests {
             MediaCommand::SetVolume(volume) => format!("volume {volume}"),
             MediaCommand::SetShuffle(on) => format!("shuffle {on}"),
             MediaCommand::SetLoop(mode) => format!("loop {}", loop_status(mode)),
+            MediaCommand::Raise => "raise".into(),
+            MediaCommand::Quit => "quit".into(),
         }
     }
 
@@ -975,6 +1040,13 @@ mod tests {
 
     /// The properties in the next PropertiesChanged, keyed by name.
     async fn changed(stream: &mut zbus::MessageStream) -> HashMap<String, OwnedValue> {
+        changed_on(stream, PLAYER).await
+    }
+
+    async fn changed_on(
+        stream: &mut zbus::MessageStream,
+        interface: &str,
+    ) -> HashMap<String, OwnedValue> {
         let message = next(stream).await;
         assert_eq!(
             message.header().member().unwrap().as_str(),
@@ -984,7 +1056,7 @@ mod tests {
             .body()
             .deserialize()
             .expect("PropertiesChanged body");
-        assert_eq!(iface, PLAYER);
+        assert_eq!(iface, interface);
         props
     }
 
@@ -1230,6 +1302,8 @@ mod tests {
                 "seek-by 5",
                 "seek-by -2.5",
                 "seek-to 10",
+                "raise",
+                "quit",
                 "volume 0.5"
             ]
         );
@@ -1492,5 +1566,60 @@ mod tests {
             assert_eq!(dropped, 4);
             nothing_else(&mut served.controls, &mut stream).await;
         });
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn raise_waits_on_can_raise_and_quit_always_reaches_rox() {
+        let bus = Bus::start();
+        let mut served = serve_raising(&bus, false);
+        let client = bus.connect();
+        let props = properties(&client, &bus_name());
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let root = props
+                .get_all(zbus::names::InterfaceName::from_static_str_unchecked(ROOT))
+                .await
+                .expect("root properties");
+            assert!(!bool::try_from(&root["CanRaise"]).unwrap());
+            assert!(bool::try_from(&root["CanQuit"]).unwrap());
+
+            call(&client, &bus_name(), ROOT, "Raise", &())
+                .await
+                .expect("Raise");
+            call(&client, &bus_name(), ROOT, "Quit", &())
+                .await
+                .expect("Quit");
+            assert_eq!(drain(&served.commands), ["quit"]);
+
+            // Hidden to the tray, Raise reopens a window on any compositor.
+            let mut stream = signals(&client).await;
+            served.controls.set_options(PlayerOptions {
+                hidden: true,
+                ..PlayerOptions::default()
+            });
+            let props_changed = changed_on(&mut stream, ROOT).await;
+            assert!(bool::try_from(&props_changed["CanRaise"]).unwrap());
+            call(&client, &bus_name(), ROOT, "Raise", &())
+                .await
+                .expect("Raise while hidden");
+            assert_eq!(drain(&served.commands), ["raise"]);
+
+            served.controls.set_options(PlayerOptions::default());
+            let props_changed = changed_on(&mut stream, ROOT).await;
+            assert!(!bool::try_from(&props_changed["CanRaise"]).unwrap());
+        });
+    }
+
+    #[test]
+    fn kde_is_found_anywhere_in_the_desktop_list() {
+        assert!(on_kde(Some("KDE")));
+        assert!(on_kde(Some("ubuntu:KDE")));
+        assert!(on_kde(Some("kde")));
+        assert!(!on_kde(Some("GNOME")));
+        assert!(!on_kde(Some("KDEish")));
+        assert!(!on_kde(Some("")));
+        assert!(!on_kde(None));
     }
 }

@@ -34,9 +34,11 @@ pub enum MediaCommand {
     SetVolume(f64),
     SetShuffle(bool),
     SetLoop(LoopMode),
+    Raise,
+    Quit,
 }
 
-/// The player's settings beside the track, as the bus shows them.
+/// What the bus shows beside the track: the player's settings and what can be asked of rox.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PlayerOptions {
@@ -48,6 +50,8 @@ pub struct PlayerOptions {
     pub loaded: bool,
     /// False on a station as well as with nothing loaded.
     pub seekable: bool,
+    /// Every window is closed and rox lives on in the tray.
+    pub hidden: bool,
 }
 
 impl Default for PlayerOptions {
@@ -58,6 +62,7 @@ impl Default for PlayerOptions {
             loop_mode: LoopMode::Off,
             loaded: false,
             seekable: false,
+            hidden: false,
         }
     }
 }
@@ -208,6 +213,17 @@ impl MediaSession {
     }
 
     fn apply(&mut self, cmd: MediaCommand, cx: &mut Context<Self>) {
+        match cmd {
+            // Deferred: reopening from the tray adopts and refreshes this session, which is
+            // mid-update here.
+            MediaCommand::Raise => return cx.defer(crate::startup::single_instance::raise),
+
+            // The Quit action, so playback and the workspaces are saved as on any other quit.
+            MediaCommand::Quit => return cx.dispatch_action(&crate::workspace::Quit),
+
+            _ => {}
+        }
+
         self.state.player.update(cx, |player, cx| match cmd {
             MediaCommand::Toggle => player.toggle_pause(),
             MediaCommand::Play => {
@@ -242,7 +258,14 @@ impl MediaSession {
                 }
                 cx.notify();
             }
+
+            MediaCommand::Raise | MediaCommand::Quit => {}
         });
+    }
+
+    /// For a change the player doesn't notify, such as the last window closing to the tray.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.publish(cx);
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
@@ -290,6 +313,7 @@ impl MediaSession {
             loop_mode: player.loop_mode(),
             loaded: now.is_some(),
             seekable: now.as_ref().is_some_and(|now| !now.live),
+            hidden: crate::integrations::tray::held_state(cx).is_some(),
         });
     }
 

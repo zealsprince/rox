@@ -79,9 +79,14 @@ pub(crate) fn hold(state: AppState, media: Option<Entity<MediaSession>>, cx: &mu
     });
     cx.default_global::<TrayService>().hold = Some(Held {
         state,
-        media,
+        media: media.clone(),
         _observer: observer,
     });
+
+    // Hidden, Raise reopens a window, so the bus learns it can raise now.
+    if let Some(media) = media {
+        media.update(cx, |media, cx| media.refresh(cx));
+    }
 }
 
 pub(crate) fn held_state(cx: &App) -> Option<AppState> {
@@ -92,13 +97,19 @@ pub(crate) fn held_state(cx: &App) -> Option<AppState> {
 pub(crate) fn reopen(cx: &mut App) {
     let held = cx.default_global::<TrayService>().hold.take();
     match held {
-        Some(held) => crate::open_workspace_adopting(
-            Adopted {
-                state: held.state,
-                media: held.media,
-            },
-            cx,
-        ),
+        Some(held) => {
+            let media = held.media.clone();
+            crate::open_workspace_adopting(
+                Adopted {
+                    state: held.state,
+                    media: held.media,
+                },
+                cx,
+            );
+            if let Some(media) = media {
+                media.update(cx, |media, cx| media.refresh(cx));
+            }
+        }
         None => crate::open_workspace(cx),
     }
 }

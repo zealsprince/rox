@@ -67,53 +67,67 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+const DANGLING: &str = "NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = playlist_tracks.track_id)";
+
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
-    conn.execute(
-        "UPDATE playlist_tracks SET path = t.path FROM tracks t
-         WHERE t.id = playlist_tracks.track_id AND t.source = 'local'
+    use crate::store::update_if_any;
+
+    update_if_any(
+        conn,
+        "playlist_tracks, tracks t",
+        "UPDATE playlist_tracks SET path = t.path FROM tracks t",
+        "t.id = playlist_tracks.track_id AND t.source = 'local'
            AND playlist_tracks.path <> t.path",
-        [],
     )?;
 
     if !has_dangling(conn)? {
         return Ok(None);
     }
+    let relink = "UPDATE playlist_tracks SET track_id = t.id FROM tracks t";
+
     // A plugin key can read like a path on disk, so a member only relinks within its own source.
-    let by_path = conn.execute(
-        "UPDATE playlist_tracks SET track_id = t.id FROM tracks t
-         WHERE playlist_tracks.path <> '' AND playlist_tracks.source = 'local'
-           AND t.source = 'local' AND t.path = playlist_tracks.path
-           AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = playlist_tracks.track_id)",
-        [],
+    let by_path = update_if_any(
+        conn,
+        "playlist_tracks, tracks t",
+        relink,
+        &format!(
+            "playlist_tracks.path <> '' AND playlist_tracks.source = 'local'
+               AND t.source = 'local' AND t.path = playlist_tracks.path AND {DANGLING}"
+        ),
     )?;
-    let by_source = conn.execute(
-        "UPDATE playlist_tracks SET track_id = t.id FROM tracks t
-         WHERE playlist_tracks.path <> '' AND playlist_tracks.source <> 'local'
-           AND t.source = playlist_tracks.source AND t.path = playlist_tracks.path
-           AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = playlist_tracks.track_id)",
-        [],
+    let by_source = update_if_any(
+        conn,
+        "playlist_tracks, tracks t",
+        relink,
+        &format!(
+            "playlist_tracks.path <> '' AND playlist_tracks.source <> 'local'
+               AND t.source = playlist_tracks.source AND t.path = playlist_tracks.path
+               AND {DANGLING}"
+        ),
     )?;
 
-    let by_tags = conn.execute(
+    let by_tags = update_if_any(
+        conn,
+        "playlist_tracks",
         "UPDATE playlist_tracks SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
                AND t.title = playlist_tracks.title AND t.artist = playlist_tracks.artist
-               AND t.album = playlist_tracks.album)
-         WHERE NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = playlist_tracks.track_id)
-           AND NOT (playlist_tracks.title = '' AND playlist_tracks.artist = ''
-                    AND playlist_tracks.album = '')
-           AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
-                AND c.title = playlist_tracks.title AND c.artist = playlist_tracks.artist
-                AND c.album = playlist_tracks.album) = 1",
-        [],
+               AND t.album = playlist_tracks.album)",
+        &format!(
+            "{DANGLING}
+               AND NOT (playlist_tracks.title = '' AND playlist_tracks.artist = ''
+                        AND playlist_tracks.album = '')
+               AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
+                    AND c.title = playlist_tracks.title AND c.artist = playlist_tracks.artist
+                    AND c.album = playlist_tracks.album) = 1"
+        ),
     )?;
     Ok(Some(by_path + by_source + by_tags))
 }
 
 fn has_dangling(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM playlist_tracks
-            WHERE NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = playlist_tracks.track_id))",
+        &format!("SELECT EXISTS (SELECT 1 FROM playlist_tracks WHERE {DANGLING})"),
         [],
         |row| row.get::<_, i64>(0),
     )

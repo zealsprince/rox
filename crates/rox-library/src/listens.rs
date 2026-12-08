@@ -25,57 +25,69 @@ pub const ORIGIN_SCROBBLE: &str = "lastfm";
 
 pub const ORIGIN_ESTIMATE: &str = "estimate";
 
+const KEY: &str = "CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END";
+
+const DANGLING: &str = "NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id)";
+
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
-    conn.execute(
-        "UPDATE listens SET source = t.source, path =
-             CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END
-         FROM tracks t
-         WHERE t.id = listens.track_id
-           AND (listens.source <> t.source OR listens.path <>
-             CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END)",
-        [],
+    use crate::store::update_if_any;
+
+    update_if_any(
+        conn,
+        "listens, tracks t",
+        &format!("UPDATE listens SET source = t.source, path = {KEY} FROM tracks t"),
+        &format!(
+            "t.id = listens.track_id
+               AND (listens.source <> t.source OR listens.path <> {KEY})"
+        ),
     )?;
 
     if !has_dangling(conn)? {
         return Ok(None);
     }
+    let relink = "UPDATE listens SET track_id = t.id FROM tracks t";
+
     // A plugin key can read like a path on disk, so a listen only relinks within its own source.
-    let by_path = conn.execute(
-        "UPDATE listens SET track_id = t.id FROM tracks t
-         WHERE listens.path <> '' AND listens.source = 'local'
-           AND t.source = 'local'
-           AND CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END
-               = listens.path
-           AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id)",
-        [],
+    let by_path = update_if_any(
+        conn,
+        "listens, tracks t",
+        relink,
+        &format!(
+            "listens.path <> '' AND listens.source = 'local'
+               AND t.source = 'local' AND {KEY} = listens.path AND {DANGLING}"
+        ),
     )?;
-    let by_source = conn.execute(
-        "UPDATE listens SET track_id = t.id FROM tracks t
-         WHERE listens.path <> '' AND listens.source <> 'local'
-           AND t.source = listens.source AND t.path = listens.path
-           AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id)",
-        [],
+    let by_source = update_if_any(
+        conn,
+        "listens, tracks t",
+        relink,
+        &format!(
+            "listens.path <> '' AND listens.source <> 'local'
+               AND t.source = listens.source AND t.path = listens.path AND {DANGLING}"
+        ),
     )?;
 
-    let by_tags = conn.execute(
+    let by_tags = update_if_any(
+        conn,
+        "listens",
         "UPDATE listens SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
                AND t.title = listens.title AND t.artist = listens.artist
-               AND t.album = listens.album)
-         WHERE NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id)
-           AND NOT (listens.title = '' AND listens.artist = '' AND listens.album = '')
-           AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
-                AND c.title = listens.title AND c.artist = listens.artist
-                AND c.album = listens.album) = 1",
-        [],
+               AND t.album = listens.album)",
+        &format!(
+            "{DANGLING}
+               AND NOT (listens.title = '' AND listens.artist = '' AND listens.album = '')
+               AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
+                    AND c.title = listens.title AND c.artist = listens.artist
+                    AND c.album = listens.album) = 1"
+        ),
     )?;
     Ok(Some(by_path + by_source + by_tags))
 }
 
 fn has_dangling(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM listens
-            WHERE NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id))",
+        &format!("SELECT EXISTS (SELECT 1 FROM listens WHERE {DANGLING})"),
         [],
         |row| row.get::<_, i64>(0),
     )

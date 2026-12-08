@@ -2148,3 +2148,107 @@ fn a_write_behind_a_lock_that_never_goes_gives_up_busy() {
         started.elapsed()
     );
 }
+
+fn listen(conn: &Connection, track_id: i64, path: &str, tags: [&str; 3]) -> i64 {
+    conn.execute(
+        "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path, source)
+         VALUES (?1, 1, ?2, ?3, ?4, '', ?5, 'local')",
+        rusqlite::params![track_id, tags[0], tags[1], tags[2], path],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+fn member(conn: &Connection, list: i64, track_id: i64, path: &str) -> i64 {
+    conn.execute(
+        "INSERT INTO playlist_tracks (playlist_id, track_id, position, title, artist, album, path,
+                                      source)
+         VALUES (?1, ?2, 9, 'Gone', 'Nobody', 'Nothing', ?3, 'local')",
+        rusqlite::params![list, track_id, path],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+#[test]
+fn the_end_of_scan_relinks_take_no_write_lock_when_nothing_moved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("library.db");
+    let mut conn = open(&path).unwrap();
+    init_schema(&conn).unwrap();
+    let kept = test_track(&conn, "/m/a.flac");
+    let list = crate::playlists::create(&conn, "a", 1).unwrap();
+    crate::playlists::add(&mut conn, list, &[kept], 1).unwrap();
+    listen(
+        &conn,
+        kept,
+        "/m/a.flac",
+        ["Yesterday", "The Beatles", "Help!"],
+    );
+
+    // Rows whose file is gone for good keep every dangling check running, each finding nothing.
+    listen(&conn, 999, "/m/gone.flac", ["Gone", "Nobody", "Nothing"]);
+    member(&conn, list, 999, "/m/gone.flac");
+
+    // Against a held lock any write fails busy at once, so getting through means none ran.
+    let holder = open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+
+    crate::listens::reattach(&conn).unwrap();
+    crate::playlists::reattach(&conn).unwrap();
+    prune_missing(&mut conn, Path::new("/m"), &[PathBuf::from("/m/a.flac")]).unwrap();
+}
+
+#[test]
+fn every_relink_still_lands_when_something_moved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = open(&tmp.path().join("library.db")).unwrap();
+    init_schema(&conn).unwrap();
+    let plain = test_track(&conn, "/m/a.flac");
+    let cue = test_track(&conn, "/m/album.flac");
+    conn.execute("UPDATE tracks SET sub = 2 WHERE id = ?1", [cue])
+        .unwrap();
+    let tagged = test_track(&conn, "/m/t.flac");
+    conn.execute(
+        "UPDATE tracks SET title = 'Mercy', artist = 'Muse', album = 'Drones' WHERE id = ?1",
+        [tagged],
+    )
+    .unwrap();
+
+    let moved = listen(&conn, plain, "/old/a.flac", ["", "", ""]);
+    let by_path = listen(&conn, 901, "/m/a.flac", ["", "", ""]);
+    let by_cue = listen(&conn, 902, "/m/album.flac#2", ["", "", ""]);
+    let by_tags = listen(&conn, 903, "", ["Mercy", "Muse", "Drones"]);
+
+    let list = crate::playlists::create(&conn, "a", 1).unwrap();
+    let stale = member(&conn, list, plain, "/old/a.flac");
+    let dangling = member(&conn, list, 904, "/m/t.flac");
+
+    crate::listens::reattach(&conn).unwrap();
+    crate::playlists::reattach(&conn).unwrap();
+
+    let listen_row = |id: i64| -> (i64, String) {
+        conn.query_row(
+            "SELECT track_id, path FROM listens WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(listen_row(moved), (plain, "/m/a.flac".to_string()));
+    assert_eq!(listen_row(by_path).0, plain);
+    assert_eq!(listen_row(by_cue).0, cue);
+    assert_eq!(listen_row(by_tags).0, tagged);
+
+    let member_row = |id: i64| -> (i64, String) {
+        conn.query_row(
+            "SELECT track_id, path FROM playlist_tracks WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(member_row(stale), (plain, "/m/a.flac".to_string()));
+    assert_eq!(member_row(dangling).0, tagged);
+}

@@ -2170,6 +2170,23 @@ fn member(conn: &Connection, list: i64, track_id: i64, path: &str) -> i64 {
     conn.last_insert_rowid()
 }
 
+fn link_row(conn: &Connection, track_id: i64, group: i64, path: &str) {
+    conn.execute(
+        "INSERT INTO track_links (track_id, group_id, source, path) VALUES (?1, ?2, 'local', ?3)",
+        rusqlite::params![track_id, group, path],
+    )
+    .unwrap();
+}
+
+fn bookmark(conn: &Connection, track_id: i64, path: &str) -> i64 {
+    conn.execute(
+        "INSERT INTO bookmarks (track_id, position_ms, created, path) VALUES (?1, 0, 1, ?2)",
+        rusqlite::params![track_id, path],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
 #[test]
 fn the_end_of_scan_relinks_take_no_write_lock_when_nothing_moved() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2189,6 +2206,17 @@ fn the_end_of_scan_relinks_take_no_write_lock_when_nothing_moved() {
     // Rows whose file is gone for good keep every dangling check running, each finding nothing.
     listen(&conn, 999, "/m/gone.flac", ["Gone", "Nobody", "Nothing"]);
     member(&conn, list, 999, "/m/gone.flac");
+    link_row(&conn, kept, 7, "/m/a.flac");
+    link_row(&conn, 999, 7, "/m/gone.flac");
+    bookmark(&conn, kept, "/m/a.flac");
+    bookmark(&conn, 999, "/m/gone.flac");
+
+    // A recording id nobody else shares gives settle something to read and nothing to link.
+    conn.execute(
+        "UPDATE tracks SET recording_id = 'rec-a' WHERE id = ?1",
+        [kept],
+    )
+    .unwrap();
 
     // Against a held lock any write fails busy at once, so getting through means none ran.
     let holder = open(&path).unwrap();
@@ -2197,7 +2225,10 @@ fn the_end_of_scan_relinks_take_no_write_lock_when_nothing_moved() {
 
     crate::listens::reattach(&conn).unwrap();
     crate::playlists::reattach(&conn).unwrap();
+    crate::bookmarks::reattach(&conn).unwrap();
+    crate::links::reattach(&conn).unwrap();
     prune_missing(&mut conn, Path::new("/m"), &[PathBuf::from("/m/a.flac")]).unwrap();
+    crate::links::settle(&mut conn).unwrap();
 }
 
 #[test]
@@ -2225,8 +2256,19 @@ fn every_relink_still_lands_when_something_moved() {
     let stale = member(&conn, list, plain, "/old/a.flac");
     let dangling = member(&conn, list, 904, "/m/t.flac");
 
+    // Links back to a bare path and to a cue key. Two more point at files whose new ids are
+    // already linked, so the relink leaves them and the sweep deletes them.
+    link_row(&conn, 905, 8, "/m/album.flac#2");
+    link_row(&conn, 906, 8, "/m/t.flac");
+    link_row(&conn, plain, 9, "/m/a.flac");
+    link_row(&conn, 907, 9, "/m/a.flac");
+    link_row(&conn, 908, 9, "/m/album.flac#2");
+    let marked = bookmark(&conn, 909, "/m/a.flac");
+
     crate::listens::reattach(&conn).unwrap();
     crate::playlists::reattach(&conn).unwrap();
+    crate::links::reattach(&conn).unwrap();
+    crate::bookmarks::reattach(&conn).unwrap();
 
     let listen_row = |id: i64| -> (i64, String) {
         conn.query_row(
@@ -2251,4 +2293,26 @@ fn every_relink_still_lands_when_something_moved() {
     };
     assert_eq!(member_row(stale), (plain, "/m/a.flac".to_string()));
     assert_eq!(member_row(dangling).0, tagged);
+
+    let links: Vec<(i64, i64)> = {
+        let mut stmt = conn
+            .prepare("SELECT track_id, group_id FROM track_links ORDER BY track_id")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let mut want = vec![(plain, 9), (cue, 8), (tagged, 8)];
+    want.sort_unstable();
+    assert_eq!(links, want);
+
+    let marked_track: i64 = conn
+        .query_row(
+            "SELECT track_id FROM bookmarks WHERE id = ?1",
+            [marked],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(marked_track, plain);
 }

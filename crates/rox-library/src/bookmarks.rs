@@ -193,13 +193,13 @@ pub fn remove_for_tracks(conn: &Connection, track_ids: &[i64]) -> rusqlite::Resu
 }
 
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
-    conn.execute(
-        &format!(
-            "UPDATE bookmarks SET path = {FRAGMENT}
-             FROM tracks t
-             WHERE t.id = bookmarks.track_id AND bookmarks.path <> {FRAGMENT}"
-        ),
-        [],
+    use crate::store::update_if_any;
+
+    update_if_any(
+        conn,
+        "bookmarks, tracks t",
+        &format!("UPDATE bookmarks SET path = {FRAGMENT} FROM tracks t"),
+        &format!("t.id = bookmarks.track_id AND bookmarks.path <> {FRAGMENT}"),
     )?;
 
     let dangling: bool = conn.query_row(
@@ -212,13 +212,14 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
         return Ok(None);
     }
 
-    let relinked = conn.execute(
+    let relinked = update_if_any(
+        conn,
+        "bookmarks, tracks t",
+        "UPDATE bookmarks SET track_id = t.id FROM tracks t",
         &format!(
-            "UPDATE bookmarks SET track_id = t.id FROM tracks t
-             WHERE bookmarks.path <> '' AND {FRAGMENT} = bookmarks.path
+            "bookmarks.path <> '' AND {FRAGMENT} = bookmarks.path
                AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = bookmarks.track_id)"
         ),
-        [],
     )?;
     Ok(Some(relinked))
 }

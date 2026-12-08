@@ -285,21 +285,42 @@ pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     })
 }
 
+const KEYS: [&str; 2] = ["recording_id", "isrc"];
+
+/// The values of `column` that more than one local track shares and that aren't linked yet.
+fn unlinked_sets(column: &str) -> String {
+    format!(
+        "SELECT t.{column} FROM tracks t
+           LEFT JOIN track_links l ON l.track_id = t.id
+          WHERE t.{column} <> '' AND t.source = 'local'
+            AND (l.group_id IS NULL OR l.group_id <> ?1)
+          GROUP BY t.{column}
+         HAVING COUNT(*) > 1
+            AND (COUNT(l.group_id) < COUNT(*) OR COUNT(DISTINCT l.group_id) > 1)"
+    )
+}
+
 pub fn settle(conn: &mut Connection) -> rusqlite::Result<Change> {
+    // Most scans have nothing to link, and the write transaction would hold the lock through
+    // these reads: 44 ms on 50,000 tracks that all carry a recording id.
+    let mut pending = false;
+    for column in KEYS {
+        pending |= conn.query_row(
+            &format!("SELECT EXISTS ({})", unlinked_sets(column)),
+            [APART],
+            |row| row.get::<_, bool>(0),
+        )?;
+    }
+    if !pending {
+        return Ok(Change::default());
+    }
+
     let tx = crate::store::write_transaction(conn)?;
     let mut change = Change::default();
 
-    for column in ["recording_id", "isrc"] {
+    for column in KEYS {
         let sets: Vec<String> = {
-            let mut stmt = tx.prepare(&format!(
-                "SELECT t.{column} FROM tracks t
-                   LEFT JOIN track_links l ON l.track_id = t.id
-                  WHERE t.{column} <> '' AND t.source = 'local'
-                    AND (l.group_id IS NULL OR l.group_id <> ?1)
-                  GROUP BY t.{column}
-                 HAVING COUNT(*) > 1
-                    AND (COUNT(l.group_id) < COUNT(*) OR COUNT(DISTINCT l.group_id) > 1)"
-            ))?;
+            let mut stmt = tx.prepare(&unlinked_sets(column))?;
             stmt.query_map([APART], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
@@ -379,36 +400,47 @@ pub fn set_found(conn: &Connection, id: i64, found: Option<&str>) -> rusqlite::R
 }
 
 pub fn reattach(conn: &Connection) -> rusqlite::Result<()> {
+    use crate::store::update_if_any;
+
     const KEY: &str = "CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END";
+    const GONE: &str = "NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = track_links.track_id)";
 
-    conn.execute(
+    update_if_any(
+        conn,
+        "track_links, tracks t",
+        &format!("UPDATE track_links SET source = t.source, path = {KEY} FROM tracks t"),
         &format!(
-            "UPDATE track_links SET source = t.source, path = {KEY}
-               FROM tracks t
-              WHERE t.id = track_links.track_id
-                AND (track_links.source <> t.source OR track_links.path <> {KEY})"
+            "t.id = track_links.track_id
+               AND (track_links.source <> t.source OR track_links.path <> {KEY})"
         ),
-        [],
     )?;
 
-    conn.execute(
+    // Matching on the key alone scans every track of the source for each dangling link: 10 s
+    // for 2,000 of them against 50,000 tracks. Each half adds an equality the (source, path,
+    // sub) index can take, a bare path or the path before "#sub", and between them they cover
+    // every match.
+    let stem = "rtrim(track_links.path, '0123456789')";
+    let matches = format!("t.source = track_links.source AND {KEY} = track_links.path");
+    let bare = format!("{matches} AND t.path = track_links.path");
+    let cue = format!("{matches} AND t.path = substr({stem}, 1, length({stem}) - 1)");
+
+    for half in [&bare, &cue] {
+        update_if_any(
+            conn,
+            "track_links, tracks t",
+            "UPDATE OR IGNORE track_links SET track_id = t.id FROM tracks t",
+            &format!("track_links.path <> '' AND {half} AND {GONE}"),
+        )?;
+    }
+    update_if_any(
+        conn,
+        "track_links",
+        "DELETE FROM track_links",
         &format!(
-            "UPDATE OR IGNORE track_links SET track_id = t.id
-               FROM tracks t
-              WHERE track_links.path <> ''
-                AND t.source = track_links.source AND {KEY} = track_links.path
-                AND NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = track_links.track_id)"
+            "{GONE}
+               AND (EXISTS (SELECT 1 FROM tracks t WHERE {bare})
+                 OR EXISTS (SELECT 1 FROM tracks t WHERE {cue}))"
         ),
-        [],
-    )?;
-    conn.execute(
-        &format!(
-            "DELETE FROM track_links
-              WHERE NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = track_links.track_id)
-                AND EXISTS (SELECT 1 FROM tracks t
-                             WHERE t.source = track_links.source AND {KEY} = track_links.path)"
-        ),
-        [],
     )?;
 
     Ok(())
@@ -738,6 +770,15 @@ mod tests {
         lands_after_the_holder(&path, || unlink(&mut conn, &[a]));
         assert_eq!(members(&conn, a).unwrap(), vec![a]);
 
+        // Settle reads first and only takes the lock with something to link.
+        let c = track(&conn, "/m/help/help.flac", "The Beatles", 1965);
+        let d = track(&conn, "/m/1/help.flac", "Various Artists", 2000);
+        conn.execute(
+            "UPDATE tracks SET recording_id = 'rec-help' WHERE id IN (?1, ?2)",
+            [c, d],
+        )
+        .unwrap();
         lands_after_the_holder(&path, || settle(&mut conn));
+        assert_eq!(members(&conn, c).unwrap().len(), 2);
     }
 }

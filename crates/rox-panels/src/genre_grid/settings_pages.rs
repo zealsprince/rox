@@ -89,7 +89,7 @@ impl PanelSettings for GenreGridPanel {
                     |this: &mut Self, on, cx| {
                         this.config.search = on;
                         this.rebuild(cx);
-                        this.refresh_title_bar(cx);
+                        this.core.refresh_title_bar(cx);
                     },
                     self.config.query_source,
                     |this: &mut Self, source, cx| this.pick_query_source(source, cx),

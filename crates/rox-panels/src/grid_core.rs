@@ -1,16 +1,24 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use gpui::{Pixels, SharedString, WeakEntity, px};
+use gpui::{
+    App, Div, Entity, EntityId, IntoElement, Pixels, ScrollStrategy, SharedString, WeakEntity, div,
+    prelude::*, px,
+};
 use gpui_component::VirtualListScrollHandle;
 use rox_dock::TabPanel;
 use rox_library::cue::TrackKey;
 
-use crate::panel::{self, FlickState, ResumeIdle, ScrubState};
+use crate::design::{palette, tokens};
+use crate::panel::{self, AppState, FlickState, ResumeIdle, ScrubState};
+use crate::player::Player;
+use crate::query::search::SearchBox;
 
 /// The runtime state the album, genre and artist grids share. None of it is persisted: each
 /// panel's config keeps its own fields, since moving or renaming one would need a migration.
 pub(crate) struct GridCore {
+    /// The panel holding this core, for repaints from code that only has an `App`.
+    pub(crate) entity: EntityId,
     pub(crate) letters: Vec<(SharedString, usize)>,
     pub(crate) letter_hold: Option<usize>,
     pub(crate) selected: HashSet<usize>,
@@ -44,8 +52,9 @@ pub(crate) struct GridCore {
 }
 
 impl GridCore {
-    pub(crate) fn new(restore: Option<usize>, selection_ids: Vec<i64>) -> Self {
+    pub(crate) fn new(entity: EntityId, restore: Option<usize>, selection_ids: Vec<i64>) -> Self {
         Self {
+            entity,
             letters: Vec::new(),
             letter_hold: None,
             selected: HashSet::new(),
@@ -77,4 +86,165 @@ impl GridCore {
             tab_panel: None,
         }
     }
+
+    pub(crate) fn refresh_title_bar(&self, cx: &mut App) {
+        if let Some(tabs) = self.tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
+            tabs.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    pub(crate) fn clear_type_ahead(&mut self, cx: &mut App) -> bool {
+        if self.type_ahead.is_empty() {
+            return false;
+        }
+
+        self.type_ahead.clear();
+        self.type_ahead_at = None;
+        cx.notify(self.entity);
+        true
+    }
+
+    pub(crate) fn scroll_to_cell(&mut self, ix: usize, lanes: usize, cx: &mut App) {
+        self.letter_hold = None;
+        self.scroll_to_cell_with(ix, ScrollStrategy::Center, lanes, cx);
+    }
+
+    pub(crate) fn scroll_to_letter(&mut self, ix: usize, lanes: usize, cx: &mut App) {
+        self.letter_hold = Some(ix);
+        self.scroll_to_cell_with(ix, ScrollStrategy::Top, lanes, cx);
+    }
+
+    fn scroll_to_cell_with(
+        &mut self,
+        ix: usize,
+        strategy: ScrollStrategy,
+        lanes: usize,
+        cx: &mut App,
+    ) {
+        self.glide_to = None;
+        self.restore = None;
+        let line = ix / lanes;
+        self.scroll.scroll_to_item(line, strategy);
+        cx.notify(self.entity);
+    }
+
+    /// The scroll anchors that no longer hold once the wall turns or reflows.
+    pub(crate) fn reshape(&mut self) {
+        self.glide_to = None;
+        self.restore = None;
+        self.cross = px(0.);
+    }
+
+    /// What Enter plays: the selection when it holds more than one tile, else the cursor's.
+    pub(crate) fn cursor_targets(&self) -> Vec<usize> {
+        let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
+        ixs.sort_unstable();
+        if ixs.len() > 1 {
+            return ixs;
+        }
+
+        self.cursor
+            .or_else(|| ixs.first().copied())
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn cursor_step(&self, delta: isize, len: usize) -> Option<usize> {
+        if len == 0 {
+            return None;
+        }
+
+        Some(match self.cursor {
+            None if delta >= 0 => 0,
+            None => len - 1,
+            Some(cursor) => (cursor as isize + delta).clamp(0, len as isize - 1) as usize,
+        })
+    }
+
+    pub(crate) fn play_ids(&mut self, ids: &[i64], state: &AppState, cx: &mut App) {
+        let result = state.library.read(cx).keys_for(ids);
+        match result {
+            Ok(keys) => {
+                self.error = None;
+                state.player.update(cx, |player, cx| player.play(keys, cx));
+            }
+            Err(e) => {
+                self.error = Some(crate::catalog::read_failed(e));
+                cx.notify(self.entity);
+            }
+        }
+    }
+
+    /// True when the playing track changed, for the panel to find its cell.
+    pub(crate) fn sync_playing(&mut self, player: &Entity<Player>, cx: &mut App) -> bool {
+        let (playing, path) = {
+            let player = player.read(cx);
+            (player.is_playing(), player.now_playing().map(|now| now.key))
+        };
+        if playing != self.playing {
+            self.playing = playing;
+            self.dim_fading = true;
+            cx.notify(self.entity);
+        }
+        if path == self.playing_key {
+            return false;
+        }
+
+        self.playing_key = path;
+        self.dim_fading = true;
+        true
+    }
+
+    pub(crate) fn letter_active(&self, first: usize) -> usize {
+        self.letters
+            .iter()
+            .rposition(|&(_, ix)| ix <= first)
+            .unwrap_or(0)
+    }
+}
+
+pub(crate) fn rail_frame(rail: Div, horizontal: bool, start: bool) -> Div {
+    if horizontal {
+        div()
+            .flex_none()
+            .w_full()
+            .py(px(2.))
+            .map(|d| {
+                if start {
+                    d.border_b_1()
+                } else {
+                    d.border_t_1()
+                }
+            })
+            .border_color(palette::border())
+            .child(rail)
+    } else {
+        div()
+            .flex_none()
+            .h_full()
+            .px(px(2.))
+            .map(|d| {
+                if start {
+                    d.border_r_1()
+                } else {
+                    d.border_l_1()
+                }
+            })
+            .border_color(palette::border())
+            .child(rail)
+    }
+}
+
+pub(crate) fn toolbar(search: &Entity<SearchBox>, cx: &mut App) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .h(px(36.))
+        .px(tokens::SPACE_SM)
+        .flex()
+        .flex_row()
+        .items_center()
+        .bg(palette::bg_toolbar())
+        .border_b_1()
+        .border_color(palette::border())
+        .child(search.update(cx, |search, cx| search.element(cx)).flex_1())
 }

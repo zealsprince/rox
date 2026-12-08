@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
-use crate::grid_core::GridCore;
+use crate::grid_core::{self, GridCore};
 use crate::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section, toggle};
 use crate::panel_settings;
 use crate::query::search::{SearchBox, SearchEvent};
@@ -469,14 +469,14 @@ impl GridPanel {
         let _type_ahead_blur = window.on_focus_out(&focus, cx, move |_, _, cx| {
             panel
                 .update(cx, |this: &mut GridPanel, cx| {
-                    this.clear_type_ahead(cx);
+                    this.core.clear_type_ahead(cx);
                 })
                 .ok();
         });
         let mut this = GridPanel {
             state,
             config,
-            core: GridCore::new(restore, selection_ids),
+            core: GridCore::new(cx.entity_id(), restore, selection_ids),
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
             search,
@@ -502,21 +502,10 @@ impl GridPanel {
     }
 
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
-        let (playing, path) = {
-            let player = self.state.player.read(cx);
-            (player.is_playing(), player.now_playing().map(|now| now.key))
-        };
-        if playing != self.core.playing {
-            self.core.playing = playing;
-            self.core.dim_fading = true;
-            cx.notify();
-        }
-        if path == self.core.playing_key {
+        if !self.core.sync_playing(&self.state.player, cx) {
             return;
         }
-        self.core.playing_key = path;
         self.core.playing_ix = self.playing_cell(cx);
-        self.core.dim_fading = true;
         if self.config.follow_playing {
             self.follow_playing(cx);
         }
@@ -581,9 +570,7 @@ impl GridPanel {
             return;
         }
         self.config.vertical = vertical;
-        self.core.glide_to = None;
-        self.core.restore = None;
-        self.core.cross = px(0.);
+        self.core.reshape();
         cx.notify();
     }
 
@@ -676,12 +663,7 @@ impl GridPanel {
             return None;
         }
         let first = self.core.letter_hold.unwrap_or_else(|| self.first_cell());
-        let active = self
-            .core
-            .letters
-            .iter()
-            .rposition(|&(_, ix)| ix <= first)
-            .unwrap_or(0);
+        let active = self.core.letter_active(first);
         let horizontal = self.axis() == Axis::Horizontal;
         let start = self.config.letters_side == LetterSide::Start;
         let rail = panel::letter_rail(
@@ -691,39 +673,11 @@ impl GridPanel {
             self.config.letters_compact,
             |this: &mut Self, first, cx| {
                 this.touch_resume(cx);
-                this.scroll_to_letter(first, cx);
+                this.core.scroll_to_letter(first, this.lanes(), cx);
             },
             cx,
         )?;
-        Some(if horizontal {
-            div()
-                .flex_none()
-                .w_full()
-                .py(px(2.))
-                .map(|d| {
-                    if start {
-                        d.border_b_1()
-                    } else {
-                        d.border_t_1()
-                    }
-                })
-                .border_color(palette::border())
-                .child(rail)
-        } else {
-            div()
-                .flex_none()
-                .h_full()
-                .px(px(2.))
-                .map(|d| {
-                    if start {
-                        d.border_r_1()
-                    } else {
-                        d.border_l_1()
-                    }
-                })
-                .border_color(palette::border())
-                .child(rail)
-        })
+        Some(grid_core::rail_frame(rail, horizontal, start))
     }
 
     fn sort_cells(&mut self, cx: &App) {
@@ -839,21 +793,15 @@ impl GridPanel {
             SearchEvent::Changed => self.on_query_box_changed(cx),
             SearchEvent::FocusChanged => {
                 cx.notify();
-                self.refresh_title_bar(cx);
+                self.core.refresh_title_bar(cx);
             }
 
             SearchEvent::Dismissed => {
                 window.focus(&self.focus);
                 cx.notify();
-                self.refresh_title_bar(cx);
+                self.core.refresh_title_bar(cx);
             }
             SearchEvent::Submitted => {}
-        }
-    }
-
-    fn refresh_title_bar(&self, cx: &mut App) {
-        if let Some(tabs) = self.core.tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
-            tabs.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -959,7 +907,7 @@ impl GridPanel {
         }
         match key {
             "escape" => {
-                if !self.clear_type_ahead(cx) {
+                if !self.core.clear_type_ahead(cx) {
                     self.deselect(cx);
                 }
             }
@@ -986,12 +934,9 @@ impl GridPanel {
     }
 
     fn play_cursor(&mut self, cx: &mut Context<Self>) {
-        let mut ixs: Vec<usize> = self.core.selected.iter().copied().collect();
-        ixs.sort_unstable();
-        if ixs.len() > 1 {
+        let ixs = self.core.cursor_targets();
+        if !ixs.is_empty() {
             self.play_many(ixs, cx);
-        } else if let Some(ix) = self.core.cursor.or_else(|| ixs.first().copied()) {
-            self.play(ix, cx);
         }
     }
 
@@ -1010,20 +955,13 @@ impl GridPanel {
             self.core.anchor = Some(ix);
         }
         self.publish_selection(cx);
-        self.scroll_to_cell(ix, cx);
+        self.core.scroll_to_cell(ix, self.lanes(), cx);
     }
 
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
-        let len = self.cells.len();
-        if len == 0 {
-            return;
+        if let Some(target) = self.core.cursor_step(delta, self.cells.len()) {
+            self.set_cursor(target, extend, cx);
         }
-        let target = match self.core.cursor {
-            None if delta >= 0 => 0,
-            None => len - 1,
-            Some(cursor) => (cursor as isize + delta).clamp(0, len as isize - 1) as usize,
-        };
-        self.set_cursor(target, extend, cx);
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -1099,18 +1037,8 @@ impl GridPanel {
             self.core.anchor = Some(ix);
             self.core.cursor = Some(ix);
             self.publish_selection(cx);
-            self.scroll_to_cell(ix, cx);
+            self.core.scroll_to_cell(ix, self.lanes(), cx);
         }
-    }
-
-    fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.core.type_ahead.is_empty() {
-            return false;
-        }
-        self.core.type_ahead.clear();
-        self.core.type_ahead_at = None;
-        cx.notify();
-        true
     }
 
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
@@ -1143,7 +1071,7 @@ impl GridPanel {
             self.core.anchor = Some(ix);
             self.core.cursor = Some(ix);
             self.publish_selection(cx);
-            self.scroll_to_cell(ix, cx);
+            self.core.scroll_to_cell(ix, self.lanes(), cx);
         }
     }
 
@@ -1176,24 +1104,6 @@ impl GridPanel {
         }
     }
 
-    fn scroll_to_cell(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.core.letter_hold = None;
-        self.scroll_to_cell_with(ix, ScrollStrategy::Center, cx);
-    }
-
-    fn scroll_to_letter(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.core.letter_hold = Some(ix);
-        self.scroll_to_cell_with(ix, ScrollStrategy::Top, cx);
-    }
-
-    fn scroll_to_cell_with(&mut self, ix: usize, strategy: ScrollStrategy, cx: &mut Context<Self>) {
-        self.core.glide_to = None;
-        self.core.restore = None;
-        let line = ix / self.lanes();
-        self.core.scroll.scroll_to_item(line, strategy);
-        cx.notify();
-    }
-
     fn play(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.play_many(vec![ix], cx);
     }
@@ -1204,19 +1114,7 @@ impl GridPanel {
             .flat_map(|&ix| self.ids_for(ix, cx))
             .take(QUEUE_CAP)
             .collect();
-        let result = self.state.library.read(cx).keys_for(&ids);
-        match result {
-            Ok(keys) => {
-                self.core.error = None;
-                self.state
-                    .player
-                    .update(cx, |player, cx| player.play(keys, cx));
-            }
-            Err(e) => {
-                self.core.error = Some(crate::catalog::read_failed(e));
-                cx.notify();
-            }
-        }
+        self.core.play_ids(&ids, &self.state, cx);
     }
 
     fn caption_height(&self) -> f32 {
@@ -1580,24 +1478,6 @@ impl GridPanel {
         base
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
-            .h(px(36.))
-            .px(tokens::SPACE_SM)
-            .flex()
-            .flex_row()
-            .items_center()
-            .bg(palette::bg_toolbar())
-            .border_b_1()
-            .border_color(palette::border())
-            .child(
-                self.search
-                    .update(cx, |search, cx| search.element(cx))
-                    .flex_1(),
-            )
-    }
-
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
         let measured = self
@@ -1680,7 +1560,7 @@ impl QueryFilter for GridPanel {
     }
 
     fn after_query_change(&mut self, cx: &mut Context<Self>) {
-        self.refresh_title_bar(cx);
+        self.core.refresh_title_bar(cx);
     }
 }
 
@@ -1925,7 +1805,7 @@ impl Panel for GridPanel {
             |this, on, cx| {
                 this.config.search = on;
                 this.rebuild(cx);
-                this.refresh_title_bar(cx);
+                this.core.refresh_title_bar(cx);
             },
             window,
             cx,
@@ -2058,7 +1938,7 @@ impl GridPanel {
                 self.core.type_ahead_at,
             ))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.clear_type_ahead(cx);
+                this.core.clear_type_ahead(cx);
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
@@ -2069,7 +1949,7 @@ impl GridPanel {
                 }
             }))
             .when(headerless && self.config.search, |d| {
-                d.child(self.toolbar(cx))
+                d.child(grid_core::toolbar(&self.search, cx))
             });
 
         let phase = self.state.library.read(cx).phase();

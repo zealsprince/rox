@@ -498,3 +498,23 @@ fn a_page_of_one_tiles_section_wraps_into_lines() {
     );
     assert_eq!(visual_of(&visuals, 4), Some(2));
 }
+
+#[test]
+fn a_library_page_owed_from_the_open_goes_again_once_the_library_lands() {
+    assert!(
+        goes_again(true, false, false),
+        "a shown library page follows every landing"
+    );
+    assert!(
+        !goes_again(true, true, false),
+        "one already on its way is left to land"
+    );
+    assert!(
+        goes_again(true, true, true),
+        "the wait from the open has nothing on its way"
+    );
+    assert!(
+        !goes_again(false, false, true),
+        "a plugin page never reads the library"
+    );
+}

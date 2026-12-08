@@ -20,9 +20,11 @@ use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use rox_library::cue::{TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
 use rox_panel_api::actions::JumpToPlaying;
+use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::plugin_actions;
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
+use rox_services::library_io;
 use rox_services::plugins::{
     self, Entry, Field, FieldKind, FieldValue, GoTo, NodeKind, Notice, NoticeLink, Page, RadioSeed,
     Target, Unavailable, Values, View,
@@ -573,7 +575,10 @@ pub struct SourceBrowserPanel {
     label: SharedString,
     synced: Vec<SyncedCollection>,
     members: HashMap<String, usize>,
+    members_read: LibraryRead,
     listing: Listing,
+    // A library page asked for while the library opens, gone to again once it lands.
+    owed_page: bool,
     ids: HashMap<String, i64>,
     syncing: HashSet<String>,
     flags_seen: u64,
@@ -702,6 +707,8 @@ impl SourceBrowserPanel {
             label: SharedString::default(),
             synced: Vec::new(),
             members: HashMap::new(),
+            members_read: LibraryRead::default(),
+            owed_page: false,
             listing: Listing::default(),
             ids: HashMap::new(),
             syncing: HashSet::new(),
@@ -765,7 +772,7 @@ impl SourceBrowserPanel {
         panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
-    fn read_record(&mut self, cx: &App) {
+    fn read_record(&mut self, cx: &mut Context<Self>) {
         let record = plugins::record_for(self.source());
 
         let live = plugins::live_sources()
@@ -780,19 +787,23 @@ impl SourceBrowserPanel {
         self.label = label.into();
         self.synced = record.map(|record| record.synced).unwrap_or_default();
 
-        let conn = rox_library::store::open(&self.state.library.read(cx).db_path()).ok();
-        self.members = match conn {
-            Some(conn) => self
-                .synced
-                .iter()
-                .map(|c| {
-                    let rows = members::list(&conn, self.source(), &c.id).map_or(0, |k| k.len());
-                    (c.id.clone(), rows)
-                })
-                .collect(),
-
-            None => HashMap::new(),
-        };
+        let source = self.source().to_string();
+        let ids: Vec<String> = self.synced.iter().map(|c| c.id.clone()).collect();
+        let library = self.state.library.clone();
+        self.members_read.read(
+            &library,
+            "source browser",
+            cx,
+            |this| &mut this.members_read,
+            move |conn| {
+                let counts = ids.into_iter().map(|id| {
+                    let rows = members::list(conn, &source, &id).map_or(0, |k| k.len());
+                    (id, rows)
+                });
+                Ok(counts.collect())
+            },
+            |this, members, _| this.members = members,
+        );
     }
 
     fn is_synced(&self, node: &str) -> bool {
@@ -864,18 +875,18 @@ impl SourceBrowserPanel {
         }
 
         let generation = self.listing.begin(Some(place.clone()));
+        self.owed_page = false;
 
         if place.library && place.trail.is_empty() && place.query.is_none() {
-            let page = self.library_home(cx);
-            self.landed(generation, Ok(page), false, cx);
+            self.read_library_page(generation, None, cx);
             return;
         }
 
         if let Some(node) = place.node()
             && self.is_synced(&node.id)
         {
-            let page = self.library_page(&node.id, cx);
-            self.landed(generation, Ok(page), false, cx);
+            let node = node.id.clone();
+            self.read_library_page(generation, Some(node), cx);
             return;
         }
 
@@ -1134,12 +1145,55 @@ impl SourceBrowserPanel {
         }
     }
 
-    fn library_home(&self, cx: &App) -> Page {
-        let saved = rox_library::store::open(&self.state.library.read(cx).db_path())
-            .ok()
-            .and_then(|conn| members::saved(&conn, self.source()).ok())
-            .unwrap_or_default();
+    /// The kept collection's page with `node`, or the saved tracks with none. While the library
+    /// opens the listing stays loading, and `library_changed` goes to the place again.
+    fn read_library_page(&mut self, generation: u64, node: Option<String>, cx: &mut Context<Self>) {
+        let source = self.source().to_string();
+        let home = node.is_none();
+        let read = library_io::read(&self.state.library, cx, move |conn| {
+            let keys = match &node {
+                Some(node) => members::list(conn, &source, node)?,
+                None => members::saved(conn, &source)?,
+            };
+            let paths: Vec<String> = keys
+                .iter()
+                .map(|key| key.path.to_string_lossy().into_owned())
+                .collect();
+            let go_to = members::go_to(conn, &source, &paths)?;
+            Ok((keys, go_to))
+        });
+        let Some(read) = read else {
+            self.owed_page = true;
+            cx.notify();
+            return;
+        };
 
+        cx.spawn(async move |this, cx| {
+            let (keys, go_to) = read.await.unwrap_or_else(|e| {
+                log::warn!("source browser: reading its library rows failed: {e}");
+                Default::default()
+            });
+            this.update(cx, |this, cx| {
+                let go_to = go_to
+                    .into_iter()
+                    .filter_map(|(key, stored)| Some((key, plugins::go_to_from(&stored)?)))
+                    .collect();
+                let page = match home {
+                    true => this.library_home(&keys, go_to, cx),
+                    false => Page {
+                        entries: this.track_entries(&keys, cx),
+                        go_to,
+                        ..Page::default()
+                    },
+                };
+                this.landed(generation, Ok(page), false, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn library_home(&self, saved: &[TrackKey], go_to: HashMap<String, GoTo>, cx: &App) -> Page {
         let mut entries = Vec::new();
 
         if !self.synced.is_empty() {
@@ -1150,7 +1204,7 @@ impl SourceBrowserPanel {
             entries.extend(self.synced_page().entries);
         }
 
-        let tracks = self.track_entries(&saved, cx);
+        let tracks = self.track_entries(saved, cx);
         if !tracks.is_empty() {
             entries.push(Entry::Section {
                 title: rox_i18n::t!("source-browser-library-added").to_string(),
@@ -1172,37 +1226,9 @@ impl SourceBrowserPanel {
         Page {
             entries,
             notice,
-            go_to: self.library_go_to(&saved, cx),
+            go_to,
             ..Page::default()
         }
-    }
-
-    fn library_page(&self, node: &str, cx: &App) -> Page {
-        let keys = rox_library::store::open(&self.state.library.read(cx).db_path())
-            .ok()
-            .and_then(|conn| members::list(&conn, self.source(), node).ok())
-            .unwrap_or_default();
-
-        Page {
-            entries: self.track_entries(&keys, cx),
-            go_to: self.library_go_to(&keys, cx),
-            ..Page::default()
-        }
-    }
-
-    fn library_go_to(&self, keys: &[TrackKey], cx: &App) -> HashMap<String, GoTo> {
-        let paths: Vec<String> = keys
-            .iter()
-            .map(|key| key.path.to_string_lossy().into_owned())
-            .collect();
-
-        rox_library::store::open(&self.state.library.read(cx).db_path())
-            .ok()
-            .and_then(|conn| members::go_to(&conn, self.source(), &paths).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(key, stored)| Some((key, plugins::go_to_from(&stored)?)))
-            .collect()
     }
 
     fn track_entries(&self, keys: &[TrackKey], cx: &App) -> Vec<Entry> {
@@ -1266,7 +1292,11 @@ impl SourceBrowserPanel {
 
         let place = self.listing.place.clone();
         let shows_synced = place.node().is_some_and(|node| self.is_synced(&node.id));
-        if (shows_synced || place.library) && !self.listing.loading() {
+        if goes_again(
+            shows_synced || place.library,
+            self.listing.loading(),
+            self.owed_page,
+        ) {
             self.go(place, cx);
         }
 
@@ -2121,6 +2151,12 @@ fn notice_banner(notice: &Notice, hide: Option<SmallButton>) -> Div {
             .gap(tokens::SPACE_XS)
             .children(buttons.into_iter().map(|button| button.flex_1())),
     )
+}
+
+/// A library page goes again on every landing, unless a page is already on its way. One owed
+/// from while the library opened has nothing on its way, only the wait.
+fn goes_again(library_page: bool, loading: bool, owed: bool) -> bool {
+    library_page && (!loading || owed)
 }
 
 #[cfg(test)]

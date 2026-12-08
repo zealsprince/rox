@@ -78,6 +78,7 @@ fn field_label(field: FilterField) -> gpui::SharedString {
         FilterField::Folder => rox_i18n::t!("filter-field-folder"),
         FilterField::Source => rox_i18n::t!("filter-field-source"),
         FilterField::Comment => rox_i18n::t!("filter-field-comment"),
+        FilterField::Composer => rox_i18n::t!("tags-field-composer"),
     }
 }
 

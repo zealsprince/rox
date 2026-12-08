@@ -106,6 +106,7 @@ impl Projection {
         enum Check<'a> {
             Sym { column: &'a [u32], ok: Vec<bool> },
             Comment(Vec<bool>),
+            Composer(Vec<bool>),
             Year(Vec<bool>),
         }
 
@@ -168,6 +169,13 @@ impl Projection {
                         .map(|s| values.iter().any(|v| comment_has(s, v, fold)))
                         .collect(),
                 ),
+                FilterField::Composer => Check::Composer(
+                    self.composers
+                        .strings
+                        .iter()
+                        .map(|s| values.iter().any(|v| composer_has(s, v, fold)))
+                        .collect(),
+                ),
                 FilterField::Year => {
                     let mut ok = vec![false; usize::from(u16::MAX) + 1];
                     for v in values {
@@ -197,6 +205,7 @@ impl Projection {
                     checks.iter().all(|c| match c {
                         Check::Sym { column, ok } => ok[column[i] as usize],
                         Check::Comment(ok) => ok[self.comment_sym(i) as usize],
+                        Check::Composer(ok) => ok[self.composer_sym(i) as usize],
                         Check::Year(ok) => ok[self.year[i] as usize],
                     })
                 })

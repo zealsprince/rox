@@ -44,10 +44,11 @@ pub enum ColumnKind {
     Year,
     Source,
     Comment,
+    Composer,
 }
 
 impl ColumnKind {
-    pub const ALL: [ColumnKind; 7] = [
+    pub const ALL: [ColumnKind; 8] = [
         ColumnKind::Artist,
         ColumnKind::AlbumArtist,
         ColumnKind::Album,
@@ -55,6 +56,7 @@ impl ColumnKind {
         ColumnKind::Year,
         ColumnKind::Source,
         ColumnKind::Comment,
+        ColumnKind::Composer,
     ];
 
     fn label(self) -> &'static str {
@@ -66,6 +68,7 @@ impl ColumnKind {
             ColumnKind::Year => rox_i18n::t_static("filter-field-year"),
             ColumnKind::Source => rox_i18n::t_static("filter-field-source"),
             ColumnKind::Comment => rox_i18n::t_static("filter-field-comment"),
+            ColumnKind::Composer => rox_i18n::t_static("tags-field-composer"),
         }
     }
 
@@ -78,6 +81,7 @@ impl ColumnKind {
             ColumnKind::Year => FilterField::Year,
             ColumnKind::Source => FilterField::Source,
             ColumnKind::Comment => FilterField::Comment,
+            ColumnKind::Composer => FilterField::Composer,
         }
     }
 }
@@ -1182,6 +1186,17 @@ fn column_values(
             })
         }
 
+        ColumnKind::Composer => {
+            let table = &projection.composers;
+            let sym_counts =
+                rows.count_with(table.strings.len(), |i| projection.composer_sym(i) as usize);
+            list_values(table, &sym_counts, picks, |s| {
+                rox_library::projection::composer_items(s)
+                    .map(str::to_string)
+                    .collect()
+            })
+        }
+
         ColumnKind::Source => {
             let (column, table) = sym_source(projection, kind);
             let counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
@@ -1329,6 +1344,7 @@ fn sym_source(projection: &Projection, kind: ColumnKind) -> (&[u32], &SymTable) 
         ColumnKind::Source => (&projection.source, &projection.sources),
         ColumnKind::Year => unreachable!("years don't intern"),
         ColumnKind::Comment => unreachable!("the comment column can be absent"),
+        ColumnKind::Composer => unreachable!("the composer column can be absent"),
     }
 }
 
@@ -1487,6 +1503,59 @@ mod tests {
                 .any(|value| value.value == "P_dnb" && value.selected)
         );
         assert_eq!(read(&columns[1].0), vec![("A".into(), 1), ("B".into(), 1)]);
+    }
+
+    #[test]
+    fn a_composer_pair_counts_each_name_and_keeps_a_comma_in_one() {
+        let composed = |path: &str, artist: &str, composer: &str| {
+            let mut row = track(path, artist, 2001);
+            row.composer = composer.into();
+            row
+        };
+        let p = projection(&[
+            composed("/m/1.flac", "A", "Bach, J. S.; Telemann"),
+            composed("/m/2.flac", "B", "Telemann"),
+            composed("/m/3.flac", "C", ""),
+        ]);
+        let all = RowSet::All(&p);
+        let (composers, _) = column_values(&p, ColumnKind::Composer, &all, &[]);
+        assert_eq!(
+            read(&composers),
+            vec![
+                ("".into(), 1),
+                ("Bach, J. S.".into(), 1),
+                ("Telemann".into(), 2)
+            ]
+        );
+
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Composer, "Telemann");
+        let columns = build_columns(&p, &[ColumnKind::Composer, ColumnKind::Artist], "", &filter);
+        assert_eq!(read(&columns[1].0), vec![("A".into(), 1), ("B".into(), 1)]);
+
+        let mut unknown = FilterSet::default();
+        unknown.toggle(FilterField::Composer, "");
+        let columns = build_columns(
+            &p,
+            &[ColumnKind::Composer, ColumnKind::Artist],
+            "",
+            &unknown,
+        );
+        assert_eq!(read(&columns[1].0), vec![("C".into(), 1)]);
+    }
+
+    #[test]
+    fn a_saved_column_list_from_before_composer_still_loads() {
+        let config: FilterConfig =
+            serde_json::from_str(r#"{"columns":["genre","comment","albumartist"]}"#).unwrap();
+        assert!(matches!(
+            config.columns[..],
+            [
+                ColumnKind::Genre,
+                ColumnKind::Comment,
+                ColumnKind::AlbumArtist
+            ]
+        ));
     }
 
     #[test]

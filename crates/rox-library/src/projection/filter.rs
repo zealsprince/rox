@@ -10,6 +10,7 @@ pub enum FilterField {
     Folder,
     Source,
     Comment,
+    Composer,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,7 +96,7 @@ impl FilterSet {
                 }
                 FilterField::Year => values.contains(&fields.year.to_string()),
                 FilterField::Source => values.iter().any(|v| v == fields.source),
-                FilterField::Comment => false,
+                FilterField::Comment | FilterField::Composer => false,
             }
         })
     }
@@ -126,6 +127,19 @@ pub fn comment_has(s: &str, pick: &str, fold: bool) -> bool {
     }
 
     comment_items(s).any(|item| crate::value_eq(item, pick, fold))
+}
+
+/// The scanner joins several composers with "; ", and a name can hold commas of its own.
+pub fn composer_items(s: &str) -> impl Iterator<Item = &str> {
+    s.split(';').map(str::trim).filter(|item| !item.is_empty())
+}
+
+pub fn composer_has(s: &str, pick: &str, fold: bool) -> bool {
+    if pick.is_empty() {
+        return composer_items(s).next().is_none();
+    }
+
+    composer_items(s).any(|item| crate::value_eq(item, pick, fold))
 }
 
 pub(super) fn blank_comments() -> SymTable {

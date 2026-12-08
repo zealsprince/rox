@@ -3376,6 +3376,42 @@ fn a_library_without_composers_answers_the_pin_with_nothing() {
 }
 
 #[test]
+fn a_composer_pick_matches_one_name_of_a_pair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = composer_library(&tmp, "composer-pick");
+    let p = Projection::load_serial(&conn, true).unwrap();
+    let picked = |value: &str| -> Vec<String> {
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Composer, value);
+        let mask = p.filter_mask(&filter).unwrap();
+        let mut titles: Vec<String> = (0..p.len())
+            .filter(|&i| mask[i])
+            .map(|i| p.title.get(i).to_string())
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    assert_eq!(picked("robert schumann"), ["Two"]);
+    assert!(picked("Schumann").is_empty(), "a pick is a whole name");
+    assert_eq!(picked(""), ["Bach Remixed", "Three"]);
+}
+
+#[test]
+fn a_filter_saved_before_composer_reads_as_it_did() {
+    let saved = r#"{"fields":[["Comment",["P_dnb"]],["Genre",["Rock"]]],"ids":null}"#;
+    let filter: FilterSet = serde_json::from_str(saved).unwrap();
+    assert_eq!(filter.values(FilterField::Comment), ["P_dnb"]);
+    assert_eq!(filter.values(FilterField::Genre), ["Rock"]);
+
+    let mut composed = FilterSet::default();
+    composed.toggle(FilterField::Composer, "Hildegard");
+    let json = serde_json::to_string(&composed).unwrap();
+    assert!(json.contains(r#"["Composer",["Hildegard"]]"#), "{json}");
+    assert_eq!(serde_json::from_str::<FilterSet>(&json).unwrap(), composed);
+}
+
+#[test]
 fn a_plain_row_list_never_matches_a_composer_pin() {
     let fields = TrackFields {
         db_id: Some(1),

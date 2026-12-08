@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, Entity, EntityId, Global, KeyDownEvent, SharedString, Window, div, prelude::*, px,
+};
 
 use crate::{embeddings, recordings_job, replaygain_job, romanize_job, sortnames_job, tempo_job};
 use rox_core::settings::{AcousticSave, ReplayGainSave, Settings};
@@ -10,6 +13,7 @@ use rox_panel_api::panel;
 use rox_panel_kit::ScrubState;
 use rox_panel_kit::ui::{self as settings_ui, dialog_button, dialog_card, dialog_icon_button};
 use rox_services::catalog::Library;
+use rox_services::library_io;
 
 const SETTLE: Duration = Duration::from_millis(200);
 
@@ -99,7 +103,79 @@ pub fn cores() -> usize {
         .unwrap_or(1)
 }
 
+/// Hosts with a count still out: a second click while it's out opens nothing more.
+#[derive(Default)]
+struct Raising(HashSet<EntityId>);
+
+impl Global for Raising {}
+
 pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &mut Context<V>) {
+    raise_with(this, pass, library, false, cx);
+}
+
+/// The passes whose backlog is a database count open when it lands, read off the UI thread.
+fn raise_with<V: Host>(
+    this: &mut V,
+    pass: Pass,
+    library: Entity<Library>,
+    switched: bool,
+    cx: &mut Context<V>,
+) {
+    let model = rox_services::acoustic::acoustic_source().id().to_string();
+    let counted = match pass {
+        Pass::Acoustic => library_io::read(&library, cx, move |conn| {
+            Ok(rox_library::embeddings::coverage(conn, &model)?.missing() as u64)
+        }),
+        Pass::ReplayGain => library_io::read(&library, cx, |conn| {
+            Ok(rox_library::store::replaygain_breakdown(conn)?.missing)
+        }),
+        Pass::Tempo { retry_refused } => library_io::read(&library, cx, move |conn| {
+            let split = rox_library::store::bpm_breakdown(conn)?;
+            Ok(if retry_refused {
+                split.refused
+            } else {
+                split.missing
+            })
+        }),
+        Pass::Recordings => library_io::read(&library, cx, rox_library::links::unidentified_count),
+        Pass::SortNames { .. } | Pass::Romanize => {
+            return open(this, pass, library, 0, switched, cx);
+        }
+    };
+
+    // Refused while the library opens, which blocks every pass's start anyway.
+    let Some(counted) = counted else {
+        return;
+    };
+
+    let host = cx.entity_id();
+    if !cx.default_global::<Raising>().0.insert(host) {
+        return;
+    }
+
+    cx.spawn(async move |this, cx| {
+        let counted = counted.await;
+        cx.update(|cx| cx.default_global::<Raising>().0.remove(&host))
+            .ok();
+
+        this.update(cx, |this, cx| match counted {
+            Ok(missing) => open(this, pass, library, missing, switched, cx),
+            Err(e) => log::warn!("pass prompt: counting the backlog failed: {e}"),
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// `counted` is the database backlog for the passes that need one.
+fn open<V: Host>(
+    this: &mut V,
+    pass: Pass,
+    library: Entity<Library>,
+    counted: u64,
+    switched: bool,
+    cx: &mut Context<V>,
+) {
     let settings = Settings::load();
     let source = rox_services::acoustic::acoustic_source();
     let sort_scopes = match pass {
@@ -130,7 +206,7 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
     };
     let (missing, pace, workers) = match pass {
         Pass::Acoustic => (
-            library.read(cx).acoustic_coverage(source.id()).missing() as u64,
+            counted,
             settings
                 .session
                 .acoustic_pace
@@ -140,22 +216,11 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
             settings.acoustic_workers,
         ),
         Pass::ReplayGain => (
-            library.read(cx).replaygain_breakdown().missing,
+            counted,
             settings.session.replaygain_pace,
             settings.replaygain_workers,
         ),
-        Pass::Tempo { retry_refused } => {
-            let split = library.read(cx).bpm_breakdown();
-            (
-                if retry_refused {
-                    split.refused
-                } else {
-                    split.missing
-                },
-                settings.session.tempo_pace,
-                settings.tempo_workers,
-            )
-        }
+        Pass::Tempo { .. } => (counted, settings.session.tempo_pace, settings.tempo_workers),
 
         Pass::SortNames { scope } => (
             match scope {
@@ -170,11 +235,7 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
             settings.session.romanize_pace,
             1,
         ),
-        Pass::Recordings => (
-            recordings_job::backlog(library.read(cx)),
-            recordings_job::PACE,
-            1,
-        ),
+        Pass::Recordings => (counted, recordings_job::PACE, 1),
     };
     let kanji = romanize.kanji();
     *this.prompt_mut() = Some(Prompt {
@@ -191,7 +252,7 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
         error: None,
         sort_scopes,
         kanji,
-        switched: false,
+        switched,
         generation: 0,
     });
     cx.notify();
@@ -203,10 +264,7 @@ pub fn raise_for_switch<V: Host>(
     library: Entity<Library>,
     cx: &mut Context<V>,
 ) {
-    raise(this, pass, library, cx);
-    if let Some(prompt) = this.prompt_mut() {
-        prompt.switched = true;
-    }
+    raise_with(this, pass, library, true, cx);
 }
 
 fn cancel<V: Host>(this: &mut V, cx: &mut Context<V>) {
@@ -643,4 +701,64 @@ fn set_workers<V: Host>(this: &mut V, value: f32, cx: &mut Context<V>) {
     })
     .detach();
     cx.notify();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use rox_library::store;
+
+    use super::*;
+
+    struct TestHost {
+        prompt: Option<Prompt>,
+        focus: gpui::FocusHandle,
+        value_edit: panel::ValueEdit,
+    }
+
+    impl Host for TestHost {
+        fn prompt(&self) -> Option<&Prompt> {
+            self.prompt.as_ref()
+        }
+
+        fn prompt_mut(&mut self) -> &mut Option<Prompt> {
+            &mut self.prompt
+        }
+
+        fn dialog_focus(&self) -> &gpui::FocusHandle {
+            &self.focus
+        }
+
+        fn value_edit(&self) -> &panel::ValueEdit {
+            &self.value_edit
+        }
+    }
+
+    // Only the moment before the count lands: the prompt itself loads the real settings.
+    #[gpui::test]
+    fn a_second_click_while_the_count_is_out_opens_nothing_more(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+        let library = cx.new(|cx| Library::at(db.clone(), Settings::default(), cx));
+        cx.run_until_parked();
+
+        let host = cx.new(|cx| TestHost {
+            prompt: None,
+            focus: cx.focus_handle(),
+            value_edit: panel::ValueEdit::default(),
+        });
+        host.update(cx, |this, cx| {
+            raise(this, Pass::ReplayGain, library.clone(), cx);
+            raise(this, Pass::ReplayGain, library.clone(), cx);
+            assert!(this.prompt.is_none(), "the prompt waits for its count");
+        });
+
+        let id = host.entity_id();
+        cx.update(|cx| {
+            let raising = &cx.global::<Raising>().0;
+            assert_eq!(raising.len(), 1);
+            assert!(raising.contains(&id));
+        });
+    }
 }

@@ -1807,7 +1807,7 @@ fn backups_an_earlier_rox_2_left_stay_where_they_are() {
     assert!(!data.join("backup/v1/workspaces/Lacework.json").exists());
 }
 
-/// A copy of the folder 1.36.4's own types wrote, with a library its ladder made.
+/// A copy of the folder 1.36.4's own types wrote, with a library at the schema it leaves.
 fn data_1_36_4(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data-1.36.4");
     let data = scratch(tmp, "data-1364");
@@ -1821,8 +1821,42 @@ fn data_1_36_4(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
     }
 
     let conn = rox_library::store::open(&data.join("library.db")).unwrap();
-    rox_library::store::init_schema(&conn).unwrap();
+    conn.execute_batch(rox_library::store::SCHEMA_1_36_4)
+        .unwrap();
+    conn.pragma_update(None, "user_version", 31).unwrap();
     (fixture, data)
+}
+
+fn library_version(data: &Path) -> i64 {
+    let conn = rox_library::store::open(&data.join("library.db")).unwrap();
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_1_36_4_folder_is_backed_up_before_its_library_steps_to_32() {
+    use crate::startup::adopt::{Shape, classify};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (fixture, data) = data_1_36_4(&tmp);
+    assert_eq!(classify(&data), Shape::LastV1);
+
+    // main's order: the backup after the claim, then the library's open in prestart.
+    rox_core::settings::backup::keep_settings(&data).unwrap();
+    assert_eq!(
+        std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
+        std::fs::read(fixture.join("settings.json")).unwrap()
+    );
+    assert_eq!(library_version(&data), 31, "the backup opens no library");
+
+    let conn = rox_library::store::open(&data.join("library.db")).unwrap();
+    rox_library::store::init_schema(&conn).unwrap();
+    assert_eq!(library_version(&data), 32);
+    assert_eq!(
+        classify(&data),
+        Shape::LastV1,
+        "still 1.36.4's until the stamp"
+    );
 }
 
 #[test]

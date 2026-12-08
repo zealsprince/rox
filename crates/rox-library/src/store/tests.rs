@@ -1759,24 +1759,105 @@ fn keys_for_ids_reads_in_chunks_the_size_of_the_variable_limit() {
 fn the_baseline_builds_what_1_36_4_left_at_step_31() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
-    init_schema(&conn).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..1]).unwrap();
 
     assert_eq!(schema_of(&conn), schema_1_36_4());
-    assert!(latest_version() >= LAST_V1_VERSION);
+}
+
+/// The schema at 32: what 1.36.4 left plus the composer column, spelled out so an edit to the
+/// step fails here.
+fn schema_32() -> serde_json::Value {
+    let mut schema = schema_1_36_4();
+    schema["user_version"] = 32.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    // SQLite writes an added column after the last one, ahead of the table's UNIQUE.
+    let last = "recording_source INTEGER NOT NULL DEFAULT 0";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+    tracks[3] = sql
+        .replace(last, &format!("{last}, composer TEXT NOT NULL DEFAULT ''"))
+        .into();
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(serde_json::json!([next, "composer", "TEXT", 1, "''", 0, 0]));
+    schema
 }
 
 #[test]
-fn a_library_1_36_4_left_runs_no_step() {
+fn a_fresh_library_ends_at_32_with_the_composer_column() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
-    conn.execute_batch("CREATE TABLE marker (id INTEGER); INSERT INTO marker VALUES (1);")
-        .unwrap();
-    let before = schema_of(&conn);
 
-    // A second baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
+    assert_eq!(latest_version(), 32);
+    assert_eq!(LAST_V1_VERSION, 31);
+    assert_eq!(schema_of(&conn), schema_32());
+}
+
+#[test]
+fn a_library_1_36_4_left_runs_only_the_composer_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+
+    // What 1.36.4 leaves: its own schema at 31, a local file and a plugin row in it.
+    conn.execute_batch(SCHEMA_1_36_4).unwrap();
+    conn.pragma_update(None, "user_version", 31).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500),
+                ('plugin:demo', 'p', 'P', 'A', 'A', 'B', '', 0, 0, 0, 0, 600)",
+        [],
+    )
+    .unwrap();
+
+    // The baseline would fail on its first CREATE TABLE, so a clean run means only 32 ran.
     init_schema(&conn).unwrap();
-    assert_eq!(schema_of(&conn), before);
+
+    assert_eq!(schema_of(&conn), schema_32());
+    let rows: Vec<(String, i64, String)> = conn
+        .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("local".into(), 0, String::new()),
+            ("plugin:demo".into(), 600, String::new()),
+        ],
+        "the local file is owed a re-read for its composer"
+    );
+}
+
+#[test]
+fn a_library_at_32_runs_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    init_schema(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500)",
+        [],
+    )
+    .unwrap();
+
+    init_schema(&conn).unwrap();
+
+    let mtime: i64 = conn
+        .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
+    assert_eq!(schema_of(&conn), schema_32());
 }
 
 #[test]
@@ -1877,18 +1958,19 @@ fn a_rescan_step_leaves_a_plugin_picks_age_and_the_pick_survives_expiry() {
     )
     .unwrap();
 
-    let ladder = [
-        crate::migrate::Migration {
+    // Every step this build has, already run, then one more that owes a rescan.
+    let mut ladder: Vec<crate::migrate::Migration> = (0..latest_version() - LAST_V1_VERSION + 1)
+        .map(|_| crate::migrate::Migration {
             name: "already-run",
             up: |_| Ok(()),
             rescan: false,
-        },
-        crate::migrate::Migration {
-            name: "owes-a-rescan",
-            up: |_| Ok(()),
-            rescan: true,
-        },
-    ];
+        })
+        .collect();
+    ladder.push(crate::migrate::Migration {
+        name: "owes-a-rescan",
+        up: |_| Ok(()),
+        rescan: true,
+    });
     run_ladder(&conn, &ladder).unwrap();
 
     let mtime = |source: &str| -> i64 {

@@ -5,11 +5,20 @@ pub const LAST_V1_VERSION: i64 = 31;
 
 /// The first step makes the schema 1.36.4 left at step 31 in one go and is stamped 31. A step
 /// appended after it is 32, and so on.
-pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[crate::migrate::Migration {
-    name: "baseline-1.36.4",
-    up: baseline,
-    rescan: false,
-}];
+pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
+    crate::migrate::Migration {
+        name: "baseline-1.36.4",
+        up: baseline,
+        rescan: false,
+    },
+    crate::migrate::Migration {
+        name: "composer",
+        up: |conn| {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN composer TEXT NOT NULL DEFAULT '';")
+        },
+        rescan: true,
+    },
+];
 
 /// The version this build's ladder ends at. A file past it was written by a newer rox.
 pub fn latest_version() -> i64 {
@@ -46,6 +55,10 @@ fn reset_mtimes(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("UPDATE tracks SET mtime = 0 WHERE source = 'local';")
 }
 
+/// The SQL that makes the schema 1.36.4 leaves. Public for tests elsewhere that need a library
+/// as 1.36.4 left it, before this build's steps.
+pub const SCHEMA_1_36_4: &str = include_str!("baseline.sql");
+
 fn baseline(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(include_str!("baseline.sql"))
+    conn.execute_batch(SCHEMA_1_36_4)
 }

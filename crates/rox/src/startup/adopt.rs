@@ -238,6 +238,19 @@ mod tests {
     }
 
     #[test]
+    fn a_library_at_this_builds_step_is_taken_and_one_past_it_is_newer() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        stamp::write(&dir).unwrap();
+
+        database(&dir, 32, 40);
+        assert_eq!(classify(&dir), Shape::Adopted);
+
+        database(&dir, 33, 40);
+        assert_eq!(classify(&dir), Shape::Newer(Newer::Database(33)));
+    }
+
+    #[test]
     fn a_library_past_this_build_is_newer() {
         let (_tmp, dir) = folder();
         split(&dir);

@@ -331,9 +331,7 @@ pub struct Unidentified {
     pub duration_ms: u32,
 }
 
-pub fn unidentified(conn: &Connection) -> rusqlite::Result<Vec<Unidentified>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT t.id, t.path, t.duration_ms FROM tracks t
+const UNIDENTIFIED: &str = "FROM tracks t
           WHERE t.source = 'local' AND t.sub = 0
             AND t.recording_id = '' AND t.recording_source = ?1
             AND t.title <> '' AND t.duration_ms > 0
@@ -342,9 +340,12 @@ pub fn unidentified(conn: &Connection) -> rusqlite::Result<Vec<Unidentified>> {
                  WHERE o.title = t.title COLLATE NOCASE
                    AND o.artist = t.artist COLLATE NOCASE
                    AND o.album <> t.album COLLATE NOCASE
-                   AND o.source = 'local' AND o.sub = 0)
-          ORDER BY t.path",
-    )?;
+                   AND o.source = 'local' AND o.sub = 0)";
+
+pub fn unidentified(conn: &Connection) -> rusqlite::Result<Vec<Unidentified>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT t.id, t.path, t.duration_ms {UNIDENTIFIED} ORDER BY t.path"
+    ))?;
     let rows = stmt.query_map([FROM_TAGS], |row| {
         Ok(Unidentified {
             id: row.get(0)?,
@@ -357,7 +358,10 @@ pub fn unidentified(conn: &Connection) -> rusqlite::Result<Vec<Unidentified>> {
 }
 
 pub fn unidentified_count(conn: &Connection) -> rusqlite::Result<u64> {
-    Ok(unidentified(conn)?.len() as u64)
+    let mut stmt = conn.prepare_cached(&format!("SELECT COUNT(*) {UNIDENTIFIED}"))?;
+    let count: i64 = stmt.query_row([FROM_TAGS], |row| row.get(0))?;
+
+    Ok(count as u64)
 }
 
 pub fn set_found(conn: &Connection, id: i64, found: Option<&str>) -> rusqlite::Result<()> {
@@ -555,6 +559,32 @@ mod tests {
         tag(&conn, c, "recording_id", MBID);
         settle(&mut conn).unwrap();
         assert_eq!(members(&conn, b).unwrap(), vec![b, c]);
+    }
+
+    #[test]
+    fn the_unidentified_count_matches_the_rows_a_lookup_would_ask_about() {
+        let mut conn = library();
+        let old = |conn: &Connection| unidentified(conn).unwrap().len() as u64;
+        assert_eq!(unidentified_count(&conn).unwrap(), 0);
+
+        let album = track(&conn, "/m/help/yesterday.flac", "The Beatles", 1965);
+        let best_of = track(&conn, "/m/1/yesterday.flac", "The Beatles", 2000);
+        let tagged = track(&conn, "/m/past/yesterday.flac", "The Beatles", 1988);
+        tag(&conn, tagged, "recording_id", MBID);
+        let looked_up = track(&conn, "/m/live/yesterday.flac", "The Beatles", 1990);
+        set_found(&conn, looked_up, None).unwrap();
+        let reissue = track(&conn, "/m/re/yesterday.flac", "The Beatles", 2009);
+        let remaster = track(&conn, "/m/rm/yesterday.flac", "The Beatles", 2015);
+        link(&mut conn, &[reissue, remaster]).unwrap();
+        let loner = track(&conn, "/m/other.flac", "The Beatles", 1970);
+        tag(&conn, loner, "title", "Something");
+
+        assert!(old(&conn) > 0, "the seed has rows a lookup would ask about");
+        assert_eq!(unidentified_count(&conn).unwrap(), old(&conn));
+
+        tag(&conn, album, "recording_id", MBID);
+        tag(&conn, best_of, "title", "Yesterday (Live)");
+        assert_eq!(unidentified_count(&conn).unwrap(), old(&conn));
     }
 
     #[test]

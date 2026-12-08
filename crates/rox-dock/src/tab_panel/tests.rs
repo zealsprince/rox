@@ -1184,3 +1184,27 @@ fn one_press_arms_one_move_of_the_innermost_group(cx: &mut gpui::TestAppContext)
         cx.simulate_mouse_up(at, button, modifiers);
     }
 }
+
+#[gpui::test]
+fn the_strip_carries_only_its_own_tabs_suffix(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Host);
+    window
+        .update(cx, |_, window, cx| {
+            let (_area, groups) = area_with(&[2, 1], window, cx);
+
+            // A panel in a group or drawer is told the tab panel too, but never sits in it.
+            let hosted = cx.new(|cx| Leaf(cx.focus_handle())).entity_id();
+
+            let (tabbed, lone) = (groups[0].read(cx), groups[1].read(cx));
+            let tab = tabbed.panels[0].view().entity_id();
+            let only = lone.panels[0].view().entity_id();
+
+            assert!(tabbed.strip_carries(tab));
+            assert!(
+                !tabbed.strip_carries(hosted),
+                "a hosted panel draws its own toolbar"
+            );
+            assert!(!lone.strip_carries(only), "a lone tab has no strip suffix");
+        })
+        .unwrap();
+}

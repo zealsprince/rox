@@ -7,9 +7,9 @@ use crate::tab::{Tab, TabBar};
 use crate::watch::{Watch, Watched};
 use gpui::{
     App, AppContext, Bounds, Context, Corner, DismissEvent, Div, DragMoveEvent, Empty, Entity,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollHandle, SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled,
+    EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled,
     Subscription, WeakEntity, Window, anchored, canvas, deferred, div, prelude::FluentBuilder, px,
     relative, rems,
 };
@@ -589,6 +589,13 @@ impl TabPanel {
 
     pub fn panels(&self) -> &[Arc<dyn PanelView>] {
         &self.panels
+    }
+
+    /// Whether the tab strip draws `panel`'s title suffix while it shows. A panel hosted in a
+    /// group or drawer isn't one of these tabs, so the strip asks its host instead. Ids only, as
+    /// in `panels_count`, so a panel can ask from its own render.
+    pub fn strip_carries(&self, panel: EntityId) -> bool {
+        self.panels.len() > 1 && self.panels.iter().any(|p| p.view().entity_id() == panel)
     }
 
     pub fn active_index(&self) -> usize {

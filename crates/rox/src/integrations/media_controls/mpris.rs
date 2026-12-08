@@ -11,6 +11,7 @@ use super::{MediaCommand, NowPlayingMeta, PlayerOptions};
 use crate::integrations::session_bus::{self, Waiter};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
+use rox_playback::engine::LoopMode;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
@@ -60,12 +61,16 @@ enum Notice {
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Changed {
     volume: bool,
+    shuffle: bool,
+    loop_status: bool,
 }
 
 impl Changed {
     fn between(before: &PlayerOptions, after: &PlayerOptions) -> Changed {
         Changed {
             volume: before.volume != after.volume,
+            shuffle: before.shuffle != after.shuffle,
+            loop_status: before.loop_mode != after.loop_mode,
         }
     }
 }
@@ -270,6 +275,12 @@ async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
             if changed.volume {
                 player.volume_changed(emitter).await?;
             }
+            if changed.shuffle {
+                player.shuffle_changed(emitter).await?;
+            }
+            if changed.loop_status {
+                player.loop_status_changed(emitter).await?;
+            }
             Ok(())
         }
     }
@@ -288,6 +299,23 @@ fn track_path(key: &TrackKey) -> OwnedObjectPath {
 
 fn no_track() -> OwnedObjectPath {
     OwnedObjectPath::from(ObjectPath::from_static_str_unchecked(NO_TRACK))
+}
+
+fn loop_status(mode: LoopMode) -> &'static str {
+    match mode {
+        LoopMode::Off => "None",
+        LoopMode::One => "Track",
+        LoopMode::All => "Playlist",
+    }
+}
+
+fn loop_mode(status: &str) -> Option<LoopMode> {
+    match status {
+        "None" => Some(LoopMode::Off),
+        "Track" => Some(LoopMode::One),
+        "Playlist" => Some(LoopMode::All),
+        _ => None,
+    }
 }
 
 fn status(playing: Option<bool>) -> &'static str {
@@ -474,6 +502,32 @@ impl Player {
         Ok(())
     }
 
+    #[zbus(property)]
+    fn shuffle(&self) -> bool {
+        lock(&self.shared.options).shuffle
+    }
+
+    /// Turning shuffle on uses the shuffle mode chosen in rox.
+    #[zbus(property)]
+    fn set_shuffle(&self, on: bool) {
+        lock(&self.shared.options).shuffle = on;
+        self.shared.command(MediaCommand::SetShuffle(on));
+    }
+
+    #[zbus(property)]
+    fn loop_status(&self) -> &'static str {
+        loop_status(lock(&self.shared.options).loop_mode)
+    }
+
+    #[zbus(property)]
+    fn set_loop_status(&self, status: String) -> zbus::fdo::Result<()> {
+        let mode = loop_mode(&status)
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("loop status {status}")))?;
+        lock(&self.shared.options).loop_mode = mode;
+        self.shared.command(MediaCommand::SetLoop(mode));
+        Ok(())
+    }
+
     #[zbus(property(emits_changed_signal = "false"))]
     fn position(&self) -> i64 {
         micros(position(&lock(&self.shared.now), Instant::now()))
@@ -565,6 +619,20 @@ mod tests {
         assert_eq!(status(None), "Stopped");
         assert_eq!(status(Some(true)), "Playing");
         assert_eq!(status(Some(false)), "Paused");
+    }
+
+    #[test]
+    fn loop_status_names_every_repeat_mode_and_reads_back() {
+        for (mode, name) in [
+            (LoopMode::Off, "None"),
+            (LoopMode::One, "Track"),
+            (LoopMode::All, "Playlist"),
+        ] {
+            assert_eq!(loop_status(mode), name);
+            assert!(loop_mode(name) == Some(mode), "{name}");
+        }
+        assert!(loop_mode("playlist").is_none());
+        assert!(loop_mode("").is_none());
     }
 
     #[test]
@@ -853,6 +921,15 @@ mod tests {
             MediaCommand::SeekBy(secs) => format!("seek-by {secs}"),
             MediaCommand::SeekTo(secs) => format!("seek-to {secs}"),
             MediaCommand::SetVolume(volume) => format!("volume {volume}"),
+            MediaCommand::SetShuffle(on) => format!("shuffle {on}"),
+            MediaCommand::SetLoop(mode) => format!("loop {}", loop_status(mode)),
+        }
+    }
+
+    fn at_volume(volume: f64) -> PlayerOptions {
+        PlayerOptions {
+            volume,
+            ..PlayerOptions::default()
         }
     }
 
@@ -1223,12 +1300,12 @@ mod tests {
             assert_eq!(f64::try_from(&get(&props, "Volume").await).unwrap(), 1.0);
 
             // A change inside rox, Volume Boost's range included.
-            served.controls.set_options(PlayerOptions { volume: 1.5 });
+            served.controls.set_options(at_volume(1.5));
             let props_changed = changed(&mut stream).await;
             assert_eq!(f64::try_from(&props_changed["Volume"]).unwrap(), 1.5);
             assert_eq!(f64::try_from(&get(&props, "Volume").await).unwrap(), 1.5);
 
-            served.controls.set_options(PlayerOptions { volume: 1.5 });
+            served.controls.set_options(at_volume(1.5));
             nothing_else(&mut served.controls, &mut stream).await;
 
             // A write reaches rox, and its one PropertiesChanged already holds the new value.
@@ -1240,7 +1317,7 @@ mod tests {
             assert_eq!(drain(&served.commands), ["volume 0.25"]);
 
             // rox applying it pushes the same value, which says nothing new.
-            served.controls.set_options(PlayerOptions { volume: 0.25 });
+            served.controls.set_options(at_volume(0.25));
             nothing_else(&mut served.controls, &mut stream).await;
 
             set(&props, "Volume", Value::from(-0.5))
@@ -1251,6 +1328,57 @@ mod tests {
                 .expect("too loud");
             assert!(set(&props, "Volume", Value::from(f64::NAN)).await.is_err());
             assert_eq!(drain(&served.commands), ["volume 0", "volume 1"]);
+        });
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn shuffle_and_loop_status_read_write_and_signal() {
+        let bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+        let props = properties(&client, &bus_name());
+        let text = |value: OwnedValue| String::try_from(value).unwrap();
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let mut stream = signals(&client).await;
+            assert!(!bool::try_from(&get(&props, "Shuffle").await).unwrap());
+            assert_eq!(text(get(&props, "LoopStatus").await), "None");
+
+            let options = PlayerOptions {
+                shuffle: true,
+                loop_mode: LoopMode::All,
+                ..PlayerOptions::default()
+            };
+            served.controls.set_options(options);
+            let first = changed(&mut stream).await;
+            let second = changed(&mut stream).await;
+            assert!(bool::try_from(&first["Shuffle"]).unwrap());
+            assert_eq!(text(second["LoopStatus"].try_clone().unwrap()), "Playlist");
+            assert_eq!(text(get(&props, "LoopStatus").await), "Playlist");
+
+            set(&props, "Shuffle", Value::from(false))
+                .await
+                .expect("Shuffle");
+            assert!(!bool::try_from(&changed(&mut stream).await["Shuffle"]).unwrap());
+            set(&props, "LoopStatus", Value::from("Track"))
+                .await
+                .expect("LoopStatus");
+            let looped = changed(&mut stream).await;
+            assert_eq!(text(looped["LoopStatus"].try_clone().unwrap()), "Track");
+            assert!(
+                set(&props, "LoopStatus", Value::from("Forever"))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(drain(&served.commands), ["shuffle false", "loop Track"]);
+
+            served.controls.set_options(PlayerOptions {
+                loop_mode: LoopMode::One,
+                ..PlayerOptions::default()
+            });
+            nothing_else(&mut served.controls, &mut stream).await;
         });
     }
 }

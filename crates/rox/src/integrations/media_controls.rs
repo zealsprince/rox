@@ -7,6 +7,7 @@ use crate::integrations::notifications::{self, Announcer, Notice};
 use rox_library::cue::TrackKey;
 use rox_library::hash::fnv1a;
 use rox_panel_api::panel::AppState;
+use rox_playback::engine::LoopMode;
 use rox_services::player::NowPlaying;
 
 #[cfg(target_os = "linux")]
@@ -31,6 +32,8 @@ pub enum MediaCommand {
     SeekBy(f64),
     SeekTo(f64),
     SetVolume(f64),
+    SetShuffle(bool),
+    SetLoop(LoopMode),
 }
 
 /// The player's settings beside the track, as the bus shows them.
@@ -39,11 +42,17 @@ pub enum MediaCommand {
 pub struct PlayerOptions {
     /// rox's own scale: Volume Boost takes it past 1.0. Muted reads as 0.0.
     pub volume: f64,
+    pub shuffle: bool,
+    pub loop_mode: LoopMode,
 }
 
 impl Default for PlayerOptions {
     fn default() -> Self {
-        PlayerOptions { volume: 1.0 }
+        PlayerOptions {
+            volume: 1.0,
+            shuffle: false,
+            loop_mode: LoopMode::Off,
+        }
     }
 }
 
@@ -211,6 +220,22 @@ impl MediaSession {
             MediaCommand::SeekBy(delta) => player.seek_by(delta),
             MediaCommand::SeekTo(secs) => player.seek_to(secs),
             MediaCommand::SetVolume(volume) => player.set_volume(volume as f32, cx),
+            MediaCommand::SetShuffle(on) => {
+                if player.shuffle() != on {
+                    player.toggle_shuffle(cx);
+                }
+            }
+
+            // The player only cycles Off, All, One, so any mode is at most two steps away.
+            MediaCommand::SetLoop(mode) => {
+                for _ in 0..2 {
+                    if player.loop_mode() == mode {
+                        break;
+                    }
+                    player.cycle_loop();
+                }
+                cx.notify();
+            }
         });
     }
 
@@ -253,7 +278,11 @@ impl MediaSession {
         } else {
             f64::from(player.volume())
         };
-        self.keys.set_options(PlayerOptions { volume });
+        self.keys.set_options(PlayerOptions {
+            volume,
+            shuffle: player.shuffle(),
+            loop_mode: player.loop_mode(),
+        });
     }
 
     fn publish_cover(&mut self, track: Option<TrackKey>, cx: &mut Context<Self>) {

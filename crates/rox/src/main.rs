@@ -388,6 +388,8 @@ fn main() {
     install_openers();
 
     let launch = rox_library::open_files::from_args();
+    // Read before the instance claim, the first thing that writes in the folder.
+    let shape = startup::adopt::classify(&rox_core::settings::data_dir_unmade());
     // One rox per data directory, decided before a compositor connection opens.
     let Some(instance) = startup::single_instance::claim(&launch) else {
         return;
@@ -442,6 +444,7 @@ fn main() {
         rox_core::settings::note_loaded(&Settings::load());
 
         workspaces::migrate_v1_files();
+        startup::adopt::finish(&shape);
 
         // Before any window opens, or a shipped look's first frame paints bare.
         workspaces::trust_shipped_shaders();

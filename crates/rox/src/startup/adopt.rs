@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use rox_core::release::LAST_V1;
 use rox_core::settings::{WORKSPACE_VERSION, stamp};
 use rox_library::store::{self, peek::Peek};
 
@@ -124,6 +125,21 @@ fn earlier_rox_2(dir: &Path) -> bool {
         || dir.join("assets").is_dir()
         || dir.join("workspace.json.bak-v1").exists()
         || dir.join("workspaces").join("v1-backup").is_dir()
+}
+
+/// Marks the folder as rox 2's once the launch's conversions have run.
+pub fn finish(shape: &Shape) {
+    if shape.refused() {
+        return;
+    }
+
+    if *shape == Shape::LastV1 {
+        log::info!("data folder: adopted what rox {LAST_V1} left");
+    }
+
+    if let Err(e) = stamp::write(&rox_core::settings::data_dir()) {
+        log::warn!("data folder: writing {}: {e}", stamp::FILE);
+    }
 }
 
 /// The live look's bundle version. A file that doesn't parse says nothing here.

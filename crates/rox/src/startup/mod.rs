@@ -1,5 +1,4 @@
 pub mod about_window;
-#[allow(dead_code)]
 pub mod adopt;
 pub mod desktop_integration;
 

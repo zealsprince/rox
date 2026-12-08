@@ -67,7 +67,7 @@ pub fn prune(conn: &Connection) -> rusqlite::Result<usize> {
 }
 
 pub fn adopt(conn: &mut Connection, unknown_id: i64, track_id: i64) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
 
     let source_of = |id: i64| {
         tx.query_row("SELECT source FROM tracks WHERE id = ?1", [id], |row| {

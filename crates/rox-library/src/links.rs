@@ -165,7 +165,7 @@ impl Change {
 }
 
 pub fn link(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let change = link_in(&tx, ids)?;
     tx.commit()?;
     Ok(change)
@@ -248,7 +248,7 @@ fn share_rating(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<(i64
 }
 
 pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut tracks = Vec::new();
 
     for &id in ids {
@@ -286,7 +286,7 @@ pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
 }
 
 pub fn settle(conn: &mut Connection) -> rusqlite::Result<Change> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut change = Change::default();
 
     for column in ["recording_id", "isrc"] {
@@ -719,5 +719,25 @@ mod tests {
         assert_ne!(back, b);
         reattach(&conn).unwrap();
         assert_eq!(members(&conn, a).unwrap(), vec![a, back]);
+    }
+
+    #[test]
+    fn link_writes_wait_for_a_held_lock() {
+        use crate::store::lands_after_the_holder;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let mut conn = store::open(&path).unwrap();
+        store::init_schema(&conn).unwrap();
+        let a = track(&conn, "/m/help/yesterday.flac", "The Beatles", 1965);
+        let b = track(&conn, "/m/1/yesterday.flac", "Various Artists", 2000);
+
+        lands_after_the_holder(&path, || link(&mut conn, &[a, b]));
+        assert_eq!(members(&conn, a).unwrap().len(), 2);
+
+        lands_after_the_holder(&path, || unlink(&mut conn, &[a]));
+        assert_eq!(members(&conn, a).unwrap(), vec![a]);
+
+        lands_after_the_holder(&path, || settle(&mut conn));
     }
 }

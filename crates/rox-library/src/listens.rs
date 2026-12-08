@@ -190,7 +190,7 @@ where
     if plays.is_empty() {
         return Ok(0);
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut seen_stmt =
         tx.prepare_cached("SELECT 1 FROM listens WHERE track_id = ?1 AND played_at = ?2")?;
     let mut track_stmt = tx.prepare_cached(
@@ -268,7 +268,7 @@ where
     if targets.is_empty() {
         return Ok(0);
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut count_stmt =
         tx.prepare_cached("SELECT COUNT(*), MIN(played_at) FROM listens WHERE track_id = ?1")?;
     let mut track_stmt = tx.prepare_cached(
@@ -2341,5 +2341,21 @@ mod tests {
                 vec![(999, String::new(), "/m/1.mp3".into())]
             );
         }
+    }
+
+    #[test]
+    fn listen_imports_wait_for_a_held_lock() {
+        use crate::store::{lands_after_the_holder, test_track};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let mut conn = crate::store::open(&path).unwrap();
+        crate::store::init_schema(&conn).unwrap();
+        let id = test_track(&conn, "/m/yesterday.flac");
+
+        let imported = lands_after_the_holder(&path, || {
+            import_scrobbles(&mut conn, &[(id, 1_000), (id, 2_000)], |_, _| true)
+        });
+        assert_eq!(imported, 2);
     }
 }

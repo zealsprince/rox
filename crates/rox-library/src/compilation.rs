@@ -113,7 +113,7 @@ pub fn settle_folders<'a>(
     conn: &mut Connection,
     dirs: impl IntoIterator<Item = &'a Path>,
 ) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut changed = 0;
     {
         let mut stmt = tx.prepare_cached(&format!("{SELECT} AND path >= ?1 AND path < ?2"))?;

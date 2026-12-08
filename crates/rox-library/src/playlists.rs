@@ -428,7 +428,7 @@ pub fn add(
     if track_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut next: i64 = tx
         .query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
@@ -509,7 +509,7 @@ pub fn move_member(
     if from == to_playlist {
         return Ok(());
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let next: i64 = tx
         .query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
@@ -560,7 +560,7 @@ pub fn place_members(
     if members.is_empty() {
         return Ok(());
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut touched: Vec<i64> = vec![playlist_id];
     {
         let mut src = tx.prepare("SELECT playlist_id FROM playlist_tracks WHERE id = ?1")?;
@@ -614,7 +614,7 @@ pub fn remove_members(conn: &mut Connection, member_ids: &[i64], now: i64) -> ru
     if member_ids.is_empty() {
         return Ok(());
     }
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut touched: Vec<i64> = Vec::new();
     {
         let mut src = tx.prepare("SELECT playlist_id FROM playlist_tracks WHERE id = ?1")?;
@@ -1483,5 +1483,34 @@ mod tests {
             ids(&conn, pl).unwrap().is_empty(),
             "the local file at the same path is a different track"
         );
+    }
+
+    #[test]
+    fn playlist_writes_wait_for_a_held_lock() {
+        use crate::store::{lands_after_the_holder, test_track};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let mut conn = crate::store::open(&path).unwrap();
+        crate::store::init_schema(&conn).unwrap();
+        let tracks: Vec<i64> = (0..4)
+            .map(|i| test_track(&conn, &format!("/m/{i}.flac")))
+            .collect();
+        let list = create(&conn, "a", 1).unwrap();
+        let other = create(&conn, "b", 1).unwrap();
+
+        let added = lands_after_the_holder(&path, || add(&mut conn, list, &tracks, 2));
+        assert_eq!(ids(&conn, list).unwrap(), tracks);
+
+        lands_after_the_holder(&path, || set_favourite(&mut conn, tracks[0], true, 3));
+        assert!(is_favourite(&conn, tracks[0]).unwrap());
+
+        lands_after_the_holder(&path, || move_member(&mut conn, added[0], other, 4));
+        lands_after_the_holder(&path, || {
+            place_members(&mut conn, list, &added[1..2], Some(added[3]), 5)
+        });
+        lands_after_the_holder(&path, || remove_members(&mut conn, &added[2..3], 6));
+        assert_eq!(ids(&conn, other).unwrap(), vec![tracks[0]]);
+        assert_eq!(ids(&conn, list).unwrap().len(), 2);
     }
 }

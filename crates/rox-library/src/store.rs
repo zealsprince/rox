@@ -37,6 +37,70 @@ fn open_unheld(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// A transaction that reads before it writes. Deferred, the upgrade to the write lock gets
+/// SQLITE_BUSY at once while another connection writes: SQLite never runs the busy handler for
+/// it. During a scan that dropped a fifth of the heart toggles and half the playlist adds.
+/// Immediate takes the write lock at BEGIN, so it waits like any single write.
+pub fn write_transaction(conn: &mut Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}
+
+/// Another connection holding the write lock for `ms`, as a scan's batch does. Returns once the
+/// lock is held. The handle yields the moment just before the holder commits: a write that waited
+/// on it can't have returned earlier.
+#[cfg(test)]
+pub(crate) fn hold_write_lock(path: &Path, ms: u64) -> std::thread::JoinHandle<std::time::Instant> {
+    let path = path.to_path_buf();
+    let (held, ready) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let conn = open(&path).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        held.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+
+        let releasing = std::time::Instant::now();
+        conn.execute_batch("COMMIT").unwrap();
+        releasing
+    });
+    ready.recv().unwrap();
+    holder
+}
+
+/// A plain local track for tests that need rows to point at.
+#[cfg(test)]
+pub(crate) fn test_track(conn: &Connection, path: &str) -> i64 {
+    conn.execute(
+        "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year, disc_no,
+                             track_no, duration_ms, codec, bitrate, sample_rate, bit_depth,
+                             size, mtime)
+         VALUES (?1, 'Yesterday', 'The Beatles', '', ?1, '', 1965, 0, 1, 125000, 'flac', 900,
+                 44100, 16, 1, 1)",
+        [path],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+/// Runs `write` while another connection holds the write lock, and checks it waited for the
+/// commit instead of failing.
+#[cfg(test)]
+pub(crate) fn lands_after_the_holder<T>(
+    path: &Path,
+    write: impl FnOnce() -> rusqlite::Result<T>,
+) -> T {
+    let holder = hold_write_lock(path, 150);
+    let landed = write();
+    let returned = std::time::Instant::now();
+    let releasing = holder.join().unwrap();
+
+    let landed = landed.unwrap_or_else(|e| panic!("the write failed instead of waiting: {e}"));
+    assert!(
+        returned >= releasing,
+        "the write returned before the holder let go"
+    );
+    landed
+}
+
 /// How long a statement waits on another program's lock. rusqlite's own default.
 pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -753,7 +817,7 @@ pub fn prune_source(
     source: &str,
     keep: &std::collections::HashSet<String>,
 ) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = write_transaction(conn)?;
     let mut gone = 0;
     {
         let mut have = tx.prepare("SELECT path FROM tracks WHERE source = ?1")?;

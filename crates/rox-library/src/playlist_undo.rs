@@ -116,7 +116,7 @@ pub fn name(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Option<Stri
 }
 
 pub fn apply(conn: &mut Connection, step: &Step, now: i64) -> rusqlite::Result<Option<Step>> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut undo = Vec::with_capacity(step.changes.len());
     let mut touched: Vec<i64> = Vec::new();
 

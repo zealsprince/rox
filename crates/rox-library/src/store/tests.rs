@@ -2036,3 +2036,52 @@ fn the_composer_lands_on_insert_follows_a_rescan_and_takes_an_edit() {
     let stored = crate::track_row::by_ids(&conn, &[id]).unwrap();
     assert_eq!(stored[&id].composer, "Trimmed");
 }
+
+#[test]
+fn a_deferred_read_then_write_fails_at_once_against_a_held_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("library.db");
+    let mut conn = open(&path).unwrap();
+    init_schema(&conn).unwrap();
+    let holder = open(&path).unwrap();
+
+    // The shape every write_transaction caller had: read first, write second.
+    let tx = conn.transaction().unwrap();
+    tx.query_row("SELECT count(*) FROM tracks", [], |_| Ok(()))
+        .unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    // The busy handler never runs for the upgrade: no wait, however long the timeout.
+    let started = std::time::Instant::now();
+    let err = tx.execute("DELETE FROM tracks", []).unwrap_err();
+    assert!(is_busy(&err), "{err}");
+    assert!(
+        started.elapsed() < BUSY_WAIT / 2,
+        "it failed without waiting"
+    );
+
+    drop(tx);
+    holder.execute_batch("COMMIT").unwrap();
+}
+
+#[test]
+fn maintenance_writes_wait_for_a_held_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("library.db");
+    let mut conn = open(&path).unwrap();
+    init_schema(&conn).unwrap();
+    let kept = test_track(&conn, "/m/a/kept.flac");
+    test_track(&conn, "/m/a/gone.flac");
+
+    let keep: std::collections::HashSet<String> = ["/m/a/kept.flac".to_string()].into();
+    let gone = lands_after_the_holder(&path, || prune_source(&mut conn, "local", &keep));
+    assert_eq!(gone, 1);
+
+    lands_after_the_holder(&path, || {
+        crate::compilation::settle_folders(&mut conn, [Path::new("/m/a")])
+    });
+    lands_after_the_holder(&path, || {
+        crate::members::expire_picks(&mut conn, 0, &std::collections::HashSet::new())
+    });
+    lands_after_the_holder(&path, || crate::unknown::adopt(&mut conn, kept, kept));
+}

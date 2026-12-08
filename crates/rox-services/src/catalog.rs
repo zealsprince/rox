@@ -1933,8 +1933,9 @@ impl Library {
         let mut changed = false;
         for &id in track_ids {
             for member in links::members(conn, id).unwrap_or_else(|_| vec![id]) {
-                if playlists::set_favourite(conn, member, on, now).is_ok() {
-                    changed = true;
+                match playlists::set_favourite(conn, member, on, now) {
+                    Ok(()) => changed = true,
+                    Err(e) => log::warn!("library: setting favourite {on} on {member} failed: {e}"),
                 }
             }
         }
@@ -2080,9 +2081,15 @@ impl Library {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
-        if let Ok(added) = playlists::add(conn, id, track_ids, now_secs()) {
-            self.record_playlists(vec![Change::Delete(added)]);
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        match playlists::add(conn, id, track_ids, now_secs()) {
+            Ok(added) => {
+                self.record_playlists(vec![Change::Delete(added)]);
+                cx.emit(LibraryEvent::PlaylistsChanged);
+            }
+            Err(e) => log::warn!(
+                "library: adding {} tracks to playlist {id} failed: {e}",
+                track_ids.len()
+            ),
         }
     }
 

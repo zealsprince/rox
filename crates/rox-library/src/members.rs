@@ -322,7 +322,7 @@ pub fn expire_picks(
     cutoff: i64,
     keep: &std::collections::HashSet<i64>,
 ) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let stale: Vec<(i64, String, String)> = {
         let sql = format!(
             "SELECT t.id, t.source, t.path FROM source_members p

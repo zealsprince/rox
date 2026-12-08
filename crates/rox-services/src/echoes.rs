@@ -23,7 +23,7 @@ pub fn is_echo(
 }
 
 pub fn prune(conn: &mut Connection) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = rox_library::store::write_transaction(conn)?;
 
     let echoes: Vec<i64> = {
         let mut stmt = tx.prepare(
@@ -120,5 +120,43 @@ mod tests {
             [other],
             "the emptied Unknown row goes with its echo"
         );
+    }
+
+    #[test]
+    fn the_prune_waits_for_a_held_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let mut conn = store::open(&path).unwrap();
+        store::init_schema(&conn).unwrap();
+        listen(&conn, 7, 100, "KATSEYE", "Hootie Frutti", ORIGIN_LOCAL);
+        let echo = rox_library::unknown::row(&conn, "KATSEYE", "HOOTIE FRUTTI", "").unwrap();
+        listen(
+            &conn,
+            echo,
+            100,
+            "KATSEYE",
+            "HOOTIE FRUTTI",
+            ORIGIN_SCROBBLE,
+        );
+
+        // Another connection writes for a moment, as a scan's batch does.
+        let holder = store::open(&path).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let releasing = std::time::Instant::now();
+            holder.execute_batch("COMMIT").unwrap();
+            releasing
+        });
+
+        let pruned = prune(&mut conn);
+        let returned = std::time::Instant::now();
+        let releasing = release.join().unwrap();
+        assert_eq!(
+            pruned.unwrap(),
+            1,
+            "it waited and pruned instead of failing"
+        );
+        assert!(returned >= releasing);
     }
 }

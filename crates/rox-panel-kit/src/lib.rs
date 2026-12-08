@@ -698,7 +698,7 @@ fn slider_strip<P: 'static>(
     fraction: f32,
     width: SliderWidth,
     step: f32,
-    apply: impl Fn(&mut P, f32, &mut Context<P>) + Clone + 'static,
+    apply: ApplyFraction<P>,
     cx: &mut Context<P>,
 ) -> SliderStrip<P> {
     SliderStrip {
@@ -707,7 +707,7 @@ fn slider_strip<P: 'static>(
         width,
         step,
         entity: cx.entity().downgrade(),
-        apply: Rc::new(apply),
+        apply,
     }
 }
 
@@ -1027,6 +1027,39 @@ fn slider_edit_reaching<P: 'static>(
     parse: ParseTyped,
     to_fraction: impl Fn(f32) -> f32 + Clone + 'static,
     apply: impl Fn(&mut P, f32, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Div {
+    slider_edit_reaching_with(
+        scrub,
+        edit,
+        fraction,
+        readout,
+        edit_text,
+        reach,
+        width,
+        step,
+        parse,
+        Rc::new(to_fraction),
+        Rc::new(apply),
+        cx,
+    )
+}
+
+// The body is generic over the panel only, not over each caller's closures, so it compiles
+// once per panel type instead of once per slider.
+#[allow(clippy::too_many_arguments)]
+fn slider_edit_reaching_with<P: 'static>(
+    scrub: &ScrubState,
+    edit: &ValueEdit,
+    fraction: f32,
+    readout: String,
+    edit_text: String,
+    reach: [f32; 2],
+    width: SliderWidth,
+    step: f32,
+    parse: ParseTyped,
+    to_fraction: Rc<dyn Fn(f32) -> f32>,
+    apply: ApplyFraction<P>,
     cx: &mut Context<P>,
 ) -> Div {
     let row = div()

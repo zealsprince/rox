@@ -167,13 +167,15 @@ fn start(cx: &mut App) -> Arc<Shared> {
     shared
 }
 
-/// Each process gets its own name, so a second instance on another data folder shows up as a
-/// second player.
+/// The plain name scripts and desktop settings key on.
 fn bus_name() -> String {
-    format!(
-        "org.mpris.MediaPlayer2.{APP_ID}.instance{}",
-        std::process::id()
-    )
+    format!("org.mpris.MediaPlayer2.{APP_ID}")
+}
+
+/// A second instance on another data folder takes this one and shows up as a second player.
+/// Clients such as playerctl group it under the plain name.
+fn instance_name() -> String {
+    format!("{}.instance{}", bus_name(), std::process::id())
 }
 
 /// Serves until the connection fails or a new one replaces it.
@@ -182,9 +184,8 @@ async fn serve(
     shared: Arc<Shared>,
     notices: async_channel::Receiver<Notice>,
 ) {
-    let name = bus_name();
-    if let Err(err) = register(&conn, &shared, &name).await {
-        log::warn!("media keys: no MPRIS player as {name}: {err}");
+    if let Err(err) = register(&conn, &shared).await {
+        log::warn!("media keys: no MPRIS player: {err}");
 
         // The connection is shared and stays, so the objects mustn't.
         let server = conn.object_server();
@@ -201,7 +202,7 @@ async fn serve(
     }
 }
 
-async fn register(conn: &zbus::Connection, shared: &Arc<Shared>, name: &str) -> zbus::Result<()> {
+async fn register(conn: &zbus::Connection, shared: &Arc<Shared>) -> zbus::Result<()> {
     let server = conn.object_server();
     server.at(PATH, Root).await?;
     server
@@ -213,9 +214,19 @@ async fn register(conn: &zbus::Connection, shared: &Arc<Shared>, name: &str) -> 
         )
         .await?;
 
-    conn.request_name_with_flags(name, zbus::fdo::RequestNameFlags::DoNotQueue.into())
-        .await?;
-    Ok(())
+    let flags = zbus::fdo::RequestNameFlags::DoNotQueue;
+    match conn.request_name_with_flags(bus_name(), flags.into()).await {
+        Ok(_) => Ok(()),
+
+        Err(zbus::Error::NameTaken) => {
+            let name = instance_name();
+            log::info!("media keys: {} is taken, serving as {name}", bus_name());
+            conn.request_name_with_flags(name, flags.into()).await?;
+            Ok(())
+        }
+
+        Err(err) => Err(err),
+    }
 }
 
 async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
@@ -998,10 +1009,48 @@ mod tests {
 
     #[test]
     #[ignore = "starts a dbus-daemon"]
+    fn a_taken_plain_name_falls_back_to_the_instance_name() {
+        let bus = Bus::start();
+        let squatter = bus.connect();
+        async_io::block_on(squatter.request_name(bus_name())).expect("the plain name");
+
+        let served = serve_on(&bus);
+        let client = bus.connect();
+        async_io::block_on(async {
+            wait_for_owner(&client, &instance_name()).await;
+
+            let dbus = zbus::fdo::DBusProxy::new(&client).await.expect("bus proxy");
+            let owner = |name: String| {
+                let dbus = &dbus;
+                async move {
+                    let name = zbus::names::BusName::try_from(name).expect("a bus name");
+                    dbus.get_name_owner(name)
+                        .await
+                        .expect("an owner")
+                        .to_string()
+                }
+            };
+            assert_eq!(owner(instance_name()).await, served.unique);
+            assert_ne!(owner(bus_name()).await, served.unique);
+
+            call(&client, &instance_name(), PLAYER, "Play", &())
+                .await
+                .expect("Play on the instance name");
+        });
+
+        assert!(matches!(served.commands.try_recv(), Ok(MediaCommand::Play)));
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
     fn a_taken_name_leaves_the_objects_off() {
         let bus = Bus::start();
         let squatter = bus.connect();
-        async_io::block_on(squatter.request_name(bus_name())).expect("the name");
+        async_io::block_on(async {
+            squatter.request_name(bus_name()).await?;
+            squatter.request_name(instance_name()).await
+        })
+        .expect("both names");
 
         let served = serve_on(&bus);
         served

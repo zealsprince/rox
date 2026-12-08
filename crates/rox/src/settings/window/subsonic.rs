@@ -4,6 +4,7 @@ use super::*;
 
 use gpui::Focusable;
 use rox_core::settings::{PluginRecord, SubsonicAccount};
+use rox_library::rusqlite;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_services::sources::{SourceSynced, source_of};
 
@@ -78,7 +79,6 @@ impl SubsonicForm {
     pub(crate) fn new(
         id: u64,
         account: &SubsonicAccount,
-        library: &Entity<Library>,
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
@@ -149,7 +149,7 @@ impl SubsonicForm {
             status: rox_services::sources::sync_failure(account)
                 .map(|e| rox_i18n::t!("settings-integrations-subsonic-sync-failed", error = e)),
             checked: None,
-            stats: source_stats(library, account, cx),
+            stats: Stats::default(),
             last_sync: account.last_sync,
             dirty: false,
             typed: false,
@@ -688,12 +688,14 @@ impl SettingsWindow {
         let id = self.subsonic_next_id;
         self.subsonic_next_id += 1;
 
-        let mut form = SubsonicForm::new(id, &account, &self.library, window, cx);
+        let mut form = SubsonicForm::new(id, &account, window, cx);
         form.fresh = true;
         window.focus(&form.url.read(cx).focus_handle(cx));
 
         self.subsonic.push(form);
         self.subsonic_editing = Some(id);
+        self.source_stats_owed = true;
+        self.read_source_stats_if_shown(cx);
 
         cx.notify();
     }
@@ -841,13 +843,69 @@ impl SettingsWindow {
         Some(follow(this, pass, cx))
     }
 
-    fn refresh_subsonic_rows(&mut self, cx: &App) {
+    fn refresh_subsonic_rows(&mut self, cx: &mut Context<Self>) {
         let accounts = Settings::load().accounts.subsonic_servers;
 
         for (form, account) in self.subsonic.iter_mut().zip(&accounts) {
-            form.stats = source_stats(&self.library, account, cx);
             form.last_sync = account.last_sync;
         }
+        self.source_stats_owed = true;
+        self.read_source_stats_if_shown(cx);
+    }
+
+    /// The library page's per-source counts, read when the page shows and something owes them.
+    pub(super) fn read_source_stats_if_shown(&mut self, cx: &mut Context<Self>) {
+        if !self.shows(Page::Library, cx) || !self.source_stats_owed {
+            return;
+        }
+
+        // Refused while the library opens, and its landing owes the read again.
+        self.source_stats_owed = false;
+        let servers: Vec<Option<String>> = Settings::load()
+            .accounts
+            .subsonic_servers
+            .iter()
+            .map(source_of)
+            .collect();
+        let plugins: Vec<String> = self
+            .plugins
+            .iter()
+            .map(|(record, _)| rox_services::sources::plugin_source(record))
+            .collect();
+
+        let library = self.library.clone();
+        self.source_stats_read.read(
+            &library,
+            "settings sources",
+            cx,
+            |this| &mut this.source_stats_read,
+            move |conn| {
+                let stats = |source: &str| rox_library::store::stats_for_source(conn, source);
+                let servers = servers
+                    .iter()
+                    .map(|source| source.as_deref().map_or(Ok(Stats::default()), stats))
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let plugins = plugins
+                    .iter()
+                    .map(|source| stats(source))
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+
+                Ok((servers, plugins))
+            },
+            |this, (servers, plugins), _| {
+                // A row added or removed since the read owes another, which lands its own counts.
+                if servers.len() == this.subsonic.len() {
+                    for (form, stats) in this.subsonic.iter_mut().zip(servers) {
+                        form.stats = stats;
+                    }
+                }
+                if plugins.len() == this.plugins.len() {
+                    for ((_, held), stats) in this.plugins.iter_mut().zip(plugins) {
+                        *held = stats;
+                    }
+                }
+            },
+        );
     }
 
     fn subsonic_autocheck(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -1027,17 +1085,22 @@ fn plugin_row(record: &PluginRecord, stats: Stats) -> Stateful<Div> {
         .child(div().w(ACTION_COL_W).flex_none())
 }
 
+/// A plugin already listed keeps its counts until `read_source_stats_if_shown` lands new ones, so
+/// a refresh doesn't show zeros for a frame. A new one starts at zero.
 pub(super) fn read_plugins(
     records: &[PluginRecord],
-    library: &Entity<Library>,
-    cx: &App,
+    held: &[(PluginRecord, Stats)],
 ) -> Vec<(PluginRecord, Stats)> {
     records
         .iter()
         .map(|record| {
-            let source = rox_services::sources::plugin_source(record);
+            let stats = held
+                .iter()
+                .find(|(known, _)| known.id == record.id)
+                .map(|&(_, stats)| stats)
+                .unwrap_or_default();
 
-            (record.clone(), stats_for(library, &source, cx))
+            (record.clone(), stats)
         })
         .collect()
 }
@@ -1048,25 +1111,4 @@ fn block_row(key: &'static str, control: impl IntoElement) -> Div {
         rox_i18n::try_translate(&format!("{key}.description")),
         control,
     )
-}
-
-fn source_stats(library: &Entity<Library>, account: &SubsonicAccount, cx: &App) -> Stats {
-    let Some(source) = rox_services::sources::source_of(account) else {
-        return Stats::default();
-    };
-
-    stats_for(library, &source, cx)
-}
-
-/// A missing database is left alone, since opening one creates it.
-fn stats_for(library: &Entity<Library>, source: &str, cx: &App) -> Stats {
-    let db = library.read(cx).db_path();
-    if !db.exists() {
-        return Stats::default();
-    }
-
-    rox_library::store::open(&db)
-        .ok()
-        .and_then(|conn| rox_library::store::stats_for_source(&conn, source).ok())
-        .unwrap_or_default()
 }

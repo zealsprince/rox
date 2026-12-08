@@ -409,6 +409,8 @@ struct SettingsWindow {
     stations_read: LibraryRead,
     // Read when the radio page or a search shows the list, not on every landing behind it.
     stations_owed: bool,
+    source_stats_read: LibraryRead,
+    source_stats_owed: bool,
     library_wait: Entity<LibraryWait>,
     station_url: Entity<InputState>,
     station_name: Entity<InputState>,
@@ -794,12 +796,10 @@ impl SettingsWindow {
             .subsonic_servers
             .iter()
             .enumerate()
-            .map(|(id, account)| {
-                subsonic::SubsonicForm::new(id as u64, account, &library, window, cx)
-            })
+            .map(|(id, account)| subsonic::SubsonicForm::new(id as u64, account, window, cx))
             .collect();
         let subsonic_next_id = subsonic.len() as u64;
-        let plugins = subsonic::read_plugins(&settings.accounts.plugins, &library, cx);
+        let plugins = subsonic::read_plugins(&settings.accounts.plugins, &[]);
 
         let station_url = cx.new(|cx| {
             InputState::new(window, cx).placeholder_key(
@@ -924,6 +924,7 @@ impl SettingsWindow {
                         this.refresh_storage(cx);
                     }
                     this.read_stations_if_shown(cx);
+                    this.read_source_stats_if_shown(cx);
                     cx.notify();
                 }
                 // An empty search has no use for Escape, so it closes the window like anywhere else.
@@ -1054,6 +1055,8 @@ impl SettingsWindow {
             stations: Vec::new(),
             stations_read: LibraryRead::default(),
             stations_owed: true,
+            source_stats_read: LibraryRead::default(),
+            source_stats_owed: true,
             library_wait,
             station_url,
             station_name,
@@ -1294,6 +1297,7 @@ impl SettingsWindow {
             self.refresh_storage(cx);
         }
         self.read_stations_if_shown(cx);
+        self.read_source_stats_if_shown(cx);
 
         // Disk state can change behind the window, so opening the page measures it fresh.
         self.dictionary_disk = None;

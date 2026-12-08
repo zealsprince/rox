@@ -595,9 +595,11 @@ impl SettingsWindow {
         self.plugin_page.generation = Some(host::generation());
 
         let records = Settings::load().accounts.plugins;
-        self.plugins = subsonic::read_plugins(&records, &self.library, cx);
+        self.plugins = subsonic::read_plugins(&records, &self.plugins);
         self.plugin_page.folders = host::loaded();
         self.plugin_page.library_gen = None;
+        self.source_stats_owed = true;
+        self.read_source_stats_if_shown(cx);
     }
 
     /// Refused while the library opens. Its landing moves the projection on, which owes this again.

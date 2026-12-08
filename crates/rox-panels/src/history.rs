@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
+use crate::grid_core;
 use crate::group_head::Headers;
 use crate::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section};
 use crate::panel_settings;
@@ -1622,6 +1623,7 @@ impl HistoryPanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -1629,7 +1631,14 @@ impl HistoryPanel {
             .bg(palette::bg_root())
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)));
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.search.read(cx).is_focused(window, cx) {
+                    this.on_key(event, cx);
+                }
+            }))
+            .when(headerless && self.config.search, |d| {
+                d.child(grid_core::toolbar(&self.search, cx))
+            });
         let content = if self.rows.is_empty() {
             let searched = self.config.view == HistoryView::Recent
                 && (!self.applied_query.trim().is_empty() || !self.applied_filter.is_empty());

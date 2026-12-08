@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
+use crate::grid_core;
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ResumeIdle, Section,
 };
@@ -2035,6 +2036,7 @@ impl FolderTreePanel {
                 _ => window.request_animation_frame(),
             }
         }
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -2051,16 +2053,21 @@ impl FolderTreePanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_panel_key(event, cx)),
-            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.search.read(cx).is_focused(window, cx) {
+                    this.on_panel_key(event, cx);
+                }
+            }))
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                 this.touch_resume(cx);
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
-            );
+            )
+            .when(headerless && self.config.search, |d| {
+                d.child(grid_core::toolbar(&self.search, cx))
+            });
         if self.visible.is_empty() {
             let searching =
                 !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();

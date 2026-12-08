@@ -1208,3 +1208,25 @@ fn the_strip_carries_only_its_own_tabs_suffix(cx: &mut gpui::TestAppContext) {
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_popped_out_tab_leaves_the_strip(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Host);
+    window
+        .update(cx, |_, window, cx| {
+            let (_area, groups) = area_with(&[3], window, cx);
+            let group = &groups[0];
+            let moved = group.read(cx).panels[0].clone();
+            let id = moved.view().entity_id();
+            group.update(cx, |group, cx| group.move_panel_out(moved, window, cx));
+
+            // A panel that keeps its old handle after popping out still has to draw its own.
+            let left = group.read(cx);
+            assert!(
+                !left.strip_carries(id),
+                "a popped panel draws its own toolbar"
+            );
+            assert!(left.strip_carries(left.panels[0].view().entity_id()));
+        })
+        .unwrap();
+}

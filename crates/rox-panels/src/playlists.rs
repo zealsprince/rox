@@ -22,6 +22,7 @@ use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::continuation;
 use crate::design::{palette, tokens};
+use crate::grid_core;
 use crate::group_head::{self, ArtSide, HeadPiece, Headers};
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ResumeIdle, Rows, ScrubState,
@@ -1691,6 +1692,7 @@ impl PlaylistsPanel {
                 _ => window.request_animation_frame(),
             }
         }
+        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -1708,14 +1710,21 @@ impl PlaylistsPanel {
                     .library
                     .update(cx, |library, cx| library.redo_playlists(cx));
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.search.read(cx).is_focused(window, cx) {
+                    this.on_key(event, cx);
+                }
+            }))
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                 this.touch_resume(cx);
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
-            );
+            )
+            .when(headerless && self.config.search, |d| {
+                d.child(grid_core::toolbar(&self.search, cx))
+            });
         let searching = !self.applied_query.is_empty() || !self.applied_filter.is_empty();
         let content = if self.rows.is_empty() {
             let message = if searching {

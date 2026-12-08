@@ -195,7 +195,7 @@ pub trait Filterable {
 pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
     terms.iter().all(|t| {
         if t.field
-            .is_some_and(|f| f.numeric() || f == QueryField::Comment)
+            .is_some_and(|f| f.numeric() || matches!(f, QueryField::Comment | QueryField::Composer))
         {
             return false;
         }
@@ -228,7 +228,11 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
             Some(QueryField::Source) => source_hit(fields.source, &t.needle),
             Some(QueryField::Year) => fields.year.to_string().contains(t.needle.as_str()),
             Some(
-                QueryField::Rating | QueryField::Plays | QueryField::Added | QueryField::Comment,
+                QueryField::Rating
+                | QueryField::Plays
+                | QueryField::Added
+                | QueryField::Comment
+                | QueryField::Composer,
             ) => false,
         };
         hit != t.negated()

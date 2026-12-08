@@ -104,6 +104,7 @@ impl Projection {
             Title(memmem::Finder<'a>),
             TitleEmpty,
             Comment(Vec<bool>),
+            Composer(Vec<bool>),
             Year(Vec<bool>),
             Num(QueryField, NumTerm),
         }
@@ -143,6 +144,7 @@ impl Projection {
                     mask: empty_syms(&self.genres),
                 },
                 QueryField::Comment => Hits::Comment(empty_syms(&self.comments)),
+                QueryField::Composer => Hits::Composer(empty_syms(&self.composers)),
                 QueryField::Year => {
                     let mut mask = vec![false; u16::MAX as usize + 1];
                     mask[0] = true;
@@ -206,6 +208,9 @@ impl Projection {
                                 .collect(),
                         },
                         Some(QueryField::Comment) => Hits::Comment(hit(&self.comments, &t.needle)),
+                        Some(QueryField::Composer) => {
+                            Hits::Composer(hit(&self.composers, &t.needle))
+                        }
                         Some(QueryField::Title) => {
                             Hits::Title(memmem::Finder::new(t.needle.as_bytes()))
                         }
@@ -247,6 +252,7 @@ impl Projection {
                     Hits::Title(finder) => self.title_hit(finder, i),
                     Hits::TitleEmpty => self.title_lower.get(i).is_empty(),
                     Hits::Comment(mask) => mask[self.comment_sym(i) as usize],
+                    Hits::Composer(mask) => mask[self.composer_sym(i) as usize],
                     Hits::Year(mask) => mask[self.year[i] as usize],
                     Hits::Num(field, num) => num.holds(match field {
                         QueryField::Rating => rating_stars(self.rating[i].load(Ordering::Relaxed)),

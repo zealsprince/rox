@@ -164,6 +164,10 @@ pub struct Projection {
   pays nothing for the column: it's only allocated when at least one row has one. Search
   reaches it through the `comment:` pin alone, and the filter facet splits it on commas
   and semicolons so a "P_dnb, P_chill" comment counts as two items.
+- **Composer**: interns, allocates and searches like the comment, through the
+  `composer:` pin alone, so a smart playlist's bare words match what they matched before
+  the column existed. The scanner joins several composers with "; ", and a composer's
+  own name can hold commas, so the filter facet splits it on semicolons alone.
 - **ReplayGain**: the two gains are stored in the projection so the library's Gain
   column can draw and sort without a query per row, packed to hundredths of a dB in an
   `i16` since every real gain falls inside the +-40 dB the engine acts on. `i16::MIN` is

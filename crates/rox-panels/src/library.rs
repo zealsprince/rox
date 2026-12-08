@@ -1202,6 +1202,7 @@ impl TrackTable {
             QueryField::Codec => "codec",
             QueryField::Source => "source",
             QueryField::Comment => "comment",
+            QueryField::Composer => "composer",
             QueryField::Year
             | QueryField::Folder
             | QueryField::Rating
@@ -1250,6 +1251,7 @@ impl TrackTable {
                         "album" => v.album,
                         "genre" => v.genre,
                         "comment" => v.comment,
+                        "composer" => v.composer,
                         "source" => {
                             source = rox_library::cue::source_label(v.source);
                             source.as_str()

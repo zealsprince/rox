@@ -295,3 +295,16 @@ fn the_background_pass_computes_the_same_view() {
         );
     }
 }
+
+#[test]
+fn type_ahead_pins_the_composer_like_the_comment() {
+    assert_eq!(
+        TrackTable::type_ahead_pin("composer:hild"),
+        Some(("composer", "hild"))
+    );
+    assert_eq!(
+        TrackTable::type_ahead_pin("Comment:vinyl"),
+        Some(("comment", "vinyl"))
+    );
+    assert_eq!(TrackTable::type_ahead_pin("year:1999"), None);
+}

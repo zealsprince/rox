@@ -355,6 +355,7 @@ impl CompletionProvider for QuerySuggestions {
                 QueryField::Folder => &projection.folders,
                 QueryField::Codec => &projection.codecs,
                 QueryField::Comment => &projection.comments,
+                QueryField::Composer => &projection.composers,
                 QueryField::Source => {
                     let names: Vec<String> = projection
                         .browse_sources()
@@ -530,6 +531,11 @@ mod tests {
 
         assert_eq!(field_completions("-fol").unwrap(), ["-folder:"]);
         assert_eq!(field_completions("al").unwrap(), ["albumartist:", "album:"]);
+        assert_eq!(field_completions("comp").unwrap(), ["composer:"]);
+        assert_eq!(
+            field_completions("-comp").unwrap(),
+            ["-composer:", "-composer"]
+        );
 
         assert!(field_completions("a").is_none());
         assert!(field_completions("-a").is_none());

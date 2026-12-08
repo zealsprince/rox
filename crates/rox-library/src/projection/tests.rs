@@ -3316,6 +3316,83 @@ fn composers_intern_into_a_column_only_when_any_row_has_one() {
     }
 }
 
+fn composer_library(
+    tmp: &tempfile::TempDir,
+    name: &str,
+) -> (std::path::PathBuf, rusqlite::Connection) {
+    sorted_library(
+        tmp,
+        name,
+        &[
+            composed("/m/1.flac", "One", "Johann Sebastian Bach"),
+            composed("/m/2.flac", "Two", "Clara Schumann; Robert Schumann"),
+            composed("/m/3.flac", "Three", ""),
+            composed("/m/4.flac", "Bach Remixed", ""),
+        ],
+    )
+}
+
+/// A saved smart playlist's bare words have to keep matching the tracks they did.
+#[test]
+fn a_plain_word_skips_the_composer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = composer_library(&tmp, "composer-plain");
+    let p = Projection::load_serial(&conn, true).unwrap();
+
+    assert_eq!(titles_for(&p, "bach"), ["Bach Remixed"]);
+    assert!(titles_for(&p, "robert").is_empty());
+}
+
+#[test]
+fn the_composer_pin_reads_the_composer_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = composer_library(&tmp, "composer-pinned");
+    let p = Projection::load_serial(&conn, true).unwrap();
+
+    assert_eq!(titles_for(&p, "composer:bach"), ["One"]);
+    assert_eq!(titles_for(&p, r#"composer:"clara schumann""#), ["Two"]);
+
+    let mut absent = titles_for(&p, "-composer");
+    absent.sort();
+    assert_eq!(absent, ["Bach Remixed", "Three"]);
+    let mut rest = titles_for(&p, "-composer:schumann");
+    rest.sort();
+    assert_eq!(rest, ["Bach Remixed", "One", "Three"]);
+}
+
+#[test]
+fn a_library_without_composers_answers_the_pin_with_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = sorted_library(
+        &tmp,
+        "composer-none",
+        &[track("/m/1.mp3", "One", "Alpha", 2000)],
+    );
+    let p = Projection::load_serial(&conn, true).unwrap();
+
+    assert!(titles_for(&p, "composer:alpha").is_empty());
+    assert_eq!(titles_for(&p, "-composer"), ["One"]);
+    assert_eq!(titles_for(&p, "alpha"), ["One"]);
+}
+
+#[test]
+fn a_plain_row_list_never_matches_a_composer_pin() {
+    let fields = TrackFields {
+        db_id: Some(1),
+        title: "bach",
+        artist: "",
+        album_artist: "",
+        album: "",
+        genre: "",
+        year: 0,
+        codec: "",
+        path: "/m/1.flac",
+        source: "local",
+    };
+    assert!(!track_matches(&parse_query("composer:bach"), &fields));
+    assert!(!track_matches(&parse_query("-composer"), &fields));
+}
+
 #[test]
 fn an_edit_patches_the_composer_column_on_without_a_rescan() {
     let tmp = tempfile::tempdir().unwrap();

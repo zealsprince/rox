@@ -402,7 +402,7 @@ fn main() {
     // After the claim: a launch that hands off to a running rox must not copy files that rox
     // is still writing.
     if shape == startup::adopt::Shape::LastV1
-        && let Err(e) = rox_core::settings::backup::keep_settings(&folder)
+        && let Err(e) = startup::adopt::back_up(&folder)
     {
         startup::refusal::show(startup::refusal::Refusal::Backup(e.to_string()), folder);
     }

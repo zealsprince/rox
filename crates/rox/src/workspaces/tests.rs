@@ -1842,7 +1842,7 @@ fn a_1_36_4_folder_is_backed_up_before_its_library_steps_to_32() {
     assert_eq!(classify(&data), Shape::LastV1);
 
     // main's order: the backup after the claim, then the library's open in prestart.
-    rox_core::settings::backup::keep_settings(&data).unwrap();
+    crate::startup::adopt::back_up(&data).unwrap();
     assert_eq!(
         std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
         std::fs::read(fixture.join("settings.json")).unwrap()
@@ -1852,6 +1852,11 @@ fn a_1_36_4_folder_is_backed_up_before_its_library_steps_to_32() {
     let conn = rox_library::store::open(&data.join("library.db")).unwrap();
     rox_library::store::init_schema(&conn).unwrap();
     assert_eq!(library_version(&data), 32);
+    assert_eq!(
+        library_version(&data.join("backup/v1")),
+        31,
+        "the kept library"
+    );
     assert_eq!(
         classify(&data),
         Shape::LastV1,
@@ -1867,10 +1872,12 @@ fn the_1_36_4_folder_is_adopted_with_its_originals_in_backup_v1() {
     let (fixture, data) = data_1_36_4(&tmp);
     assert_eq!(classify(&data), Shape::LastV1);
 
-    rox_core::settings::backup::keep_settings(&data).unwrap();
+    let original = std::fs::read(data.join("library.db")).unwrap();
+    crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
 
     let backup = data.join("backup/v1");
+    assert_eq!(std::fs::read(backup.join("library.db")).unwrap(), original);
     for rel in rox_core::settings::backup::SETTINGS
         .iter()
         .copied()
@@ -1893,8 +1900,11 @@ fn the_1_36_4_folder_is_adopted_with_its_originals_in_backup_v1() {
 fn a_1_36_4_run_after_adoption_never_touches_the_first_backup() {
     let tmp = tempfile::tempdir().unwrap();
     let (fixture, data) = data_1_36_4(&tmp);
-    rox_core::settings::backup::keep_settings(&data).unwrap();
+    crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
+    let conn = rox_library::store::open(&data.join("library.db")).unwrap();
+    rox_library::store::init_schema(&conn).unwrap();
+    drop(conn);
     rox_core::settings::stamp::write(&data).unwrap();
 
     // 1.36.4 again: it saves its settings and a workspace json of the same name.
@@ -1909,9 +1919,10 @@ fn a_1_36_4_run_after_adoption_never_touches_the_first_backup() {
         crate::startup::adopt::Shape::Adopted
     );
 
-    rox_core::settings::backup::keep_settings(&data).unwrap();
+    crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
 
+    assert_eq!(library_version(&data.join("backup/v1")), 31);
     assert_eq!(
         std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
         std::fs::read(fixture.join("settings.json")).unwrap()

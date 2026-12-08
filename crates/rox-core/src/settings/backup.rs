@@ -1,5 +1,7 @@
 //! The 1.36.4 originals rox 2 changes, kept once under `backup/v1` at the paths they had in the
-//! data folder. Copying that folder back over the data folder puts 1.36.4's files back.
+//! data folder. Copying that folder back over the data folder puts 1.36.4's files back, once
+//! rox 2's `library.db-wal` and `library.db-shm` are deleted: SQLite would replay a log left
+//! beside the restored library into it.
 //!
 //! Every folder on the way is made here as a real folder, never followed: a link planted at
 //! `backup` or `backup/v1` would otherwise send the copy, credentials included, wherever it
@@ -20,6 +22,11 @@ pub const SETTINGS: [&str; 6] = [
     "accounts.json",
     "presets.json",
 ];
+
+/// The library and its write-ahead log. Committed changes 1.36.4 never checkpointed live only
+/// in the log, so a copy without it would be missing them. The `-shm` index is rebuilt by SQLite.
+pub const LIBRARY: &str = "library.db";
+pub const LIBRARY_LOG: &str = "library.db-wal";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kept {
@@ -94,6 +101,38 @@ pub fn take(data: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(to)
 }
 
+/// Copies the library and its log, if it has one. A kept `library.db` marks the pair done, so
+/// the log goes first, and a log a cut-short copy left behind is replaced or dropped: replayed
+/// into the kept library, it would change what 1.36.4 left.
+pub fn keep_library(data: &Path) -> io::Result<Kept> {
+    let dir = ready(data, Path::new(""))?;
+    let kept = dir.join(LIBRARY);
+
+    match std::fs::symlink_metadata(&kept) {
+        Ok(meta) if meta.is_file() => return Ok(Kept::Already),
+        Ok(meta) if meta.file_type().is_symlink() => {}
+        Ok(_) => return Err(not_a_folder(&kept)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+
+    let log = data.join(LIBRARY_LOG);
+    let kept_log = dir.join(LIBRARY_LOG);
+    if std::fs::symlink_metadata(&log).is_ok_and(|meta| meta.is_file()) {
+        copy(&log, &kept_log)?;
+    } else {
+        match std::fs::remove_file(&kept_log) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+
+    copy(&data.join(LIBRARY), &kept)?;
+
+    Ok(Kept::Copied)
+}
+
 /// The settings files there are, each copied once.
 pub fn keep_settings(data: &Path) -> io::Result<()> {
     for name in SETTINGS {
@@ -150,7 +189,18 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     }
 
     let written = options.open(&staged).and_then(|mut out| {
-        io::copy(&mut input, &mut out)?;
+        let length = io::copy(&mut input, &mut out)?;
+        if length != meta.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!(
+                    "{} copied {length} of its {} bytes",
+                    from.display(),
+                    meta.len()
+                ),
+            ));
+        }
+
         out.set_permissions(meta.permissions())?;
         out.sync_all()
     });
@@ -192,6 +242,77 @@ mod tests {
         let kept = data.join(V1).join("accounts.json");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "keys");
         assert!(std::fs::symlink_metadata(&staged).is_err());
+    }
+
+    #[test]
+    fn the_library_and_its_log_are_kept_once_with_the_log_first() {
+        let (_tmp, data) = data();
+        std::fs::write(data.join(LIBRARY), "pages").unwrap();
+        std::fs::write(data.join(LIBRARY_LOG), "frames").unwrap();
+        std::fs::write(data.join("library.db-shm"), "index").unwrap();
+
+        assert_eq!(keep_library(&data).unwrap(), Kept::Copied);
+        let v1 = data.join(V1);
+        assert_eq!(std::fs::read_to_string(v1.join(LIBRARY)).unwrap(), "pages");
+        assert_eq!(
+            std::fs::read_to_string(v1.join(LIBRARY_LOG)).unwrap(),
+            "frames"
+        );
+        assert!(
+            !v1.join("library.db-shm").exists(),
+            "SQLite rebuilds the index"
+        );
+
+        std::fs::write(data.join(LIBRARY), "stepped").unwrap();
+        std::fs::write(data.join(LIBRARY_LOG), "rox 2").unwrap();
+        assert_eq!(keep_library(&data).unwrap(), Kept::Already);
+        assert_eq!(std::fs::read_to_string(v1.join(LIBRARY)).unwrap(), "pages");
+        assert_eq!(
+            std::fs::read_to_string(v1.join(LIBRARY_LOG)).unwrap(),
+            "frames"
+        );
+    }
+
+    #[test]
+    fn a_log_left_by_a_copy_cut_short_never_joins_a_library_without_one() {
+        let (_tmp, data) = data();
+        let v1 = data.join(V1);
+        std::fs::create_dir_all(&v1).unwrap();
+        std::fs::write(v1.join(LIBRARY_LOG), "stale").unwrap();
+        std::fs::write(data.join(LIBRARY), "pages").unwrap();
+
+        assert_eq!(keep_library(&data).unwrap(), Kept::Copied);
+        assert!(!v1.join(LIBRARY_LOG).exists());
+        assert_eq!(std::fs::read_to_string(v1.join(LIBRARY)).unwrap(), "pages");
+    }
+
+    #[test]
+    fn a_library_that_cant_be_read_leaves_no_copy() {
+        let (_tmp, data) = data();
+        std::fs::create_dir_all(data.join(LIBRARY)).unwrap();
+
+        assert!(keep_library(&data).is_err());
+        let left: Vec<_> = std::fs::read_dir(data.join(V1))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        assert!(data.join(LIBRARY).is_dir());
+    }
+
+    /// procfs reports a length of zero for files that read back bytes, which is a copy whose
+    /// length disagrees with its source's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_whose_length_disagrees_with_its_source_never_lands() {
+        let (_tmp, data) = data();
+        let to = data.join("status");
+
+        let err = copy(Path::new("/proc/self/status"), &to).unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(!to.exists());
+        assert!(!data.join("status.partial").exists());
     }
 
     #[test]

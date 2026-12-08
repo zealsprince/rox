@@ -127,6 +127,22 @@ fn earlier_rox_2(dir: &Path) -> bool {
         || dir.join("workspaces").join("v1-backup").is_dir()
 }
 
+/// Copies what 1.36.4 left into `backup/v1` before rox 2 opens any of it. The library is copied
+/// only while it's still at 1.36.4's step: past it, a launch cut short before the stamp already
+/// stepped it, and that launch made the copy before its open.
+pub fn back_up(folder: &Path) -> std::io::Result<()> {
+    rox_core::settings::backup::keep_settings(folder)?;
+
+    let library = store::peek::peek(&folder.join(rox_core::settings::backup::LIBRARY));
+    if let Ok(Peek::Version { version, .. }) = library
+        && version == store::LAST_V1_VERSION
+    {
+        rox_core::settings::backup::keep_library(folder)?;
+    }
+
+    Ok(())
+}
+
 /// Marks the folder as rox 2's once the launch's conversions have run.
 pub fn finish(shape: &Shape) {
     if shape.refused() {
@@ -187,6 +203,37 @@ mod tests {
 
         std::fs::create_dir_all(dir.join("logs")).unwrap();
         assert_eq!(classify(&dir), Shape::Fresh, "a log folder is no data");
+    }
+
+    #[test]
+    fn the_backup_copies_a_library_at_1_36_4s_step_once() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        database(&dir, 31, 40);
+        let kept = dir.join("backup/v1/library.db");
+
+        back_up(&dir).unwrap();
+        let original = std::fs::read(dir.join("library.db")).unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), original);
+        assert!(dir.join("backup/v1/settings.json").is_file());
+
+        // A launch cut short after its open: stepped, never stamped, so still 1.36.4's shape.
+        database(&dir, 32, 41);
+        assert_eq!(classify(&dir), Shape::LastV1);
+        back_up(&dir).unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), original);
+    }
+
+    #[test]
+    fn a_library_past_1_36_4s_step_is_never_kept_as_its_original() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        database(&dir, 32, 41);
+
+        back_up(&dir).unwrap();
+
+        assert!(!dir.join("backup/v1/library.db").exists());
+        assert!(dir.join("backup/v1/settings.json").is_file());
     }
 
     #[test]

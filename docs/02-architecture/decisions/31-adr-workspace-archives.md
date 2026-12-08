@@ -52,6 +52,9 @@ it replaced under `backup/v1/`, at the path each file had in the data folder: ea
 `workspaces/<name>.json` moves to `backup/v1/workspaces/`, and the live shard is copied to
 `backup/v1/workspace.json`. A version 1 `.json` export from someone else still imports
 and is upgraded on the way in. Going back to 1.x means copying `backup/v1` back over the data folder.
+The adopting launch also copies `library.db` there, with its `-wal` when 1.x left one, before
+rox 2 opens it. Restoring it means deleting rox 2's `library.db-wal` and `library.db-shm`
+first, since SQLite replays a log it finds beside the library.
 
 Alternatives: keep JSON and inline only small assets, with large ones in a folder beside
 the file. Small plates would stay where they are today, at the price of two shapes for

@@ -1733,6 +1733,9 @@ impl TableDelegate for TrackTable {
             "comment" => cell
                 .text_color(palette::text_secondary())
                 .child(SharedString::from(v.comment.replace(['\r', '\n'], " "))),
+            "composer" => cell
+                .text_color(palette::text_secondary())
+                .child(SharedString::from(v.composer.to_string())),
             "year" => cell
                 .text_color(palette::text_muted())
                 .child(fmt_num(v.year)),

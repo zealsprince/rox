@@ -50,6 +50,10 @@ impl Projection {
         self.comment_ranks
             .get_or_init(|| Self::ranks(&self.comments))
     }
+    fn composer_ranks(&self) -> &[u32] {
+        self.composer_ranks
+            .get_or_init(|| Self::ranks(&self.composers))
+    }
 
     fn source_ranks(&self) -> Vec<u32> {
         let names: Vec<String> = self
@@ -195,6 +199,12 @@ impl Projection {
                 let rank = self.comment_ranks();
                 self.order_view(view, descending, move |i| {
                     rank[self.comment_sym(i) as usize]
+                })
+            }
+            SortKey::Composer => {
+                let rank = self.composer_ranks();
+                self.order_view(view, descending, move |i| {
+                    rank[self.composer_sym(i) as usize]
                 })
             }
             SortKey::Bitrate => self.order_view(view, descending, |i| self.bitrate_kbps[i]),

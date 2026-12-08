@@ -1105,6 +1105,7 @@ pub struct ScanRow<'a> {
     pub bpm_source: crate::tempo::Source,
     pub sub: u16,
     pub comment: &'a str,
+    pub composer: &'a str,
 }
 
 pub fn scan_range(
@@ -1118,7 +1119,8 @@ pub fn scan_range(
                 title_sort, artist_sort, album_artist_sort, album_sort,
                 genre, year, disc_no, track_no,
                 duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
-                rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day
+                rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
+                composer
          FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![lo, hi])?;
@@ -1154,6 +1156,7 @@ pub fn scan_range(
             comment: row.get_ref(27)?.as_str().unwrap_or(""),
             month: row.get::<_, i64>(28)? as u8,
             day: row.get::<_, i64>(29)? as u8,
+            composer: row.get_ref(30)?.as_str().unwrap_or(""),
         });
     }
     Ok(())

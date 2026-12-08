@@ -3266,3 +3266,78 @@ fn a_patch_turns_the_comment_column_on() {
         snapshot_all(&fresh, &fresh.sort_canonical())
     );
 }
+
+fn composed(path: &str, title: &str, composer: &str) -> TrackRow {
+    let mut row = track(path, title, "Aviary", 2001);
+    row.composer = composer.into();
+    row
+}
+
+#[test]
+fn composers_intern_into_a_column_only_when_any_row_has_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, conn) = sorted_library(
+        &tmp,
+        "composer-absent",
+        &[track("/m/1.mp3", "One", "Alpha", 2000)],
+    );
+    let p = Projection::load_serial(&conn, false).unwrap();
+    assert!(p.composer.is_none());
+    assert_eq!(p.resolve(0).composer, "");
+    drop((db, conn));
+
+    let (db, conn) = sorted_library(
+        &tmp,
+        "composer-sorted",
+        &[
+            composed("/m/1.flac", "One", "Mozart"),
+            composed("/m/2.flac", "Two", ""),
+            composed("/m/3.flac", "Three", "Bach; Telemann"),
+        ],
+    );
+    for p in [
+        Projection::load_serial(&conn, false).unwrap(),
+        Projection::load_parallel(&db, 2, false).unwrap(),
+    ] {
+        assert!(p.composer.is_some());
+        let view: Vec<u32> = (0..p.len() as u32).collect();
+        let titles = |order: Vec<u32>| -> Vec<String> {
+            order
+                .iter()
+                .map(|&i| p.title.get(i as usize).to_string())
+                .collect()
+        };
+        assert_eq!(
+            titles(p.sort_view(&view, SortKey::Composer, false)),
+            ["Two", "Three", "One"]
+        );
+        let one = (0..p.len()).find(|&i| p.title.get(i) == "Three").unwrap();
+        assert_eq!(p.resolve(one as u32).composer, "Bach; Telemann");
+    }
+}
+
+#[test]
+fn an_edit_patches_the_composer_column_on_without_a_rescan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = library_for(
+        &tmp,
+        "composer-patch",
+        &[full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)],
+    );
+    let mut live = Live::load(&conn, false);
+    assert!(live.projection.composer.is_none());
+
+    let id = id_of(&conn, "/m/A/1.flac");
+    let change = crate::writer::Change {
+        field: crate::writer::Field::Composer,
+        value: Some("Hildegard".into()),
+    };
+    store::apply_changes(&conn, id, &[change]).unwrap();
+    live.sync(&conn, &[id], &[]);
+
+    let p = &live.projection;
+    let row = (0..p.len())
+        .find(|&i| p.db_id[i] == id && !p.is_dead(i as u32))
+        .unwrap();
+    assert_eq!(p.resolve(row as u32).composer, "Hildegard");
+}

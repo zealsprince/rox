@@ -31,6 +31,7 @@ pub struct Builder {
     pub(super) folder: Vec<u32>,
     pub(super) source: Vec<u32>,
     pub(super) comment: Vec<u32>,
+    pub(super) composer: Vec<u32>,
     pub(super) artists: Interner,
     pub(super) album_artists: Interner,
     pub(super) albums: Interner,
@@ -39,6 +40,7 @@ pub struct Builder {
     pub(super) folders: Interner,
     pub(super) sources: Interner,
     pub(super) comments: Interner,
+    pub(super) composers: Interner,
     pub(super) overflowed: bool,
 }
 
@@ -50,6 +52,7 @@ impl Builder {
             albums: Interner::folded(fold),
             genres: Interner::folded(fold),
             comments: Interner::folded(fold),
+            composers: Interner::folded(fold),
             ..Default::default()
         }
     }
@@ -149,6 +152,7 @@ impl Builder {
         self.folder.push(self.folders.intern(&folder, ""));
         self.source.push(self.sources.intern(row.source, ""));
         self.comment.push(self.comments.intern(row.comment, ""));
+        self.composer.push(self.composers.intern(row.composer, ""));
         true
     }
 

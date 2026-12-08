@@ -130,6 +130,14 @@ pub fn columns() -> &'static [ColumnDef] {
             sort: SortKey::Comment,
         },
         ColumnDef {
+            key: "composer",
+            label: rox_i18n::t_static("tags-field-composer"),
+            default_width: 220.,
+            right: false,
+            default_on: false,
+            sort: SortKey::Composer,
+        },
+        ColumnDef {
             key: "year",
             label: rox_i18n::t_static("head-piece-year"),
             default_width: 56.,
@@ -1111,6 +1119,48 @@ mod tests {
         let mut sorted = letters.clone();
         sorted.sort();
         assert!(sorted == letters, "the rail's letters have to climb");
+    }
+
+    #[test]
+    fn composer_is_off_unless_a_saved_layout_turns_it_on() {
+        let def = super::column_def("composer").expect("registered");
+        assert!(!def.default_on);
+        assert!(matches!(
+            def.sort,
+            rox_library::projection::SortKey::Composer
+        ));
+
+        let keys = |layout: &[ColumnSpec]| -> Vec<String> {
+            super::track_columns(layout, &None, &HashMap::new())
+                .iter()
+                .map(|column| column.key.to_string())
+                .collect()
+        };
+        assert!(!keys(&[]).contains(&"composer".to_string()));
+
+        // A layout saved before the column existed loads as it was.
+        let saved: LibraryConfig = serde_json::from_value(serde_json::json!({
+            "column_layout": [
+                { "key": "track", "width": 44.0 },
+                { "key": "title", "width": 420.0 },
+                { "key": "comment", "width": 220.0 },
+            ],
+        }))
+        .unwrap();
+        assert_eq!(keys(&saved.column_layout), ["track", "title", "comment"]);
+
+        let mut on = saved;
+        on.column_layout.push(ColumnSpec {
+            key: "composer".into(),
+            width: 220.,
+            label: None,
+        });
+        let back: LibraryConfig =
+            serde_json::from_value(serde_json::to_value(&on).unwrap()).unwrap();
+        assert_eq!(
+            keys(&back.column_layout),
+            ["track", "title", "comment", "composer"]
+        );
     }
 
     #[test]

@@ -56,6 +56,7 @@ pub struct Projection {
     pub folder: Vec<u32>,
     pub source: Vec<u32>,
     comment: Option<Vec<u32>>,
+    composer: Option<Vec<u32>>,
     pub artists: SymTable,
     pub album_artists: SymTable,
     pub albums: SymTable,
@@ -64,12 +65,14 @@ pub struct Projection {
     pub folders: SymTable,
     pub sources: SymTable,
     pub comments: SymTable,
+    pub composers: SymTable,
     artist_ranks: OnceLock<Vec<u32>>,
     album_artist_ranks: OnceLock<Vec<u32>>,
     album_ranks: OnceLock<Vec<u32>>,
     genre_ranks: OnceLock<Vec<u32>>,
     codec_ranks: OnceLock<Vec<u32>>,
     comment_ranks: OnceLock<Vec<u32>>,
+    composer_ranks: OnceLock<Vec<u32>>,
     sort_ranks: OnceLock<Box<SortRanks>>,
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
@@ -100,6 +103,7 @@ struct SymIndex {
     folders: Option<HashMap<Box<str>, u32>>,
     sources: Option<HashMap<Box<str>, u32>>,
     comments: Option<HashMap<Box<str>, u32>>,
+    composers: Option<HashMap<Box<str>, u32>>,
 }
 
 impl SymIndex {
@@ -113,6 +117,7 @@ impl SymIndex {
             &self.folders,
             &self.sources,
             &self.comments,
+            &self.composers,
         ]
         .into_iter()
         .flatten()
@@ -173,6 +178,7 @@ pub struct RowView<'a> {
     pub source: &'a str,
     pub sub: u16,
     pub comment: &'a str,
+    pub composer: &'a str,
 }
 
 #[derive(Clone, Copy)]
@@ -214,6 +220,7 @@ pub enum SortKey {
     Bpm,
     Source,
     Comment,
+    Composer,
 }
 
 fn valued_group(descending: bool) -> u8 {
@@ -394,6 +401,7 @@ impl Projection {
         let mut folders = Interner::default();
         let mut sources = Interner::default();
         let mut comments = Interner::folded(fold);
+        let mut composers = Interner::folded(fold);
         let total: usize = shards.iter().map(|s| s.db_id.len()).sum();
 
         let mut out = Builder::default();
@@ -422,6 +430,7 @@ impl Projection {
         out.folder.reserve(total);
         out.source.reserve(total);
         out.comment.reserve(total);
+        out.composer.reserve(total);
 
         for shard in shards {
             if !out.title.fits(shard.title.bytes_len())
@@ -442,6 +451,7 @@ impl Projection {
             let map_f = folders.absorb(&shard.folders);
             let map_s = sources.absorb(&shard.sources);
             let map_cm = comments.absorb(&shard.comments);
+            let map_cp = composers.absorb(&shard.composers);
             out.db_id.extend_from_slice(&shard.db_id);
             out.title.append(&shard.title);
             out.title_lower.append(&shard.title_lower);
@@ -479,6 +489,8 @@ impl Projection {
                 .extend(shard.source.iter().map(|&s| map_s[s as usize]));
             out.comment
                 .extend(shard.comment.iter().map(|&s| map_cm[s as usize]));
+            out.composer
+                .extend(shard.composer.iter().map(|&s| map_cp[s as usize]));
         }
 
         let rows = out.db_id.len();
@@ -495,6 +507,12 @@ impl Projection {
             (None, blank_comments())
         } else {
             (Some(out.comment), comments)
+        };
+        let composers = SymTable::from(composers);
+        let (composer, composers) = if composers.strings.iter().all(String::is_empty) {
+            (None, blank_comments())
+        } else {
+            (Some(out.composer), composers)
         };
 
         let sources = SymTable::from(sources);
@@ -540,6 +558,7 @@ impl Projection {
             folder: out.folder,
             source: out.source,
             comment,
+            composer,
             artists: SymTable::from(artists),
             album_artists: SymTable::from(album_artists),
             albums: SymTable::from(albums),
@@ -548,12 +567,14 @@ impl Projection {
             folders: SymTable::from(folders),
             sources,
             comments,
+            composers,
             artist_ranks: OnceLock::new(),
             album_artist_ranks: OnceLock::new(),
             album_ranks: OnceLock::new(),
             genre_ranks: OnceLock::new(),
             codec_ranks: OnceLock::new(),
             comment_ranks: OnceLock::new(),
+            composer_ranks: OnceLock::new(),
             sort_ranks: OnceLock::new(),
             distinct_artists: OnceLock::new(),
             distinct_albums: OnceLock::new(),
@@ -601,6 +622,7 @@ impl Projection {
             source: &self.sources.strings[self.source[i] as usize],
             sub: self.sub[i],
             comment: self.comment(i),
+            composer: self.composer(i),
         }
     }
 
@@ -610,6 +632,14 @@ impl Projection {
 
     pub fn comment(&self, row: usize) -> &str {
         &self.comments.strings[self.comment_sym(row) as usize]
+    }
+
+    pub fn composer_sym(&self, row: usize) -> u32 {
+        self.composer.as_ref().map_or(0, |column| column[row])
+    }
+
+    pub fn composer(&self, row: usize) -> &str {
+        &self.composers.strings[self.composer_sym(row) as usize]
     }
 
     pub fn title_sort(&self, row: usize) -> &str {
@@ -694,17 +724,27 @@ impl Projection {
         let f = absorb_shard(&mut self.folders, &mut sym.folders, false, &shard.folders);
         let s = absorb_shard(&mut self.sources, &mut sym.sources, false, &shard.sources);
         let cm = absorb_shard(&mut self.comments, &mut sym.comments, fold, &shard.comments);
+        let cp = absorb_shard(
+            &mut self.composers,
+            &mut sym.composers,
+            fold,
+            &shard.composers,
+        );
         self.sym_index = Some(sym);
 
         if self.comment.is_none() && shard.comments.table.iter().any(|c| !c.is_empty()) {
             self.comment = Some(vec![0; self.len()]);
         }
-        let tables = [&a, &aa, &b, &g, &c, &f, &s, &cm];
+        if self.composer.is_none() && shard.composers.table.iter().any(|c| !c.is_empty()) {
+            self.composer = Some(vec![0; self.len()]);
+        }
+        let tables = [&a, &aa, &b, &g, &c, &f, &s, &cm, &cp];
         let symbols_moved = tables.iter().any(|t| t.moved);
 
         let reordered = tables.iter().any(|t| t.reordered);
-        let (map_a, map_aa, map_b, map_g, map_c, map_f, map_s, map_cm) =
-            (a.map, aa.map, b.map, g.map, c.map, f.map, s.map, cm.map);
+        let (map_a, map_aa, map_b, map_g, map_c, map_f, map_s, map_cm, map_cp) = (
+            a.map, aa.map, b.map, g.map, c.map, f.map, s.map, cm.map, cp.map,
+        );
 
         let mut patch = Patch {
             reordered,
@@ -750,6 +790,9 @@ impl Projection {
             self.source.push(source);
             if let Some(column) = &mut self.comment {
                 column.push(map_cm[shard.comment[i] as usize]);
+            }
+            if let Some(column) = &mut self.composer {
+                column.push(map_cp[shard.composer[i] as usize]);
             }
             self.dead.push(false);
             self.browsable.push(
@@ -872,6 +915,7 @@ impl Projection {
             self.genre_ranks = OnceLock::new();
             self.codec_ranks = OnceLock::new();
             self.comment_ranks = OnceLock::new();
+            self.composer_ranks = OnceLock::new();
             self.sort_ranks = OnceLock::new();
         }
     }
@@ -891,7 +935,8 @@ impl Projection {
                 + self.codec.capacity()
                 + self.folder.capacity()
                 + self.source.capacity()
-                + self.comment.as_ref().map_or(0, Vec::capacity))
+                + self.comment.as_ref().map_or(0, Vec::capacity)
+                + self.composer.as_ref().map_or(0, Vec::capacity))
                 * 4
             + (self.year.capacity()
                 + self.disc_no.capacity()
@@ -912,6 +957,7 @@ impl Projection {
             + self.folders.heap_bytes()
             + self.sources.heap_bytes()
             + self.comments.heap_bytes()
+            + self.composers.heap_bytes()
             + self.dead.capacity()
             + self.browsable.capacity()
             + self.hidden.capacity()

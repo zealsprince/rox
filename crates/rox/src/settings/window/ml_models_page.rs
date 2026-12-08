@@ -434,15 +434,14 @@ impl SettingsWindow {
     pub(super) fn use_extractor(&mut self, id: &str, cx: &mut Context<Self>) {
         let owned = id.to_string();
         Settings::update(move |s| s.acoustic_model = owned.clone());
-        rox_services::acoustic::set_acoustic_model(id, cx);
+        let library = self.library.clone();
+        embeddings::use_extractor(id, Some(&library), cx);
+
         self.acoustic_source = rox_services::acoustic::acoustic_source();
         self.acoustic_coverage = self
             .library
             .read(cx)
             .acoustic_coverage(self.acoustic_source.id());
-
-        let described = self.library.read(cx).analyzed(self.acoustic_source.id());
-        settings::set_acoustic_described(described, cx);
     }
 
     fn download_model(

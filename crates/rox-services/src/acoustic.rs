@@ -71,7 +71,14 @@ pub fn acoustic_ml_source() -> Source {
         .unwrap_or_else(|| Source::Catalog(models::fallback()))
 }
 
-pub fn set_acoustic_model(id: &str, cx: &mut App) {
+/// False when the id resolves to the extractor already running.
+pub fn set_acoustic_model(id: &str, cx: &mut App) -> bool {
+    let was = acoustic_source().id().to_string();
     *ACOUSTIC_MODEL.write().unwrap() = resolve_acoustic(id);
+    if acoustic_source().id() == was {
+        return false;
+    }
+
     cx.refresh_windows();
+    true
 }

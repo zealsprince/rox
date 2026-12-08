@@ -1440,6 +1440,16 @@ fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
         applied.push("catalog_origin");
     }
 
+    if crate::embeddings::set_analysis(edited.acoustic_analysis, cx) {
+        applied.push("acoustic_analysis");
+    }
+
+    let states = crate::workspace::running_states(cx);
+    let library = states.first().map(|state| &state.library);
+    if crate::embeddings::use_extractor(&edited.acoustic_model, library, cx) {
+        applied.push("acoustic_model");
+    }
+
     applied
 }
 

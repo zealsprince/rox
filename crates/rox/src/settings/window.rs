@@ -444,7 +444,6 @@ struct SettingsWindow {
     plugin_favourites: bool,
     mcp_enabled: bool,
     mcp_plugins: bool,
-    acoustic_analysis: bool,
     acoustic_auto: bool,
     tempo_auto: bool,
     acoustic_save: AcousticSave,
@@ -1085,7 +1084,6 @@ impl SettingsWindow {
             plugin_favourites: settings.plugin_favourites,
             mcp_enabled: settings.mcp_enabled,
             mcp_plugins: settings.mcp_plugins,
-            acoustic_analysis: settings.acoustic_analysis,
             acoustic_auto: settings.acoustic_auto,
             tempo_auto: settings.tempo_auto,
             acoustic_save: settings.acoustic_save,
@@ -1478,6 +1476,8 @@ impl Render for SettingsWindow {
         self.sync_plugins(window, cx);
 
         self.sync_model_sizes(cx);
+
+        self.sync_acoustic_source(cx);
 
         self.post_shader_route_ui.sync(&self.post_shader_routes);
 

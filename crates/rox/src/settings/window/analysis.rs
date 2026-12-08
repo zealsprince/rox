@@ -2,14 +2,20 @@ use super::*;
 
 impl SettingsWindow {
     fn set_acoustic_analysis(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.acoustic_analysis = on;
         Settings::update(move |s| s.acoustic_analysis = on);
-        settings::set_acoustic_analysis(on, cx);
-
-        if !on {
-            embeddings::stop(cx);
-        }
+        embeddings::set_analysis(on, cx);
         cx.notify();
+    }
+
+    /// A hand edit swaps the extractor under an open window, so the page re-reads what runs.
+    pub(super) fn sync_acoustic_source(&mut self, cx: &mut Context<Self>) {
+        let running = rox_services::acoustic::acoustic_source();
+        if running.id() == self.acoustic_source.id() {
+            return;
+        }
+
+        self.acoustic_coverage = self.library.read(cx).acoustic_coverage(running.id());
+        self.acoustic_source = running;
     }
 
     fn set_acoustic_auto(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -39,7 +45,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn acoustic_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let on = self.acoustic_analysis;
+        let on = settings::acoustic_analysis();
         let auto = self.acoustic_auto;
         let note = on.then(|| self.acoustic_note());
         let ml_label = self.acoustic_ml_source.label();

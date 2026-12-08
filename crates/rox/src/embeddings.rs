@@ -32,6 +32,35 @@ pub fn stop(cx: &mut App) {
     }
 }
 
+/// The page's switch and a hand edit both land here. Off stops a running pass.
+pub fn set_analysis(on: bool, cx: &mut App) -> bool {
+    if !rox_core::settings::set_acoustic_analysis(on, cx) {
+        return false;
+    }
+
+    if !on {
+        stop(cx);
+    }
+    true
+}
+
+/// The page's extractor choice and a hand edit both land here. A pass running on another model
+/// stops, and starting again uses this one.
+pub fn use_extractor(id: &str, library: Option<&Entity<Library>>, cx: &mut App) -> bool {
+    let changed = rox_services::acoustic::set_acoustic_model(id, cx);
+    let source = rox_services::acoustic::acoustic_source();
+
+    if progress(cx).is_some_and(|running| running.model() != source.id()) {
+        stop(cx);
+    }
+
+    if changed && let Some(library) = library {
+        let described = library.read(cx).analyzed(source.id());
+        rox_core::settings::set_acoustic_described(described, cx);
+    }
+    changed
+}
+
 /// The model is resolved here: the similarity queries read the same pick.
 pub fn start(library: Entity<Library>, cx: &mut App) {
     let settings = Settings::load();
@@ -113,4 +142,29 @@ pub fn follow(library: &Entity<Library>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_pass_on_another_model_stops_and_one_on_this_model_runs_on(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let builtin = rox_acoustic::MODEL;
+            use_extractor(builtin, None, cx);
+
+            let same = Arc::new(Progress::new(builtin));
+            cx.set_global(Running(Some(same.clone())));
+            use_extractor(builtin, None, cx);
+            assert!(!same.stopping());
+
+            let other = Arc::new(Progress::new("another-model"));
+            cx.set_global(Running(Some(other.clone())));
+            use_extractor(builtin, None, cx);
+            assert!(other.stopping());
+        });
+    }
 }

@@ -84,6 +84,11 @@ pub(crate) fn hold(state: AppState, media: Option<Entity<MediaSession>>, cx: &mu
     });
 }
 
+pub(crate) fn held_state(cx: &App) -> Option<AppState> {
+    let held = cx.try_global::<TrayService>()?.hold.as_ref()?;
+    Some(held.state.clone())
+}
+
 pub(crate) fn reopen(cx: &mut App) {
     let held = cx.default_global::<TrayService>().hold.take();
     match held {

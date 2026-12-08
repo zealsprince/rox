@@ -148,6 +148,32 @@ fn typed_workspace(workspace: &gpui::AnyWeakEntity) -> Option<Entity<Workspace>>
     workspace.upgrade()?.downcast::<Workspace>().ok()
 }
 
+/// Every running player and library: one per workspace window, plus the one the tray holds while
+/// no window is open. Each once, by player.
+pub(crate) fn running_states(cx: &App) -> Vec<AppState> {
+    let mut states: Vec<AppState> = cx
+        .try_global::<WorkspaceWindows>()
+        .map(|windows| {
+            windows
+                .open
+                .iter()
+                .filter_map(|open| typed_workspace(&open.workspace))
+                .map(|workspace| workspace.read(cx).state.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    states.extend(crate::integrations::tray::held_state(cx));
+
+    let mut seen = Vec::new();
+    states.retain(|state| {
+        let id = state.player.entity_id();
+        let first = !seen.contains(&id);
+        seen.push(id);
+        first
+    });
+    states
+}
+
 /// Every quit ends here, including the ones that never reach a workspace: a signal, the tray, or
 /// the Quit key pressed in a settings window. So the session and layout are written here.
 fn persist_open_workspaces(cx: &mut App) {

@@ -398,9 +398,14 @@ pub fn acoustic_analysis() -> bool {
     ACOUSTIC_ANALYSIS.load(Ordering::Relaxed)
 }
 
-pub fn set_acoustic_analysis(on: bool, cx: &mut App) {
-    ACOUSTIC_ANALYSIS.store(on, Ordering::Relaxed);
+/// False when it already ran that way.
+pub fn set_acoustic_analysis(on: bool, cx: &mut App) -> bool {
+    if ACOUSTIC_ANALYSIS.swap(on, Ordering::Relaxed) == on {
+        return false;
+    }
+
     cx.refresh_windows();
+    true
 }
 
 static TEMPO_ANALYSIS: AtomicBool = AtomicBool::new(false);

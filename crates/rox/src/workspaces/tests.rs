@@ -2128,6 +2128,12 @@ mod hand_written {
             );
             assert!(!applies(&english, "language", cx));
             assert!(applies(&base, "language", cx));
+
+            let analysing = edited(&base, |s| s.acoustic_analysis = !s.acoustic_analysis);
+            assert!(applies(&analysing, "acoustic_analysis", cx));
+            assert_eq!(settings::acoustic_analysis(), analysing.acoustic_analysis);
+            assert!(!applies(&analysing, "acoustic_analysis", cx));
+            assert!(applies(&base, "acoustic_analysis", cx));
         });
     }
 }

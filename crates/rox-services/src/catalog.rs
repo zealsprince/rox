@@ -132,7 +132,7 @@ const CATCH_UP_STALE: i64 = 24 * 60 * 60;
 // The launch-time writes wait this long on a lock before they step aside, so the first load
 // isn't held behind another program's writer. The retry loop takes them from there.
 const LAUNCH_WAIT: Duration = Duration::from_millis(100);
-const LOCK_RETRY: Duration = Duration::from_secs(1);
+pub(crate) const LOCK_RETRY: Duration = Duration::from_secs(1);
 const LOCK_TRIES: u32 = 120;
 
 /// inotify's per-user `max_user_watches` is shared with every watching app,
@@ -375,7 +375,8 @@ impl Library {
         Self::at(db_path, rox_core::settings::Settings::load(), cx)
     }
 
-    fn at(
+    /// Always opens its own, where `new` takes over the launch's prestarted job.
+    pub fn at(
         db_path: PathBuf,
         settings: rox_core::settings::Settings,
         cx: &mut Context<Self>,

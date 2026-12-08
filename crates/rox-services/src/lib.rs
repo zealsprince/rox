@@ -9,6 +9,7 @@ pub mod echoes;
 pub mod enrichment;
 pub mod history;
 pub mod lastfm;
+pub mod library_io;
 pub mod librefm;
 pub mod listenbrainz;
 pub mod lyrics;

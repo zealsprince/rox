@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Modifiers,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollHandle, SharedString, Stateful,
-    Subscription, WeakEntity, Window, div, img, prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollHandle, SharedString,
+    Stateful, Subscription, WeakEntity, Window, div, img, prelude::*, px, svg,
 };
 use gpui_component::Icon;
 use gpui_component::button::Button;
@@ -13,6 +13,9 @@ use gpui_component::tooltip::Tooltip;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{TrackKey, source_id};
 use rox_library::stations::{self, Heard, Station};
+use rox_panel_api::library_read::LibraryRead;
+use rox_panel_api::library_wait::{self, LibraryWait};
+use rox_services::library_io;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -39,6 +42,8 @@ pub struct StationsPanel {
     state: AppState,
     config: StationsConfig,
     stations: Vec<(Station, Heard)>,
+    read: LibraryRead,
+    wait: Entity<LibraryWait>,
     playing: Option<TrackKey>,
     clock_secs: u64,
     seen_rev: u64,
@@ -95,7 +100,10 @@ impl StationsPanel {
             },
         );
 
+        let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let mut panel = StationsPanel {
+            read: LibraryRead::default(),
+            wait,
             playing: None,
             clock_secs: 0,
             seen_rev: 0,
@@ -121,11 +129,21 @@ impl StationsPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stations = self
-            .open_db(cx)
-            .and_then(|conn| stations::detailed(&conn).ok())
-            .unwrap_or_default();
+        let library = self.state.library.clone();
+        self.read.read(
+            &library,
+            "stations",
+            cx,
+            |this| &mut this.read,
+            stations::detailed,
+            |this, rows, cx| {
+                this.stations = rows;
+                this.listed(cx);
+            },
+        );
+    }
 
+    fn listed(&mut self, cx: &mut Context<Self>) {
         let library = self.state.library.read(cx);
         self.ids = self
             .stations
@@ -302,12 +320,6 @@ impl StationsPanel {
         }
     }
 
-    fn open_db(&self, cx: &App) -> Option<rox_library::rusqlite::Connection> {
-        let path = self.state.library.read(cx).db_path();
-
-        rox_library::store::open(&path).ok()
-    }
-
     fn import(&self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -339,29 +351,26 @@ impl StationsPanel {
                     return;
                 }
 
-                if this.write(&found, cx) {
-                    this.notice = None;
-                }
+                this.notice = None;
+                this.write(found, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    fn write(&mut self, stations: &[Station], cx: &mut Context<Self>) -> bool {
-        let Some(mut conn) = self.open_db(cx) else {
-            return false;
-        };
-        if let Err(e) = stations::put(&mut conn, stations) {
-            log::warn!("stations: writing {} rows failed: {e}", stations.len());
-            return false;
-        }
-
-        self.state
-            .library
-            .update(cx, |library, cx| library.reload_projection(cx));
-        self.refresh(cx);
-        true
+    /// The projection reloads after it, and its `Updated` reads the list again.
+    fn write(&mut self, found: Vec<Station>, cx: &mut Context<Self>) {
+        library_io::write(&self.state.library, cx, move |conn| {
+            match stations::put(conn, &found) {
+                Ok(()) => Ok(((), true)),
+                Err(e) => {
+                    log::warn!("stations: writing {} rows failed: {e}", found.len());
+                    Err(e)
+                }
+            }
+        })
+        .detach();
     }
 
     fn ask_remove(&self, urls: Vec<String>, cx: &mut Context<Self>) {
@@ -400,22 +409,19 @@ impl StationsPanel {
             return;
         }
 
-        let Some(mut conn) = self.open_db(cx) else {
-            return;
-        };
-
-        for url in urls {
-            if let Err(e) = stations::remove(&mut conn, url) {
-                log::warn!("stations: removing a station failed: {e}");
-            }
-        }
-
-        self.state
-            .library
-            .update(cx, |library, cx| library.reload_projection(cx));
-
-        self.refresh(cx);
+        self.selected.retain(|url| !urls.contains(url));
         self.publish_selection(cx);
+
+        let urls = urls.to_vec();
+        library_io::write(&self.state.library, cx, move |conn| {
+            for url in &urls {
+                if let Err(e) = stations::remove(conn, url) {
+                    log::warn!("stations: removing a station failed: {e}");
+                }
+            }
+            Ok(((), true))
+        })
+        .detach();
     }
 
     fn play_urls(&self, urls: &[String], cx: &mut Context<Self>) {
@@ -461,7 +467,9 @@ impl StationsPanel {
     }
 
     fn list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let list = if self.stations.is_empty() {
+        let list = if !self.read.landed() {
+            library_wait::wait(&self.wait)
+        } else if self.stations.is_empty() {
             self.empty_state(cx)
         } else {
             let rows: Vec<AnyElement> = self

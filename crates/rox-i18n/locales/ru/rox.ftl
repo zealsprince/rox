@@ -2541,6 +2541,14 @@ launch-no-x11 = rox не удалось подключиться к диспле
 launch-no-gpu = rox не удалось запустить графический драйвер: { $reason }. Проверьте, что для этой видеокарты установлен драйвер Vulkan.
 launch-not-answering = rox уже запущен с этой папкой данных, но не ответил за 5 секунд. Если его окно не отвечает, закройте его или завершите процесс, затем снова запустите rox.
 launch-not-answering-pid = Его идентификатор процесса: { $pid }.
+launch-refused-older-title = Для этих данных сначала нужен rox { $version }
+launch-refused-older = rox 2 открывает данные, сохранённые rox { $version }. Эту папку данных последней использовала более старая версия. Обновитесь до rox { $version }, откройте его один раз, затем снова запустите rox 2. Ваши данные не изменены.
+launch-refused-newer-title = Эти данные от более новой версии rox
+launch-refused-newer = Эту папку данных сохранила более новая версия rox. Обновите rox, чтобы открыть её. Ваши данные не изменены.
+launch-refused-folder = Папка данных: { $folder }
+launch-refused-get = Скачать rox { $version }
+launch-refused-get-latest = Скачать последнюю версию rox
+launch-refused-quit = Выйти
 
 ## Welcome window
 welcome-add-folder = Добавить папку

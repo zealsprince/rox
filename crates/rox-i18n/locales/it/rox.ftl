@@ -2530,6 +2530,14 @@ launch-no-x11 = rox non è riuscito a collegarsi al display X11 { $display }: { 
 launch-no-gpu = rox non è riuscito ad avviare il driver grafico: { $reason }. Controlla che sia installato un driver Vulkan per questa GPU.
 launch-not-answering = rox è già in esecuzione su questa cartella dati ma non ha risposto entro 5 secondi. Se la sua finestra non risponde più, chiudila o termina il processo, poi avvia di nuovo rox.
 launch-not-answering-pid = Il suo ID di processo è { $pid }.
+launch-refused-older-title = Questi dati richiedono prima rox { $version }
+launch-refused-older = rox 2 apre i dati salvati da rox { $version }. Questa cartella dati è stata usata l'ultima volta da una versione precedente. Aggiorna a rox { $version }, aprilo una volta, poi avvia di nuovo rox 2. Nessuno dei tuoi dati è stato modificato.
+launch-refused-newer-title = Questi dati vengono da un rox più recente
+launch-refused-newer = Una versione più recente di rox ha salvato questa cartella dati. Aggiorna rox per aprirla. Nessuno dei tuoi dati è stato modificato.
+launch-refused-folder = Cartella dati: { $folder }
+launch-refused-get = Scarica rox { $version }
+launch-refused-get-latest = Scarica l'ultimo rox
+launch-refused-quit = Esci
 
 ## Welcome window
 welcome-add-folder = Aggiungi cartella

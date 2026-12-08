@@ -2453,6 +2453,14 @@ launch-no-x11 = X11 ディスプレイ { $display } に接続できませんで�
 launch-no-gpu = グラフィックドライバーを起動できませんでした: { $reason }。この GPU 用の Vulkan ドライバーがインストールされているか確認してください。
 launch-not-answering = rox はこのデータフォルダーですでに動いていますが、5 秒以内に応答しませんでした。ウィンドウが応答しない場合は、閉じるかプロセスを終了してから rox をもう一度起動してください。
 launch-not-answering-pid = プロセス ID は { $pid } です。
+launch-refused-older-title = このデータには先に rox { $version } が必要です
+launch-refused-older = rox 2 が開けるのは rox { $version } が保存したデータです。このデータフォルダーは古いバージョンで最後に使われました。rox { $version } に更新して一度開いてから、rox 2 をもう一度起動してください。データは何も変更されていません。
+launch-refused-newer-title = このデータは新しい rox のものです
+launch-refused-newer = このデータフォルダーは新しいバージョンの rox で保存されました。開くには rox を更新してください。データは何も変更されていません。
+launch-refused-folder = データフォルダー: { $folder }
+launch-refused-get = rox { $version } を入手
+launch-refused-get-latest = 最新の rox を入手
+launch-refused-quit = 終了
 
 ## Welcome window
 welcome-add-folder = フォルダーを追加

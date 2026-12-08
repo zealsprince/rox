@@ -388,8 +388,13 @@ fn main() {
     install_openers();
 
     let launch = rox_library::open_files::from_args();
-    // Read before the instance claim, the first thing that writes in the folder.
-    let shape = startup::adopt::classify(&rox_core::settings::data_dir_unmade());
+    // Before the instance claim and the log, the first things that write in the folder, so a
+    // refused folder is left exactly as it was.
+    let folder = rox_core::settings::data_dir_unmade();
+    let shape = startup::adopt::classify(&folder);
+    if let Some(refusal) = startup::refusal::Refusal::of(&shape) {
+        startup::refusal::show(refusal, folder);
+    }
     // One rox per data directory, decided before a compositor connection opens.
     let Some(instance) = startup::single_instance::claim(&launch) else {
         return;

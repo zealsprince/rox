@@ -1,0 +1,227 @@
+//! The window a refused data folder gets: what's wrong, where to get the rox that can open it,
+//! and Quit. It opens before any settings load, so nothing here may read through the settings
+//! guard, which sets a file it can't parse aside.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{App, Application, Bounds, Context, SharedString, Window, div, prelude::*, px, size};
+
+use rox_core::release::{self, LAST_V1};
+use rox_design::assets::Assets;
+use rox_design::palette;
+use rox_panel_api::panel;
+
+use crate::startup::adopt::{Older, Shape};
+use crate::startup::no_window;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Older,
+    Newer,
+}
+
+impl Refusal {
+    pub fn of(shape: &Shape) -> Option<Refusal> {
+        match shape {
+            Shape::Older(Older::PreSplit | Older::Database(_)) => Some(Refusal::Older),
+            Shape::Newer(_) => Some(Refusal::Newer),
+            _ => None,
+        }
+    }
+
+    fn title(&self) -> SharedString {
+        match self {
+            Refusal::Older => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
+            Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
+        }
+    }
+
+    fn body(&self) -> SharedString {
+        match self {
+            Refusal::Older => rox_i18n::t!("launch-refused-older", version = LAST_V1),
+            Refusal::Newer => rox_i18n::t!("launch-refused-newer"),
+        }
+    }
+
+    /// The button's label and the page it opens.
+    fn link(&self) -> Option<(SharedString, String)> {
+        match self {
+            Refusal::Older => Some((
+                rox_i18n::t!("launch-refused-get", version = LAST_V1),
+                release::release_page(&release::tag(LAST_V1)),
+            )),
+            Refusal::Newer => Some((
+                rox_i18n::t!("launch-refused-get-latest"),
+                release::releases_page(),
+            )),
+        }
+    }
+
+    fn lines(&self, folder: &Path) -> String {
+        let folder = rox_i18n::t!(
+            "launch-refused-folder",
+            folder = folder.display().to_string()
+        );
+        let mut out = format!("{}\n{}\n{folder}", self.title(), self.body());
+        if let Some((_, url)) = self.link() {
+            out.push('\n');
+            out.push_str(&url);
+        }
+        out
+    }
+}
+
+/// Says why on stderr, shows the window when there's a display, and exits.
+pub fn show(refusal: Refusal, folder: PathBuf) -> ! {
+    rox_i18n::set_locale(language_in(&folder).as_deref());
+    eprintln!("{}", refusal.lines(&folder));
+
+    if let Some(missing) = no_window::check() {
+        eprintln!("{}", missing.line());
+        std::process::exit(1);
+    }
+
+    let app = no_window::start_platform(Application::new).with_assets(Assets);
+    app.run(move |cx: &mut App| {
+        cx.on_window_closed(|cx| cx.quit()).detach();
+        open(refusal, folder, cx);
+    });
+
+    std::process::exit(1);
+}
+
+/// settings.json's language read as plain JSON. A file that won't parse gives the source locale.
+fn language_in(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join("settings.json")).ok()?;
+    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    settings.get("language")?.as_str().map(str::to_owned)
+}
+
+const WIDTH: f32 = 560.;
+const HEIGHT: f32 = 300.;
+
+fn open(refusal: Refusal, folder: PathBuf, cx: &mut App) {
+    // Root draws from gpui-component's theme global. Its init reads no file.
+    gpui_component::init(cx);
+
+    let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+    let title = {
+        let refusal = refusal.clone();
+        move || refusal.title()
+    };
+
+    // The framed helper, so a compositor that draws no titlebar still gets rox's own. What it
+    // reads unseeded is a running copy's first value, never a settings file.
+    let opened = panel::try_open_fixed_window(cx, title, bounds, move |_, cx| {
+        cx.new(|_| RefusalView { refusal, folder })
+    });
+    if let Err(e) = opened {
+        eprintln!("{}", no_window::window_failed(&format!("{e:#}")));
+        cx.quit();
+    }
+}
+
+struct RefusalView {
+    refusal: Refusal,
+    folder: PathBuf,
+}
+
+impl Render for RefusalView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let folder = rox_i18n::t!(
+            "launch-refused-folder",
+            folder = self.folder.display().to_string()
+        );
+
+        let mut buttons = div().flex().flex_row().justify_end().gap_2().mt_auto();
+        if let Some((label, url)) = self.refusal.link() {
+            buttons = buttons.child(button("get", label, true).on_click(move |_, _, cx| {
+                rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
+            }));
+        }
+        buttons = buttons.child(
+            button("quit", rox_i18n::t!("launch-refused-quit"), false)
+                .on_click(|_, _, cx| cx.quit()),
+        );
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_6()
+            .bg(palette::bg_root_opaque())
+            .text_color(palette::text())
+            .child(div().text_lg().child(self.refusal.title()))
+            .child(div().child(self.refusal.body()))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette::text_muted())
+                    .child(folder),
+            )
+            .child(buttons)
+    }
+}
+
+fn button(id: &'static str, label: SharedString, primary: bool) -> gpui::Stateful<gpui::Div> {
+    let (fill, ink) = if primary {
+        (palette::accent(), palette::text_on(palette::accent()))
+    } else {
+        (palette::bg_control_hover_opaque(), palette::text())
+    };
+
+    div()
+        .id(id)
+        .px_4()
+        .py_2()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(fill)
+        .text_color(ink)
+        .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_older_and_newer_folders_are_refused() {
+        assert_eq!(Refusal::of(&Shape::Fresh), None);
+        assert_eq!(Refusal::of(&Shape::LastV1), None);
+        assert_eq!(Refusal::of(&Shape::Adopted), None);
+        assert_eq!(
+            Refusal::of(&Shape::Older(Older::Database(30))),
+            Some(Refusal::Older)
+        );
+        assert_eq!(
+            Refusal::of(&Shape::Newer(crate::startup::adopt::Newer::Database(40))),
+            Some(Refusal::Newer)
+        );
+    }
+
+    #[test]
+    fn the_older_refusal_links_the_last_v1_release() {
+        let (_, url) = Refusal::Older.link().unwrap();
+        assert!(url.ends_with(&format!("/releases/tag/v{LAST_V1}")), "{url}");
+    }
+
+    #[test]
+    fn the_language_is_read_without_the_guard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path();
+        assert_eq!(language_in(folder), None);
+
+        std::fs::write(folder.join("settings.json"), "{ not json").unwrap();
+        assert_eq!(language_in(folder), None);
+        assert_eq!(
+            std::fs::read_to_string(folder.join("settings.json")).unwrap(),
+            "{ not json",
+            "a broken file stays where it is"
+        );
+
+        std::fs::write(folder.join("settings.json"), r#"{"language":"de"}"#).unwrap();
+        assert_eq!(language_in(folder).as_deref(), Some("de"));
+    }
+}

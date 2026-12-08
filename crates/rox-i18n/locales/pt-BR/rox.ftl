@@ -2519,6 +2519,14 @@ launch-no-x11 = O rox não conseguiu conectar ao display X11 { $display }: { $re
 launch-no-gpu = O rox não conseguiu iniciar o driver gráfico: { $reason }. Verifique se há um driver Vulkan instalado para esta GPU.
 launch-not-answering = O rox já está rodando com esta pasta de dados, mas não respondeu em 5 segundos. Se a janela dele parou de responder, feche-a ou encerre o processo e inicie o rox de novo.
 launch-not-answering-pid = O ID do processo é { $pid }.
+launch-refused-older-title = Estes dados precisam antes do rox { $version }
+launch-refused-older = O rox 2 abre dados salvos pelo rox { $version }. Esta pasta de dados foi usada por último por uma versão mais antiga. Atualize para o rox { $version }, abra-o uma vez e inicie o rox 2 de novo. Nenhum dos seus dados foi alterado.
+launch-refused-newer-title = Estes dados são de um rox mais novo
+launch-refused-newer = Uma versão mais nova do rox salvou esta pasta de dados. Atualize o rox para abri-la. Nenhum dos seus dados foi alterado.
+launch-refused-folder = Pasta de dados: { $folder }
+launch-refused-get = Baixar o rox { $version }
+launch-refused-get-latest = Baixar o rox mais recente
+launch-refused-quit = Sair
 
 ## Welcome window
 welcome-add-folder = Adicionar pasta

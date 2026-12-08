@@ -2452,6 +2452,14 @@ launch-no-x11 = rox 无法连接 X11 显示 { $display }：{ $reason }。请确�
 launch-no-gpu = rox 无法启动显卡驱动：{ $reason }。请确认已为这块 GPU 安装 Vulkan 驱动。
 launch-not-answering = rox 已在使用这个数据文件夹运行，但 5 秒内没有响应。如果它的窗口已无响应，请关闭它或结束该进程，然后重新启动 rox。
 launch-not-answering-pid = 它的进程 ID 是 { $pid }。
+launch-refused-older-title = 这些数据需要先使用 rox { $version }
+launch-refused-older = rox 2 只能打开 rox { $version } 保存的数据。这个数据文件夹上次由较旧的版本使用。请先更新到 rox { $version }，打开一次，然后再启动 rox 2。你的数据没有任何改动。
+launch-refused-newer-title = 这些数据来自较新的 rox
+launch-refused-newer = 这个数据文件夹由较新版本的 rox 保存。请更新 rox 后再打开。你的数据没有任何改动。
+launch-refused-folder = 数据文件夹：{ $folder }
+launch-refused-get = 获取 rox { $version }
+launch-refused-get-latest = 获取最新的 rox
+launch-refused-quit = 退出
 
 ## Welcome window
 welcome-add-folder = 添加文件夹

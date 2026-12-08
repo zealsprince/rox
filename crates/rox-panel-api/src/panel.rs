@@ -1280,7 +1280,7 @@ pub fn open_child_window<V: 'static + Render>(
     min_size: Option<Size<Pixels>>,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> WindowHandle<Root> {
-    open_window(cx, title, bounds, min_size, true, build)
+    open_window(cx, title, bounds, min_size, true, build).expect("failed to open child window")
 }
 
 pub fn open_fixed_window<V: 'static + Render>(
@@ -1289,6 +1289,16 @@ pub fn open_fixed_window<V: 'static + Render>(
     bounds: Bounds<Pixels>,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> WindowHandle<Root> {
+    try_open_fixed_window(cx, title, bounds, build).expect("failed to open child window")
+}
+
+/// For a window whose caller has to outlive a platform that won't open one.
+pub fn try_open_fixed_window<V: 'static + Render>(
+    cx: &mut App,
+    title: impl Fn() -> SharedString + 'static,
+    bounds: Bounds<Pixels>,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> anyhow::Result<WindowHandle<Root>> {
     open_window(cx, title, bounds, Some(bounds.size), false, build)
 }
 
@@ -1299,7 +1309,7 @@ fn open_window<V: 'static + Render>(
     min_size: Option<Size<Pixels>>,
     resizable: bool,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-) -> WindowHandle<Root> {
+) -> anyhow::Result<WindowHandle<Root>> {
     let bounds = Bounds {
         size: crate::windows::fit_to_displays(bounds.size, cx),
         ..bounds
@@ -1325,7 +1335,6 @@ fn open_window<V: 'static + Render>(
         let framed = crate::fallback_chrome::wrap(view, cx);
         cx.new(|cx| Root::new(framed, window, cx))
     })
-    .expect("failed to open child window")
 }
 
 /// On Windows and macOS the caption follows `appears_transparent`, not `window_decorations`.

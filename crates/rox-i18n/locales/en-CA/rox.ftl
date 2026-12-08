@@ -2591,6 +2591,14 @@ launch-no-x11 = rox couldn't connect to the X11 display { $display }: { $reason 
 launch-no-gpu = rox couldn't start the graphics driver: { $reason }. Check that a Vulkan driver for this GPU is installed.
 launch-not-answering = rox is already running on this data folder but didn't answer within 5 seconds. If its window has stopped responding, close it or end the process, then start rox again.
 launch-not-answering-pid = Its process id is { $pid }.
+launch-refused-older-title = This data needs rox { $version } first
+launch-refused-older = rox 2 opens data saved by rox { $version }. This data folder was last used by an older version. Update to rox { $version }, open it once, then start rox 2 again. None of your data was changed.
+launch-refused-newer-title = This data is from a newer rox
+launch-refused-newer = A newer version of rox saved this data folder. Update rox to open it. None of your data was changed.
+launch-refused-folder = Data folder: { $folder }
+launch-refused-get = Get rox { $version }
+launch-refused-get-latest = Get the latest rox
+launch-refused-quit = Quit
 
 ## Welcome window
 

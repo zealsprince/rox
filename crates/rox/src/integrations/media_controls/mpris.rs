@@ -138,14 +138,20 @@ impl Controls {
         seeked: bool,
     ) {
         let position = position.unwrap_or_default();
-        {
+        let moved = {
             let mut now = lock(&self.shared.now);
+            let moved = now.playing != playing;
             now.playing = playing;
             now.position = position;
             now.at = Some(Instant::now());
-        }
+            moved
+        };
 
-        self.shared.notify(Notice::Status);
+        // Clients run Position on from the last read at the playback rate, so a push that only
+        // moves the position needs no signal. A jump goes out as Seeked.
+        if moved {
+            self.shared.notify(Notice::Status);
+        }
         if seeked {
             self.shared.notify(Notice::Seeked(micros(position)));
         }
@@ -1060,11 +1066,11 @@ mod tests {
         props
     }
 
-    /// A status push as a marker: when it's the next signal, nothing went out before it.
+    /// A metadata push as a marker: when it's the next signal, nothing went out before it.
     async fn nothing_else(controls: &mut Controls, stream: &mut zbus::MessageStream) {
-        controls.set_playback(None, None, false);
+        controls.set_metadata(None, None);
         let props = changed(stream).await;
-        assert_eq!(props.keys().collect::<Vec<_>>(), ["PlaybackStatus"]);
+        assert_eq!(props.keys().collect::<Vec<_>>(), ["Metadata"]);
     }
 
     fn properties(client: &zbus::Connection, name: &str) -> zbus::fdo::PropertiesProxy<'static> {
@@ -1621,5 +1627,49 @@ mod tests {
         assert!(!on_kde(Some("KDEish")));
         assert!(!on_kde(Some("")));
         assert!(!on_kde(None));
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn steady_playback_sends_one_status_and_seeks_only_on_a_jump() {
+        let bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let mut stream = signals(&client).await;
+
+            // Twenty pushes of steady playing, the way the clock ticks them.
+            for tick in 0..20 {
+                let position = Duration::from_millis(250 * tick);
+                served
+                    .controls
+                    .set_playback(Some(true), Some(position), false);
+            }
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(
+                props_changed["PlaybackStatus"],
+                OwnedValue::from(zbus::zvariant::Str::from("Playing"))
+            );
+            nothing_else(&mut served.controls, &mut stream).await;
+
+            // A jump is a Seeked and nothing more.
+            served
+                .controls
+                .set_playback(Some(true), Some(Duration::from_secs(90)), true);
+            let seeked = next(&mut stream).await;
+            assert_eq!(seeked.header().member().unwrap().as_str(), "Seeked");
+            nothing_else(&mut served.controls, &mut stream).await;
+
+            served
+                .controls
+                .set_playback(Some(false), Some(Duration::from_secs(90)), false);
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(
+                props_changed["PlaybackStatus"],
+                OwnedValue::from(zbus::zvariant::Str::from("Paused"))
+            );
+        });
     }
 }

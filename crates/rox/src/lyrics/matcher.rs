@@ -457,7 +457,7 @@ impl Render for LyricsMatch {
 
         let content = match &self.phase {
             Phase::Searching => note(rox_i18n::t!("lyrics-matcher-searching")),
-            Phase::Failed(e) => crate::console_window::notice(e.clone()),
+            Phase::Failed(e) => rox_panel_api::openers::console_notice(e.clone()),
             Phase::Ready(found) if found.is_empty() => {
                 note(rox_i18n::t!("lyrics-matcher-no-matches"))
             }

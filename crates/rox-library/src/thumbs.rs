@@ -14,7 +14,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
-    crate::migrate::run(&conn, MIGRATIONS)?;
+    init_schema(&conn)?;
 
     conn.execute(
         "DELETE FROM images WHERE hash NOT IN
@@ -24,72 +24,56 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-const MIGRATIONS: &[crate::migrate::Migration] = &[
-    crate::migrate::Migration {
-        name: "baseline",
-        up: baseline,
-        rescan: false,
-    },
-    crate::migrate::Migration {
-        name: "dedup-images",
-        up: dedup_images,
-        rescan: false,
-    },
-];
+/// Where 1.36.4, the last 1.x release, leaves thumbs.db.
+const LAST_V1_VERSION: i64 = 2;
 
-fn baseline(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS thumbs (
-            path      TEXT PRIMARY KEY,
-            mtime     INTEGER NOT NULL,
-            size      INTEGER NOT NULL,
-            art_path  TEXT NOT NULL DEFAULT '',
-            art_mtime INTEGER NOT NULL DEFAULT 0,
-            art_size  INTEGER NOT NULL DEFAULT 0,
-            image     BLOB NOT NULL
-        );",
+/// The first step makes the schema 1.36.4 left at step 2 in one go and is stamped 2.
+const MIGRATIONS: &[crate::migrate::Migration] = &[crate::migrate::Migration {
+    name: "baseline-1.36.4",
+    up: |conn| conn.execute_batch(SCHEMA_1_36_4),
+    rescan: false,
+}];
+
+const SCHEMA_1_36_4: &str = "
+    CREATE TABLE thumbs (
+        path      TEXT PRIMARY KEY,
+        mtime     INTEGER NOT NULL,
+        size      INTEGER NOT NULL,
+        art_path  TEXT NOT NULL DEFAULT '',
+        art_mtime INTEGER NOT NULL DEFAULT 0,
+        art_size  INTEGER NOT NULL DEFAULT 0,
+        art_hash  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE images (
+        hash  INTEGER PRIMARY KEY,
+        image BLOB NOT NULL
+    );";
+
+/// A file past the last step is a newer rox's, read with the columns this build knows.
+fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+        [],
+        |row| row.get(0),
     )?;
 
-    for column in [
-        "ALTER TABLE thumbs ADD COLUMN art_path TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE thumbs ADD COLUMN art_mtime INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE thumbs ADD COLUMN art_size INTEGER NOT NULL DEFAULT 0",
-    ] {
-        let _ = conn.execute(column, []);
-    }
-    Ok(())
-}
+    // An older 1.x cache has no steps left to climb, and every row in it can be made again.
+    let stale = current < LAST_V1_VERSION && (current > 0 || tables > 0);
+    if stale {
+        log::info!("thumbs: version {current} is older than {LAST_V1_VERSION}, starting over");
 
-fn dedup_images(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS images (
-            hash  INTEGER PRIMARY KEY,
-            image BLOB NOT NULL
-        );
-        ALTER TABLE thumbs ADD COLUMN art_hash INTEGER NOT NULL DEFAULT 0;",
-    )?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch("DROP TABLE IF EXISTS thumbs; DROP TABLE IF EXISTS images;")?;
+        tx.pragma_update(None, "user_version", 0)?;
+        tx.commit()?;
+    }
 
-    let mut keyed: Vec<(String, i64)> = Vec::new();
-    {
-        let mut read = conn.prepare("SELECT path, image FROM thumbs WHERE length(image) > 0")?;
-        let mut pool =
-            conn.prepare("INSERT OR IGNORE INTO images (hash, image) VALUES (?1, ?2)")?;
-        let mut rows = read.query([])?;
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(0)?;
-            let blob: Vec<u8> = row.get(1)?;
-            let hash = content_hash(&blob);
-            pool.execute(rusqlite::params![hash, blob])?;
-            keyed.push((path, hash));
-        }
+    crate::migrate::run_from_with_rescan(conn, LAST_V1_VERSION, MIGRATIONS, |_| Ok(()))?;
+
+    if stale {
+        conn.execute_batch("VACUUM;")?;
     }
-    {
-        let mut set = conn.prepare("UPDATE thumbs SET art_hash = ?2 WHERE path = ?1")?;
-        for (path, hash) in keyed {
-            set.execute(rusqlite::params![path, hash])?;
-        }
-    }
-    conn.execute_batch("ALTER TABLE thumbs DROP COLUMN image;")?;
     Ok(())
 }
 
@@ -332,101 +316,227 @@ mod tests {
         out
     }
 
-    #[test]
-    fn migrates_pre_art_columns_and_serves_existing_rows() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("rox-thumbs-migrate");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("thumbs.db");
+    /// 1.36.4's own two steps, as it ran them.
+    const STEPS_1_36_4: &[crate::migrate::Migration] = &[
+        crate::migrate::Migration {
+            name: "baseline",
+            up: step_1,
+            rescan: false,
+        },
+        crate::migrate::Migration {
+            name: "dedup-images",
+            up: step_2,
+            rescan: false,
+        },
+    ];
 
-        let track = dir.join("track.mp3");
-        std::fs::write(&track, b"stand-in for audio").unwrap();
-        let meta = std::fs::metadata(&track).unwrap();
-        let size = meta.len() as i64;
-        let mtime = meta
-            .modified()
-            .unwrap()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+    fn step_1(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS thumbs (
+                path      TEXT PRIMARY KEY,
+                mtime     INTEGER NOT NULL,
+                size      INTEGER NOT NULL,
+                art_path  TEXT NOT NULL DEFAULT '',
+                art_mtime INTEGER NOT NULL DEFAULT 0,
+                art_size  INTEGER NOT NULL DEFAULT 0,
+                image     BLOB NOT NULL
+            );",
+        )?;
 
-        {
-            let conn = Connection::open(&db).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE thumbs (
-                    path  TEXT PRIMARY KEY,
-                    mtime INTEGER NOT NULL,
-                    size  INTEGER NOT NULL,
-                    image BLOB NOT NULL
-                );",
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO thumbs (path, mtime, size, image) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    track.to_string_lossy(),
-                    mtime,
-                    size,
-                    b"cached-cover".as_slice()
-                ],
-            )
-            .unwrap();
+        for column in [
+            "ALTER TABLE thumbs ADD COLUMN art_path TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE thumbs ADD COLUMN art_mtime INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE thumbs ADD COLUMN art_size INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let _ = conn.execute(column, []);
         }
+        Ok(())
+    }
 
-        let conn = Mutex::new(open(&db).unwrap());
-        assert_eq!(
-            thumbnail(&conn, &track).as_deref(),
-            Some(b"cached-cover".as_slice())
-        );
+    fn step_2(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS images (
+                hash  INTEGER PRIMARY KEY,
+                image BLOB NOT NULL
+            );
+            ALTER TABLE thumbs ADD COLUMN art_hash INTEGER NOT NULL DEFAULT 0;",
+        )?;
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let mut keyed: Vec<(String, i64)> = Vec::new();
+        {
+            let mut read =
+                conn.prepare("SELECT path, image FROM thumbs WHERE length(image) > 0")?;
+            let mut pool =
+                conn.prepare("INSERT OR IGNORE INTO images (hash, image) VALUES (?1, ?2)")?;
+            let mut rows = read.query([])?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let blob: Vec<u8> = row.get(1)?;
+                let hash = content_hash(&blob);
+                pool.execute(rusqlite::params![hash, blob])?;
+                keyed.push((path, hash));
+            }
+        }
+        {
+            let mut set = conn.prepare("UPDATE thumbs SET art_hash = ?2 WHERE path = ?1")?;
+            for (path, hash) in keyed {
+                set.execute(rusqlite::params![path, hash])?;
+            }
+        }
+        conn.execute_batch("ALTER TABLE thumbs DROP COLUMN image;")?;
+        Ok(())
+    }
+
+    /// sqlite_master with each statement's spacing evened out, every table's and index's columns,
+    /// and the version. SQLite edits a table's text in place on ALTER, which leaves 1.36.4's
+    /// spaced differently from the baseline's.
+    fn schema_of(conn: &Connection) -> Vec<String> {
+        let mut out = vec![format!(
+            "version {}",
+            conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap()
+        )];
+
+        let master: Vec<(String, String, Option<String>)> = conn
+            .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+
+        for (kind, name, sql) in master {
+            let sql = sql.map(|sql| {
+                let spaced = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+                spaced.replace("( ", "(").replace(" )", ")")
+            });
+            out.push(format!("{kind} {name} {sql:?}"));
+
+            let pragma = if kind == "table" {
+                "table_xinfo"
+            } else {
+                "index_xinfo"
+            };
+            let mut columns = conn
+                .prepare(&format!("PRAGMA {pragma}(\"{name}\")"))
+                .unwrap();
+            let width = columns.column_count();
+            let rows = columns
+                .query_map([], |row| {
+                    let cells = (0..width).map(|i| row.get::<_, rusqlite::types::Value>(i));
+                    Ok(format!(
+                        "  {:?}",
+                        cells.collect::<rusqlite::Result<Vec<_>>>()?
+                    ))
+                })
+                .unwrap();
+            out.extend(rows.map(Result::unwrap));
+        }
+        out
+    }
+
+    fn left_by_1_36_4(db: &Path) -> Connection {
+        let conn = Connection::open(db).unwrap();
+        crate::migrate::run(&conn, STEPS_1_36_4).unwrap();
+        conn
+    }
+
+    fn version(conn: &Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap()
     }
 
     #[test]
-    fn migration_pools_existing_duplicate_rows() {
+    fn the_baseline_builds_what_1_36_4_left_at_step_2() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("rox-thumbs-pool-migrate");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("thumbs.db");
-        {
-            let conn = Connection::open(&db).unwrap();
+        let old = left_by_1_36_4(&tmp.path().join("old.db"));
+
+        let fresh = Connection::open(tmp.path().join("fresh.db")).unwrap();
+        init_schema(&fresh).unwrap();
+
+        assert_eq!(version(&old), 2);
+        assert_eq!(schema_of(&fresh), schema_of(&old));
+    }
+
+    #[test]
+    fn a_cache_1_36_4_left_runs_nothing_and_keeps_its_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("thumbs.db");
+        let before = {
+            let conn = left_by_1_36_4(&db);
             conn.execute_batch(
-                "CREATE TABLE thumbs (
-                    path  TEXT PRIMARY KEY,
-                    mtime INTEGER NOT NULL,
-                    size  INTEGER NOT NULL,
-                    image BLOB NOT NULL
-                );",
+                "INSERT INTO images (hash, image) VALUES (7, x'0102');
+                 INSERT INTO thumbs (path, mtime, size, art_hash) VALUES ('sg-1', 0, 0, 7);",
             )
             .unwrap();
-            for (path, blob) in [
-                ("/m/a/1.mp3", b"cover-a".as_slice()),
-                ("/m/a/2.mp3", b"cover-a".as_slice()),
-                ("/m/b/1.mp3", b"cover-b".as_slice()),
-            ] {
-                conn.execute(
-                    "INSERT INTO thumbs (path, mtime, size, image) VALUES (?1, 1, 1, ?2)",
-                    rusqlite::params![path, blob],
-                )
-                .unwrap();
-            }
-        }
+            schema_of(&conn)
+        };
 
         let conn = Mutex::new(open(&db).unwrap());
-        assert_eq!(count(&conn, "thumbs"), 3, "every track row survives");
-        assert_eq!(count(&conn, "images"), 2, "the shared cover pools to one");
-        let has_blob_column = conn
-            .lock()
-            .unwrap()
-            .prepare("SELECT 1 FROM pragma_table_info('thumbs') WHERE name = 'image'")
-            .unwrap()
-            .exists([])
-            .unwrap();
-        assert!(!has_blob_column, "the per-track blob column is gone");
 
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(schema_of(&conn.lock().unwrap()), before);
+        assert_eq!(thumbnail(&conn, Path::new("sg-1")), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn an_older_cache_is_replaced_by_an_empty_one_that_works() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reference = Connection::open(tmp.path().join("reference.db")).unwrap();
+        init_schema(&reference).unwrap();
+
+        // Step 1 only, as 1.3.x left it, and a cache from before the steps, at version 0.
+        for (name, stepped) in [("at-1.db", true), ("at-0.db", false)] {
+            let db = tmp.path().join(name);
+            {
+                let conn = Connection::open(&db).unwrap();
+                if stepped {
+                    crate::migrate::run(&conn, &STEPS_1_36_4[..1]).unwrap();
+                } else {
+                    conn.execute_batch(
+                        "CREATE TABLE thumbs (path TEXT PRIMARY KEY, mtime INTEGER NOT NULL,
+                                              size INTEGER NOT NULL, image BLOB NOT NULL);",
+                    )
+                    .unwrap();
+                }
+                conn.execute(
+                    "INSERT INTO thumbs (path, mtime, size, image) VALUES ('sg-1', 0, 0, x'01')",
+                    [],
+                )
+                .unwrap();
+                assert_eq!(version(&conn), i64::from(stepped));
+            }
+
+            let conn = open(&db).unwrap();
+            assert_eq!(schema_of(&conn), schema_of(&reference), "{name}");
+
+            let conn = Mutex::new(conn);
+            assert_eq!(count(&conn, "thumbs"), 0, "{name}");
+            assert!(store_bytes(&conn.lock().unwrap(), &jpeg(8, 1), "sg-2").is_some());
+            assert!(thumbnail(&conn, Path::new("sg-2")).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_newer_roxs_cache_is_read_as_it_stands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("thumbs.db");
+        let before = {
+            let conn = Connection::open(&db).unwrap();
+            init_schema(&conn).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE thumbs ADD COLUMN later TEXT NOT NULL DEFAULT '';
+                 PRAGMA user_version = 3;
+                 INSERT INTO images (hash, image) VALUES (7, x'0102');
+                 INSERT INTO thumbs (path, mtime, size, art_hash) VALUES ('sg-1', 0, 0, 7);",
+            )
+            .unwrap();
+            schema_of(&conn)
+        };
+
+        let conn = Mutex::new(open(&db).unwrap());
+
+        assert_eq!(schema_of(&conn.lock().unwrap()), before);
+        assert_eq!(thumbnail(&conn, Path::new("sg-1")), Some(vec![1, 2]));
     }
 
     #[test]
@@ -522,7 +632,7 @@ mod tests {
     #[test]
     fn a_non_file_key_reads_back_what_was_stored() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::migrate::run(&conn, MIGRATIONS).unwrap();
+        init_schema(&conn).unwrap();
 
         let stored = store_bytes(&conn, &jpeg(8, 1), "https://host/jazz").expect("a thumbnail");
 
@@ -541,7 +651,7 @@ mod tests {
     #[test]
     fn a_square_crop_is_square_and_pools_apart_from_the_whole_picture() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::migrate::run(&conn, MIGRATIONS).unwrap();
+        init_schema(&conn).unwrap();
 
         let mut wide = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut wide, 90)
@@ -575,7 +685,7 @@ mod tests {
     #[test]
     fn a_non_file_key_with_undecodable_bytes_reads_as_no_art() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::migrate::run(&conn, MIGRATIONS).unwrap();
+        init_schema(&conn).unwrap();
 
         assert!(store_bytes(&conn, b"not an image", "sg-1").is_none());
 

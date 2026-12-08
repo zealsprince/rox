@@ -521,14 +521,7 @@ pub fn apply_changes(
             value
         };
 
-        // A cue track's editor row is the sheet's SONGWRITER under the COMPOSER key.
-        let composer = match &change.field {
-            Field::Custom(key) | Field::Unknown(key) => {
-                key.eq_ignore_ascii_case("COMPOSER") || key.eq_ignore_ascii_case("SONGWRITER")
-            }
-            field => *field == Field::Composer,
-        };
-        if composer {
+        if change.field == Field::Composer {
             conn.execute(
                 "UPDATE tracks SET composer = ?2 WHERE id = ?1",
                 rusqlite::params![id, value.trim()],

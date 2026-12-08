@@ -30,29 +30,43 @@ pub fn read_key(path: &Path, sub: u16) -> Result<Vec<(Field, String)>, String> {
         true => read(path).unwrap_or_default(),
         false => Vec::new(),
     };
+    let composed = fields
+        .iter()
+        .any(|(field, value)| *field == Field::Composer && !value.is_empty());
     let mut put = |field: Field, value: String| {
         fields.retain(|(f, _)| *f != field);
         fields.push((field, value));
     };
     put(Field::TrackNo, sub.to_string());
 
-    // A one-track sheet shows the image's own tags, so the sheet adds nothing there.
-    if let Some(cue) = super::cue_fields(path, sub).filter(|cue| !cue.single) {
-        let year = match cue.year {
-            0 => String::new(),
-            year => year.to_string(),
-        };
-        let sheet = [
-            (Field::Title, cue.title),
-            (Field::Artist, cue.artist),
-            (Field::Album, cue.album),
-            (Field::AlbumArtist, cue.album_artist),
-            (Field::Genre, cue.genre),
-            (Field::Year, year),
-        ];
-        for (field, value) in sheet.into_iter().filter(|(_, value)| !value.is_empty()) {
-            put(field, value);
+    let Some(cue) = super::cue_fields(path, sub) else {
+        return Ok(fields);
+    };
+
+    // A one-track sheet shows the image's own tags. The scanner still takes the sheet's
+    // SONGWRITER for an image with no composer, and this row shows what the library shows.
+    if cue.single {
+        if !composed && !cue.composer.is_empty() {
+            put(Field::Composer, cue.composer);
         }
+        return Ok(fields);
+    }
+
+    let year = match cue.year {
+        0 => String::new(),
+        year => year.to_string(),
+    };
+    let sheet = [
+        (Field::Title, cue.title),
+        (Field::Artist, cue.artist),
+        (Field::Album, cue.album),
+        (Field::AlbumArtist, cue.album_artist),
+        (Field::Genre, cue.genre),
+        (Field::Year, year),
+        (Field::Composer, cue.composer),
+    ];
+    for (field, value) in sheet.into_iter().filter(|(_, value)| !value.is_empty()) {
+        put(field, value);
     }
 
     Ok(fields)

@@ -640,3 +640,140 @@ fn a_cue_track_reads_as_its_sheet_lines() {
     assert_eq!(get(Field::Album), Some("The Album"));
     assert_eq!(get(Field::TrackNo), Some("2"));
 }
+
+/// A real FLAC image, tagged with `composer` when it has one, under a sheet of `lines`.
+fn tagged_image(lines: &[&str], composer: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let image = crate::writer::flac_file(tmp.path(), "album.flac");
+    if let Some(name) = composer {
+        crate::writer::commit(&image, &[set(Field::Composer, name)]).unwrap();
+    }
+    fs::write(tmp.path().join("album.cue"), lines.join("\n") + "\n").unwrap();
+    (tmp, image)
+}
+
+fn composer_row(image: &Path, number: u16) -> Vec<String> {
+    crate::writer::read_key(image, number)
+        .unwrap()
+        .into_iter()
+        .filter(|(field, _)| *field == Field::Composer)
+        .map(|(_, value)| value)
+        .collect()
+}
+
+const TWO_TRACKS: &[&str] = &[
+    "PERFORMER \"The Band\"",
+    "TITLE \"The Album\"",
+    "SONGWRITER \"Sheet Writer\"",
+    "FILE \"album.flac\" WAVE",
+    "  TRACK 01 AUDIO",
+    "    TITLE \"First\"",
+    "    SONGWRITER \"Track Writer\"",
+    "    INDEX 01 00:00:00",
+    "  TRACK 02 AUDIO",
+    "    TITLE \"Second\"",
+    "    INDEX 01 00:00:10",
+];
+
+#[test]
+fn a_cue_tracks_composer_row_is_its_songwriter_over_the_images_tag() {
+    let (_tmp, image) = tagged_image(TWO_TRACKS, Some("Image Composer"));
+
+    assert_eq!(composer_row(&image, 1), ["Track Writer"]);
+    assert_eq!(
+        composer_row(&image, 2),
+        ["Sheet Writer"],
+        "the sheet's own line"
+    );
+
+    save(&[CueEdit {
+        image: &image,
+        number: 2,
+        changes: &[set(Field::Composer, "Edited")],
+    }])
+    .unwrap();
+    assert_eq!(composer_row(&image, 2), ["Edited"]);
+    assert_eq!(composer_row(&image, 1), ["Track Writer"]);
+    assert_eq!(
+        crate::writer::read(&image)
+            .unwrap()
+            .into_iter()
+            .find(|(field, _)| *field == Field::Composer)
+            .map(|(_, value)| value)
+            .as_deref(),
+        Some("Image Composer"),
+        "the image keeps its tag"
+    );
+}
+
+#[test]
+fn a_sheet_without_a_songwriter_shows_the_images_composer() {
+    let lines: Vec<&str> = TWO_TRACKS
+        .iter()
+        .copied()
+        .filter(|line| !line.contains("SONGWRITER"))
+        .collect();
+    let (_tmp, image) = tagged_image(&lines, Some("Image Composer"));
+
+    assert_eq!(composer_row(&image, 1), ["Image Composer"]);
+    assert_eq!(composer_row(&image, 2), ["Image Composer"]);
+
+    let (_tmp, bare) = tagged_image(&lines, None);
+    assert!(composer_row(&bare, 1).is_empty());
+}
+
+#[test]
+fn a_one_track_sheet_shows_the_images_composer_and_the_sheets_when_it_has_none() {
+    let solo = &TWO_TRACKS[..8];
+
+    let (_tmp, tagged) = tagged_image(solo, Some("Image Composer"));
+    assert_eq!(composer_row(&tagged, 1), ["Image Composer"]);
+
+    let (_tmp, bare) = tagged_image(solo, None);
+    assert_eq!(composer_row(&bare, 1), ["Track Writer"]);
+
+    let err = save(&[CueEdit {
+        image: &bare,
+        number: 1,
+        changes: &[set(Field::Composer, "Edited")],
+    }])
+    .unwrap_err();
+    assert_eq!(reasons(&err), [why(None, CueWhy::SingleTrack)]);
+}
+
+#[test]
+fn a_tagged_files_custom_songwriter_stays_its_own_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let flac = crate::writer::flac_file(tmp.path(), "a.flac");
+    crate::writer::commit(
+        &flac,
+        &[
+            set(Field::Composer, "Delta"),
+            set(Field::Custom("SONGWRITER".into()), "Custom SW"),
+        ],
+    )
+    .unwrap();
+
+    let fields = crate::writer::read_key(&flac, 0).unwrap();
+    let composers: Vec<&str> = fields
+        .iter()
+        .filter(|(field, _)| *field == Field::Composer)
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(composers, ["Delta"]);
+
+    let unknown = crate::writer::read_unknown(&flac).unwrap();
+    assert!(
+        unknown
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("SONGWRITER")
+                && matches!(value, crate::writer::UnknownValue::Text(text) if text == "Custom SW")),
+        "{unknown:?}"
+    );
+    assert!(
+        !unknown
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("COMPOSER"))
+    );
+    assert_eq!(crate::scanner::read_one(&flac).unwrap().composer, "Delta");
+}

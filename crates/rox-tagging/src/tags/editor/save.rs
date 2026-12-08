@@ -66,7 +66,7 @@ impl TagEditor {
                 }
                 for (key, intent) in fold_tag_intents(intents) {
                     if let Some(change) = tag_change_for(&key, &intent, rows) {
-                        changes.push(change);
+                        changes.push(sheet_composer(change, track.sub));
                     }
                 }
             }

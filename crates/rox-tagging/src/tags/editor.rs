@@ -54,6 +54,7 @@ const FIELDS: &[(Field, &str, bool)] = &[
     (Field::TrackNo, "track", true),
     (Field::DiscNo, "disc", true),
     (Field::Comment, "comment", false),
+    (Field::Composer, "composer", false),
     (Field::Rating, "rating", false),
 ];
 
@@ -179,27 +180,34 @@ fn default_widths() -> Vec<f32> {
         .collect()
 }
 
+/// Columns that came after the first saved layouts, newest first. A layout saved before one of
+/// them holds one width per column it had, in this order, so its length names its build.
+const ADDED_COLUMNS: &[&[&str]] = &[&["composer"], OPT_IN_COLUMNS];
+
 fn placed_widths(saved: &[f32]) -> Option<Vec<f32>> {
     let defaults = default_widths();
-    if saved.len() == defaults.len() {
-        return Some(saved.to_vec());
-    }
-    if saved.len() + OPT_IN_COLUMNS.len() != defaults.len() {
-        return None;
-    }
-    let mut old = saved.iter().copied();
-    Some(
-        column_keys()
-            .zip(defaults)
-            .map(|(key, default)| {
-                if sort_field(key) {
-                    default
-                } else {
-                    old.next().unwrap_or(default)
-                }
-            })
-            .collect(),
-    )
+
+    (0..=ADDED_COLUMNS.len()).find_map(|before| {
+        let missing = |key: &str| {
+            ADDED_COLUMNS[..before]
+                .iter()
+                .any(|added| added.contains(&key))
+        };
+        if column_keys().filter(|key| !missing(key)).count() != saved.len() {
+            return None;
+        }
+
+        let mut old = saved.iter().copied();
+        Some(
+            column_keys()
+                .zip(&defaults)
+                .map(|(key, &default)| match missing(key) {
+                    true => default,
+                    false => old.next().unwrap_or(default),
+                })
+                .collect(),
+        )
+    })
 }
 
 #[derive(Clone)]
@@ -581,16 +589,26 @@ enum FileRead {
 }
 
 /// A cue track's fields as the library shows them: the sheet's where it has a value, the
-/// image's tags for the rest. Its extra tags are the sheet's composer, the one a sheet can hold.
+/// image's tags for the rest. A sheet holds no tag beyond those fields.
 fn cue_read(image: &std::path::Path, sub: u16) -> FileRead {
-    let composer = writer::cue_fields(image, sub)
-        .filter(|cue| !cue.single && !cue.composer.is_empty())
-        .map(|cue| ("COMPOSER".to_string(), UnknownValue::Text(cue.composer)));
-
     FileRead::Read {
         fields: writer::read_key(image, sub),
-        unknown: Ok(composer.into_iter().collect()),
+        unknown: Ok(Vec::new()),
     }
+}
+
+/// A sheet's SONGWRITER line is its track's composer, whatever key a row added it under.
+fn sheet_composer(mut change: Change, sub: u16) -> Change {
+    let songwriter = match &change.field {
+        Field::Unknown(key) => {
+            key.eq_ignore_ascii_case("SONGWRITER") || key.eq_ignore_ascii_case("COMPOSER")
+        }
+        _ => false,
+    };
+    if songwriter && !writer::writes_to_file(sub) {
+        change.field = Field::Composer;
+    }
+    change
 }
 
 struct AdditionalTags {
@@ -1661,7 +1679,7 @@ mod tests {
         baseline_value, change_for, column_keys, column_kind, column_rank, column_shown,
         default_widths, file_tag_key, fills_sort_field, first_form_input, fold_cell,
         fold_tag_intents, form_fields, grid_columns, label_column_w, placed_widths, shared_value,
-        sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
+        sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
     };
     use rox_library::writer::{Field, UnknownValue};
     use std::collections::{BTreeMap, HashSet};
@@ -1810,17 +1828,17 @@ mod tests {
     fn widths_from_before_the_sort_columns_are_placed() {
         let defaults = default_widths();
         let old: Vec<f32> = column_keys()
-            .filter(|key| !sort_field(key))
+            .filter(|key| !sort_field(key) && *key != "composer")
             .enumerate()
             .map(|(i, _)| 100. + i as f32)
             .collect();
-        assert!(old.len() + OPT_IN_COLUMNS.len() == defaults.len());
+        assert!(old.len() + OPT_IN_COLUMNS.len() + 1 == defaults.len());
 
         let placed = placed_widths(&old).expect("the old layout is one this build knows");
         assert!(placed.len() == defaults.len());
         let mut taken = old.iter();
         for (i, key) in column_keys().enumerate() {
-            if sort_field(key) {
+            if sort_field(key) || key == "composer" {
                 assert!(placed[i] == defaults[i], "{key}");
             } else {
                 assert!(
@@ -1847,6 +1865,95 @@ mod tests {
         assert!(width("title") == old[1]);
         assert!(width("title sort") == defaults[2]);
         assert!(width("artist") == old[2]);
+    }
+
+    #[test]
+    fn widths_from_before_the_composer_column_keep_their_slots() {
+        let defaults = default_widths();
+        let old: Vec<f32> = column_keys()
+            .filter(|key| *key != "composer")
+            .enumerate()
+            .map(|(i, _)| 100. + i as f32)
+            .collect();
+
+        let placed = placed_widths(&old).expect("a layout from the build before composer");
+        let mut taken = old.iter();
+        for (i, key) in column_keys().enumerate() {
+            match key {
+                "composer" => assert!(placed[i] == defaults[i]),
+                _ => assert!(placed[i] == *taken.next().unwrap(), "{key}"),
+            }
+        }
+        assert!(taken.next().is_none());
+    }
+
+    #[test]
+    fn composer_mixes_clears_and_edits_like_any_field() {
+        let one = baseline(&[(Field::Title, "A"), (Field::Composer, "Bach")]);
+        let two = baseline(&[(Field::Title, "B"), (Field::Composer, "Telemann")]);
+        let same = baseline(&[(Field::Title, "C"), (Field::Composer, "Bach")]);
+
+        let (value, mixed) = shared_value(&Field::Composer, &[one.clone(), two]);
+        assert!(mixed && value.is_empty());
+        let (value, mixed) = shared_value(&Field::Composer, &[one.clone(), same]);
+        assert!(!mixed && value.as_ref() == "Bach");
+
+        assert!(change_for(&Field::Composer, "Bach".into(), &one).is_none());
+        let cleared = change_for(&Field::Composer, String::new(), &one).unwrap();
+        assert!(cleared.field == Field::Composer && cleared.value.is_none());
+        let edited = change_for(&Field::Composer, "Hildegard".into(), &one).unwrap();
+        assert!(edited.value.as_deref() == Some("Hildegard"));
+
+        assert!(tag_key_of("Composer").is_none(), "the field owns its key");
+        assert!(tag_key_of("SONGWRITER").as_deref() == Some("SONGWRITER"));
+    }
+
+    #[test]
+    fn a_songwriter_row_writes_a_cue_tracks_composer_and_a_files_own_tag() {
+        let row = |key: &str| rox_library::writer::Change {
+            field: Field::Unknown(key.to_string()),
+            value: Some("Writer".into()),
+        };
+
+        assert!(sheet_composer(row("songwriter"), 2).field == Field::Composer);
+        assert!(sheet_composer(row("COMPOSER"), 2).field == Field::Composer);
+        assert!(sheet_composer(row("MOOD"), 2).field == Field::Unknown("MOOD".into()));
+        assert!(
+            sheet_composer(row("SONGWRITER"), 0).field == Field::Unknown("SONGWRITER".into()),
+            "a tagged file keeps its custom tag"
+        );
+    }
+
+    #[test]
+    fn a_cue_track_reads_one_composer_and_no_extra_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let image = tmp.path().join("album.wav");
+        std::fs::write(&image, b"not really audio").unwrap();
+        let sheet = [
+            "TITLE \"Album\"",
+            "SONGWRITER \"Sheet Writer\"",
+            "FILE \"album.wav\" WAVE",
+            "  TRACK 01 AUDIO",
+            "    INDEX 01 00:00:00",
+            "  TRACK 02 AUDIO",
+            "    SONGWRITER \"Track Writer\"",
+            "    INDEX 01 00:00:10",
+        ];
+        std::fs::write(tmp.path().join("album.cue"), sheet.join("\n") + "\n").unwrap();
+
+        for (sub, expected) in [(1, "Sheet Writer"), (2, "Track Writer")] {
+            let super::FileRead::Read { fields, unknown } = super::cue_read(&image, sub) else {
+                panic!("a cue track always reads");
+            };
+            let fields = fields.unwrap();
+            let composers: Vec<&str> = fields
+                .iter()
+                .filter(|(field, _)| *field == Field::Composer)
+                .map(|(_, value)| value.as_str())
+                .collect();
+            assert!(composers == [expected], "{composers:?}");
+            assert!(unknown.unwrap().is_empty());
+        }
     }
 
     #[test]

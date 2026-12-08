@@ -2021,22 +2021,18 @@ fn the_composer_lands_on_insert_follows_a_rescan_and_takes_an_edit() {
     apply_changes(&conn, id, &[edit(Field::Composer, "Edited")]).unwrap();
     assert_eq!(composer(&conn).1, "Edited");
 
-    // The editor's row for a cue track: the sheet's SONGWRITER under either key.
+    apply_changes(&conn, id, &[edit(Field::Composer, " Trimmed ")]).unwrap();
+    assert_eq!(composer(&conn).1, "Trimmed");
+
+    // A custom SONGWRITER is a tag of its own. The scanner never reads it as the composer.
     apply_changes(
         &conn,
         id,
-        &[edit(Field::Unknown("COMPOSER".into()), " Sheet ")],
+        &[edit(Field::Custom("SONGWRITER".into()), "Writer")],
     )
     .unwrap();
-    assert_eq!(composer(&conn).1, "Sheet");
-    apply_changes(
-        &conn,
-        id,
-        &[edit(Field::Unknown("songwriter".into()), "Writer")],
-    )
-    .unwrap();
-    assert_eq!(composer(&conn).1, "Writer");
+    assert_eq!(composer(&conn).1, "Trimmed");
 
     let stored = crate::track_row::by_ids(&conn, &[id]).unwrap();
-    assert_eq!(stored[&id].composer, "Writer");
+    assert_eq!(stored[&id].composer, "Trimmed");
 }

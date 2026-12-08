@@ -1077,12 +1077,13 @@ pub fn track_actions_with(
         _ => None,
     };
 
-    let plugin_rows = !extras.plugin.is_empty()
-        || state
-            .library
-            .read(cx)
-            .keys_for(&ids)
-            .is_ok_and(|keys| keys.iter().any(|key| plugin_item(key).is_some()));
+    let plugin_rows = !extras.plugin.is_empty() || {
+        let library = state.library.read(cx);
+        library.any_plugin(&ids)
+            || library
+                .keys_for(&library.plugin_ids(&ids))
+                .is_ok_and(|keys| keys.iter().any(|key| plugin_item(key).is_some()))
+    };
     let menu = match plugin_rows {
         true => {
             let menu = match &plugin {

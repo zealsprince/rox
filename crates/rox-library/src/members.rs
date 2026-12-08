@@ -217,44 +217,72 @@ impl Holds {
 }
 
 pub fn holds(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Holds> {
-    let mut row = conn.prepare_cached(
+    // The track menu reads this on the UI thread. A lookup per id took 10 s on 50,000 plugin rows:
+    // the members key leads with the collection, so finding a row's collections scans its whole
+    // source each time.
+    let picked = format!(
+        "[{}]",
+        ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+    );
+    let mut stmt = conn.prepare_cached(
         "SELECT t.source, t.path,
                 EXISTS (SELECT 1 FROM source_saved s
                          WHERE s.source = t.source AND s.path = t.path)
-           FROM tracks t WHERE t.id = ?1",
+           FROM json_each(?1) AS picked
+           JOIN tracks t ON t.id = picked.value
+          WHERE substr(t.source, 1, length(?2)) = ?2
+          ORDER BY picked.key",
     )?;
-    let mut collections = conn.prepare_cached(
-        "SELECT collection FROM source_members
-          WHERE source = ?1 AND path = ?2 AND collection <> ''
+    let rows = stmt
+        .query_map(params![picked, cue::PLUGIN_PREFIX], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    // One pass over each source's collections, kept only for the rows asked about.
+    let wanted: HashSet<(&str, &str)> = rows
+        .iter()
+        .map(|(source, path, _)| (source.as_str(), path.as_str()))
+        .collect();
+    let sources: HashSet<&str> = wanted.iter().map(|&(source, _)| source).collect();
+    let mut members = conn.prepare_cached(
+        "SELECT path, collection FROM source_members
+          WHERE source = ?1 AND collection <> ''
           ORDER BY collection",
     )?;
+    let mut collections: HashMap<(&str, String), Vec<String>> = HashMap::new();
+    for &source in &sources {
+        let mut found = members.query([source])?;
+        while let Some(row) = found.next()? {
+            // Most of a source's members aren't in the selection, so they're never copied out.
+            let path = row.get_ref(0)?.as_str()?;
+            if wanted.contains(&(source, path)) {
+                collections
+                    .entry((source, path.to_string()))
+                    .or_default()
+                    .push(row.get(1)?);
+            }
+        }
+    }
 
     let mut holds = Holds::default();
     let (mut saved_seen, mut kept_seen) = (HashSet::new(), HashSet::new());
 
-    for &id in ids {
-        let found: Option<(String, String, bool)> = row
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .optional()?;
-        let Some((source, path, saved)) = found else {
-            continue;
-        };
-        if cue::Origin::of(&source) != cue::Origin::Plugin {
-            continue;
-        }
-
-        let kept = collections
-            .query_map(params![source, path], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for collection in kept {
-            let pair = (source.clone(), collection);
+    for (source, path, saved) in &rows {
+        let kept = collections.get(&(source.as_str(), path.clone()));
+        for collection in kept.into_iter().flatten() {
+            let pair = (source.clone(), collection.clone());
             if kept_seen.insert(pair.clone()) {
                 holds.kept.push(pair);
             }
         }
 
-        let pair = (source, path);
-        if saved && saved_seen.insert(pair.clone()) {
+        let pair = (source.clone(), path.clone());
+        if *saved && saved_seen.insert(pair.clone()) {
             holds.saved.push(pair);
         }
     }
@@ -674,6 +702,53 @@ fn prune_orphans(conn: &Connection, source: &str) -> rusqlite::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The lookup per id `holds` replaced, kept to hold the new one to the same answers.
+    fn holds_by_row(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Holds> {
+        let mut row = conn.prepare_cached(
+            "SELECT t.source, t.path,
+                    EXISTS (SELECT 1 FROM source_saved s
+                             WHERE s.source = t.source AND s.path = t.path)
+               FROM tracks t WHERE t.id = ?1",
+        )?;
+        let mut collections = conn.prepare_cached(
+            "SELECT collection FROM source_members
+              WHERE source = ?1 AND path = ?2 AND collection <> ''
+              ORDER BY collection",
+        )?;
+
+        let mut holds = Holds::default();
+        let (mut saved_seen, mut kept_seen) = (HashSet::new(), HashSet::new());
+
+        for &id in ids {
+            let found: Option<(String, String, bool)> = row
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional()?;
+            let Some((source, path, saved)) = found else {
+                continue;
+            };
+            if cue::Origin::of(&source) != cue::Origin::Plugin {
+                continue;
+            }
+
+            let kept = collections
+                .query_map(params![source, path], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for collection in kept {
+                let pair = (source.clone(), collection);
+                if kept_seen.insert(pair.clone()) {
+                    holds.kept.push(pair);
+                }
+            }
+
+            let pair = (source, path);
+            if saved && saved_seen.insert(pair.clone()) {
+                holds.saved.push(pair);
+            }
+        }
+
+        Ok(holds)
+    }
 
     const DEMO: &str = "plugin:demo";
 
@@ -1315,5 +1390,54 @@ mod tests {
             in_library(&conn, "plugin:none").unwrap(),
             InLibrary::default()
         );
+    }
+
+    fn local(conn: &Connection, path: &str) -> i64 {
+        conn.execute(
+            "INSERT INTO tracks (source, path, title, artist, album, genre, year, track_no,
+                                 duration_ms, size, mtime)
+             VALUES (?1, ?2, '', '', '', '', 0, 0, 0, 0, 0)",
+            params![cue::LOCAL, path],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn holds_answer_as_the_lookup_per_row_did_for_any_selection() {
+        let mut conn = store();
+        save(&mut conn, DEMO, &[track("a", "A"), track("both", "Both")]).unwrap();
+        set_collection(
+            &mut conn,
+            DEMO,
+            "mix",
+            &[track("b", "B"), track("both", "Both")],
+        )
+        .unwrap();
+        set_collection(&mut conn, DEMO, "liked", &[track("both", "Both")]).unwrap();
+        pick(&mut conn, DEMO, &[track("picked", "Picked")]).unwrap();
+        let (a, b, both, picked) = (
+            id_of(&conn, "a"),
+            id_of(&conn, "b"),
+            id_of(&conn, "both"),
+            id_of(&conn, "picked"),
+        );
+        let locals: Vec<i64> = (0..50)
+            .map(|i| local(&conn, &format!("/m/{i}.flac")))
+            .collect();
+
+        let plugin_only = [b, both, a, picked, a];
+        let mut mixed = locals.clone();
+        mixed.splice(10..10, plugin_only.iter().copied());
+        mixed.push(-1);
+
+        for ids in [&[][..], &locals[..], &plugin_only[..], &mixed[..]] {
+            assert_eq!(
+                holds(&conn, ids).unwrap(),
+                holds_by_row(&conn, ids).unwrap()
+            );
+        }
+        assert!(holds(&conn, &locals).unwrap().is_empty());
+        assert_eq!(holds(&conn, &mixed).unwrap().kept.len(), 2);
     }
 }

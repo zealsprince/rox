@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Context, Entity, EventEmitter, PathPromptOptions, SharedString, Task};
 
 use rox_library::bookmarks::{self, Bookmark, BookmarkRow};
-use rox_library::cue::TrackKey;
+use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
 use rox_library::links;
@@ -573,6 +573,20 @@ impl Library {
     /// True until the launch's open lands, either way.
     pub fn opening(&self) -> bool {
         self.opening
+    }
+
+    /// Opened and loaded in place, with no launch behind it: a launch's follow-up loads read the
+    /// accounts from the real data folder.
+    #[cfg(test)]
+    pub(crate) fn loaded_at(db_path: PathBuf) -> Self {
+        let settings = rox_core::settings::Settings::default();
+        let mut library = Self::built(db_path, &settings, &launch_plan(&settings));
+
+        let (projection, order, row_by_id) =
+            load_projection(&library.db_path, &settings.accounts).unwrap();
+        library.swap_projection(projection, order, row_by_id);
+        library.conn = Some(store::open(&library.db_path).unwrap());
+        library
     }
 
     #[cfg(test)]
@@ -1505,6 +1519,33 @@ impl Library {
                 })
             })
             .collect()
+    }
+
+    /// Drops the ids the projection knows are local, radio or Subsonic rows. What's left is the
+    /// plugin rows and anything only the database can answer for.
+    pub fn plugin_ids(&self, ids: &[i64]) -> Vec<i64> {
+        ids.iter()
+            .copied()
+            .filter(|&id| {
+                !matches!(
+                    self.known_origin(id),
+                    Some(Origin::Local | Origin::Radio | Origin::Subsonic)
+                )
+            })
+            .collect()
+    }
+
+    /// Whether the projection knows one of these is a plugin row.
+    pub fn any_plugin(&self, ids: &[i64]) -> bool {
+        ids.iter()
+            .any(|&id| self.known_origin(id) == Some(Origin::Plugin))
+    }
+
+    fn known_origin(&self, id: i64) -> Option<Origin> {
+        let projection = self.projection.as_ref()?;
+        let &row = self.row_by_id.get(&id)?;
+        let &sym = projection.source.get(row as usize)?;
+        Some(Origin::of(&projection.sources.strings[sym as usize]))
     }
 
     pub fn is_unknown(&self, id: i64) -> bool {
@@ -3307,13 +3348,15 @@ fn keys_from(
     unknown: bool,
     sub_for: impl Fn(i64) -> u16,
 ) -> Result<Vec<TrackKey>, String> {
+    let found = store::keys_for_ids(conn, ids).map_err(|e| e.to_string())?;
+
     let mut keys = Vec::with_capacity(ids.len());
     for &id in ids {
-        let row = store::key_for_id(conn, id).map_err(|e| e.to_string())?;
+        let row = found.get(&id);
         if let Some(row) = row.filter(|row| unknown || &*row.source != unknown::SOURCE) {
             keys.push(TrackKey {
-                source: row.source,
-                path: row.path,
+                source: row.source.clone(),
+                path: row.path.clone(),
                 sub: sub_for(id),
             });
         }

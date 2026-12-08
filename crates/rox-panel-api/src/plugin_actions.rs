@@ -17,7 +17,13 @@ use crate::panel::{AppState, Tone, plugin_item};
 use crate::toast::Toast;
 
 pub fn items(menu: PopupMenu, state: &AppState, ids: &[i64], cx: &mut App) -> PopupMenu {
-    let keys = state.library.read(cx).keys_for(ids).unwrap_or_default();
+    // Actions need every row from one plugin, which a single known local row already rules out.
+    let library = state.library.read(cx);
+    if library.plugin_ids(ids).len() != ids.len() {
+        return menu;
+    }
+
+    let keys = library.keys_for(ids).unwrap_or_default();
     let rows: Vec<(String, String)> = keys.iter().filter_map(plugin_item).collect();
 
     let Some((source, _)) = rows.first() else {

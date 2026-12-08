@@ -153,343 +153,6 @@ fn cue_row(path: &str, sub: u16, start_ms: u32, end_ms: Option<u32>) -> TrackRow
 }
 
 #[test]
-fn baseline_converges_an_old_database_and_stamps_the_version() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE tracks (
-                id          INTEGER PRIMARY KEY,
-                source      TEXT NOT NULL DEFAULT 'local',
-                path        TEXT NOT NULL,
-                title       TEXT NOT NULL,
-                artist      TEXT NOT NULL,
-                album       TEXT NOT NULL,
-                genre       TEXT NOT NULL,
-                year        INTEGER NOT NULL,
-                track_no    INTEGER NOT NULL,
-                duration_ms INTEGER NOT NULL,
-                size        INTEGER NOT NULL,
-                mtime       INTEGER NOT NULL,
-                UNIQUE (source, path)
-            );
-            INSERT INTO tracks (path, title, artist, album, genre, year, track_no,
-                duration_ms, size, mtime)
-                VALUES ('/m/1.mp3', 'One', 'A', 'First', 'rock', 0, 1, 0, 10, 5);",
-    )
-    .unwrap();
-
-    init_schema(&conn).unwrap();
-
-    let (album_artist, added, mtime): (String, i64, i64) = conn
-        .query_row(
-            "SELECT album_artist, added, mtime FROM tracks WHERE path = '/m/1.mp3'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(album_artist, "", "the new album_artist column reads empty");
-    assert!(added > 0, "the added backfill stamped the old row");
-    assert_eq!(
-        mtime, 0,
-        "the old row is owed a re-read for its new tag columns"
-    );
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .unwrap();
-
-    assert_eq!(version, MIGRATIONS.len() as i64);
-
-    init_schema(&conn).unwrap();
-    assert_eq!(count(&conn).unwrap(), 1);
-}
-
-#[test]
-fn snapshot_paths_backfill_from_the_live_catalog() {
-    let conn = Connection::open_in_memory().unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..1]).unwrap();
-
-    conn.execute(
-        "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
-                track_no, duration_ms, size, mtime)
-             VALUES ('/m/a/1.mp3', '', 'X', 'X', 'Album', '', 0, 1, 0, 100, 0)",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO playlists (name, created, updated) VALUES ('Mix', 1, 1)",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO playlist_tracks (playlist_id, track_id, position, title, artist, album)
-             VALUES (1, 1, 0, '', 'X', 'Album')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO listens (track_id, played_at, title, artist, album, genre)
-             VALUES (1, 100, '', 'X', 'Album', '')",
-        [],
-    )
-    .unwrap();
-
-    init_schema(&conn).unwrap();
-
-    let member: String = conn
-        .query_row("SELECT path FROM playlist_tracks", [], |r| r.get(0))
-        .unwrap();
-    let listen: String = conn
-        .query_row("SELECT path FROM listens", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(member, "/m/a/1.mp3");
-    assert_eq!(listen, "/m/a/1.mp3");
-}
-
-#[test]
-fn stream_format_step_adds_columns_and_asks_for_a_rescan() {
-    let conn = Connection::open_in_memory().unwrap();
-
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "stream-format")
-        .expect("the stream-format rung is part of the ladder");
-
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
-                track_no, duration_ms, codec, bitrate, size, mtime)
-             VALUES ('/m/1.flac', 'One', 'A', 'A', 'Album', '', 0, 1, 0, 'flac', 1006, 10, 500)",
-        [],
-    )
-    .unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let (rate, depth, mtime): (i64, i64, i64) = conn
-        .query_row(
-            "SELECT sample_rate, bit_depth, mtime FROM tracks WHERE path = '/m/1.flac'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!((rate, depth), (0, 0), "the columns default unread");
-    assert_eq!(mtime, 0, "the row is owed a re-read");
-}
-
-#[test]
-fn cue_reread_step_asks_only_cue_rows_for_a_re_read() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "cue-tags-reread")
-        .expect("the cue-tags-reread rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    for (path, sub) in [("/m/disc.wav", 1), ("/m/disc.wav", 2), ("/m/plain.wav", 0)] {
-        conn.execute(
-            "INSERT INTO tracks (path, sub, title, artist, album_artist, album, genre, year,
-                    track_no, duration_ms, size, mtime)
-                 VALUES (?1, ?2, 'One', '', '', 'Album', '', 0, 1, 0, 10, 500)",
-            rusqlite::params![path, sub],
-        )
-        .unwrap();
-    }
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let mtimes = |path: &str| -> Vec<i64> {
-        let mut stmt = conn
-            .prepare("SELECT mtime FROM tracks WHERE path = ?1 ORDER BY sub")
-            .unwrap();
-        let rows = stmt.query_map([path], |r| r.get(0)).unwrap();
-        rows.map(Result::unwrap).collect()
-    };
-    assert_eq!(mtimes("/m/disc.wav"), [0, 0], "the image is owed a re-read");
-    assert_eq!(mtimes("/m/plain.wav"), [500], "a plain file is left alone");
-}
-
-#[test]
-fn replaygain_source_step_adds_a_column_without_asking_for_a_rescan() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "replaygain-source")
-        .expect("the replaygain-source rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
-                track_no, duration_ms, codec, bitrate, sample_rate, bit_depth, size, mtime,
-                rg_track_gain)
-             VALUES ('/m/1.flac', 'One', 'A', 'A', 'Album', '', 0, 1, 0, 'flac', 1006,
-                     44100, 16, 10, 500, -7.35)",
-        [],
-    )
-    .unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let (source, mtime): (Option<i64>, i64) = conn
-        .query_row(
-            "SELECT rg_source, mtime FROM tracks WHERE path = '/m/1.flac'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(source, None, "an existing row's gain came off its tags");
-    assert_eq!(
-        crate::replaygain::Source::from_code(source),
-        crate::replaygain::Source::Tags
-    );
-    assert_eq!(mtime, 500, "no file is owed a re-read for this column");
-}
-
-#[test]
-fn tempo_step_adds_the_columns_and_asks_for_a_rescan() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "tempo")
-        .expect("the tempo rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (path, sub, title, artist, album_artist, album, genre, year,
-                track_no, duration_ms, codec, bitrate, sample_rate, bit_depth, size, mtime)
-             VALUES ('/m/1.flac', 0, 'One', 'A', 'A', 'Album', '', 0, 1, 0, 'flac', 1006,
-                     44100, 16, 10, 500)",
-        [],
-    )
-    .unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let (bpm, source, mtime): (Option<f32>, Option<i64>, i64) = conn
-        .query_row(
-            "SELECT bpm, bpm_source, mtime FROM tracks WHERE path = '/m/1.flac'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(bpm, None, "the column defaults unread, not zero");
-    assert_eq!(
-        crate::tempo::Source::from_code(source),
-        crate::tempo::Source::Tags,
-        "an unset marker reads as the file's own"
-    );
-    assert_eq!(mtime, 0, "the row is owed a re-read");
-}
-
-#[test]
-fn comment_step_adds_the_column_and_asks_for_a_rescan() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "comment")
-        .expect("the comment rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (path, sub, title, artist, album_artist, album, genre, year,
-                track_no, duration_ms, codec, bitrate, sample_rate, bit_depth, size, mtime)
-             VALUES ('/m/1.flac', 0, 'One', 'A', 'A', 'Album', '', 0, 1, 0, 'flac', 1006,
-                     44100, 16, 10, 500)",
-        [],
-    )
-    .unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let (comment, mtime): (String, i64) = conn
-        .query_row(
-            "SELECT comment, mtime FROM tracks WHERE path = '/m/1.flac'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(comment, "");
-    assert_eq!(mtime, 0, "the row is owed a re-read");
-}
-
-#[test]
-fn track_subsong_step_rebuilds_the_table_around_the_new_key() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "track-subsong")
-        .expect("the track-subsong rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
-                disc_no, track_no, duration_ms, codec, bitrate, sample_rate, bit_depth,
-                rating, added, size, mtime, rg_track_gain)
-             VALUES ('/m/disc.flac', 'One', 'A', 'A', 'Album', 'rock', 1997, 1, 1, 600000,
-                     'flac', 1006, 44100, 16, 60, 123, 4096, 500, -7.35)",
-        [],
-    )
-    .unwrap();
-    let before: i64 = conn
-        .query_row("SELECT id FROM tracks", [], |r| r.get(0))
-        .unwrap();
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-
-    let (id, sub, rating, added, gain): (i64, i64, i64, i64, f64) = conn
-        .query_row(
-            "SELECT id, sub, rating, added, rg_track_gain FROM tracks",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .unwrap();
-    assert_eq!(id, before, "the rebuild carries ids, so every join holds");
-    assert_eq!(sub, 0, "an existing row is a plain file");
-    assert_eq!((rating, added), (60, 123), "app-owned columns came across");
-    assert!((gain - -7.35).abs() < 1e-6, "the gains came across");
-
-    let insert = |sub: u16| {
-        conn.execute(
-            "INSERT INTO tracks (path, sub, title, artist, album_artist, album, genre,
-                    year, track_no, duration_ms, size, mtime)
-                 VALUES ('/m/disc.flac', ?1, 'Two', 'A', 'A', 'Album', '', 1997, 2, 0, 4096, 500)",
-            [sub],
-        )
-    };
-    insert(2).expect("a second subsong of the same image");
-    assert!(insert(2).is_err(), "the new key still forbids a repeat");
-}
-
-#[test]
-fn cue_tracks_step_adds_the_span_table() {
-    let conn = Connection::open_in_memory().unwrap();
-    let rung = MIGRATIONS
-        .iter()
-        .position(|m| m.name == "cue-tracks")
-        .expect("the cue-tracks rung is part of the ladder");
-    run_ladder(&conn, &MIGRATIONS[..rung]).unwrap();
-    assert!(
-        conn.prepare("SELECT 1 FROM cue_tracks").is_err(),
-        "the table arrives with its own rung, not before"
-    );
-
-    run_ladder(&conn, &MIGRATIONS[..=rung]).unwrap();
-    conn.execute(
-        "INSERT INTO tracks (id, path, sub, title, artist, album_artist, album, genre,
-                year, track_no, duration_ms, size, mtime)
-             VALUES (7, '/m/disc.flac', 3, 'Three', 'A', 'A', 'Album', '', 0, 3, 0, 4096, 500)",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO cue_tracks (track_id, cue_path, start_ms, end_ms)
-             VALUES (7, '/m/disc.cue', 620146, NULL)",
-        [],
-    )
-    .unwrap();
-    let (start, end): (i64, Option<i64>) = conn
-        .query_row("SELECT start_ms, end_ms FROM cue_tracks", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!((start, end), (620_146, None));
-}
-
-#[test]
 fn measured_code_matches_the_sql() {
     use crate::replaygain::Source;
     assert_eq!(Source::Measured.code(), 1);
@@ -2093,8 +1756,99 @@ fn keys_for_ids_reads_in_chunks_the_size_of_the_variable_limit() {
 }
 
 #[test]
-fn the_last_v1_version_is_where_1_36_4_left_the_ladder() {
-    let step = &super::schema::MIGRATIONS[LAST_V1_VERSION as usize - 1];
-    assert_eq!(step.name, "linked-recordings");
+fn the_baseline_builds_what_1_36_4_left_at_step_31() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    init_schema(&conn).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_1_36_4());
     assert!(latest_version() >= LAST_V1_VERSION);
+}
+
+#[test]
+fn a_library_1_36_4_left_runs_no_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    init_schema(&conn).unwrap();
+    conn.execute_batch("CREATE TABLE marker (id INTEGER); INSERT INTO marker VALUES (1);")
+        .unwrap();
+    let before = schema_of(&conn);
+
+    // A second baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
+    init_schema(&conn).unwrap();
+    assert_eq!(schema_of(&conn), before);
+}
+
+#[test]
+fn a_library_below_step_31_is_refused_and_left_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    conn.execute_batch("CREATE TABLE tracks (id INTEGER PRIMARY KEY); PRAGMA user_version = 30;")
+        .unwrap();
+    let before = schema_of(&conn);
+
+    assert!(init_schema(&conn).is_err());
+    assert_eq!(schema_of(&conn), before);
+}
+
+/// What the fixture records of a schema: sqlite_master in creation order, every column, every
+/// index's columns and every foreign key, with the version.
+fn schema_of(conn: &Connection) -> serde_json::Value {
+    use rusqlite::types::ValueRef;
+    use serde_json::{Map, Value, json};
+
+    fn rows(conn: &Connection, sql: &str) -> Vec<Value> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let width = stmt.column_count();
+        let cell = |value: ValueRef| match value {
+            ValueRef::Null => Value::Null,
+            ValueRef::Integer(n) => json!(n),
+            ValueRef::Real(n) => json!(n),
+            ValueRef::Text(text) => json!(String::from_utf8_lossy(text)),
+            ValueRef::Blob(_) => panic!("no schema pragma returns a blob"),
+        };
+
+        stmt.query_map([], |row| {
+            let cells = (0..width).map(|i| row.get_ref(i).map(cell));
+            cells
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map(Value::Array)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    let master = rows(
+        conn,
+        "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY rowid",
+    );
+    let each = |kind: &str, pragma: &str| {
+        let names = master.iter().filter(|row| row[0] == kind);
+        let names = names.map(|row| row[1].as_str().unwrap().to_string());
+        let pairs = names.map(|name| {
+            let found = rows(conn, &format!("PRAGMA {pragma}(\"{name}\")"));
+            (name, Value::Array(found))
+        });
+        Value::Object(pairs.collect::<Map<_, _>>())
+    };
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+
+    json!({
+        "user_version": version,
+        "master": master,
+        "tables": each("table", "table_xinfo"),
+        "indexes": each("index", "index_xinfo"),
+        "foreign_keys": each("table", "foreign_key_list"),
+    })
+}
+
+fn schema_1_36_4() -> serde_json::Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/library-1.36.4-schema.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }

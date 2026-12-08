@@ -67,30 +67,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE playlist_tracks ADD COLUMN path TEXT NOT NULL DEFAULT '';
-         UPDATE playlist_tracks SET path = COALESCE(
-             (SELECT t.path FROM tracks t
-              WHERE t.id = playlist_tracks.track_id AND t.source = 'local'), '');",
-    )
-}
-
-pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE playlist_tracks ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
-         UPDATE playlist_tracks SET source = COALESCE(
-             (SELECT t.source FROM tracks t WHERE t.id = playlist_tracks.track_id), 'local');",
-    )
-}
-
-pub(crate) fn add_smart_columns(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE playlists ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE playlists ADD COLUMN definition TEXT;",
-    )
-}
-
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     conn.execute(
         "UPDATE playlist_tracks SET path = t.path FROM tracks t
@@ -822,27 +798,11 @@ mod tests {
     }
 
     #[test]
-    fn the_smart_columns_land_on_a_fresh_db_and_an_older_one() {
+    fn the_smart_columns_land_on_a_fresh_db() {
         let fresh = Connection::open_in_memory().unwrap();
         store::init_schema(&fresh).unwrap();
         assert!(has_column(&fresh, "playlists", "kind"));
         assert!(has_column(&fresh, "playlists", "definition"));
-
-        let conn = Connection::open_in_memory().unwrap();
-        store::run_ladder_before(&conn, "smart-playlists").unwrap();
-        assert!(!has_column(&conn, "playlists", "kind"));
-        create(&conn, "From The Old Build", 100).unwrap();
-
-        store::init_schema(&conn).unwrap();
-        assert!(has_column(&conn, "playlists", "kind"));
-        assert!(has_column(&conn, "playlists", "definition"));
-        let existing = list(&conn).unwrap();
-        assert_eq!(existing.len(), 1);
-        assert_eq!(
-            existing[0].kind,
-            PlaylistKind::Static,
-            "a playlist from before the step is a plain one"
-        );
     }
 
     #[test]
@@ -1447,55 +1407,5 @@ mod tests {
             ids(&conn, pl).unwrap().is_empty(),
             "the local file at the same path is a different track"
         );
-    }
-
-    #[test]
-    fn the_source_snapshot_backfills_from_the_live_catalog() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        store::run_ladder_before(&conn, "plugin-membership").unwrap();
-        assert!(!has_column(&conn, "playlist_tracks", "source"));
-
-        store::upsert_source_rows(
-            &mut conn,
-            crate::cue::LOCAL,
-            &[track("/m/1.mp3", "One", "A", "First")],
-        )
-        .unwrap();
-        let rows = [crate::members::row_for(&streamed("k1"), 100)];
-        store::upsert_source_rows(&mut conn, "plugin:demo", &rows).unwrap();
-        let local = store::id_for_path(&conn, crate::cue::LOCAL, "/m/1.mp3")
-            .unwrap()
-            .unwrap();
-        let remote = store::id_for_path(&conn, "plugin:demo", "k1")
-            .unwrap()
-            .unwrap();
-
-        let pl = create(&conn, "From The Old Build", 100).unwrap();
-        for (position, track_id) in [local, remote, 999].into_iter().enumerate() {
-            conn.execute(
-                "INSERT INTO playlist_tracks
-                    (playlist_id, track_id, position, title, artist, album, path)
-                 VALUES (?1, ?2, ?3, 'T', 'A', 'B', '')",
-                rusqlite::params![pl, track_id, position as i64],
-            )
-            .unwrap();
-        }
-
-        store::init_schema(&conn).unwrap();
-
-        let mut stmt = conn
-            .prepare("SELECT source FROM playlist_tracks ORDER BY position")
-            .unwrap();
-        let sources: Vec<String> = stmt
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        assert_eq!(
-            sources,
-            ["local", "plugin:demo", "local"],
-            "live members take their row's source, a dangling one reads as local"
-        );
-        assert!(has_column(&conn, "source_members", "collection"));
     }
 }

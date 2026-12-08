@@ -19,34 +19,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE listens ADD COLUMN path TEXT NOT NULL DEFAULT '';
-         UPDATE listens SET path = COALESCE(
-             (SELECT t.path FROM tracks t
-              WHERE t.id = listens.track_id AND t.source = 'local'), '');",
-    )
-}
-
-pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE listens ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
-         UPDATE listens SET source = COALESCE(
-             (SELECT t.source FROM tracks t WHERE t.id = listens.track_id), 'local');
-         UPDATE listens SET path = COALESCE(
-             (SELECT t.path FROM tracks t
-              WHERE t.id = listens.track_id AND t.source <> 'local'), path)
-         WHERE source <> 'local';",
-    )
-}
-
-pub(crate) fn add_origin(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "ALTER TABLE listens ADD COLUMN origin TEXT NOT NULL DEFAULT '';
-         CREATE INDEX IF NOT EXISTS listens_track_played ON listens (track_id, played_at);",
-    )
-}
-
 pub const ORIGIN_LOCAL: &str = "";
 
 pub const ORIGIN_SCROBBLE: &str = "lastfm";
@@ -2366,32 +2338,6 @@ mod tests {
             assert_eq!(
                 snapshot(&conn),
                 vec![(999, String::new(), "/m/1.mp3".into())]
-            );
-        }
-
-        #[test]
-        fn the_ladder_backfills_the_source_from_the_live_row() {
-            let mut conn = Connection::open_in_memory().unwrap();
-            store::run_ladder_before(&conn, "listen-source").unwrap();
-
-            store::upsert_source_rows(&mut conn, "local", &[track("k1", "Song", "A", "B", "")])
-                .unwrap();
-            conn.execute_batch(
-                "UPDATE tracks SET id = 1, source = 'plugin:demo';
-                 INSERT INTO listens (track_id, played_at, title, artist, album, genre, path)
-                     VALUES (1, 100, 'Song', 'A', 'B', '', ''),
-                            (7, 200, 'Gone', 'A', 'B', '', '/m/gone.mp3');",
-            )
-            .unwrap();
-
-            store::init_schema(&conn).unwrap();
-
-            assert_eq!(
-                snapshot(&conn),
-                vec![
-                    (1, DEMO.into(), "k1".into()),
-                    (7, "local".into(), "/m/gone.mp3".into()),
-                ]
             );
         }
     }

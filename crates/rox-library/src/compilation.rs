@@ -100,6 +100,7 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn settle_all(conn: &Connection) -> rusqlite::Result<usize> {
     let rows = conn
         .prepare(SELECT)?
@@ -242,29 +243,6 @@ mod tests {
             assert_eq!(album_artist, VARIOUS_ARTISTS);
             assert_eq!(sort, "");
         }
-    }
-
-    fn before_marked_rung(rows: &[TrackRow]) -> Connection {
-        let probe = Connection::open_in_memory().unwrap();
-        store::run_ladder_before(&probe, "folder-compilations-marked").unwrap();
-        let version: i64 = probe
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-
-        let conn = library(rows);
-        conn.execute_batch("ALTER TABLE tracks DROP COLUMN album_artist_settled;")
-            .unwrap();
-        conn.pragma_update(None, "user_version", version).unwrap();
-        conn
-    }
-
-    #[test]
-    fn the_migration_settles_a_library_scanned_before_the_rule() {
-        let conn = before_marked_rung(&soundtrack());
-        assert_eq!(distinct_albums(&conn), 7);
-
-        store::init_schema(&conn).unwrap();
-        assert_eq!(distinct_albums(&conn), 1);
     }
 
     #[test]
@@ -436,27 +414,6 @@ mod tests {
             .unwrap();
         assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 0);
         assert_eq!(distinct_albums(&conn), 1);
-    }
-
-    #[test]
-    fn the_marked_rung_queues_unmarked_settles_for_a_reread() {
-        let mut settled = borrowed("/m/ost/01.flac", "Hannah Montana", "The Movie");
-        settled.album_artist = VARIOUS_ARTISTS.into();
-        settled.mtime = 5;
-        let mut plain = borrowed("/m/a/01.flac", "Artist A", "Record");
-        plain.mtime = 5;
-        let conn = before_marked_rung(&[settled, plain]);
-
-        // Just the rung: a later one that owes a full rescan zeroes them all.
-        store::run_ladder_before(&conn, "cue-tags-reread").unwrap();
-        let mtimes: Vec<i64> = conn
-            .prepare("SELECT mtime FROM tracks ORDER BY path")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(mtimes, [5, 0]);
     }
 
     #[test]

@@ -30,11 +30,21 @@ pub fn run_with_rescan(
     ladder: &[Migration],
     rescan: fn(&Connection) -> rusqlite::Result<()>,
 ) -> rusqlite::Result<()> {
+    run_from_with_rescan(conn, 1, ladder, rescan)
+}
+
+/// As `run_with_rescan`, for a ladder whose first step is stamped `first` rather than 1.
+pub fn run_from_with_rescan(
+    conn: &Connection,
+    first: i64,
+    ladder: &[Migration],
+    rescan: fn(&Connection) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
     let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let mut rescanned = false;
 
     for (index, migration) in ladder.iter().enumerate() {
-        let version = index as i64 + 1;
+        let version = first + index as i64;
         if version <= current {
             continue;
         }

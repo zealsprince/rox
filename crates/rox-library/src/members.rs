@@ -35,59 +35,6 @@ pub struct PluginTrack {
     pub go_to: String,
 }
 
-pub(crate) fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS source_members (
-            source     TEXT NOT NULL,
-            collection TEXT NOT NULL,
-            path       TEXT NOT NULL,
-            position   INTEGER NOT NULL,
-            PRIMARY KEY (source, collection, path)
-        );
-        CREATE INDEX IF NOT EXISTS source_members_path ON source_members (source, path);",
-    )
-}
-
-pub(crate) fn add_saved(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS source_saved (
-            source   TEXT NOT NULL,
-            path     TEXT NOT NULL,
-            saved_at INTEGER NOT NULL,
-            PRIMARY KEY (source, path)
-        );",
-    )
-}
-
-pub(crate) fn add_go_to(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS source_go_to (
-            source TEXT NOT NULL,
-            path   TEXT NOT NULL,
-            go_to  TEXT NOT NULL,
-            PRIMARY KEY (source, path)
-        );
-        CREATE TABLE IF NOT EXISTS source_resync (
-            source     TEXT NOT NULL,
-            collection TEXT NOT NULL,
-            PRIMARY KEY (source, collection)
-        );
-        INSERT OR IGNORE INTO source_resync (source, collection)
-            SELECT DISTINCT source, collection FROM source_members
-             WHERE collection <> '{PICKED}';"
-    ))
-}
-
-pub(crate) fn backfill_album_artist(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE tracks SET album_artist = artist
-          WHERE substr(source, 1, ?1) = ?2 AND album_artist = ''",
-        params![cue::PLUGIN_PREFIX.len(), cue::PLUGIN_PREFIX],
-    )?;
-
-    Ok(())
-}
-
 fn album_artist_of(track: &PluginTrack) -> &str {
     match track.album_artist.is_empty() {
         true => &track.artist,
@@ -889,61 +836,6 @@ mod tests {
                 (DEMO.into(), "Artist".into()),
                 (DEMO.into(), "Artist".into())
             ]
-        );
-    }
-
-    #[test]
-    fn plugin_rows_stored_without_an_album_artist_are_backfilled() {
-        let conn = Connection::open_in_memory().unwrap();
-        store::run_ladder_before(&conn, "plugin-album-artist").unwrap();
-        for (source, path, album_artist) in [
-            (DEMO, "a", ""),
-            (DEMO, "b", "Various Artists"),
-            ("local", "/m/c.flac", ""),
-        ] {
-            conn.execute(
-                "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre,
-                                     year, track_no, duration_ms, size, mtime)
-                 VALUES (?1, ?2, 'T', 'Artist', ?3, 'Album', '', 0, 0, 0, 0, 0)",
-                params![source, path, album_artist],
-            )
-            .unwrap();
-        }
-
-        store::init_schema(&conn).unwrap();
-        assert_eq!(
-            album_artists(&conn),
-            [
-                ("local".into(), "".into()),
-                (DEMO.into(), "Artist".into()),
-                (DEMO.into(), "Various Artists".into()),
-            ],
-            "only an empty plugin album artist is filled"
-        );
-    }
-
-    #[test]
-    fn collections_kept_before_go_to_sync_in_full_once() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        store::run_ladder_before(&conn, "plugin-go-to").unwrap();
-        conn.execute(
-            "INSERT INTO source_members (source, collection, path, position)
-             VALUES (?1, 'liked', 'a', 0), (?1, ?2, 'b', 0)",
-            params![DEMO, PICKED],
-        )
-        .unwrap();
-
-        store::init_schema(&conn).unwrap();
-        assert!(needs_resync(&conn, DEMO, "liked").unwrap());
-        assert!(
-            !needs_resync(&conn, DEMO, PICKED).unwrap(),
-            "picks aren't a collection anyone syncs"
-        );
-
-        set_collection(&mut conn, DEMO, "liked", &[track("a", "A")]).unwrap();
-        assert!(
-            !needs_resync(&conn, DEMO, "liked").unwrap(),
-            "once is enough"
         );
     }
 

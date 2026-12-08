@@ -1947,67 +1947,6 @@ fn applying_a_workspace_swaps_its_files_in() {
 }
 
 #[test]
-fn migrate_skips_a_name_already_on_disk() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = scratch(&tmp, "migrate");
-    let mut first = named_bundle("Nightfall");
-    first.palette_dark.insert("accent".into(), "#111111".into());
-    migrate_saved_in(&dir, first);
-
-    let mut second = named_bundle("Nightfall");
-    second
-        .palette_dark
-        .insert("accent".into(), "#222222".into());
-    migrate_saved_in(&dir, second);
-
-    assert_eq!(saved_in(&dir).len(), 1);
-    let (kept, _) = resolve_in(&dir, "Nightfall").expect("bundle resolves");
-    assert_eq!(
-        kept.palette_dark.get("accent").map(String::as_str),
-        Some("#111111")
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn migrate_keeps_both_sides_of_a_filename_collision() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = scratch(&tmp, "collide");
-    let mut first = named_bundle("Live/Studio");
-    first.palette_dark.insert("accent".into(), "#111111".into());
-    let mut second = named_bundle("Live Studio");
-    second
-        .palette_dark
-        .insert("accent".into(), "#222222".into());
-    assert_eq!(file_name(&first.name), file_name(&second.name));
-
-    migrate_saved_in(&dir, first);
-    migrate_saved_in(&dir, second);
-
-    let names: Vec<String> = saved_in(&dir).into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["Live Studio", "Live Studio (2)"]);
-    assert_eq!(
-        resolve_in(&dir, "Live Studio")
-            .unwrap()
-            .0
-            .palette_dark
-            .get("accent")
-            .map(String::as_str),
-        Some("#111111")
-    );
-    assert_eq!(
-        resolve_in(&dir, "Live Studio (2)")
-            .unwrap()
-            .0
-            .palette_dark
-            .get("accent")
-            .map(String::as_str),
-        Some("#222222")
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn the_look_an_apply_replaces_is_kept_and_taken_back_once() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "previous");

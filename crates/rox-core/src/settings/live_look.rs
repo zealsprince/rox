@@ -121,12 +121,12 @@ pub fn forget_own_writes() {
 
 /// Falls back to the last text that parsed: a write built on a defaulted look would save the
 /// defaults over everything.
-pub(crate) fn load(path: &Path, legacy: &serde_json::Value) -> LookState {
+pub(crate) fn load(path: &Path) -> LookState {
     match guard::read(path, "look") {
         guard::Loaded::Parsed(text) => RECORD.lock().unwrap().read(&text, path),
         guard::Loaded::Missing => {
             RECORD.lock().unwrap().parsed = false;
-            LookState::from_legacy(legacy)
+            LookState::default()
         }
         guard::Loaded::Reset => RECORD.lock().unwrap().fall_back(),
     }

@@ -326,11 +326,6 @@ pub(crate) fn first_read(path: &Path) -> bool {
     state().reads.get(path).is_none_or(|reads| *reads <= 1)
 }
 
-/// Read or written in this process, so a missing file isn't a first run.
-pub(crate) fn known(path: &Path) -> bool {
-    state().good.contains_key(path)
-}
-
 /// The last good text when the file has parsed before in this process, after one log line.
 /// Otherwise the file moves aside on its first read and reads as reset after that.
 fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {

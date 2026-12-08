@@ -99,34 +99,14 @@ pub(crate) fn restore_beside(path: &Path, text: &str) -> std::io::Result<PathBuf
     Ok(copy)
 }
 
-/// Never falls through to the legacy read, which would resurrect stale contents.
-pub(super) fn load_shard<T, F>(
-    path: &Path,
-    what: &str,
-    legacy: &serde_json::Value,
-    from_legacy: F,
-) -> T
+pub(super) fn load_shard<T>(path: &Path, what: &str) -> T
 where
     T: Default + serde::de::DeserializeOwned,
-    F: FnOnce(&serde_json::Value) -> T,
 {
     match guard::load(path, what) {
         guard::Loaded::Parsed((value, _)) => value,
-        guard::Loaded::Missing => from_legacy(legacy),
-        guard::Loaded::Reset => T::default(),
+        guard::Loaded::Missing | guard::Loaded::Reset => T::default(),
     }
-}
-
-pub(super) fn from_legacy<T: Default + serde::de::DeserializeOwned>(
-    value: &serde_json::Value,
-) -> T {
-    if value.is_null() {
-        return T::default();
-    }
-    serde_json::from_value(value.clone()).unwrap_or_else(|e| {
-        log::warn!("settings: reading the old file's contents: {e}");
-        T::default()
-    })
 }
 
 pub(super) fn write_shard<T: Serialize>(

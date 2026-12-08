@@ -73,7 +73,7 @@ use rox_core::settings::{
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
     set_bare_child_windows, set_child_titlebar, set_gain_mode, set_language, set_menubar_buttons,
     set_plugin_favourites, set_plugins_enabled, set_tempo_analysis, set_unknown_plugin,
-    set_workspace_migrator, split_folders, window_decorations,
+    split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -384,7 +384,6 @@ fn main() {
     tune_allocator();
     install_gpu_lost_restart();
 
-    set_workspace_migrator(workspaces::migrate_saved);
     install_openers();
 
     let launch = rox_library::open_files::from_args();

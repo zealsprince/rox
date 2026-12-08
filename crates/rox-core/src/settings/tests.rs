@@ -1796,25 +1796,6 @@ fn presets_shard_roundtrips() {
 }
 
 #[test]
-fn a_missing_presets_file_is_not_a_migration_sentinel() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp
-        .path()
-        .join(format!("rox-presets-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    for file in ["workspace.json", "windows.json", "session.json"] {
-        std::fs::write(dir.join(file), "{}").unwrap();
-    }
-    assert!(Settings::shard_missing_in(&dir));
-
-    std::fs::write(dir.join("accounts.json"), "{}").unwrap();
-    assert!(!dir.join("presets.json").exists());
-    assert!(!Settings::shard_missing_in(&dir));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn settings_file_carries_only_preferences() {
     let mut src = dressed();
     src.accounts
@@ -1947,66 +1928,6 @@ fn look_file_roundtrips() {
 }
 
 #[test]
-fn legacy_settings_yields_its_look() {
-    let json = serde_json::json!({
-        "volume": 0.8,
-        "library_roots": ["/music"],
-        "layout": { "dock": "live" },
-        "active_layout": "one",
-        "layout_edits": { "two": { "dump": { "k": "edited" } } },
-        "layouts": [{ "name": "one", "dump": { "k": "v" } }],
-        "primary_layout": "one",
-        "mini_layout": "small",
-        "palette_dark": { "accent": "#336699" },
-        "palette_light": { "accent": "#663399" },
-        "surface_opacity": 0.5,
-        "frame": { "margin": 4.0, "padding": 8.0, "rounding": 12.0, "border": 1.0 },
-        "seams": false,
-        "art_theming": true,
-        "rating_style": "numeric",
-        "hide_menubar": true,
-        "os_decorations": false,
-    });
-
-    let look = LookState::from_legacy(&json);
-    assert_eq!(look.active_layout.as_deref(), Some("one"));
-    assert!(look.layout.is_some());
-    assert_eq!(look.layout_edits.len(), 1);
-    assert_eq!(look.bundle.layouts.len(), 1);
-    assert_eq!(look.bundle.primary_layout.as_deref(), Some("one"));
-    assert_eq!(look.bundle.mini_layout.as_deref(), Some("small"));
-    assert_eq!(
-        look.bundle.palette_dark.get("accent").map(String::as_str),
-        Some("#336699")
-    );
-    assert_eq!(
-        look.bundle.palette_light.get("accent").map(String::as_str),
-        Some("#663399")
-    );
-    let a = &look.bundle.appearance;
-    assert_eq!(a.surface_opacity, 0.5);
-    assert_eq!(a.frame.rounding, 12.0);
-    assert!(!a.seams);
-    assert!(a.art_theming);
-    assert!(a.rating_style == RatingStyle::Numeric);
-    assert!(a.hide_menubar);
-    assert!(!a.os_decorations);
-    assert!(look.bundle.name.is_empty());
-}
-
-#[test]
-fn legacy_look_from_nothing_is_the_default() {
-    let look = LookState::from_legacy(&serde_json::Value::Null);
-    assert!(look.layout.is_none());
-    assert!(look.bundle.layouts.is_empty());
-    assert_eq!(look.bundle.version, WORKSPACE_VERSION);
-    assert_eq!(
-        look.bundle.appearance.surface_opacity,
-        AppearanceBundle::default().surface_opacity
-    );
-}
-
-#[test]
 fn settings_deserialize_tolerates_drift() {
     let json = r#"{ "fold_case": true, "some_future_knob": 42, "quit_to_tray": true }"#;
     let s: Settings = serde_json::from_str(json).unwrap();
@@ -2040,48 +1961,6 @@ fn loop_mode_wire_names_round_trip() {
 }
 
 #[test]
-fn legacy_settings_yields_the_plain_shards() {
-    let json = serde_json::json!({
-        "volume": 0.3,
-        "muted": true,
-        "loop_mode": "all",
-        "shuffle": true,
-        "last_scan": 12345,
-        "update_cache": { "checked_at": 99, "latest": "1.9.0", "url": "https://x" },
-        "lastfm": { "username": "zealsprince", "session_key": "sk", "threshold": 0.8 },
-        "discord": { "enabled": true },
-        "window": { "x": 1.0, "y": 2.0, "width": 800.0, "height": 600.0, "maximized": true },
-        "stats_window": { "width": 500.0, "height": 400.0, "range": "year" },
-        "console_window": { "width": 700.0, "height": 300.0 },
-        "panel_settings_window": { "width": 640.0, "height": 480.0 },
-        "settings_window": { "width": 900.0, "height": 700.0 },
-        "queue_view": { "columns": ["title"] },
-    });
-
-    let session: SessionState = from_legacy(&json);
-    assert_eq!(session.volume, 0.3);
-    assert!(session.muted);
-    assert!(session.loop_mode() == LoopMode::All);
-    assert!(session.shuffle);
-    assert_eq!(session.last_scan, 12345);
-    assert!(session.update_cache.is_some());
-
-    let mut accounts: AccountsState = from_legacy(&json);
-    accounts.lastfm.fold_legacy_session();
-    assert_eq!(accounts.lastfm.username("any-key"), "zealsprince");
-    assert_eq!(accounts.lastfm.threshold, Some(0.8));
-    assert!(accounts.discord.enabled);
-
-    let windows: WindowsState = from_legacy(&json);
-    assert_eq!(windows.main.map(|w| w.width), Some(800.0));
-    assert_eq!(windows.stats.map(|s| s.range), Some("year".to_string()));
-    assert_eq!(windows.console.map(|s| s.width), Some(700.0));
-    assert_eq!(windows.panel_settings.map(|s| s.width), Some(640.0));
-    assert_eq!(windows.settings.map(|s| s.width), Some(900.0));
-    assert!(windows.queue_view.is_some());
-}
-
-#[test]
 fn a_short_sub_object_costs_only_itself() {
     let json = serde_json::json!({
         "volume": 0.3,
@@ -2089,7 +1968,7 @@ fn a_short_sub_object_costs_only_itself() {
         "last_scan": 12345,
         "update_cache": { "checked_at": 99, "latest": "1.9.0" },
     });
-    let session: SessionState = from_legacy(&json);
+    let session: SessionState = serde_json::from_value(json).unwrap();
     assert_eq!(session.volume, 0.3);
     assert!(session.shuffle);
     assert_eq!(session.last_scan, 12345);
@@ -2101,7 +1980,7 @@ fn a_short_sub_object_costs_only_itself() {
     let json = serde_json::json!({
         "window": { "x": 1.0, "y": 2.0, "width": 800.0, "height": 600.0 },
     });
-    let windows: WindowsState = from_legacy(&json);
+    let windows: WindowsState = serde_json::from_value(json).unwrap();
     assert_eq!(windows.main.map(|w| w.height), Some(600.0));
 }
 
@@ -2655,46 +2534,6 @@ fn a_v1_look_moves_its_assets_to_files_once() {
 
 #[cfg(unix)]
 #[test]
-fn a_dangling_link_at_a_backup_name_is_replaced_and_never_written_through() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp
-        .path()
-        .join(format!("rox-backup-link-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let backup = dir.join("settings.json.bak-presplit");
-    let target = dir.join("not-yet");
-    std::os::unix::fs::symlink(&target, &backup).unwrap();
-
-    back_up_presplit(&backup, "original");
-
-    assert!(!target.exists(), "the link's target is never created");
-    assert!(!backup.symlink_metadata().unwrap().file_type().is_symlink());
-    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "original");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn an_existing_backup_is_the_original_and_is_never_overwritten() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp
-        .path()
-        .join(format!("rox-backup-kept-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let backup = dir.join("settings.json.bak-presplit");
-    std::fs::write(&backup, "first").unwrap();
-
-    back_up_presplit(&backup, "second");
-
-    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "first");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_v1_look_backs_up_past_a_dangling_link_at_the_backup_name() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp
@@ -2843,10 +2682,9 @@ fn a_damaged_settings_file_loads_as_defaults_and_keeps_its_text() {
     let damaged = r#"{ "library_roots": ["/music"], "watch_library": "maybe" }"#;
     std::fs::write(&path, damaged).unwrap();
 
-    let (settings, raw, value) = Settings::read_core(&path);
+    let (settings, value) = Settings::read_core(&path);
 
     assert!(settings.library_roots.is_empty());
-    assert!(raw.is_none());
     assert!(value.is_null());
 
     let copies = guard::copies_in(tmp.path(), "settings.damaged-");
@@ -2859,10 +2697,9 @@ fn a_settings_file_that_parses_loads_with_its_text() {
     let path = tmp.path().join("settings.json");
     std::fs::write(&path, r#"{ "library_roots": ["/music"] }"#).unwrap();
 
-    let (settings, raw, value) = Settings::read_core(&path);
+    let (settings, value) = Settings::read_core(&path);
 
     assert_eq!(settings.library_roots, [PathBuf::from("/music")]);
-    assert!(raw.is_some());
     assert_eq!(value["library_roots"][0], "/music");
 }
 
@@ -2872,15 +2709,15 @@ fn a_damaged_accounts_file_holds_every_lookup_off_until_one_parses() {
     let path = tmp.path().join("accounts.json");
     std::fs::write(&path, "{ \"providers\": ").unwrap();
 
-    let reset = Settings::read_accounts(&path, &serde_json::Value::Null);
+    let reset = Settings::read_accounts(&path);
     assert!(!reset.providers.musicbrainz && !reset.providers.lrclib);
 
     // Still off with the file moved aside, where a first run would read them as on.
-    let again = Settings::read_accounts(&path, &serde_json::Value::Null);
+    let again = Settings::read_accounts(&path);
     assert!(!again.providers.acoustid);
 
     assert!(write_json(&path, &AccountsState::default(), "accounts"));
-    let saved = Settings::read_accounts(&path, &serde_json::Value::Null);
+    let saved = Settings::read_accounts(&path);
     assert!(saved.providers.musicbrainz);
 }
 
@@ -2889,7 +2726,7 @@ fn a_missing_accounts_file_is_still_a_first_run() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("accounts.json");
 
-    let accounts = Settings::read_accounts(&path, &serde_json::Value::Null);
+    let accounts = Settings::read_accounts(&path);
     assert!(accounts.providers.musicbrainz);
 }
 
@@ -2920,7 +2757,7 @@ fn an_unreadable_file_is_held_and_not_written_over() {
         return;
     }
 
-    let _: WindowsState = load_shard(&path, "windows", &serde_json::Value::Null, from_legacy);
+    let _: WindowsState = load_shard(&path, "windows");
     assert!(!write_json(&path, &WindowsState::default(), "windows"));
 
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -2962,7 +2799,7 @@ fn a_bad_read_after_our_own_save_keeps_what_we_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("session.json");
     std::fs::write(&path, r#"{ "volume": 0.5 }"#).unwrap();
-    let _: SessionState = load_shard(&path, "session", &serde_json::Value::Null, from_legacy);
+    let _: SessionState = load_shard(&path, "session");
 
     let saved = SessionState {
         volume: 0.25,
@@ -2971,7 +2808,7 @@ fn a_bad_read_after_our_own_save_keeps_what_we_saved() {
     assert!(write_json(&path, &saved, "session"));
     std::fs::write(&path, r#"{ "volu"#).unwrap();
 
-    let read: SessionState = load_shard(&path, "session", &serde_json::Value::Null, from_legacy);
+    let read: SessionState = load_shard(&path, "session");
     assert_eq!(read.volume, 0.25);
 }
 

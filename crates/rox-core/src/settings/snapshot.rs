@@ -1,7 +1,7 @@
 //! The six settings files as last read. A load with nothing changed on disk costs one stat per
 //! file and a clone. A stamp that moved, or a file that appeared or vanished, rereads all six
-//! through the same path as before, guard and all, since a load reads across files (the legacy
-//! map, the seeds, `migrated`).
+//! through the same path as before, guard and all, since a load reads across files (the seeds,
+//! `migrated`).
 
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn c03_a_missing_shard_reads_the_legacy_keys_and_presets_never_do() {
+    fn c03_a_missing_shard_reads_its_defaults_whatever_settings_json_holds() {
         let _turn = look_turn();
         let folder = Folder::new();
         folder.write(
@@ -756,13 +756,15 @@ mod tests {
 
         for _ in 0..2 {
             let settings = folder.load();
-            assert_eq!(settings.session.volume, 0.3);
+            assert!(!settings.migrated);
+            assert_eq!(settings.session.volume, 1.0);
             assert!(settings.presets.panel_presets.is_empty());
         }
+        assert!(!folder.path("settings.json.bak-presplit").exists());
     }
 
     #[test]
-    fn c04_c10_a_reset_shard_never_falls_back_to_the_legacy_keys() {
+    fn c04_c10_a_reset_shard_reads_its_defaults() {
         let _turn = look_turn();
         let folder = Folder::new();
         folder.write("settings.json", r#"{ "volume": 0.3 }"#);
@@ -772,7 +774,7 @@ mod tests {
         assert!(!folder.path("session.json").exists());
         assert_eq!(folder.copies("session.json"), 1);
 
-        // Gone, and still not the legacy value.
+        // Gone, and still the default.
         assert_eq!(folder.load().session.volume, 1.0);
     }
 
@@ -853,7 +855,14 @@ mod tests {
     fn c06_a_migrating_load_reads_every_time_and_its_update_writes_every_shard() {
         let _turn = look_turn();
         let folder = Folder::new();
-        folder.write("settings.json", r#"{ "volume": 0.3 }"#);
+        folder.write("settings.json", r#"{ "watch_library": true }"#);
+        // A look with its images still inline is the one migration a load still makes.
+        folder.write(
+            "workspace.json",
+            r#"{ "bundle": { "version": 1, "shaders": [{ "name": "S",
+                "source": "// @asset plate: plate.png",
+                "assets": [{ "file": "plate.png", "data": "cGxhdGU=" }] }] } }"#,
+        );
 
         let first = folder.rereads();
         assert!(folder.load().migrated);
@@ -867,7 +876,6 @@ mod tests {
 
         let settings = folder.load();
         assert!(!settings.migrated);
-        assert_eq!(settings.session.volume, 0.3);
         let after = folder.rereads();
         folder.load();
         assert_eq!(folder.rereads(), after);
@@ -1255,7 +1263,6 @@ mod tests {
         let settings = folder.load();
         assert!(!settings.migrated);
         assert_eq!(settings.session.volume, 0.5);
-        assert!(!folder.path("settings.json.bak-presplit").exists());
     }
 
     #[test]

@@ -22,23 +22,6 @@ pub(super) fn seed_scrobbling(settings: &mut Settings, core: &serde_json::Value)
     }
 }
 
-/// A symlink, dangling or not, is no backup of ours: `fresh` replaces it rather than writing
-/// through it.
-pub(super) fn backup_wanted(backup: &Path) -> bool {
-    match std::fs::symlink_metadata(backup) {
-        Ok(meta) => meta.file_type().is_symlink(),
-        Err(_) => true,
-    }
-}
-
-pub(super) fn back_up_presplit(backup: &Path, raw: &str) {
-    if backup_wanted(backup)
-        && let Err(e) = rox_package::fresh::write(backup, raw)
-    {
-        log::warn!("settings: backing up to {}: {e}", backup.display());
-    }
-}
-
 pub(super) fn drain_v1_look_in(
     look: &mut LookState,
     assets_dir: &Path,

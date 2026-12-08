@@ -22,7 +22,7 @@ mod state;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, OnceLock, RwLock};
+use std::sync::{LazyLock, RwLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -50,12 +50,6 @@ pub const MIN_WINDOW_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
     width: px(20.),
     height: px(20.),
 };
-
-static WORKSPACE_MIGRATOR: OnceLock<fn(WorkspaceBundle)> = OnceLock::new();
-
-pub fn set_workspace_migrator(migrate: fn(WorkspaceBundle)) {
-    let _ = WORKSPACE_MIGRATOR.set(migrate);
-}
 
 /// A queue fails whole, since its `cursor` indexes `entries`: dropping one would resume the wrong
 /// track.
@@ -1355,29 +1349,6 @@ pub struct LookState {
     pub layout_edits: BTreeMap<String, LayoutEdit>,
 }
 
-impl LookState {
-    fn from_legacy(value: &serde_json::Value) -> LookState {
-        let mut bundle: WorkspaceBundle = serde_json::from_value(value.clone()).unwrap_or_default();
-
-        bundle.appearance = serde_json::from_value(value.clone()).unwrap_or_default();
-        bundle.name = String::new();
-        bundle.version = WORKSPACE_VERSION;
-        LookState {
-            bundle,
-            layout: value.get("layout").cloned().filter(|v| !v.is_null()),
-            active_layout: value
-                .get("active_layout")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            layout_edits: value
-                .get("layout_edits")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default(),
-        }
-    }
-}
-
 /// Shaders are inlined at save: the pool is per workspace, so a name would resolve elsewhere after
 /// a switch.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -1669,25 +1640,16 @@ impl Settings {
 
     /// The six files as they are on disk, through the guard.
     fn read_in(paths: &snapshot::Paths) -> Settings {
-        let (mut settings, raw, value) = Self::read_core(&paths.core);
+        let (mut settings, value) = Self::read_core(&paths.core);
 
-        settings.migrated = raw.is_some() && Self::shard_missing_in(&paths.dir);
-        if let Some(text) = raw.as_deref()
-            && settings.migrated
-        {
-            Self::migrate_split(&value, text, &paths.core);
-        }
-        settings.look = live_look::load(&paths.look, &value);
-
-        settings.migrated |= Self::drain_v1_look(&mut settings.look, paths);
-        settings.windows = load_shard(&paths.windows, "windows", &value, from_legacy);
-        settings.session = load_shard(&paths.session, "session", &value, from_legacy);
-        settings.accounts = Self::read_accounts(&paths.accounts, &value);
-        // Never from the legacy map: its `panel_presets` are the workspace's, not the global
-        // tier's.
-        settings.presets = load_shard(&paths.presets, "presets", &value, |_| {
-            PresetsState::default()
-        });
+        // A missing shard reads as its defaults: a folder from before the split is refused
+        // before any load, so settings.json never stands in for one.
+        settings.look = live_look::load(&paths.look);
+        settings.migrated = Self::drain_v1_look(&mut settings.look, paths);
+        settings.windows = load_shard(&paths.windows, "windows");
+        settings.session = load_shard(&paths.session, "session");
+        settings.accounts = Self::read_accounts(&paths.accounts);
+        settings.presets = load_shard(&paths.presets, "presets");
 
         settings.normalize(&value);
         settings
@@ -1779,69 +1741,29 @@ impl Settings {
         changed
     }
 
-    /// The settings, the raw text and its map. A file set aside or held gives the defaults and
-    /// no text, so nothing migrates from it.
-    fn read_core(path: &Path) -> (Settings, Option<String>, serde_json::Value) {
+    /// The settings and their map. A file set aside or held gives the defaults.
+    fn read_core(path: &Path) -> (Settings, serde_json::Value) {
         match guard::load::<Settings>(path, "settings") {
             guard::Loaded::Parsed((settings, text)) => {
                 let value = serde_json::from_str(&text).unwrap_or_default();
-                (settings, Some(text), value)
+                (settings, value)
             }
             guard::Loaded::Missing | guard::Loaded::Reset => {
-                (Settings::default(), None, serde_json::Value::Null)
+                (Settings::default(), serde_json::Value::Null)
             }
         }
     }
 
     /// A reset file would turn every online lookup back on, so it reads as all of them off until
     /// a file that parses says otherwise.
-    fn read_accounts(path: &Path, legacy: &serde_json::Value) -> AccountsState {
+    fn read_accounts(path: &Path) -> AccountsState {
         match guard::load(path, "accounts") {
             guard::Loaded::Parsed((accounts, _)) => accounts,
-            guard::Loaded::Missing => from_legacy(legacy),
+            guard::Loaded::Missing => AccountsState::default(),
             guard::Loaded::Reset => {
                 guard::note_accounts_off();
                 AccountsState::lookups_off()
             }
-        }
-    }
-
-    /// `presets.json` stays off the list, or an install split before it existed would migrate
-    /// again.
-    fn shard_missing_in(dir: &Path) -> bool {
-        [
-            "workspace.json",
-            "windows.json",
-            "session.json",
-            "accounts.json",
-        ]
-        .iter()
-        .any(|file| {
-            let path = dir.join(file);
-            !path.exists() && !guard::known(&path)
-        })
-    }
-
-    fn migrate_split(value: &serde_json::Value, raw: &str, core: &Path) {
-        let Some(migrate) = WORKSPACE_MIGRATOR.get() else {
-            return;
-        };
-        static DONE: AtomicBool = AtomicBool::new(false);
-        if DONE.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        back_up_presplit(&core.with_extension("json.bak-presplit"), raw);
-        let saved: Vec<WorkspaceBundle> = value
-            .get("workspaces")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        if saved.is_empty() {
-            return;
-        }
-        log::info!("settings: moving {} workspaces to files", saved.len());
-        for bundle in saved {
-            migrate(bundle);
         }
     }
 

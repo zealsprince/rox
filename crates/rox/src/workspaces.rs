@@ -741,30 +741,6 @@ fn remove_in(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-pub(crate) fn migrate_saved(bundle: WorkspaceBundle) {
-    migrate_saved_in(&settings::workspaces_dir(), bundle);
-}
-
-fn migrate_saved_in(dir: &Path, mut bundle: WorkspaceBundle) {
-    let path = dir.join(file_name(&bundle.name));
-    match read_file(&path) {
-        Some(existing) if existing.name == bundle.name => return,
-        Some(existing) => {
-            let taken: Vec<String> = saved_in(dir).into_iter().map(|entry| entry.name).collect();
-            let stem = stem_of(&path).unwrap_or_else(|| bundle.name.clone());
-            let renamed = unique_name(&stem, |candidate| taken.iter().any(|n| n == candidate));
-            log::info!(
-                "settings: workspace {:?} shares a filename with {:?}, saving it as {renamed:?}",
-                bundle.name,
-                existing.name
-            );
-            bundle.name = renamed;
-        }
-        None => {}
-    }
-    store_in(dir, &bundle, None);
-}
-
 pub(crate) fn swap_in_files(bundle: &WorkspaceBundle, origin: &Origin) -> Result<(), String> {
     let staged = suffixed(&asset_store::dir(), ".incoming");
     swap_in_files_with(&staged, bundle, origin, asset_store::swap_in)

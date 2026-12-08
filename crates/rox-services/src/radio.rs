@@ -7,7 +7,7 @@ use gpui::{Context, Entity, EventEmitter, Subscription};
 use rox_library::cue::TrackKey;
 use rox_library::rusqlite::Connection;
 use rox_library::stations::{self, Heard};
-use rox_library::store::{self, TrackMeta};
+use rox_library::store::TrackMeta;
 use rox_playback::{IcyTitle, StationInfo};
 
 use crate::catalog::Library;
@@ -145,20 +145,15 @@ impl Radio {
             return;
         }
 
-        let path = self.library.read(cx).db_path();
-        let Ok(conn) = store::open(&path) else {
-            return;
-        };
-
-        match stations::fill_empty(&conn, url, &heard) {
-            Ok(true) => self
-                .library
-                .update(cx, |library, cx| library.reload_projection(cx)),
-
-            Ok(false) => {}
-
-            Err(e) => log::warn!("radio: recording what {url} said failed: {e}"),
-        }
+        let url = url.to_string();
+        crate::library_io::write(&self.library, cx, move |conn| {
+            let filled = stations::fill_empty(conn, &url, &heard);
+            if let Err(e) = &filled {
+                log::warn!("radio: recording what {url} said failed: {e}");
+            }
+            filled.map(|changed| ((), changed))
+        })
+        .detach();
     }
 
     fn find_logo(&mut self, url: &str, info: &StationInfo, cx: &mut Context<Self>) {

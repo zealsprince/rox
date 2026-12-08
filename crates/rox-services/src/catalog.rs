@@ -917,13 +917,6 @@ impl Library {
         rox_core::settings::Settings::update(move |s| s.library_exclude = patterns);
     }
 
-    pub fn stats(&self) -> store::Stats {
-        self.conn
-            .as_ref()
-            .and_then(|conn| store::stats(conn).ok())
-            .unwrap_or_default()
-    }
-
     pub fn replaygain_breakdown(&self) -> store::GainCoverage {
         self.conn
             .as_ref()
@@ -956,13 +949,6 @@ impl Library {
         self.conn
             .as_ref()
             .and_then(|conn| embeddings::coverage(conn, model).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn storage_breakdown(&self) -> store::Storage {
-        self.conn
-            .as_ref()
-            .and_then(|conn| store::storage_breakdown(conn).ok())
             .unwrap_or_default()
     }
 
@@ -1130,10 +1116,6 @@ impl Library {
 
     pub fn watch_on(&self) -> bool {
         self.watch_on
-    }
-
-    pub fn watch_limited(&self) -> bool {
-        watch_limit_dirs().is_some_and(|limit| self.stats().dirs > limit)
     }
 
     pub fn watch_coverage(&self) -> Option<(usize, usize)> {

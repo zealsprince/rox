@@ -2631,7 +2631,7 @@ fn a_v1_look_moves_its_assets_to_files_once() {
     let mut look: LookState = serde_json::from_str(&v1).unwrap();
     assert!(drain_v1_look_in(&mut look, &assets_dir, &shard, false));
 
-    let backup = dir.join("workspace.json.bak-v1");
+    let backup = dir.join("backup/v1/workspace.json");
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), v1);
     assert_eq!(look.bundle.version, WORKSPACE_VERSION);
     let asset = &look.bundle.assets[0];
@@ -2703,8 +2703,9 @@ fn a_v1_look_backs_up_past_a_dangling_link_at_the_backup_name() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let shard = dir.join("workspace.json");
-    let backup = dir.join("workspace.json.bak-v1");
+    let backup = dir.join("backup/v1/workspace.json");
     let target = dir.join("not-yet");
+    std::fs::create_dir_all(dir.join("backup/v1")).unwrap();
     std::os::unix::fs::symlink(&target, &backup).unwrap();
 
     let v1 = serde_json::json!({
@@ -2733,6 +2734,47 @@ fn a_v1_look_backs_up_past_a_dangling_link_at_the_backup_name() {
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), v1);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_v1_look_stays_as_it_is_when_its_backup_cant_be_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("rox");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join("backup")).unwrap();
+    let shard = dir.join("workspace.json");
+
+    let v1 = serde_json::json!({
+        "bundle": {
+            "version": 1,
+            "shaders": [{
+                "name": "Serpent",
+                "source": "// @asset plate: plate.png",
+                "assets": [{ "file": "plate.png", "data": BASE64.encode(b"plate") }],
+            }],
+        },
+    })
+    .to_string();
+    std::fs::write(&shard, &v1).unwrap();
+
+    let mut look: LookState = serde_json::from_str(&v1).unwrap();
+    assert!(!drain_v1_look_in(
+        &mut look,
+        &dir.join("assets"),
+        &shard,
+        false
+    ));
+
+    assert!(
+        !look.bundle.shaders[0].assets[0].data.is_empty(),
+        "the images stay inline"
+    );
+    assert!(!dir.join("assets").exists());
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert_eq!(std::fs::read_to_string(&shard).unwrap(), v1);
 }
 
 #[test]

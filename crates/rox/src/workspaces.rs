@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use gpui::{App, Context, SharedString};
 
 use rox_core::settings::assets as asset_store;
+use rox_core::settings::backup;
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::roxw::{self, Drained};
 use rox_core::settings::{
@@ -1118,14 +1119,15 @@ fn take_previous_in(path: &Path) -> Option<(WorkspaceBundle, PathBuf)> {
     }
 }
 
-const V1_BACKUP: &str = "v1-backup";
-
 pub(crate) fn migrate_v1_files() {
-    migrate_v1_files_in(&settings::workspaces_dir());
+    migrate_v1_files_in(&settings::data_dir());
 }
 
-fn migrate_v1_files_in(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// The originals move to `backup/v1/workspaces`. Folders an earlier rox 2 left (`v1-backup`)
+/// are folders, so the file walk below never touches them.
+fn migrate_v1_files_in(data: &Path) {
+    let dir = data.join(WORKSPACES);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
     let mut found: Vec<PathBuf> = entries
@@ -1141,15 +1143,27 @@ fn migrate_v1_files_in(dir: &Path) {
     found.sort();
 
     for json in found {
-        match migrate_v1_file(dir, &json) {
+        match migrate_v1_file(data, &json) {
             Ok(name) => log::info!("workspace: converted {} to {name:?}", json.display()),
             Err(e) => log::warn!("workspace: converting {}: {e}", json.display()),
         }
     }
 }
 
-fn migrate_v1_file(dir: &Path, json: &Path) -> Result<String, String> {
+const WORKSPACES: &str = "workspaces";
+
+fn migrate_v1_file(data: &Path, json: &Path) -> Result<String, String> {
+    let dir = data.join(WORKSPACES);
     let stem = stem_of(json).ok_or_else(|| "the file has no usable name".to_string())?;
+    let name = json
+        .file_name()
+        .ok_or_else(|| "the file has no usable name".to_string())?;
+    let rel = Path::new(WORKSPACES).join(name);
+
+    // Before anything is written: without a place for the original, nothing converts.
+    backup::ready(data, Path::new(WORKSPACES))
+        .map_err(|e| format!("backing up to {}: {e}", backup::V1))?;
+
     let (mut bundle, drained) = roxw::read_v1(json)?;
     if bundle.name.trim().is_empty() {
         bundle.name = stem.clone();
@@ -1159,12 +1173,12 @@ fn migrate_v1_file(dir: &Path, json: &Path) -> Result<String, String> {
     let target = match read_file(&target) {
         None if !target.exists() => target,
         Some(existing) if same_bundle(&existing, &bundle) => {
-            back_up(dir, json)?;
+            back_up(data, &rel)?;
             return Ok(existing.name);
         }
 
         _ => {
-            let taken: Vec<String> = saved_in(dir).into_iter().map(|entry| entry.name).collect();
+            let taken: Vec<String> = saved_in(&dir).into_iter().map(|entry| entry.name).collect();
             let renamed = unique_name(&stem, |candidate| {
                 taken.iter().any(|name| name == candidate)
                     || dir.join(format!("{candidate}.{}", roxw::EXT)).exists()
@@ -1182,7 +1196,7 @@ fn migrate_v1_file(dir: &Path, json: &Path) -> Result<String, String> {
             ..Files::default()
         },
     )?;
-    back_up(dir, json)?;
+    back_up(data, &rel)?;
 
     Ok(bundle.name)
 }
@@ -1191,17 +1205,10 @@ fn same_bundle(a: &WorkspaceBundle, b: &WorkspaceBundle) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
-fn back_up(dir: &Path, json: &Path) -> Result<(), String> {
-    let backup = dir.join(V1_BACKUP);
-    std::fs::create_dir_all(&backup).map_err(|e| format!("{}: {e}", backup.display()))?;
-
-    let stem = stem_of(json).unwrap_or_else(|| "workspace".to_string());
-    let free = unique_name(&stem, |candidate| {
-        backup.join(format!("{candidate}.json")).exists()
-    });
-    let to = backup.join(format!("{free}.json"));
-
-    std::fs::rename(json, &to).map_err(|e| format!("{}: {e}", to.display()))
+fn back_up(data: &Path, rel: &Path) -> Result<(), String> {
+    backup::take(data, rel)
+        .map(|_| ())
+        .map_err(|e| format!("backing up to {}: {e}", backup::V1))
 }
 
 const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);

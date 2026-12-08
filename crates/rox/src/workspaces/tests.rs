@@ -13,6 +13,14 @@ fn apply_card(bundle: &WorkspaceBundle) -> ApplyCard {
     ApplyCard::of_in(&std::env::temp_dir().join("rox-ws-nothing-saved"), bundle)
 }
 
+/// A data folder and its `workspaces` folder, for the 1.x conversion.
+fn scratch_data(tmp: &tempfile::TempDir, tag: &str) -> (PathBuf, PathBuf) {
+    let data = scratch(tmp, tag);
+    let dir = data.join("workspaces");
+    std::fs::create_dir_all(&dir).unwrap();
+    (data, dir)
+}
+
 fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
     let dir = tmp
         .path()
@@ -1305,7 +1313,8 @@ fn saved_lists_roxw_files_by_name() {
     std::fs::write(dir.join("notes.txt"), "not a bundle").unwrap();
     std::fs::write(dir.join("Old.json"), "{}").unwrap();
     std::fs::create_dir(dir.join("nested")).unwrap();
-    std::fs::create_dir(dir.join(V1_BACKUP)).unwrap();
+    // What an earlier rox 2 named its backups: a folder, never listed.
+    std::fs::create_dir(dir.join("v1-backup")).unwrap();
 
     let names: Vec<String> = saved_in(&dir).into_iter().map(|e| e.name).collect();
     assert_eq!(names, ["Alpha", "Mid", "Zephyr"]);
@@ -1571,7 +1580,7 @@ fn a_bundle_1_36_2_wrote_imports_and_converts() {
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
-    let dir = scratch(&tmp, "import-1362");
+    let (data, dir) = scratch_data(&tmp, "import-1362");
     let into = scratch(&tmp, "import-1362-into");
     let json = dir.join("Etching.json");
     std::fs::write(&json, source.to_string()).unwrap();
@@ -1620,15 +1629,15 @@ fn a_bundle_1_36_2_wrote_imports_and_converts() {
         plate
     );
 
-    migrate_v1_files_in(&dir);
+    migrate_v1_files_in(&data);
     let (migrated, _) = resolve_in(&dir, "Etching").expect("converted in place");
     assert_eq!(
         serde_json::to_value(&migrated).unwrap(),
         serde_json::to_value(&stored).unwrap()
     );
-    assert!(dir.join(V1_BACKUP).join("Etching.json").is_file());
+    assert!(data.join("backup/v1/workspaces/Etching.json").is_file());
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&data);
     let _ = std::fs::remove_dir_all(&into);
 }
 
@@ -1669,7 +1678,7 @@ fn a_card_edit_keeps_the_files_of_a_workspace_that_isnt_live() {
 #[test]
 fn the_folder_migration_converts_once_and_keeps_the_json() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = scratch(&tmp, "migrate-v1");
+    let (data, dir) = scratch_data(&tmp, "migrate-v1");
     let json = dir.join("Lacework.json");
     let text = plated_v1("Lacework", b"a frame").to_string();
     std::fs::write(&json, &text).unwrap();
@@ -1679,16 +1688,16 @@ fn the_folder_migration_converts_once_and_keeps_the_json() {
     )
     .unwrap();
 
-    migrate_v1_files_in(&dir);
+    migrate_v1_files_in(&data);
 
     let names: Vec<String> = saved_in(&dir).into_iter().map(|e| e.name).collect();
     assert_eq!(names, ["Lacework", "Plain"]);
     assert!(!json.exists());
     assert_eq!(
-        std::fs::read_to_string(dir.join(V1_BACKUP).join("Lacework.json")).unwrap(),
+        std::fs::read_to_string(data.join("backup/v1/workspaces/Lacework.json")).unwrap(),
         text
     );
-    assert!(dir.join(V1_BACKUP).join("Plain.json").is_file());
+    assert!(data.join("backup/v1/workspaces/Plain.json").is_file());
 
     let (bundle, _) = resolve_in(&dir, "Lacework").unwrap();
     let id = &bundle.assets[0].id;
@@ -1698,23 +1707,26 @@ fn the_folder_migration_converts_once_and_keeps_the_json() {
     );
 
     let before = std::fs::read(dir.join("Lacework.roxw")).unwrap();
-    migrate_v1_files_in(&dir);
+    migrate_v1_files_in(&data);
     assert_eq!(std::fs::read(dir.join("Lacework.roxw")).unwrap(), before);
     assert_eq!(saved_in(&dir).len(), 2);
 
     std::fs::write(&json, &text).unwrap();
-    migrate_v1_files_in(&dir);
+    migrate_v1_files_in(&data);
     assert_eq!(saved_in(&dir).len(), 2);
     assert!(!json.exists());
-    assert!(dir.join(V1_BACKUP).join("Lacework (2).json").is_file());
+    assert!(
+        data.join("backup/v1/workspaces/Lacework (2).json")
+            .is_file()
+    );
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[test]
 fn a_filename_collision_survives_the_migration() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = scratch(&tmp, "migrate-v1-collide");
+    let (data, dir) = scratch_data(&tmp, "migrate-v1-collide");
     let mut theirs = named_bundle("Nightfall");
     theirs
         .palette_dark
@@ -1729,7 +1741,7 @@ fn a_filename_collision_survives_the_migration() {
     )
     .unwrap();
 
-    migrate_v1_files_in(&dir);
+    migrate_v1_files_in(&data);
 
     let names: Vec<String> = saved_in(&dir).into_iter().map(|e| e.name).collect();
     assert_eq!(names, ["Nightfall", "Nightfall (2)"]);
@@ -1743,9 +1755,143 @@ fn a_filename_collision_survives_the_migration() {
     };
     assert_eq!(accent("Nightfall").as_deref(), Some("#111111"));
     assert_eq!(accent("Nightfall (2)").as_deref(), Some("#222222"));
-    assert!(dir.join(V1_BACKUP).join("Nightfall.json").is_file());
+    assert!(data.join("backup/v1/workspaces/Nightfall.json").is_file());
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn nothing_converts_when_the_original_has_nowhere_to_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, dir) = scratch_data(&tmp, "migrate-v1-blocked");
+    let json = dir.join("Lacework.json");
+    let text = plated_v1("Lacework", b"a frame").to_string();
+    std::fs::write(&json, &text).unwrap();
+    std::fs::write(data.join("backup"), "in the way").unwrap();
+
+    migrate_v1_files_in(&data);
+
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), text);
+    assert!(saved_in(&dir).is_empty(), "no .roxw without a backup");
+    assert_eq!(
+        std::fs::read_to_string(data.join("backup")).unwrap(),
+        "in the way"
+    );
+}
+
+#[test]
+fn backups_an_earlier_rox_2_left_stay_where_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, dir) = scratch_data(&tmp, "migrate-v1-earlier");
+    let old = dir.join("v1-backup");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("Lacework.json"), "kept by an earlier build").unwrap();
+    std::fs::write(data.join("workspace.json.bak-v1"), "kept too").unwrap();
+    std::fs::write(
+        dir.join("Plain.json"),
+        serde_json::to_string(&v1_bundle("Plain")).unwrap(),
+    )
+    .unwrap();
+
+    migrate_v1_files_in(&data);
+
+    assert_eq!(
+        std::fs::read_to_string(old.join("Lacework.json")).unwrap(),
+        "kept by an earlier build"
+    );
+    assert_eq!(
+        std::fs::read_to_string(data.join("workspace.json.bak-v1")).unwrap(),
+        "kept too"
+    );
+    assert!(data.join("backup/v1/workspaces/Plain.json").is_file());
+    assert!(!data.join("backup/v1/workspaces/Lacework.json").exists());
+}
+
+/// A copy of the folder 1.36.4's own types wrote, with a library its ladder made.
+fn data_1_36_4(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data-1.36.4");
+    let data = scratch(tmp, "data-1364");
+    std::fs::create_dir_all(data.join("workspaces")).unwrap();
+    for rel in rox_core::settings::backup::SETTINGS
+        .iter()
+        .copied()
+        .chain(["workspaces/Etching.json"])
+    {
+        std::fs::copy(fixture.join(rel), data.join(rel)).unwrap();
+    }
+
+    let conn = rox_library::store::open(&data.join("library.db")).unwrap();
+    rox_library::store::init_schema(&conn).unwrap();
+    (fixture, data)
+}
+
+#[test]
+fn the_1_36_4_folder_is_adopted_with_its_originals_in_backup_v1() {
+    use crate::startup::adopt::{Shape, classify};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (fixture, data) = data_1_36_4(&tmp);
+    assert_eq!(classify(&data), Shape::LastV1);
+
+    rox_core::settings::backup::keep_settings(&data).unwrap();
+    migrate_v1_files_in(&data);
+
+    let backup = data.join("backup/v1");
+    for rel in rox_core::settings::backup::SETTINGS
+        .iter()
+        .copied()
+        .chain(["workspaces/Etching.json"])
+    {
+        assert_eq!(
+            std::fs::read(backup.join(rel)).unwrap(),
+            std::fs::read(fixture.join(rel)).unwrap(),
+            "{rel}"
+        );
+    }
+
+    let (bundle, _) = resolve_in(&data.join("workspaces"), "Etching").expect("converted");
+    let lace = bundle.shaders.iter().find(|s| s.name == "Lace").unwrap();
+    assert!(lace.assets[0].data.is_empty());
+    assert!(!data.join("workspaces/Etching.json").exists());
+}
+
+#[test]
+fn a_1_36_4_run_after_adoption_never_touches_the_first_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (fixture, data) = data_1_36_4(&tmp);
+    rox_core::settings::backup::keep_settings(&data).unwrap();
+    migrate_v1_files_in(&data);
+    rox_core::settings::stamp::write(&data).unwrap();
+
+    // 1.36.4 again: it saves its settings and a workspace json of the same name.
+    std::fs::write(data.join("settings.json"), "{\"language\":\"de\"}").unwrap();
+    std::fs::copy(
+        fixture.join("workspaces/Etching.json"),
+        data.join("workspaces/Etching.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::startup::adopt::classify(&data),
+        crate::startup::adopt::Shape::Adopted
+    );
+
+    rox_core::settings::backup::keep_settings(&data).unwrap();
+    migrate_v1_files_in(&data);
+
+    assert_eq!(
+        std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
+        std::fs::read(fixture.join("settings.json")).unwrap()
+    );
+    assert!(
+        !data.join("workspaces/Etching.json").exists(),
+        "converted again"
+    );
+    assert_eq!(
+        std::fs::read(data.join("backup/v1/workspaces/Etching.json")).unwrap(),
+        std::fs::read(fixture.join("workspaces/Etching.json")).unwrap(),
+        "the first original stays"
+    );
+    assert!(data.join("backup/v1/workspaces/Etching (2).json").is_file());
 }
 
 #[test]

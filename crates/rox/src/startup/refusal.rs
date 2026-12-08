@@ -18,6 +18,7 @@ use crate::startup::no_window;
 pub enum Refusal {
     Older,
     Newer,
+    Backup(String),
 }
 
 impl Refusal {
@@ -33,6 +34,7 @@ impl Refusal {
         match self {
             Refusal::Older => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
+            Refusal::Backup(_) => rox_i18n::t!("launch-refused-backup-title"),
         }
     }
 
@@ -40,10 +42,15 @@ impl Refusal {
         match self {
             Refusal::Older => rox_i18n::t!("launch-refused-older", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer"),
+            Refusal::Backup(reason) => rox_i18n::t!(
+                "launch-refused-backup",
+                version = LAST_V1,
+                reason = reason.clone()
+            ),
         }
     }
 
-    /// The button's label and the page it opens.
+    /// The button's label and the page it opens. A failed backup has no rox to send anyone to.
     fn link(&self) -> Option<(SharedString, String)> {
         match self {
             Refusal::Older => Some((
@@ -54,6 +61,7 @@ impl Refusal {
                 rox_i18n::t!("launch-refused-get-latest"),
                 release::releases_page(),
             )),
+            Refusal::Backup(_) => None,
         }
     }
 
@@ -205,6 +213,7 @@ mod tests {
     fn the_older_refusal_links_the_last_v1_release() {
         let (_, url) = Refusal::Older.link().unwrap();
         assert!(url.ends_with(&format!("/releases/tag/v{LAST_V1}")), "{url}");
+        assert!(Refusal::Backup("full".into()).link().is_none());
     }
 
     #[test]

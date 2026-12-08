@@ -48,10 +48,10 @@ folder for the ones that carry files, because a zip in git can't be diffed or re
 
 The format moves one way. rox reads a version 1 bundle and writes only version 2.
 Upgrading drains every `ShaderAsset.data` into a file and an asset entry, and keeps what
-it replaced: each saved `workspaces/<name>.json` moves to `workspaces/v1-backup/`, and
-the live shard is copied to `workspace.json.bak-v1`, the way ADR 20's split kept
-`settings.json.bak-presplit`. A version 1 `.json` export from someone else still imports
-and is upgraded on the way in. Going back to 1.x means restoring those copies.
+it replaced under `backup/v1/`, at the path each file had in the data folder: each saved
+`workspaces/<name>.json` moves to `backup/v1/workspaces/`, and the live shard is copied to
+`backup/v1/workspace.json`. A version 1 `.json` export from someone else still imports
+and is upgraded on the way in. Going back to 1.x means copying `backup/v1` back over the data folder.
 
 Alternatives: keep JSON and inline only small assets, with large ones in a folder beside
 the file. Small plates would stay where they are today, at the price of two shapes for

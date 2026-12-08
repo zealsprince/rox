@@ -536,11 +536,12 @@ data and never go through the shader approval gate (ADR 23).
 
 Version 1 bundles carried a shader's images inline, base64 in the `ShaderAsset`. At
 launch `workspaces::migrate_v1_files` turns each `workspaces/<stem>.json` into
-`<stem>.roxw` and moves the JSON to `workspaces/v1-backup/`. A stem that already has an
+`<stem>.roxw` and moves the JSON to `backup/v1/workspaces/`, never over a copy already
+there. Without that folder nothing converts. A stem that already has an
 archive holding the same bundle is a replay and only moves the JSON. A different
 workspace there sends the converted one to a numbered name. `Settings::load` drains a
 version 1 look's images into the store after copying the shard to
-`workspace.json.bak-v1`. An inline image whose extension no asset kind lists is dropped
+`backup/v1/workspace.json` (`settings::backup`). An inline image whose extension no asset kind lists is dropped
 from the look and survives only in that backup.
 
 Shipped workspaces are JSON in `crates/rox/assets/workspaces/`, the manifest of an

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{LookState, Settings, assets, roxw};
+use super::{LookState, Settings, assets, backup, roxw};
 
 pub(super) fn seed_threshold(settings: &mut Settings, core: &serde_json::Value) {
     let legacy = settings.accounts.lastfm.threshold.take();
@@ -55,12 +55,11 @@ pub(super) fn drain_v1_look_in(
         return false;
     }
 
-    let backup = shard.with_extension("json.bak-v1");
-    if backup_wanted(&backup)
+    if let (Some(data), Some(name)) = (shard.parent(), shard.file_name())
         && shard.exists()
-        && let Err(e) = rox_package::fresh::copy(shard, &backup)
+        && let Err(e) = backup::keep(data, Path::new(name))
     {
-        log::warn!("settings: backing up to {}: {e}", backup.display());
+        log::warn!("settings: backing up the look to {}: {e}", backup::V1);
         return false;
     }
 

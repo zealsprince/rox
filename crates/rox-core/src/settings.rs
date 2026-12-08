@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod backup;
 mod bundle;
 pub mod declared;
 mod files;

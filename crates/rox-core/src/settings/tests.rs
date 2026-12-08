@@ -310,11 +310,9 @@ fn each_account_carries_its_own_import_bound() {
 #[test]
 fn the_unattributed_session_goes_to_whoever_proves_it_works() {
     let mut lastfm: Lastfm = serde_json::from_value(serde_json::json!({
-        "session_key": "sk-old",
-        "username": "zealsprince",
+        "sessions": { "": { "key": "sk-old", "username": "zealsprince" } },
     }))
     .unwrap();
-    lastfm.fold_legacy_session();
     assert_eq!(
         lastfm.session("nix-key").map(|s| s.key.as_str()),
         Some("sk-old")
@@ -339,11 +337,9 @@ fn the_unattributed_session_goes_to_whoever_proves_it_works() {
 #[test]
 fn a_refused_key_stops_reaching_for_a_session_that_isnt_its_own() {
     let mut lastfm: Lastfm = serde_json::from_value(serde_json::json!({
-        "session_key": "sk-old",
-        "username": "zealsprince",
+        "sessions": { "": { "key": "sk-old", "username": "zealsprince" } },
     }))
     .unwrap();
-    lastfm.fold_legacy_session();
     lastfm.clear_session("release-key");
     assert!(lastfm.session("release-key").is_none());
     assert_eq!(
@@ -358,61 +354,12 @@ fn a_refused_key_stops_reaching_for_a_session_that_isnt_its_own() {
 #[test]
 fn disconnecting_doesnt_fall_back_to_someone_elses_session() {
     let mut lastfm: Lastfm = serde_json::from_value(serde_json::json!({
-        "session_key": "sk-old",
-        "username": "zealsprince",
+        "sessions": { "": { "key": "sk-old", "username": "zealsprince" } },
     }))
     .unwrap();
-    lastfm.fold_legacy_session();
     lastfm.connect("release-key", "sk-release".into(), "zealsprince".into());
     lastfm.clear_session("release-key");
     assert!(lastfm.session("release-key").is_none());
-}
-
-#[test]
-fn a_single_subsonic_server_becomes_the_first_of_the_list() {
-    let mut accounts: AccountsState = serde_json::from_value(serde_json::json!({
-        "subsonic": {
-            "enabled": true,
-            "url": "https://music.example.com",
-            "user": "andrew",
-            "password": "pw",
-            "last_sync": 1_700_000_000,
-        },
-    }))
-    .unwrap();
-    accounts.fold_legacy_subsonic();
-
-    assert_eq!(accounts.subsonic_servers.len(), 1);
-    let server = &accounts.subsonic_servers[0];
-    assert!(server.enabled);
-    assert_eq!(server.url, "https://music.example.com");
-    assert_eq!(server.password, "pw");
-    assert_eq!(server.last_sync, 1_700_000_000);
-
-    let json = serde_json::to_value(&accounts).unwrap();
-    assert!(json.get("subsonic").is_none());
-    assert!(json.get("subsonic_servers").is_some());
-}
-
-#[test]
-fn the_legacy_subsonic_server_never_overrides_a_list() {
-    let mut listed: AccountsState = serde_json::from_value(serde_json::json!({
-        "subsonic": { "url": "https://old.example.com" },
-        "subsonic_servers": [{ "url": "https://new.example.com" }],
-    }))
-    .unwrap();
-    listed.fold_legacy_subsonic();
-
-    assert_eq!(listed.subsonic_servers.len(), 1);
-    assert_eq!(listed.subsonic_servers[0].url, "https://new.example.com");
-
-    let mut blank: AccountsState = serde_json::from_value(serde_json::json!({
-        "subsonic": { "enabled": true, "url": "  " },
-    }))
-    .unwrap();
-    blank.fold_legacy_subsonic();
-
-    assert!(blank.subsonic_servers.is_empty());
 }
 
 #[test]
@@ -512,10 +459,9 @@ fn no_api_key_means_no_session() {
     assert_eq!(lastfm.username(""), "");
 
     let mut carried: Lastfm = serde_json::from_value(serde_json::json!({
-        "session_key": "sk-old",
+        "sessions": { "": { "key": "sk-old" } },
     }))
     .unwrap();
-    carried.fold_legacy_session();
     carried.clear_session("");
     assert_eq!(
         carried.session("nix-key").map(|s| s.key.as_str()),
@@ -1847,60 +1793,6 @@ fn volume_boost_starts_off_and_holds_the_ceiling_at_100_percent() {
 }
 
 #[test]
-fn the_legacy_threshold_seeds_the_shared_knob_once() {
-    let mut settings = Settings::default();
-    settings.accounts.lastfm = serde_json::from_value(serde_json::json!({
-        "threshold": 0.8
-    }))
-    .unwrap();
-    seed_threshold(&mut settings, &serde_json::json!({}));
-    assert_eq!(settings.scrobble_threshold, 0.8);
-    assert!(
-        settings.accounts.lastfm.threshold.is_none(),
-        "read once, then gone"
-    );
-
-    let mut settings = Settings {
-        scrobble_threshold: 0.3,
-        ..Settings::default()
-    };
-    settings.accounts.lastfm = serde_json::from_value(serde_json::json!({
-        "threshold": 0.8
-    }))
-    .unwrap();
-    seed_threshold(
-        &mut settings,
-        &serde_json::json!({ "scrobble_threshold": 0.3 }),
-    );
-    assert_eq!(
-        settings.scrobble_threshold, 0.3,
-        "the written knob wins over the stale account copy"
-    );
-}
-
-#[test]
-fn the_legacy_switch_seeds_the_shared_one_once() {
-    let mut settings = Settings::default();
-    settings.accounts.lastfm =
-        serde_json::from_value(serde_json::json!({ "scrobbling": false })).unwrap();
-    seed_scrobbling(&mut settings, &serde_json::json!({}));
-    assert!(!settings.scrobbling);
-    assert!(
-        settings.accounts.lastfm.scrobbling.is_none(),
-        "read once, then gone"
-    );
-
-    let mut settings = Settings::default();
-    settings.accounts.lastfm =
-        serde_json::from_value(serde_json::json!({ "scrobbling": false })).unwrap();
-    seed_scrobbling(&mut settings, &serde_json::json!({ "scrobbling": true }));
-    assert!(
-        settings.scrobbling,
-        "the written switch wins over the stale account copy"
-    );
-}
-
-#[test]
 fn look_file_roundtrips() {
     let mut src = dressed().look;
     src.active_layout = Some("one".into());
@@ -2682,10 +2574,9 @@ fn a_damaged_settings_file_loads_as_defaults_and_keeps_its_text() {
     let damaged = r#"{ "library_roots": ["/music"], "watch_library": "maybe" }"#;
     std::fs::write(&path, damaged).unwrap();
 
-    let (settings, value) = Settings::read_core(&path);
+    let settings = Settings::read_core(&path);
 
     assert!(settings.library_roots.is_empty());
-    assert!(value.is_null());
 
     let copies = guard::copies_in(tmp.path(), "settings.damaged-");
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), damaged);
@@ -2697,10 +2588,9 @@ fn a_settings_file_that_parses_loads_with_its_text() {
     let path = tmp.path().join("settings.json");
     std::fs::write(&path, r#"{ "library_roots": ["/music"] }"#).unwrap();
 
-    let (settings, value) = Settings::read_core(&path);
+    let settings = Settings::read_core(&path);
 
     assert_eq!(settings.library_roots, [PathBuf::from("/music")]);
-    assert_eq!(value["library_roots"][0], "/music");
 }
 
 #[test]
@@ -2820,17 +2710,17 @@ fn a_declared_number_comes_back_inside_its_bounds_on_load() {
         app_font_size: 40.0,
         ..Default::default()
     };
-    assert!(big.normalize(&serde_json::Value::Null));
+    assert!(big.normalize());
     assert_eq!(big.app_font_size, rox_design::palette::FONT_SIZE_MAX);
 
     let mut lost = Settings {
         app_font_size: f32::NAN,
         ..Default::default()
     };
-    lost.normalize(&serde_json::Value::Null);
+    lost.normalize();
     assert_eq!(lost.app_font_size, stock.app_font_size);
 
     let mut kept = Settings::default();
-    kept.normalize(&serde_json::Value::Null);
+    kept.normalize();
     assert_eq!(kept.app_font_size, stock.app_font_size);
 }

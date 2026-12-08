@@ -1522,10 +1522,11 @@ mod tests {
     }
 
     fn state(servers: &[SubsonicAccount], plugins: &[PluginRecord]) -> AccountsState {
-        let mut state = AccountsState::default();
-        state.subsonic_servers = servers.to_vec();
-        state.plugins = plugins.to_vec();
-        state
+        AccountsState {
+            subsonic_servers: servers.to_vec(),
+            plugins: plugins.to_vec(),
+            ..AccountsState::default()
+        }
     }
 
     fn servers(servers: &[SubsonicAccount]) -> AccountsState {

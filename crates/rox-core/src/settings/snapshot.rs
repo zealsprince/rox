@@ -1,7 +1,6 @@
 //! The six settings files as last read. A load with nothing changed on disk costs one stat per
 //! file and a clone. A stamp that moved, or a file that appeared or vanished, rereads all six
-//! through the same path as before, guard and all, since a load reads across files (the seeds,
-//! `migrated`).
+//! through the same path as before, guard and all, since a load reads across files (`migrated`).
 
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -422,7 +421,7 @@ impl Store {
 
         // A load brings out-of-range values back in, and the files keep what the closure wrote,
         // as they always have.
-        let changed = settings.normalize(&serde_json::Value::Null);
+        let changed = settings.normalize();
         let next = Snapshot {
             paths: snapshot.paths.clone(),
             stamps,
@@ -789,8 +788,6 @@ mod tests {
         );
         let mut core = json(&folder.read("settings.json"));
         core["scrobble_threshold"] = 7.0.into();
-        core["library_roots"] = serde_json::json!([]);
-        core["library_root"] = "/music".into();
         folder.write("settings.json", &core.to_string());
 
         let settings = folder.load();
@@ -799,7 +796,38 @@ mod tests {
         assert_eq!(main.x, -20.0);
         assert!(main.width > 1.0 && main.height > 1.0);
         assert_eq!(settings.scrobble_threshold, 1.0);
-        assert_eq!(settings.library_roots, [PathBuf::from("/music")]);
+    }
+
+    /// Keys only a 1.x older than 1.36.4 wrote: a file still holding them is read for the rest,
+    /// the old values read as the defaults, and nothing is set aside or rewritten.
+    #[test]
+    fn keys_from_before_1_36_4_read_as_the_defaults_and_nothing_moves() {
+        let _turn = look_turn();
+        let folder = Folder::new();
+        let core = r#"{ "library_root": "/old/music", "watch_library": false }"#;
+        let accounts = r#"{
+            "lastfm": { "session_key": "sk-old", "username": "andrew",
+                        "scrobbling": false, "threshold": 0.8 },
+            "subsonic": { "enabled": true, "url": "https://music.example.com" }
+        }"#;
+        folder.write("settings.json", core);
+        folder.write("accounts.json", accounts);
+
+        let settings = folder.load();
+        let stock = Settings::default();
+
+        assert!(!settings.watch_library, "the rest of the file is read");
+        assert!(settings.library_roots.is_empty());
+        assert!(settings.accounts.lastfm.sessions.is_empty());
+        assert_eq!(settings.scrobbling, stock.scrobbling);
+        assert_eq!(settings.scrobble_threshold, stock.scrobble_threshold);
+        assert!(settings.accounts.subsonic_servers.is_empty());
+        assert!(!settings.migrated);
+
+        assert_eq!(folder.copies("settings.json"), 0);
+        assert_eq!(folder.copies("accounts.json"), 0);
+        assert_eq!(folder.read("settings.json"), core);
+        assert_eq!(folder.read("accounts.json"), accounts);
     }
 
     #[test]

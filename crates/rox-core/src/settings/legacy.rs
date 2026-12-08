@@ -1,26 +1,6 @@
 use std::path::Path;
 
-use super::{LookState, Settings, assets, backup, roxw};
-
-pub(super) fn seed_threshold(settings: &mut Settings, core: &serde_json::Value) {
-    let legacy = settings.accounts.lastfm.threshold.take();
-    if core.get("scrobble_threshold").is_some() {
-        return;
-    }
-    if let Some(threshold) = legacy {
-        settings.scrobble_threshold = threshold;
-    }
-}
-
-pub(super) fn seed_scrobbling(settings: &mut Settings, core: &serde_json::Value) {
-    let legacy = settings.accounts.lastfm.scrobbling.take();
-    if core.get("scrobbling").is_some() {
-        return;
-    }
-    if let Some(scrobbling) = legacy {
-        settings.scrobbling = scrobbling;
-    }
-}
+use super::{LookState, assets, backup, roxw};
 
 pub(super) fn drain_v1_look_in(
     look: &mut LookState,

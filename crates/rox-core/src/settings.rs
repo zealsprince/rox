@@ -142,13 +142,11 @@ pub struct Settings {
     pub accounts: AccountsState,
     #[serde(skip)]
     pub presets: PresetsState,
-    /// A no-op edit would serialize to the same bytes and leave the stale keys, credentials
-    /// included, on disk.
+    /// Set by a load that moved a look's inline images to files: the next save writes every
+    /// shard, since the look's bytes alone can't say the conversion happened.
     #[serde(skip)]
     migrated: bool,
     pub library_roots: Vec<PathBuf>,
-    #[serde(skip_serializing)]
-    library_root: Option<PathBuf>,
     pub library_exclude: Vec<String>,
     pub watch_library: bool,
 
@@ -340,8 +338,6 @@ pub struct AccountsState {
     pub subsonic_servers: Vec<SubsonicAccount>,
     #[serde(deserialize_with = "lenient::vec")]
     pub plugins: Vec<PluginRecord>,
-    #[serde(skip_serializing)]
-    subsonic: Option<SubsonicAccount>,
 }
 
 impl AccountsState {
@@ -349,16 +345,6 @@ impl AccountsState {
         AccountsState {
             providers: Providers::off(),
             ..AccountsState::default()
-        }
-    }
-
-    fn fold_legacy_subsonic(&mut self) {
-        let Some(legacy) = self.subsonic.take() else {
-            return;
-        };
-
-        if self.subsonic_servers.is_empty() && !legacy.url.trim().is_empty() {
-            self.subsonic_servers.push(legacy);
         }
     }
 }
@@ -826,15 +812,7 @@ pub struct Lastfm {
     pub api_secret: String,
     pub sessions: BTreeMap<String, LastfmSession>,
     pub imported: BTreeMap<String, i64>,
-    #[serde(skip_serializing)]
-    session_key: String,
-    #[serde(skip_serializing)]
-    username: String,
-    #[serde(skip_serializing)]
-    scrobbling: Option<bool>,
     pub love_favourites: bool,
-    #[serde(skip_serializing)]
-    threshold: Option<f32>,
 }
 
 pub fn clamp_threshold(threshold: f32) -> f32 {
@@ -905,18 +883,6 @@ impl Lastfm {
 
     pub fn forget_imports(&mut self) {
         self.imported.clear();
-    }
-
-    fn fold_legacy_session(&mut self) {
-        let (key, username) = (
-            std::mem::take(&mut self.session_key),
-            std::mem::take(&mut self.username),
-        );
-        if key.is_empty() || !self.sessions.is_empty() {
-            return;
-        }
-        self.sessions
-            .insert(UNATTRIBUTED.to_string(), LastfmSession { key, username });
     }
 }
 
@@ -1553,7 +1519,6 @@ impl Default for Settings {
             accounts: AccountsState::default(),
             presets: PresetsState::default(),
             library_roots: Vec::new(),
-            library_root: None,
             library_exclude: Vec::new(),
             watch_library: true,
             link_recordings: false,
@@ -1640,7 +1605,7 @@ impl Settings {
 
     /// The six files as they are on disk, through the guard.
     fn read_in(paths: &snapshot::Paths) -> Settings {
-        let (mut settings, value) = Self::read_core(&paths.core);
+        let mut settings = Self::read_core(&paths.core);
 
         // A missing shard reads as its defaults: a folder from before the split is refused
         // before any load, so settings.json never stands in for one.
@@ -1651,13 +1616,13 @@ impl Settings {
         settings.accounts = Self::read_accounts(&paths.accounts);
         settings.presets = load_shard(&paths.presets, "presets");
 
-        settings.normalize(&value);
+        settings.normalize();
         settings
     }
 
     /// Brings back in range what a hand edit or an old file can carry, and folds legacy keys.
     /// Says whether anything changed, so a snapshot knows its prints still hold.
-    fn normalize(&mut self, core: &serde_json::Value) -> bool {
+    fn normalize(&mut self) -> bool {
         fn fix(slot: &mut f32, fix: impl FnOnce(f32) -> f32) -> bool {
             let value = fix(*slot);
             let changed = slot.to_bits() != value.to_bits();
@@ -1697,18 +1662,7 @@ impl Settings {
         changed |= visual != self.backdrop_visual;
         self.backdrop_visual = visual;
 
-        // The legacy keys are taken on the first read, so these only change an old file's read.
-        let lastfm = &self.accounts.lastfm;
-        changed |= lastfm.threshold.is_some()
-            || lastfm.scrobbling.is_some()
-            || !lastfm.session_key.is_empty()
-            || !lastfm.username.is_empty()
-            || self.accounts.subsonic.is_some();
-        seed_threshold(self, core);
-        seed_scrobbling(self, core);
         changed |= fix(&mut self.scrobble_threshold, clamp_threshold);
-        self.accounts.lastfm.fold_legacy_session();
-        self.accounts.fold_legacy_subsonic();
 
         // Negative origins are real on multi-monitor setups, so only the size gets floored.
         let bad_frame = self
@@ -1724,13 +1678,6 @@ impl Settings {
             changed |= fix(&mut w.height, |v| v.max(f32::from(MIN_WINDOW_SIZE.height)));
         }
 
-        if self.library_roots.is_empty()
-            && let Some(root) = self.library_root.take()
-        {
-            self.library_roots.push(root);
-            changed = true;
-        }
-
         // Resolved once and saved with the next write, as it always was, so captures keep their
         // folder when the music folder moves later.
         if self.capture.folder.as_os_str().is_empty() {
@@ -1741,16 +1688,11 @@ impl Settings {
         changed
     }
 
-    /// The settings and their map. A file set aside or held gives the defaults.
-    fn read_core(path: &Path) -> (Settings, serde_json::Value) {
+    /// A file set aside or held gives the defaults.
+    fn read_core(path: &Path) -> Settings {
         match guard::load::<Settings>(path, "settings") {
-            guard::Loaded::Parsed((settings, text)) => {
-                let value = serde_json::from_str(&text).unwrap_or_default();
-                (settings, value)
-            }
-            guard::Loaded::Missing | guard::Loaded::Reset => {
-                (Settings::default(), serde_json::Value::Null)
-            }
+            guard::Loaded::Parsed((settings, _)) => settings,
+            guard::Loaded::Missing | guard::Loaded::Reset => Settings::default(),
         }
     }
 

@@ -48,14 +48,25 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     let relink = "UPDATE listens SET track_id = t.id FROM tracks t";
 
     // A plugin key can read like a path on disk, so a listen only relinks within its own source.
+    // The key is an expression on tracks, so matching on it alone scans every local track for
+    // each dangling listen: 9 s for 2,000 of them against 50,000 tracks. Each half adds an
+    // equality the (source, path, sub) index can take, a bare path or the path before "#sub",
+    // and between them they cover every match.
+    let by_key = format!(
+        "listens.path <> '' AND listens.source = 'local'
+           AND t.source = 'local' AND {KEY} = listens.path AND {DANGLING}"
+    );
+    let stem = "rtrim(listens.path, '0123456789')";
     let by_path = update_if_any(
         conn,
         "listens, tracks t",
         relink,
-        &format!(
-            "listens.path <> '' AND listens.source = 'local'
-               AND t.source = 'local' AND {KEY} = listens.path AND {DANGLING}"
-        ),
+        &format!("{by_key} AND t.path = listens.path"),
+    )? + update_if_any(
+        conn,
+        "listens, tracks t",
+        relink,
+        &format!("{by_key} AND t.path = substr({stem}, 1, length({stem}) - 1)"),
     )?;
     let by_source = update_if_any(
         conn,

@@ -44,6 +44,10 @@ pub struct PlayerOptions {
     pub volume: f64,
     pub shuffle: bool,
     pub loop_mode: LoopMode,
+    /// A track is loaded, so play, pause and skip have something to act on.
+    pub loaded: bool,
+    /// False on a station as well as with nothing loaded.
+    pub seekable: bool,
 }
 
 impl Default for PlayerOptions {
@@ -52,6 +56,8 @@ impl Default for PlayerOptions {
             volume: 1.0,
             shuffle: false,
             loop_mode: LoopMode::Off,
+            loaded: false,
+            seekable: false,
         }
     }
 }
@@ -282,6 +288,8 @@ impl MediaSession {
             volume,
             shuffle: player.shuffle(),
             loop_mode: player.loop_mode(),
+            loaded: now.is_some(),
+            seekable: now.as_ref().is_some_and(|now| !now.live),
         });
     }
 

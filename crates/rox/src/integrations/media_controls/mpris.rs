@@ -63,6 +63,8 @@ struct Changed {
     volume: bool,
     shuffle: bool,
     loop_status: bool,
+    loaded: bool,
+    seekable: bool,
 }
 
 impl Changed {
@@ -71,6 +73,8 @@ impl Changed {
             volume: before.volume != after.volume,
             shuffle: before.shuffle != after.shuffle,
             loop_status: before.loop_mode != after.loop_mode,
+            loaded: before.loaded != after.loaded,
+            seekable: before.seekable != after.seekable,
         }
     }
 }
@@ -281,6 +285,15 @@ async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
             if changed.loop_status {
                 player.loop_status_changed(emitter).await?;
             }
+            if changed.loaded {
+                player.can_play_changed(emitter).await?;
+                player.can_pause_changed(emitter).await?;
+                player.can_go_next_changed(emitter).await?;
+                player.can_go_previous_changed(emitter).await?;
+            }
+            if changed.seekable {
+                player.can_seek_changed(emitter).await?;
+            }
             Ok(())
         }
     }
@@ -436,7 +449,12 @@ impl Player {
         self.shared.command(MediaCommand::Play);
     }
 
+    /// The spec has Seek and SetPosition do nothing while CanSeek is false. On a station that
+    /// gives up stepping through the time-shift buffer from the bus.
     fn seek(&self, offset: i64) {
+        if !lock(&self.shared.options).seekable {
+            return;
+        }
         self.shared
             .command(MediaCommand::SeekBy(offset as f64 / 1_000_000.0));
     }
@@ -447,6 +465,9 @@ impl Player {
             return;
         };
         let position = Duration::from_micros(position);
+        if !lock(&self.shared.options).seekable {
+            return;
+        }
 
         {
             let now = lock(&self.shared.now);
@@ -545,29 +566,31 @@ impl Player {
 
     #[zbus(property)]
     fn can_go_next(&self) -> bool {
-        true
+        lock(&self.shared.options).loaded
     }
 
     #[zbus(property)]
     fn can_go_previous(&self) -> bool {
-        true
+        lock(&self.shared.options).loaded
     }
 
     #[zbus(property)]
     fn can_play(&self) -> bool {
-        true
+        lock(&self.shared.options).loaded
     }
 
     #[zbus(property)]
     fn can_pause(&self) -> bool {
-        true
+        lock(&self.shared.options).loaded
     }
 
     #[zbus(property)]
     fn can_seek(&self) -> bool {
-        true
+        lock(&self.shared.options).seekable
     }
 
+    /// False tells clients nothing here can be set or called, Volume and Shuffle included, so
+    /// it stays true with nothing loaded.
     #[zbus(property)]
     fn can_control(&self) -> bool {
         true
@@ -1021,6 +1044,11 @@ mod tests {
             done: _done,
             unique: _,
         } = serve_on(&bus);
+        *lock(&controls.shared.options) = PlayerOptions {
+            loaded: true,
+            seekable: true,
+            ..PlayerOptions::default()
+        };
         let client = bus.connect();
         let name = bus_name();
 
@@ -1378,6 +1406,90 @@ mod tests {
                 loop_mode: LoopMode::One,
                 ..PlayerOptions::default()
             });
+            nothing_else(&mut served.controls, &mut stream).await;
+        });
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn can_flags_follow_what_is_loaded_and_a_station_refuses_seeks() {
+        let bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+        let props = properties(&client, &bus_name());
+        const LOADED: [&str; 4] = ["CanPlay", "CanPause", "CanGoNext", "CanGoPrevious"];
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let mut stream = signals(&client).await;
+            for key in LOADED.into_iter().chain(["CanSeek"]) {
+                assert!(!bool::try_from(&get(&props, key).await).unwrap(), "{key}");
+            }
+            assert!(bool::try_from(&get(&props, "CanControl").await).unwrap());
+
+            // A file loads: every flag goes up, each with its own PropertiesChanged.
+            let file = PlayerOptions {
+                loaded: true,
+                seekable: true,
+                ..PlayerOptions::default()
+            };
+            served.controls.set_options(file);
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                let props_changed = changed(&mut stream).await;
+                for (key, value) in props_changed {
+                    assert!(bool::try_from(&value).unwrap(), "{key}");
+                    seen.push(key);
+                }
+            }
+            seen.sort();
+            let mut want: Vec<_> = LOADED.into_iter().chain(["CanSeek"]).collect();
+            want.sort();
+            assert_eq!(seen, want);
+
+            // A station: only CanSeek drops, and both kinds of seek are refused.
+            let station = key("/radio/stream");
+            served
+                .controls
+                .set_metadata(Some((&station, &meta(None))), None);
+            assert!(changed(&mut stream).await.contains_key("Metadata"));
+            served.controls.set_options(PlayerOptions {
+                seekable: false,
+                ..file
+            });
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(props_changed.keys().collect::<Vec<_>>(), ["CanSeek"]);
+            assert!(!bool::try_from(&props_changed["CanSeek"]).unwrap());
+
+            call(&client, &bus_name(), PLAYER, "Seek", &(5_000_000i64,))
+                .await
+                .expect("Seek");
+            let here = track_path(&station);
+            call(
+                &client,
+                &bus_name(),
+                PLAYER,
+                "SetPosition",
+                &(here.as_ref(), 1_000_000i64),
+            )
+            .await
+            .expect("SetPosition");
+            call(&client, &bus_name(), PLAYER, "Pause", &())
+                .await
+                .expect("Pause");
+            assert_eq!(drain(&served.commands), ["pause"]);
+
+            // Nothing loaded: the four go back down.
+            served.controls.set_options(PlayerOptions::default());
+            let mut dropped = 0;
+            for _ in 0..4 {
+                for (key, value) in changed(&mut stream).await {
+                    assert!(LOADED.contains(&key.as_str()), "{key}");
+                    assert!(!bool::try_from(&value).unwrap(), "{key}");
+                    dropped += 1;
+                }
+            }
+            assert_eq!(dropped, 4);
             nothing_else(&mut served.controls, &mut stream).await;
         });
     }

@@ -159,8 +159,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn read_stations_if_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self.page == Page::Radio || !self.search.read(cx).query().trim().is_empty();
-        if !shown || !self.stations_owed {
+        if !self.shows(Page::Radio, cx) || !self.stations_owed {
             return;
         }
 

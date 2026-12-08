@@ -1276,6 +1276,11 @@ impl SettingsWindow {
             .unwrap_or_else(|| fallback.to_string())
     }
 
+    /// Whether a page's content is on screen: its own page, or any search, which shows them all.
+    fn shows(&self, page: Page, cx: &App) -> bool {
+        self.page == page || !self.search.read(cx).query().trim().is_empty()
+    }
+
     fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         self.flush_pending_edits(this, cx).detach();

@@ -2,12 +2,11 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::Focusable as _;
 use gpui_component::tooltip::Tooltip;
-use rox_library::members::InLibrary;
+use rox_library::members::{self, InLibrary};
 use rox_library::projection::{FilterField, FilterSet};
 use rox_panel_api::toast::Toast;
 use rox_plugins::host::STOPPED_AFTER_CRASHES;
 use rox_plugins::{Kind, LoadError, Loaded, Origin, Status, package, shown};
-use rox_services::plugin_library;
 use rox_services::plugins as host;
 use serde_json::Value;
 
@@ -35,6 +34,7 @@ pub(super) struct PluginsPage {
     collections: HashMap<String, Vec<(String, usize)>>,
     in_library: HashMap<String, InLibrary>,
     library_gen: Option<u64>,
+    counts_read: LibraryRead,
     inputs: HashMap<(Kind, String, String), ConfigInput>,
     syncing: HashSet<String>,
     errors: HashMap<String, String>,
@@ -510,18 +510,6 @@ pub(super) fn is_renderer(folder: &Loaded) -> bool {
     folder.kind == Kind::Renderer
 }
 
-fn read_collections(library: &Entity<Library>, id: &str, cx: &App) -> Vec<(String, usize)> {
-    let db = library.read(cx).db_path();
-    if !db.exists() {
-        return Vec::new();
-    }
-
-    rox_library::store::open(&db)
-        .ok()
-        .and_then(|conn| rox_library::members::collections(&conn, &format!("plugin:{id}")).ok())
-        .unwrap_or_default()
-}
-
 impl SettingsWindow {
     fn set_plugins_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         self.plugins_enabled = on;
@@ -595,7 +583,8 @@ impl SettingsWindow {
             return;
         }
 
-        if self.plugin_page.library_gen != Some(self.library.read(cx).projection_gen()) {
+        let stale = self.plugin_page.library_gen != Some(self.library.read(cx).projection_gen());
+        if stale && self.shows(Page::Plugins, cx) {
             self.read_plugin_counts(cx);
         }
 
@@ -608,12 +597,13 @@ impl SettingsWindow {
         let records = Settings::load().accounts.plugins;
         self.plugins = subsonic::read_plugins(&records, &self.library, cx);
         self.plugin_page.folders = host::loaded();
-        self.read_plugin_counts(cx);
+        self.plugin_page.library_gen = None;
     }
 
+    /// Refused while the library opens. Its landing moves the projection on, which owes this again.
     fn read_plugin_counts(&mut self, cx: &mut Context<Self>) {
-        let library = self.library.read(cx);
-        self.plugin_page.library_gen = Some(library.projection_gen());
+        let library = self.library.clone();
+        self.plugin_page.library_gen = Some(library.read(cx).projection_gen());
 
         let ids: Vec<String> = self
             .plugins
@@ -621,17 +611,27 @@ impl SettingsWindow {
             .filter(|(r, _)| r.kind == Kind::Plugin)
             .map(|(r, _)| r.id.clone())
             .collect();
-        self.plugin_page.collections = ids
-            .iter()
-            .map(|id| (id.clone(), read_collections(&self.library, id, cx)))
-            .collect();
-        self.plugin_page.in_library = ids
-            .into_iter()
-            .map(|id| {
-                let counts = plugin_library::in_library(library, &format!("plugin:{id}"));
-                (id, counts)
-            })
-            .collect();
+        self.plugin_page.counts_read.read(
+            &library,
+            "settings plugins",
+            cx,
+            |this| &mut this.plugin_page.counts_read,
+            move |conn| {
+                let mut collections = HashMap::new();
+                let mut in_library = HashMap::new();
+                for id in ids {
+                    let source = format!("plugin:{id}");
+                    collections.insert(id.clone(), members::collections(conn, &source)?);
+                    in_library.insert(id, members::in_library(conn, &source)?);
+                }
+
+                Ok((collections, in_library))
+            },
+            |this, (collections, in_library), _| {
+                this.plugin_page.collections = collections;
+                this.plugin_page.in_library = in_library;
+            },
+        );
     }
 
     fn record(&self, kind: Kind, id: &str) -> Option<&PluginRecord> {
@@ -1002,8 +1002,8 @@ impl SettingsWindow {
                     this.plugin_page.errors.insert(id.clone(), e);
                 }
 
-                let counts = read_collections(&this.library, &id, cx);
-                this.plugin_page.collections.insert(id, counts);
+                // The page reads its counts again on its next frame.
+                this.plugin_page.library_gen = None;
                 cx.notify();
             })
             .ok();

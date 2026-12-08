@@ -14,10 +14,9 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, Side, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
+use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::cue::TrackKey;
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::sort::natural_cmp;
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
@@ -29,10 +28,8 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
-use crate::panel::{
-    self, AppState, FlickState, PageBody, PanelChrome, PanelSettings, Query, ResumeIdle,
-    ScrubState, Section, toggle,
-};
+use crate::grid_core::GridCore;
+use crate::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section, toggle};
 use crate::panel_settings;
 use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::{
@@ -383,40 +380,11 @@ const PREFETCH_ROWS: usize = 2;
 pub struct GridPanel {
     state: AppState,
     config: GridConfig,
+    core: GridCore,
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
-    letters: Vec<(SharedString, usize)>,
     search: Entity<SearchBox>,
-    selected: HashSet<usize>,
-    anchor: Option<usize>,
-    cursor: Option<usize>,
-    hovered: Option<usize>,
-    /// The dock caches panels, so a resize repaints without re-rendering.
-    cross: Pixels,
-    caption_scale: f32,
-    scroll: VirtualListScrollHandle,
-    flick: FlickState,
-    glide_to: Option<usize>,
-    restore: Option<usize>,
-    letter_hold: Option<usize>,
-    last_tick: Instant,
-    resume_idle: ResumeIdle,
-    playing_key: Option<TrackKey>,
-    playing_ix: Option<usize>,
-    playing: bool,
-    dim_fading: bool,
-    tile_scrub: ScrubState,
-    rounding_scrub: ScrubState,
-    gap_scrub: ScrubState,
-    dim_scrub: ScrubState,
-    value_edit: panel::ValueEdit,
-    error: Option<SharedString>,
-    resync_box: bool,
-    selection_ids: Vec<i64>,
-    type_ahead: String,
-    type_ahead_at: Option<Instant>,
     focus: FocusHandle,
-    tab_panel: Option<WeakEntity<TabPanel>>,
     last_played: Option<HashMap<i64, i64>>,
     wait: Entity<LibraryWait>,
     _library_changed: Subscription,
@@ -446,10 +414,10 @@ impl GridPanel {
                     } else {
                         this.last_played = None;
                     }
-                    let was = this.playing_ix;
+                    let was = this.core.playing_ix;
                     this.rebuild(cx);
 
-                    if this.config.follow_playing && this.playing_ix != was {
+                    if this.config.follow_playing && this.core.playing_ix != was {
                         this.follow_playing(cx);
                     }
                 }
@@ -508,39 +476,11 @@ impl GridPanel {
         let mut this = GridPanel {
             state,
             config,
+            core: GridCore::new(restore, selection_ids),
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
-            letters: Vec::new(),
             search,
-            selected: HashSet::new(),
-            anchor: None,
-            cursor: None,
-            hovered: None,
-            cross: px(0.),
-            caption_scale: 1.,
-            scroll: VirtualListScrollHandle::new(),
-            flick: FlickState::default(),
-            glide_to: None,
-            restore,
-            letter_hold: None,
-            last_tick: Instant::now(),
-            resume_idle: ResumeIdle::default(),
-            playing_key: None,
-            playing_ix: None,
-            playing: false,
-            dim_fading: false,
-            tile_scrub: ScrubState::default(),
-            rounding_scrub: ScrubState::default(),
-            gap_scrub: ScrubState::default(),
-            dim_scrub: ScrubState::default(),
-            value_edit: panel::ValueEdit::default(),
-            error: None,
-            resync_box: false,
-            selection_ids,
-            type_ahead: String::new(),
-            type_ahead_at: None,
             focus,
-            tab_panel: None,
             last_played: None,
             wait,
             _library_changed,
@@ -566,17 +506,17 @@ impl GridPanel {
             let player = self.state.player.read(cx);
             (player.is_playing(), player.now_playing().map(|now| now.key))
         };
-        if playing != self.playing {
-            self.playing = playing;
-            self.dim_fading = true;
+        if playing != self.core.playing {
+            self.core.playing = playing;
+            self.core.dim_fading = true;
             cx.notify();
         }
-        if path == self.playing_key {
+        if path == self.core.playing_key {
             return;
         }
-        self.playing_key = path;
-        self.playing_ix = self.playing_cell(cx);
-        self.dim_fading = true;
+        self.core.playing_key = path;
+        self.core.playing_ix = self.playing_cell(cx);
+        self.core.dim_fading = true;
         if self.config.follow_playing {
             self.follow_playing(cx);
         }
@@ -584,7 +524,7 @@ impl GridPanel {
     }
 
     fn playing_cell(&self, cx: &App) -> Option<usize> {
-        let key = self.playing_key.as_ref()?;
+        let key = self.core.playing_key.as_ref()?;
         let library = self.state.library.read(cx);
         let id = library.id_for_key(key)?;
         let projection = library.projection()?;
@@ -596,29 +536,29 @@ impl GridPanel {
     }
 
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
-        let Some(cell_ix) = self.playing_ix else {
+        let Some(cell_ix) = self.core.playing_ix else {
             return;
         };
-        self.letter_hold = None;
+        self.core.letter_hold = None;
 
-        self.glide_to = Some(cell_ix / self.lanes());
+        self.core.glide_to = Some(cell_ix / self.lanes());
         cx.notify();
     }
 
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
-        let Some(cell_ix) = self.playing_ix else {
+        let Some(cell_ix) = self.core.playing_ix else {
             return;
         };
-        self.selected = HashSet::from([cell_ix]);
-        self.anchor = Some(cell_ix);
-        self.cursor = Some(cell_ix);
+        self.core.selected = HashSet::from([cell_ix]);
+        self.core.anchor = Some(cell_ix);
+        self.core.cursor = Some(cell_ix);
         self.publish_selection(cx);
         self.follow_playing(cx);
     }
 
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
         if self.config.resume_playing {
-            self.resume_idle.touch(cx, Self::resume_to_playing);
+            self.core.resume_idle.touch(cx, Self::resume_to_playing);
         }
     }
 
@@ -641,18 +581,18 @@ impl GridPanel {
             return;
         }
         self.config.vertical = vertical;
-        self.glide_to = None;
-        self.restore = None;
-        self.cross = px(0.);
+        self.core.glide_to = None;
+        self.core.restore = None;
+        self.core.cross = px(0.);
         cx.notify();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
-        self.selected.clear();
-        self.anchor = None;
-        self.cursor = None;
-        self.hovered = None;
+        self.core.selected.clear();
+        self.core.anchor = None;
+        self.core.cursor = None;
+        self.core.hovered = None;
         self.view = {
             let query = self.effective_query(cx);
             let filter = self.effective_filter(cx);
@@ -708,7 +648,7 @@ impl GridPanel {
         }
         self.sort_cells(cx);
 
-        self.letters.clear();
+        self.core.letters.clear();
         if let Some(projection) = self.state.library.read(cx).projection() {
             let table = match self.config.sort {
                 GridSort::Artist => Some((&projection.album_artist, &projection.album_artists)),
@@ -721,13 +661,13 @@ impl GridPanel {
 
                     let name = table.sort_key(column[row] as usize);
                     let letter = panel::letter_initial(name);
-                    if self.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                        self.letters.push((SharedString::from(letter), ix));
+                    if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
+                        self.core.letters.push((SharedString::from(letter), ix));
                     }
                 }
             }
         }
-        self.playing_ix = self.playing_cell(cx);
+        self.core.playing_ix = self.playing_cell(cx);
         cx.notify();
     }
 
@@ -735,8 +675,9 @@ impl GridPanel {
         if !self.config.letters {
             return None;
         }
-        let first = self.letter_hold.unwrap_or_else(|| self.first_cell());
+        let first = self.core.letter_hold.unwrap_or_else(|| self.first_cell());
         let active = self
+            .core
             .letters
             .iter()
             .rposition(|&(_, ix)| ix <= first)
@@ -744,7 +685,7 @@ impl GridPanel {
         let horizontal = self.axis() == Axis::Horizontal;
         let start = self.config.letters_side == LetterSide::Start;
         let rail = panel::letter_rail(
-            &self.letters,
+            &self.core.letters,
             active,
             horizontal,
             self.config.letters_compact,
@@ -845,14 +786,18 @@ impl GridPanel {
     fn resort_keeping_picks(&mut self, cx: &mut Context<Self>) {
         let start_of = |cells: &[Cell], ix: usize| cells.get(ix).map(|c| c.start);
         let selected: Vec<usize> = self
+            .core
             .selected
             .iter()
             .filter_map(|&ix| start_of(&self.cells, ix))
             .collect();
-        let anchor = self.anchor.and_then(|ix| start_of(&self.cells, ix));
-        let cursor = self.cursor.and_then(|ix| start_of(&self.cells, ix));
-        let hovered = self.hovered.and_then(|ix| start_of(&self.cells, ix));
-        let playing = self.playing_ix.and_then(|ix| start_of(&self.cells, ix));
+        let anchor = self.core.anchor.and_then(|ix| start_of(&self.cells, ix));
+        let cursor = self.core.cursor.and_then(|ix| start_of(&self.cells, ix));
+        let hovered = self.core.hovered.and_then(|ix| start_of(&self.cells, ix));
+        let playing = self
+            .core
+            .playing_ix
+            .and_then(|ix| start_of(&self.cells, ix));
 
         self.sort_cells(cx);
 
@@ -862,14 +807,14 @@ impl GridPanel {
             .enumerate()
             .map(|(ix, cell)| (cell.start, ix))
             .collect();
-        self.selected = selected
+        self.core.selected = selected
             .iter()
             .filter_map(|start| by_start.get(start).copied())
             .collect();
-        self.anchor = anchor.and_then(|start| by_start.get(&start).copied());
-        self.cursor = cursor.and_then(|start| by_start.get(&start).copied());
-        self.hovered = hovered.and_then(|start| by_start.get(&start).copied());
-        self.playing_ix = playing.and_then(|start| by_start.get(&start).copied());
+        self.core.anchor = anchor.and_then(|start| by_start.get(&start).copied());
+        self.core.cursor = cursor.and_then(|start| by_start.get(&start).copied());
+        self.core.hovered = hovered.and_then(|start| by_start.get(&start).copied());
+        self.core.playing_ix = playing.and_then(|start| by_start.get(&start).copied());
     }
 
     fn set_sort(&mut self, sort: GridSort, cx: &mut Context<Self>) {
@@ -877,8 +822,8 @@ impl GridPanel {
             return;
         }
         self.config.sort = sort;
-        self.glide_to = None;
-        self.restore = None;
+        self.core.glide_to = None;
+        self.core.restore = None;
         self.rebuild(cx);
     }
 
@@ -907,7 +852,7 @@ impl GridPanel {
     }
 
     fn refresh_title_bar(&self, cx: &mut App) {
-        if let Some(tabs) = self.tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
+        if let Some(tabs) = self.core.tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
             tabs.update(cx, |_, cx| cx.notify());
         }
     }
@@ -960,33 +905,33 @@ impl GridPanel {
     }
 
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
-        self.cursor = Some(ix);
+        self.core.cursor = Some(ix);
         if modifiers.shift {
-            let anchor = self.anchor.unwrap_or(ix);
+            let anchor = self.core.anchor.unwrap_or(ix);
             let (lo, hi) = (anchor.min(ix), anchor.max(ix));
             if modifiers.secondary() {
-                self.selected.extend(lo..=hi);
+                self.core.selected.extend(lo..=hi);
             } else {
-                self.selected = (lo..=hi).collect();
+                self.core.selected = (lo..=hi).collect();
             }
-            if self.anchor.is_none() {
-                self.anchor = Some(anchor);
+            if self.core.anchor.is_none() {
+                self.core.anchor = Some(anchor);
             }
         } else if modifiers.secondary() {
-            if !self.selected.insert(ix) {
-                self.selected.remove(&ix);
+            if !self.core.selected.insert(ix) {
+                self.core.selected.remove(&ix);
             }
-            self.anchor = Some(ix);
+            self.core.anchor = Some(ix);
         } else {
-            self.selected = HashSet::from([ix]);
-            self.anchor = Some(ix);
+            self.core.selected = HashSet::from([ix]);
+            self.core.anchor = Some(ix);
         }
         self.publish_selection(cx);
         cx.notify();
     }
 
     fn publish_selection(&mut self, cx: &mut Context<Self>) {
-        let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
+        let mut ixs: Vec<usize> = self.core.selected.iter().copied().collect();
         ixs.sort_unstable();
         let ids: Vec<i64> = ixs.iter().flat_map(|&ix| self.ids_for(ix, cx)).collect();
         let source = cx.entity_id();
@@ -1030,7 +975,7 @@ impl GridPanel {
                 let Some(text) = &keystroke.key_char else {
                     return;
                 };
-                if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
+                if text == " " && !panel::type_ahead_live(self.core.type_ahead_at) {
                     return;
                 }
                 // Stop here so the text doesn't also fire the workspace's space-bound TogglePlayback.
@@ -1041,11 +986,11 @@ impl GridPanel {
     }
 
     fn play_cursor(&mut self, cx: &mut Context<Self>) {
-        let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
+        let mut ixs: Vec<usize> = self.core.selected.iter().copied().collect();
         ixs.sort_unstable();
         if ixs.len() > 1 {
             self.play_many(ixs, cx);
-        } else if let Some(ix) = self.cursor.or_else(|| ixs.first().copied()) {
+        } else if let Some(ix) = self.core.cursor.or_else(|| ixs.first().copied()) {
             self.play(ix, cx);
         }
     }
@@ -1054,15 +999,15 @@ impl GridPanel {
         if ix >= self.cells.len() {
             return;
         }
-        self.cursor = Some(ix);
+        self.core.cursor = Some(ix);
         if extend {
-            let anchor = self.anchor.unwrap_or(ix);
+            let anchor = self.core.anchor.unwrap_or(ix);
             let (lo, hi) = (anchor.min(ix), anchor.max(ix));
-            self.selected = (lo..=hi).collect();
-            self.anchor = Some(anchor);
+            self.core.selected = (lo..=hi).collect();
+            self.core.anchor = Some(anchor);
         } else {
-            self.selected = HashSet::from([ix]);
-            self.anchor = Some(ix);
+            self.core.selected = HashSet::from([ix]);
+            self.core.anchor = Some(ix);
         }
         self.publish_selection(cx);
         self.scroll_to_cell(ix, cx);
@@ -1073,7 +1018,7 @@ impl GridPanel {
         if len == 0 {
             return;
         }
-        let target = match self.cursor {
+        let target = match self.core.cursor {
             None if delta >= 0 => 0,
             None => len - 1,
             Some(cursor) => (cursor as isize + delta).clamp(0, len as isize - 1) as usize,
@@ -1085,19 +1030,19 @@ impl GridPanel {
         if self.cells.is_empty() {
             return;
         }
-        self.selected = (0..self.cells.len()).collect();
-        self.anchor = Some(0);
+        self.core.selected = (0..self.cells.len()).collect();
+        self.core.anchor = Some(0);
         self.publish_selection(cx);
         cx.notify();
     }
 
     fn deselect(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
+        if self.core.selected.is_empty() {
             return;
         }
-        self.selected.clear();
-        self.anchor = None;
-        self.cursor = None;
+        self.core.selected.clear();
+        self.core.anchor = None;
+        self.core.cursor = None;
         self.publish_selection(cx);
         cx.notify();
     }
@@ -1115,7 +1060,11 @@ impl GridPanel {
     }
 
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
-        let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
+        let grown = panel::type_ahead_grow(
+            &mut self.core.type_ahead,
+            &mut self.core.type_ahead_at,
+            text,
+        );
 
         panel::type_ahead_fade(cx);
         cx.notify();
@@ -1123,9 +1072,15 @@ impl GridPanel {
         if len == 0 {
             return;
         }
-        let needle = self.type_ahead.to_lowercase();
+        let needle = self.core.type_ahead.to_lowercase();
         let pin = Self::type_ahead_pin(&needle);
-        let anchor = self.selected.iter().copied().min().or(self.anchor);
+        let anchor = self
+            .core
+            .selected
+            .iter()
+            .copied()
+            .min()
+            .or(self.core.anchor);
         let start = match anchor {
             Some(ix) if grown => ix,
             Some(ix) => ix + 1,
@@ -1140,26 +1095,26 @@ impl GridPanel {
             })
         };
         if let Some(ix) = hit {
-            self.selected = HashSet::from([ix]);
-            self.anchor = Some(ix);
-            self.cursor = Some(ix);
+            self.core.selected = HashSet::from([ix]);
+            self.core.anchor = Some(ix);
+            self.core.cursor = Some(ix);
             self.publish_selection(cx);
             self.scroll_to_cell(ix, cx);
         }
     }
 
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.type_ahead.is_empty() {
+        if self.core.type_ahead.is_empty() {
             return false;
         }
-        self.type_ahead.clear();
-        self.type_ahead_at = None;
+        self.core.type_ahead.clear();
+        self.core.type_ahead_at = None;
         cx.notify();
         true
     }
 
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
-        if self.type_ahead.is_empty() {
+        if self.core.type_ahead.is_empty() {
             return;
         }
         let len = self.cells.len();
@@ -1167,9 +1122,15 @@ impl GridPanel {
             return;
         }
         cx.notify();
-        let needle = self.type_ahead.to_lowercase();
+        let needle = self.core.type_ahead.to_lowercase();
         let pin = Self::type_ahead_pin(&needle);
-        let anchor = self.selected.iter().copied().min().or(self.anchor);
+        let anchor = self
+            .core
+            .selected
+            .iter()
+            .copied()
+            .min()
+            .or(self.core.anchor);
         let hit = {
             let library = self.state.library.read(cx);
             library.projection().and_then(|projection| {
@@ -1178,9 +1139,9 @@ impl GridPanel {
             })
         };
         if let Some(ix) = hit {
-            self.selected = HashSet::from([ix]);
-            self.anchor = Some(ix);
-            self.cursor = Some(ix);
+            self.core.selected = HashSet::from([ix]);
+            self.core.anchor = Some(ix);
+            self.core.cursor = Some(ix);
             self.publish_selection(cx);
             self.scroll_to_cell(ix, cx);
         }
@@ -1216,20 +1177,20 @@ impl GridPanel {
     }
 
     fn scroll_to_cell(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.letter_hold = None;
+        self.core.letter_hold = None;
         self.scroll_to_cell_with(ix, ScrollStrategy::Center, cx);
     }
 
     fn scroll_to_letter(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.letter_hold = Some(ix);
+        self.core.letter_hold = Some(ix);
         self.scroll_to_cell_with(ix, ScrollStrategy::Top, cx);
     }
 
     fn scroll_to_cell_with(&mut self, ix: usize, strategy: ScrollStrategy, cx: &mut Context<Self>) {
-        self.glide_to = None;
-        self.restore = None;
+        self.core.glide_to = None;
+        self.core.restore = None;
         let line = ix / self.lanes();
-        self.scroll.scroll_to_item(line, strategy);
+        self.core.scroll.scroll_to_item(line, strategy);
         cx.notify();
     }
 
@@ -1246,20 +1207,20 @@ impl GridPanel {
         let result = self.state.library.read(cx).keys_for(&ids);
         match result {
             Ok(keys) => {
-                self.error = None;
+                self.core.error = None;
                 self.state
                     .player
                     .update(cx, |player, cx| player.play(keys, cx));
             }
             Err(e) => {
-                self.error = Some(crate::catalog::read_failed(e));
+                self.core.error = Some(crate::catalog::read_failed(e));
                 cx.notify();
             }
         }
     }
 
     fn caption_height(&self) -> f32 {
-        self.config.caption_height() * self.caption_scale
+        self.config.caption_height() * self.core.caption_scale
     }
 
     fn warm_last_played(&mut self, cx: &App) {
@@ -1268,7 +1229,7 @@ impl GridPanel {
 
     fn wall(&self) -> WallLayout {
         WallLayout {
-            cross: self.cross,
+            cross: self.core.cross,
             tile: self.config.tile,
             gap: self.config.gap,
             labels: self.config.labels,
@@ -1277,9 +1238,9 @@ impl GridPanel {
             dim_playing: self.config.dim_playing,
             dim_always: self.config.dim_always,
             desaturate_playing: self.config.desaturate_playing,
-            hovered: self.hovered,
-            playing_ix: self.playing_ix,
-            playing: self.playing,
+            hovered: self.core.hovered,
+            playing_ix: self.core.playing_ix,
+            playing: self.core.playing,
             fallback_lanes: FALLBACK_COLS,
             label_h: Some(self.caption_height()),
         }
@@ -1299,8 +1260,8 @@ impl GridPanel {
 
     fn first_cell(&self) -> usize {
         self.wall().first_cell(
-            self.restore,
-            self.scroll.base_handle().offset(),
+            self.core.restore,
+            self.core.scroll.base_handle().offset(),
             self.cells.len(),
         )
     }
@@ -1369,10 +1330,10 @@ impl GridPanel {
             .rounded(radius)
             .bg(palette::bg_elevated())
             .child(content)
-            .when(!labels && self.hovered == Some(ix), |d| {
+            .when(!labels && self.core.hovered == Some(ix), |d| {
                 d.child(self.label(ix, cx))
             })
-            .when(self.selected.contains(&ix), |d| {
+            .when(self.core.selected.contains(&ix), |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1391,17 +1352,17 @@ impl GridPanel {
             .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let target = hovered.then_some(ix);
-                if this.hovered != target && (this.hovered == Some(ix) || *hovered) {
-                    this.hovered = target;
+                if this.core.hovered != target && (this.core.hovered == Some(ix) || *hovered) {
+                    this.core.hovered = target;
 
-                    this.dim_fading = true;
+                    this.core.dim_fading = true;
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                    if this.flick.scrolled() {
+                    if this.core.flick.scrolled() {
                         return;
                     }
                     this.focus.focus(window);
@@ -1639,9 +1600,15 @@ impl GridPanel {
 
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
-        let measured = self.scroll.base_handle().bounds().size.along(axis.invert());
-        if measured > px(0.) && measured != self.cross {
-            self.cross = measured;
+        let measured = self
+            .core
+            .scroll
+            .base_handle()
+            .bounds()
+            .size
+            .along(axis.invert());
+        if measured > px(0.) && measured != self.core.cross {
+            self.core.cross = measured;
             cx.notify();
         }
         let lanes = self.lanes();
@@ -1694,7 +1661,7 @@ impl QueryFilter for GridPanel {
             source: self.config.query_source,
             query: &self.config.query,
             box_shown: self.config.search,
-            selection_ids: &self.selection_ids,
+            selection_ids: &self.core.selection_ids,
         }
     }
 
@@ -1703,8 +1670,8 @@ impl QueryFilter for GridPanel {
             source: &mut self.config.query_source,
             query: &mut self.config.query,
             box_shown: &mut self.config.search,
-            resync: &mut self.resync_box,
-            selection_ids: &mut self.selection_ids,
+            resync: &mut self.core.resync_box,
+            selection_ids: &mut self.core.selection_ids,
         }
     }
 
@@ -1778,14 +1745,14 @@ impl Panel for GridPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tab_panel = Some(tab_panel.clone());
+        self.core.tab_panel = Some(tab_panel.clone());
         self.state
             .tab_hosts
             .update(cx, |hosts, _| hosts.report(tab_panel));
     }
 
     fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.tab_panel = None;
+        self.core.tab_panel = None;
     }
 
     fn toolbar_buttons(
@@ -1963,13 +1930,18 @@ impl Panel for GridPanel {
             window,
             cx,
         );
-        let menu =
-            panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
+        let menu = panel_settings::rename_item(
+            menu,
+            &cx.entity(),
+            self.core.tab_panel.clone(),
+            window,
+            cx,
+        );
         let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
         let menu = panel::duplicate_item(
             menu,
             &cx.entity(),
-            self.tab_panel.clone(),
+            self.core.tab_panel.clone(),
             |this, window, cx| {
                 let (state, config) = {
                     let panel = this.read(cx);
@@ -1981,7 +1953,7 @@ impl Panel for GridPanel {
         panel::popout_item(
             menu,
             &cx.entity(),
-            self.tab_panel.clone(),
+            self.core.tab_panel.clone(),
             self.state.clone(),
             window,
         )
@@ -1997,28 +1969,28 @@ impl Render for GridPanel {
 
 impl GridPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.resync_box {
-            self.resync_box = false;
+        if self.core.resync_box {
+            self.core.resync_box = false;
             self.sync_query_box(window, cx);
         }
 
-        self.caption_scale = palette::row_scale();
+        self.core.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
         let side = self.tile_side();
 
-        let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
-        self.last_tick = Instant::now();
+        let dt = self.core.last_tick.elapsed().as_secs_f32().min(0.05);
+        self.core.last_tick = Instant::now();
         let still = rox_core::settings::reduce_motion();
-        if let Some(d) = self.flick.coast(dt, still) {
-            let base = self.scroll.base_handle().clone();
+        if let Some(d) = self.core.flick.coast(dt, still) {
+            let base = self.core.scroll.base_handle().clone();
             let offset = base.offset().apply_along(axis, |v| v + px(d));
             base.set_offset(offset);
             window.request_animation_frame();
         }
-        if let Some(line) = self.glide_to {
-            let handle = self.scroll.base_handle().clone();
+        if let Some(line) = self.core.glide_to {
+            let handle = self.core.scroll.base_handle().clone();
             let arrived = match panel::glide_target_axis(&handle, axis, line, line_count) {
                 Some(target) if self.config.smooth_follow && !still => {
                     !panel::glide_step_axis(&handle, axis, target, dt)
@@ -2027,23 +1999,23 @@ impl GridPanel {
                 None => false,
             };
             if arrived {
-                self.glide_to = None;
+                self.core.glide_to = None;
             } else {
                 window.request_animation_frame();
             }
         }
 
-        if let Some(cell) = self.restore
-            && self.glide_to.is_none()
+        if let Some(cell) = self.core.restore
+            && self.core.glide_to.is_none()
             && !self.cells.is_empty()
-            && self.cross > px(0.)
+            && self.core.cross > px(0.)
         {
             let line = (cell / lanes).min(line_count.saturating_sub(1));
-            self.scroll.scroll_to_item(line, ScrollStrategy::Top);
-            self.restore = None;
+            self.core.scroll.scroll_to_item(line, ScrollStrategy::Top);
+            self.core.restore = None;
         }
 
-        if self.dim_fading {
+        if self.core.dim_fading {
             let step = if still {
                 1.0
             } else {
@@ -2063,13 +2035,14 @@ impl GridPanel {
                     current + diff * step
                 });
             }
-            self.dim_fading = fading;
+            self.core.dim_fading = fading;
             if fading {
                 window.request_animation_frame();
             }
         }
 
         let headerless = self
+            .core
             .tab_panel
             .as_ref()
             .and_then(|tabs| tabs.upgrade())
@@ -2081,8 +2054,8 @@ impl GridPanel {
             .bg(palette::bg_root())
             .track_focus(&self.focus)
             .key_context(panel::panel_nav_context(
-                &self.type_ahead,
-                self.type_ahead_at,
+                &self.core.type_ahead,
+                self.core.type_ahead_at,
             ))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
@@ -2144,12 +2117,12 @@ impl GridPanel {
                     })
                 }
             }
-            .track_scroll(&self.scroll)
+            .track_scroll(&self.core.scroll)
             .gap(px(self.config.gap))
             .size_full();
             let scrollbar = match axis {
-                Axis::Vertical => Scrollbar::vertical(&self.scroll),
-                Axis::Horizontal => Scrollbar::horizontal(&self.scroll),
+                Axis::Vertical => Scrollbar::vertical(&self.core.scroll),
+                Axis::Horizontal => Scrollbar::horizontal(&self.core.scroll),
             };
             div()
                 .flex_1()
@@ -2160,16 +2133,16 @@ impl GridPanel {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         window.focus(&this.focus);
-                        this.glide_to = None;
-                        this.restore = None;
-                        this.letter_hold = None;
-                        this.flick.begin(event.position.along(axis));
+                        this.core.glide_to = None;
+                        this.core.restore = None;
+                        this.core.letter_hold = None;
+                        this.core.flick.begin(event.position.along(axis));
                         this.touch_resume(cx);
                         cx.notify();
                     }),
                 )
                 .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
-                    this.letter_hold = None;
+                    this.core.letter_hold = None;
                     this.touch_resume(cx);
                 }))
                 // gpui never cross-maps a plain wheel's y onto x while both overflow axes are Scroll.
@@ -2180,10 +2153,10 @@ impl GridPanel {
                         if delta.x != px(0.) || delta.y == px(0.) {
                             return;
                         }
-                        this.glide_to = None;
-                        this.restore = None;
-                        this.letter_hold = None;
-                        let base = this.scroll.base_handle().clone();
+                        this.core.glide_to = None;
+                        this.core.restore = None;
+                        this.core.letter_hold = None;
+                        let base = this.core.scroll.base_handle().clone();
                         let offset = base.offset().apply_along(Axis::Horizontal, |x| x + delta.y);
                         base.set_offset(offset);
                         cx.notify();
@@ -2194,8 +2167,8 @@ impl GridPanel {
                 // them, since it also runs during layout.
                 .child(
                     canvas(|_, _, _| (), {
-                        let flick = self.flick.clone();
-                        let scroll = self.scroll.clone();
+                        let flick = self.core.flick.clone();
+                        let scroll = self.core.scroll.clone();
                         let weak = cx.entity().downgrade();
                         move |_, _, window, _| {
                             let scroll = scroll.clone();
@@ -2215,8 +2188,8 @@ impl GridPanel {
                 )
                 .child(div().absolute().inset_0().child(scrollbar))
                 .children(panel::type_ahead_overlay(
-                    &self.type_ahead,
-                    self.type_ahead_at,
+                    &self.core.type_ahead,
+                    self.core.type_ahead_at,
                 ))
                 .context_menu({
                     let weak = cx.entity().downgrade();
@@ -2224,18 +2197,18 @@ impl GridPanel {
                         let Some(this) = weak.upgrade() else {
                             return menu;
                         };
-                        let Some(ix) = this.read(cx).hovered else {
+                        let Some(ix) = this.read(cx).core.hovered else {
                             return this
                                 .update(cx, |this, cx| this.dropdown_menu(menu, window, cx));
                         };
                         let ixs = this.update(cx, |this, cx| {
-                            if !this.selected.contains(&ix) {
-                                this.selected = HashSet::from([ix]);
-                                this.anchor = Some(ix);
+                            if !this.core.selected.contains(&ix) {
+                                this.core.selected = HashSet::from([ix]);
+                                this.core.anchor = Some(ix);
                                 this.publish_selection(cx);
                                 cx.notify();
                             }
-                            let mut ixs: Vec<usize> = this.selected.iter().copied().collect();
+                            let mut ixs: Vec<usize> = this.core.selected.iter().copied().collect();
                             ixs.sort_unstable();
                             ixs
                         });
@@ -2316,7 +2289,7 @@ impl GridPanel {
             None => content,
         };
         root.child(content)
-            .when_some(self.error.clone(), |d, error| {
+            .when_some(self.core.error.clone(), |d, error| {
                 d.child(
                     div()
                         .px(tokens::SPACE_SM)

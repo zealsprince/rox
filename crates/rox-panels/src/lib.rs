@@ -10,6 +10,7 @@ pub mod filter;
 pub mod folder_tree;
 pub mod genre_grid;
 pub mod grid;
+mod grid_core;
 pub mod health_widget;
 pub mod history;
 pub mod library;

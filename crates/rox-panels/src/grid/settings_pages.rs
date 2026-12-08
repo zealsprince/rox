@@ -15,7 +15,7 @@ impl PanelSettings for GridPanel {
 
     fn set_custom_title(&mut self, title: Option<String>, cx: &mut Context<Self>) {
         self.config.chrome.title = title;
-        panel::refresh_tab_panel(&self.tab_panel, cx);
+        panel::refresh_tab_panel(&self.core.tab_panel, cx);
         cx.notify();
     }
 
@@ -123,7 +123,7 @@ impl PanelSettings for GridPanel {
                         self.config.dim_playing,
                         |this: &mut Self, on, cx| {
                             this.config.dim_playing = on;
-                            this.dim_fading = true;
+                            this.core.dim_fading = true;
                             cx.notify();
                         },
                         cx,
@@ -134,13 +134,13 @@ impl PanelSettings for GridPanel {
                         "grid-dim-amount",
                         &["brightness"],
                         settings_ui::scalar(
-                            &self.dim_scrub,
-                            &self.value_edit,
+                            &self.core.dim_scrub,
+                            &self.core.value_edit,
                             self.config.dim,
                             settings_ui::span(0., TILE_DIM_MAX, "%").hard(),
                             |this: &mut Self, value, cx| {
                                 this.config.dim = value;
-                                this.dim_fading = true;
+                                this.core.dim_fading = true;
                                 cx.notify();
                             },
                             cx,
@@ -167,7 +167,7 @@ impl PanelSettings for GridPanel {
                             self.config.dim_always,
                             |this: &mut Self, on, cx| {
                                 this.config.dim_always = on;
-                                this.dim_fading = true;
+                                this.core.dim_fading = true;
                                 cx.notify();
                             },
                             cx,
@@ -311,8 +311,8 @@ impl PanelSettings for GridPanel {
                     "grid-tile-size",
                     &["size"],
                     settings_ui::scalar(
-                        &self.tile_scrub,
-                        &self.value_edit,
+                        &self.core.tile_scrub,
+                        &self.core.value_edit,
                         self.config.tile,
                         settings_ui::span(TILE_MIN, TILE_MAX, " px"),
                         |this: &mut Self, value, cx| {
@@ -326,8 +326,8 @@ impl PanelSettings for GridPanel {
                     "grid-gap",
                     &["spacing"],
                     settings_ui::scalar(
-                        &self.gap_scrub,
-                        &self.value_edit,
+                        &self.core.gap_scrub,
+                        &self.core.value_edit,
                         self.config.gap,
                         settings_ui::span(0., TILE_GAP_MAX, " px"),
                         |this: &mut Self, value, cx| {
@@ -341,8 +341,8 @@ impl PanelSettings for GridPanel {
                     rox_i18n::t!("library-art-rounding"),
                     Some(rox_i18n::t!("grid-art-rounding-description")),
                     settings_ui::scalar(
-                        &self.rounding_scrub,
-                        &self.value_edit,
+                        &self.core.rounding_scrub,
+                        &self.core.value_edit,
                         rounding,
                         settings_ui::span(0., TILE_ROUNDING_MAX, "%").hard(),
                         |this: &mut Self, value, cx| {

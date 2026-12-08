@@ -37,10 +37,11 @@ fn open_unheld(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// A transaction that reads before it writes. Deferred, the upgrade to the write lock gets
-/// SQLITE_BUSY at once while another connection writes: SQLite never runs the busy handler for
-/// it. During a scan that dropped a fifth of the heart toggles and half the playlist adds.
-/// Immediate takes the write lock at BEGIN, so it waits like any single write.
+/// Every write transaction opens here. Deferred, one that reads before its first write gets
+/// SQLITE_BUSY at the upgrade at once while another connection writes: SQLite never runs the busy
+/// handler for it. During a scan that dropped a fifth of the heart toggles and half the playlist
+/// adds. Some read first only on some inputs, as `insert_batch` does once a measured gain exists,
+/// so none of them is left deferred. Immediate takes the write lock at BEGIN and waits for it.
 pub fn write_transaction(conn: &mut Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
 }
@@ -188,7 +189,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
         [crate::replaygain::Source::Measured.code()],
         |r| r.get::<_, i64>(0),
     )? == 1;
-    let tx = conn.transaction()?;
+    let tx = write_transaction(conn)?;
     {
         let mut stmt = tx.prepare_cached(&format!(
             "INSERT INTO tracks
@@ -479,7 +480,7 @@ pub fn rename_within(conn: &mut Connection, from: &Path, to: &Path) -> rusqlite:
     if moving.is_empty() {
         return Ok(0);
     }
-    let tx = conn.transaction()?;
+    let tx = write_transaction(conn)?;
     {
         let mut upd = tx.prepare_cached("UPDATE tracks SET path = ?2 WHERE id = ?1")?;
         for (id, old) in &moving {
@@ -513,7 +514,7 @@ pub fn prune_missing(
         return Ok(0);
     }
     let mut removed = 0;
-    let tx = conn.transaction()?;
+    let tx = write_transaction(conn)?;
     {
         let mut del =
             tx.prepare_cached("DELETE FROM tracks WHERE source = 'local' AND path = ?1")?;
@@ -733,7 +734,7 @@ pub fn upsert_source_rows(
     source: &str,
     rows: &[TrackRow],
 ) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = write_transaction(conn)?;
     upsert_source_rows_in(&tx, source, rows)?;
     tx.commit()
 }

@@ -91,7 +91,7 @@ pub fn pick(
         return Ok(Vec::new());
     }
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     upsert(&tx, source, tracks)?;
     hold(&tx, source, PICKED, tracks)?;
     playlists::reattach(&tx)?;
@@ -121,7 +121,7 @@ pub fn save(
         return Ok(Vec::new());
     }
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     upsert(&tx, source, tracks)?;
     {
         let mut insert = tx.prepare_cached(
@@ -151,7 +151,7 @@ pub fn save(
 pub fn unsave(conn: &mut Connection, source: &str, paths: &[String]) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     {
         let mut delete =
             tx.prepare_cached("DELETE FROM source_saved WHERE source = ?1 AND path = ?2")?;
@@ -382,7 +382,7 @@ pub fn set_collection(
 ) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     upsert(&tx, source, tracks)?;
     tx.execute(
         "DELETE FROM source_members WHERE source = ?1 AND collection = ?2",
@@ -410,7 +410,7 @@ pub fn drop_collection(
 ) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     tx.execute(
         "DELETE FROM source_members WHERE source = ?1 AND collection = ?2",
         params![source, collection],
@@ -432,7 +432,7 @@ pub fn drop_collection(
 pub fn remove_track(conn: &mut Connection, source: &str, path: &str) -> rusqlite::Result<()> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     tx.execute(
         "DELETE FROM source_members WHERE source = ?1 AND path = ?2",
         params![source, path],
@@ -455,7 +455,7 @@ pub fn remove_track(conn: &mut Connection, source: &str, path: &str) -> rusqlite
 pub fn remove_source(conn: &mut Connection, source: &str) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     tx.execute("DELETE FROM source_members WHERE source = ?1", [source])?;
     tx.execute("DELETE FROM source_saved WHERE source = ?1", [source])?;
     let removed = tx.execute("DELETE FROM tracks WHERE source = ?1", [source])?;
@@ -593,7 +593,7 @@ pub fn keep_go_to(
 ) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     let mut wrote = 0;
     {
         let mut stmt = tx.prepare_cached(

@@ -110,7 +110,7 @@ pub fn upsert_many(
     model: &str,
     rows: &[(i64, Vec<f32>)],
 ) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     for (id, vec) in rows {
         upsert(&tx, *id, model, vec)?;
     }

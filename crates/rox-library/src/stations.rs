@@ -26,7 +26,7 @@ pub struct Heard {
 pub fn put(conn: &mut Connection, stations: &[Station]) -> rusqlite::Result<()> {
     let rows: Vec<TrackRow> = stations.iter().map(row_for).collect();
 
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     store::upsert_source_rows_in(&tx, SOURCE, &rows)?;
     crate::listens::reattach(&tx)?;
     tx.commit()

@@ -292,7 +292,7 @@ pub fn rename(conn: &Connection, id: i64, name: &str, now: i64) -> rusqlite::Res
 }
 
 pub fn delete(conn: &mut Connection, id: i64) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id])?;
     tx.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
     tx.commit()
@@ -534,7 +534,7 @@ pub fn reorder(
     member_ids: &[i64],
     now: i64,
 ) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::store::write_transaction(conn)?;
     {
         let mut stmt = tx.prepare_cached(
             "UPDATE playlist_tracks SET position = ?2 WHERE id = ?1 AND playlist_id = ?3",

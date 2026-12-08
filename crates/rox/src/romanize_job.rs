@@ -382,7 +382,7 @@ fn run(db_path: &Path, work: Vec<Item>, progress: &Progress) -> Result<usize, St
         if !progress.keep_going() {
             break;
         }
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = rox_library::store::write_transaction(&mut conn).map_err(|e| e.to_string())?;
         for item in batch {
             if !progress.keep_going() {
                 break;

@@ -2085,3 +2085,26 @@ fn maintenance_writes_wait_for_a_held_lock() {
     });
     lands_after_the_holder(&path, || crate::unknown::adopt(&mut conn, kept, kept));
 }
+
+#[test]
+fn a_scan_batch_waits_for_a_held_lock_once_a_measured_gain_exists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("library.db");
+    let mut conn = open(&path).unwrap();
+    init_schema(&conn).unwrap();
+    let measured = test_track(&conn, "/m/a/measured.flac");
+    conn.execute(
+        "UPDATE tracks SET rg_source = ?2 WHERE id = ?1",
+        rusqlite::params![measured, crate::replaygain::Source::Measured.code()],
+    )
+    .unwrap();
+
+    // An album row with no gain of its own makes the batch ask whether it's new before inserting.
+    let batch = [row("/m/b/new.flac", "Muse", "Absolution", 1)];
+    lands_after_the_holder(&path, || insert_batch(&mut conn, &batch));
+    assert!(
+        id_for_path(&conn, "local", "/m/b/new.flac")
+            .unwrap()
+            .is_some()
+    );
+}

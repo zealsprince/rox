@@ -52,7 +52,7 @@ pub fn set_measured_replaygain(
     conn: &mut Connection,
     measured: &[(&str, crate::replaygain::ReplayGain)],
 ) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = super::write_transaction(conn)?;
     let mut written = 0;
     {
         let mut stmt = tx.prepare_cached(
@@ -110,7 +110,7 @@ pub fn bpm_missing(conn: &Connection, retry_refused: bool) -> rusqlite::Result<V
 }
 
 pub fn set_refused_bpm(conn: &mut Connection, refused: &[(&str, u16)]) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = super::write_transaction(conn)?;
     let mut written = 0;
     {
         let mut stmt = tx.prepare_cached(
@@ -133,7 +133,7 @@ pub fn set_measured_bpm(
     conn: &mut Connection,
     measured: &[(&str, u16, f32)],
 ) -> rusqlite::Result<usize> {
-    let tx = conn.transaction()?;
+    let tx = super::write_transaction(conn)?;
     let mut written = 0;
     {
         let mut stmt = tx.prepare_cached(

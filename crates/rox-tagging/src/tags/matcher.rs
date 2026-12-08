@@ -14,7 +14,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers::{self, MetadataCandidate, TrackQuery};
 use rox_panel_kit::PlaceholderKey as _;
-use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, section};
+use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::player::fmt_time;
@@ -694,17 +694,7 @@ impl TagMatch {
 
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let blocker = self.blocker();
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
+        window_footer()
             .child(match blocker {
                 Some(reason) => div()
                     .text_xs()
@@ -713,11 +703,7 @@ impl TagMatch {
                 None => div(),
             })
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
+                footer_buttons()
                     .child(settings_ui::small_button(
                         rox_i18n::t!("dialog-apply"),
                         icons::CHECK,

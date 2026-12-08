@@ -1,5 +1,7 @@
 use super::*;
 
+use rox_panel_kit::ui::{footer_buttons, window_footer};
+
 impl TagEditor {
     pub(super) fn additional_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let additional = self.additional.as_ref()?;
@@ -355,40 +357,24 @@ impl TagEditor {
                 .into_any_element(),
             }
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
-            .child(hint)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("dialog-save"),
-                        icons::CHECK,
-                        !self.savable(),
-                        cx.listener(|this, _, window, cx| this.save(window, cx)),
-                    ))
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("settings-common-cancel"),
-                        icons::CLOSE,
-                        false,
-                        cx.listener(|this, _, window, cx| {
-                            this.persist_frame(window, cx);
-                            window.remove_window();
-                        }),
-                    )),
-            )
+        window_footer().child(hint).child(
+            footer_buttons()
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("dialog-save"),
+                    icons::CHECK,
+                    !self.savable(),
+                    cx.listener(|this, _, window, cx| this.save(window, cx)),
+                ))
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("settings-common-cancel"),
+                    icons::CLOSE,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.persist_frame(window, cx);
+                        window.remove_window();
+                    }),
+                )),
+        )
     }
 
     fn form_body(&self, cx: &mut Context<Self>) -> Div {

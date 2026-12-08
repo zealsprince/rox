@@ -16,7 +16,9 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::writer::Field;
 use rox_panel_api::panel::{self, AppState};
-use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section};
+use rox_panel_kit::ui::{
+    self as settings_ui, Seg, footer_buttons, kbd_line, section, window_footer,
+};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 use crate::convert::{self, Custom, Entry, Format, Preset, Row, Span};
@@ -769,40 +771,24 @@ impl ConvertDialog {
             .text_xs()
             .into_any_element(),
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
-            .child(hint)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("convert-dialog-convert-button"),
-                        icons::AUDIO_LINES,
-                        !ready,
-                        cx.listener(|this, _, window, cx| this.convert(window, cx)),
-                    ))
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("settings-common-cancel"),
-                        icons::CLOSE,
-                        false,
-                        cx.listener(|this, _, window, cx| {
-                            this.persist_frame(window, cx);
-                            window.remove_window();
-                        }),
-                    )),
-            )
+        window_footer().child(hint).child(
+            footer_buttons()
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("convert-dialog-convert-button"),
+                    icons::AUDIO_LINES,
+                    !ready,
+                    cx.listener(|this, _, window, cx| this.convert(window, cx)),
+                ))
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("settings-common-cancel"),
+                    icons::CLOSE,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.persist_frame(window, cx);
+                        window.remove_window();
+                    }),
+                )),
+        )
     }
 }
 

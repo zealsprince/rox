@@ -17,7 +17,9 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers;
 use rox_panel_api::panel::AppState;
-use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, Seg, kbd_line, section};
+use rox_panel_kit::ui::{
+    self as settings_ui, SECTION_GAP, Seg, footer_buttons, kbd_line, section, window_footer,
+};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
@@ -678,37 +680,21 @@ impl CoverEditor {
             .text_xs()
             .into_any_element(),
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
-            .child(hint)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("dialog-save"),
-                        icons::CHECK,
-                        self.saving || self.baselines.is_none(),
-                        cx.listener(|this, _, window, cx| this.save(window, cx)),
-                    ))
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("settings-common-cancel"),
-                        icons::CLOSE,
-                        false,
-                        cx.listener(|_, _, window, _| window.remove_window()),
-                    )),
-            )
+        window_footer().child(hint).child(
+            footer_buttons()
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("dialog-save"),
+                    icons::CHECK,
+                    self.saving || self.baselines.is_none(),
+                    cx.listener(|this, _, window, cx| this.save(window, cx)),
+                ))
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("settings-common-cancel"),
+                    icons::CLOSE,
+                    false,
+                    cx.listener(|_, _, window, _| window.remove_window()),
+                )),
+        )
     }
 
     fn slot_card(&self, slot: usize, cx: &mut Context<Self>) -> Div {

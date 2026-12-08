@@ -25,7 +25,7 @@ use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::suggest;
 use rox_panel_kit::PlaceholderKey as _;
-use rox_panel_kit::ui::{MIN_SIZE, checkbox, section, small_button};
+use rox_panel_kit::ui::{MIN_SIZE, checkbox, section, small_button, window_footer};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::LibraryEvent;
 use rox_services::thumbs::Thumb;
@@ -1134,17 +1134,7 @@ impl GenreTagger {
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let can_undo = self.undo.is_some() && !self.applying;
         let can_skip = self.mode == Mode::Queue && !self.applying && self.subject.is_some();
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
+        window_footer()
             .child(div().flex_1().min_w_0().text_xs().map(|d| {
                 if self.applying {
                     let (done, total) = self.progress;

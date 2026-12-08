@@ -16,7 +16,9 @@ use rox_library::writer::{self, Edit};
 
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_panel_kit::ui::{MIN_SIZE, Seg, checkbox, kbd_line, section, small_button};
+use rox_panel_kit::ui::{
+    MIN_SIZE, Seg, checkbox, footer_buttons, kbd_line, section, small_button, window_footer,
+};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
@@ -648,17 +650,7 @@ impl TagRepair {
             .text_xs()
             .into_any_element()
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
+        window_footer()
             .child(
                 div()
                     .flex()
@@ -685,12 +677,8 @@ impl TagRepair {
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                footer_buttons()
                     .flex_none()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
                     .child(
                         small_button(
                             rox_i18n::t!("tags-repair-repair-button", count = count as u64),

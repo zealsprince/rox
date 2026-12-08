@@ -905,6 +905,27 @@ impl RenderOnce for DialogButton {
     }
 }
 
+/// The bar along a tool window's bottom edge: a hint or status on the left, the buttons on the
+/// right.
+pub fn window_footer() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(tokens::SPACE_SM)
+        .px(tokens::SPACE_MD)
+        .py(tokens::SPACE_SM)
+        .border_t_1()
+        .border_color(palette::border())
+        .bg(palette::bg_panel())
+}
+
+/// The button group at the right of `window_footer`.
+pub fn footer_buttons() -> Div {
+    div().flex().flex_row().items_center().gap(tokens::SPACE_SM)
+}
+
 pub fn dialog_card(
     id: impl Into<ElementId>,
     body: impl IntoElement,

@@ -12,7 +12,9 @@ use rox_core::settings::lyrics_dir;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::AppState;
-use rox_panel_kit::ui::{self as settings_ui, Seg, icon_button, kbd_line, section};
+use rox_panel_kit::ui::{
+    self as settings_ui, Seg, footer_buttons, icon_button, kbd_line, section, window_footer,
+};
 use rox_panels::lyrics::StampLine;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::lyrics::{LyricsTarget, playing_shared_subject, save_target};
@@ -397,17 +399,7 @@ impl LyricsEdit {
                 kbd_line(segs).text_xs().into_any_element()
             }
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
+        window_footer()
             .child(
                 div()
                     .flex()
@@ -419,11 +411,7 @@ impl LyricsEdit {
                     .child(hint),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
+                footer_buttons()
                     .child(settings_ui::small_button(
                         rox_i18n::t!("dialog-save"),
                         icons::CHECK,

@@ -10,7 +10,7 @@ use rox_design::{palette, tokens};
 use rox_library::cue::TrackKey;
 use rox_library::writer::{self, Change, Field};
 use rox_panel_api::panel::AppState;
-use rox_panel_kit::ui::{Seg, kbd_line, section, small_button};
+use rox_panel_kit::ui::{Seg, footer_buttons, kbd_line, section, small_button, window_footer};
 use rox_services::backdrop::WindowBackdrop;
 
 use crate::matching::open_or_focus;
@@ -182,37 +182,21 @@ impl TitleWindow {
                 .child(reason)
                 .into_any_element()
         };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_MD)
-            .py(tokens::SPACE_SM)
-            .border_t_1()
-            .border_color(palette::border())
-            .bg(palette::bg_panel())
-            .child(hint)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(small_button(
-                        rox_i18n::t!("dialog-save"),
-                        icons::CHECK,
-                        !savable,
-                        cx.listener(|this, _, window, cx| this.commit(window, cx)),
-                    ))
-                    .child(small_button(
-                        rox_i18n::t!("settings-common-cancel"),
-                        icons::CLOSE,
-                        self.saving,
-                        cx.listener(|_, _, window, _| window.remove_window()),
-                    )),
-            )
+        window_footer().child(hint).child(
+            footer_buttons()
+                .child(small_button(
+                    rox_i18n::t!("dialog-save"),
+                    icons::CHECK,
+                    !savable,
+                    cx.listener(|this, _, window, cx| this.commit(window, cx)),
+                ))
+                .child(small_button(
+                    rox_i18n::t!("settings-common-cancel"),
+                    icons::CLOSE,
+                    self.saving,
+                    cx.listener(|_, _, window, _| window.remove_window()),
+                )),
+        )
     }
 }
 

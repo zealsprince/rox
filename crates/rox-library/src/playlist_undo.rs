@@ -266,6 +266,7 @@ mod tests {
             album: "First".into(),
             genre: String::new(),
             comment: String::new(),
+            composer: String::new(),
             month: 0,
             day: 0,
             year: 0,

@@ -59,6 +59,7 @@ pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
         album_sort: String::new(),
         genre: track.genre.clone(),
         comment: String::new(),
+        composer: String::new(),
         recording_id: String::new(),
         isrc: String::new(),
         month: 0,

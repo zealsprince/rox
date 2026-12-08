@@ -133,15 +133,16 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
               rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
               bpm, bpm_source,
               title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day,
-              recording_id, isrc)
+              recording_id, isrc, composer)
              VALUES (?1, ?23, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
-                     ?32, ?33)
+                     ?32, ?33, ?34)
              ON CONFLICT (source, path, sub) DO UPDATE SET
                 title = excluded.title, artist = excluded.artist,
                 album_artist = excluded.album_artist, album_artist_settled = 0,
                 album = excluded.album, genre = excluded.genre,
                 comment = excluded.comment,
+                composer = excluded.composer,
                 recording_id = CASE
                     WHEN excluded.recording_id <> '' THEN excluded.recording_id
                     WHEN recording_source = 1 THEN recording_id
@@ -239,6 +240,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 r.day,
                 r.recording_id,
                 r.isrc,
+                r.composer,
             ])?;
             if !spans_in_play {
                 continue;
@@ -518,6 +520,21 @@ pub fn apply_changes(
         } else {
             value
         };
+
+        // A cue track's editor row is the sheet's SONGWRITER under the COMPOSER key.
+        let composer = match &change.field {
+            Field::Custom(key) | Field::Unknown(key) => {
+                key.eq_ignore_ascii_case("COMPOSER") || key.eq_ignore_ascii_case("SONGWRITER")
+            }
+            field => *field == Field::Composer,
+        };
+        if composer {
+            conn.execute(
+                "UPDATE tracks SET composer = ?2 WHERE id = ?1",
+                rusqlite::params![id, value.trim()],
+            )?;
+            continue;
+        }
 
         if change.field == Field::Rating {
             let rating = crate::rating::parse_display(value).unwrap_or(0);

@@ -255,6 +255,7 @@ fn row_for(station: &Station) -> TrackRow {
         album_sort: String::new(),
         genre: station.genre.clone(),
         comment: String::new(),
+        composer: String::new(),
         recording_id: String::new(),
         isrc: String::new(),
         month: 0,

@@ -937,6 +937,7 @@ mod tests {
             album: album.into(),
             genre: genre.into(),
             comment: String::new(),
+            composer: String::new(),
             recording_id: String::new(),
             isrc: String::new(),
             month: 0,

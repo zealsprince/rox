@@ -33,6 +33,7 @@ pub struct StoredTrack {
     pub added: i64,
     pub size: u64,
     pub comment: String,
+    pub composer: String,
     pub title_sort: String,
     pub artist_sort: String,
     pub album_artist_sort: String,
@@ -64,7 +65,7 @@ const COLUMNS: &str = "t.id, t.source, t.path, t.sub, t.title, t.artist, t.album
      t.added, t.size, t.comment, t.title_sort, t.artist_sort, t.album_artist_sort,
      t.album_sort, t.remote_url, t.remote_live,
      t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.rg_source,
-     t.bpm, t.bpm_source, c.start_ms, c.end_ms, t.month, t.day";
+     t.bpm, t.bpm_source, c.start_ms, c.end_ms, t.month, t.day, t.composer";
 
 fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
     let start_ms: Option<i64> = row.get(36)?;
@@ -95,6 +96,7 @@ fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
         added: row.get(20)?,
         size: row.get::<_, i64>(21)?.max(0) as u64,
         comment: row.get(22)?,
+        composer: row.get(40)?,
         title_sort: row.get(23)?,
         artist_sort: row.get(24)?,
         album_artist_sort: row.get(25)?,

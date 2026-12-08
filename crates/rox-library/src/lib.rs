@@ -92,6 +92,8 @@ pub struct TrackRow {
     pub album_sort: String,
     pub genre: String,
     pub comment: String,
+    /// Every composer the tags hold, joined with "; ".
+    pub composer: String,
     pub recording_id: String,
     pub isrc: String,
     pub year: u16,

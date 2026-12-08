@@ -687,6 +687,7 @@ fn cue_rows(
                 album,
                 genre: pick(&claim.genre, &image_tags.genre),
                 comment: image_tags.comment.clone(),
+                composer: pick(&track.songwriter, &image_tags.composer),
                 recording_id: String::new(),
                 isrc: String::new(),
                 year,
@@ -848,6 +849,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .trim()
             .to_string();
+        row.composer = composers(tag.get_strings(lofty::tag::ItemKey::Composer));
         row.recording_id = tag
             .get_string(lofty::tag::ItemKey::MusicBrainzRecordingId)
             .map(crate::links::recording_id)
@@ -877,6 +879,17 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
     }
     row.rating = rating.unwrap_or(0);
     Some(row)
+}
+
+/// No splitting: a composer's own name can hold the commas and slashes genres split on.
+fn composers<'a>(values: impl Iterator<Item = &'a str>) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for value in values.map(str::trim).filter(|value| !value.is_empty()) {
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    out.join("; ")
 }
 
 /// RIFF INFO has no track total, so taggers write "1/13", which lofty's accessor won't parse.
@@ -923,6 +936,7 @@ fn fallback_row(path: &Path) -> TrackRow {
         album: String::new(),
         genre: String::new(),
         comment: String::new(),
+        composer: String::new(),
         recording_id: String::new(),
         isrc: String::new(),
         month: 0,
@@ -1572,6 +1586,78 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(tagged.comment, "P_dnb, P_chill");
         assert_eq!(edited.comment, "Ripped from vinyl");
+    }
+
+    #[test]
+    fn composers_scan_from_flac_mp3_and_m4a() {
+        use lofty::config::WriteOptions;
+        use lofty::prelude::TagExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let flac = writer::flac_file(tmp.path(), "a.flac");
+        let mut comments = lofty::ogg::VorbisComments::default();
+        for name in [" Lennon ", "McCartney", "Lennon"] {
+            comments.push("COMPOSER".to_string(), name.to_string());
+        }
+        comments
+            .save_to_path(&flac, WriteOptions::default())
+            .unwrap();
+
+        let composed = |path: &Path, name: &str| {
+            let change = Change {
+                field: Field::Composer,
+                value: Some(name.into()),
+            };
+            writer::commit(path, &[change]).unwrap();
+        };
+        let mp3 = writer::mp3_file(tmp.path(), "b.mp3");
+        composed(&mp3, "J. S. Bach");
+
+        assert_eq!(read_one(&flac).unwrap().composer, "Lennon; McCartney");
+        assert_eq!(read_one(&mp3).unwrap().composer, "J. S. Bach");
+
+        // The test M4A has no audio track, so the scanner won't parse it. The scan reads an MP4
+        // through this same conversion.
+        let mut ilst = lofty::mp4::Ilst::new();
+        ilst.insert(lofty::mp4::Atom::new(
+            lofty::mp4::AtomIdent::Fourcc(*b"\xa9wrt"),
+            lofty::mp4::AtomData::UTF8("W. A. Mozart".into()),
+        ));
+        let tag: lofty::tag::Tag = ilst.into();
+        let mapped = composers(tag.get_strings(lofty::tag::ItemKey::Composer));
+        assert_eq!(mapped, "W. A. Mozart");
+    }
+
+    #[test]
+    fn a_cue_tracks_composer_is_its_songwriter_before_the_images() {
+        let image_tags = TrackRow {
+            composer: "Image Composer".into(),
+            ..fallback_row(Path::new("/music/disc.flac"))
+        };
+        let track = |number: u16, songwriter: &str| crate::cue::CueTrack {
+            number,
+            title: format!("Track {number}"),
+            performer: "Artist".into(),
+            songwriter: songwriter.into(),
+            span: crate::cue::Span {
+                start_ms: u32::from(number) * 1_000,
+                end_ms: None,
+            },
+        };
+        let claim = Claim {
+            cue_path: PathBuf::from("/music/disc.cue"),
+            cue_mtime: 0,
+            album: String::new(),
+            album_artist: String::new(),
+            genre: String::new(),
+            year: 0,
+            tracks: vec![track(1, "Sheet Writer"), track(2, "")],
+        };
+
+        let rows = cue_rows(Path::new("/music/disc.flac"), &claim, &image_tags, 0, 0);
+
+        assert_eq!(rows[0].composer, "Sheet Writer");
+        assert_eq!(rows[1].composer, "Image Composer");
     }
 
     #[test]

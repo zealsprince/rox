@@ -19,6 +19,7 @@ fn track(path: &str, album_artist: &str, album: &str, track_no: u16) -> TrackRow
         album: album.into(),
         genre: String::new(),
         comment: String::new(),
+        composer: String::new(),
         recording_id: String::new(),
         isrc: String::new(),
         month: 0,

@@ -299,6 +299,7 @@ mod tests {
             album_sort: String::new(),
             genre: "Shoegaze".into(),
             comment: String::new(),
+            composer: String::new(),
             recording_id: String::new(),
             isrc: String::new(),
             month: 0,

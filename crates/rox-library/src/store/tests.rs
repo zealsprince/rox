@@ -120,6 +120,7 @@ fn row(path: &str, album_artist: &str, album: &str, size: u64) -> TrackRow {
         album: album.into(),
         genre: String::new(),
         comment: String::new(),
+        composer: String::new(),
         recording_id: String::new(),
         isrc: String::new(),
         month: 0,
@@ -1988,4 +1989,54 @@ fn a_rescan_step_leaves_a_plugin_picks_age_and_the_pick_survives_expiry() {
     let expired =
         crate::members::expire_picks(&mut conn, cutoff, &std::collections::HashSet::new());
     assert_eq!(expired.unwrap(), 0);
+}
+
+#[test]
+fn the_composer_lands_on_insert_follows_a_rescan_and_takes_an_edit() {
+    use crate::writer::{Change, Field};
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let composer = |conn: &Connection| -> (i64, String) {
+        conn.query_row("SELECT id, composer FROM tracks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    };
+
+    let mut scanned = row("/m/a.flac", "A", "Album", 10);
+    scanned.composer = "First".into();
+    insert_batch(&mut conn, std::slice::from_ref(&scanned)).unwrap();
+    let (id, first) = composer(&conn);
+    assert_eq!(first, "First");
+
+    scanned.composer = "Second".into();
+    insert_batch(&mut conn, &[scanned]).unwrap();
+    assert_eq!(composer(&conn).1, "Second", "a rescan replaces it");
+
+    let edit = |field: Field, value: &str| Change {
+        field,
+        value: Some(value.into()),
+    };
+    apply_changes(&conn, id, &[edit(Field::Composer, "Edited")]).unwrap();
+    assert_eq!(composer(&conn).1, "Edited");
+
+    // The editor's row for a cue track: the sheet's SONGWRITER under either key.
+    apply_changes(
+        &conn,
+        id,
+        &[edit(Field::Unknown("COMPOSER".into()), " Sheet ")],
+    )
+    .unwrap();
+    assert_eq!(composer(&conn).1, "Sheet");
+    apply_changes(
+        &conn,
+        id,
+        &[edit(Field::Unknown("songwriter".into()), "Writer")],
+    )
+    .unwrap();
+    assert_eq!(composer(&conn).1, "Writer");
+
+    let stored = crate::track_row::by_ids(&conn, &[id]).unwrap();
+    assert_eq!(stored[&id].composer, "Writer");
 }

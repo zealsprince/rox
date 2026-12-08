@@ -13,9 +13,11 @@ use rox_design::{palette, tokens};
 use rox_library::cue::{TrackKey, source_id};
 use rox_library::stations::{self, Station};
 use rox_net::sources::radio_browser::{self, Found};
+use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_services::catalog::LibraryEvent;
+use rox_services::library_io;
 
 const RESULT_LIMIT: usize = 50;
 
@@ -62,6 +64,7 @@ struct StationDirectory {
     search_generation: u64,
     failed: Option<SharedString>,
     held: HashSet<String>,
+    held_read: LibraryRead,
     focus: FocusHandle,
     _library_changed: Subscription,
     _find_events: Subscription,
@@ -102,6 +105,7 @@ impl StationDirectory {
             search_generation: 0,
             failed: None,
             held: HashSet::new(),
+            held_read: LibraryRead::default(),
             focus: cx.focus_handle(),
             _library_changed,
             _find_events,
@@ -111,21 +115,15 @@ impl StationDirectory {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.held = self
-            .open_db(cx)
-            .and_then(|conn| stations::all(&conn).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|station| station.url)
-            .collect();
-
-        cx.notify();
-    }
-
-    fn open_db(&self, cx: &App) -> Option<rox_library::rusqlite::Connection> {
-        let path = self.state.library.read(cx).db_path();
-
-        rox_library::store::open(&path).ok()
+        let library = self.state.library.clone();
+        self.held_read.read(
+            &library,
+            "station directory",
+            cx,
+            |this| &mut this.held_read,
+            stations::all,
+            |this, held, _| this.held = held.into_iter().map(|station| station.url).collect(),
+        );
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -177,34 +175,33 @@ impl StationDirectory {
         };
 
         let station = station_from(&hit);
-        if !self.write(&station, cx) {
-            return;
-        }
+        let key = key_for(&station.url);
+        let wrote = library_io::write(&self.state.library, cx, move |conn| {
+            match stations::put(conn, std::slice::from_ref(&station)) {
+                Ok(()) => Ok(((), true)),
+                Err(e) => {
+                    log::warn!("station directory: writing {} failed: {e}", station.url);
+                    Err(e)
+                }
+            }
+        });
 
-        self.cache_favicon(&hit, cx);
+        // The play waits for its row, and goes ahead if the window closes meanwhile.
+        let player = self.state.player.clone();
+        cx.spawn(async move |this, cx| {
+            if wrote.await.is_err() {
+                return;
+            }
 
-        if play {
-            let key = key_for(&station.url);
-            self.state
-                .player
-                .update(cx, |player, cx| player.play_now(vec![key], cx));
-        }
-    }
-
-    fn write(&mut self, station: &Station, cx: &mut Context<Self>) -> bool {
-        let Some(mut conn) = self.open_db(cx) else {
-            return false;
-        };
-        if let Err(e) = stations::put(&mut conn, std::slice::from_ref(station)) {
-            log::warn!("station directory: writing {} failed: {e}", station.url);
-            return false;
-        }
-
-        self.state
-            .library
-            .update(cx, |library, cx| library.reload_projection(cx));
-        self.refresh(cx);
-        true
+            this.update(cx, |this, cx| this.cache_favicon(&hit, cx))
+                .ok();
+            if play {
+                player
+                    .update(cx, |player, cx| player.play_now(vec![key], cx))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     fn cache_favicon(&self, hit: &Found, cx: &mut Context<Self>) {

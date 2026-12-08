@@ -20,6 +20,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::sort::natural_cmp;
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_kit::config::{default_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
@@ -386,6 +387,7 @@ pub struct GridPanel {
     search: Entity<SearchBox>,
     focus: FocusHandle,
     last_played: Option<HashMap<i64, i64>>,
+    last_played_read: LibraryRead,
     wait: Entity<LibraryWait>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
@@ -482,6 +484,7 @@ impl GridPanel {
             search,
             focus,
             last_played: None,
+            last_played_read: LibraryRead::default(),
             wait,
             _library_changed,
             _thumbs_changed,
@@ -1063,8 +1066,18 @@ impl GridPanel {
         self.config.caption_height() * self.core.caption_scale
     }
 
-    fn warm_last_played(&mut self, cx: &App) {
-        self.last_played = Some(self.state.library.read(cx).last_played());
+    /// Every listen in the history, about 14 ms for 100,000 of them. The labels keep the map
+    /// they have until the new one lands.
+    fn warm_last_played(&mut self, cx: &mut Context<Self>) {
+        let library = self.state.library.clone();
+        self.last_played_read.read(
+            &library,
+            "grid last played",
+            cx,
+            |this| &mut this.last_played_read,
+            rox_library::listens::last_played,
+            |this, last_played, _| this.last_played = Some(last_played),
+        );
     }
 
     fn wall(&self) -> WallLayout {

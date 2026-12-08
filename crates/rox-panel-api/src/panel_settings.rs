@@ -16,7 +16,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Root, Sizable as _};
 
 use crate::openers::{PresetApply, Rebuilt};
-use crate::panel::{self, AppState, PanelSettings, ScrubState, shader};
+use crate::panel::{self, AppState, PanelChrome, PanelSettings, ScrubState, shader};
 use crate::query::search::{SearchBox, SearchEvent};
 use rox_core::settings;
 use rox_design::assets::icons;
@@ -27,7 +27,7 @@ use rox_services::backdrop::WindowBackdrop;
 use crate::signal_ui::{self, routes::RouteEditState};
 use rox_core::settings::panel_presets::{PresetEntry, PresetScope, SaveScope};
 use rox_core::settings::{BORDER_MAX, MARGIN_MAX, PADDING_MAX, PanelPreset, ROUNDING_MAX};
-use rox_dock::{PanelView, TabPanel};
+use rox_dock::{PanelState, PanelView, TabPanel};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, SECTION_GAP, Section, Seg, SidesScrub, grid_columns,
@@ -133,6 +133,193 @@ pub fn note_preset_apply(
         .note(from, rebuilt, named);
 }
 
+/// What the settings, rename and save-preset windows need from their panel. The windows hold
+/// this instead of `WeakEntity<P>`, so they compile once rather than once per panel type.
+trait SettingsTarget: Send + Sync {
+    fn entity_id(&self) -> EntityId;
+
+    fn alive(&self) -> bool;
+
+    fn view(&self) -> Option<Arc<dyn PanelView>>;
+
+    fn read(&self, cx: &App) -> Option<Facts>;
+
+    fn dump(&self, cx: &App) -> Option<PanelState>;
+
+    fn edit(&self, edit: Edit<'_>, cx: &mut App);
+
+    fn sections(
+        &self,
+        which: Sections,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Section>;
+
+    fn page_body(
+        &self,
+        page: &'static str,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PageBody;
+
+    fn observe(&self, cx: &mut Context<PanelSettingsWindow>) -> Option<Subscription>;
+
+    /// The same kind of panel after a preset rebuilt it, or None for another kind.
+    fn retarget(&self, rebuilt: &Arc<dyn PanelView>) -> Option<Target>;
+}
+
+type Target = Arc<dyn SettingsTarget>;
+
+fn target<P: PanelSettings>(panel: &Entity<P>) -> Target {
+    Arc::new(panel.downgrade())
+}
+
+/// The panel's plain answers, read in one go.
+struct Facts {
+    name: &'static str,
+    state: AppState,
+    custom_title: Option<String>,
+    chrome: PanelChrome,
+    theme: PanelTheme,
+    own_font: bool,
+    slider: bool,
+    composite: bool,
+    pages: &'static [(&'static str, &'static str)],
+    surface_shader: bool,
+}
+
+impl Facts {
+    /// The title the panel shows: its own, or its kind's display name.
+    fn label(&self) -> String {
+        self.custom_title
+            .clone()
+            .unwrap_or_else(|| panel::display_name(self.name))
+    }
+}
+
+enum Edit<'a> {
+    Locked(bool),
+    Anchor(bool),
+    HideControls(bool),
+    MinWidth(Option<f32>),
+    MinHeight(Option<f32>),
+    MaxWidth(Option<f32>),
+    MaxHeight(Option<f32>),
+    Title(Option<String>),
+    Theme(Box<dyn FnOnce(&mut PanelTheme) + 'a>),
+    /// Edits the chrome in place and notifies.
+    Chrome(Box<dyn FnOnce(&mut PanelChrome) + 'a>),
+}
+
+#[derive(Clone, Copy)]
+enum Sections {
+    Appearance,
+    Behavior,
+}
+
+impl<P: PanelSettings> SettingsTarget for WeakEntity<P> {
+    fn entity_id(&self) -> EntityId {
+        gpui::AnyWeakEntity::entity_id(self)
+    }
+
+    fn alive(&self) -> bool {
+        self.upgrade().is_some()
+    }
+
+    fn view(&self) -> Option<Arc<dyn PanelView>> {
+        Some(Arc::new(self.upgrade()?))
+    }
+
+    fn read(&self, cx: &App) -> Option<Facts> {
+        let panel = self.upgrade()?;
+        let panel = panel.read(cx);
+        Some(Facts {
+            name: panel.panel_name(),
+            state: panel.state(),
+            custom_title: panel.custom_title().map(str::to_owned),
+            chrome: panel.chrome().clone(),
+            theme: panel.theme(),
+            own_font: panel.has_own_font(),
+            slider: panel.has_slider(),
+            composite: panel.composite(),
+            pages: panel.pages(),
+            surface_shader: panel.surface_shader(),
+        })
+    }
+
+    fn dump(&self, cx: &App) -> Option<PanelState> {
+        Some(self.upgrade()?.read(cx).dump(cx))
+    }
+
+    fn edit(&self, edit: Edit<'_>, cx: &mut App) {
+        let Some(panel) = self.upgrade() else {
+            return;
+        };
+        panel.update(cx, |panel, cx| match edit {
+            Edit::Locked(on) => panel.set_locked(on, cx),
+            Edit::Anchor(on) => panel.set_anchor(on, cx),
+            Edit::HideControls(on) => panel.set_hide_controls(on, cx),
+            Edit::MinWidth(px) => panel.set_min_width(px, cx),
+            Edit::MinHeight(px) => panel.set_min_height(px, cx),
+            Edit::MaxWidth(px) => panel.set_max_width(px, cx),
+            Edit::MaxHeight(px) => panel.set_max_height(px, cx),
+            Edit::Title(title) => panel.set_custom_title(title, cx),
+
+            Edit::Theme(edit) => {
+                let mut theme = panel.theme();
+                edit(&mut theme);
+                panel.set_theme(theme, cx);
+            }
+
+            Edit::Chrome(edit) => {
+                edit(panel.chrome_mut());
+                cx.notify();
+            }
+        });
+    }
+
+    fn sections(
+        &self,
+        which: Sections,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Section> {
+        let Some(panel) = self.upgrade() else {
+            return Vec::new();
+        };
+        panel.update(cx, |panel, cx| match which {
+            Sections::Appearance => panel.appearance_section(q, window, cx),
+            Sections::Behavior => panel.behavior_section(q, window, cx),
+        })
+    }
+
+    fn page_body(
+        &self,
+        page: &'static str,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PageBody {
+        let Some(panel) = self.upgrade() else {
+            return PageBody::new();
+        };
+        panel.update(cx, |panel, cx| panel.page_body(page, q, window, cx))
+    }
+
+    fn observe(&self, cx: &mut Context<PanelSettingsWindow>) -> Option<Subscription> {
+        let panel = self.upgrade()?;
+        Some(cx.observe(&panel, |_, _, cx| cx.notify()))
+    }
+
+    fn retarget(&self, rebuilt: &Arc<dyn PanelView>) -> Option<Target> {
+        let panel = rebuilt.view().downcast::<P>().ok()?;
+        Some(target(&panel))
+    }
+}
+
 pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, cx: &App) -> PopupMenu {
     let child = panel.entity_id();
     let panel = panel.clone();
@@ -167,6 +354,10 @@ pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
 }
 
 pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
+    open_target(target(&panel), cx);
+}
+
+fn open_target(panel: Target, cx: &mut App) {
     let id = panel.entity_id();
     if let Some(handle) = cx
         .try_global::<OpenPanelSettings>()
@@ -177,7 +368,10 @@ pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     {
         return;
     }
-    let name = panel.read(cx).panel_name();
+    let Some(facts) = panel.read(cx) else {
+        return;
+    };
+    let name = facts.name;
     let title = move || {
         rox_i18n::t!(
             "panel-settings-window-title",
@@ -193,15 +387,13 @@ pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
         .map(|s| (s.width, s.height))
         .unwrap_or((640., 480.));
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    let state = panel.read(cx).state();
+    let state = facts.state;
     let handle = crate::panel::open_child_window(
         cx,
         title,
         bounds,
         Some(settings_ui::MIN_SIZE),
-        move |window, cx| {
-            cx.new(|cx| PanelSettingsWindow::new(panel.downgrade(), state, window, cx))
-        },
+        move |window, cx| cx.new(|cx| PanelSettingsWindow::new(panel, state, window, cx)),
     );
     cx.default_global::<OpenPanelSettings>()
         .0
@@ -668,19 +860,19 @@ pub fn rename_item<P: PanelSettings>(
             PopupMenuItem::new(rox_i18n::t!("panel-save-as-preset"))
                 .icon(Icon::default().path(icons::DOWNLOAD))
                 .on_click(move |_, _, cx| {
-                    open_save_preset(saving.clone(), cx);
+                    open_save_preset(target(&saving), cx);
                 }),
         )
         .item(
             PopupMenuItem::new(rox_i18n::t!("panel-rename"))
                 .icon(Icon::default().path(icons::PENCIL))
                 .on_click(move |_, _, cx| {
-                    open_rename(panel.clone(), cx);
+                    open_rename(target(&panel), cx);
                 }),
         )
 }
 
-fn open_rename<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
+fn open_rename(panel: Target, cx: &mut App) {
     let id = panel.entity_id();
     if let Some(handle) = cx
         .try_global::<OpenRenames>()
@@ -691,7 +883,10 @@ fn open_rename<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     {
         return;
     }
-    let name = panel.read(cx).panel_name();
+    let Some(facts) = panel.read(cx) else {
+        return;
+    };
+    let name = facts.name;
     let title = move || {
         rox_i18n::t!(
             "panel-rename-window-title",
@@ -699,15 +894,14 @@ fn open_rename<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
         )
     };
     let bounds = Bounds::centered(None, size(px(380.), px(195.)), cx);
-    let state = panel.read(cx).state();
     let handle = crate::panel::open_child_window(cx, title, bounds, None, move |window, cx| {
-        cx.new(|cx| RenameWindow::new(panel, state, window, cx))
+        cx.new(|cx| RenameWindow::new(panel, facts, window, cx))
     });
     cx.default_global::<OpenRenames>().0.insert(id, handle);
 }
 
-struct RenameWindow<P: PanelSettings> {
-    panel: WeakEntity<P>,
+struct RenameWindow {
+    panel: Target,
     input: Entity<InputState>,
     state: AppState,
     backdrop: WindowBackdrop,
@@ -715,15 +909,13 @@ struct RenameWindow<P: PanelSettings> {
     _backdrop_changed: Subscription,
 }
 
-impl<P: PanelSettings> RenameWindow<P> {
-    fn new(panel: Entity<P>, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (current, placeholder) = {
-            let panel = panel.read(cx);
-            (
-                panel.custom_title().unwrap_or_default().to_owned(),
-                panel::display_name(panel.panel_name()),
-            )
-        };
+impl RenameWindow {
+    fn new(panel: Target, facts: Facts, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = facts.state;
+        let (current, placeholder) = (
+            facts.custom_title.unwrap_or_default(),
+            panel::display_name(facts.name),
+        );
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(placeholder)
@@ -734,15 +926,13 @@ impl<P: PanelSettings> RenameWindow<P> {
                 if let InputEvent::Change = event {
                     let value = input.read(cx).value().trim().to_string();
                     let title = (!value.is_empty()).then_some(value);
-                    if let Some(panel) = this.panel.upgrade() {
-                        panel.update(cx, |panel, cx| panel.set_custom_title(title, cx));
-                    }
+                    this.panel.edit(Edit::Title(title), cx);
                 }
             });
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         window.focus(&input.read(cx).focus_handle(cx));
         RenameWindow {
-            panel: panel.downgrade(),
+            panel,
             input,
             state,
             backdrop: WindowBackdrop::default(),
@@ -793,7 +983,7 @@ impl<P: PanelSettings> RenameWindow<P> {
     }
 }
 
-impl<P: PanelSettings> Render for RenameWindow<P> {
+impl Render for RenameWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
@@ -836,7 +1026,7 @@ struct OpenPresetSaves(HashMap<EntityId, WindowHandle<Root>>);
 
 impl Global for OpenPresetSaves {}
 
-fn open_save_preset<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
+fn open_save_preset(panel: Target, cx: &mut App) {
     let id = panel.entity_id();
     if let Some(handle) = cx
         .try_global::<OpenPresetSaves>()
@@ -847,7 +1037,10 @@ fn open_save_preset<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     {
         return;
     }
-    let name = panel.read(cx).panel_name();
+    let Some(facts) = panel.read(cx) else {
+        return;
+    };
+    let name = facts.name;
     let title = move || {
         rox_i18n::t!(
             "panel-save-preset-window-title",
@@ -855,15 +1048,14 @@ fn open_save_preset<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
         )
     };
     let bounds = Bounds::centered(None, size(px(420.), px(300.)), cx);
-    let state = panel.read(cx).state();
     let handle = crate::panel::open_child_window(cx, title, bounds, None, move |window, cx| {
-        cx.new(|cx| SavePresetWindow::new(panel, state, window, cx))
+        cx.new(|cx| SavePresetWindow::new(panel, facts, window, cx))
     });
     cx.default_global::<OpenPresetSaves>().0.insert(id, handle);
 }
 
-struct SavePresetWindow<P: PanelSettings> {
-    panel: WeakEntity<P>,
+struct SavePresetWindow {
+    panel: Target,
     input: Entity<InputState>,
     fallback: SharedString,
     scope: SaveScope,
@@ -875,19 +1067,11 @@ struct SavePresetWindow<P: PanelSettings> {
     _backdrop_changed: Subscription,
 }
 
-impl<P: PanelSettings> SavePresetWindow<P> {
-    fn new(panel: Entity<P>, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (current, fallback) = {
-            let panel = panel.read(cx);
-            let fallback = panel::display_name(panel.panel_name());
-            (
-                panel
-                    .custom_title()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| fallback.clone()),
-                fallback,
-            )
-        };
+impl SavePresetWindow {
+    fn new(panel: Target, facts: Facts, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = facts.state;
+        let fallback = panel::display_name(facts.name);
+        let current = facts.custom_title.unwrap_or_else(|| fallback.clone());
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(fallback.clone())
@@ -903,7 +1087,7 @@ impl<P: PanelSettings> SavePresetWindow<P> {
         let saved = settings::Settings::load();
         let names = |presets: Vec<PanelPreset>| presets.into_iter().map(|p| p.name).collect();
         SavePresetWindow {
-            panel: panel.downgrade(),
+            panel,
             input,
             fallback: fallback.into(),
             scope: SaveScope::Workspace,
@@ -934,8 +1118,7 @@ impl<P: PanelSettings> SavePresetWindow<P> {
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name(cx);
-        if let Some(panel) = self.panel.upgrade() {
-            let dump = panel.read(cx).dump(cx);
+        if let Some(dump) = self.panel.dump(cx) {
             match serde_json::to_value(&dump) {
                 Ok(value) => settings::panel_presets::save_to(self.scope, name, value),
                 Err(e) => log::warn!("panel presets: {name} would not serialize: {e}"),
@@ -1002,7 +1185,7 @@ impl<P: PanelSettings> SavePresetWindow<P> {
     }
 }
 
-impl<P: PanelSettings> Render for SavePresetWindow<P> {
+impl Render for SavePresetWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.name(cx);
         let replaces = self.taken().iter().any(|taken| taken == &name);
@@ -1095,8 +1278,8 @@ enum ShadowChoice {
     Custom,
 }
 
-struct PanelSettingsWindow<P: PanelSettings> {
-    panel: WeakEntity<P>,
+struct PanelSettingsWindow {
+    panel: Target,
     page: usize,
     pickers: Vec<Entity<ColorPickerState>>,
     shadow_picker: Entity<ColorPickerState>,
@@ -1139,26 +1322,20 @@ struct PanelSettingsWindow<P: PanelSettings> {
     opened_named: Option<PanelPreset>,
 }
 
-impl<P: PanelSettings> PanelSettingsWindow<P> {
-    fn new(
-        panel: WeakEntity<P>,
-        state: AppState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let theme = panel
-            .upgrade()
-            .map(|panel| panel.read(cx).theme())
+impl PanelSettingsWindow {
+    fn new(panel: Target, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let facts = panel.read(cx);
+        let theme = facts
+            .as_ref()
+            .map(|facts| facts.theme.clone())
             .unwrap_or_default();
-        let _panel_changed = panel
-            .upgrade()
-            .map(|panel| cx.observe(&panel, |_, _, cx| cx.notify()));
+        let _panel_changed = panel.observe(cx);
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
 
-        let opened = panel.upgrade().and_then(|panel| {
-            let dump = serde_json::to_value(panel.read(cx).dump(cx)).ok()?;
+        let opened = facts.as_ref().and_then(|facts| {
+            let dump = serde_json::to_value(panel.dump(cx)?).ok()?;
             Some(PanelPreset {
-                name: panel.read(cx).panel_name().to_string(),
+                name: facts.name.to_string(),
                 panel: dump,
             })
         });
@@ -1211,10 +1388,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             },
         ));
 
-        let chrome = panel
-            .upgrade()
-            .map(|panel| panel.read(cx).chrome().clone())
-            .unwrap_or_default();
+        let chrome = facts.map(|facts| facts.chrome).unwrap_or_default();
         let field = |value: Option<f32>, window: &mut Window, cx: &mut Context<Self>| {
             let seed = value.map(|n| format!("{n:.0}")).unwrap_or_default();
             cx.new(|cx| {
@@ -1309,21 +1483,15 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn set_panel_locked(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_locked(on, cx));
-        }
+        self.panel.edit(Edit::Locked(on), cx);
     }
 
     fn set_panel_anchor(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_anchor(on, cx));
-        }
+        self.panel.edit(Edit::Anchor(on), cx);
     }
 
     fn set_panel_controls(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_hide_controls(!shown, cx));
-        }
+        self.panel.edit(Edit::HideControls(!shown), cx);
     }
 
     fn size_limit_edited(
@@ -1344,27 +1512,19 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn apply_min_width(&mut self, value: Option<f32>, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_min_width(value, cx));
-        }
+        self.panel.edit(Edit::MinWidth(value), cx);
     }
 
     fn apply_min_height(&mut self, value: Option<f32>, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_min_height(value, cx));
-        }
+        self.panel.edit(Edit::MinHeight(value), cx);
     }
 
     fn apply_max_width(&mut self, value: Option<f32>, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_max_width(value, cx));
-        }
+        self.panel.edit(Edit::MaxWidth(value), cx);
     }
 
     fn apply_max_height(&mut self, value: Option<f32>, cx: &mut Context<Self>) {
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.set_max_height(value, cx));
-        }
+        self.panel.edit(Edit::MaxHeight(value), cx);
     }
 
     fn reset_min_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1392,14 +1552,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn update_theme(&mut self, edit: impl FnOnce(&mut PanelTheme), cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
-            return;
-        };
-        panel.update(cx, |panel, cx| {
-            let mut theme = panel.theme();
-            edit(&mut theme);
-            panel.set_theme(theme, cx);
-        });
+        self.panel.edit(Edit::Theme(Box::new(edit)), cx);
     }
 
     fn role_edited(
@@ -1747,8 +1900,8 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         let mut palette = palette::resolved();
         let theme = self
             .panel
-            .upgrade()
-            .map(|panel| panel.read(cx).theme())
+            .read(cx)
+            .map(|facts| facts.theme)
             .unwrap_or_default();
         for role in ROLES {
             if let Some(color) = theme.color(role.name) {
@@ -1915,12 +2068,15 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn shader_page(&mut self, q: &Query, window: &mut Window, cx: &mut Context<Self>) -> PageBody {
-        let Some(panel) = self.panel.upgrade() else {
+        if !self.panel.alive() {
             return PageBody::new();
-        };
+        }
 
         self.absorb_hot_source(cx);
-        let configured = panel.read(cx).chrome().shader.clone();
+        let Some(facts) = self.panel.read(cx) else {
+            return PageBody::new();
+        };
+        let configured = facts.chrome.shader.clone();
 
         let enabled = configured.as_ref().is_some_and(|shader| shader.enabled);
         let shader = configured.unwrap_or_default();
@@ -1953,18 +2109,14 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         });
 
         let error = (enabled && shader.runnable())
-            .then(|| shader::error(panel.entity_id()))
+            .then(|| shader::error(self.panel.entity_id()))
             .flatten();
 
         let labels = shader::slot_labels(&running);
         self.shader_routes.sync(&shader.routes);
 
         let fallback = {
-            let label = panel
-                .read(cx)
-                .custom_title()
-                .map(str::to_string)
-                .unwrap_or_else(|| panel::display_name(panel.read(cx).panel_name()));
+            let label = facts.label();
             shader::eject_name(&label, &shader.source)
         };
         let picked = ShaderSource {
@@ -2118,42 +2270,46 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn absorb_hot_source(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
+        if !self.panel.alive() {
+            return;
+        }
+        let Some(hot) = shader::hot_source(self.panel.entity_id()) else {
             return;
         };
-        let Some(hot) = shader::hot_source(panel.entity_id()) else {
-            return;
-        };
-        let stale = panel
-            .read(cx)
-            .chrome()
-            .shader
-            .as_ref()
-            .is_some_and(|shader| shader.source != hot);
+        let stale = self.panel.read(cx).is_some_and(|facts| {
+            facts
+                .chrome
+                .shader
+                .as_ref()
+                .is_some_and(|shader| shader.source != hot)
+        });
         if stale {
-            panel.update(cx, |panel, cx| {
-                if let Some(shader) = panel.chrome_mut().shader.as_mut() {
-                    shader.source = hot;
-                }
-                cx.notify();
-            });
+            self.panel.edit(
+                Edit::Chrome(Box::new(move |chrome| {
+                    if let Some(shader) = chrome.shader.as_mut() {
+                        shader.source = hot;
+                    }
+                })),
+                cx,
+            );
         }
     }
 
     fn edit_shader(&mut self, edit: impl FnOnce(&mut shader::PanelShader), cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
+        if !self.panel.alive() {
             return;
-        };
-        shader::note_error(panel.entity_id(), None);
-        panel.update(cx, |panel, cx| {
-            edit(
-                panel
-                    .chrome_mut()
-                    .shader
-                    .get_or_insert_with(shader::PanelShader::default),
-            );
-            cx.notify();
-        });
+        }
+        shader::note_error(self.panel.entity_id(), None);
+        self.panel.edit(
+            Edit::Chrome(Box::new(move |chrome| {
+                edit(
+                    chrome
+                        .shader
+                        .get_or_insert_with(shader::PanelShader::default),
+                )
+            })),
+            cx,
+        );
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -2168,41 +2324,38 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     fn edit_shader_in_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use shader::edit::{EditKey, ShaderEditTarget};
 
-        let Some(panel) = self.panel.upgrade() else {
+        let Some(facts) = self.panel.read(cx) else {
             return;
         };
-        let shader = panel.read(cx).chrome().shader.clone().unwrap_or_default();
+        let shader = facts.chrome.shader.clone().unwrap_or_default();
         let target = match shader.name.as_deref() {
             Some(name) => ShaderEditTarget::pool(name),
             None => {
-                let title = panel
-                    .read(cx)
-                    .custom_title()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| panel::display_name(panel.read(cx).panel_name()));
-                let weak = panel.downgrade();
+                let title = facts.label();
+                let weak = self.panel.clone();
                 Some(ShaderEditTarget {
-                    key: EditKey::Panel(panel.entity_id()),
+                    key: EditKey::Panel(self.panel.entity_id()),
                     title: title.into(),
                     source: shader.source.clone(),
                     ctx: shader::ProgramCtx::of(None, shader.path.as_deref()),
                     path: shader.path.clone(),
                     write: Arc::new(move |source, cx| {
-                        let Some(panel) = weak.upgrade() else {
+                        if !weak.alive() {
                             return;
-                        };
+                        }
 
-                        shader::note_error(panel.entity_id(), None);
-                        panel.update(cx, |panel, cx| {
-                            let shader = panel
-                                .chrome_mut()
-                                .shader
-                                .get_or_insert_with(shader::PanelShader::default);
-                            shader.source = source;
+                        shader::note_error(weak.entity_id(), None);
+                        weak.edit(
+                            Edit::Chrome(Box::new(move |chrome| {
+                                let shader = chrome
+                                    .shader
+                                    .get_or_insert_with(shader::PanelShader::default);
+                                shader.source = source;
 
-                            shader.enabled = true;
-                            cx.notify();
-                        });
+                                shader.enabled = true;
+                            })),
+                            cx,
+                        );
                     }),
                 })
             }
@@ -2210,22 +2363,22 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         let Some(target) = target else {
             return;
         };
-        let state = panel.read(cx).state();
-        crate::openers::shader_editor(state, target, cx);
+        crate::openers::shader_editor(facts.state, target, cx);
     }
 
     fn set_shader_manual(&mut self, slot: usize, value: f32, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
+        if !self.panel.alive() {
             return;
-        };
-        panel.update(cx, |panel, cx| {
-            let shader = panel
-                .chrome_mut()
-                .shader
-                .get_or_insert_with(shader::PanelShader::default);
-            shader::set_manual_value(&mut shader.manual, slot, value);
-            cx.notify();
-        });
+        }
+        self.panel.edit(
+            Edit::Chrome(Box::new(move |chrome| {
+                let shader = chrome
+                    .shader
+                    .get_or_insert_with(shader::PanelShader::default);
+                shader::set_manual_value(&mut shader.manual, slot, value);
+            })),
+            cx,
+        );
         cx.notify();
     }
 
@@ -2256,26 +2409,22 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     fn reload_shader(&mut self, cx: &mut Context<Self>) {
         let path = self
             .panel
-            .upgrade()
-            .and_then(|panel| panel.read(cx).chrome().shader.as_ref()?.path.clone());
+            .read(cx)
+            .and_then(|facts| facts.chrome.shader?.path);
         if let Some(path) = path {
             self.load_shader_file(path, cx);
         }
     }
 
     fn eject_shader(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
+        let Some(facts) = self.panel.read(cx) else {
             return;
         };
-        let shader = panel.read(cx).chrome().shader.clone().unwrap_or_default();
+        let shader = facts.chrome.shader.clone().unwrap_or_default();
         let ejected = match shader.name.as_deref() {
             Some(name) => shader::eject_pool_entry(name),
             None => {
-                let label = panel
-                    .read(cx)
-                    .custom_title()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| panel::display_name(panel.read(cx).panel_name()));
+                let label = facts.label();
                 shader::eject(&shader::eject_name(&label, &shader.source), &shader.source)
             }
         };
@@ -2293,7 +2442,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             }
             Err(error) => {
                 shader::note_error(
-                    panel.entity_id(),
+                    self.panel.entity_id(),
                     Some(
                         rox_i18n::t!("shader-eject-failed", error = error.to_string()).to_string(),
                     ),
@@ -2304,15 +2453,10 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn detach_shader(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
+        let Some(facts) = self.panel.read(cx) else {
             return;
         };
-        let name = panel
-            .read(cx)
-            .chrome()
-            .shader
-            .as_ref()
-            .and_then(|shader| shader.name.clone());
+        let name = facts.chrome.shader.and_then(|shader| shader.name);
         let Some(entry) = name.as_deref().and_then(settings::shader_pool_get) else {
             return;
         };
@@ -2368,10 +2512,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 
     fn save_shader_to_pool(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.upgrade() else {
-            return;
-        };
-        let Some(shader) = panel.read(cx).chrome().shader.clone() else {
+        let Some(shader) = self.panel.read(cx).and_then(|facts| facts.chrome.shader) else {
             return;
         };
         let name = name.trim().to_string();
@@ -2403,9 +2544,9 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                 cx,
             ),
             Err(error) => {
-                if let Some(panel) = self.panel.upgrade() {
+                if self.panel.alive() {
                     shader::note_error(
-                        panel.entity_id(),
+                        self.panel.entity_id(),
                         Some(format!("reading {}: {error}", path.display())),
                     );
                 }
@@ -2852,23 +2993,23 @@ fn preset_groups(entries: Vec<PresetEntry>, kind: &str) -> Vec<(PresetScope, Vec
     groups
 }
 
-fn preset_item<P: PanelSettings>(
+fn preset_item(
     mut preset: PanelPreset,
     scope: &PresetScope,
-    panel: WeakEntity<P>,
+    panel: Target,
     state: AppState,
-    me: WeakEntity<PanelSettingsWindow<P>>,
+    me: WeakEntity<PanelSettingsWindow>,
 ) -> PopupMenuItem {
     if *scope == PresetScope::Builtin {
         preset.name = rox_i18n::t!(&preset.name).to_string();
     }
     let label: SharedString = preset.name.clone().into();
     PopupMenuItem::new(label).on_click(move |_, window, cx| {
-        let Some(panel) = panel.upgrade() else {
+        let Some(panel) = panel.view() else {
             return;
         };
         crate::openers::apply_panel_preset(
-            Arc::new(panel),
+            panel,
             PresetApply::pick(preset.clone()),
             state.clone(),
             follow_rebuild(me.clone(), window),
@@ -2877,10 +3018,7 @@ fn preset_item<P: PanelSettings>(
     })
 }
 
-fn follow_rebuild<P: PanelSettings>(
-    me: WeakEntity<PanelSettingsWindow<P>>,
-    window: &Window,
-) -> Rebuilt {
+fn follow_rebuild(me: WeakEntity<PanelSettingsWindow>, window: &Window) -> Rebuilt {
     let handle = window.window_handle();
     Box::new(move |rebuilt, cx| {
         let _ = handle.update(cx, |_, window, cx| {
@@ -2889,7 +3027,7 @@ fn follow_rebuild<P: PanelSettings>(
     })
 }
 
-impl<P: PanelSettings> PanelSettingsWindow<P> {
+impl PanelSettingsWindow {
     fn open_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if !self.search.read(cx).query().is_empty() {
@@ -2901,7 +3039,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
 
     fn build_page(
         &mut self,
-        panel: &Entity<P>,
+        facts: &Facts,
         page: usize,
         q: &Query,
         columns: usize,
@@ -2910,20 +3048,18 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     ) -> PageBody {
         match page {
             0 => {
-                let theme = panel.read(cx).theme();
+                let theme = facts.theme.clone();
                 self.sync_swatches(&theme, window, cx);
-                let own_font = panel.read(cx).has_own_font();
-                let has_slider = panel.read(cx).has_slider();
-                let extra = panel.update(cx, |panel, cx| panel.appearance_section(q, window, cx));
-                self.appearance_page(q, &theme, extra, own_font, has_slider, columns, cx)
+                let extra = self.panel.sections(Sections::Appearance, q, window, cx);
+                self.appearance_page(q, &theme, extra, facts.own_font, facts.slider, columns, cx)
             }
 
             1 => {
                 // Through chrome(): PanelSettings::locked and the dock's Panel::locked share the
                 // name.
-                let composite = panel.read(cx).composite();
+                let composite = facts.composite;
                 let (locked, anchor, hide_controls, limits) = {
-                    let chrome = panel.read(cx).chrome();
+                    let chrome = &facts.chrome;
                     (
                         chrome.locked,
                         chrome.anchor,
@@ -2936,7 +3072,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                         },
                     )
                 };
-                let extra = panel.update(cx, |panel, cx| panel.behavior_section(q, window, cx));
+                let extra = self.panel.sections(Sections::Behavior, q, window, cx);
                 self.behavior_page(
                     q,
                     locked,
@@ -2952,11 +3088,10 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             2 => self.shader_page(q, window, cx),
 
             _ => {
-                let pages = panel.read(cx).pages();
-                let Some(&(name, _)) = pages.get(page - 3) else {
+                let Some(&(name, _)) = facts.pages.get(page - 3) else {
                     return PageBody::new();
                 };
-                panel.update(cx, |panel, cx| panel.page_body(name, q, window, cx))
+                self.panel.page_body(name, q, window, cx)
             }
         }
     }
@@ -3020,7 +3155,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .into_any_element()
     }
 
-    fn presets_head(&self, panel: &Entity<P>, me: WeakEntity<Self>, cx: &App) -> Option<Div> {
+    fn presets_head(&self, me: WeakEntity<Self>, cx: &App) -> Option<Div> {
         let groups: Vec<Vec<EntityId>> = self
             .state
             .tab_hosts
@@ -3035,12 +3170,12 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                     .collect()
             })
             .collect();
-        let id = panel.entity_id();
+        let id = self.panel.entity_id();
         if !hosted_in(&groups, id) && !crate::openers::hosted_by_composite(id, cx) {
             return None;
         }
 
-        let dump = serde_json::to_value(panel.read(cx).dump(cx)).ok();
+        let dump = serde_json::to_value(self.panel.dump(cx)?).ok();
 
         let applied = cx
             .try_global::<PresetMarks>()
@@ -3060,10 +3195,9 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         )
         .w_full()
         .dropdown_menu(move |mut menu, window, cx| {
-            let Some(panel) = picking.upgrade() else {
+            let Some(kind) = picking.read(cx).map(|facts| facts.name) else {
                 return menu;
             };
-            let kind = panel.read(cx).panel_name();
             let groups = preset_groups(crate::openers::preset_sources(kind), kind);
             if groups.is_empty() {
                 return menu
@@ -3115,8 +3249,8 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
 
         let saving = self.panel.clone();
         let save = settings_ui::icon_button(icons::DOWNLOAD, false, move |_, _, cx| {
-            if let Some(panel) = saving.upgrade() {
-                open_save_preset(panel, cx);
+            if saving.alive() {
+                open_save_preset(saving.clone(), cx);
             }
         })
         .keyed("preset-save");
@@ -3124,11 +3258,11 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         let (resetting, state, me_reset) = (self.panel.clone(), self.state.clone(), me);
         let (opened, opened_named) = (self.opened.clone(), self.opened_named.clone());
         let undo = settings_ui::icon_button(icons::SEEK_BACK, !changed, move |_, window, cx| {
-            let (Some(panel), Some(opened)) = (resetting.upgrade(), opened.clone()) else {
+            let (Some(panel), Some(opened)) = (resetting.view(), opened.clone()) else {
                 return;
             };
             crate::openers::apply_panel_preset(
-                Arc::new(panel),
+                panel,
                 PresetApply::reset(opened, opened_named.clone()),
                 state.clone(),
                 follow_rebuild(me_reset.clone(), window),
@@ -3160,7 +3294,10 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(panel) = rebuilt.view().downcast::<P>() else {
+        let Some(panel) = self.panel.retarget(&rebuilt) else {
+            return;
+        };
+        let Some(facts) = panel.read(cx) else {
             return;
         };
 
@@ -3170,10 +3307,10 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             open.0.insert(panel.entity_id(), handle);
         }
 
-        self._panel_changed = Some(cx.observe(&panel, |_, _, cx| cx.notify()));
-        self.panel = panel.downgrade();
+        self._panel_changed = panel.observe(cx);
+        self.panel = panel;
 
-        let chrome = panel.read(cx).chrome().clone();
+        let chrome = facts.chrome;
         let seed = |value: Option<f32>| value.map(|n| format!("{n:.0}")).unwrap_or_default();
         for (input, value) in [
             (&self.min_width_input, chrome.min_width),
@@ -3188,7 +3325,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.padding_split = split_knob(chrome.theme.padding.unwrap_or(app_frame.padding));
         self.border_split = split_knob(chrome.theme.border_sides(app_frame.border));
 
-        let theme = panel.read(cx).theme();
+        let theme = facts.theme;
         let resolve = palette::resolved();
         for (role, picker) in ROLES.iter().zip(&self.pickers) {
             let color = theme
@@ -3202,15 +3339,15 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 }
 
-impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
+impl Render for PanelSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let columns = grid_columns(window);
 
-        if let Some(panel) = self.panel.upgrade()
+        if self.panel.alive()
             && let Some(page) = cx
                 .default_global::<RequestedPage>()
                 .0
-                .remove(&panel.entity_id())
+                .remove(&self.panel.entity_id())
         {
             self.page = page;
         }
@@ -3223,10 +3360,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
 
         panel::window_body(player, || {
             let me = cx.entity().downgrade();
-            let presets = self
-                .panel
-                .upgrade()
-                .and_then(|panel| self.presets_head(&panel, me, cx));
+            let presets = self.presets_head(me, cx);
             let search = self.search.update(cx, |search, cx| search.element(cx));
             let search = div()
                 .pb(tokens::SPACE_SM)
@@ -3239,7 +3373,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                 }))
                 .child(search);
             let (nav, body): (Div, AnyElement) =
-                match self.panel.upgrade() {
+                match self.panel.read(cx) {
                     None => (
                         sidebar(),
                         div()
@@ -3247,10 +3381,10 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                             .child(rox_i18n::t!("panel-was-closed"))
                             .into_any_element(),
                     ),
-                    Some(panel) => {
-                        let pages = panel.read(cx).pages();
+                    Some(facts) => {
+                        let pages = facts.pages;
 
-                        let surface_shader = panel.read(cx).surface_shader();
+                        let surface_shader = facts.surface_shader;
                         let mut picked = self.page.min(pages.len() + 2);
 
                         if !surface_shader && picked == 2 {
@@ -3275,7 +3409,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                             entries
                                 .iter()
                                 .map(|&(page, ..)| {
-                                    self.build_page(&panel, page, &q, columns, window, cx)
+                                    self.build_page(&facts, page, &q, columns, window, cx)
                                 })
                                 .collect()
                         });
@@ -3313,7 +3447,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                         let body = match results {
                             Some(results) => Self::search_results(&text, &entries, results, cx),
                             None => self
-                                .build_page(&panel, picked, &q, columns, window, cx)
+                                .build_page(&facts, picked, &q, columns, window, cx)
                                 .element(),
                         };
                         (nav, body)

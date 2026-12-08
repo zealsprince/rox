@@ -19,6 +19,8 @@ mod souvlaki_controls;
 #[cfg(not(target_os = "linux"))]
 use souvlaki_controls::Controls;
 
+// Some of these only ever come from the MPRIS backend, and only it reads the options.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum MediaCommand {
     Toggle,
     Play,
@@ -28,6 +30,21 @@ pub enum MediaCommand {
     Stop,
     SeekBy(f64),
     SeekTo(f64),
+    SetVolume(f64),
+}
+
+/// The player's settings beside the track, as the bus shows them.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PlayerOptions {
+    /// rox's own scale: Volume Boost takes it past 1.0. Muted reads as 0.0.
+    pub volume: f64,
+}
+
+impl Default for PlayerOptions {
+    fn default() -> Self {
+        PlayerOptions { volume: 1.0 }
+    }
 }
 
 const SEEK_EPSILON: Duration = Duration::from_millis(1000);
@@ -104,6 +121,12 @@ impl MediaKeys {
         self.pushed_at = Some(Instant::now());
 
         self.controls.set_playback(state, position, seeked);
+    }
+
+    /// Pushed on every publish: the backend compares, since a write from the bus can move its
+    /// copy ahead of what rox last pushed.
+    pub fn set_options(&mut self, options: PlayerOptions) {
+        self.controls.set_options(options);
     }
 
     fn position_jumped(&self, position: Option<Duration>) -> bool {
@@ -187,6 +210,7 @@ impl MediaSession {
             MediaCommand::Stop => player.stop(cx),
             MediaCommand::SeekBy(delta) => player.seek_by(delta),
             MediaCommand::SeekTo(secs) => player.seek_to(secs),
+            MediaCommand::SetVolume(volume) => player.set_volume(volume as f32, cx),
         });
     }
 
@@ -222,6 +246,14 @@ impl MediaSession {
             .as_ref()
             .map(|now| Duration::from_secs_f64(now.position_secs.max(0.0)));
         self.keys.set_playing(key.is_some(), playing, position);
+
+        let player = self.state.player.read(cx);
+        let volume = if player.muted() {
+            0.0
+        } else {
+            f64::from(player.volume())
+        };
+        self.keys.set_options(PlayerOptions { volume });
     }
 
     fn publish_cover(&mut self, track: Option<TrackKey>, cx: &mut Context<Self>) {

@@ -7,7 +7,7 @@ use gpui::{App, Global, Window};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
-use super::{MediaCommand, NowPlayingMeta};
+use super::{MediaCommand, NowPlayingMeta, PlayerOptions};
 use crate::integrations::session_bus::{self, Waiter};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
@@ -26,6 +26,7 @@ impl Global for Service {}
 #[derive(Default)]
 struct Shared {
     now: Mutex<Now>,
+    options: Mutex<PlayerOptions>,
     commands: Mutex<Option<async_channel::Sender<MediaCommand>>>,
     /// The serving task for the current connection. None while there's no bus.
     notices: Mutex<Option<async_channel::Sender<Notice>>>,
@@ -52,6 +53,21 @@ enum Notice {
     Metadata,
     Status,
     Seeked(i64),
+    Options(Changed),
+}
+
+/// Which of the options moved, so only those go out in PropertiesChanged.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Changed {
+    volume: bool,
+}
+
+impl Changed {
+    fn between(before: &PlayerOptions, after: &PlayerOptions) -> Changed {
+        Changed {
+            volume: before.volume != after.volume,
+        }
+    }
 }
 
 pub(super) struct Controls {
@@ -121,12 +137,24 @@ impl Controls {
             self.shared.notify(Notice::Seeked(micros(position)));
         }
     }
+
+    pub(super) fn set_options(&mut self, options: PlayerOptions) {
+        self.shared.set_options(options);
+    }
 }
 
 impl Shared {
     fn notify(&self, notice: Notice) {
         if let Some(tx) = lock(&self.notices).as_ref() {
             let _ = tx.try_send(notice);
+        }
+    }
+
+    fn set_options(&self, options: PlayerOptions) {
+        let before = std::mem::replace(&mut *lock(&self.options), options);
+        let changed = Changed::between(&before, &options);
+        if changed != Changed::default() {
+            self.notify(Notice::Options(changed));
         }
     }
 
@@ -237,6 +265,13 @@ async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
         Notice::Metadata => player.get().await.metadata_changed(emitter).await,
         Notice::Status => player.get().await.playback_status_changed(emitter).await,
         Notice::Seeked(position) => Player::seeked(emitter, position).await,
+        Notice::Options(changed) => {
+            let player = player.get().await;
+            if changed.volume {
+                player.volume_changed(emitter).await?;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -419,14 +454,25 @@ impl Player {
         metadata(lock(&self.shared.now).meta.as_ref())
     }
 
-    /// Fixed at 1.0 and writes are dropped: rox's own volume isn't on the bus.
     #[zbus(property)]
     fn volume(&self) -> f64 {
-        1.0
+        lock(&self.shared.options).volume
     }
 
+    /// The spec reads a negative volume as 0.0. Above the ceiling, rox's own setter clamps it.
     #[zbus(property)]
-    fn set_volume(&self, _volume: f64) {}
+    fn set_volume(&self, volume: f64) -> zbus::fdo::Result<()> {
+        if !volume.is_finite() {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("volume {volume}")));
+        }
+        let volume = f64::from((volume as f32).clamp(0.0, rox_core::settings::volume_ceiling()));
+
+        // zbus sends PropertiesChanged as soon as this returns, before rox has applied the write,
+        // so the copy moves first and the signal carries the new value.
+        lock(&self.shared.options).volume = volume;
+        self.shared.command(MediaCommand::SetVolume(volume));
+        Ok(())
+    }
 
     #[zbus(property(emits_changed_signal = "false"))]
     fn position(&self) -> i64 {
@@ -806,7 +852,83 @@ mod tests {
             MediaCommand::Stop => "stop".into(),
             MediaCommand::SeekBy(secs) => format!("seek-by {secs}"),
             MediaCommand::SeekTo(secs) => format!("seek-to {secs}"),
+            MediaCommand::SetVolume(volume) => format!("volume {volume}"),
         }
+    }
+
+    fn drain(commands: &async_channel::Receiver<MediaCommand>) -> Vec<String> {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .map(describe)
+            .collect()
+    }
+
+    async fn signals(client: &zbus::Connection) -> zbus::MessageStream {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .path(PATH)
+            .expect("path")
+            .build();
+        zbus::MessageStream::for_match_rule(rule, client, None)
+            .await
+            .expect("signal stream")
+    }
+
+    /// The properties in the next PropertiesChanged, keyed by name.
+    async fn changed(stream: &mut zbus::MessageStream) -> HashMap<String, OwnedValue> {
+        let message = next(stream).await;
+        assert_eq!(
+            message.header().member().unwrap().as_str(),
+            "PropertiesChanged"
+        );
+        let (iface, props, _): (String, HashMap<String, OwnedValue>, Vec<String>) = message
+            .body()
+            .deserialize()
+            .expect("PropertiesChanged body");
+        assert_eq!(iface, PLAYER);
+        props
+    }
+
+    /// A status push as a marker: when it's the next signal, nothing went out before it.
+    async fn nothing_else(controls: &mut Controls, stream: &mut zbus::MessageStream) {
+        controls.set_playback(None, None, false);
+        let props = changed(stream).await;
+        assert_eq!(props.keys().collect::<Vec<_>>(), ["PlaybackStatus"]);
+    }
+
+    fn properties(client: &zbus::Connection, name: &str) -> zbus::fdo::PropertiesProxy<'static> {
+        async_io::block_on(
+            zbus::fdo::PropertiesProxy::builder(client)
+                .destination(name.to_owned())
+                .expect("destination")
+                .path(PATH)
+                .expect("path")
+                .build(),
+        )
+        .expect("properties proxy")
+    }
+
+    async fn get(props: &zbus::fdo::PropertiesProxy<'_>, key: &str) -> OwnedValue {
+        props
+            .get(
+                zbus::names::InterfaceName::from_static_str_unchecked(PLAYER),
+                key,
+            )
+            .await
+            .expect(key)
+    }
+
+    async fn set(
+        props: &zbus::fdo::PropertiesProxy<'_>,
+        key: &str,
+        value: Value<'_>,
+    ) -> zbus::fdo::Result<()> {
+        props
+            .set(
+                zbus::names::InterfaceName::from_static_str_unchecked(PLAYER),
+                key,
+                value,
+            )
+            .await
     }
 
     const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
@@ -1002,7 +1124,8 @@ mod tests {
                 "play",
                 "seek-by 5",
                 "seek-by -2.5",
-                "seek-to 10"
+                "seek-to 10",
+                "volume 0.5"
             ]
         );
     }
@@ -1084,5 +1207,50 @@ mod tests {
             }
         }
         panic!("serve kept running on a dead bus");
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn volume_reads_writes_and_signals_both_ways() {
+        let bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+        let props = properties(&client, &bus_name());
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let mut stream = signals(&client).await;
+            assert_eq!(f64::try_from(&get(&props, "Volume").await).unwrap(), 1.0);
+
+            // A change inside rox, Volume Boost's range included.
+            served.controls.set_options(PlayerOptions { volume: 1.5 });
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(f64::try_from(&props_changed["Volume"]).unwrap(), 1.5);
+            assert_eq!(f64::try_from(&get(&props, "Volume").await).unwrap(), 1.5);
+
+            served.controls.set_options(PlayerOptions { volume: 1.5 });
+            nothing_else(&mut served.controls, &mut stream).await;
+
+            // A write reaches rox, and its one PropertiesChanged already holds the new value.
+            set(&props, "Volume", Value::from(0.25))
+                .await
+                .expect("Volume");
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(f64::try_from(&props_changed["Volume"]).unwrap(), 0.25);
+            assert_eq!(drain(&served.commands), ["volume 0.25"]);
+
+            // rox applying it pushes the same value, which says nothing new.
+            served.controls.set_options(PlayerOptions { volume: 0.25 });
+            nothing_else(&mut served.controls, &mut stream).await;
+
+            set(&props, "Volume", Value::from(-0.5))
+                .await
+                .expect("negative");
+            set(&props, "Volume", Value::from(7.0))
+                .await
+                .expect("too loud");
+            assert!(set(&props, "Volume", Value::from(f64::NAN)).await.is_err());
+            assert_eq!(drain(&served.commands), ["volume 0", "volume 1"]);
+        });
     }
 }

@@ -6,7 +6,7 @@ use souvlaki::{
     SeekDirection,
 };
 
-use super::{MediaCommand, NowPlayingMeta};
+use super::{MediaCommand, NowPlayingMeta, PlayerOptions};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
 
@@ -78,6 +78,9 @@ impl Controls {
             Some(false) => MediaPlayback::Paused { progress },
         });
     }
+
+    /// souvlaki 0.8 has no setter for these on Windows or macOS.
+    pub(super) fn set_options(&mut self, _options: PlayerOptions) {}
 }
 
 fn interpret(event: MediaControlEvent) -> Option<MediaCommand> {

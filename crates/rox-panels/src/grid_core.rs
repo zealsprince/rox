@@ -322,16 +322,42 @@ pub(crate) fn rail_frame(rail: Div, horizontal: bool, start: bool) -> Div {
     }
 }
 
-pub(crate) fn toolbar(search: &Entity<SearchBox>, cx: &mut App) -> impl IntoElement + use<> {
-    div()
-        .flex_none()
-        .h(px(36.))
-        .px(tokens::SPACE_SM)
-        .flex()
-        .flex_row()
-        .items_center()
-        .bg(palette::bg_toolbar())
-        .border_b_1()
-        .border_color(palette::border())
-        .child(search.update(cx, |search, cx| search.element(cx)).flex_1())
+/// A panel's search box for the tab strip. Where the strip doesn't carry the panel, `search_row`
+/// draws the same box as the panel's own row instead.
+pub(crate) fn search_suffix(
+    shown: bool,
+    search: &Entity<SearchBox>,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    shown.then(|| {
+        search
+            .update(cx, |search, cx| search.element(cx))
+            .w(px(180.))
+    })
+}
+
+pub(crate) fn search_row(
+    shown: bool,
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+    panel: EntityId,
+    search: &Entity<SearchBox>,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    if !shown || !panel::draws_own_header(tab_panel, panel, cx) {
+        return None;
+    }
+
+    Some(
+        div()
+            .flex_none()
+            .h(px(36.))
+            .px(tokens::SPACE_SM)
+            .flex()
+            .flex_row()
+            .items_center()
+            .bg(palette::bg_toolbar())
+            .border_b_1()
+            .border_color(palette::border())
+            .child(search.update(cx, |search, cx| search.element(cx)).flex_1()),
+    )
 }

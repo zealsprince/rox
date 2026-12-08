@@ -29,6 +29,7 @@ use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
 use crate::discs::{self, DiscCache, DiscShape, DiscStyle};
 use crate::grid::LetterSide;
+use crate::grid_core;
 use crate::panel::{
     self, AppState, FlickState, PanelChrome, PanelSettings, Query, ResumeIdle, ScrubState, Section,
     toggle,
@@ -1046,14 +1047,7 @@ impl Panel for ArtPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.config.search {
-            return None;
-        }
-        Some(
-            self.search
-                .update(cx, |search, cx| search.element(cx))
-                .w(px(180.)),
-        )
+        grid_core::search_suffix(self.config.search, &self.search, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1306,7 +1300,6 @@ impl ArtPanel {
             window.request_animation_frame();
         }
 
-        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .flex()
             .flex_col()
@@ -1325,9 +1318,13 @@ impl ArtPanel {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .when(headerless && self.config.search, |d| {
-                d.child(self.toolbar(cx))
-            });
+            .children(grid_core::search_row(
+                self.config.search,
+                &self.tab_panel,
+                cx.entity_id(),
+                &self.search,
+                cx,
+            ));
         let phase = self.state.library.read(cx).phase();
         let searching =
             !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();

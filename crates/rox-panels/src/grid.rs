@@ -1540,14 +1540,7 @@ impl Panel for GridPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.config.search {
-            return None;
-        }
-        Some(
-            self.search
-                .update(cx, |search, cx| search.element(cx))
-                .w(px(180.)),
-        )
+        grid_core::search_suffix(self.config.search, &self.search, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1876,7 +1869,6 @@ impl GridPanel {
             }
         }
 
-        let headerless = panel::draws_own_header(&self.core.tab_panel, cx.entity_id(), cx);
         let root = div()
             .flex()
             .flex_col()
@@ -1898,9 +1890,13 @@ impl GridPanel {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .when(headerless && self.config.search, |d| {
-                d.child(grid_core::toolbar(&self.search, cx))
-            });
+            .children(grid_core::search_row(
+                self.config.search,
+                &self.core.tab_panel,
+                cx.entity_id(),
+                &self.search,
+                cx,
+            ));
 
         let phase = self.state.library.read(cx).phase();
         let searching =

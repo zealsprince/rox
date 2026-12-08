@@ -426,24 +426,6 @@ impl ArtPanel {
         })
     }
 
-    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
-            .h(px(36.))
-            .px(tokens::SPACE_SM)
-            .flex()
-            .flex_row()
-            .items_center()
-            .bg(palette::bg_toolbar())
-            .border_b_1()
-            .border_color(palette::border())
-            .child(
-                self.search
-                    .update(cx, |search, cx| search.element(cx))
-                    .flex_1(),
-            )
-    }
-
     pub(super) fn letter_rail(&self, axis: Axis, cx: &mut Context<Self>) -> Option<Div> {
         if !self.config.letters {
             return None;

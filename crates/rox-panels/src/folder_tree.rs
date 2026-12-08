@@ -1751,14 +1751,7 @@ impl Panel for FolderTreePanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.config.search {
-            return None;
-        }
-        Some(
-            self.search
-                .update(cx, |search, cx| search.element(cx))
-                .w(px(180.)),
-        )
+        grid_core::search_suffix(self.config.search, &self.search, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -2036,7 +2029,6 @@ impl FolderTreePanel {
                 _ => window.request_animation_frame(),
             }
         }
-        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -2065,9 +2057,13 @@ impl FolderTreePanel {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
             )
-            .when(headerless && self.config.search, |d| {
-                d.child(grid_core::toolbar(&self.search, cx))
-            });
+            .children(grid_core::search_row(
+                self.config.search,
+                &self.tab_panel,
+                cx.entity_id(),
+                &self.search,
+                cx,
+            ));
         if self.visible.is_empty() {
             let searching =
                 !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();

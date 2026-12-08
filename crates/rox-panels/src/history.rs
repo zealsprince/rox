@@ -1503,14 +1503,7 @@ impl Panel for HistoryPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.config.search {
-            return None;
-        }
-        Some(
-            self.search
-                .update(cx, |search, cx| search.element(cx))
-                .w(px(180.)),
-        )
+        grid_core::search_suffix(self.config.search, &self.search, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1623,7 +1616,6 @@ impl HistoryPanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
-        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -1636,9 +1628,13 @@ impl HistoryPanel {
                     this.on_key(event, cx);
                 }
             }))
-            .when(headerless && self.config.search, |d| {
-                d.child(grid_core::toolbar(&self.search, cx))
-            });
+            .children(grid_core::search_row(
+                self.config.search,
+                &self.tab_panel,
+                cx.entity_id(),
+                &self.search,
+                cx,
+            ));
         let content = if self.rows.is_empty() {
             let searched = self.config.view == HistoryView::Recent
                 && (!self.applied_query.trim().is_empty() || !self.applied_filter.is_empty());

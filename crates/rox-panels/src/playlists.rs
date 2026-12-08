@@ -1539,14 +1539,7 @@ impl Panel for PlaylistsPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.config.search {
-            return None;
-        }
-        Some(
-            self.search
-                .update(cx, |search, cx| search.element(cx))
-                .w(px(180.)),
-        )
+        grid_core::search_suffix(self.config.search, &self.search, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1692,7 +1685,6 @@ impl PlaylistsPanel {
                 _ => window.request_animation_frame(),
             }
         }
-        let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
         let root = div()
             .size_full()
             .flex()
@@ -1722,9 +1714,13 @@ impl PlaylistsPanel {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
             )
-            .when(headerless && self.config.search, |d| {
-                d.child(grid_core::toolbar(&self.search, cx))
-            });
+            .children(grid_core::search_row(
+                self.config.search,
+                &self.tab_panel,
+                cx.entity_id(),
+                &self.search,
+                cx,
+            ));
         let searching = !self.applied_query.is_empty() || !self.applied_filter.is_empty();
         let content = if self.rows.is_empty() {
             let message = if searching {

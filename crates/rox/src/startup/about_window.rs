@@ -15,8 +15,6 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{SECTION_GAP, SmallButton, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
-const REPO: &str = "https://github.com/zealsprince/rox";
-
 const SITE: &str = "https://zealsprince.com";
 const PROFILE: &str = "https://github.com/zealsprince";
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/";
@@ -370,7 +368,7 @@ impl Render for AboutWindow {
                 .child(
                     prose()
                         .child(rox_i18n::t!("about-license-lead"))
-                        .child(link_end("GitHub", REPO)),
+                        .child(link_end("GitHub", rox_core::release::REPO)),
                 )
                 .child(
                     prose()

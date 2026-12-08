@@ -4,7 +4,7 @@ use super::plugins_page::{
 use super::*;
 
 const GUIDE_URL: &str = concat!(
-    "https://github.com/zealsprince/rox/blob/v",
+    rox_core::repo_url!("/blob/v"),
     env!("CARGO_PKG_VERSION"),
     "/docs/03-implementation/11-renderers.md"
 );

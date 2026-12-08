@@ -16,7 +16,9 @@ pub mod theaudiodb;
 pub(crate) const USER_AGENT: &str = concat!(
     "rox/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/zealsprince/rox)"
+    " (",
+    rox_core::repo_url!(""),
+    ")"
 );
 
 pub fn agent() -> &'static ureq::Agent {

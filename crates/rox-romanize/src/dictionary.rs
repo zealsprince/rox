@@ -141,7 +141,9 @@ fn agent() -> &'static ureq::Agent {
             .user_agent(concat!(
                 "rox/",
                 env!("CARGO_PKG_VERSION"),
-                " (https://github.com/zealsprince/rox)"
+                " (",
+                rox_core::repo_url!(""),
+                ")"
             ))
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(30))

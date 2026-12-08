@@ -23,7 +23,7 @@ const TIP_MAX_W: Pixels = px(360.);
 const TIP_MARGIN: Pixels = px(12.);
 
 const GUIDE_URL: &str = concat!(
-    "https://github.com/zealsprince/rox/blob/v",
+    rox_core::repo_url!("/blob/v"),
     env!("CARGO_PKG_VERSION"),
     "/README_PLUGINS.md"
 );

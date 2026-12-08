@@ -6,6 +6,7 @@ pub mod install;
 pub mod logging;
 pub mod pace;
 pub mod pattern;
+pub mod release;
 pub mod settings;
 
 /// Wayland ignores xdg-activation between windows that don't share an app id.

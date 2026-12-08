@@ -25,8 +25,8 @@ pub(crate) enum NavRow {
     Open(usize),
 }
 
-const ISSUES_URL: &str = "https://github.com/zealsprince/rox/issues/new/choose";
-const DISCUSSIONS_URL: &str = "https://github.com/zealsprince/rox/discussions";
+const ISSUES_URL: &str = rox_core::repo_url!("/issues/new/choose");
+const DISCUSSIONS_URL: &str = rox_core::repo_url!("/discussions");
 const CHAT_URL: &str = "https://hivecom.net/chat?channel=rox";
 
 const MENU_MARGIN: Pixels = px(8.);

@@ -42,7 +42,7 @@ pub const CATALOG: &[Model] = &[
         dim: crate::DIM,
         weights: None,
         licence: "Part of rox (AGPL-3.0-only)",
-        source: "https://github.com/zealsprince/rox",
+        source: rox_core::release::REPO,
     },
     Model {
         id: PANNS_CNN10,
@@ -205,7 +205,9 @@ fn agent() -> &'static ureq::Agent {
             .user_agent(concat!(
                 "rox/",
                 env!("CARGO_PKG_VERSION"),
-                " (https://github.com/zealsprince/rox)"
+                " (",
+                rox_core::repo_url!(""),
+                ")"
             ))
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(30))

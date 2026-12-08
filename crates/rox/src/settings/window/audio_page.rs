@@ -393,7 +393,8 @@ impl SettingsWindow {
             negotiated,
         );
         format!(
-            "https://github.com/zealsprince/rox/issues/new?title={}&body={}",
+            "{}/issues/new?title={}&body={}",
+            rox_core::release::REPO,
             urlencode(&title),
             urlencode(&body)
         )

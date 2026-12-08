@@ -12,7 +12,11 @@ use crate::startup::updater;
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 /// The list rather than the "latest" endpoint, which hides prereleases.
-const RELEASES: &str = "https://api.github.com/repos/zealsprince/rox/releases?per_page=10";
+const RELEASES: &str = concat!(
+    "https://api.github.com/repos/",
+    rox_core::repo_slug!(),
+    "/releases?per_page=10"
+);
 
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 

@@ -188,10 +188,14 @@ pub fn write_with(
 }
 
 pub fn schema_url() -> String {
-    format!(
-        "https://raw.githubusercontent.com/zealsprince/rox/v{}/crates/rox/assets/workspace.schema.json",
-        env!("CARGO_PKG_VERSION")
+    concat!(
+        "https://raw.githubusercontent.com/",
+        crate::repo_slug!(),
+        "/v",
+        env!("CARGO_PKG_VERSION"),
+        "/crates/rox/assets/workspace.schema.json"
     )
+    .to_string()
 }
 
 /// Keyed on `data`, not the version: a pre-split look carries the current version with inline

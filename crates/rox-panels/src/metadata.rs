@@ -273,6 +273,11 @@ fn fields() -> Vec<Column> {
             default_on: true,
         },
         Column {
+            key: "composer",
+            label: rox_i18n::t!("tags-field-composer"),
+            default_on: false,
+        },
+        Column {
             key: "year",
             label: rox_i18n::t!("head-piece-year"),
             default_on: true,
@@ -482,6 +487,7 @@ fn query_field(key: &str) -> Option<Search> {
         "album_artist" => Some(Search::Pick(FilterField::AlbumArtist)),
         "album" => Some(Search::Pick(FilterField::Album)),
         "genre" => Some(Search::Pick(FilterField::Genre)),
+        "composer" => Some(Search::Term("composer")),
         "year" => Some(Search::Pick(FilterField::Year)),
         _ => None,
     }
@@ -507,6 +513,7 @@ struct Details {
     album_artist_sort: String,
     album_sort: String,
     genre: String,
+    composer: String,
     year: u16,
     disc_no: u16,
     track_no: u16,
@@ -553,6 +560,7 @@ fn edit_fields() -> Vec<(Field, gpui::SharedString)> {
         (Field::DiscNo, rox_i18n::t!("metadata-field-disc")),
         (Field::TrackNo, rox_i18n::t!("metadata-field-track")),
         (Field::Genre, rox_i18n::t!("head-piece-genre")),
+        (Field::Composer, rox_i18n::t!("tags-field-composer")),
         (Field::Year, rox_i18n::t!("head-piece-year")),
         (Field::Comment, rox_i18n::t!("metadata-field-comment")),
     ]
@@ -830,6 +838,7 @@ impl MetadataPanel {
                     album_artist_sort: v.album_artist_sort.to_owned(),
                     album_sort: v.album_sort.to_owned(),
                     genre: v.genre.to_owned(),
+                    composer: v.composer.to_owned(),
                     year: v.year,
                     disc_no: v.disc_no,
                     track_no: v.track_no,
@@ -2426,6 +2435,7 @@ impl MetadataPanel {
                                 .join(", ")
                         }),
                         "genre" => (!d.genre.is_empty()).then(|| d.genre.clone()),
+                        "composer" => (!d.composer.is_empty()).then(|| d.composer.clone()),
                         "year" => (d.year > 0).then(|| d.year.to_string()),
                         "duration" => {
                             (d.duration_ms > 0).then(|| fmt_time(d.duration_ms as f64 / 1000.0))
@@ -2883,6 +2893,34 @@ mod tests {
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::ArtistSort);
         assert!(changes[0].value.is_none());
+    }
+
+    #[test]
+    fn the_composer_edits_and_shows_like_the_genre() {
+        let baseline = vec![(Field::Composer, "Clara Schumann".to_string())];
+        let ix = edit_fields()
+            .iter()
+            .position(|(field, _)| *field == Field::Composer)
+            .expect("the composer is in the form");
+
+        let mut values = inputs(&baseline);
+        assert_eq!(values[ix], "Clara Schumann");
+        assert!(diff_baseline(&values, &baseline).is_empty());
+
+        values[ix] = "Clara Schumann; Robert Schumann".to_string();
+        let changes = diff_baseline(&values, &baseline);
+        assert!(changes.len() == 1);
+        assert!(changes[0].field == Field::Composer);
+
+        let column = fields()
+            .into_iter()
+            .find(|col| col.key == "composer")
+            .unwrap();
+        assert!(!column.default_on, "a saved or stock layout gains no row");
+        assert!(matches!(
+            super::query_field("composer"),
+            Some(super::Search::Term("composer"))
+        ));
     }
 
     #[test]

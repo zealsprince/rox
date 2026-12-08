@@ -777,3 +777,24 @@ fn a_tagged_files_custom_songwriter_stays_its_own_tag() {
     );
     assert_eq!(crate::scanner::read_one(&flac).unwrap().composer, "Delta");
 }
+
+/// The metadata panel saves through `commit_key` and reads its form through `read_key`.
+#[test]
+fn a_composer_saved_by_key_reads_back_by_key_on_a_sheet_and_a_file() {
+    let (_tmp, image) = tagged_image(TWO_TRACKS, Some("Image Composer"));
+
+    crate::writer::commit_key(&image, 2, &[set(Field::Composer, "Keyed")], &[]).unwrap();
+    assert_eq!(composer_row(&image, 2), ["Keyed"]);
+    assert_eq!(composer_row(&image, 1), ["Track Writer"]);
+
+    crate::writer::commit_key(&image, 0, &[set(Field::Composer, "On The File")], &[]).unwrap();
+    assert_eq!(composer_row(&image, 0), ["On The File"]);
+    assert_eq!(
+        composer_row(&image, 2),
+        ["Keyed"],
+        "the sheet's line still wins"
+    );
+
+    crate::writer::commit_key(&image, 2, &[clear(Field::Composer)], &[]).unwrap();
+    assert_eq!(composer_row(&image, 2), ["Sheet Writer"]);
+}

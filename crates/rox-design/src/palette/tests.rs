@@ -244,32 +244,183 @@ fn sides_parse() {
     assert_eq!(back.padding, theme.padding);
 }
 
+/// The render-time mask as 336fbe54 drew it, kept to check the fold against.
+fn masked_before(theme: &serde_json::Value, app: Sides) -> Sides {
+    let sides = match theme.get("border") {
+        Some(border) => serde_json::from_value(border.clone()).unwrap(),
+        None => app,
+    };
+    match theme.get("border_edges") {
+        Some(edges) => sides.masked(serde_json::from_value(edges.clone()).unwrap()),
+        None => sides,
+    }
+}
+
+fn read_theme(json: &serde_json::Value) -> PanelTheme {
+    serde_json::from_value(json.clone()).unwrap()
+}
+
 #[test]
-fn legacy_border_edges_fold() {
-    let own: PanelTheme =
-        serde_json::from_str(r#"{"border": 2.0, "border_edges": {"top": false}}"#).unwrap();
-    let sides = own.border_sides(Sides::all(1.0));
-    assert_eq!(
-        (sides.top, sides.right, sides.bottom, sides.left),
-        (0.0, 2.0, 2.0, 2.0)
-    );
+fn a_mask_over_its_own_border_folds_into_per_side_widths() {
+    let themes = [
+        serde_json::json!({ "border": 2.0, "border_edges": { "top": false } }),
+        serde_json::json!({
+            "border": { "top": 1.0, "right": 2.0, "bottom": 3.0, "left": 4.0 },
+            "border_edges": { "right": false, "left": false },
+        }),
+        serde_json::json!({
+            "border": 1.0,
+            "border_edges": { "top": false, "right": true, "bottom": false, "left": false },
+        }),
+    ];
 
-    let inherited: PanelTheme =
-        serde_json::from_str(r#"{"border_edges": {"top": false, "right": false}}"#).unwrap();
-    let sides = inherited.border_sides(Sides::all(1.0));
-    assert_eq!(
-        (sides.top, sides.right, sides.bottom, sides.left),
-        (0.0, 0.0, 1.0, 1.0)
-    );
+    for json in themes {
+        let theme = read_theme(&json);
+        assert!(theme.border_edges.is_none(), "{json}");
 
-    let unmasked: PanelTheme = serde_json::from_str(
-        r#"{"border": 2.0, "border_edges": {"top": true, "right": true, "bottom": true, "left": true}}"#,
-    )
-    .unwrap();
-    assert!(unmasked.legacy_border_edges.is_none());
+        for app in [Sides::all(1.0), Sides::all(3.0)] {
+            assert_eq!(theme.border_sides(app), masked_before(&json, app), "{json}");
+        }
 
-    let json = serde_json::to_string(&own).unwrap();
-    assert!(!json.contains("border_edges"), "{json}");
+        let saved = serde_json::to_value(&theme).unwrap();
+        assert!(saved.get("border_edges").is_none(), "{saved}");
+        assert!(saved["border"].is_object(), "{saved}");
+
+        let again = read_theme(&saved);
+        assert_eq!(
+            again.border_sides(Sides::all(5.0)),
+            theme.border_sides(Sides::all(5.0))
+        );
+    }
+}
+
+#[test]
+fn a_mask_over_the_app_border_keeps_following_it_through_a_save() {
+    let json = serde_json::json!({ "border_edges": { "top": false, "right": false } });
+    let theme = read_theme(&json);
+    let apps = [Sides::all(1.0), Sides::all(3.0)];
+
+    for app in apps {
+        assert_eq!(theme.border_sides(app), masked_before(&json, app));
+    }
+
+    let saved = serde_json::to_value(&theme).unwrap();
+    assert!(saved.get("border").is_none(), "{saved}");
+    assert_eq!(saved["border_edges"]["top"], false, "{saved}");
+
+    let again = read_theme(&saved);
+    for app in apps {
+        assert_eq!(again.border_sides(app), masked_before(&json, app));
+    }
+}
+
+#[test]
+fn a_theme_with_no_mask_saves_without_one() {
+    for json in [
+        serde_json::json!({}),
+        serde_json::json!({ "border": 2.0 }),
+        serde_json::json!({ "border": 2.0, "border_edges": {
+            "top": true, "right": true, "bottom": true, "left": true,
+        } }),
+    ] {
+        let saved = serde_json::to_value(read_theme(&json)).unwrap();
+        assert!(
+            saved.get("border_edges").is_none(),
+            "{json} saved as {saved}"
+        );
+    }
+}
+
+/// Every panel of every shipped workspace whose border draws anything, with the sides 336fbe54
+/// drew. Every other panel draws none.
+const SHIPPED_BORDERS: &[(&str, &str, [f32; 4])] = &[
+    (
+        "CaTRoX.json",
+        "/center/children/1/children/0/children/0",
+        [0.0, 1.0, 0.0, 0.0],
+    ),
+    (
+        "CaTRoX.json",
+        "/center/children/1/children/0/children/1",
+        [0.0, 1.0, 0.0, 0.0],
+    ),
+    (
+        "CaTRoX.json",
+        "/center/children/1/children/0/children/2",
+        [0.0, 1.0, 0.0, 0.0],
+    ),
+    (
+        "CaTRoX.json",
+        "/center/children/1/children/0/children/3",
+        [0.0, 1.0, 0.0, 0.0],
+    ),
+    (
+        "CaTRoX.json",
+        "/center/children/1/children/1/children/0/children/0",
+        [0.0, 0.0, 0.0, 1.0],
+    ),
+];
+
+#[test]
+fn every_shipped_panel_keeps_the_border_sides_it_had() {
+    fn walk(node: &serde_json::Value, at: String, out: &mut Vec<(String, serde_json::Value)>) {
+        match node {
+            serde_json::Value::Object(map) => {
+                if let Some(panel) = node.pointer("/info/panel").filter(|p| p.is_object()) {
+                    let theme = panel.get("theme").cloned();
+                    out.push((at.clone(), theme.unwrap_or_else(|| serde_json::json!({}))));
+                }
+                for (key, child) in map {
+                    walk(child, format!("{at}/{key}"), out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    walk(child, format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../rox/assets/workspaces");
+    let mut drawn = Vec::new();
+    let mut panels = 0;
+
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bundle: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let app: Sides =
+            serde_json::from_value(bundle["appearance"]["frame"]["border"].clone()).unwrap();
+
+        for layout in bundle["layouts"].as_array().unwrap() {
+            let mut themes = Vec::new();
+            walk(&layout["dump"], String::new(), &mut themes);
+
+            for (at, theme) in themes {
+                panels += 1;
+                let sides = read_theme(&theme).border_sides(app);
+                let sides = [sides.top, sides.right, sides.bottom, sides.left];
+                if sides != [0.0; 4] {
+                    drawn.push((file.clone(), at, sides));
+                }
+            }
+        }
+    }
+
+    drawn.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let pinned: Vec<_> = SHIPPED_BORDERS
+        .iter()
+        .map(|(file, at, sides)| (file.to_string(), at.to_string(), *sides))
+        .collect();
+    assert_eq!(drawn, pinned);
+    assert!(panels > 100, "only {panels} panels found");
 }
 
 fn dark_seed(color: Rgba) -> Seed {

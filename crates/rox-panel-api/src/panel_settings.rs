@@ -1522,7 +1522,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.update_theme(
             move |theme| {
                 theme.border = Some(theme.border_sides(app).edited(side, value));
-                theme.legacy_border_edges = None;
+                theme.border_edges = None;
             },
             cx,
         );
@@ -1556,7 +1556,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                     if shown.uniform().is_none() {
                         theme.border = Some(shown.linked());
                     }
-                    theme.legacy_border_edges = None;
+                    theme.border_edges = None;
                 },
                 cx,
             );
@@ -1580,7 +1580,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.update_theme(
             |theme| {
                 theme.border = None;
-                theme.legacy_border_edges = None;
+                theme.border_edges = None;
             },
             cx,
         );
@@ -1790,7 +1790,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                 theme.padding = None;
                 theme.rounding = None;
                 theme.border = None;
-                theme.legacy_border_edges = None;
+                theme.border_edges = None;
             },
             cx,
         );
@@ -2572,7 +2572,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                     self.frame_sides(
                         &self.border_scrub,
                         theme.border_sides(app.border),
-                        theme.border.is_some() || theme.legacy_border_edges.is_some(),
+                        theme.border.is_some() || theme.border_edges.is_some(),
                         self.border_split,
                         BORDER_MAX,
                         Self::split_border,

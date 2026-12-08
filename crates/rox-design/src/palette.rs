@@ -439,8 +439,10 @@ pub struct PanelTheme {
     pub rounding: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border: Option<Sides>,
-    #[serde(skip_serializing)]
-    pub legacy_border_edges: Option<BorderEdges>,
+    /// Only on a theme without a border of its own. The app border isn't known where a theme is
+    /// read, so this mask can't fold into widths and masks the app border at render instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_edges: Option<BorderEdges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,14 +482,22 @@ struct PanelThemeRepr {
 impl<'de> Deserialize<'de> for PanelTheme {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<PanelTheme, D::Error> {
         let repr = PanelThemeRepr::deserialize(deserializer)?;
+
+        // A mask over the theme's own border folds into its widths, so a save writes per-side.
+        let edges = repr.border_edges.filter(|edges| *edges != BorderEdges::ALL);
+        let (border, border_edges) = match (repr.border, edges) {
+            (Some(border), Some(edges)) => (Some(border.masked(edges)), None),
+            (border, edges) => (border, edges),
+        };
+
         Ok(PanelTheme {
             colors: repr.colors,
             surface_opacity: repr.surface_opacity,
             margin: repr.margin,
             padding: repr.padding,
             rounding: repr.rounding,
-            border: repr.border,
-            legacy_border_edges: repr.border_edges.filter(|edges| *edges != BorderEdges::ALL),
+            border,
+            border_edges,
             font: repr.font,
             font_scale: repr.font_scale,
             slider_rounding: repr.slider_rounding,
@@ -502,7 +512,7 @@ impl<'de> Deserialize<'de> for PanelTheme {
 impl PanelTheme {
     pub fn border_sides(&self, app: Sides) -> Sides {
         let sides = self.border.unwrap_or(app);
-        match self.legacy_border_edges {
+        match self.border_edges {
             Some(edges) => sides.masked(edges),
             None => sides,
         }
@@ -515,7 +525,7 @@ impl PanelTheme {
             && self.padding.is_none()
             && self.rounding.is_none()
             && self.border.is_none()
-            && self.legacy_border_edges.is_none()
+            && self.border_edges.is_none()
             && self.font.is_none()
             && self.font_scale.is_none()
             && self.slider_rounding.is_none()

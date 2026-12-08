@@ -107,12 +107,11 @@
                             "colors": {
                               "border": "text_on_accent"
                             },
-                            "border": 1.0,
-                            "border_edges": {
-                              "top": false,
-                              "right": true,
-                              "bottom": false,
-                              "left": false
+                            "border": {
+                              "top": 0.0,
+                              "right": 1.0,
+                              "bottom": 0.0,
+                              "left": 0.0
                             }
                           },
                           "source": "playing",
@@ -136,12 +135,11 @@
                             "colors": {
                               "border": "text_on_accent"
                             },
-                            "border": 1.0,
-                            "border_edges": {
-                              "top": false,
-                              "right": true,
-                              "bottom": false,
-                              "left": false
+                            "border": {
+                              "top": 0.0,
+                              "right": 1.0,
+                              "bottom": 0.0,
+                              "left": 0.0
                             }
                           },
                           "source": "playing",
@@ -227,12 +225,11 @@
                             "colors": {
                               "border": "#0f0f0f"
                             },
-                            "border": 1.0,
-                            "border_edges": {
-                              "top": false,
-                              "right": true,
-                              "bottom": false,
-                              "left": false
+                            "border": {
+                              "top": 0.0,
+                              "right": 1.0,
+                              "bottom": 0.0,
+                              "left": 0.0
                             }
                           },
                           "hide_controls": true,
@@ -251,12 +248,11 @@
                             "colors": {
                               "border": "text_on_accent"
                             },
-                            "border": 1.0,
-                            "border_edges": {
-                              "top": false,
-                              "right": true,
-                              "bottom": false,
-                              "left": false
+                            "border": {
+                              "top": 0.0,
+                              "right": 1.0,
+                              "bottom": 0.0,
+                              "left": 0.0
                             }
                           },
                           "cover": "none",
@@ -295,12 +291,11 @@
                                   "bg_root": "bg_panel",
                                   "border": "text_on_accent"
                                 },
-                                "border": 1.0,
-                                "border_edges": {
-                                  "top": false,
-                                  "right": false,
-                                  "bottom": false,
-                                  "left": true
+                                "border": {
+                                  "top": 0.0,
+                                  "right": 0.0,
+                                  "bottom": 0.0,
+                                  "left": 1.0
                                 },
                                 "font_scale": 0.75
                               },

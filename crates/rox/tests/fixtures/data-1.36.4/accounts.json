@@ -1,0 +1,54 @@
+{
+  "lastfm": {
+    "api_key": "",
+    "api_secret": "",
+    "sessions": {
+      "fixture-api-key": {
+        "key": "sk-fixture",
+        "username": "fixture"
+      }
+    },
+    "imported": {},
+    "love_favourites": false
+  },
+  "listenbrainz": {
+    "token": "",
+    "username": null,
+    "url": ""
+  },
+  "librefm": {
+    "session_key": "",
+    "username": ""
+  },
+  "providers": {
+    "lrclib": true,
+    "lyrics_save": "store",
+    "musicbrainz": true,
+    "itunes": true,
+    "deezer": true,
+    "lastfm_art": true,
+    "artist": true,
+    "acoustid": true,
+    "acoustid_key": ""
+  },
+  "discord": {
+    "enabled": false,
+    "show_lastfm_button": true,
+    "show_youtube_button": true,
+    "first_line": "%artist% - %title%",
+    "second_line": "%album%",
+    "hover_line": "%format%",
+    "status_line": "first"
+  },
+  "subsonic_servers": [
+    {
+      "enabled": true,
+      "name": "Home",
+      "url": "https://music.example.org",
+      "user": "fixture",
+      "password": "fixture-password",
+      "last_sync": 0
+    }
+  ],
+  "plugins": []
+}

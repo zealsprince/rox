@@ -2091,3 +2091,10 @@ fn keys_for_ids_reads_in_chunks_the_size_of_the_variable_limit() {
     assert_eq!(keys[&5].path, PathBuf::from("/m/5.flac"));
     assert!(!keys.contains_key(&99));
 }
+
+#[test]
+fn the_last_v1_version_is_where_1_36_4_left_the_ladder() {
+    let step = &super::schema::MIGRATIONS[LAST_V1_VERSION as usize - 1];
+    assert_eq!(step.name, "linked-recordings");
+    assert!(latest_version() >= LAST_V1_VERSION);
+}

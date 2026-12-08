@@ -15,6 +15,7 @@ pub mod roxo;
 pub mod roxw;
 pub mod shown;
 mod snapshot;
+pub mod stamp;
 mod state;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

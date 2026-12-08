@@ -12,6 +12,7 @@ pub use stats::*;
 mod measure;
 pub use measure::*;
 mod hold;
+pub mod peek;
 pub use hold::{Settling, is_settling, settled, settling};
 
 /// Every connection to a library file goes through here. While that file's own open checks and

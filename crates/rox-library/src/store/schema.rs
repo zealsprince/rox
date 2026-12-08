@@ -279,6 +279,14 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
     },
 ];
 
+/// Where 1.36.4, the last 1.x release, leaves a library. rox 2 adopts no older one.
+pub const LAST_V1_VERSION: i64 = 31;
+
+/// The version this build's ladder ends at. A file past it was written by a newer rox.
+pub fn latest_version() -> i64 {
+    MIGRATIONS.len() as i64
+}
+
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     run_ladder(conn, MIGRATIONS)
 }

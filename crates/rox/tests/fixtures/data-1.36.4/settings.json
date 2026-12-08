@@ -1,0 +1,168 @@
+{
+  "library_roots": [
+    "/music/fixture"
+  ],
+  "library_exclude": [],
+  "watch_library": true,
+  "link_recordings": false,
+  "fold_case": false,
+  "split_genre_compounds": true,
+  "show_readings": true,
+  "leading_zero": false,
+  "theme": "system",
+  "language": "en-CA",
+  "app_font_size": 16.0,
+  "restore_last_track": true,
+  "scrobbling": true,
+  "scrobble_threshold": 0.5,
+  "eq": {
+    "enabled": false,
+    "gains": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "freqs": [
+      32.0,
+      64.0,
+      125.0,
+      250.0,
+      500.0,
+      1000.0,
+      2000.0,
+      4000.0,
+      8000.0,
+      16000.0
+    ],
+    "qs": [
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135,
+      1.4142135
+    ],
+    "analyzer": "wave",
+    "fft_size": 8192,
+    "convolver": {
+      "enabled": false,
+      "profile": "none",
+      "ir_path": null,
+      "mode": "virtual_stereo",
+      "wet": 1.0,
+      "gain_db": 0.0,
+      "stereo_width": 1.0,
+      "crossfeed": 0.0,
+      "channel_gains_db": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "crossfade_secs": 0.0,
+  "crossfade_restore_secs": 4.0,
+  "crossfade_albums": false,
+  "step_ms": 25.0,
+  "step_preview_ms": 100.0,
+  "replay_gain": {
+    "mode": "off",
+    "preamp_db": 0.0,
+    "fallback_db": 0.0,
+    "save": "database",
+    "auto": false
+  },
+  "output": {
+    "exclusive": false,
+    "device": null,
+    "exclusive_device": null,
+    "rate": null,
+    "format": null,
+    "period_ms": null
+  },
+  "broadcast": {
+    "enabled": false,
+    "host": "",
+    "port": 8000,
+    "mount": "/rox",
+    "user": "source",
+    "password": "",
+    "name": "",
+    "bitrate": 192
+  },
+  "capture": {
+    "enabled": false,
+    "folder": "/ramdisk/shapes-tmp/xdg-v1/data/rox/captures",
+    "pattern": "%station%/%artist% - %title%",
+    "album": ""
+  },
+  "live_buffer_secs": 900,
+  "quit_to_tray": false,
+  "design_mode": true,
+  "resize_lock": false,
+  "check_updates": true,
+  "prerelease_updates": false,
+  "download_updates": false,
+  "experimental": false,
+  "ai_enabled": false,
+  "plugins_enabled": false,
+  "plugin_favourites": false,
+  "unknown_plugin": null,
+  "program_folders": "",
+  "mcp_enabled": false,
+  "mcp_plugins": false,
+  "acoustic_analysis": false,
+  "acoustic_auto": false,
+  "tempo_analysis": false,
+  "tempo_auto": false,
+  "acoustic_workers": 4,
+  "replaygain_workers": 4,
+  "tempo_workers": 4,
+  "acoustic_model": "dsp-timbre-1",
+  "acoustic_ml_model": "panns-cnn10",
+  "acoustic_save": "database",
+  "post_shader": {
+    "enabled": false,
+    "all_windows": false,
+    "run_when_idle": false
+  },
+  "backdrop_visual": {
+    "scale": 0.5,
+    "fps": 30,
+    "beat_sensitivity": 1.0,
+    "hard_cuts": true,
+    "favorites_only": false,
+    "locked": true,
+    "duration_secs": 30.0,
+    "fade": true,
+    "fade_secs": 0.7
+  },
+  "milkdrop": {
+    "favorites": [],
+    "roots": []
+  },
+  "convert": {
+    "preset": "",
+    "destination": null,
+    "pattern": "",
+    "custom_ext": "",
+    "custom_args": "",
+    "mirror": false,
+    "ffmpeg": ""
+  }
+}

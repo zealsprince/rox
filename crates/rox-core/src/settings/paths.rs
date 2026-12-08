@@ -106,7 +106,7 @@ pub(super) fn make_once(dir: &Path, made: &AtomicBool) {
 
 /// Names the folder without making it, for a default that only points inside it. Whatever
 /// writes there makes the folder itself.
-pub(super) fn data_dir_unmade() -> PathBuf {
+pub fn data_dir_unmade() -> PathBuf {
     DATA_DIR.get_or_init(resolve_data_dir).0.clone()
 }
 

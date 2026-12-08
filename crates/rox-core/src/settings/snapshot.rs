@@ -1346,4 +1346,98 @@ mod tests {
         assert_eq!(folder.read("settings.json"), before);
         assert_eq!(folder.copies("settings.json"), 0);
     }
+
+    /// Every key path in `old` whose value the loaded `new` doesn't carry, as `path: old -> new`.
+    fn drift(old: &serde_json::Value, new: &serde_json::Value, path: &str, out: &mut Vec<String>) {
+        use serde_json::Value;
+
+        match (old, new) {
+            (Value::Object(old), Value::Object(new)) => {
+                for (key, value) in old {
+                    let at = format!("{path}/{key}");
+                    match new.get(key) {
+                        Some(carried) => drift(value, carried, &at, out),
+                        None => out.push(format!("{at}: {value} -> (gone)")),
+                    }
+                }
+            }
+
+            (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
+                for (n, (value, carried)) in old.iter().zip(new).enumerate() {
+                    drift(value, carried, &format!("{path}/{n}"), out);
+                }
+            }
+
+            // f32 fields widen to f64 on the way into a Value, so compare at the width stored.
+            (Value::Number(old), Value::Number(new))
+                if old.as_f64().map(|n| n as f32) == new.as_f64().map(|n| n as f32) => {}
+
+            _ if old == new => {}
+            _ => out.push(format!("{path}: {old} -> {new}")),
+        }
+    }
+
+    /// The fixture is what 1.36.4's own types wrote, through its own `write_json`.
+    #[test]
+    fn a_folder_1_36_4_wrote_loads_field_by_field_and_nothing_is_set_aside() {
+        let _turn = look_turn();
+        let folder = Folder::new();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox/tests/fixtures/data-1.36.4");
+        for name in FILES {
+            std::fs::copy(fixture.join(name), folder.path(name)).unwrap();
+        }
+
+        let settings = folder.load();
+
+        for name in FILES {
+            assert_eq!(folder.copies(name), 0, "{name} set aside");
+            assert_eq!(
+                folder.read(name),
+                std::fs::read_to_string(fixture.join(name)).unwrap(),
+                "{name} changed by a load"
+            );
+        }
+
+        let loaded = [
+            ("settings.json", serde_json::to_value(&settings).unwrap()),
+            (
+                "workspace.json",
+                serde_json::to_value(&settings.look).unwrap(),
+            ),
+            (
+                "windows.json",
+                serde_json::to_value(&settings.windows).unwrap(),
+            ),
+            (
+                "session.json",
+                serde_json::to_value(&settings.session).unwrap(),
+            ),
+            (
+                "accounts.json",
+                serde_json::to_value(&settings.accounts).unwrap(),
+            ),
+            (
+                "presets.json",
+                serde_json::to_value(&settings.presets).unwrap(),
+            ),
+        ];
+        let mut found = Vec::new();
+        for (name, carried) in &loaded {
+            let written = json(&std::fs::read_to_string(fixture.join(name)).unwrap());
+            drift(&written, carried, name, &mut found);
+        }
+
+        assert_eq!(found, ADOPTION_DRIFT, "{found:#?}");
+    }
+
+    /// What doesn't carry over from 1.36.4 as it was written. Each line is a decision, not noise.
+    const ADOPTION_DRIFT: &[&str] = &[
+        // The Development page and its switch went in rox 2 (89902d68).
+        "settings.json/experimental: false -> (gone)",
+        // The look's images move to files, and the bundle becomes version 2.
+        "workspace.json/bundle/version: 1 -> 2",
+        "workspace.json/bundle/shaders/0/assets/0/data: \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ\
+         AAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\" -> (gone)",
+    ];
 }

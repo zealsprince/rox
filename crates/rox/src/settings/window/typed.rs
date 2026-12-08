@@ -1,4 +1,4 @@
-use gpui::{App, Context, Entity, Subscription};
+use gpui::{App, Context, Entity, Focusable as _, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use rox_core::settings::Settings;
 
@@ -125,6 +125,7 @@ impl TypedFields {
                         let key = input.read(cx).value().trim().to_string();
                         this.check_acoustid_key(key, cx);
                     }
+                    this.field_left(cx);
                 }
 
                 InputEvent::Focus => {}
@@ -132,9 +133,22 @@ impl TypedFields {
         )
     }
 
-    pub(super) fn touch(&mut self, typed: Typed) {
-        if !self.touched.contains(&typed) {
+    /// A field that holds the file's own value isn't marked, so a follow from the file never is.
+    pub(super) fn touch(&mut self, typed: Typed, text: &str) {
+        if !self.touched.contains(&typed) && marks(&Settings::load(), typed, text) {
             self.touched.push(typed);
+        }
+    }
+
+    pub(super) fn follow_file(&self, saved: &Settings, window: &mut Window, cx: &mut App) {
+        for (typed, input) in &self.inputs {
+            let state = input.read(cx);
+            let focused = state.focus_handle(cx).is_focused(window);
+            let touched = self.touched.contains(typed);
+
+            if let Some(value) = follows(saved, *typed, &state.value(), touched, focused) {
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
         }
     }
 
@@ -164,6 +178,24 @@ impl TypedFields {
 
         kinds
     }
+}
+
+fn marks(saved: &Settings, typed: Typed, text: &str) -> bool {
+    typed.read(saved) != text.trim()
+}
+
+/// The file's value for a field, when the field should take it. A field typed into keeps its
+/// text until it's committed, and a focused one waits for focus to leave so text never moves
+/// under the cursor.
+fn follows(
+    saved: &Settings,
+    typed: Typed,
+    text: &str,
+    touched: bool,
+    focused: bool,
+) -> Option<String> {
+    let value = typed.read(saved);
+    (!touched && !focused && text.trim() != value).then_some(value)
 }
 
 fn changed_in(
@@ -235,5 +267,27 @@ mod tests {
             changed_in(&saved, &[Typed::CaptureAlbum], typed),
             [(Typed::CaptureAlbum, "Tapes".to_string())]
         );
+    }
+
+    #[test]
+    fn a_field_holding_the_files_value_isnt_marked_typed_into() {
+        let mut saved = Settings::default();
+        Typed::BroadcastHost.write(&mut saved, "radio.example".to_string());
+
+        assert!(!marks(&saved, Typed::BroadcastHost, "radio.example "));
+        assert!(marks(&saved, Typed::BroadcastHost, "radio.example.org"));
+    }
+
+    #[test]
+    fn only_an_untouched_unfocused_field_follows_the_file() {
+        let mut saved = Settings::default();
+        Typed::CaptureAlbum.write(&mut saved, "Tapes".to_string());
+        let takes =
+            |text, touched, focused| follows(&saved, Typed::CaptureAlbum, text, touched, focused);
+
+        assert_eq!(takes("Old", false, false), Some("Tapes".to_string()));
+        assert_eq!(takes("Old", true, false), None);
+        assert_eq!(takes("Old", false, true), None);
+        assert_eq!(takes("Tapes", false, false), None);
     }
 }

@@ -44,6 +44,10 @@ const WRITES: [Write; 4] = [
     |a, value| a.password = value,
 ];
 
+/// In the order of `SubsonicForm::inputs`.
+const READS: [fn(&SubsonicAccount) -> &str; 4] =
+    [|a| &a.name, |a| &a.url, |a| &a.user, |a| &a.password];
+
 pub(crate) struct SubsonicForm {
     id: u64,
     name: Entity<InputState>,
@@ -168,6 +172,15 @@ impl SubsonicForm {
 
     fn inputs(&self) -> [&Entity<InputState>; 4] {
         [&self.name, &self.url, &self.user, &self.password]
+    }
+
+    /// Whether the fields say what the stored account says, as a save would write them.
+    fn holds(&self, stored: &SubsonicAccount, cx: &App) -> bool {
+        let mut typed = stored.clone();
+        for (write, input) in WRITES.into_iter().zip(self.inputs()) {
+            write(&mut typed, input.read(cx).value().to_string());
+        }
+        typed == *stored
     }
 
     fn label(&self, cx: &App) -> SharedString {
@@ -580,6 +593,7 @@ impl SettingsWindow {
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.subsonic_moved(cx);
                 self.subsonic_autocheck(id, cx);
+                self.field_left(cx);
             }
 
             InputEvent::Focus => {}
@@ -591,6 +605,12 @@ impl SettingsWindow {
             return;
         };
 
+        // A follow from the file lands the stored account, which isn't typed.
+        let stored = Settings::load().accounts.subsonic_servers.get(ix).cloned();
+        if stored.is_some_and(|stored| self.subsonic[ix].holds(&stored, cx)) {
+            return;
+        }
+
         let form = &mut self.subsonic[ix];
         form.typed = true;
         form.dirty = true;
@@ -599,6 +619,32 @@ impl SettingsWindow {
         }
 
         cx.notify();
+    }
+
+    /// Forms not typed into since their last save take the stored account. The focused field
+    /// waits for focus to leave it.
+    pub(super) fn follow_subsonic(
+        &mut self,
+        saved: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (form, stored) in self.subsonic.iter().zip(&saved.accounts.subsonic_servers) {
+            if form.typed {
+                continue;
+            }
+
+            for (input, read) in form.inputs().into_iter().zip(READS) {
+                let state = input.read(cx);
+                let value = read(stored);
+                if state.value().as_ref() == value || state.focus_handle(cx).is_focused(window) {
+                    continue;
+                }
+
+                let value = value.to_string();
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
+        }
     }
 
     /// Writes what the typed-into forms hold. Anything that reads the saved accounts, a ping or

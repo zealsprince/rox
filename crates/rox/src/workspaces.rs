@@ -1410,6 +1410,7 @@ fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
         return;
     };
     let before = std::mem::replace(seen, edited.clone());
+    cx.default_global::<crate::settings::SettingsEdited>().0 += 1;
 
     let mut applied = settings::declared::reseed_core(&edited, cx);
     applied.extend(reseed_hand_written(&edited, cx));

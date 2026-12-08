@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use gpui::Focusable as _;
 use gpui_component::tooltip::Tooltip;
 use rox_library::members::InLibrary;
 use rox_library::projection::{FilterField, FilterSet};
@@ -102,6 +103,23 @@ impl ProgramFolders {
         }
     }
 
+    /// The three are one value, so the follow waits while any of them is typed into or focused.
+    /// The twins catch up through their change events.
+    pub(super) fn follow_file(&self, saved: &Settings, window: &mut Window, cx: &mut App) {
+        let inputs = [&self.plugins, &self.renderers, &self.convert];
+        let focused = inputs
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        let text = self.plugins.read(cx).value().to_string();
+        if self.dirty || focused || text == saved.program_folders {
+            return;
+        }
+
+        let value = saved.program_folders.clone();
+        self.plugins
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+    }
+
     pub(super) fn field(input: &Entity<InputState>) -> Input {
         Input::new(input).w(px(240.))
     }
@@ -126,13 +144,14 @@ impl ProgramFolders {
                     }
 
                     rox_plugins::search::set_extra_dirs(settings::split_folders(&text));
-                    this.program_folders.dirty = true;
+                    this.program_folders.dirty |= text != Settings::load().program_folders;
                     this.ffmpeg_test = None;
                     cx.notify();
                 }
 
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     this.commit_program_folders(cx);
+                    this.field_left(cx);
                 }
 
                 _ => {}
@@ -186,6 +205,18 @@ fn plain(value: &Value) -> String {
         Value::Null => String::new(),
         other => other.to_string(),
     }
+}
+
+fn stored_config<'a>(
+    saved: &'a Settings,
+    (kind, plugin, key): &(Kind, String, String),
+) -> Option<&'a Value> {
+    let record = saved
+        .accounts
+        .plugins
+        .iter()
+        .find(|record| record.is(*kind, plugin))?;
+    record.config.get(key)
 }
 
 #[derive(Debug, PartialEq)]
@@ -649,13 +680,18 @@ impl SettingsWindow {
                                 return;
                             };
 
-                            this.plugin_page
-                                .config_typed
-                                .insert((package, plugin.clone(), name.clone()), value);
+                            // A follow from the file lands the stored value, which isn't typed.
+                            let id = (package, plugin.clone(), name.clone());
+                            if stored_config(&Settings::load(), &id) == Some(&value) {
+                                this.plugin_page.config_typed.remove(&id);
+                            } else {
+                                this.plugin_page.config_typed.insert(id, value);
+                            }
                         }
 
                         InputEvent::Blur | InputEvent::PressEnter { .. } => {
                             this.commit_plugin_config(cx);
+                            this.field_left(cx);
                         }
 
                         _ => {}
@@ -665,6 +701,34 @@ impl SettingsWindow {
             self.plugin_page
                 .inputs
                 .insert((package, id, key), ConfigInput { input, _changes });
+        }
+    }
+
+    /// Fields not typed into since their last save take the stored config. The focused one waits
+    /// for focus to leave it.
+    pub(super) fn follow_plugin_config(
+        &mut self,
+        saved: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (id, config) in &self.plugin_page.inputs {
+            if self.plugin_page.config_typed.contains_key(id) {
+                continue;
+            }
+
+            let Some(stored) = stored_config(saved, id) else {
+                continue;
+            };
+            let value = plain(stored);
+            let state = config.input.read(cx);
+            if state.value().as_ref() == value || state.focus_handle(cx).is_focused(window) {
+                continue;
+            }
+
+            config
+                .input
+                .update(cx, |input, cx| input.set_value(value, window, cx));
         }
     }
 

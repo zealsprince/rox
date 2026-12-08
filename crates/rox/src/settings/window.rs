@@ -494,6 +494,10 @@ struct SettingsWindow {
     _lastfm_changes: Vec<Subscription>,
     typed: TypedFields,
     _typed_changes: Vec<Subscription>,
+    /// Set when the settings file was read back or a field lost focus: the next frame puts the
+    /// file's values in the fields nobody is typing into.
+    follow_owed: bool,
+    _file_edited: Subscription,
     _exclude_submit: Subscription,
     _station_submit: Vec<Subscription>,
     _scrobbler_changed: Subscription,
@@ -627,6 +631,10 @@ impl SettingsWindow {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let _language_changed = cx.observe_global::<settings::LanguageSwitch>(|this, cx| {
             this.language = Settings::load().language;
+            cx.notify();
+        });
+        let _file_edited = cx.observe_global::<crate::settings::SettingsEdited>(|this, cx| {
+            this.follow_owed = true;
             cx.notify();
         });
         rox_panel_api::windows::on_close(window, cx, move |window, _| {
@@ -1144,6 +1152,8 @@ impl SettingsWindow {
             _lastfm_changes,
             typed,
             _typed_changes,
+            follow_owed: false,
+            _file_edited,
             _exclude_submit,
             _station_submit,
             acoustid_check: None,
@@ -1180,8 +1190,27 @@ impl SettingsWindow {
         self.subsonic_commit(this, cx).unwrap_or(Task::ready(()))
     }
 
+    pub(super) fn field_left(&mut self, cx: &mut Context<Self>) {
+        self.follow_owed = true;
+        cx.notify();
+    }
+
+    fn sync_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.follow_owed) {
+            return;
+        }
+
+        let saved = Settings::load();
+        self.typed.follow_file(&saved, window, cx);
+        self.catalog_address.follow_file(&saved, window, cx);
+        self.program_folders.follow_file(&saved, window, cx);
+        self.follow_plugin_config(&saved, window, cx);
+        self.follow_subsonic(&saved, window, cx);
+    }
+
     fn typed_changed(&mut self, typed: Typed, input: &Entity<InputState>, cx: &mut Context<Self>) {
-        self.typed.touch(typed);
+        let text = input.read(cx).value().to_string();
+        self.typed.touch(typed, &text);
 
         match typed {
             Typed::Ffmpeg => self.ffmpeg_test = None,
@@ -1478,6 +1507,8 @@ impl Render for SettingsWindow {
         self.sync_model_sizes(cx);
 
         self.sync_acoustic_source(cx);
+
+        self.sync_file(window, cx);
 
         self.post_shader_route_ui.sync(&self.post_shader_routes);
 

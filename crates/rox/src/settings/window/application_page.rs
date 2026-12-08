@@ -1,3 +1,4 @@
+use gpui::Focusable as _;
 use rox_net::sources::catalog::Origin;
 
 use super::*;
@@ -6,6 +7,9 @@ use crate::integrations::notifications;
 pub(super) struct CatalogAddress {
     pub(super) input: Entity<InputState>,
     refused: bool,
+    /// Typed into since the last commit. Only then does a commit write, so closing the window
+    /// can't put the field's old text back over a hand edit to the file.
+    touched: bool,
     _change: Subscription,
 }
 
@@ -27,13 +31,15 @@ impl CatalogAddress {
             |this: &mut SettingsWindow, input, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    this.catalog_address.refused = !address_reads(&text);
+                    let address = &mut this.catalog_address;
+                    address.refused = !address_reads(&text);
+                    address.touched |= text.trim() != Settings::load().catalog_origin;
                     cx.notify();
                 }
 
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     this.commit_catalog_address(cx);
-                    cx.notify();
+                    this.field_left(cx);
                 }
 
                 _ => {}
@@ -43,8 +49,22 @@ impl CatalogAddress {
         CatalogAddress {
             input,
             refused: !address_reads(value),
+            touched: false,
             _change,
         }
+    }
+
+    /// Untouched and unfocused, the field takes the file's address.
+    pub(super) fn follow_file(&self, saved: &Settings, window: &mut Window, cx: &mut App) {
+        let state = self.input.read(cx);
+        let focused = state.focus_handle(cx).is_focused(window);
+        if self.touched || focused || state.value().trim() == saved.catalog_origin {
+            return;
+        }
+
+        let value = saved.catalog_origin.clone();
+        self.input
+            .update(cx, |input, cx| input.set_value(value, window, cx));
     }
 }
 
@@ -61,9 +81,10 @@ impl SettingsWindow {
             .value()
             .trim()
             .to_string();
-        if !address_reads(&text) {
+        if !self.catalog_address.touched || !address_reads(&text) {
             return;
         }
+        self.catalog_address.touched = false;
 
         let saved = match text.is_empty() {
             true => String::new(),

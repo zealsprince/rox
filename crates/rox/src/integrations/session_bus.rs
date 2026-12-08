@@ -10,8 +10,8 @@ use std::time::Duration;
 use gpui::{App, BackgroundExecutor, Global};
 use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
 
-/// Who waits on the session bus. The tray and media keys keep connections of their own and use
-/// the shared one to hear when the bus comes and goes.
+/// Who waits on the session bus. The tray keeps a connection of its own and uses the shared one
+/// to hear when the bus comes and goes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Waiter {
     Tray,
@@ -45,8 +45,8 @@ impl Global for BusWatch {}
 type OnBus = Rc<dyn Fn(zbus::Connection, &mut App)>;
 type OnLost = Rc<dyn Fn(&mut App)>;
 
-/// The one connection notifications, the taskbar, KWin placement and the desktop settings share,
-/// and who to tell when it comes and goes.
+/// The one connection notifications, the taskbar, KWin placement, the desktop settings and the
+/// MPRIS player share, and who to tell when it comes and goes.
 #[derive(Default)]
 struct Shared {
     conn: Option<zbus::Connection>,

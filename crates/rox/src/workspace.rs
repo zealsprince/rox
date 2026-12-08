@@ -287,7 +287,7 @@ pub(crate) fn close_workspace_window(
         let state = stay.then(|| ws.read(cx).state.clone());
         ws.update(cx, |this, cx| {
             this.persist(window, cx);
-            // The D-Bus name is per-process: release it before a survivor re-registers.
+            // souvlaki's D-Bus name is per-process: release it before a survivor re-registers.
             media = this.take_media();
         });
         match state {

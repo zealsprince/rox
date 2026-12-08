@@ -1,0 +1,1039 @@
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use gpui::{App, Global, Window};
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
+
+use super::{MediaCommand, NowPlayingMeta};
+use crate::integrations::session_bus::{self, Waiter};
+use rox_core::APP_ID;
+use rox_library::cue::TrackKey;
+
+const PATH: &str = "/org/mpris/MediaPlayer2";
+const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
+const TRACK_PREFIX: &str = "/com/zealsprince/rox/track/";
+
+/// The MPRIS service on the shared session bus connection. It's registered once per connection
+/// and outlives any one window's media keys, so a survivor window takes over without the name
+/// leaving the bus.
+struct Service(Arc<Shared>);
+
+impl Global for Service {}
+
+#[derive(Default)]
+struct Shared {
+    now: Mutex<Now>,
+    commands: Mutex<Option<async_channel::Sender<MediaCommand>>>,
+    /// The serving task for the current connection. None while there's no bus.
+    notices: Mutex<Option<async_channel::Sender<Notice>>>,
+}
+
+#[derive(Default)]
+struct Now {
+    meta: Option<Meta>,
+    playing: Option<bool>,
+    position: Duration,
+    at: Option<Instant>,
+}
+
+struct Meta {
+    track: OwnedObjectPath,
+    title: String,
+    artist: String,
+    album: String,
+    length: Option<Duration>,
+    cover: Option<String>,
+}
+
+enum Notice {
+    Metadata,
+    Status,
+    Seeked(i64),
+}
+
+pub(super) struct Controls {
+    shared: Arc<Shared>,
+    commands: async_channel::Sender<MediaCommand>,
+}
+
+impl Drop for Controls {
+    fn drop(&mut self) {
+        let mut commands = lock(&self.shared.commands);
+        if commands
+            .as_ref()
+            .is_some_and(|tx| tx.same_channel(&self.commands))
+        {
+            *commands = None;
+        }
+    }
+}
+
+impl Controls {
+    pub(super) fn new(
+        _window: &Window,
+        commands: async_channel::Sender<MediaCommand>,
+        cx: &mut App,
+    ) -> Option<Controls> {
+        let shared = match cx.try_global::<Service>() {
+            Some(service) => service.0.clone(),
+            None => start(cx),
+        };
+        *lock(&shared.commands) = Some(commands.clone());
+
+        Some(Controls { shared, commands })
+    }
+
+    pub(super) fn set_metadata(
+        &mut self,
+        track: Option<(&TrackKey, &NowPlayingMeta)>,
+        cover: Option<&str>,
+    ) {
+        lock(&self.shared.now).meta = track.map(|(key, meta)| Meta {
+            track: track_path(key),
+            title: meta.title.clone(),
+            artist: meta.artist.clone(),
+            album: meta.album.clone(),
+            length: meta.duration,
+            cover: cover.map(str::to_owned),
+        });
+        self.shared.notify(Notice::Metadata);
+    }
+
+    pub(super) fn set_playback(
+        &mut self,
+        playing: Option<bool>,
+        position: Option<Duration>,
+        seeked: bool,
+    ) {
+        let position = position.unwrap_or_default();
+        {
+            let mut now = lock(&self.shared.now);
+            now.playing = playing;
+            now.position = position;
+            now.at = Some(Instant::now());
+        }
+
+        self.shared.notify(Notice::Status);
+        if seeked {
+            self.shared.notify(Notice::Seeked(micros(position)));
+        }
+    }
+}
+
+impl Shared {
+    fn notify(&self, notice: Notice) {
+        if let Some(tx) = lock(&self.notices).as_ref() {
+            let _ = tx.try_send(notice);
+        }
+    }
+
+    fn command(&self, cmd: MediaCommand) {
+        if let Some(tx) = lock(&self.commands).as_ref() {
+            let _ = tx.try_send(cmd);
+        }
+    }
+}
+
+/// A poisoned lock still holds plain values that are fine to read, and a bus thread mustn't panic.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn start(cx: &mut App) -> Arc<Shared> {
+    let shared = Arc::new(Shared::default());
+    cx.set_global(Service(shared.clone()));
+
+    let on_bus = {
+        let shared = shared.clone();
+        move |conn: zbus::Connection, cx: &mut App| {
+            let (tx, rx) = async_channel::unbounded();
+
+            // Replacing the sender ends the task serving the connection before.
+            *lock(&shared.notices) = Some(tx);
+            cx.background_executor()
+                .spawn(serve(conn, shared.clone(), rx))
+                .detach();
+        }
+    };
+    let on_lost = {
+        let shared = shared.clone();
+        move |_: &mut App| *lock(&shared.notices) = None
+    };
+    session_bus::attach(Waiter::MediaKeys, cx, on_bus, on_lost);
+
+    shared
+}
+
+/// Each process gets its own name, so a second instance on another data folder shows up as a
+/// second player.
+fn bus_name() -> String {
+    format!(
+        "org.mpris.MediaPlayer2.{APP_ID}.instance{}",
+        std::process::id()
+    )
+}
+
+/// Serves until the connection fails or a new one replaces it.
+async fn serve(
+    conn: zbus::Connection,
+    shared: Arc<Shared>,
+    notices: async_channel::Receiver<Notice>,
+) {
+    let name = bus_name();
+    if let Err(err) = register(&conn, &shared, &name).await {
+        log::warn!("media keys: no MPRIS player as {name}: {err}");
+
+        // The connection is shared and stays, so the objects mustn't.
+        let server = conn.object_server();
+        let _ = server.remove::<Root, _>(PATH).await;
+        let _ = server.remove::<Player, _>(PATH).await;
+        return;
+    }
+
+    while let Ok(notice) = notices.recv().await {
+        if let Err(err) = emit(&conn, notice).await {
+            log::debug!("media keys: signal not sent: {err}");
+            return;
+        }
+    }
+}
+
+async fn register(conn: &zbus::Connection, shared: &Arc<Shared>, name: &str) -> zbus::Result<()> {
+    let server = conn.object_server();
+    server.at(PATH, Root).await?;
+    server
+        .at(
+            PATH,
+            Player {
+                shared: shared.clone(),
+            },
+        )
+        .await?;
+
+    conn.request_name_with_flags(name, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+        .await?;
+    Ok(())
+}
+
+async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
+    let player = conn.object_server().interface::<_, Player>(PATH).await?;
+    let emitter = player.signal_emitter();
+
+    match notice {
+        Notice::Metadata => player.get().await.metadata_changed(emitter).await,
+        Notice::Status => player.get().await.playback_status_changed(emitter).await,
+        Notice::Seeked(position) => Player::seeked(emitter, position).await,
+    }
+}
+
+fn micros(d: Duration) -> i64 {
+    i64::try_from(d.as_micros()).unwrap_or(i64::MAX)
+}
+
+fn track_path(key: &TrackKey) -> OwnedObjectPath {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    let path = format!("{TRACK_PREFIX}{:016x}", hasher.finish());
+    OwnedObjectPath::try_from(path).unwrap_or_else(|_| no_track())
+}
+
+fn no_track() -> OwnedObjectPath {
+    OwnedObjectPath::from(ObjectPath::from_static_str_unchecked(NO_TRACK))
+}
+
+fn status(playing: Option<bool>) -> &'static str {
+    match playing {
+        None => "Stopped",
+        Some(true) => "Playing",
+        Some(false) => "Paused",
+    }
+}
+
+/// Where playback is at `at`, run on from the last push while playing.
+fn position(now: &Now, at: Instant) -> Duration {
+    if now.playing.is_none() {
+        return Duration::ZERO;
+    }
+
+    let ran = match (now.playing, now.at) {
+        (Some(true), Some(pushed)) => at.saturating_duration_since(pushed),
+        _ => Duration::ZERO,
+    };
+    let position = now.position + ran;
+    match now.meta.as_ref().and_then(|meta| meta.length) {
+        Some(length) => position.min(length),
+        None => position,
+    }
+}
+
+fn metadata(meta: Option<&Meta>) -> HashMap<String, Value<'static>> {
+    let mut dict = HashMap::new();
+    let Some(meta) = meta else {
+        dict.insert("mpris:trackid".into(), Value::from(no_track()));
+        return dict;
+    };
+
+    dict.insert("mpris:trackid".into(), Value::from(meta.track.clone()));
+    if let Some(length) = meta.length {
+        dict.insert("mpris:length".into(), Value::from(micros(length)));
+    }
+    if let Some(cover) = &meta.cover {
+        dict.insert("mpris:artUrl".into(), Value::from(cover.clone()));
+    }
+    dict.insert("xesam:title".into(), Value::from(meta.title.clone()));
+    dict.insert(
+        "xesam:artist".into(),
+        Value::from(vec![meta.artist.clone()]),
+    );
+    dict.insert("xesam:album".into(), Value::from(meta.album.clone()));
+    dict
+}
+
+struct Root;
+
+/// Raise and Quit are accepted and do nothing.
+#[zbus::interface(name = "org.mpris.MediaPlayer2")]
+impl Root {
+    fn raise(&self) {}
+
+    fn quit(&self) {}
+
+    #[zbus(property)]
+    fn can_quit(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_raise(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn has_track_list(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn identity(&self) -> &str {
+        APP_ID
+    }
+
+    #[zbus(property)]
+    fn supported_uri_schemes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    #[zbus(property)]
+    fn supported_mime_types(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+struct Player {
+    shared: Arc<Shared>,
+}
+
+#[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+impl Player {
+    fn next(&self) {
+        self.shared.command(MediaCommand::Next);
+    }
+
+    fn previous(&self) {
+        self.shared.command(MediaCommand::Prev);
+    }
+
+    fn pause(&self) {
+        self.shared.command(MediaCommand::Pause);
+    }
+
+    fn play_pause(&self) {
+        self.shared.command(MediaCommand::Toggle);
+    }
+
+    fn stop(&self) {
+        self.shared.command(MediaCommand::Stop);
+    }
+
+    fn play(&self) {
+        self.shared.command(MediaCommand::Play);
+    }
+
+    fn seek(&self, offset: i64) {
+        self.shared
+            .command(MediaCommand::SeekBy(offset as f64 / 1_000_000.0));
+    }
+
+    /// The spec ignores a stale track id, a negative position and one past the end.
+    fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
+        let Ok(position) = u64::try_from(position) else {
+            return;
+        };
+        let position = Duration::from_micros(position);
+
+        {
+            let now = lock(&self.shared.now);
+            let Some(meta) = now.meta.as_ref() else {
+                return;
+            };
+            if *meta.track != track_id || meta.length.is_some_and(|length| position > length) {
+                return;
+            }
+        }
+
+        self.shared
+            .command(MediaCommand::SeekTo(position.as_secs_f64()));
+    }
+
+    fn open_uri(&self, _uri: String) {}
+
+    #[zbus(signal)]
+    async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn playback_status(&self) -> &'static str {
+        status(lock(&self.shared.now).playing)
+    }
+
+    #[zbus(property)]
+    fn rate(&self) -> f64 {
+        1.0
+    }
+
+    #[zbus(property)]
+    fn metadata(&self) -> HashMap<String, Value<'static>> {
+        metadata(lock(&self.shared.now).meta.as_ref())
+    }
+
+    /// Fixed at 1.0 and writes are dropped: rox's own volume isn't on the bus.
+    #[zbus(property)]
+    fn volume(&self) -> f64 {
+        1.0
+    }
+
+    #[zbus(property)]
+    fn set_volume(&self, _volume: f64) {}
+
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn position(&self) -> i64 {
+        micros(position(&lock(&self.shared.now), Instant::now()))
+    }
+
+    #[zbus(property)]
+    fn minimum_rate(&self) -> f64 {
+        1.0
+    }
+
+    #[zbus(property)]
+    fn maximum_rate(&self) -> f64 {
+        1.0
+    }
+
+    #[zbus(property)]
+    fn can_go_next(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_go_previous(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_play(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_pause(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_seek(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn can_control(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::pin::Pin;
+    use std::process::{Child, Command, Stdio};
+    use std::task::Poll;
+
+    use zbus::export::futures_core::Stream;
+    use zbus::zvariant::OwnedValue;
+
+    fn key(path: &str) -> TrackKey {
+        TrackKey::from(PathBuf::from(path))
+    }
+
+    fn meta(length: Option<u64>) -> NowPlayingMeta {
+        NowPlayingMeta {
+            title: "Song".into(),
+            artist: "Band".into(),
+            album: "Record".into(),
+            duration: length.map(Duration::from_secs),
+        }
+    }
+
+    fn now(playing: Option<bool>, position: u64, length: Option<u64>, at: Instant) -> Now {
+        Now {
+            meta: Some(Meta {
+                track: track_path(&key("/music/a.flac")),
+                title: String::new(),
+                artist: String::new(),
+                album: String::new(),
+                length: length.map(Duration::from_secs),
+                cover: None,
+            }),
+            playing,
+            position: Duration::from_secs(position),
+            at: Some(at),
+        }
+    }
+
+    #[test]
+    fn status_strings_follow_the_spec() {
+        assert_eq!(status(None), "Stopped");
+        assert_eq!(status(Some(true)), "Playing");
+        assert_eq!(status(Some(false)), "Paused");
+    }
+
+    #[test]
+    fn position_is_in_microseconds_and_runs_on_only_while_playing() {
+        let pushed = Instant::now();
+        let later = pushed + Duration::from_millis(1500);
+
+        let playing = now(Some(true), 30, None, pushed);
+        assert_eq!(micros(position(&playing, pushed)), 30_000_000);
+        assert_eq!(micros(position(&playing, later)), 31_500_000);
+
+        let paused = now(Some(false), 30, None, pushed);
+        assert_eq!(micros(position(&paused, later)), 30_000_000);
+
+        let stopped = now(None, 30, None, pushed);
+        assert_eq!(micros(position(&stopped, later)), 0);
+    }
+
+    #[test]
+    fn position_stops_at_the_track_length() {
+        let pushed = Instant::now();
+        let playing = now(Some(true), 179, Some(180), pushed);
+        assert_eq!(
+            micros(position(&playing, pushed + Duration::from_secs(5))),
+            180_000_000
+        );
+    }
+
+    #[test]
+    fn track_ids_are_object_paths_stable_per_track() {
+        let a = track_path(&key("/music/a.flac"));
+        assert!(a.as_str().starts_with(TRACK_PREFIX));
+        assert_eq!(a, track_path(&key("/music/a.flac")));
+        assert_ne!(a, track_path(&key("/music/b.flac")));
+
+        let mut sub = key("/music/a.cue");
+        sub.sub = 2;
+        assert_ne!(track_path(&key("/music/a.cue")), track_path(&sub));
+        assert_eq!(no_track().as_str(), NO_TRACK);
+    }
+
+    #[test]
+    fn metadata_carries_the_mpris_and_xesam_fields() {
+        let track = track_path(&key("/music/a.flac"));
+        let meta = Meta {
+            track: track.clone(),
+            title: "Song".into(),
+            artist: "Band".into(),
+            album: "Record".into(),
+            length: Some(Duration::from_millis(183_500)),
+            cover: Some("file:///covers/a.jpg".into()),
+        };
+        let dict = metadata(Some(&meta));
+
+        assert_eq!(dict["mpris:trackid"], Value::from(track));
+        assert_eq!(dict["mpris:length"], Value::from(183_500_000i64));
+        assert_eq!(dict["mpris:artUrl"], Value::from("file:///covers/a.jpg"));
+        assert_eq!(dict["xesam:title"], Value::from("Song"));
+        assert_eq!(dict["xesam:artist"], Value::from(vec!["Band".to_string()]));
+        assert_eq!(dict["xesam:album"], Value::from("Record"));
+        assert_eq!(dict.len(), 6);
+    }
+
+    #[test]
+    fn metadata_leaves_out_what_it_does_not_know() {
+        let meta = Meta {
+            track: track_path(&key("/radio/stream")),
+            title: "Live".into(),
+            artist: String::new(),
+            album: String::new(),
+            length: None,
+            cover: None,
+        };
+        let dict = metadata(Some(&meta));
+        assert!(!dict.contains_key("mpris:length"));
+        assert!(!dict.contains_key("mpris:artUrl"));
+
+        let empty = metadata(None);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty["mpris:trackid"], Value::from(no_track()));
+    }
+
+    fn controls() -> (Controls, async_channel::Receiver<MediaCommand>) {
+        let (tx, rx) = async_channel::unbounded();
+        let shared = Arc::new(Shared::default());
+        *lock(&shared.commands) = Some(tx.clone());
+        (
+            Controls {
+                shared,
+                commands: tx,
+            },
+            rx,
+        )
+    }
+
+    #[test]
+    fn pushes_with_no_bus_only_keep_the_state() {
+        let (mut controls, _rx) = controls();
+        let key = key("/music/a.flac");
+        controls.set_metadata(Some((&key, &meta(Some(200)))), None);
+        controls.set_playback(Some(true), Some(Duration::from_secs(3)), true);
+
+        let now = lock(&controls.shared.now);
+        assert_eq!(now.playing, Some(true));
+        assert_eq!(now.position, Duration::from_secs(3));
+        assert!(now.meta.is_some());
+    }
+
+    #[test]
+    fn a_dropped_window_lets_go_of_the_commands_only_if_still_its_own() {
+        let (old, _rx) = controls();
+        let shared = old.shared.clone();
+        let (newer, _) = async_channel::unbounded();
+        *lock(&shared.commands) = Some(newer.clone());
+
+        drop(old);
+        assert!(
+            lock(&shared.commands)
+                .as_ref()
+                .is_some_and(|tx| tx.same_channel(&newer))
+        );
+    }
+
+    // ── Private bus ──
+    //
+    // These start their own dbus-daemon on a socket in a scratch folder, so they need the binary
+    // on PATH and never see the desktop's bus.
+
+    struct Bus {
+        daemon: Child,
+        address: String,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Bus {
+        fn start() -> Bus {
+            let dir = tempfile::tempdir().expect("scratch folder");
+            let socket = dir.path().join("bus");
+            let config = dir.path().join("bus.conf");
+            std::fs::write(
+                &config,
+                format!(
+                    "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration \
+                     1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\
+                     <busconfig><type>session</type><listen>unix:path={}</listen>\
+                     <auth>EXTERNAL</auth><policy context=\"default\">\
+                     <allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                     <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+                    socket.display()
+                ),
+            )
+            .expect("bus config");
+
+            let daemon = Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", config.display()))
+                .arg("--nofork")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("dbus-daemon on PATH");
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !socket.exists() {
+                assert!(Instant::now() < deadline, "dbus-daemon made no socket");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            Bus {
+                daemon,
+                address: format!("unix:path={}", socket.display()),
+                _dir: dir,
+            }
+        }
+
+        fn connect(&self) -> zbus::Connection {
+            async_io::block_on(async {
+                zbus::connection::Builder::address(self.address.as_str())?
+                    .method_timeout(Duration::from_secs(5))
+                    .build()
+                    .await
+            })
+            .expect("a connection to the private bus")
+        }
+
+        fn kill(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+        }
+    }
+
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            self.kill();
+        }
+    }
+
+    struct Served {
+        controls: Controls,
+        commands: async_channel::Receiver<MediaCommand>,
+        done: std::sync::mpsc::Receiver<()>,
+        unique: String,
+    }
+
+    fn serve_on(bus: &Bus) -> Served {
+        let (controls, commands) = controls();
+        let (tx, rx) = async_channel::unbounded();
+        *lock(&controls.shared.notices) = Some(tx);
+
+        let conn = bus.connect();
+        let unique = conn.unique_name().expect("a unique name").to_string();
+        let shared = controls.shared.clone();
+        let (finished, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            async_io::block_on(serve(conn, shared, rx));
+            let _ = finished.send(());
+        });
+
+        Served {
+            controls,
+            commands,
+            done,
+            unique,
+        }
+    }
+
+    async fn within<T>(secs: u64, work: impl std::future::Future<Output = T>) -> Option<T> {
+        let mut work = std::pin::pin!(work);
+        let mut timer = async_io::Timer::after(Duration::from_secs(secs));
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(out) = work.as_mut().poll(cx) {
+                return Poll::Ready(Some(out));
+            }
+            if Pin::new(&mut timer).poll(cx).is_ready() {
+                return Poll::Ready(None);
+            }
+            Poll::Pending
+        })
+        .await
+    }
+
+    async fn next(stream: &mut zbus::MessageStream) -> zbus::Message {
+        let message = within(
+            5,
+            std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)),
+        );
+        match message.await {
+            Some(Some(Ok(message))) => message,
+            other => panic!("no signal: {:?}", other.map(|m| m.map(|r| r.is_ok()))),
+        }
+    }
+
+    async fn wait_for_owner(client: &zbus::Connection, name: &str) {
+        let dbus = zbus::fdo::DBusProxy::new(client).await.expect("bus proxy");
+        let name = zbus::names::BusName::try_from(name.to_owned()).expect("a bus name");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !dbus
+            .name_has_owner(name.clone())
+            .await
+            .expect("NameHasOwner")
+        {
+            assert!(Instant::now() < deadline, "{name} never showed up");
+            async_io::Timer::after(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn call(
+        client: &zbus::Connection,
+        name: &str,
+        iface: &str,
+        method: &str,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) -> zbus::Result<zbus::Message> {
+        client
+            .call_method(Some(name), PATH, Some(iface), method, body)
+            .await
+    }
+
+    fn describe(cmd: MediaCommand) -> String {
+        match cmd {
+            MediaCommand::Toggle => "toggle".into(),
+            MediaCommand::Play => "play".into(),
+            MediaCommand::Pause => "pause".into(),
+            MediaCommand::Next => "next".into(),
+            MediaCommand::Prev => "prev".into(),
+            MediaCommand::Stop => "stop".into(),
+            MediaCommand::SeekBy(secs) => format!("seek-by {secs}"),
+            MediaCommand::SeekTo(secs) => format!("seek-to {secs}"),
+        }
+    }
+
+    const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+    const ROOT: &str = "org.mpris.MediaPlayer2";
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn serves_every_method_property_and_signal() {
+        let bus = Bus::start();
+        let Served {
+            mut controls,
+            commands,
+            done: _done,
+            unique: _,
+        } = serve_on(&bus);
+        let client = bus.connect();
+        let name = bus_name();
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &name).await;
+
+            let rule = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .path(PATH)
+                .expect("path")
+                .build();
+            let mut signals = zbus::MessageStream::for_match_rule(rule, &client, None)
+                .await
+                .expect("signal stream");
+
+            let track = key("/music/a.flac");
+            controls.set_metadata(Some((&track, &meta(Some(200)))), Some("file:///c.jpg"));
+            controls.set_playback(Some(true), Some(Duration::from_secs(30)), true);
+
+            let changed = next(&mut signals).await;
+            assert_eq!(
+                changed.header().member().unwrap().as_str(),
+                "PropertiesChanged"
+            );
+            let (iface, props, _): (String, HashMap<String, OwnedValue>, Vec<String>) = changed
+                .body()
+                .deserialize()
+                .expect("PropertiesChanged body");
+            assert_eq!(iface, PLAYER);
+            assert!(props.contains_key("Metadata"));
+
+            let changed = next(&mut signals).await;
+            let (_, props, _): (String, HashMap<String, OwnedValue>, Vec<String>) = changed
+                .body()
+                .deserialize()
+                .expect("PropertiesChanged body");
+            assert_eq!(
+                props["PlaybackStatus"],
+                OwnedValue::from(zbus::zvariant::Str::from("Playing"))
+            );
+
+            let seeked = next(&mut signals).await;
+            assert_eq!(seeked.header().member().unwrap().as_str(), "Seeked");
+            assert_eq!(
+                seeked.body().deserialize::<i64>().expect("Seeked body"),
+                30_000_000
+            );
+
+            let props = zbus::fdo::PropertiesProxy::builder(&client)
+                .destination(name.as_str())
+                .expect("destination")
+                .path(PATH)
+                .expect("path")
+                .build()
+                .await
+                .expect("properties proxy");
+
+            let player = props
+                .get_all(zbus::names::InterfaceName::from_static_str_unchecked(
+                    PLAYER,
+                ))
+                .await
+                .expect("player properties");
+            let text = |key: &str| String::try_from(player[key].try_clone().unwrap()).unwrap();
+            let flag = |key: &str| bool::try_from(&player[key]).unwrap();
+            let number = |key: &str| f64::try_from(&player[key]).unwrap();
+            assert_eq!(text("PlaybackStatus"), "Playing");
+            for key in [
+                "CanGoNext",
+                "CanGoPrevious",
+                "CanPlay",
+                "CanPause",
+                "CanSeek",
+                "CanControl",
+            ] {
+                assert!(flag(key), "{key}");
+            }
+            for key in ["Rate", "MinimumRate", "MaximumRate", "Volume"] {
+                assert_eq!(number(key), 1.0, "{key}");
+            }
+            let position = i64::try_from(&player["Position"]).unwrap();
+            assert!((30_000_000..32_000_000).contains(&position), "{position}");
+
+            let metadata: HashMap<String, OwnedValue> =
+                player["Metadata"].try_clone().unwrap().try_into().unwrap();
+            let track_id = ObjectPath::try_from(metadata["mpris:trackid"].try_clone().unwrap())
+                .unwrap()
+                .into_owned();
+            assert_eq!(track_id, *track_path(&track));
+            assert_eq!(
+                i64::try_from(&metadata["mpris:length"]).unwrap(),
+                200_000_000
+            );
+            assert_eq!(
+                String::try_from(metadata["xesam:title"].try_clone().unwrap()).unwrap(),
+                "Song"
+            );
+            assert_eq!(
+                String::try_from(metadata["mpris:artUrl"].try_clone().unwrap()).unwrap(),
+                "file:///c.jpg"
+            );
+
+            let root = props
+                .get_all(zbus::names::InterfaceName::from_static_str_unchecked(ROOT))
+                .await
+                .expect("root properties");
+            assert_eq!(
+                String::try_from(root["Identity"].try_clone().unwrap()).unwrap(),
+                "rox"
+            );
+            assert!(bool::try_from(&root["CanQuit"]).unwrap());
+            assert!(bool::try_from(&root["CanRaise"]).unwrap());
+            assert!(!bool::try_from(&root["HasTrackList"]).unwrap());
+
+            for method in ["Next", "Previous", "Pause", "PlayPause", "Stop", "Play"] {
+                call(&client, &name, PLAYER, method, &())
+                    .await
+                    .expect(method);
+            }
+            call(&client, &name, PLAYER, "Seek", &(5_000_000i64,))
+                .await
+                .expect("Seek");
+            call(&client, &name, PLAYER, "Seek", &(-2_500_000i64,))
+                .await
+                .expect("Seek back");
+
+            let here = track_path(&track);
+            let elsewhere = track_path(&key("/music/b.flac"));
+            for (track, at) in [
+                (&here, 10_000_000i64),
+                (&elsewhere, 20_000_000),
+                (&here, -1),
+                (&here, 201_000_000),
+            ] {
+                call(&client, &name, PLAYER, "SetPosition", &(track.as_ref(), at))
+                    .await
+                    .expect("SetPosition");
+            }
+            call(&client, &name, PLAYER, "OpenUri", &("file:///x.flac",))
+                .await
+                .expect("OpenUri");
+            call(&client, &name, ROOT, "Raise", &())
+                .await
+                .expect("Raise");
+            call(&client, &name, ROOT, "Quit", &()).await.expect("Quit");
+            props
+                .set(
+                    zbus::names::InterfaceName::from_static_str_unchecked(PLAYER),
+                    "Volume",
+                    Value::from(0.5),
+                )
+                .await
+                .expect("Volume");
+            assert!(
+                props
+                    .set(
+                        zbus::names::InterfaceName::from_static_str_unchecked(PLAYER),
+                        "Rate",
+                        Value::from(2.0),
+                    )
+                    .await
+                    .is_err(),
+                "Rate is read-only"
+            );
+        });
+
+        let seen: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
+            .map(describe)
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "next",
+                "prev",
+                "pause",
+                "toggle",
+                "stop",
+                "play",
+                "seek-by 5",
+                "seek-by -2.5",
+                "seek-to 10"
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn a_taken_name_leaves_the_objects_off() {
+        let bus = Bus::start();
+        let squatter = bus.connect();
+        async_io::block_on(squatter.request_name(bus_name())).expect("the name");
+
+        let served = serve_on(&bus);
+        served
+            .done
+            .recv_timeout(Duration::from_secs(5))
+            .expect("serve gave up on the taken name");
+
+        let client = bus.connect();
+        let answer = async_io::block_on(call(&client, &served.unique, PLAYER, "Play", &()));
+        assert!(answer.is_err(), "the player object should be gone");
+        assert!(served.commands.try_recv().is_err());
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn a_bus_that_dies_ends_the_service_without_a_panic() {
+        let mut bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+        async_io::block_on(wait_for_owner(&client, &bus_name()));
+
+        bus.kill();
+
+        // The first push may still leave before zbus has seen the socket close.
+        for _ in 0..50 {
+            served
+                .controls
+                .set_playback(Some(true), Some(Duration::from_secs(1)), true);
+            if served.done.recv_timeout(Duration::from_millis(100)).is_ok() {
+                return;
+            }
+        }
+        panic!("serve kept running on a dead bus");
+    }
+}

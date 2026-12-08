@@ -6930,6 +6930,7 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
+ "async-io 2.6.0",
  "base64 0.22.1",
  "block2",
  "chrono",

@@ -85,9 +85,7 @@ semver = "1"
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 anyhow = "1"
-# The zbus backend is pure Rust, so a build needs no system libdbus.
-souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
-# Media-key events from souvlaki's thread to the UI, no poll.
+# Media-key events from the OS transport's thread to the UI, no poll.
 async-channel = "2"
 # The workspaces folder watch (ADR 22).
 notify-debouncer-full = "0.7"
@@ -97,6 +95,11 @@ notify-debouncer-full = "0.7"
 trash = { version = "5", default-features = false, features = ["coinit_multithreaded", "chrono"] }
 # The now-playing cover's file:// URL for the OS transport.
 url = "2"
+
+# SMTC on Windows and MediaPlayer on macOS. Linux serves MPRIS on its own zbus.
+# The zbus backend is pure Rust, so a BSD build needs no system libdbus.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 
 [target.'cfg(unix)'.dependencies]
 # The glibc malloc knobs (see tune_allocator), the termination signal
@@ -110,7 +113,8 @@ ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
 # The updater unpacks the release tarball.
 flate2 = "1"
 tar = "0.4"
-# Taskbar progress over Unity's LauncherEntry, on async-io rather than tokio.
+# Taskbar progress over Unity's LauncherEntry and the MPRIS player, on async-io
+# rather than tokio.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 # cjk_fonts.rs predicts cosmic-text's fallback, so these match cosmic-text's versions.
 fontdb = "0.16.2"
@@ -173,3 +177,7 @@ gpui = { workspace = true, features = ["test-support"] }
 rox-frames = { path = "../rox-frames", features = ["writer", "cover-reader"] }
 # A scratch folder per test that deletes itself, on a pass or a panic.
 tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Runs the MPRIS service against a private dbus-daemon in its tests. zbus already builds it.
+async-io = "2"

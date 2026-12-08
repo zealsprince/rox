@@ -2,17 +2,22 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
-use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
-    SeekDirection,
-};
 
 use crate::integrations::notifications::{self, Announcer, Notice};
-use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
 use rox_library::hash::fnv1a;
 use rox_panel_api::panel::AppState;
 use rox_services::player::NowPlaying;
+
+#[cfg(target_os = "linux")]
+mod mpris;
+#[cfg(target_os = "linux")]
+use mpris::Controls;
+
+#[cfg(not(target_os = "linux"))]
+mod souvlaki_controls;
+#[cfg(not(target_os = "linux"))]
+use souvlaki_controls::Controls;
 
 pub enum MediaCommand {
     Toggle,
@@ -25,36 +30,19 @@ pub enum MediaCommand {
     SeekTo(f64),
 }
 
-const SEEK_STEP: f64 = 5.0;
-
 const SEEK_EPSILON: Duration = Duration::from_millis(1000);
 
 pub struct MediaKeys {
-    /// Only None while it's dropped, so the drop can hand it to another thread.
-    controls: Option<MediaControls>,
-    sender: async_channel::Sender<MediaCommand>,
+    controls: Controls,
     events: async_channel::Receiver<MediaCommand>,
     state: Option<bool>,
     force: bool,
+    track: Option<TrackKey>,
     meta: Option<NowPlayingMeta>,
     cover: Option<String>,
     /// MPRIS clients extrapolate from the last pushed progress, so a seek has to be pushed.
     pushed_position: Option<Duration>,
     pushed_at: Option<Instant>,
-}
-
-impl Drop for MediaKeys {
-    fn drop(&mut self) {
-        // souvlaki's drop joins its MPRIS thread, which waits out every bus call it's in: quit
-        // took 16 s behind a bus answering every 3 s. Joined on a thread of its own, quit goes on
-        // and the process ending takes that thread along.
-        #[cfg(target_os = "linux")]
-        if let Some(controls) = self.controls.take() {
-            let _ = std::thread::Builder::new()
-                .name("mpris-close".into())
-                .spawn(move || drop(controls));
-        }
-    }
 }
 
 pub struct NowPlayingMeta {
@@ -65,96 +53,42 @@ pub struct NowPlayingMeta {
 }
 
 impl MediaKeys {
-    pub fn new(window: &Window) -> Option<MediaKeys> {
-        let hwnd = window_hwnd(window);
-        // souvlaki's SMTC backend panics without an HWND.
-        #[cfg(target_os = "windows")]
-        if hwnd.is_none() {
-            return None;
-        }
-        // souvlaki's zbus thread unwraps the name request, so a shared name panics with NameTaken.
-        let dbus_name = format!("{APP_ID}.instance{}", std::process::id());
-        let config = PlatformConfig {
-            dbus_name: &dbus_name,
-            display_name: "rox",
-            hwnd,
-        };
-        let controls = MediaControls::new(config).ok()?;
+    pub fn new(window: &Window, cx: &mut App) -> Option<MediaKeys> {
         let (sender, events) = async_channel::unbounded();
-        let mut keys = MediaKeys {
-            controls: Some(controls),
-            sender,
+        let controls = Controls::new(window, sender, cx)?;
+
+        Some(MediaKeys {
+            controls,
             events,
             state: None,
             force: false,
+            track: None,
             meta: None,
             cover: None,
             pushed_position: None,
             pushed_at: None,
-        };
-
-        if !cfg!(target_os = "linux") && !keys.attach() {
-            return None;
-        }
-
-        Some(keys)
-    }
-
-    /// Ends a thread left by a bus that went away. souvlaki's attach won't start a new one while
-    /// the old one's panic is still unjoined.
-    fn reset(&mut self) {
-        if let Some(controls) = self.controls.as_mut() {
-            let _ = controls.detach();
-        }
-    }
-
-    /// souvlaki's MPRIS thread unwraps its connection and panics without a session bus.
-    fn attach(&mut self) -> bool {
-        let Some(controls) = self.controls.as_mut() else {
-            return false;
-        };
-
-        let tx = self.sender.clone();
-        controls
-            .attach(move |event| {
-                if let Some(cmd) = interpret(event) {
-                    let _ = tx.try_send(cmd);
-                }
-            })
-            .is_ok()
+        })
     }
 
     pub fn events(&self) -> async_channel::Receiver<MediaCommand> {
         self.events.clone()
     }
 
-    pub fn set_track(&mut self, meta: Option<NowPlayingMeta>) {
-        self.meta = meta;
+    pub fn set_track(&mut self, track: Option<(TrackKey, NowPlayingMeta)>) {
+        (self.track, self.meta) = track.unzip();
         self.cover = None;
         self.emit();
         self.force = true;
     }
 
     pub fn set_cover(&mut self, url: Option<String>) {
-        self.cover = url.map(souvlaki_cover_url);
+        self.cover = url;
         self.emit();
     }
 
     fn emit(&mut self) {
-        let Some(controls) = self.controls.as_mut() else {
-            return;
-        };
-
-        let _ = controls.set_metadata(match &self.meta {
-            Some(m) => MediaMetadata {
-                title: Some(&m.title),
-                artist: Some(&m.artist),
-                album: Some(&m.album),
-                duration: m.duration,
-                cover_url: self.cover.as_deref(),
-            },
-            None => MediaMetadata::default(),
-        });
+        let track = self.track.as_ref().zip(self.meta.as_ref());
+        self.controls.set_metadata(track, self.cover.as_deref());
     }
 
     pub fn set_playing(&mut self, has_track: bool, playing: bool, position: Option<Duration>) {
@@ -168,16 +102,8 @@ impl MediaKeys {
         self.state = state;
         self.pushed_position = position;
         self.pushed_at = Some(Instant::now());
-        let progress = position.map(MediaPosition);
-        let Some(controls) = self.controls.as_mut() else {
-            return;
-        };
 
-        let _ = controls.set_playback(match state {
-            None => MediaPlayback::Stopped,
-            Some(true) => MediaPlayback::Playing { progress },
-            Some(false) => MediaPlayback::Paused { progress },
-        });
+        self.controls.set_playback(state, position, seeked);
     }
 
     fn position_jumped(&self, position: Option<Duration>) -> bool {
@@ -209,7 +135,7 @@ pub struct MediaSession {
 
 impl MediaSession {
     pub fn new(state: AppState, window: &Window, cx: &mut App) -> Option<Entity<MediaSession>> {
-        let keys = MediaKeys::new(window)?;
+        let keys = MediaKeys::new(window, cx)?;
         let current = state.player.read(cx).now_playing().map(|now| now.key);
         Some(cx.new(|cx| {
             let events = keys.events();
@@ -238,36 +164,9 @@ impl MediaSession {
                 notice_cover: None,
                 notice_waiting: None,
             };
-            #[cfg(target_os = "linux")]
-            session.attach_keys(cx);
-
             session.publish(cx);
             session
         }))
-    }
-
-    #[cfg(target_os = "linux")]
-    /// souvlaki panics without a bus and can't be told the bus went away, so the shared
-    /// connection says when to attach and when to attach again.
-    fn attach_keys(&self, cx: &mut Context<Self>) {
-        use crate::integrations::session_bus::{self, Waiter};
-
-        let this = cx.weak_entity();
-        let on_bus = move |_, cx: &mut App| {
-            this.update(cx, |this, cx| {
-                this.keys.reset();
-                if !this.keys.attach() {
-                    return;
-                }
-
-                this.track = None;
-                this.live_rev = None;
-                this.keys.force = true;
-                this.publish(cx);
-            })
-            .ok();
-        };
-        session_bus::attach(Waiter::MediaKeys, cx, on_bus, |_| {});
     }
 
     fn apply(&mut self, cmd: MediaCommand, cx: &mut Context<Self>) {
@@ -301,8 +200,10 @@ impl MediaSession {
             let moved = key != self.track;
             self.track = key.clone();
             self.live_rev = live_rev;
-            let meta = now.as_ref().map(|now| self.now_playing_meta(now, cx));
-            self.keys.set_track(meta);
+            let track = now
+                .as_ref()
+                .map(|now| (now.key.clone(), self.now_playing_meta(now, cx)));
+            self.keys.set_track(track);
 
             if moved {
                 self.notice_cover = None;
@@ -402,61 +303,6 @@ impl MediaSession {
         }
         .outbound()
     }
-}
-
-fn interpret(event: MediaControlEvent) -> Option<MediaCommand> {
-    Some(match event {
-        MediaControlEvent::Play => MediaCommand::Play,
-        MediaControlEvent::Pause => MediaCommand::Pause,
-        MediaControlEvent::Toggle => MediaCommand::Toggle,
-        MediaControlEvent::Next => MediaCommand::Next,
-        MediaControlEvent::Previous => MediaCommand::Prev,
-        MediaControlEvent::Stop => MediaCommand::Stop,
-        MediaControlEvent::Seek(dir) => MediaCommand::SeekBy(signed(dir, SEEK_STEP)),
-        MediaControlEvent::SeekBy(dir, by) => MediaCommand::SeekBy(signed(dir, by.as_secs_f64())),
-        MediaControlEvent::SetPosition(pos) => MediaCommand::SeekTo(pos.0.as_secs_f64()),
-        _ => return None,
-    })
-}
-
-fn signed(dir: SeekDirection, secs: f64) -> f64 {
-    match dir {
-        SeekDirection::Forward => secs,
-        SeekDirection::Backward => -secs,
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn window_hwnd(window: &Window) -> Option<*mut std::ffi::c_void> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    // gpui's inherent window_handle() shadows the trait method.
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
-        _ => None,
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn window_hwnd(_window: &Window) -> Option<*mut std::ffi::c_void> {
-    None
-}
-
-/// souvlaki's SMTC backend strips `file://` and `GetFileFromPathAsync` rejects `/C:/...`,
-/// so it gets the native path.
-#[cfg(target_os = "windows")]
-fn souvlaki_cover_url(url: String) -> String {
-    let path = url::Url::parse(&url)
-        .ok()
-        .and_then(|u| u.to_file_path().ok());
-    match path {
-        Some(path) => format!("file://{}", path.display()),
-        None => url,
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn souvlaki_cover_url(url: String) -> String {
-    url
 }
 
 pub fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<String> {

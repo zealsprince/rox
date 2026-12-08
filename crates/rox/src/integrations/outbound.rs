@@ -10,7 +10,7 @@ const SONG_BYTES: usize = 1024;
 
 impl NowPlayingMeta {
     /// Tags on their way to MPRIS and notifications. D-Bus strings can't hold a NUL: zbus 5
-    /// sends one and the bus daemon hangs up, and souvlaki unwraps the error zbus 3 returns.
+    /// sends one and the bus daemon hangs up.
     pub(crate) fn outbound(self) -> NowPlayingMeta {
         NowPlayingMeta {
             title: single_line(&self.title, FIELD_BYTES),

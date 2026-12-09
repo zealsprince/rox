@@ -178,6 +178,8 @@ pub struct Settings {
     pub broadcast: BroadcastSettings,
     pub capture: CaptureSettings,
     pub live_buffer_secs: u32,
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub read_ahead: ReadAheadSetting,
     pub quit_to_tray: bool,
     pub track_notifications: bool,
     pub volume_boost: bool,
@@ -1149,6 +1151,29 @@ pub enum AcousticSave {
     Tags,
 }
 
+/// Which local files are read into memory as they open. Auto means the ones on a network mount.
+/// Only `lenient::or_default` maps an unknown value to Auto; any field holding one needs that read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadAheadSetting {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl ReadAheadSetting {
+    pub fn mode(self) -> rox_playback::local::ReadAhead {
+        use rox_playback::local::ReadAhead;
+
+        match self {
+            ReadAheadSetting::Auto => ReadAhead::Network,
+            ReadAheadSetting::Always => ReadAhead::Always,
+            ReadAheadSetting::Never => ReadAhead::Never,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GainModeSetting {
@@ -1545,6 +1570,7 @@ impl Default for Settings {
             broadcast: BroadcastSettings::default(),
             capture: CaptureSettings::default(),
             live_buffer_secs: DEFAULT_LIVE_BUFFER_SECS,
+            read_ahead: ReadAheadSetting::default(),
             quit_to_tray: false,
             track_notifications: false,
             volume_boost: false,

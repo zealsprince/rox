@@ -24,13 +24,9 @@ impl ReadAhead {
         match self {
             ReadAhead::Never => false,
             ReadAhead::Always => true,
-            ReadAhead::Network => on_network_mount(path),
+            ReadAhead::Network => crate::mount::is_network(path),
         }
     }
-}
-
-fn on_network_mount(_path: &Path) -> bool {
-    false
 }
 
 /// Opens a local file for reading at offsets, with its length. Tests swap in a reader that stalls.

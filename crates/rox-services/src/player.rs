@@ -10,8 +10,8 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscrip
 
 use rox_core::QUEUE_CAP;
 use rox_core::settings::{
-    ConvolverSettings, GainModeSetting, ReplayGainSave, ReplayGainSettings, Settings, ShuffleMode,
-    clamp_live_buffer_secs,
+    ConvolverSettings, GainModeSetting, ReadAheadSetting, ReplayGainSave, ReplayGainSettings,
+    Settings, ShuffleMode, clamp_live_buffer_secs,
 };
 use rox_library::cue::{Origin, Span, TrackKey};
 use rox_library::embeddings;
@@ -2201,7 +2201,7 @@ impl Player {
                 gains,
                 spans,
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
-                read_ahead: Default::default(),
+                read_ahead: self.settings.read_ahead.mode(),
                 opener: crate::openers::current(),
             },
             queue,
@@ -3063,6 +3063,22 @@ impl Player {
         cx.notify();
     }
 
+    pub fn read_ahead(&self) -> ReadAheadSetting {
+        self.settings.read_ahead
+    }
+
+    /// Takes effect from the next track opened; the playing one keeps how it was read.
+    pub fn set_read_ahead(&mut self, mode: ReadAheadSetting, cx: &mut Context<Self>) {
+        if self.settings.read_ahead == mode {
+            return;
+        }
+
+        self.settings.read_ahead = mode;
+        self.send(Cmd::SetReadAhead(mode.mode()));
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
     pub fn live_bytes_per_sec(&self) -> Option<f64> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -3905,7 +3921,7 @@ impl Player {
                         this.settings.crossfade_restore_secs,
                         (this.settings.step_ms, this.settings.step_preview_ms),
                         this.settings.replay_gain,
-                        this.settings.live_buffer_secs,
+                        (this.settings.live_buffer_secs, this.settings.read_ahead),
                     )
                 })
             else {
@@ -3919,7 +3935,7 @@ impl Player {
                     s.crossfade_restore_secs = restore;
                     (s.step_ms, s.step_preview_ms) = step;
                     s.replay_gain = replay_gain;
-                    s.live_buffer_secs = live_buffer;
+                    (s.live_buffer_secs, s.read_ahead) = live_buffer;
                 });
             }
         })

@@ -143,6 +143,43 @@ impl SettingsWindow {
             ))
             .section(Section::new(
                 q,
+                icons::FOLDER,
+                rox_i18n::t!("settings-playback-section-files"),
+                None,
+                |rows| {
+                    rows.keyed(
+                        "settings-playback-read-ahead",
+                        &[
+                            "read", "ahead", "memory", "network", "buffer", "slow", "drive",
+                        ],
+                        panel::choices_shared(
+                            &[
+                                (
+                                    rox_i18n::t!("settings-playback-read-ahead-network"),
+                                    ReadAheadSetting::Auto,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-playback-read-ahead-always"),
+                                    ReadAheadSetting::Always,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-playback-read-ahead-never"),
+                                    ReadAheadSetting::Never,
+                                ),
+                            ],
+                            self.playback.read(cx).read_ahead(),
+                            |this: &mut Self, mode, cx| {
+                                this.playback
+                                    .update(cx, |player, cx| player.set_read_ahead(mode, cx));
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                },
+            ))
+            .section(Section::new(
+                q,
                 icons::PLAY,
                 rox_i18n::t!("settings-playback-section-startup"),
                 None,

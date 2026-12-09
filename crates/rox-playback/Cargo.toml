@@ -88,6 +88,8 @@ windows = { version = "0.61.3", features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    # GetVolumePathNameW and GetDriveTypeW, for spotting a network drive (src/mount.rs).
+    "Win32_Storage_FileSystem",
     # GlobalMemoryStatusEx, for the live buffer's memory ceiling.
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

@@ -54,10 +54,6 @@ pub fn unavailable(library: &Library) -> Option<Unavailable> {
     None
 }
 
-pub fn backlog(library: &Library) -> u64 {
-    library.unidentified_recordings()
-}
-
 #[derive(Default)]
 pub struct Progress {
     done: AtomicUsize,

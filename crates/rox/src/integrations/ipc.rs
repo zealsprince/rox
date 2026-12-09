@@ -606,73 +606,96 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
         .detach();
 }
 
-const ROMANIZE_RUNNING: &str = "the romanization pass is already running";
-
-/// Romanize's backlog is a walk of the whole library, about 70 ms in a debug build on 50,000
-/// tracks, so that pass answers once a background count lands. The others answer here.
+/// Every pass but Sort Names counts its backlog off the UI thread and answers once the count
+/// lands: about 70 ms for Romanize's walk and 18 ms for the acoustic count in a debug build on
+/// 50,000 tracks. Sort Names walks the distinct artists, a few ms, and answers here.
 fn tasks_start(state: &AppState, request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
-    match pass_param(&params) {
-        Ok("romanize") => start_romanize(state, responder, cx),
-        Ok(pass) => responder.respond(start_now(state, pass, &params, cx)),
-        Err(e) => responder.respond(Err(e)),
+    let pass = match pass_param(&params) {
+        Ok(pass) => pass,
+        Err(e) => return responder.respond(Err(e)),
+    };
+    if let Some(running) = already_running(pass, cx) {
+        return responder.respond(Err(running));
+    }
+
+    match pass {
+        "sortnames" => responder.respond(Ok(start_sortnames(state, cx))),
+        "romanize" => start_romanize(state, responder, cx),
+        _ => {
+            let settings = rox_core::settings::Settings::load();
+            match plan_start(pass, &params, &settings, state.library.read(cx)) {
+                Ok(plan) => start_counted_pass(state, plan, responder, cx),
+                Err(e) => responder.respond(Err(e)),
+            }
+        }
     }
 }
 
-fn start_romanize(state: &AppState, responder: Responder, cx: &mut App) {
-    if crate::romanize_job::progress(cx).is_some() {
-        return responder.respond(Err(RpcError::app(ROMANIZE_RUNNING)));
+fn running_message(pass: &str) -> &'static str {
+    match pass {
+        "acoustic" => "the acoustic pass is already running",
+        "replaygain" => "the ReplayGain pass is already running",
+        "sortnames" => "the sort-name pass is already running",
+        "recordings" => "the recording lookup is already running",
+        "romanize" => "the romanization pass is already running",
+        _ => "the tempo pass is already running",
     }
+}
 
-    let pace = rox_core::settings::Settings::load().session.romanize_pace;
-    let library = state.library.clone();
-    let (projection, db_path) = {
-        let library = library.read(cx);
-        (library.projection().cloned(), library.db_path())
+fn already_running(pass: &str, cx: &App) -> Option<RpcError> {
+    let running = match pass {
+        "acoustic" => crate::embeddings::progress(cx).is_some(),
+        "replaygain" => crate::replaygain_job::progress(cx).is_some(),
+        "sortnames" => crate::sortnames_job::progress(cx).is_some(),
+        "recordings" => crate::recordings_job::progress(cx).is_some(),
+        "romanize" => crate::romanize_job::progress(cx).is_some(),
+        _ => crate::tempo_job::progress(cx).is_some(),
     };
-    let counted = cx.background_executor().spawn(async move {
-        crate::romanize_job::coverage(projection.as_deref(), &crate::romanize_job::stale(&db_path))
-    });
+    running.then(|| RpcError::app(running_message(pass)))
+}
 
+/// Answers once `count` lands, checking again that the pass isn't running: another start can
+/// land while this one counts.
+fn start_counted<C: 'static>(
+    pass: &'static str,
+    count: gpui::Task<C>,
+    start: impl FnOnce(C, &mut App) -> Value + 'static,
+    responder: Responder,
+    cx: &mut App,
+) {
     cx.spawn(async move |cx| {
-        let coverage = counted.await;
-
-        // Checked again: another start can land while this one counts.
-        let result = cx.update(|cx| {
-            if crate::romanize_job::progress(cx).is_some() {
-                return Err(RpcError::app(ROMANIZE_RUNNING));
-            }
-            let skipped = if crate::romanize_job::dictionary_installed() {
-                0
-            } else {
-                coverage.kanji
-            };
-            crate::romanize_job::start(library, cx);
-            Ok(started_reply(
-                coverage.missing,
-                1,
-                pace,
-                json!({ "unit": "values", "kanji": coverage.kanji, "skipped": skipped }),
-            ))
+        let counted = count.await;
+        let result = cx.update(|cx| match already_running(pass, cx) {
+            Some(running) => Err(running),
+            None => Ok(start(counted, cx)),
         });
         responder.respond(result.unwrap_or_else(|_| Err(RpcError::app("rox is shutting down"))));
     })
     .detach();
 }
 
-fn start_now(
-    state: &AppState,
+/// What a database-counting pass answers with besides its backlog.
+struct StartPlan {
+    name: &'static str,
+    pass: crate::pass_prompt::Pass,
+    workers: usize,
+    pace: f32,
+    detail: Value,
+}
+
+/// The checks and reply detail for acoustic, ReplayGain, tempo and recordings, read before the
+/// count. Any other name is tempo, as `pass_param` leaves nothing else.
+fn plan_start(
     pass: &str,
     params: &Value,
-    cx: &mut App,
-) -> Result<Value, RpcError> {
-    let settings = rox_core::settings::Settings::load();
-    let library = state.library.clone();
-    let (missing, workers, pace, detail) = match pass {
+    settings: &rox_core::settings::Settings,
+    library: &rox_services::catalog::Library,
+) -> Result<StartPlan, RpcError> {
+    use crate::pass_prompt::Pass;
+
+    match pass {
         "acoustic" => {
-            if crate::embeddings::progress(cx).is_some() {
-                return Err(RpcError::app("the acoustic pass is already running"));
-            }
             if !settings.acoustic_analysis {
                 return Err(RpcError::app(
                     "acoustic analysis is switched off; turn on \"Describe How Tracks \
@@ -680,68 +703,43 @@ fn start_now(
                 ));
             }
             let source = rox_services::acoustic::acoustic_source();
-            let missing = library.read(cx).acoustic_coverage(source.id()).missing() as u64;
             let pace = settings
                 .session
                 .acoustic_pace
                 .get(source.id())
                 .copied()
                 .unwrap_or_default();
-            let detail = json!({ "model": source.label(), "save": settings.acoustic_save });
-            crate::embeddings::start(library, cx);
-            (missing, settings.acoustic_workers.max(1), pace, detail)
+            Ok(StartPlan {
+                name: "acoustic",
+                pass: Pass::Acoustic,
+                workers: settings.acoustic_workers.max(1),
+                pace,
+                detail: json!({ "model": source.label(), "save": settings.acoustic_save }),
+            })
         }
-        "replaygain" => {
-            if crate::replaygain_job::progress(cx).is_some() {
-                return Err(RpcError::app("the ReplayGain pass is already running"));
-            }
-            let missing = library.read(cx).replaygain_breakdown().missing;
-            let detail = json!({ "save": settings.replay_gain.save });
-            crate::replaygain_job::start(library, cx);
-            (
-                missing,
-                settings.replaygain_workers.max(1),
-                settings.session.replaygain_pace,
-                detail,
-            )
-        }
-        "sortnames" => {
-            if crate::sortnames_job::progress(cx).is_some() {
-                return Err(RpcError::app("the sort-name pass is already running"));
-            }
 
-            let scope = crate::sortnames_job::Scope::NonLatin;
-            let missing =
-                crate::sortnames_job::coverage(library.read(cx).projection().map(|p| p.as_ref()))
-                    .non_latin;
-            crate::sortnames_job::start(library, scope, cx);
-            (
-                missing,
-                1,
-                crate::sortnames_job::PACE,
-                json!({ "scope": "non-latin", "unit": "artists" }),
-            )
-        }
+        "replaygain" => Ok(StartPlan {
+            name: "replaygain",
+            pass: Pass::ReplayGain,
+            workers: settings.replaygain_workers.max(1),
+            pace: settings.session.replaygain_pace,
+            detail: json!({ "save": settings.replay_gain.save }),
+        }),
+
         "recordings" => {
-            if crate::recordings_job::progress(cx).is_some() {
-                return Err(RpcError::app("the recording lookup is already running"));
-            }
-            if let Some(why) = crate::recordings_job::unavailable(library.read(cx)) {
+            if let Some(why) = crate::recordings_job::unavailable(library) {
                 return Err(RpcError::app(why.reason()));
             }
-            let missing = crate::recordings_job::backlog(library.read(cx));
-            crate::recordings_job::start(library, cx);
-            (
-                missing,
-                1,
-                crate::recordings_job::PACE,
-                json!({ "unit": "files" }),
-            )
+            Ok(StartPlan {
+                name: "recordings",
+                pass: Pass::Recordings,
+                workers: 1,
+                pace: crate::recordings_job::PACE,
+                detail: json!({ "unit": "files" }),
+            })
         }
+
         _ => {
-            if crate::tempo_job::progress(cx).is_some() {
-                return Err(RpcError::app("the tempo pass is already running"));
-            }
             if !settings.tempo_analysis {
                 return Err(RpcError::app(
                     "tempo analysis is switched off; turn on \"Work Out How Fast Tracks \
@@ -752,22 +750,100 @@ fn start_now(
                 .get("retry_refused")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let split = library.read(cx).bpm_breakdown();
-            let missing = if retry_refused {
-                split.refused
-            } else {
-                split.missing
-            };
-            crate::tempo_job::start(library, retry_refused, cx);
-            (
-                missing,
-                settings.tempo_workers.max(1),
-                settings.session.tempo_pace,
-                json!({ "retry_refused": retry_refused }),
-            )
+            Ok(StartPlan {
+                name: "tempo",
+                pass: Pass::Tempo { retry_refused },
+                workers: settings.tempo_workers.max(1),
+                pace: settings.session.tempo_pace,
+                detail: json!({ "retry_refused": retry_refused }),
+            })
         }
+    }
+}
+
+fn start_counted_pass(state: &AppState, plan: StartPlan, responder: Responder, cx: &mut App) {
+    use crate::pass_prompt::Pass;
+
+    let library = state.library.clone();
+
+    // A failed count answers as no backlog and the pass still starts, which is how Library's own
+    // counts read a failure. None is the library opening, which the dispatch refuses first.
+    let read = crate::pass_prompt::count_backlog(&library, plan.pass, cx);
+    let count = cx.background_executor().spawn(async move {
+        match read {
+            Some(read) => read.await.unwrap_or_else(|e| {
+                log::warn!("ipc: counting the backlog failed, answering none: {e}");
+                0
+            }),
+            None => 0,
+        }
+    });
+
+    let name = plan.name;
+    start_counted(
+        name,
+        count,
+        move |missing, cx| {
+            match plan.pass {
+                Pass::Acoustic => crate::embeddings::start(library, cx),
+                Pass::ReplayGain => crate::replaygain_job::start(library, cx),
+                Pass::Tempo { retry_refused } => {
+                    crate::tempo_job::start(library, retry_refused, cx)
+                }
+                _ => crate::recordings_job::start(library, cx),
+            }
+            started_reply(missing, plan.workers, plan.pace, plan.detail)
+        },
+        responder,
+        cx,
+    );
+}
+
+fn start_romanize(state: &AppState, responder: Responder, cx: &mut App) {
+    let pace = rox_core::settings::Settings::load().session.romanize_pace;
+    let library = state.library.clone();
+    let (projection, db_path) = {
+        let library = library.read(cx);
+        (library.projection().cloned(), library.db_path())
     };
-    Ok(started_reply(missing, workers, pace, detail))
+    let counted = cx.background_executor().spawn(async move {
+        crate::romanize_job::coverage(projection.as_deref(), &crate::romanize_job::stale(&db_path))
+    });
+
+    start_counted(
+        "romanize",
+        counted,
+        move |coverage, cx| {
+            let skipped = if crate::romanize_job::dictionary_installed() {
+                0
+            } else {
+                coverage.kanji
+            };
+            crate::romanize_job::start(library, cx);
+            started_reply(
+                coverage.missing,
+                1,
+                pace,
+                json!({ "unit": "values", "kanji": coverage.kanji, "skipped": skipped }),
+            )
+        },
+        responder,
+        cx,
+    );
+}
+
+fn start_sortnames(state: &AppState, cx: &mut App) -> Value {
+    let library = state.library.clone();
+    let scope = crate::sortnames_job::Scope::NonLatin;
+    let missing =
+        crate::sortnames_job::coverage(library.read(cx).projection().map(|p| p.as_ref())).non_latin;
+    crate::sortnames_job::start(library, scope, cx);
+    started_reply(
+        missing,
+        1,
+        crate::sortnames_job::PACE,
+        json!({ "scope": "non-latin", "unit": "artists" }),
+    )
 }
 
 fn started_reply(missing: u64, workers: usize, pace: f32, detail: Value) -> Value {
@@ -1080,6 +1156,126 @@ mod tests {
     use super::*;
 
     use rox_core::settings::{LocalModel, Settings};
+
+    // The replies tasks.start gave while it counted on the UI thread, read off a running rox
+    // with these settings. The prompt never opens, so nothing loads or writes the settings file.
+    #[gpui::test]
+    fn the_counted_passes_answer_as_they_did_on_the_ui_thread(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = rox_library::store::open(&db).unwrap();
+        rox_library::store::init_schema(&conn).unwrap();
+        let library =
+            cx.new(|cx| rox_services::catalog::Library::at(db.clone(), Settings::default(), cx));
+        cx.run_until_parked();
+
+        let mut on = Settings::default();
+        on.acoustic_analysis = true;
+        on.tempo_analysis = true;
+        on.acoustic_workers = 4;
+        on.replaygain_workers = 4;
+        on.tempo_workers = 4;
+        let mut off = on.clone();
+        off.acoustic_analysis = false;
+        off.tempo_analysis = false;
+
+        let cases: [(&str, Value, &Settings, u64, &str); 7] = [
+            (
+                "acoustic",
+                json!({}),
+                &on,
+                1,
+                concat!(
+                    r#"{"started":true,"missing":1,"workers":4,"estimate":null,"#,
+                    r#""model":"Timbre sketch","save":"database"}"#,
+                ),
+            ),
+            (
+                "replaygain",
+                json!({}),
+                &on,
+                50001,
+                concat!(
+                    r#"{"started":true,"missing":50001,"workers":4,"estimate":null,"#,
+                    r#""save":"database"}"#,
+                ),
+            ),
+            (
+                "tempo",
+                json!({}),
+                &on,
+                50001,
+                concat!(
+                    r#"{"started":true,"missing":50001,"workers":4,"estimate":null,"#,
+                    r#""retry_refused":false}"#,
+                ),
+            ),
+            (
+                "tempo",
+                json!({ "retry_refused": true }),
+                &on,
+                3183,
+                concat!(
+                    r#"{"started":true,"missing":3183,"workers":4,"estimate":null,"#,
+                    r#""retry_refused":true}"#,
+                ),
+            ),
+            (
+                "acoustic",
+                json!({}),
+                &off,
+                0,
+                "acoustic analysis is switched off; turn on \"Describe How Tracks Sound\" on \
+                 Settings > Library first",
+            ),
+            (
+                "tempo",
+                json!({}),
+                &off,
+                0,
+                "tempo analysis is switched off; turn on \"Work Out How Fast Tracks Run\" on \
+                 Settings > Library first",
+            ),
+            (
+                "recordings",
+                json!({}),
+                &on,
+                0,
+                "linking is switched off; turn on \"Link matching recordings\" on Settings > \
+                 Library first",
+            ),
+        ];
+
+        cx.update(|cx| {
+            let library = library.read(cx);
+            for (pass, params, settings, missing, expected) in cases {
+                let answered = match plan_start(pass, &params, settings, library) {
+                    Ok(plan) => serde_json::to_string(&started_reply(
+                        missing,
+                        plan.workers,
+                        plan.pace,
+                        plan.detail,
+                    ))
+                    .unwrap(),
+                    Err(e) => e.message,
+                };
+                assert_eq!(answered, expected, "{pass} {params}");
+            }
+        });
+
+        for (pass, message) in [
+            ("acoustic", "the acoustic pass is already running"),
+            ("replaygain", "the ReplayGain pass is already running"),
+            ("tempo", "the tempo pass is already running"),
+            ("recordings", "the recording lookup is already running"),
+            ("romanize", "the romanization pass is already running"),
+            ("sortnames", "the sort-name pass is already running"),
+        ] {
+            assert_eq!(running_message(pass), message);
+        }
+    }
 
     #[test]
     fn library_reads_wait_out_the_open_and_the_transport_never_does() {

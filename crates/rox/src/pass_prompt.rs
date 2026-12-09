@@ -3,7 +3,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
-    Context, Div, Entity, EntityId, Global, KeyDownEvent, SharedString, Window, div, prelude::*, px,
+    App, Context, Div, Entity, EntityId, Global, KeyDownEvent, SharedString, Task, Window, div,
+    prelude::*, px,
 };
 
 use crate::{embeddings, recordings_job, replaygain_job, romanize_job, sortnames_job, tempo_job};
@@ -129,6 +130,37 @@ impl Counted {
     }
 }
 
+/// The backlog of the passes that count one in the database, read off the UI thread. `tasks.start`
+/// answers with the same count. None while the library opens, and for the passes that walk the
+/// projection instead.
+pub(crate) fn count_backlog(
+    library: &Entity<Library>,
+    pass: Pass,
+    cx: &App,
+) -> Option<Task<rox_library::rusqlite::Result<u64>>> {
+    match pass {
+        Pass::Acoustic => {
+            let model = rox_services::acoustic::acoustic_source().id().to_string();
+            library_io::read(library, cx, move |conn| {
+                Ok(rox_library::embeddings::coverage(conn, &model)?.missing() as u64)
+            })
+        }
+        Pass::ReplayGain => library_io::read(library, cx, |conn| {
+            Ok(rox_library::store::replaygain_breakdown(conn)?.missing)
+        }),
+        Pass::Tempo { retry_refused } => library_io::read(library, cx, move |conn| {
+            let split = rox_library::store::bpm_breakdown(conn)?;
+            Ok(if retry_refused {
+                split.refused
+            } else {
+                split.missing
+            })
+        }),
+        Pass::Recordings => library_io::read(library, cx, rox_library::links::unidentified_count),
+        Pass::SortNames { .. } | Pass::Romanize => None,
+    }
+}
+
 /// The passes whose backlog is counted open when it lands, read off the UI thread.
 fn raise_with<V: Host>(
     this: &mut V,
@@ -137,28 +169,13 @@ fn raise_with<V: Host>(
     switched: bool,
     cx: &mut Context<V>,
 ) {
-    let model = rox_services::acoustic::acoustic_source().id().to_string();
     let counted = match pass {
-        Pass::Acoustic => library_io::read(&library, cx, move |conn| {
-            let coverage = rox_library::embeddings::coverage(conn, &model)?;
-            Ok(Counted::of(coverage.missing() as u64))
-        }),
-        Pass::ReplayGain => library_io::read(&library, cx, |conn| {
-            Ok(Counted::of(
-                rox_library::store::replaygain_breakdown(conn)?.missing,
-            ))
-        }),
-        Pass::Tempo { retry_refused } => library_io::read(&library, cx, move |conn| {
-            let split = rox_library::store::bpm_breakdown(conn)?;
-            Ok(Counted::of(if retry_refused {
-                split.refused
-            } else {
-                split.missing
-            }))
-        }),
-        Pass::Recordings => library_io::read(&library, cx, |conn| {
-            rox_library::links::unidentified_count(conn).map(Counted::of)
-        }),
+        Pass::Acoustic | Pass::ReplayGain | Pass::Tempo { .. } | Pass::Recordings => {
+            count_backlog(&library, pass, cx).map(|read| {
+                cx.background_executor()
+                    .spawn(async move { read.await.map(Counted::of) })
+            })
+        }
 
         // Not library_io, which refuses while the library opens: this prompt opens then too,
         // and `stale` reads the refused open as nothing stale.

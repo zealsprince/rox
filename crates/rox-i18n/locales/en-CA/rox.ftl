@@ -580,6 +580,14 @@ library-error-record-edit = The tags were saved, but the library couldn't record
 library-error-record-rename = The files were renamed, but the library couldn't record the new names: { $reason }
 library-error-rate = Couldn't save the rating in the library: { $reason }
 library-error-load = Couldn't read the library: { $reason }
+library-reason-disk-full = the disk is full
+library-reason-read-only = the library folder can't be written to
+library-reason-damaged = the library file is damaged
+library-reason-busy = the library was busy
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count } time
+   *[other] { $count } times
+})
 player-error-device-lost = audio output: device lost
 player-error-output = audio output: { $reason }
 player-error-output-stuck = The audio output didn't answer for { $secs } s. Check your sound device, then start playback again.

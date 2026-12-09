@@ -575,6 +575,16 @@ library-error-record-edit = Теги збережено, але бібліоте
 library-error-record-rename = Файли перейменовано, але бібліотека не змогла врахувати нові імена: { $reason }
 library-error-rate = Не вдалося зберегти оцінку в бібліотеці: { $reason }
 library-error-load = Не вдалося прочитати бібліотеку: { $reason }
+library-reason-disk-full = диск заповнений
+library-reason-read-only = до теки бібліотеки не можна записати
+library-reason-damaged = файл бібліотеки пошкоджено
+library-reason-busy = бібліотека була зайнята
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count } раз
+    [few] { $count } рази
+    [many] { $count } разів
+   *[other] { $count } рази
+})
 player-error-device-lost = аудіовивід: пристрій втрачено
 player-error-output = аудіовивід: { $reason }
 player-error-output-stuck = Аудіовивід не відповідав { $secs } с. Перевірте звуковий пристрій і знову запустіть відтворення.

@@ -39,6 +39,9 @@ pub enum LibraryEvent {
     PlaylistsChanged,
     BookmarksChanged,
     LinksChanged,
+    /// A write failed and its line now leads the status. Only the first of a run of the same
+    /// failure: a repeat raises the count in the status and says nothing here.
+    WriteFailed(SharedString),
 }
 
 pub enum LibraryJob {
@@ -118,6 +121,9 @@ fn resolve_m3u_entry(conn: &Connection, base_dir: &Path, entry: &str) -> Option<
 }
 
 const SCAN_POLL: Duration = Duration::from_millis(100);
+
+/// How long a failed write leads the status before the scan line comes back.
+pub const FAILURE_HOLD: Duration = Duration::from_secs(15);
 
 const SCAN_REFRESH_EMPTY: Duration = Duration::from_secs(1);
 const SCAN_REFRESH_FIRST: Duration = Duration::from_secs(15);
@@ -397,6 +403,9 @@ pub struct Library {
     status: StatusLine,
     // Shown over the status while another program holds the database at launch.
     locked: Option<SharedString>,
+    // A failed write, shown over the scan line until FAILURE_HOLD passes without another.
+    held: Option<Held>,
+    held_epoch: u64,
     // The file at launch wasn't a readable database. Only the user's choice moves it.
     damaged: bool,
     opening: bool,
@@ -408,6 +417,12 @@ pub struct Library {
     self_writes: HashMap<PathBuf, std::time::Instant>,
     self_renames: HashMap<(PathBuf, PathBuf), std::time::Instant>,
     playlist_undo: History<PlaylistStep>,
+}
+
+struct Held {
+    key: &'static str,
+    line: SharedString,
+    count: u32,
 }
 
 struct PlaylistStep(playlist_undo::Step);
@@ -520,6 +535,8 @@ impl Library {
             link_on: plan.link,
             status: SharedString::default().into(),
             locked: None,
+            held: None,
+            held_epoch: 0,
             damaged: false,
             opening: false,
             watch_on: plan.watch_on,
@@ -605,7 +622,7 @@ impl Library {
                 self.busy = None;
                 self.locked = None;
                 self.damaged = store::is_damaged(&e);
-                self.status = Failed::Open.line(e).into();
+                self.status = Failed::Open.line(&e).into();
                 cx.emit(LibraryEvent::OpenFailed);
                 if self.watch_on {
                     self.arm_watch(cx);
@@ -848,9 +865,53 @@ impl Library {
         cx.notify();
     }
 
+    fn write_failed(&mut self, failed: Failed, error: &rusqlite::Error, cx: &mut Context<Self>) {
+        log::warn!("library: {} failed: {error}", failed.key());
+        self.hold_failure(failed.key(), failed.line(error), cx);
+    }
+
+    /// The latest failure replaces the held one and starts the hold again. The same failure again
+    /// inside the hold counts up instead.
+    fn hold_failure(&mut self, key: &'static str, line: SharedString, cx: &mut Context<Self>) {
+        let count = match &self.held {
+            Some(held) if held.key == key => held.count + 1,
+            _ => 1,
+        };
+        if count == 1 {
+            cx.emit(LibraryEvent::WriteFailed(line.clone()));
+        }
+        self.held = Some(Held { key, line, count });
+
+        self.held_epoch += 1;
+        let epoch = self.held_epoch;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FAILURE_HOLD).await;
+            this.update(cx, |this, cx| {
+                if this.held_epoch == epoch {
+                    this.held = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn status(&self) -> SharedString {
         if let Some(locked) = &self.locked {
             return locked.clone();
+        }
+
+        if let Some(held) = &self.held {
+            return match held.count {
+                1 => held.line.clone(),
+                count => rox_i18n::t!(
+                    "library-error-repeated",
+                    line = held.line.to_string(),
+                    count = count as u64
+                ),
+            };
         }
 
         match &self.status {
@@ -928,10 +989,14 @@ impl Library {
         let Some(conn) = &self.conn else {
             return;
         };
+        let mut failed = None;
         for source in sources {
             if let Err(e) = rox_library::genre_meta::set_alias(conn, source, target) {
-                self.status = Failed::GenreMerge { source, target }.line(e).into();
+                failed = Some((source, e));
             }
+        }
+        if let Some((source, e)) = failed {
+            self.write_failed(Failed::GenreMerge { source, target }, &e, cx);
         }
         self.refresh_genre_aliases(cx);
     }
@@ -941,7 +1006,7 @@ impl Library {
             return;
         };
         if let Err(e) = rox_library::genre_meta::clear_aliases_into(conn, target) {
-            self.status = Failed::GenreUnmerge { target }.line(e).into();
+            self.write_failed(Failed::GenreUnmerge { target }, &e, cx);
         }
         self.refresh_genre_aliases(cx);
     }
@@ -1058,12 +1123,13 @@ impl Library {
             this.update(cx, |this, cx| {
                 this.busy = None;
                 this.settle_owed_load(cx);
-                this.status = match dropped {
+                match dropped {
                     Ok(n) => {
-                        rox_i18n::t!("library-status-cleared-vectors", count = n as u64).into()
+                        let line = rox_i18n::t!("library-status-cleared-vectors", count = n as u64);
+                        this.status = line.into();
                     }
-                    Err(e) => Failed::ClearVectors.line(e).into(),
-                };
+                    Err(e) => this.write_failed(Failed::ClearVectors, &e, cx),
+                }
                 let described = this.analyzed(crate::acoustic::acoustic_source().id());
                 rox_core::settings::set_acoustic_described(described, cx);
                 cx.emit(LibraryEvent::Updated);
@@ -1092,10 +1158,13 @@ impl Library {
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = None;
-                this.status = match cleared {
-                    Ok(n) => rox_i18n::t!("library-status-cleared-tempos", count = n as u64).into(),
-                    Err(e) => Failed::ClearTempos.line(e).into(),
-                };
+                match cleared {
+                    Ok(n) => {
+                        let line = rox_i18n::t!("library-status-cleared-tempos", count = n as u64);
+                        this.status = line.into();
+                    }
+                    Err(e) => this.write_failed(Failed::ClearTempos, &e, cx),
+                }
                 this.reload_projection(cx);
                 cx.emit(LibraryEvent::Updated);
                 cx.notify();
@@ -1124,12 +1193,13 @@ impl Library {
             this.update(cx, |this, cx| {
                 this.busy = None;
                 this.settle_owed_load(cx);
-                this.status = match cleared {
+                match cleared {
                     Ok(n) => {
-                        rox_i18n::t!("library-status-cleared-listens", count = n as u64).into()
+                        let line = rox_i18n::t!("library-status-cleared-listens", count = n as u64);
+                        this.status = line.into();
                     }
-                    Err(e) => Failed::ClearListens.line(e).into(),
-                };
+                    Err(e) => this.write_failed(Failed::ClearListens, &e, cx),
+                }
                 this.reload_plays(cx);
                 cx.emit(LibraryEvent::Updated);
                 cx.notify();
@@ -1309,8 +1379,7 @@ impl Library {
         let change = match links::link(conn, ids) {
             Ok(change) => change,
             Err(e) => {
-                self.status = Failed::Link.line(e).into();
-                cx.notify();
+                self.write_failed(Failed::Link, &e, cx);
                 return;
             }
         };
@@ -1325,8 +1394,7 @@ impl Library {
             return;
         };
         if let Err(e) = links::unlink(conn, ids) {
-            self.status = Failed::Unlink.line(e).into();
-            cx.notify();
+            self.write_failed(Failed::Unlink, &e, cx);
             return;
         }
 
@@ -2287,8 +2355,7 @@ impl Library {
         if let Some((id, conn)) = self.id_for_key(key).zip(self.conn.as_ref())
             && let Err(e) = store::apply_changes(conn, id, changes)
         {
-            self.status = Failed::RecordEdit.line(e).into();
-            cx.notify();
+            self.write_failed(Failed::RecordEdit, &e, cx);
         }
         self.reload(Refresh::Reindex(vec![key.path.clone()]), cx);
     }
@@ -2305,8 +2372,7 @@ impl Library {
             };
             let Some(conn) = &self.conn else { return };
             if let Err(e) = store::apply_changes(conn, id, &edit.changes) {
-                self.status = Failed::RecordEdit.line(e).into();
-                cx.notify();
+                self.write_failed(Failed::RecordEdit, &e, cx);
             }
         }
         let paths: Vec<PathBuf> = edits.iter().map(|edit| edit.path.clone()).collect();
@@ -2329,7 +2395,7 @@ impl Library {
         if let Some(conn) = self.conn.as_mut() {
             for (from, to) in &moves {
                 if let Err(e) = store::rename_within(conn, from, to) {
-                    failure = Some(Failed::RecordRename.line(e));
+                    failure = Some(e);
                     break;
                 }
             }
@@ -2338,12 +2404,11 @@ impl Library {
                     .and_then(|_| listens::reattach(conn))
                     .and_then(|_| bookmarks::reattach(conn))
             {
-                failure = Some(Failed::RecordRename.line(e));
+                failure = Some(e);
             }
         }
         if let Some(e) = failure {
-            self.status = e.into();
-            cx.notify();
+            self.write_failed(Failed::RecordRename, &e, cx);
         }
         let paths: Vec<PathBuf> = moves.into_iter().map(|(_, to)| to).collect();
         self.reload(Refresh::Reindex(paths), cx);
@@ -2359,8 +2424,7 @@ impl Library {
         let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
         for &id in &group {
             if let Err(e) = store::set_rating(conn, id, rating) {
-                self.status = Failed::Rate.line(e).into();
-                cx.notify();
+                self.write_failed(Failed::Rate, &e, cx);
                 return;
             }
             if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
@@ -2480,13 +2544,13 @@ impl Library {
                         .unwrap_or_else(|| path.display().to_string());
                     this.update(cx, |this, cx| {
                         let reason = crate::tag_errors::describe(&e);
-                        this.status = rox_i18n::t!(
+                        log::warn!("library: writing a rating to {name} failed: {reason}");
+                        let line = rox_i18n::t!(
                             "tag-write-rating-failed",
                             file = name,
                             reason = reason.to_string()
-                        )
-                        .into();
-                        cx.notify();
+                        );
+                        this.hold_failure("tag-write-rating-failed", line, cx);
                     })
                     .ok();
                 }
@@ -2635,7 +2699,7 @@ impl Library {
                 }
             }
             Err(e) => {
-                self.status = Failed::Load.line(e).into();
+                self.status = Failed::Load.line(&e).into();
                 if let Some((paths, renames)) = retry {
                     self.pending.extend(paths);
                     self.pending_renames.extend(renames);
@@ -3167,7 +3231,7 @@ fn plugin_holds(
 
 /// The line a panel shows when it can't look up the tracks it was asked to play.
 pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
-    Failed::Load.line(reason)
+    Failed::Load.line_with(reason.to_string())
 }
 
 /// The launch plan straight from settings, so it can be made before any Library exists. Nested
@@ -3353,27 +3417,11 @@ enum Failed<'a> {
 }
 
 impl Failed<'_> {
-    fn line(&self, reason: impl std::fmt::Display) -> SharedString {
-        let reason = reason.to_string();
-        let key = match self {
-            Failed::GenreMerge { source, target } => {
-                return rox_i18n::t!(
-                    "library-error-genre-merge",
-                    source = source.to_string(),
-                    target = target.to_string(),
-                    reason = reason
-                );
-            }
-
-            Failed::GenreUnmerge { target } => {
-                return rox_i18n::t!(
-                    "library-error-genre-unmerge",
-                    target = target.to_string(),
-                    reason = reason
-                );
-            }
-
+    fn key(&self) -> &'static str {
+        match self {
             Failed::Open => "library-error-open",
+            Failed::GenreMerge { .. } => "library-error-genre-merge",
+            Failed::GenreUnmerge { .. } => "library-error-genre-unmerge",
             Failed::ClearVectors => "library-error-clear-vectors",
             Failed::ClearTempos => "library-error-clear-tempos",
             Failed::ClearListens => "library-error-clear-listens",
@@ -3383,10 +3431,45 @@ impl Failed<'_> {
             Failed::RecordRename => "library-error-record-rename",
             Failed::Rate => "library-error-rate",
             Failed::Load => "library-error-load",
-        };
-
-        rox_i18n::t!(key, reason = reason)
+        }
     }
+
+    fn line(&self, error: &rusqlite::Error) -> SharedString {
+        self.line_with(reason(error).to_string())
+    }
+
+    fn line_with(&self, reason: String) -> SharedString {
+        match self {
+            Failed::GenreMerge { source, target } => rox_i18n::t!(
+                self.key(),
+                source = source.to_string(),
+                target = target.to_string(),
+                reason = reason
+            ),
+
+            Failed::GenreUnmerge { target } => {
+                rox_i18n::t!(self.key(), target = target.to_string(), reason = reason)
+            }
+
+            _ => rox_i18n::t!(self.key(), reason = reason),
+        }
+    }
+}
+
+/// Why a library write failed, in the user's words where SQLite's code says enough.
+fn reason(error: &rusqlite::Error) -> SharedString {
+    use rusqlite::ErrorCode;
+
+    let key = match error.sqlite_error_code() {
+        Some(ErrorCode::DiskFull) => "library-reason-disk-full",
+        Some(ErrorCode::ReadOnly | ErrorCode::CannotOpen | ErrorCode::PermissionDenied) => {
+            "library-reason-read-only"
+        }
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => "library-reason-damaged",
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => "library-reason-busy",
+        _ => return error.to_string().into(),
+    };
+    rox_i18n::t!(key)
 }
 
 fn status_line(
@@ -3477,12 +3560,15 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::{
         Failed, First, LAUNCH_WAIT, Library, ListenAsk, Phase, Touched, briefly, count_coverage,
-        keys_from, listen_stats, read_failed, resolve_m3u_entry, watch_sync,
+        keys_from, listen_stats, read_failed, reason, resolve_m3u_entry, watch_sync,
     };
     use rox_library::exclude::Exclusions;
-    use rox_library::store;
+    use rox_library::rusqlite;
+    use rox_library::{playlists, store};
 
     #[test]
     fn the_coverage_counts_match_the_librarys_own_reads() {
@@ -3630,10 +3716,15 @@ mod tests {
         stopping: false,
     };
 
+    fn sqlite_failure(code: std::ffi::c_int, message: &str) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(message.into()))
+    }
+
     #[test]
     fn library_failures_read_as_localised_lines() {
         rox_i18n::pin_thread_locale("en-CA");
-        let reason = "database is locked";
+        let reason = "forced";
+        let error = sqlite_failure(rusqlite::ffi::SQLITE_ABORT, reason);
 
         let failures = [
             Failed::Open,
@@ -3655,7 +3746,7 @@ mod tests {
             Failed::Load,
         ];
         for failed in &failures {
-            let line = failed.line(reason);
+            let line = failed.line(&error);
 
             // A missing key comes back bracketed, so this also proves the key exists.
             assert!(!line.contains('\u{27e6}'), "{line}");
@@ -3664,9 +3755,9 @@ mod tests {
         }
 
         // Panels that can't look up the tracks to play show the same line as a failed load.
-        assert_eq!(read_failed(reason), Failed::Load.line(reason));
+        assert_eq!(read_failed(reason), Failed::Load.line(&error));
 
-        let merge = failures[1].line(reason);
+        let merge = failures[1].line(&error);
         assert!(
             merge.contains("Synthpop") && merge.contains("Synth-pop"),
             "{merge}"
@@ -3680,6 +3771,49 @@ mod tests {
             let line = rox_i18n::t!(key, count = 42u64);
             assert!(line.contains("42") && !line.contains('\u{27e6}'), "{line}");
         }
+    }
+
+    #[test]
+    fn a_failure_reads_its_cause_in_plain_words() {
+        rox_i18n::pin_thread_locale("en-CA");
+        use rusqlite::ffi;
+
+        let coded = [
+            (ffi::SQLITE_FULL, "library-reason-disk-full"),
+            (ffi::SQLITE_READONLY, "library-reason-read-only"),
+            (ffi::SQLITE_CANTOPEN, "library-reason-read-only"),
+            (ffi::SQLITE_CORRUPT, "library-reason-damaged"),
+            (ffi::SQLITE_NOTADB, "library-reason-damaged"),
+            (ffi::SQLITE_BUSY, "library-reason-busy"),
+            (ffi::SQLITE_LOCKED, "library-reason-busy"),
+        ];
+        for (code, key) in coded {
+            let line = reason(&sqlite_failure(code, "raw words"));
+            assert_eq!(line, rox_i18n::t!(key), "{key}");
+            assert!(!line.contains('\u{27e6}'), "{line}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+
+        // Another writer holds the file and this one won't wait.
+        let holder = store::open(&db).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let conn = store::open(&db).unwrap();
+        conn.busy_timeout(Duration::ZERO).unwrap();
+        let busy = playlists::ensure_favourites(&conn, 1).unwrap_err();
+        assert_eq!(reason(&busy), rox_i18n::t!("library-reason-busy"));
+        holder.execute_batch("ROLLBACK").unwrap();
+
+        // A cause SQLite has no plain word for reads as SQLite put it.
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE INSERT ON playlists
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )
+        .unwrap();
+        let forced = playlists::create(&conn, "Road Trip", 1).unwrap_err();
+        assert_eq!(reason(&forced), "forced");
     }
 
     #[test]
@@ -4465,6 +4599,151 @@ mod tests {
             assert_eq!(kept.len(), 1, "{kept:?}");
             assert_eq!(std::fs::read(tmp.path().join(&kept[0])).unwrap(), garbage);
             assert!(store::open(&db).is_ok_and(|conn| store::init_schema(&conn).is_ok()));
+        }
+    }
+
+    mod writes {
+        use std::cell::RefCell;
+        use std::path::Path;
+        use std::rc::Rc;
+        use std::time::Duration;
+
+        use gpui::{AppContext as _, Entity, SharedString, TestAppContext};
+        use rox_core::settings::Settings;
+
+        use crate::catalog::{FAILURE_HOLD, Library, LibraryEvent, StatusLine};
+
+        /// Two local tracks, so a write has rows to fail on. Returns the first one's id; the
+        /// second is the next. They go in after the open: a first load with tracks in it reads
+        /// the accounts from the real data folder.
+        pub(super) fn seed(library: &Entity<Library>, cx: &mut TestAppContext) -> i64 {
+            library.update(cx, |library, _| {
+                let conn = library.conn.as_ref().unwrap();
+                conn.execute_batch(
+                    "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre,
+                                         year, track_no, duration_ms, size, mtime)
+                     VALUES ('local', '/m/a.flac', 'A', 'B', 'B', 'C', '', 0, 1, 0, 10, 500),
+                            ('local', '/m/b.flac', 'D', 'B', 'B', 'C', '', 0, 2, 0, 10, 500)",
+                )
+                .unwrap();
+                conn.query_row("SELECT MIN(id) FROM tracks", [], |row| row.get(0))
+                    .unwrap()
+            })
+        }
+
+        pub(super) fn opened(
+            db: &Path,
+            cx: &mut TestAppContext,
+        ) -> (Entity<Library>, Rc<RefCell<Vec<SharedString>>>) {
+            let library = cx.new(|cx| Library::at(db.to_path_buf(), Settings::default(), cx));
+            let failed = Rc::new(RefCell::new(Vec::new()));
+            let seen = failed.clone();
+            cx.update(|cx| {
+                cx.subscribe(&library, move |_, event, _| {
+                    if let LibraryEvent::WriteFailed(line) = event {
+                        seen.borrow_mut().push(line.clone());
+                    }
+                })
+                .detach()
+            });
+            cx.run_until_parked();
+            (library, failed)
+        }
+
+        /// A TEMP trigger lives on the Library's own connection, so only its writes fail.
+        pub(super) fn refuse(library: &Entity<Library>, sql: &str, cx: &mut TestAppContext) {
+            library.update(cx, |library, _| {
+                library.conn.as_ref().unwrap().execute_batch(sql).unwrap();
+            });
+        }
+
+        fn status(library: &Entity<Library>, cx: &mut TestAppContext) -> SharedString {
+            library.read_with(cx, |library, _| library.status())
+        }
+
+        #[gpui::test]
+        fn a_failed_write_leads_the_status_over_the_scan_line_until_the_hold_ends(
+            cx: &mut TestAppContext,
+        ) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+            let id = seed(&library, cx);
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON tracks
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            library.update(cx, |library, cx| library.rate(id, 80, cx));
+            let line = rox_i18n::t!("library-error-rate", reason = "forced");
+            assert_eq!(status(&library, cx), line);
+            assert_eq!(*failed.borrow(), std::slice::from_ref(&line));
+
+            // What a refresh landing does to the status underneath.
+            library.update(cx, |library, _| {
+                library.status = StatusLine::Scan {
+                    total: 1,
+                    summary: None,
+                    watch: None,
+                };
+            });
+            assert_eq!(status(&library, cx), line);
+
+            cx.executor().advance_clock(FAILURE_HOLD / 2);
+            library.update(cx, |library, cx| library.rate(id, 60, cx));
+            let twice = rox_i18n::t!(
+                "library-error-repeated",
+                line = line.to_string(),
+                count = 2u64
+            );
+            assert_eq!(status(&library, cx), twice);
+            assert_eq!(failed.borrow().len(), 1, "a repeat raises no second event");
+
+            // The repeat started the hold again.
+            cx.executor()
+                .advance_clock(FAILURE_HOLD / 2 + Duration::from_millis(1));
+            assert_eq!(status(&library, cx), twice);
+
+            library.update(cx, |library, _| {
+                library.locked = Some("held elsewhere".into())
+            });
+            assert_eq!(
+                status(&library, cx),
+                "held elsewhere",
+                "the launch lock still leads"
+            );
+            library.update(cx, |library, _| library.locked = None);
+
+            cx.executor().advance_clock(FAILURE_HOLD);
+            let back = status(&library, cx);
+            assert_ne!(back, twice);
+            assert_eq!(back, crate::catalog::status_line(1, None, None));
+        }
+
+        #[gpui::test]
+        fn a_different_failure_replaces_the_held_one_and_tells_again(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+            let id = seed(&library, cx);
+
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse_rate BEFORE UPDATE ON tracks
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;
+                 CREATE TEMP TRIGGER refuse_link BEFORE INSERT ON track_links
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            library.update(cx, |library, cx| library.rate(id, 80, cx));
+            library.update(cx, |library, cx| library.link_tracks(&[id, id + 1], cx));
+
+            let link = rox_i18n::t!("library-error-link", reason = "forced");
+            assert_eq!(status(&library, cx), link);
+            assert_eq!(failed.borrow().len(), 2);
         }
     }
 }

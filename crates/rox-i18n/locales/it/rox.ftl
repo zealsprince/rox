@@ -564,6 +564,14 @@ library-error-record-edit = I tag sono stati salvati, ma la libreria non è rius
 library-error-record-rename = I file sono stati rinominati, ma la libreria non è riuscita a registrare i nuovi nomi: { $reason }
 library-error-rate = Impossibile salvare la valutazione nella libreria: { $reason }
 library-error-load = Impossibile leggere la libreria: { $reason }
+library-reason-disk-full = il disco è pieno
+library-reason-read-only = non si può scrivere nella cartella della libreria
+library-reason-damaged = il file della libreria è danneggiato
+library-reason-busy = la libreria era occupata
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count } volta
+   *[other] { $count } volte
+})
 player-error-device-lost = uscita audio: dispositivo perso
 player-error-output = uscita audio: { $reason }
 player-error-output-stuck = L'uscita audio non ha risposto per { $secs } s. Controlla il dispositivo audio, poi riavvia la riproduzione.

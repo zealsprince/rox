@@ -547,6 +547,13 @@ library-error-record-edit = 标签已保存，但媒体库未能记录：{ $reas
 library-error-record-rename = 文件已重命名，但媒体库未能记录新名称：{ $reason }
 library-error-rate = 无法在媒体库中保存评分：{ $reason }
 library-error-load = 无法读取媒体库：{ $reason }
+library-reason-disk-full = 磁盘已满
+library-reason-read-only = 无法写入媒体库文件夹
+library-reason-damaged = 媒体库文件已损坏
+library-reason-busy = 媒体库正忙
+library-error-repeated = { $line }（{ $count ->
+   *[other] { $count } 次
+}）
 player-error-device-lost = 音频输出：设备已断开
 player-error-output = 音频输出：{ $reason }
 player-error-output-stuck = 音频输出 { $secs } 秒内没有响应。请检查声音设备，然后重新开始播放。

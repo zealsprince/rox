@@ -572,6 +572,14 @@ library-error-record-edit = Les tags ont été enregistrés, mais la bibliothèq
 library-error-record-rename = Les fichiers ont été renommés, mais la bibliothèque n'a pas pu prendre en compte les nouveaux noms : { $reason }
 library-error-rate = Impossible d'enregistrer la note dans la bibliothèque : { $reason }
 library-error-load = Impossible de lire la bibliothèque : { $reason }
+library-reason-disk-full = le disque est plein
+library-reason-read-only = impossible d'écrire dans le dossier de la bibliothèque
+library-reason-damaged = le fichier de la bibliothèque est endommagé
+library-reason-busy = la bibliothèque était occupée
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count } fois
+   *[other] { $count } fois
+})
 player-error-device-lost = sortie audio : périphérique perdu
 player-error-output = sortie audio : { $reason }
 player-error-output-stuck = La sortie audio n'a pas répondu en { $secs } s. Vérifie ton périphérique audio, puis relance la lecture.

@@ -547,6 +547,13 @@ library-error-record-edit = タグは保存されましたが、ライブラリ�
 library-error-record-rename = ファイル名は変更されましたが、ライブラリに新しい名前を反映できませんでした: { $reason }
 library-error-rate = レーティングをライブラリに保存できませんでした: { $reason }
 library-error-load = ライブラリを読み込めませんでした: { $reason }
+library-reason-disk-full = ディスクがいっぱいです
+library-reason-read-only = ライブラリのフォルダーに書き込めません
+library-reason-damaged = ライブラリのファイルが壊れています
+library-reason-busy = ライブラリが使用中でした
+library-error-repeated = { $line } ({ $count ->
+   *[other] { $count } 回
+})
 player-error-device-lost = オーディオ出力: デバイスが失われました
 player-error-output = オーディオ出力: { $reason }
 player-error-output-stuck = オーディオ出力が { $secs } 秒間応答しませんでした。サウンドデバイスを確認してから、もう一度再生してください。

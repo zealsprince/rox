@@ -557,6 +557,14 @@ library-error-record-edit = Die Tags wurden gespeichert, aber die Bibliothek kon
 library-error-record-rename = Die Dateien wurden umbenannt, aber die Bibliothek konnte die neuen Namen nicht übernehmen: { $reason }
 library-error-rate = Die Bewertung ließ sich nicht in der Bibliothek speichern: { $reason }
 library-error-load = Die Bibliothek ließ sich nicht lesen: { $reason }
+library-reason-disk-full = der Datenträger ist voll
+library-reason-read-only = in den Bibliotheksordner lässt sich nicht schreiben
+library-reason-damaged = die Bibliotheksdatei ist beschädigt
+library-reason-busy = die Bibliothek war belegt
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count }-mal
+   *[other] { $count }-mal
+})
 player-error-device-lost = Audioausgabe: Gerät verloren
 player-error-output = Audioausgabe: { $reason }
 player-error-output-stuck = Die Audioausgabe hat { $secs } s lang nicht geantwortet. Prüfe dein Audiogerät und starte die Wiedergabe dann erneut.

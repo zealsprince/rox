@@ -563,6 +563,14 @@ library-error-record-edit = As tags foram salvas, mas a biblioteca não consegui
 library-error-record-rename = Os arquivos foram renomeados, mas a biblioteca não conseguiu registrar os novos nomes: { $reason }
 library-error-rate = Não foi possível salvar a avaliação na biblioteca: { $reason }
 library-error-load = Não foi possível ler a biblioteca: { $reason }
+library-reason-disk-full = o disco está cheio
+library-reason-read-only = não é possível gravar na pasta da biblioteca
+library-reason-damaged = o arquivo da biblioteca está danificado
+library-reason-busy = a biblioteca estava ocupada
+library-error-repeated = { $line } ({ $count ->
+    [one] { $count } vez
+   *[other] { $count } vezes
+})
 player-error-device-lost = saída de áudio: dispositivo perdido
 player-error-output = saída de áudio: { $reason }
 player-error-output-stuck = A saída de áudio não respondeu em { $secs } s. Verifique o dispositivo de som e inicie a reprodução de novo.

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gpui::{App, Entity};
 use serde_json::{Value, json};
 
-use rox_ipc::{Request, RpcError};
+use rox_ipc::{Request, Responder, RpcError};
 use rox_library::cue::TrackKey;
 use rox_panel_api::panel::AppState;
 use rox_playback::Shift;
@@ -150,6 +150,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
             return super::ipc_documents::pack_package(request, Kind::Renderer, cx);
         }
         "tasks.status" => return tasks_status(state, request, cx),
+        "tasks.start" => return tasks_start(state, request, cx),
         "debug.frames" => return super::frames::request(request, cx),
 
         #[cfg(debug_assertions)]
@@ -315,7 +316,6 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
         "settings.list" => Ok(super::ipc_settings::list()),
         "settings.get" => super::ipc_settings::get(params),
         "settings.set" => super::ipc_settings::set(params, cx),
-        "tasks.start" => tasks_start(state, params, cx),
         "tasks.stop" => tasks_stop(params, cx),
         "plugins.list" => Ok(super::ipc_plugins::list()),
 
@@ -606,8 +606,66 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
         .detach();
 }
 
-fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
-    let pass = pass_param(params)?;
+const ROMANIZE_RUNNING: &str = "the romanization pass is already running";
+
+/// Romanize's backlog is a walk of the whole library, about 70 ms in a debug build on 50,000
+/// tracks, so that pass answers once a background count lands. The others answer here.
+fn tasks_start(state: &AppState, request: Request, cx: &mut App) {
+    let (_, params, responder) = request.into_parts();
+    match pass_param(&params) {
+        Ok("romanize") => start_romanize(state, responder, cx),
+        Ok(pass) => responder.respond(start_now(state, pass, &params, cx)),
+        Err(e) => responder.respond(Err(e)),
+    }
+}
+
+fn start_romanize(state: &AppState, responder: Responder, cx: &mut App) {
+    if crate::romanize_job::progress(cx).is_some() {
+        return responder.respond(Err(RpcError::app(ROMANIZE_RUNNING)));
+    }
+
+    let pace = rox_core::settings::Settings::load().session.romanize_pace;
+    let library = state.library.clone();
+    let (projection, db_path) = {
+        let library = library.read(cx);
+        (library.projection().cloned(), library.db_path())
+    };
+    let counted = cx.background_executor().spawn(async move {
+        crate::romanize_job::coverage(projection.as_deref(), &crate::romanize_job::stale(&db_path))
+    });
+
+    cx.spawn(async move |cx| {
+        let coverage = counted.await;
+
+        // Checked again: another start can land while this one counts.
+        let result = cx.update(|cx| {
+            if crate::romanize_job::progress(cx).is_some() {
+                return Err(RpcError::app(ROMANIZE_RUNNING));
+            }
+            let skipped = if crate::romanize_job::dictionary_installed() {
+                0
+            } else {
+                coverage.kanji
+            };
+            crate::romanize_job::start(library, cx);
+            Ok(started_reply(
+                coverage.missing,
+                1,
+                pace,
+                json!({ "unit": "values", "kanji": coverage.kanji, "skipped": skipped }),
+            ))
+        });
+        responder.respond(result.unwrap_or_else(|_| Err(RpcError::app("rox is shutting down"))));
+    })
+    .detach();
+}
+
+fn start_now(
+    state: &AppState,
+    pass: &str,
+    params: &Value,
+    cx: &mut App,
+) -> Result<Value, RpcError> {
     let settings = rox_core::settings::Settings::load();
     let library = state.library.clone();
     let (missing, workers, pace, detail) = match pass {
@@ -680,30 +738,6 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
                 json!({ "unit": "files" }),
             )
         }
-        "romanize" => {
-            if crate::romanize_job::progress(cx).is_some() {
-                return Err(RpcError::app("the romanization pass is already running"));
-            }
-            let coverage = {
-                let library = library.read(cx);
-                crate::romanize_job::coverage(
-                    library.projection().map(|p| p.as_ref()),
-                    &crate::romanize_job::stale(&library.db_path()),
-                )
-            };
-            let skipped = if crate::romanize_job::dictionary_installed() {
-                0
-            } else {
-                coverage.kanji
-            };
-            crate::romanize_job::start(library, cx);
-            (
-                coverage.missing,
-                1,
-                settings.session.romanize_pace,
-                json!({ "unit": "values", "kanji": coverage.kanji, "skipped": skipped }),
-            )
-        }
         _ => {
             if crate::tempo_job::progress(cx).is_some() {
                 return Err(RpcError::app("the tempo pass is already running"));
@@ -733,6 +767,10 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
             )
         }
     };
+    Ok(started_reply(missing, workers, pace, detail))
+}
+
+fn started_reply(missing: u64, workers: usize, pace: f32, detail: Value) -> Value {
     let mut reply = json!({
         "started": true,
         "missing": missing,
@@ -742,7 +780,7 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
     if let (Value::Object(reply), Value::Object(detail)) = (&mut reply, detail) {
         reply.extend(detail);
     }
-    Ok(reply)
+    reply
 }
 
 fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {

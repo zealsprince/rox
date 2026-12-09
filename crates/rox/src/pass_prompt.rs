@@ -116,7 +116,20 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
     raise_with(this, pass, library, false, cx);
 }
 
-/// The passes whose backlog is a database count open when it lands, read off the UI thread.
+/// A pass's backlog as the prompt shows it. Only Romanize counts kanji.
+#[derive(Clone, Copy, Default)]
+struct Counted {
+    missing: u64,
+    kanji: u64,
+}
+
+impl Counted {
+    fn of(missing: u64) -> Self {
+        Self { missing, kanji: 0 }
+    }
+}
+
+/// The passes whose backlog is counted open when it lands, read off the UI thread.
 fn raise_with<V: Host>(
     this: &mut V,
     pass: Pass,
@@ -127,22 +140,41 @@ fn raise_with<V: Host>(
     let model = rox_services::acoustic::acoustic_source().id().to_string();
     let counted = match pass {
         Pass::Acoustic => library_io::read(&library, cx, move |conn| {
-            Ok(rox_library::embeddings::coverage(conn, &model)?.missing() as u64)
+            let coverage = rox_library::embeddings::coverage(conn, &model)?;
+            Ok(Counted::of(coverage.missing() as u64))
         }),
         Pass::ReplayGain => library_io::read(&library, cx, |conn| {
-            Ok(rox_library::store::replaygain_breakdown(conn)?.missing)
+            Ok(Counted::of(
+                rox_library::store::replaygain_breakdown(conn)?.missing,
+            ))
         }),
         Pass::Tempo { retry_refused } => library_io::read(&library, cx, move |conn| {
             let split = rox_library::store::bpm_breakdown(conn)?;
-            Ok(if retry_refused {
+            Ok(Counted::of(if retry_refused {
                 split.refused
             } else {
                 split.missing
-            })
+            }))
         }),
-        Pass::Recordings => library_io::read(&library, cx, rox_library::links::unidentified_count),
-        Pass::SortNames { .. } | Pass::Romanize => {
-            return open(this, pass, library, 0, switched, cx);
+        Pass::Recordings => library_io::read(&library, cx, |conn| {
+            rox_library::links::unidentified_count(conn).map(Counted::of)
+        }),
+
+        // Not library_io, which refuses while the library opens: this prompt opens then too,
+        // and `stale` reads the refused open as nothing stale.
+        Pass::Romanize => {
+            let library = library.read(cx);
+            let projection = library.projection().cloned();
+            let db_path = library.db_path();
+            Some(
+                cx.background_executor()
+                    .spawn(async move { Ok(romanize_count(projection.as_deref(), &db_path)) }),
+            )
+        }
+
+        // A walk over the distinct artists, about 5 ms in a debug build on 5,000 of them.
+        Pass::SortNames { .. } => {
+            return open(this, pass, library, Counted::default(), switched, cx);
         }
     };
 
@@ -162,7 +194,7 @@ fn raise_with<V: Host>(
             .ok();
 
         this.update(cx, |this, cx| match counted {
-            Ok(missing) => open(this, pass, library, missing, switched, cx),
+            Ok(counted) => open(this, pass, library, counted, switched, cx),
             Err(e) => log::warn!("pass prompt: counting the backlog failed: {e}"),
         })
         .ok();
@@ -170,12 +202,12 @@ fn raise_with<V: Host>(
     .detach();
 }
 
-/// `counted` is the database backlog for the passes that need one.
+/// `counted` is the backlog for every pass but Sort Names, which walks its own.
 fn open<V: Host>(
     this: &mut V,
     pass: Pass,
     library: Entity<Library>,
-    counted: u64,
+    counted: Counted,
     switched: bool,
     cx: &mut Context<V>,
 ) {
@@ -196,20 +228,9 @@ fn open<V: Host>(
             .unwrap_or_default(),
         _ => (0, 0),
     };
-    let romanize = match pass {
-        Pass::Romanize => {
-            let library = library.read(cx);
-            let stale = romanize_job::stale(&library.db_path());
-            library
-                .projection()
-                .map(|projection| romanize_job::backlog(projection, &stale))
-                .unwrap_or_default()
-        }
-        _ => romanize_job::Backlog::default(),
-    };
     let (missing, pace, workers) = match pass {
         Pass::Acoustic => (
-            counted,
+            counted.missing,
             settings
                 .session
                 .acoustic_pace
@@ -219,11 +240,15 @@ fn open<V: Host>(
             settings.acoustic_workers,
         ),
         Pass::ReplayGain => (
-            counted,
+            counted.missing,
             settings.session.replaygain_pace,
             settings.replaygain_workers,
         ),
-        Pass::Tempo { .. } => (counted, settings.session.tempo_pace, settings.tempo_workers),
+        Pass::Tempo { .. } => (
+            counted.missing,
+            settings.session.tempo_pace,
+            settings.tempo_workers,
+        ),
 
         Pass::SortNames { scope } => (
             match scope {
@@ -233,14 +258,9 @@ fn open<V: Host>(
             sortnames_job::PACE,
             1,
         ),
-        Pass::Romanize => (
-            romanize.items.len() as u64,
-            settings.session.romanize_pace,
-            1,
-        ),
-        Pass::Recordings => (counted, recordings_job::PACE, 1),
+        Pass::Romanize => (counted.missing, settings.session.romanize_pace, 1),
+        Pass::Recordings => (counted.missing, recordings_job::PACE, 1),
     };
-    let kanji = romanize.kanji();
     *this.prompt_mut() = Some(Prompt {
         pass,
         library,
@@ -254,7 +274,7 @@ fn open<V: Host>(
         probing: false,
         error: None,
         sort_scopes,
-        kanji,
+        kanji: counted.kanji,
         switched,
         generation: 0,
     });
@@ -399,6 +419,18 @@ fn acoustic_backlog(db_path: &Path, model: &str) -> u64 {
             log::warn!("pace probe: counting the acoustic backlog failed: {e}");
             0
         }
+    }
+}
+
+fn romanize_count(projection: Option<&Projection>, db_path: &Path) -> Counted {
+    let Some(projection) = projection else {
+        return Counted::default();
+    };
+
+    let backlog = romanize_job::backlog(projection, &romanize_job::stale(db_path));
+    Counted {
+        missing: backlog.items.len() as u64,
+        kanji: backlog.kanji(),
     }
 }
 
@@ -781,6 +813,65 @@ mod tests {
             assert_eq!(raising.len(), 1);
             assert!(raising.contains(&id));
         });
+    }
+
+    // The prompt stays unopened: opening it loads and writes the real settings.
+    #[gpui::test]
+    fn romanize_waits_for_its_count_like_the_database_passes(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+        let library = cx.new(|cx| Library::at(db.clone(), Settings::default(), cx));
+        cx.run_until_parked();
+
+        let host = cx.new(|cx| TestHost {
+            prompt: None,
+            focus: cx.focus_handle(),
+            value_edit: panel::ValueEdit::default(),
+        });
+        host.update(cx, |this, cx| {
+            raise(this, Pass::Romanize, library.clone(), cx);
+            raise(this, Pass::Romanize, library.clone(), cx);
+            assert!(this.prompt.is_none(), "the prompt waits for its count");
+        });
+
+        let id = host.entity_id();
+        cx.update(|cx| assert!(cx.global::<Raising>().0.contains(&id)));
+    }
+
+    #[test]
+    fn the_romanize_count_is_the_pass_coverage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+        for (n, title) in ["レモン", "東京の空", "Zebra"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
+                                     disc_no, track_no, duration_ms, codec, bitrate,
+                                     sample_rate, bit_depth, size, mtime)
+                 VALUES (?1, ?2, '', '', '', '', 0, 0, 1, 1000, 'flac', 0, 0, 0, 1, 1)",
+                (format!("/m/{n}.flac"), title),
+            )
+            .unwrap();
+        }
+        let projection = Projection::load_serial(&conn, false).unwrap();
+
+        let counted = romanize_count(Some(&projection), &db);
+        let coverage = romanize_job::coverage(Some(&projection), &romanize_job::stale(&db));
+        assert!(counted.missing > 0, "the titles have no sort names");
+        assert!(counted.kanji > 0, "東京の空 reads as Japanese");
+        assert_eq!(
+            (counted.missing, counted.kanji),
+            (coverage.missing, coverage.kanji)
+        );
+    }
+
+    #[test]
+    fn no_projection_counts_no_romanize_backlog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let counted = romanize_count(None, &tmp.path().join("library.db"));
+        assert_eq!((counted.missing, counted.kanji), (0, 0));
     }
 
     #[test]

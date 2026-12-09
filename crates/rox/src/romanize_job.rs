@@ -336,16 +336,9 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
     })
     .detach();
     cx.spawn(async move |cx| {
-        let Ok((db_path, work)) = cx.update(|cx| {
+        let Ok((db_path, projection)) = cx.update(|cx| {
             let library = library.read(cx);
-            let db_path = library.db_path();
-
-            let stale = stale(&db_path);
-            let work = library
-                .projection()
-                .map(|projection| backlog(projection, &stale).items)
-                .unwrap_or_default();
-            (db_path, work)
+            (library.db_path(), library.projection().cloned())
         }) else {
             return;
         };
@@ -353,7 +346,13 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
             .background_executor()
             .spawn({
                 let progress = progress.clone();
-                async move { run(&db_path, work, &progress) }
+                async move {
+                    let stale = stale(&db_path);
+                    let work = projection
+                        .map(|projection| backlog(&projection, &stale).items)
+                        .unwrap_or_default();
+                    run(&db_path, work, &progress)
+                }
             })
             .await;
         cx.update(|cx| {

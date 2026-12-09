@@ -1976,11 +1976,9 @@ pub fn count_frames(path: &Path) -> Result<(u64, Option<u64>), String> {
 }
 
 pub fn decode_peaks(path: &Path, bins: usize) -> Result<PeakLanes, String> {
-    let (probe, info) = Source::open(&Locator::Local(path.to_path_buf()), 48000, None)?;
-    drop(probe);
-    let (src, info) = Source::open(&Locator::Local(path.to_path_buf()), info.sample_rate, None)?;
+    let (src, info) = Source::open(&Locator::Local(path.to_path_buf()), 48000, None)?;
 
-    peaks_of(src, info, bins)
+    peaks_of(src.at_own_rate(&info), info, bins)
 }
 
 pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<PeakLanes, String> {
@@ -2009,11 +2007,9 @@ pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<P
         )
     };
 
-    let (probe, info) = open(48000)?;
-    drop(probe);
-    let (src, info) = open(info.sample_rate)?;
+    let (src, info) = open(48000)?;
 
-    peaks_of(src, info, bins)
+    peaks_of(src.at_own_rate(&info), info, bins)
 }
 
 const TRAIL_PUBLISH: StdDuration = StdDuration::from_millis(250);
@@ -2613,6 +2609,21 @@ impl Source {
         }
 
         Ok((source, info))
+    }
+
+    /// For a decode that never reaches a device, opened before its rate was known. Only right
+    /// before the first chunk and without a span, since nothing already counted is rescaled.
+    fn at_own_rate(mut self, info: &TrackInfo) -> Source {
+        let rate = info.sample_rate;
+
+        self.device_rate = rate;
+        self.resampler = Resampler::new(rate, rate);
+        self.total_frames = info.num_frames.or_else(|| {
+            info.duration_secs
+                .map(|secs| (secs * rate as f64).round() as u64)
+        });
+
+        self
     }
 
     fn level(&mut self, rg: gain::ReplayGain, rule: &gain::GainRule) {
@@ -3462,7 +3473,10 @@ mod tests {
         }
 
         fn wav(&self, name: &str, secs: f64) -> PathBuf {
-            let rate = 48_000u32;
+            self.wav_at(name, secs, 48_000)
+        }
+
+        fn wav_at(&self, name: &str, secs: f64, rate: u32) -> PathBuf {
             let frames = (secs * rate as f64) as u32;
             let data_len = frames * 4;
             let mut out: Vec<u8> = Vec::with_capacity(44 + data_len as usize);
@@ -5340,6 +5354,30 @@ mod tests {
             decode_peaks_bytes(bytes, "", 64).unwrap(),
             from_file,
             "the probe sniffs"
+        );
+    }
+
+    #[test]
+    fn peaks_decode_at_the_files_own_rate_from_one_open() {
+        let fx = Fixtures::new("peaks-rate");
+        let path = fx.wav_at("tone.wav", 1.0, 44_100);
+        // Enough bins that none fold, so the block count tells the two rates apart.
+        const BINS: usize = 4096;
+
+        let bytes: Arc<[u8]> = std::fs::read(&path).unwrap().into();
+
+        // What the second open at the file's rate gave before the probe's source was reused.
+        let (src, info) = Source::open(&Locator::Local(path.clone()), 44_100, None).unwrap();
+        let native = peaks_of(src, info, BINS).unwrap();
+
+        assert_eq!(decode_peaks(&path, BINS).unwrap(), native);
+        assert_eq!(decode_peaks_bytes(bytes, "wav", BINS).unwrap(), native);
+
+        let (src, info) = Source::open(&Locator::Local(path.clone()), 48_000, None).unwrap();
+        assert_ne!(
+            peaks_of(src, info, BINS).unwrap(),
+            native,
+            "a decode left at 48 kHz differs, so the test can tell"
         );
     }
 

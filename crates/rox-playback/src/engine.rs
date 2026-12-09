@@ -7246,4 +7246,84 @@ mod tests {
             released.store(true, Ordering::Relaxed);
         }
     }
+
+    #[test]
+    fn a_waveform_grows_from_a_loading_read_ahead_until_its_stopped() {
+        let fx = Fixtures::new("waveform-grows");
+        let path = flac_fixture(&fx, "tone.flac", 4.0);
+
+        for stopped in [false, true] {
+            let released = Arc::new(AtomicBool::new(false));
+            let mut e = engine_over(vec![local(&path)]);
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = stalling_reader("tone.flac", 400_000, Arc::clone(&released));
+            let (e, opened) = within("the open", move || {
+                let opened = e.open_file_at(0);
+                (e, opened)
+            });
+            let _src = opened.expect("the head is in");
+            let loaded = e.shared.buffered(0).expect("read into memory");
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let known = Arc::new(std::sync::Mutex::new(None));
+            let (tx, rx) = mpsc::channel();
+            let (trail_stop, trail_known) = (Arc::clone(&stop), Arc::clone(&known));
+            std::thread::spawn(move || {
+                let result = decode_peaks_trailing(loaded, 4.0, 64, trail_stop, |_, bins| {
+                    *trail_known.lock().unwrap() = Some(bins);
+                });
+                let _ = tx.send(result);
+            });
+
+            assert!(
+                rx.recv_timeout(StdDuration::from_millis(300)).is_err(),
+                "it waits at the stall"
+            );
+
+            match stopped {
+                true => stop.store(true, Ordering::Relaxed),
+                false => released.store(true, Ordering::Relaxed),
+            }
+            let result = rx
+                .recv_timeout(StdDuration::from_secs(10))
+                .expect("it ends once the load ends or it's stopped");
+
+            match stopped {
+                true => assert!(result.is_err(), "called off"),
+                false => {
+                    result.unwrap();
+                    let bins = known.lock().unwrap().take().expect("it published");
+                    assert!(bins.iter().all(|known| *known), "every bin drawn");
+                }
+            }
+            released.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_grown_waveform_and_the_finished_one_read_the_disk_once() {
+        let fx = Fixtures::new("waveform-grown-once");
+        let path = flac_fixture(&fx, "tone.flac", 1.5);
+        let from_file = decode_peaks(&path, 64).unwrap();
+        let bytes = Arc::new(AtomicU64::new(0));
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.read_ahead = ReadAhead::Always;
+        e.local_reader = byte_counting_reader(Arc::clone(&bytes));
+        let (_src, _, _) = e.open_file_at(0).expect("it opens");
+        let loaded = e.shared.buffered(0).expect("read into memory");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        decode_peaks_trailing(Arc::clone(&loaded), 1.5, 64, stop, |_, _| {}).unwrap();
+
+        let path_reads = std::sync::atomic::AtomicUsize::new(0);
+        let peaks = waveform_of(&path, Some(loaded), &AtomicBool::new(false), &path_reads);
+        assert_eq!(peaks.unwrap(), from_file);
+        assert_eq!(path_reads.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            bytes.load(Ordering::Relaxed),
+            std::fs::metadata(&path).unwrap().len(),
+            "every byte read from the disk once"
+        );
+    }
 }

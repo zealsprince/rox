@@ -719,12 +719,22 @@ impl WaveformPanel {
         &mut self,
         path: PathBuf,
         loaded: Option<Arc<dyn Buffered>>,
+        secs: Option<f64>,
         cx: &mut Context<Self>,
     ) {
         self.track = Some(path.clone());
         self.remote = None;
         self.peaks = Peaks::Decoding;
         self.stand_in_since = self.epoch.elapsed().as_secs_f32();
+
+        // While the read-ahead loads, the bars grow from its bytes. The decode below still
+        // gives the finished waveform and replaces them.
+        if let (Some(loaded), Some(secs)) = (&loaded, secs.filter(|secs| *secs > 0.0))
+            && !loaded.complete()
+        {
+            self.peaks = Peaks::Building(Building::trailing(Arc::clone(loaded), secs));
+        }
+
         self.generation += 1;
         let generation = self.generation;
 
@@ -1842,7 +1852,16 @@ impl WaveformPanel {
                 && self.track.as_deref() != Some(path)
             {
                 let loaded = self.state.player.read(cx).buffered();
-                self.start_decode(path.to_path_buf(), loaded, cx);
+                // A cue track's length is its span, not the whole file the bars are drawn from.
+                let secs = now.duration_secs.filter(|_| now.key.sub == 0);
+                self.start_decode(path.to_path_buf(), loaded, secs, cx);
+            }
+
+            if now.path().is_some()
+                && let Peaks::Building(building) = &mut self.peaks
+            {
+                let at = self.epoch.elapsed().as_secs_f32();
+                building.advance(&self.feed, now.position_secs, at);
             }
 
             if now.path().is_none() && !live && self.remote.as_ref() != Some(&now.key) {

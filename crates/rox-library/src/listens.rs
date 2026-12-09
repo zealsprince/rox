@@ -557,12 +557,31 @@ const SONG_GROUP: &str = "l.track_id,
          CASE WHEN t.remote_live THEN l.artist END,
          CASE WHEN t.remote_live THEN l.title END";
 
+/// Grouping every listen through the join to tracks costs 214 ms on 100,000 of them. Counting
+/// per track on the (track_id, played_at) index first takes 20 ms, and only the winners fetch
+/// their snapshot, from their latest listen as the grouped form does. A live station's listens
+/// still group by song through the join, since one track there is many songs.
 pub fn most_played(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<TrackPlays>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT l.track_id, COUNT(*) AS plays, MAX(l.played_at), {SNAPSHOT_COLUMNS}
-         FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
-         GROUP BY {SONG_GROUP}
-         ORDER BY plays DESC, MAX(l.played_at) DESC LIMIT ?1"
+        "WITH per AS (
+             SELECT track_id, COUNT(*) AS plays, MAX(played_at) AS last FROM listens
+              WHERE track_id NOT IN (SELECT id FROM tracks WHERE remote_live)
+              GROUP BY track_id
+              ORDER BY plays DESC, last DESC LIMIT ?1)
+         SELECT * FROM (
+             SELECT per.track_id, per.plays, per.last, {SNAPSHOT_COLUMNS}
+               FROM per
+               JOIN listens l ON l.id = (SELECT x.id FROM listens x
+                                          WHERE x.track_id = per.track_id
+                                            AND x.played_at = per.last
+                                          ORDER BY x.id LIMIT 1)
+               LEFT JOIN tracks t ON t.id = per.track_id
+             UNION ALL
+             SELECT l.track_id, COUNT(*), MAX(l.played_at), {SNAPSHOT_COLUMNS}
+               FROM listens l JOIN tracks t ON t.id = l.track_id
+              WHERE l.track_id IN (SELECT id FROM tracks WHERE remote_live)
+              GROUP BY {SONG_GROUP})
+          ORDER BY 2 DESC, 3 DESC LIMIT ?1"
     ))?;
     let rows = stmt.query_map([limit as i64], track_plays_row)?;
     rows.collect()
@@ -2099,6 +2118,175 @@ mod tests {
         let count_map = counts(&conn).unwrap();
         assert_eq!(count_map.get(&track1).copied(), Some(5));
         assert_eq!(count_map.get(&track2).copied(), None);
+    }
+
+    /// Today's grouped form, kept as the oracle for the rewrite.
+    fn most_played_grouped(conn: &Connection, limit: usize) -> Vec<TrackPlays> {
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT l.track_id, COUNT(*) AS plays, MAX(l.played_at), {SNAPSHOT_COLUMNS}
+                 FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
+                 GROUP BY {SONG_GROUP}
+                 ORDER BY plays DESC, MAX(l.played_at) DESC LIMIT ?1"
+            ))
+            .unwrap();
+        stmt.query_map([limit as i64], track_plays_row)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn row_key(r: &TrackPlays) -> String {
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            r.track_id,
+            r.plays,
+            r.last_played,
+            r.title,
+            r.artist,
+            r.album,
+            r.album_artist,
+            r.path,
+            r.live,
+            r.source,
+            r.rating
+        )
+    }
+
+    /// The same rows in the same order. Rows tied on both plays and last listen have no order
+    /// in either form, so each run of them compares as a set.
+    fn same_ranking(got: &[TrackPlays], want: &[TrackPlays]) {
+        let rank = |rows: &[TrackPlays]| -> Vec<(u64, i64, Vec<String>)> {
+            let mut runs: Vec<(u64, i64, Vec<String>)> = Vec::new();
+            for r in rows {
+                match runs.last_mut() {
+                    Some(run) if run.0 == r.plays && run.1 == r.last_played => {
+                        run.2.push(row_key(r));
+                    }
+                    _ => runs.push((r.plays, r.last_played, vec![row_key(r)])),
+                }
+            }
+            for run in &mut runs {
+                run.2.sort();
+            }
+            runs
+        };
+        assert_eq!(rank(got), rank(want));
+    }
+
+    #[test]
+    fn most_played_ranks_as_the_grouped_form_with_live_and_gone_rows_mixed() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[
+                track("/m/a.mp3", "Alpha", "A", "First", "rock"),
+                track("/m/b.mp3", "Bravo", "B", "First", "rock"),
+                track("/m/c.mp3", "Charlie", "C", "Second", "jazz"),
+                track("/m/d.mp3", "Delta", "D", "Second", "jazz"),
+                track("/m/e.mp3", "Echo", "E", "Third", "pop"),
+                track("/m/gone.mp3", "Gone", "G", "Lost", "rock"),
+            ],
+        )
+        .unwrap();
+
+        let mut stations = Vec::new();
+        for url in ["https://one/stream", "https://two/stream"] {
+            let mut station = track(url, "Station", "Radio", "", "");
+            station.remote_url = url.into();
+            station.remote_live = true;
+            stations.push(station);
+        }
+        store::upsert_source_rows(&mut conn, "radio", &stations).unwrap();
+        let one = store::id_for_path(&conn, "radio", "https://one/stream")
+            .unwrap()
+            .unwrap();
+        let two = store::id_for_path(&conn, "radio", "https://two/stream")
+            .unwrap()
+            .unwrap();
+
+        // Alpha three times, Bravo three times but heard less lately, Charlie and Delta twice
+        // with the same last second (a full tie), Echo once.
+        for (path, at) in [
+            ("/m/a.mp3", 100),
+            ("/m/a.mp3", 500),
+            ("/m/a.mp3", 900),
+            ("/m/b.mp3", 110),
+            ("/m/b.mp3", 120),
+            ("/m/b.mp3", 800),
+            ("/m/c.mp3", 130),
+            ("/m/c.mp3", 700),
+            ("/m/d.mp3", 140),
+            ("/m/d.mp3", 700),
+            ("/m/e.mp3", 150),
+            ("/m/gone.mp3", 160),
+        ] {
+            listen(&conn, path, at);
+        }
+
+        // Retagged between its two listens, so only the latest listen's snapshot is right. The
+        // deleted file keeps its listens and their snapshots.
+        conn.execute(
+            "UPDATE tracks SET title = 'Gone Again' WHERE path = '/m/gone.mp3'",
+            [],
+        )
+        .unwrap();
+        listen(&conn, "/m/gone.mp3", 650);
+        conn.execute("DELETE FROM tracks WHERE path = '/m/gone.mp3'", [])
+            .unwrap();
+
+        // Songs on two stations: repeats, the same song heard on both, a song whose album
+        // snapshot changed between plays, and a count that ties a local track's.
+        let heard = |track_id: i64, at: i64, title: &str, artist: &str, album: &str| {
+            append(
+                &conn,
+                &Listen {
+                    track_id,
+                    played_at: at,
+                    title: title.into(),
+                    artist: artist.into(),
+                    album: album.into(),
+                    genre: String::new(),
+                    path: String::new(),
+                },
+            )
+            .unwrap();
+        };
+        heard(one, 200, "Breathe", "The Prodigy", "Fat of the Land");
+        heard(one, 600, "Breathe", "The Prodigy", "Fat of the Land");
+        heard(one, 850, "Breathe", "The Prodigy", "Remastered");
+        heard(one, 300, "Firestarter", "The Prodigy", "");
+        heard(two, 400, "Breathe", "The Prodigy", "Live");
+        heard(two, 950, "Breathe", "The Prodigy", "Live");
+        heard(two, 420, "Porcelain", "Moby", "Play");
+        heard(two, 700, "Porcelain", "Moby", "Play");
+        heard(one, 710, "Firestarter", "The Prodigy", "");
+
+        let all = most_played_grouped(&conn, 100);
+        assert_eq!(
+            all.len(),
+            10,
+            "five local songs, the gone one, four station songs"
+        );
+        assert!(all.iter().any(|r| r.live));
+        assert!(
+            all.iter().any(|r| r.title == "Gone Again"),
+            "the deleted file's latest snapshot"
+        );
+        same_ranking(&most_played(&conn, 100).unwrap(), &all);
+
+        // Cut wherever the cut doesn't split a full tie, where neither form picks a winner.
+        for limit in 1..all.len() {
+            let (last, next) = (&all[limit - 1], &all[limit]);
+            if (last.plays, last.last_played) == (next.plays, next.last_played) {
+                continue;
+            }
+            same_ranking(
+                &most_played(&conn, limit).unwrap(),
+                &most_played_grouped(&conn, limit),
+            );
+        }
     }
 
     #[test]

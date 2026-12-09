@@ -1557,13 +1557,49 @@ fn segments<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Div {
-    let last = options.len().saturating_sub(1);
+    let faces = options
+        .iter()
+        .map(|(key, value)| {
+            let picked = picked(*value);
+            SegmentFace {
+                picked,
+                available: available(*value),
+                face: render(key.clone(), picked),
+            }
+        })
+        .collect();
+
+    // The pick goes out by index so the row and its handlers compile once, not once per caller.
+    let values: Vec<V> = options.iter().map(|(_, value)| *value).collect();
+    let pick: PickIndex<P> = Rc::new(move |this, i, cx| on_pick(this, values[i], cx));
+    segment_row(faces, pick_on(cx.entity().downgrade(), pick))
+}
+
+type PickIndex<P> = Rc<dyn Fn(&mut P, usize, &mut Context<P>)>;
+type PickAt = Rc<dyn Fn(usize, &mut App)>;
+
+fn pick_on<P: 'static>(entity: WeakEntity<P>, pick: PickIndex<P>) -> PickAt {
+    Rc::new(move |i, cx| {
+        let _ = entity.update(cx, |this, cx| pick(this, i, cx));
+    })
+}
+
+struct SegmentFace {
+    picked: bool,
+    available: bool,
+    face: AnyElement,
+}
+
+fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
+    let last = faces.len().saturating_sub(1);
     let mut group = div().flex().flex_row().flex_none().items_center();
-    for (i, (key, value)) in options.iter().enumerate() {
-        let value = *value;
-        let picked = picked(value);
-        let available = available(value);
-        let on_pick = on_pick.clone();
+    for (i, face) in faces.into_iter().enumerate() {
+        let SegmentFace {
+            picked,
+            available,
+            face,
+        } = face;
+        let pick = pick.clone();
         group = group.child(
             div()
                 .px(tokens::SPACE_SM)
@@ -1580,12 +1616,9 @@ fn segments<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
                 .when(available, |d| {
                     d.when(!picked, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| on_pick(this, value, cx)),
-                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| pick(i, cx))
                 })
-                .child(render(key.clone(), picked)),
+                .child(face),
         );
     }
     group

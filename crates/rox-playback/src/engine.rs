@@ -107,6 +107,8 @@ const SEEK_END_MARGIN_SECS: f64 = 0.1;
 const GATE_BYTES: u64 = 128 * 1024;
 
 const GATE_NAP: StdDuration = StdDuration::from_millis(10);
+/// How often a waveform waiting on a track's read-ahead looks again.
+const LOADED_POLL: StdDuration = StdDuration::from_millis(50);
 
 /// Decode thread only.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -2007,6 +2009,41 @@ pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<P
 
 const TRAIL_PUBLISH: StdDuration = StdDuration::from_millis(250);
 
+/// A track read into memory gets its waveform from those bytes, so a file on a network folder
+/// isn't read a second time. Without them, or when the load failed, it decodes from the path.
+/// Waits for the load to finish, giving up once `stop` is raised.
+pub fn decode_track_peaks(
+    path: &Path,
+    loaded: Option<Arc<dyn crate::download::Buffered>>,
+    bins: usize,
+    stop: &AtomicBool,
+) -> Result<PeakLanes, String> {
+    track_peaks_with(path, loaded, bins, stop, decode_peaks)
+}
+
+fn track_peaks_with(
+    path: &Path,
+    loaded: Option<Arc<dyn crate::download::Buffered>>,
+    bins: usize,
+    stop: &AtomicBool,
+    from_path: impl FnOnce(&Path, usize) -> Result<PeakLanes, String>,
+) -> Result<PeakLanes, String> {
+    if let Some(loaded) = loaded {
+        while !loaded.complete() {
+            if stop.load(Ordering::Relaxed) {
+                return Err("the track changed before it was read in".into());
+            }
+            std::thread::sleep(LOADED_POLL);
+        }
+
+        if let Some(bytes) = loaded.bytes() {
+            return decode_peaks_bytes(bytes, loaded.hint(), bins);
+        }
+    }
+
+    from_path(path, bins)
+}
+
 pub fn decode_peaks_trailing(
     buffered: Arc<dyn crate::download::Buffered>,
     secs: f64,
@@ -2882,6 +2919,7 @@ mod tests {
     use super::*;
     use crate::plugin::Opened;
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicU64;
     use std::sync::mpsc;
 
     use rox_library::locator::Remote;
@@ -6990,5 +7028,151 @@ mod tests {
         println!("audio after the stalled open: {steady:?} at 0.5 s, {deep:?} at 1.0 s");
 
         assert!(deep > steady);
+    }
+
+    struct CountedFile {
+        inner: Box<dyn crate::plugin::ReadAt>,
+        bytes: Arc<AtomicU64>,
+    }
+
+    impl crate::plugin::ReadAt for CountedFile {
+        fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+            let read = self.inner.read_at(offset, len)?;
+            self.bytes.fetch_add(read.len() as u64, Ordering::Relaxed);
+
+            Ok(read)
+        }
+    }
+
+    /// Counts every byte the read-ahead takes from the disk.
+    fn byte_counting_reader(bytes: Arc<AtomicU64>) -> LocalReader {
+        let plain = crate::local::local_reader();
+
+        Arc::new(move |path| {
+            let (inner, length) = plain(path)?;
+            let counted = CountedFile {
+                inner,
+                bytes: Arc::clone(&bytes),
+            };
+
+            Ok((Box::new(counted) as Box<dyn crate::plugin::ReadAt>, length))
+        })
+    }
+
+    /// The waveform's decode with the path decode counted.
+    fn waveform_of(
+        path: &Path,
+        loaded: Option<Arc<dyn crate::download::Buffered>>,
+        stop: &AtomicBool,
+        path_reads: &std::sync::atomic::AtomicUsize,
+    ) -> Result<PeakLanes, String> {
+        track_peaks_with(path, loaded, 64, stop, |path, bins| {
+            path_reads.fetch_add(1, Ordering::Relaxed);
+            decode_peaks(path, bins)
+        })
+    }
+
+    #[test]
+    fn a_waveform_comes_from_the_read_ahead_and_matches_the_files() {
+        let fx = Fixtures::new("waveform-ahead");
+        let wav = fx.wav("tone.wav", 1.5);
+        let flac = flac_fixture(&fx, "tone.flac", 1.5);
+
+        for path in [wav, flac] {
+            let from_file = decode_peaks(&path, 64).unwrap();
+            let bytes = Arc::new(AtomicU64::new(0));
+            let path_reads = std::sync::atomic::AtomicUsize::new(0);
+
+            let mut e = engine_over(vec![local(&path)]);
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = byte_counting_reader(Arc::clone(&bytes));
+            let (src, _, _) = e.open_file_at(0).expect("it opens");
+            let loaded = e.shared.buffered(0).expect("read into memory");
+
+            let peaks = waveform_of(&path, Some(loaded), &AtomicBool::new(false), &path_reads);
+            assert_eq!(peaks.unwrap(), from_file, "{}", path.display());
+            assert_eq!(
+                path_reads.load(Ordering::Relaxed),
+                0,
+                "the file wasn't decoded again"
+            );
+            assert_eq!(
+                bytes.load(Ordering::Relaxed),
+                std::fs::metadata(&path).unwrap().len(),
+                "every byte read from the disk once"
+            );
+            drop(src);
+        }
+    }
+
+    #[test]
+    fn without_a_read_ahead_the_waveform_reads_the_file() {
+        let fx = Fixtures::new("waveform-plain");
+        let path = fx.wav("tone.wav", 1.0);
+        let from_file = decode_peaks(&path, 64).unwrap();
+
+        for (what, mode, cap) in [
+            ("never", ReadAhead::Never, u64::MAX),
+            ("over the cap", ReadAhead::Always, 1024),
+        ] {
+            let mut e = engine_over(vec![local(&path)]);
+            e.read_ahead = mode;
+            e.read_ahead_cap = cap;
+            let _src = e.open_file_at(0).expect("it opens");
+            let loaded = e.shared.buffered(0);
+            assert!(loaded.is_none(), "{what}: nothing published");
+
+            let path_reads = std::sync::atomic::AtomicUsize::new(0);
+            let peaks = waveform_of(&path, loaded, &AtomicBool::new(false), &path_reads);
+            assert_eq!(peaks.unwrap(), from_file, "{what}");
+            assert_eq!(path_reads.load(Ordering::Relaxed), 1, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_waveform_asked_for_early_waits_for_the_load_or_a_stop() {
+        let fx = Fixtures::new("waveform-early");
+        let path = flac_fixture(&fx, "tone.flac", 4.0);
+        let from_file = decode_peaks(&path, 64).unwrap();
+
+        for stopped in [false, true] {
+            let released = Arc::new(AtomicBool::new(false));
+            let mut e = engine_over(vec![local(&path)]);
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = stalling_reader("tone.flac", 400_000, Arc::clone(&released));
+            let (e, opened) = within("the open", move || {
+                let opened = e.open_file_at(0);
+                (e, opened)
+            });
+            let _src = opened.expect("the head is in");
+            let loaded = e.shared.buffered(0).expect("read into memory");
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = mpsc::channel();
+            let (waiting_path, waiting_stop) = (path.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let path_reads = std::sync::atomic::AtomicUsize::new(0);
+                let peaks = waveform_of(&waiting_path, Some(loaded), &waiting_stop, &path_reads);
+                let _ = tx.send((peaks, path_reads.load(Ordering::Relaxed)));
+            });
+
+            let early = rx.recv_timeout(StdDuration::from_millis(300));
+            assert!(early.is_err(), "it waits while the bytes are held");
+
+            match stopped {
+                true => stop.store(true, Ordering::Relaxed),
+                false => released.store(true, Ordering::Relaxed),
+            }
+            let (peaks, path_reads) = rx
+                .recv_timeout(StdDuration::from_secs(10))
+                .expect("it answers once the load ends or it's stopped");
+
+            assert_eq!(path_reads, 0, "never the file");
+            match stopped {
+                true => assert!(peaks.is_err(), "called off"),
+                false => assert_eq!(peaks.unwrap(), from_file),
+            }
+            released.store(true, Ordering::Relaxed);
+        }
     }
 }

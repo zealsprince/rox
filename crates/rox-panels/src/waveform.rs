@@ -22,6 +22,7 @@ use rox_panel_kit::expr::Expr;
 use rox_services::cues::{Cue, CuesChanged};
 use serde::{Deserialize, Serialize};
 
+use rox_playback::download::Buffered;
 use rox_playback::growing::Growing;
 use rox_playback::{LiveGap, StreamState, engine};
 use rox_viz::AudioFeed;
@@ -590,6 +591,8 @@ pub struct WaveformPanel {
     remote: Option<TrackKey>,
     peaks: Peaks,
     generation: u64,
+    /// Raised to call off a decode still waiting on its track's read-ahead.
+    decode_stop: Arc<AtomicBool>,
     from: Shape,
     to: Shape,
     morph_at: Instant,
@@ -662,6 +665,7 @@ impl WaveformPanel {
             remote: None,
             peaks: Peaks::None,
             generation: 0,
+            decode_stop: Arc::new(AtomicBool::new(false)),
             from: Shape::Blank,
             to: Shape::Blank,
             morph_at: Instant::now(),
@@ -709,13 +713,25 @@ impl WaveformPanel {
         &self.cues
     }
 
-    fn start_decode(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// `loaded` is the track's read-ahead when it has one: the decode waits for it and reads
+    /// those bytes rather than the file.
+    fn start_decode(
+        &mut self,
+        path: PathBuf,
+        loaded: Option<Arc<dyn Buffered>>,
+        cx: &mut Context<Self>,
+    ) {
         self.track = Some(path.clone());
         self.remote = None;
         self.peaks = Peaks::Decoding;
         self.stand_in_since = self.epoch.elapsed().as_secs_f32();
         self.generation += 1;
         let generation = self.generation;
+
+        self.decode_stop.store(true, Ordering::Relaxed);
+        self.decode_stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&self.decode_stop);
+
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -725,7 +741,7 @@ impl WaveformPanel {
                     }
 
                     let stamp = peaks::identity(&path);
-                    let decoded = engine::decode_peaks(&path, PEAK_BINS)?;
+                    let decoded = engine::decode_track_peaks(&path, loaded, PEAK_BINS, &stop)?;
                     peaks::store(&path, stamp, &decoded);
                     Ok(decoded)
                 })
@@ -1825,7 +1841,8 @@ impl WaveformPanel {
             if let Some(path) = now.path()
                 && self.track.as_deref() != Some(path)
             {
-                self.start_decode(path.to_path_buf(), cx);
+                let loaded = self.state.player.read(cx).buffered();
+                self.start_decode(path.to_path_buf(), loaded, cx);
             }
 
             if now.path().is_none() && !live && self.remote.as_ref() != Some(&now.key) {

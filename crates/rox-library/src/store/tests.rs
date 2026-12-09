@@ -2316,3 +2316,43 @@ fn every_relink_still_lands_when_something_moved() {
         .unwrap();
     assert_eq!(marked_track, plain);
 }
+
+#[test]
+fn paths_by_id_matches_a_lookup_per_id_past_the_parameter_limit() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let rows: Vec<TrackRow> = (0..300)
+        .map(|n| row(&format!("/m/{n}.mp3"), "X", "Album", 1))
+        .collect();
+    insert_batch(&mut conn, &rows).unwrap();
+
+    let limit = i64::from(
+        conn.limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER)
+            .unwrap(),
+    );
+    let mut ids: Vec<i64> = conn
+        .prepare("SELECT id FROM tracks ORDER BY id DESC")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    // Ids with no row, a repeat, and more ids in all than one statement could bind.
+    ids.extend([-1, 0, 1_000_000, ids[0]]);
+    ids.extend(1_000_001..1_000_001 + limit);
+
+    let mut each = conn
+        .prepare("SELECT path FROM tracks WHERE id = ?1")
+        .unwrap();
+    let mut want = HashMap::new();
+    for &id in &ids {
+        if let Ok(path) = each.query_row([id], |r| r.get::<_, String>(0)) {
+            want.insert(id, path);
+        }
+    }
+
+    assert_eq!(want.len(), 300);
+    assert_eq!(paths_by_id(&conn, &ids).unwrap(), want);
+    assert!(paths_by_id(&conn, &[]).unwrap().is_empty());
+    assert!(paths_by_id(&conn, &[-5]).unwrap().is_empty());
+}

@@ -6320,10 +6320,31 @@ mod tests {
         bytes: Vec<u8>,
         stall: std::ops::Range<u64>,
         released: Arc<AtomicBool>,
+        tail_read: AtomicBool,
+    }
+
+    impl StalledFile {
+        /// An open's first read is the tail, and the download makes one read at a time. Until
+        /// the tail is in, the bytes ahead of the stall come slowly, or a download that got
+        /// to the stall first would hold that open for good.
+        fn pace(&self, offset: u64, len: usize) -> usize {
+            if offset >= self.stall.end {
+                self.tail_read.store(true, Ordering::Relaxed);
+            }
+
+            if self.tail_read.load(Ordering::Relaxed) || self.released.load(Ordering::Relaxed) {
+                return len;
+            }
+
+            std::thread::sleep(StdDuration::from_millis(2));
+            len.min(256)
+        }
     }
 
     impl crate::plugin::ReadAt for StalledFile {
         fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+            let len = self.pace(offset, len);
+
             while self.stall.contains(&offset) && !self.released.load(Ordering::Relaxed) {
                 std::thread::sleep(StdDuration::from_millis(2));
             }
@@ -6354,6 +6375,7 @@ mod tests {
                 bytes,
                 stall: from..length.saturating_sub(4096),
                 released: Arc::clone(&released),
+                tail_read: AtomicBool::new(false),
             };
 
             Ok((Box::new(stalled) as Box<dyn crate::plugin::ReadAt>, length))

@@ -122,6 +122,9 @@ pub struct Shared {
     pub ended: AtomicBool,
     pub device_lost: AtomicBool,
     pub interrupt: Arc<AtomicBool>,
+    /// Raised for every command. A read-ahead seek waiting on the disk gives way to it and is
+    /// owed until the next pass, so nothing queues behind the stall.
+    pub yield_seek: Arc<AtomicBool>,
     pub segments: Mutex<Vec<Segment>>,
     pub tracks: Mutex<Vec<Option<TrackInfo>>>,
     pub titles: Mutex<Vec<Option<IcyTitle>>>,
@@ -162,6 +165,7 @@ impl Shared {
             ended: AtomicBool::new(false),
             device_lost: AtomicBool::new(false),
             interrupt: Arc::new(AtomicBool::new(false)),
+            yield_seek: Arc::new(AtomicBool::new(false)),
             segments: Mutex::new(Vec::new()),
             tracks: Mutex::new(vec![None; queue_len]),
             titles: Mutex::new(vec![None; queue_len]),
@@ -407,8 +411,15 @@ impl Shared {
         f32::from_bits(self.volume_bits.load(std::sync::atomic::Ordering::Relaxed))
     }
 
+    /// Cuts a wait on the network as well as a seek waiting on the disk.
     pub fn interrupt(&self) {
         self.interrupt
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.command_sent();
+    }
+
+    pub fn command_sent(&self) {
+        self.yield_seek
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 

@@ -60,7 +60,7 @@ pub fn load(
     path: &Path,
     budget: u64,
     reader: &LocalReader,
-    interrupt: Arc<AtomicBool>,
+    yield_seek: Arc<AtomicBool>,
     on_wait: Arc<dyn Fn(bool) + Send + Sync>,
 ) -> io::Result<Option<Loaded>> {
     let (reader, length) = reader(path)?;
@@ -76,7 +76,7 @@ pub fn load(
             let (armed, called_off) = (Arc::clone(&armed), Arc::clone(&called_off));
 
             Arc::new(move || {
-                let off = armed.load(Ordering::Relaxed) && interrupt.load(Ordering::Relaxed);
+                let off = armed.load(Ordering::Relaxed) && yield_seek.load(Ordering::Relaxed);
                 if off {
                     called_off.store(true, Ordering::Relaxed);
                 }

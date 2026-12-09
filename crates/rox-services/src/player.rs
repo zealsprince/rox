@@ -296,6 +296,17 @@ struct Session {
 }
 
 impl Session {
+    /// Every command calls off a seek stuck on the disk, which stays owed. Up before the send,
+    /// so the seek gives way while the command is still queued.
+    fn post(&self, cmd: Cmd) {
+        match answers_now(&cmd) {
+            true => self.shared.interrupt(),
+            false => self.shared.command_sent(),
+        }
+
+        let _ = self.tx.send(cmd);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start(
         shared: Arc<Shared>,
@@ -1553,11 +1564,7 @@ impl Player {
             start_secs,
             restore,
         };
-        if answers_now(&cmd) {
-            session.shared.interrupt();
-        }
-
-        let _ = session.tx.send(cmd);
+        session.post(cmd);
         cx.notify();
         ids
     }
@@ -2866,7 +2873,7 @@ impl Player {
         session.tap = out.tap;
         session.hold = Some(out.hold);
 
-        let _ = session.tx.send(Cmd::SwapOutput(out.producer));
+        session.post(Cmd::SwapOutput(out.producer));
         self.error = None;
         cx.notify();
     }
@@ -3313,11 +3320,7 @@ impl Player {
 
     fn send(&self, cmd: Cmd) {
         if let Some(session) = &self.session {
-            if answers_now(&cmd) {
-                session.shared.interrupt();
-            }
-
-            let _ = session.tx.send(cmd);
+            session.post(cmd);
         }
     }
 
@@ -3811,7 +3814,7 @@ impl Player {
             Some((a, b)) => seek_in_loop(secs + delta, a, b),
             None => (secs + delta).max(0.0),
         };
-        let _ = session.tx.send(Cmd::Seek(target));
+        session.post(Cmd::Seek(target));
     }
 
     pub fn step_by(&self, back: bool) {

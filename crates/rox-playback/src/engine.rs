@@ -355,6 +355,7 @@ impl Engine {
             // Clear before the drain, not after: the sender stores before it sends, so a clear after could
             // swallow a flag whose command is still queued.
             self.shared.interrupt.store(false, Ordering::Relaxed);
+            self.shared.yield_seek.store(false, Ordering::Relaxed);
 
             let mut flush_to: Option<FlushAction> = None;
             // Running target, so two Nexts in one drain advance twice. Held as an entry id: a queue edit later
@@ -856,7 +857,7 @@ impl Engine {
             path,
             self.read_ahead_cap,
             &self.local_reader,
-            Arc::clone(&self.shared.interrupt),
+            Arc::clone(&self.shared.yield_seek),
             self.on_wait(i),
         );
 
@@ -933,7 +934,7 @@ impl Engine {
 
         let mode = self.read_ahead;
         let reader = Arc::clone(&self.local_reader);
-        let interrupt = Arc::clone(&self.shared.interrupt);
+        let yield_seek = Arc::clone(&self.shared.yield_seek);
         let on_wait = self.on_wait(i);
 
         let spawned = std::thread::Builder::new()
@@ -943,7 +944,7 @@ impl Engine {
                     return Prefetched::Skipped;
                 }
 
-                match crate::local::load(&path, budget, &reader, interrupt, on_wait) {
+                match crate::local::load(&path, budget, &reader, yield_seek, on_wait) {
                     Ok(Some(loaded)) => Prefetched::Loaded(Box::new(loaded)),
                     Ok(None) | Err(_) => Prefetched::Retry,
                 }
@@ -4876,6 +4877,21 @@ mod tests {
         }
     }
 
+    /// Runs `work` on its own thread and fails the test if it hasn't returned in 10 s. For calls
+    /// that can park on a held read, where a lost race would otherwise hang the run. The thread
+    /// is left behind on a timeout.
+    fn within<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+
+        match rx.recv_timeout(StdDuration::from_secs(10)) {
+            Ok(done) => done,
+            Err(_) => panic!("{what} didn't return within 10 s"),
+        }
+    }
+
     fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
         let deadline = Instant::now() + StdDuration::from_secs(10);
         while Instant::now() < deadline {
@@ -5513,6 +5529,7 @@ mod tests {
 
         fn quit(self) {
             self.tx.send(Cmd::Quit).expect("the engine is listening");
+            wait_for("the decode thread to end", || self.decode.is_finished());
             self.decode.join().expect("the decode thread ends cleanly");
         }
     }
@@ -6388,6 +6405,10 @@ mod tests {
     }
 
     fn stalled_run_over(a: PathBuf, fx: &Fixtures) -> (Running, Arc<AtomicBool>) {
+        stalled_from(a, 300_000, fx)
+    }
+
+    fn stalled_from(a: PathBuf, from: u64, fx: &Fixtures) -> (Running, Arc<AtomicBool>) {
         let b = fx.wav("b.wav", 0.25);
         let released = Arc::new(AtomicBool::new(false));
 
@@ -6395,7 +6416,7 @@ mod tests {
             Some("flac") => "a.flac",
             _ => "a.wav",
         };
-        let reader = stalling_reader(name, 300_000, Arc::clone(&released));
+        let reader = stalling_reader(name, from, Arc::clone(&released));
         let run = Running::configured(vec![local(&a), local(&b)], move |e| {
             e.read_ahead = ReadAhead::Always;
             e.local_reader = reader;
@@ -6611,33 +6632,109 @@ mod tests {
         let mut e = engine_over(vec![local(&path)]);
         e.read_ahead = ReadAhead::Always;
         e.local_reader = stalling_reader("tone.flac", 400_000, Arc::clone(&released));
-        let (mut src, _, _) = e.open_file_at(0).expect("the head is in");
+        let (e, opened) = within("the open", move || {
+            let opened = e.open_file_at(0);
+            (e, opened)
+        });
+        let (mut src, _, _) = opened.expect("the head is in");
 
         let buffered = src.ahead.as_ref().map(|a| Arc::clone(&a.buffered)).unwrap();
         wait_for("the download to reach the stall", || {
             buffered.ready(0, 400_000)
         });
 
-        let interrupt = Arc::clone(&e.shared.interrupt);
+        let yield_seek = Arc::clone(&e.shared.yield_seek);
         let caller = std::thread::spawn(move || {
             std::thread::sleep(StdDuration::from_millis(100));
-            interrupt.store(true, Ordering::Relaxed);
+            yield_seek.store(true, Ordering::Relaxed);
         });
 
         let began = Instant::now();
-        assert_eq!(src.seek_owing(3.5), None, "called off");
+        let (mut src, landed) = within("the called-off seek", move || {
+            let landed = src.seek_owing(3.5);
+            (src, landed)
+        });
+        assert_eq!(landed, None, "called off");
         assert!(began.elapsed() < StdDuration::from_secs(2));
         assert_eq!(src.owed_seek, Some(3.5));
         assert!(!src.gate_open(), "nothing decodes while the seek is owed");
         caller.join().unwrap();
 
-        e.shared.interrupt.store(false, Ordering::Relaxed);
+        e.shared.yield_seek.store(false, Ordering::Relaxed);
         released.store(true, Ordering::Relaxed);
-        let landed = src
-            .seek_owing(3.5)
-            .expect("it lands once the bytes come in");
+        let (src, landed) = within("the owed seek", move || {
+            let landed = src.seek_owing(3.5);
+            (src, landed)
+        });
+        let landed = landed.expect("it lands once the bytes come in");
         assert!((landed - 3.5).abs() < 0.1, "landed at {landed}");
         assert_eq!(src.owed_seek, None);
+    }
+
+    /// What the Player does for a command that doesn't answer now.
+    fn send_queued(run: &Running, cmd: Cmd) {
+        run.shared.command_sent();
+        run.tx.send(cmd).expect("the engine is listening");
+    }
+
+    #[test]
+    fn a_volume_change_goes_through_a_stalled_seek() {
+        let fx = Fixtures::new("stall-volume");
+        let a = flac_fixture(&fx, "a.flac", 4.0);
+        let (mut run, released) = stalled_run_over(a, &fx);
+        wait_until_waiting(&mut run);
+
+        send_queued(&run, Cmd::Seek(3.5));
+        std::thread::sleep(StdDuration::from_millis(300));
+
+        let shared = Arc::clone(&run.shared);
+        send_queued(&run, Cmd::Volume(0.5));
+        answered_within("the volume", StdDuration::from_millis(100), || {
+            f32::from_bits(shared.volume_bits.load(Ordering::Relaxed)) == 0.5
+        });
+
+        send_queued(&run, Cmd::SetGainRule(gain::GainRule::default()));
+        send_queued(&run, Cmd::Volume(0.25));
+        answered_within(
+            "a volume queued behind a gain change",
+            StdDuration::from_millis(100),
+            || f32::from_bits(shared.volume_bits.load(Ordering::Relaxed)) == 0.25,
+        );
+
+        released.store(true, Ordering::Relaxed);
+        run.quit();
+    }
+
+    #[test]
+    fn the_latest_seek_replaces_a_stalled_one() {
+        let fx = Fixtures::new("stall-reseek");
+        // A FLAC seek with no seek table searches from the middle of the file, so the stall
+        // starts past it: a seek to the start stays in loaded bytes, one to 3.5 s doesn't.
+        let a = flac_fixture(&fx, "a.flac", 4.0);
+        let (mut run, released) = stalled_from(a, 600_000, &fx);
+        wait_until_waiting(&mut run);
+
+        send_queued(&run, Cmd::Seek(3.5));
+        std::thread::sleep(StdDuration::from_millis(300));
+
+        // Behind where the stall stopped playback, so it plays while the first target's bytes
+        // are still held.
+        let stopped_at = run.shared.position(48_000).map_or(0.0, |(_, secs)| secs);
+        assert!(stopped_at > 1.0, "stalled at {stopped_at}");
+
+        send_queued(&run, Cmd::Seek(0.1));
+        let shared = Arc::clone(&run.shared);
+        wait_for("playback from the second seek", || {
+            run.pump();
+            shared
+                .position(48_000)
+                .is_some_and(|(track, secs)| track == 0 && secs < 0.6)
+        });
+        assert!(!released.load(Ordering::Relaxed), "with the stall still on");
+
+        released.store(true, Ordering::Relaxed);
+        run.play_out();
+        run.quit();
     }
 
     const FULL_RING: usize = 48_000 * 2;

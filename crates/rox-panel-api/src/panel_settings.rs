@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, EntityId, FocusHandle, Focusable as _, Global,
-    Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollHandle, SharedString, Subscription,
-    WeakEntity, Window, WindowHandle, actions, div, prelude::*, px, size, svg,
+    AnyElement, AnyEntity, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
+    Focusable as _, Global, Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollHandle,
+    SharedString, Subscription, WeakEntity, Window, WindowHandle, actions, div, prelude::*, px,
+    size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -321,13 +322,18 @@ impl<P: PanelSettings> SettingsTarget for WeakEntity<P> {
 }
 
 pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, cx: &App) -> PopupMenu {
+    settings_row(menu, target(panel), panel.clone().into(), cx)
+}
+
+// The target is weak, so `keep` is what holds the panel alive for as long as the menu is.
+fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity, cx: &App) -> PopupMenu {
     let child = panel.entity_id();
-    let panel = panel.clone();
     let menu = menu.item(
         PopupMenuItem::new(rox_i18n::t!("panel-settings"))
             .icon(Icon::default().path(icons::SETTINGS))
             .on_click(move |_, _, cx| {
-                open(panel.clone(), cx);
+                let _ = &keep;
+                open_target(panel.clone(), cx);
             }),
     );
     crate::openers::host_settings_item(menu, child, cx)
@@ -852,22 +858,27 @@ pub fn rename_item<P: PanelSettings>(
     }
     let menu = crate::openers::add_panel_submenu(menu, panel.entity_id(), tab_panel, window, cx);
     let menu = crate::openers::host_items(menu, panel.entity_id(), window, cx);
-    let saving = panel.clone();
-    let panel = panel.clone();
+    rename_rows(menu, target(panel), panel.clone().into())
+}
+
+fn rename_rows(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
+    let (saving, kept) = (panel.clone(), keep.clone());
     menu.separator()
         .label(rox_i18n::t!("panel-menu-label"))
         .item(
             PopupMenuItem::new(rox_i18n::t!("panel-save-as-preset"))
                 .icon(Icon::default().path(icons::DOWNLOAD))
                 .on_click(move |_, _, cx| {
-                    open_save_preset(target(&saving), cx);
+                    let _ = &kept;
+                    open_save_preset(saving.clone(), cx);
                 }),
         )
         .item(
             PopupMenuItem::new(rox_i18n::t!("panel-rename"))
                 .icon(Icon::default().path(icons::PENCIL))
                 .on_click(move |_, _, cx| {
-                    open_rename(target(&panel), cx);
+                    let _ = &keep;
+                    open_rename(panel.clone(), cx);
                 }),
         )
 }

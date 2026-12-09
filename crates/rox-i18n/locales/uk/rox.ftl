@@ -3428,6 +3428,7 @@ smart-playlist-descending = За спаданням
 smart-playlist-edit-title = Редагувати розумний список
 smart-playlist-limit-label = Обмеження
 smart-playlist-limit-placeholder = Без обмеження
+smart-playlist-locked = Правила цього списку збережено новішою версією rox, тому тут їх не можна змінити.
 smart-playlist-match-count = { $count ->
     [one] { $count } трек збігається
     [few] { $count } треки збігаються

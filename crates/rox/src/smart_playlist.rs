@@ -8,10 +8,11 @@ use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
+use gpui_component::text::TextView;
 
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_library::playlists::SmartDef;
+use rox_library::playlists::{SmartDef, Stored};
 use rox_library::projection::{QUERY_FIELDS, SortKey};
 use rox_panel_api::panel::AppState;
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
@@ -78,6 +79,35 @@ fn query_note(query: &str) -> Option<SharedString> {
     ))
 }
 
+#[derive(Debug, PartialEq)]
+enum Commit {
+    Create,
+    Update(i64),
+    Rename(i64),
+}
+
+/// A locked definition is one this build can't read, so writing ours would lose it.
+fn save_plan(id: Option<i64>, locked: bool) -> Commit {
+    match (id, locked) {
+        (None, _) => Commit::Create,
+        (Some(id), true) => Commit::Rename(id),
+        (Some(id), false) => Commit::Update(id),
+    }
+}
+
+/// A fence longer than any backtick run inside, so the definition renders verbatim.
+fn code_block(raw: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in raw.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}\n{raw}\n{fence}")
+}
+
 pub fn open(state: AppState, id: Option<i64>, cx: &mut App) {
     let verb = if id.is_some() {
         "smart-playlist-edit-title"
@@ -109,6 +139,10 @@ struct SmartPlaylistWindow {
     sort: Option<SortKey>,
     descending: bool,
     filter: rox_library::projection::FilterSet,
+    extra: serde_json::Map<String, serde_json::Value>,
+    /// The stored definition when this build can't read it: the editor shows it and saves
+    /// only the name.
+    locked: Option<SharedString>,
     matched: Vec<u32>,
     /// One Enter can reach [`Self::commit`] twice, and a second save files a second playlist.
     saved: bool,
@@ -122,7 +156,9 @@ struct SmartPlaylistWindow {
 
 impl SmartPlaylistWindow {
     fn new(state: AppState, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let existing = id.and_then(|id| state.library.read(cx).playlist_definition(id));
+        let stored = id.map_or(Stored::Absent, |id| {
+            state.library.read(cx).playlist_stored(id)
+        });
         let current_name = id
             .and_then(|id| {
                 state
@@ -134,7 +170,11 @@ impl SmartPlaylistWindow {
             })
             .map(|playlist| playlist.name)
             .unwrap_or_default();
-        let def = existing.unwrap_or_default();
+        let (def, locked) = match stored {
+            Stored::Readable(def) => (def, None),
+            Stored::Unreadable(raw) => (SmartDef::default(), Some(raw.into())),
+            Stored::Absent => (SmartDef::default(), None),
+        };
 
         let name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -191,6 +231,8 @@ impl SmartPlaylistWindow {
             sort: def.sort.map(|(key, _)| key),
             descending: def.sort.is_some_and(|(_, descending)| descending),
             filter: def.filter,
+            extra: def.extra,
+            locked,
             matched: Vec::new(),
             saved: false,
             scroll: UniformListScrollHandle::new(),
@@ -211,10 +253,15 @@ impl SmartPlaylistWindow {
             filter: self.filter.clone(),
             sort: self.sort.map(|key| (key, self.descending)),
             limit: limit.filter(|&n| n > 0),
+            extra: self.extra.clone(),
         }
     }
 
     fn requery(&mut self, cx: &mut Context<Self>) {
+        if self.locked.is_some() {
+            return;
+        }
+
         let def = self.definition(cx);
         self.matched = self.state.library.read(cx).smart_rows(&def);
         cx.notify();
@@ -241,13 +288,14 @@ impl SmartPlaylistWindow {
         }
         self.saved = true;
         let def = self.definition(cx);
-        let id = self.id;
-        self.state.library.update(cx, |library, cx| match id {
-            Some(id) => {
+        let plan = save_plan(self.id, self.locked.is_some());
+        self.state.library.update(cx, |library, cx| match plan {
+            Commit::Rename(id) => library.rename_playlist(id, &name, cx),
+            Commit::Update(id) => {
                 library.rename_playlist(id, &name, cx);
                 library.set_playlist_definition(id, &def, cx);
             }
-            None => {
+            Commit::Create => {
                 library.create_smart_playlist(&name, &def, cx);
             }
         });
@@ -270,7 +318,26 @@ impl SmartPlaylistWindow {
             .child(div().flex_1().min_w_0().child(control))
     }
 
-    fn controls(&mut self, cx: &mut Context<Self>) -> Div {
+    fn locked_rules(raw: &SharedString, window: &mut Window, cx: &mut App) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::tone_warn())
+                    .child(rox_i18n::t!("smart-playlist-locked")),
+            )
+            .child(
+                div().text_xs().text_color(palette::text()).child(
+                    TextView::markdown("smart-locked-definition", code_block(raw), window, cx)
+                        .selectable(true),
+                ),
+            )
+    }
+
+    fn controls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let weak = cx.entity().downgrade();
         let sort = self.sort;
         let descending = self.descending;
@@ -287,7 +354,12 @@ impl SmartPlaylistWindow {
             .child(Self::field(
                 rox_i18n::t!("panel-rename-name"),
                 Input::new(&self.name).w_full(),
-            ))
+            ));
+        if let Some(raw) = &self.locked {
+            return Self::column(heading, fields.child(Self::locked_rules(raw, window, cx)));
+        }
+
+        let fields = fields
             .child(Self::field(
                 rox_i18n::t!("smart-playlist-query-label"),
                 self.query
@@ -362,6 +434,10 @@ impl SmartPlaylistWindow {
                 rox_i18n::t!("smart-playlist-limit-label"),
                 Input::new(&self.limit).w_full(),
             ));
+        Self::column(heading, fields)
+    }
+
+    fn column(heading: SharedString, fields: Div) -> Div {
         div()
             .w(CONTROLS_W)
             .flex_none()
@@ -543,7 +619,7 @@ impl Render for SmartPlaylistWindow {
                     .flex()
                     .flex_row()
                     .bg(palette::bg_elevated())
-                    .child(self.controls(cx))
+                    .child(self.controls(window, cx))
                     .child(self.preview(cx)),
             )
             .child(self.footer(savable, cx))
@@ -574,5 +650,18 @@ mod tests {
         let keys: Vec<Option<SortKey>> = sorts().into_iter().map(|(_, key)| key).collect();
         assert!(!keys.contains(&Some(SortKey::Comment)));
         assert!(!keys.contains(&Some(SortKey::Composer)));
+    }
+
+    #[test]
+    fn a_locked_definition_saves_only_the_name() {
+        assert_eq!(save_plan(Some(7), true), Commit::Rename(7));
+        assert_eq!(save_plan(Some(7), false), Commit::Update(7));
+        assert_eq!(save_plan(None, false), Commit::Create);
+    }
+
+    #[test]
+    fn the_locked_definition_renders_inside_one_fence() {
+        assert_eq!(code_block(r#"{"a":1}"#), "```\n{\"a\":1}\n```");
+        assert!(code_block("x ```` y").starts_with("`````\n"));
     }
 }

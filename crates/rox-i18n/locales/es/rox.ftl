@@ -3475,6 +3475,7 @@ smart-playlist-descending = Descendente
 smart-playlist-edit-title = Editar lista inteligente
 smart-playlist-limit-label = Límite
 smart-playlist-limit-placeholder = Sin límite
+smart-playlist-locked = Las reglas de esta lista las guardó una versión más reciente de rox y no se pueden editar aquí.
 smart-playlist-match-count = { $count ->
     [one] 1 pista coincide
    *[other] { $count } pistas coinciden

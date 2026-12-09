@@ -3418,6 +3418,7 @@ smart-playlist-descending = По убыванию
 smart-playlist-edit-title = Правка умного плейлиста
 smart-playlist-limit-label = Лимит
 smart-playlist-limit-placeholder = Без лимита
+smart-playlist-locked = Правила этого плейлиста сохранены более новой версией rox, поэтому здесь их нельзя изменить.
 smart-playlist-match-count = { $count ->
     [one] { $count } трек подходит
     [few] { $count } трека подходят

@@ -3280,6 +3280,7 @@ smart-playlist-descending = 降順
 smart-playlist-edit-title = スマートプレイリストを編集
 smart-playlist-limit-label = 上限
 smart-playlist-limit-placeholder = 上限なし
+smart-playlist-locked = このプレイリストのルールは新しいバージョンの rox で保存されたため、ここでは編集できません。
 smart-playlist-match-count = { $count ->
    *[other] { $count } 曲が一致
 }

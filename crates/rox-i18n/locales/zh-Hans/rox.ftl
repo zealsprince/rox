@@ -3279,6 +3279,7 @@ smart-playlist-descending = 降序
 smart-playlist-edit-title = 编辑智能播放列表
 smart-playlist-limit-label = 上限
 smart-playlist-limit-placeholder = 不限
+smart-playlist-locked = 此播放列表的规则由较新版本的 rox 保存，无法在此编辑。
 smart-playlist-match-count = { $count ->
    *[other] { $count } 首曲目匹配
 }

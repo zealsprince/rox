@@ -1855,6 +1855,13 @@ impl Library {
             .flatten()
     }
 
+    pub fn playlist_stored(&self, id: i64) -> playlists::Stored {
+        self.conn
+            .as_ref()
+            .and_then(|conn| playlists::stored(conn, id).ok())
+            .unwrap_or(playlists::Stored::Absent)
+    }
+
     pub fn smart_ids(&self, def: &playlists::SmartDef) -> Vec<i64> {
         match &self.projection {
             Some(projection) => def.ids(projection, self.order.clone()),

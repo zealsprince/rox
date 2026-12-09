@@ -3451,6 +3451,7 @@ smart-playlist-descending = Descending
 smart-playlist-edit-title = Edit Smart Playlist
 smart-playlist-limit-label = Limit
 smart-playlist-limit-placeholder = No limit
+smart-playlist-locked = This playlist's rules were saved by a newer version of rox and can't be edited here.
 smart-playlist-match-count = { $count ->
     [one] { $count } track matches
    *[other] { $count } tracks match

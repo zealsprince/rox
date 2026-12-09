@@ -164,6 +164,27 @@ pub struct SmartDef {
     pub filter: FilterSet,
     pub sort: Option<(SortKey, bool)>,
     pub limit: Option<u32>,
+    /// Top-level keys a newer rox wrote, carried through an edit so saving here keeps them.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a playlist row holds in its definition column.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stored {
+    Absent,
+    Readable(SmartDef),
+    /// It names a field, sort or value this build doesn't know, so it can't be edited here.
+    Unreadable(String),
+}
+
+impl Stored {
+    pub fn readable(self) -> Option<SmartDef> {
+        match self {
+            Stored::Readable(def) => Some(def),
+            _ => None,
+        }
+    }
 }
 
 impl SmartDef {
@@ -282,7 +303,11 @@ pub fn set_definition(
 }
 
 pub fn definition(conn: &Connection, id: i64) -> rusqlite::Result<Option<SmartDef>> {
-    let stored: Option<String> = conn
+    stored(conn, id).map(Stored::readable)
+}
+
+pub fn stored(conn: &Connection, id: i64) -> rusqlite::Result<Stored> {
+    let json: Option<String> = conn
         .query_row(
             "SELECT definition FROM playlists WHERE id = ?1",
             [id],
@@ -290,7 +315,14 @@ pub fn definition(conn: &Connection, id: i64) -> rusqlite::Result<Option<SmartDe
         )
         .optional()?
         .flatten();
-    Ok(stored.and_then(|json| serde_json::from_str(&json).ok()))
+
+    Ok(match json {
+        None => Stored::Absent,
+        Some(json) => match serde_json::from_str(&json) {
+            Ok(def) => Stored::Readable(def),
+            Err(_) => Stored::Unreadable(json),
+        },
+    })
 }
 
 fn encode(def: &SmartDef) -> String {
@@ -867,6 +899,7 @@ mod tests {
             },
             sort: Some((SortKey::Rating, true)),
             limit: Some(50),
+            ..SmartDef::default()
         };
         let id = create_smart(&conn, "Best Of", &def, 100).unwrap();
 
@@ -894,6 +927,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(definition(&conn, id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_definition_stores_the_shape_older_builds_read() {
+        let full = SmartDef {
+            query: "rating:>=4".into(),
+            filter: FilterSet {
+                fields: vec![(
+                    crate::projection::FilterField::Genre,
+                    vec!["Shoegaze".into()],
+                )],
+                ids: None,
+            },
+            sort: Some((SortKey::Rating, true)),
+            limit: Some(50),
+            ..SmartDef::default()
+        };
+
+        assert_eq!(
+            encode(&SmartDef::default()),
+            r#"{"query":"","filter":{"fields":[],"ids":null},"sort":null,"limit":null}"#
+        );
+        assert_eq!(
+            encode(&full),
+            r#"{"query":"rating:>=4","filter":{"fields":[["Genre",["Shoegaze"]]],"ids":null},"sort":["Rating",true],"limit":50}"#
+        );
     }
 
     #[test]
@@ -996,8 +1055,8 @@ mod tests {
     }
 
     /// What this build does with a definition a newer rox wrote: it reads as no definition,
-    /// the playlists panel lists it empty, and the smart editor opens it blank, so saving
-    /// there writes the blank one over it.
+    /// and the playlists panel lists it empty. The smart editor opens it locked and saves only
+    /// the name, so the stored definition survives.
     #[test]
     fn a_definition_naming_a_field_this_build_lacks_reads_as_none_and_stays_stored() {
         let conn = seed();
@@ -1013,15 +1072,69 @@ mod tests {
             .unwrap();
 
             assert_eq!(definition(&conn, id).unwrap(), None);
-            let stored: String = conn
+            assert_eq!(stored(&conn, id).unwrap(), Stored::Unreadable(newer.into()));
+            let raw: String = conn
                 .query_row(
                     "SELECT definition FROM playlists WHERE id = ?1",
                     [id],
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert_eq!(stored, newer);
+            assert_eq!(raw, newer);
         }
+    }
+
+    #[test]
+    fn stored_tells_an_absent_definition_from_an_unreadable_one() {
+        let conn = seed();
+        let plain = create(&conn, "Plain", 100).unwrap();
+        let smart = create_smart(&conn, "Smart", &SmartDef::default(), 100).unwrap();
+
+        assert_eq!(stored(&conn, plain).unwrap(), Stored::Absent);
+        assert_eq!(
+            stored(&conn, smart).unwrap(),
+            Stored::Readable(SmartDef::default())
+        );
+    }
+
+    #[test]
+    fn a_rename_leaves_an_unreadable_definition_byte_for_byte() {
+        let conn = seed();
+        let id = create_smart(&conn, "Newer", &SmartDef::default(), 100).unwrap();
+        let newer = r#"{"query":"","filter":{"fields":[["Lyricist",["Kim"]]],"ids":null}}"#;
+        conn.execute(
+            "UPDATE playlists SET definition = ?2 WHERE id = ?1",
+            rusqlite::params![id, newer],
+        )
+        .unwrap();
+
+        rename(&conn, id, "Renamed", 110).unwrap();
+
+        assert_eq!(stored(&conn, id).unwrap(), Stored::Unreadable(newer.into()));
+    }
+
+    #[test]
+    fn an_unknown_top_level_key_survives_an_edit() {
+        let conn = seed();
+        let id = create_smart(&conn, "Newer", &SmartDef::default(), 100).unwrap();
+        conn.execute(
+            "UPDATE playlists SET definition = ?2 WHERE id = ?1",
+            rusqlite::params![id, r#"{"query":"air","mood":{"calm":true}}"#],
+        )
+        .unwrap();
+
+        let mut def = definition(&conn, id)
+            .unwrap()
+            .expect("an extra key still reads");
+        assert_eq!(def.query, "air");
+        assert_eq!(def.extra["mood"], serde_json::json!({"calm": true}));
+
+        def.query = "artist:air".into();
+        set_definition(&conn, id, &def, 110).unwrap();
+
+        let saved = definition(&conn, id).unwrap().unwrap();
+        assert_eq!(saved.query, "artist:air");
+        assert_eq!(saved.extra["mood"], serde_json::json!({"calm": true}));
     }
 
     #[test]

@@ -3493,6 +3493,7 @@ tag-genres-write-error = { $name }: { $error }
 tag-genres-writing = Запис { $done } з { $total }...
 
 ## Smart playlists
+smart-playlist-damaged = Збережені правила цього списку пошкоджено, тому їх не можна прочитати чи змінити.
 smart-playlist-descending = За спаданням
 smart-playlist-edit-title = Редагувати розумний список
 smart-playlist-limit-label = Обмеження

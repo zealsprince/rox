@@ -3320,6 +3320,7 @@ tag-genres-write-error = { $name }: { $error }
 tag-genres-writing = 正在写入第 { $done } 个，共 { $total } 个...
 
 ## Smart playlists
+smart-playlist-damaged = 此播放列表保存的规则已损坏，无法读取或编辑。
 smart-playlist-descending = 降序
 smart-playlist-edit-title = 编辑智能播放列表
 smart-playlist-limit-label = 上限

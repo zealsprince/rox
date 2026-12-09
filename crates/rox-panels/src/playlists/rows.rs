@@ -1,3 +1,5 @@
+use gpui_component::Disableable as _;
+
 use super::*;
 
 impl PlaylistsPanel {
@@ -12,7 +14,7 @@ impl PlaylistsPanel {
                 Some(match self.rows.get(ix)? {
                     Row::Head {
                         name,
-                        count,
+                        tally,
                         expanded,
                         favourite,
                         smart,
@@ -21,7 +23,7 @@ impl PlaylistsPanel {
                     } => self.head_row(
                         ix,
                         name.clone(),
-                        *count,
+                        *tally,
                         *expanded,
                         *favourite,
                         *smart,
@@ -50,7 +52,7 @@ impl PlaylistsPanel {
         &self,
         ix: usize,
         name: String,
-        count: u64,
+        tally: Tally,
         expanded: bool,
         favourite: bool,
         smart: bool,
@@ -136,14 +138,22 @@ impl PlaylistsPanel {
                     .truncate()
                     .child(SharedString::from(name)),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(palette::text_muted())
-                    .child(SharedString::from(rox_i18n::format::format_int(
-                        count as i64,
-                    ))),
-            )
+            .child(match tally {
+                Tally::Tracks(count) => {
+                    div()
+                        .flex_none()
+                        .text_color(palette::text_muted())
+                        .child(SharedString::from(rox_i18n::format::format_int(
+                            count as i64,
+                        )))
+                }
+                Tally::Locked => div().flex_none().child(
+                    svg()
+                        .path(icons::LOCK)
+                        .size(px(13.))
+                        .text_color(palette::text_muted()),
+                ),
+            })
             .child(
                 div()
                     .flex_none()
@@ -170,6 +180,7 @@ impl PlaylistsPanel {
                         Button::new(("playlist-export", ix))
                             .ghost()
                             .xsmall()
+                            .disabled(tally == Tally::Locked)
                             .icon(Icon::default().path(icons::UPLOAD))
                             .tooltip(rox_i18n::t!("playlists-export-tooltip"))
                             .dropdown_menu({

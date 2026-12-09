@@ -174,15 +174,39 @@ pub struct SmartDef {
 pub enum Stored {
     Absent,
     Readable(SmartDef),
-    /// It names a field, sort or value this build doesn't know, so it can't be edited here.
-    Unreadable(String),
+    /// A JSON object this build can't read: it names a field, sort or value from a newer rox.
+    Newer(String),
+    /// Text that isn't a JSON object at all, so no rox wrote it as it stands.
+    Damaged(String),
 }
 
 impl Stored {
+    fn of(json: String) -> Stored {
+        if let Ok(def) = serde_json::from_str(&json) {
+            return Stored::Readable(def);
+        }
+
+        let object = serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|v| v.is_object());
+        if object {
+            Stored::Newer(json)
+        } else {
+            Stored::Damaged(json)
+        }
+    }
+
     pub fn readable(self) -> Option<SmartDef> {
         match self {
             Stored::Readable(def) => Some(def),
             _ => None,
+        }
+    }
+
+    /// The stored text when it can't be edited here, which locks the playlist to rename and
+    /// delete.
+    pub fn locked(&self) -> Option<&str> {
+        match self {
+            Stored::Newer(raw) | Stored::Damaged(raw) => Some(raw),
+            Stored::Absent | Stored::Readable(_) => None,
         }
     }
 }
@@ -316,13 +340,7 @@ pub fn stored(conn: &Connection, id: i64) -> rusqlite::Result<Stored> {
         .optional()?
         .flatten();
 
-    Ok(match json {
-        None => Stored::Absent,
-        Some(json) => match serde_json::from_str(&json) {
-            Ok(def) => Stored::Readable(def),
-            Err(_) => Stored::Unreadable(json),
-        },
-    })
+    Ok(json.map_or(Stored::Absent, Stored::of))
 }
 
 fn encode(def: &SmartDef) -> String {
@@ -1055,7 +1073,7 @@ mod tests {
     }
 
     /// What this build does with a definition a newer rox wrote: it reads as no definition,
-    /// and the playlists panel lists it empty. The smart editor opens it locked and saves only
+    /// and the playlists panel lists it locked. The smart editor opens it locked and saves only
     /// the name, so the stored definition survives.
     #[test]
     fn a_definition_naming_a_field_this_build_lacks_reads_as_none_and_stays_stored() {
@@ -1072,7 +1090,7 @@ mod tests {
             .unwrap();
 
             assert_eq!(definition(&conn, id).unwrap(), None);
-            assert_eq!(stored(&conn, id).unwrap(), Stored::Unreadable(newer.into()));
+            assert_eq!(stored(&conn, id).unwrap(), Stored::Newer(newer.into()));
             let raw: String = conn
                 .query_row(
                     "SELECT definition FROM playlists WHERE id = ?1",
@@ -1081,6 +1099,30 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(raw, newer);
+        }
+    }
+
+    #[test]
+    fn a_definition_that_isnt_a_json_object_reads_as_damaged() {
+        let conn = seed();
+        let id = create_smart(&conn, "Damaged", &SmartDef::default(), 100).unwrap();
+        for damaged in [
+            r#"{"query":"air","filt"#,
+            "",
+            "not json",
+            "[1,2]",
+            "null",
+            "\"air\"",
+        ] {
+            conn.execute(
+                "UPDATE playlists SET definition = ?2 WHERE id = ?1",
+                rusqlite::params![id, damaged],
+            )
+            .unwrap();
+
+            let read = stored(&conn, id).unwrap();
+            assert_eq!(read, Stored::Damaged(damaged.into()), "{damaged:?}");
+            assert_eq!(read.locked(), Some(damaged));
         }
     }
 
@@ -1110,7 +1152,29 @@ mod tests {
 
         rename(&conn, id, "Renamed", 110).unwrap();
 
-        assert_eq!(stored(&conn, id).unwrap(), Stored::Unreadable(newer.into()));
+        assert_eq!(stored(&conn, id).unwrap(), Stored::Newer(newer.into()));
+    }
+
+    #[test]
+    fn a_rename_leaves_a_damaged_definition_byte_for_byte() {
+        let conn = seed();
+        let id = create_smart(&conn, "Damaged", &SmartDef::default(), 100).unwrap();
+        let damaged = r#"{"query":"air","filt"#;
+        conn.execute(
+            "UPDATE playlists SET definition = ?2 WHERE id = ?1",
+            rusqlite::params![id, damaged],
+        )
+        .unwrap();
+
+        rename(&conn, id, "Renamed", 110).unwrap();
+
+        assert_eq!(stored(&conn, id).unwrap(), Stored::Damaged(damaged.into()));
+        let renamed = list(&conn)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap();
+        assert_eq!(renamed.name, "Renamed");
     }
 
     #[test]

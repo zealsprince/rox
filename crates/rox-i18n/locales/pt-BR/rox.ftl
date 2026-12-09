@@ -3457,6 +3457,7 @@ tag-genres-write-error = { $name }: { $error }
 tag-genres-writing = Gravando { $done } de { $total }...
 
 ## Smart playlists
+smart-playlist-damaged = As regras salvas desta playlist estão danificadas e não podem ser lidas nem editadas.
 smart-playlist-descending = Decrescente
 smart-playlist-edit-title = Editar playlist inteligente
 smart-playlist-limit-label = Limite

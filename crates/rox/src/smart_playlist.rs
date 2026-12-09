@@ -1,7 +1,7 @@
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
     MouseDownEvent, Pixels, SharedString, Subscription, UniformListScrollHandle, Window, actions,
-    div, prelude::*, px, size, uniform_list,
+    div, prelude::*, px, size, svg, uniform_list,
 };
 use gpui_component::Sizable;
 use gpui_component::button::Button;
@@ -95,6 +95,21 @@ fn save_plan(id: Option<i64>, locked: bool) -> Commit {
     }
 }
 
+/// The note over a definition this build can't edit, or none when it can.
+fn locked_note(stored: &Stored) -> Option<&'static str> {
+    match stored {
+        Stored::Newer(_) => Some("smart-playlist-locked"),
+        Stored::Damaged(_) => Some("smart-playlist-damaged"),
+        Stored::Absent | Stored::Readable(_) => None,
+    }
+}
+
+/// A definition the editor shows but never saves.
+struct Lock {
+    raw: SharedString,
+    note: &'static str,
+}
+
 /// A fence longer than any backtick run inside, so the definition renders verbatim.
 fn code_block(raw: &str) -> String {
     let mut longest = 0;
@@ -142,7 +157,7 @@ struct SmartPlaylistWindow {
     extra: serde_json::Map<String, serde_json::Value>,
     /// The stored definition when this build can't read it: the editor shows it and saves
     /// only the name.
-    locked: Option<SharedString>,
+    locked: Option<Lock>,
     matched: Vec<u32>,
     /// One Enter can reach [`Self::commit`] twice, and a second save files a second playlist.
     saved: bool,
@@ -170,11 +185,13 @@ impl SmartPlaylistWindow {
             })
             .map(|playlist| playlist.name)
             .unwrap_or_default();
-        let (def, locked) = match stored {
-            Stored::Readable(def) => (def, None),
-            Stored::Unreadable(raw) => (SmartDef::default(), Some(raw.into())),
-            Stored::Absent => (SmartDef::default(), None),
-        };
+        let locked = locked_note(&stored)
+            .zip(stored.locked())
+            .map(|(note, raw)| Lock {
+                raw: SharedString::from(raw.to_string()),
+                note,
+            });
+        let def = stored.readable().unwrap_or_default();
 
         let name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -318,7 +335,7 @@ impl SmartPlaylistWindow {
             .child(div().flex_1().min_w_0().child(control))
     }
 
-    fn locked_rules(raw: &SharedString, window: &mut Window, cx: &mut App) -> Div {
+    fn locked_rules(lock: &Lock, window: &mut Window, cx: &mut App) -> Div {
         div()
             .flex()
             .flex_col()
@@ -327,12 +344,17 @@ impl SmartPlaylistWindow {
                 div()
                     .text_xs()
                     .text_color(palette::tone_warn())
-                    .child(rox_i18n::t!("smart-playlist-locked")),
+                    .child(rox_i18n::t!(lock.note)),
             )
             .child(
                 div().text_xs().text_color(palette::text()).child(
-                    TextView::markdown("smart-locked-definition", code_block(raw), window, cx)
-                        .selectable(true),
+                    TextView::markdown(
+                        "smart-locked-definition",
+                        code_block(&lock.raw),
+                        window,
+                        cx,
+                    )
+                    .selectable(true),
                 ),
             )
     }
@@ -355,8 +377,8 @@ impl SmartPlaylistWindow {
                 rox_i18n::t!("panel-rename-name"),
                 Input::new(&self.name).w_full(),
             ));
-        if let Some(raw) = &self.locked {
-            return Self::column(heading, fields.child(Self::locked_rules(raw, window, cx)));
+        if let Some(lock) = &self.locked {
+            return Self::column(heading, fields.child(Self::locked_rules(lock, window, cx)));
         }
 
         let fields = fields
@@ -449,12 +471,25 @@ impl SmartPlaylistWindow {
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) -> Div {
-        let count = rox_i18n::t!(
-            "smart-playlist-match-count",
-            count = self.matched.len() as u64
-        );
+        // A locked definition never ran, so it has no count and no matches to show.
+        let locked = self.locked.is_some();
+        let count = if locked {
+            svg()
+                .path(icons::LOCK)
+                .size(px(13.))
+                .text_color(palette::text_muted())
+                .into_any_element()
+        } else {
+            rox_i18n::t!(
+                "smart-playlist-match-count",
+                count = self.matched.len() as u64
+            )
+            .into_any_element()
+        };
         let this = cx.entity().downgrade();
-        let list = if self.matched.is_empty() {
+        let list = if locked {
+            div().into_any_element()
+        } else if self.matched.is_empty() {
             div()
                 .size_full()
                 .flex()
@@ -657,6 +692,33 @@ mod tests {
         assert_eq!(save_plan(Some(7), true), Commit::Rename(7));
         assert_eq!(save_plan(Some(7), false), Commit::Update(7));
         assert_eq!(save_plan(None, false), Commit::Create);
+    }
+
+    #[test]
+    fn a_newer_and_a_damaged_definition_each_get_their_own_note() {
+        let newer = Stored::Newer(r#"{"sort":["Mood",true]}"#.into());
+        let damaged = Stored::Damaged(r#"{"query":"air","filt"#.into());
+
+        let (newer_note, damaged_note) = (locked_note(&newer), locked_note(&damaged));
+        assert_eq!(newer_note, Some("smart-playlist-locked"));
+        assert_eq!(damaged_note, Some("smart-playlist-damaged"));
+        assert_ne!(
+            rox_i18n::t!("smart-playlist-locked"),
+            rox_i18n::t!("smart-playlist-damaged")
+        );
+
+        assert_eq!(locked_note(&Stored::Readable(SmartDef::default())), None);
+        assert_eq!(locked_note(&Stored::Absent), None);
+    }
+
+    #[test]
+    fn a_damaged_definition_saves_only_the_name() {
+        let damaged = Stored::Damaged("not json".into());
+
+        assert_eq!(
+            save_plan(Some(7), locked_note(&damaged).is_some()),
+            Commit::Rename(7)
+        );
     }
 
     #[test]

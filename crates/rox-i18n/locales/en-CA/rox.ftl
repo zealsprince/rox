@@ -3500,6 +3500,7 @@ tag-genres-writing = Writing { $done } of { $total }...
 
 ## Smart playlists
 
+smart-playlist-damaged = This playlist's saved rules are damaged, so they can't be read or edited.
 smart-playlist-descending = Descending
 smart-playlist-edit-title = Edit Smart Playlist
 smart-playlist-limit-label = Limit

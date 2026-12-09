@@ -3321,6 +3321,7 @@ tag-genres-write-error = { $name }: { $error }
 tag-genres-writing = { $total } 件中 { $done } 件を書き込み中...
 
 ## Smart playlists
+smart-playlist-damaged = このプレイリストに保存されたルールは破損しているため、読み込みも編集もできません。
 smart-playlist-descending = 降順
 smart-playlist-edit-title = スマートプレイリストを編集
 smart-playlist-limit-label = 上限

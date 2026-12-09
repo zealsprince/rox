@@ -1899,9 +1899,12 @@ impl Library {
     }
 
     pub fn playlist_ids(&self, id: i64) -> Vec<i64> {
-        if let Some(def) = self.playlist_definition(id) {
-            return self.smart_ids(&def);
+        match self.playlist_stored(id) {
+            playlists::Stored::Readable(def) => return self.smart_ids(&def),
+            playlists::Stored::Newer(_) | playlists::Stored::Damaged(_) => return Vec::new(),
+            playlists::Stored::Absent => {}
         }
+
         self.conn
             .as_ref()
             .and_then(|conn| playlists::ids(conn, id).ok())

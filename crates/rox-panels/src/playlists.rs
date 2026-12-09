@@ -45,7 +45,7 @@ use crate::track_ui::track_drag::PlayDrag;
 use crate::unknown_play::{self, Lookup, Picker};
 use rox_library::cue::TrackKey;
 use rox_library::playlist_file::Format;
-use rox_library::playlists::{PlaylistKind, PlaylistTrack};
+use rox_library::playlists::{PlaylistKind, PlaylistTrack, Stored};
 use rox_library::projection::{FilterSet, Filterable, Term, parse_query};
 use rox_panel_kit::config::default_true;
 
@@ -329,12 +329,30 @@ fn menu_tracks(rows: &[Row], selected: &HashSet<i64>, member_id: i64, track_id: 
         .collect()
 }
 
+/// What a playlist's head shows where its track count sits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tally {
+    Tracks(u64),
+    /// Its rules can't be read here, so there's no count to give.
+    Locked,
+}
+
+impl Tally {
+    fn of(stored: Option<&Stored>, count: u64) -> Tally {
+        if stored.is_some_and(|stored| stored.locked().is_some()) {
+            Tally::Locked
+        } else {
+            Tally::Tracks(count)
+        }
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 enum Row {
     Head {
         id: i64,
         name: String,
-        count: u64,
+        tally: Tally,
         expanded: bool,
         favourite: bool,
         smart: bool,
@@ -681,9 +699,9 @@ impl PlaylistsPanel {
             let show_tracks = expanded || searching;
             let smart = playlist.kind == PlaylistKind::Smart;
 
-            let def = smart
-                .then(|| library.playlist_definition(playlist.id))
-                .flatten();
+            let stored = smart.then(|| library.playlist_stored(playlist.id));
+            let tally = |count| Tally::of(stored.as_ref(), count);
+            let def = stored.clone().and_then(Stored::readable);
             let (count, all) = match (&def, show_tracks) {
                 (Some(def), true) => {
                     let rows = library.smart_tracks(def, &mut self.smart_paths);
@@ -712,7 +730,7 @@ impl PlaylistsPanel {
             rows.push(Row::Head {
                 id: playlist.id,
                 name: playlist.name,
-                count,
+                tally: tally(count),
                 expanded: show_tracks,
                 favourite: playlist.favourite,
                 smart,
@@ -1883,13 +1901,16 @@ impl PlaylistsPanel {
                 name,
                 favourite,
                 smart,
+                tally,
                 ..
             }) => {
                 let (id, name, favourite, smart) = (*id, name.clone(), *favourite, *smart);
+                let locked = *tally == Tally::Locked;
                 let play_panel = weak.clone();
                 let menu = menu.item(
                     PopupMenuItem::new(rox_i18n::t!("library-play"))
                         .icon(Icon::default().path(icons::PLAY))
+                        .disabled(locked)
                         .on_click(move |_, _, cx| {
                             if let Some(this) = play_panel.upgrade() {
                                 this.update(cx, |this, cx| this.play(id, None, cx));
@@ -1902,6 +1923,7 @@ impl PlaylistsPanel {
                     .item(
                         PopupMenuItem::new(rox_i18n::t!("panel-play-next"))
                             .icon(Icon::default().path(icons::SKIP_FORWARD))
+                            .disabled(locked)
                             .on_click(move |_, _, cx| {
                                 if let Some(this) = next_panel.upgrade() {
                                     this.update(cx, |this, cx| this.queue(id, true, cx));
@@ -1911,6 +1933,7 @@ impl PlaylistsPanel {
                     .item(
                         PopupMenuItem::new(rox_i18n::t!("panel-add-to-queue"))
                             .icon(Icon::default().path(icons::LIST_MUSIC))
+                            .disabled(locked)
                             .on_click(move |_, _, cx| {
                                 if let Some(this) = queue_panel.upgrade() {
                                     this.update(cx, |this, cx| this.queue(id, false, cx));
@@ -1985,8 +2008,10 @@ impl PlaylistsPanel {
 mod tests {
     use std::collections::HashSet;
 
+    use rox_library::playlists::{SmartDef, Stored};
+
     use super::{
-        PlaylistsConfig, Row, TrackRow, fold_head_lines, menu_tracks, play_index, play_order,
+        PlaylistsConfig, Row, Tally, TrackRow, fold_head_lines, menu_tracks, play_index, play_order,
     };
     use crate::group_head::{self, HeadPiece};
     use crate::panel::{DividerStyle, GapLength};
@@ -2012,6 +2037,24 @@ mod tests {
             path: String::new(),
             source: String::new(),
         })
+    }
+
+    #[test]
+    fn a_locked_list_shows_its_lock_in_place_of_a_count() {
+        let newer = Stored::Newer(r#"{"sort":["Mood",true]}"#.into());
+        let damaged = Stored::Damaged(r#"{"query":"air","filt"#.into());
+
+        assert_eq!(Tally::of(Some(&newer), 0), Tally::Locked);
+        assert_eq!(Tally::of(Some(&damaged), 0), Tally::Locked);
+
+        let readable = Stored::Readable(SmartDef::default());
+        assert_eq!(Tally::of(Some(&readable), 12), Tally::Tracks(12));
+        assert_eq!(Tally::of(Some(&Stored::Absent), 3), Tally::Tracks(3));
+        assert_eq!(
+            Tally::of(None, 0),
+            Tally::Tracks(0),
+            "an empty static list still counts"
+        );
     }
 
     #[test]

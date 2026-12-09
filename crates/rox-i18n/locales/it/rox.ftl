@@ -564,6 +564,45 @@ library-error-record-edit = I tag sono stati salvati, ma la libreria non è rius
 library-error-record-rename = I file sono stati rinominati, ma la libreria non è riuscita a registrare i nuovi nomi: { $reason }
 library-error-rate = Impossibile salvare la valutazione nella libreria: { $reason }
 library-error-load = Impossibile leggere la libreria: { $reason }
+library-error-favourite = { $count ->
+    [one] Impossibile salvare il preferito: { $reason }
+   *[other] Impossibile salvare i preferiti: { $reason }
+}
+library-error-bookmark-save = Impossibile salvare il segnalibro: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Impossibile rimuovere il segnalibro: { $reason }
+   *[other] Impossibile rimuovere i segnalibri: { $reason }
+}
+library-error-playlist-create = Impossibile creare "{ $name }": { $reason }
+library-error-playlist-rename = Impossibile rinominare la playlist in "{ $name }": { $reason }
+library-error-playlist-rules = Impossibile salvare le regole della playlist: { $reason }
+library-error-playlist-delete = Impossibile eliminare la playlist: { $reason }
+library-error-playlist-add = { $count ->
+    [one] Impossibile aggiungere 1 brano a "{ $name }": { $reason }
+   *[other] Impossibile aggiungere { $count } brani a "{ $name }": { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] Impossibile aggiungere 1 brano alla playlist: { $reason }
+   *[other] Impossibile aggiungere { $count } brani alla playlist: { $reason }
+}
+library-error-playlist-place = I brani sono stati aggiunti a "{ $name }", ma non dove sono stati rilasciati: { $reason }
+library-error-playlist-place-unnamed = I brani sono stati aggiunti, ma non dove sono stati rilasciati: { $reason }
+library-error-playlist-move = Impossibile spostare i brani nella playlist: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Impossibile togliere il brano dalla playlist: { $reason }
+   *[other] Impossibile togliere { $count } brani dalla playlist: { $reason }
+}
+library-error-playlist-import = Impossibile importare "{ $name }": { $reason }
+library-error-playlist-undo = Impossibile annullare la modifica alla playlist: { $reason }
+library-error-playlist-redo = Impossibile ripetere la modifica alla playlist: { $reason }
+library-error-station-save = { $count ->
+    [one] Impossibile salvare la stazione: { $reason }
+   *[other] Impossibile salvare { $count } stazioni: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Impossibile rimuovere la stazione: { $reason }
+   *[other] Impossibile rimuovere { $count } stazioni: { $reason }
+}
 library-reason-disk-full = il disco è pieno
 library-reason-read-only = non si può scrivere nella cartella della libreria
 library-reason-damaged = il file della libreria è danneggiato

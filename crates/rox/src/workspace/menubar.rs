@@ -932,11 +932,12 @@ impl Workspace {
     }
 
     fn library_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (busy, status, can_rescan, scanning) = {
+        let (busy, status, failure, can_rescan, scanning) = {
             let library = self.state.library.read(cx);
             (
                 library.busy(),
                 library.status(),
+                library.failure_held(),
                 library.can_rescan(),
                 library.scanning(),
             )
@@ -944,7 +945,10 @@ impl Workspace {
         let idle = busy.is_none();
         let buttons = settings::menubar_buttons();
 
-        let selection = idle.then_some(self.selection_status).flatten();
+        // A failed write stands alone: the selection's count would push its reason off the end.
+        let selection = (idle && !failure)
+            .then_some(self.selection_status)
+            .flatten();
         let status = match selection {
             Some((picked, None)) => SharedString::from(format!(
                 "{status} ({})",
@@ -993,7 +997,7 @@ impl Workspace {
                         } else {
                             px(64.)
                         })
-                        .max_w(px(480.))
+                        .max_w(px(if failure { 960. } else { 480. }))
                         .truncate()
                         .text_color(palette::text_muted())
                         .when(scanning, |d| d.text_xs())

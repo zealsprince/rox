@@ -580,6 +580,45 @@ library-error-record-edit = The tags were saved, but the library couldn't record
 library-error-record-rename = The files were renamed, but the library couldn't record the new names: { $reason }
 library-error-rate = Couldn't save the rating in the library: { $reason }
 library-error-load = Couldn't read the library: { $reason }
+library-error-favourite = { $count ->
+    [one] Couldn't save the favourite: { $reason }
+   *[other] Couldn't save the favourites: { $reason }
+}
+library-error-bookmark-save = Couldn't save the bookmark: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Couldn't remove the bookmark: { $reason }
+   *[other] Couldn't remove the bookmarks: { $reason }
+}
+library-error-playlist-create = Couldn't create "{ $name }": { $reason }
+library-error-playlist-rename = Couldn't rename the playlist to "{ $name }": { $reason }
+library-error-playlist-rules = Couldn't save the playlist's rules: { $reason }
+library-error-playlist-delete = Couldn't delete the playlist: { $reason }
+library-error-playlist-add = { $count ->
+    [one] Couldn't add 1 track to "{ $name }": { $reason }
+   *[other] Couldn't add { $count } tracks to "{ $name }": { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] Couldn't add 1 track to the playlist: { $reason }
+   *[other] Couldn't add { $count } tracks to the playlist: { $reason }
+}
+library-error-playlist-place = The tracks were added to "{ $name }", but couldn't be put where they were dropped: { $reason }
+library-error-playlist-place-unnamed = The tracks were added, but couldn't be put where they were dropped: { $reason }
+library-error-playlist-move = Couldn't move the tracks in the playlist: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Couldn't remove the track from the playlist: { $reason }
+   *[other] Couldn't remove { $count } tracks from the playlist: { $reason }
+}
+library-error-playlist-import = Couldn't import "{ $name }": { $reason }
+library-error-playlist-undo = Couldn't undo the playlist change: { $reason }
+library-error-playlist-redo = Couldn't redo the playlist change: { $reason }
+library-error-station-save = { $count ->
+    [one] Couldn't save the station: { $reason }
+   *[other] Couldn't save { $count } stations: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Couldn't remove the station: { $reason }
+   *[other] Couldn't remove { $count } stations: { $reason }
+}
 library-reason-disk-full = the disk is full
 library-reason-read-only = the library folder can't be written to
 library-reason-damaged = the library file is damaged

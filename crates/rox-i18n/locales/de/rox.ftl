@@ -557,6 +557,45 @@ library-error-record-edit = Die Tags wurden gespeichert, aber die Bibliothek kon
 library-error-record-rename = Die Dateien wurden umbenannt, aber die Bibliothek konnte die neuen Namen nicht übernehmen: { $reason }
 library-error-rate = Die Bewertung ließ sich nicht in der Bibliothek speichern: { $reason }
 library-error-load = Die Bibliothek ließ sich nicht lesen: { $reason }
+library-error-favourite = { $count ->
+    [one] Der Favorit ließ sich nicht speichern: { $reason }
+   *[other] Die Favoriten ließen sich nicht speichern: { $reason }
+}
+library-error-bookmark-save = Das Lesezeichen ließ sich nicht speichern: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Das Lesezeichen ließ sich nicht entfernen: { $reason }
+   *[other] Die Lesezeichen ließen sich nicht entfernen: { $reason }
+}
+library-error-playlist-create = "{ $name }" ließ sich nicht anlegen: { $reason }
+library-error-playlist-rename = Die Playlist ließ sich nicht in "{ $name }" umbenennen: { $reason }
+library-error-playlist-rules = Die Regeln der Playlist ließen sich nicht speichern: { $reason }
+library-error-playlist-delete = Die Playlist ließ sich nicht löschen: { $reason }
+library-error-playlist-add = { $count ->
+    [one] 1 Titel ließ sich nicht zu "{ $name }" hinzufügen: { $reason }
+   *[other] { $count } Titel ließen sich nicht zu "{ $name }" hinzufügen: { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] 1 Titel ließ sich nicht zur Playlist hinzufügen: { $reason }
+   *[other] { $count } Titel ließen sich nicht zur Playlist hinzufügen: { $reason }
+}
+library-error-playlist-place = Die Titel wurden zu "{ $name }" hinzugefügt, ließen sich aber nicht an die Ablagestelle setzen: { $reason }
+library-error-playlist-place-unnamed = Die Titel wurden hinzugefügt, ließen sich aber nicht an die Ablagestelle setzen: { $reason }
+library-error-playlist-move = Die Titel ließen sich in der Playlist nicht verschieben: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Der Titel ließ sich nicht aus der Playlist entfernen: { $reason }
+   *[other] { $count } Titel ließen sich nicht aus der Playlist entfernen: { $reason }
+}
+library-error-playlist-import = "{ $name }" ließ sich nicht importieren: { $reason }
+library-error-playlist-undo = Die Änderung an der Playlist ließ sich nicht rückgängig machen: { $reason }
+library-error-playlist-redo = Die Änderung an der Playlist ließ sich nicht wiederherstellen: { $reason }
+library-error-station-save = { $count ->
+    [one] Der Sender ließ sich nicht speichern: { $reason }
+   *[other] { $count } Sender ließen sich nicht speichern: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Der Sender ließ sich nicht entfernen: { $reason }
+   *[other] { $count } Sender ließen sich nicht entfernen: { $reason }
+}
 library-reason-disk-full = der Datenträger ist voll
 library-reason-read-only = in den Bibliotheksordner lässt sich nicht schreiben
 library-reason-damaged = die Bibliotheksdatei ist beschädigt

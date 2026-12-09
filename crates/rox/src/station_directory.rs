@@ -176,15 +176,12 @@ impl StationDirectory {
 
         let station = station_from(&hit);
         let key = key_for(&station.url);
-        let wrote = library_io::write(&self.state.library, cx, move |conn| {
-            match stations::put(conn, std::slice::from_ref(&station)) {
-                Ok(()) => Ok(((), true)),
-                Err(e) => {
-                    log::warn!("station directory: writing {} failed: {e}", station.url);
-                    Err(e)
-                }
-            }
-        });
+        let wrote = library_io::write_reported(
+            &self.state.library,
+            cx,
+            |library, e, cx| library.station_save_failed(1, e, cx),
+            move |conn| stations::put(conn, std::slice::from_ref(&station)).map(|()| ((), true)),
+        );
 
         // The play waits for its row, and goes ahead if the window closes meanwhile.
         let player = self.state.player.clone();

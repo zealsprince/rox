@@ -575,6 +575,59 @@ library-error-record-edit = Теги збережено, але бібліоте
 library-error-record-rename = Файли перейменовано, але бібліотека не змогла врахувати нові імена: { $reason }
 library-error-rate = Не вдалося зберегти оцінку в бібліотеці: { $reason }
 library-error-load = Не вдалося прочитати бібліотеку: { $reason }
+library-error-favourite = { $count ->
+    [one] Не вдалося зберегти улюблене: { $reason }
+    [few] Не вдалося зберегти улюблене: { $reason }
+    [many] Не вдалося зберегти улюблене: { $reason }
+   *[other] Не вдалося зберегти улюблене: { $reason }
+}
+library-error-bookmark-save = Не вдалося зберегти закладку: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Не вдалося вилучити закладку: { $reason }
+    [few] Не вдалося вилучити закладки: { $reason }
+    [many] Не вдалося вилучити закладки: { $reason }
+   *[other] Не вдалося вилучити закладки: { $reason }
+}
+library-error-playlist-create = Не вдалося створити «{ $name }»: { $reason }
+library-error-playlist-rename = Не вдалося перейменувати список відтворення на «{ $name }»: { $reason }
+library-error-playlist-rules = Не вдалося зберегти правила списку відтворення: { $reason }
+library-error-playlist-delete = Не вдалося видалити список відтворення: { $reason }
+library-error-playlist-add = { $count ->
+    [one] Не вдалося додати { $count } трек до «{ $name }»: { $reason }
+    [few] Не вдалося додати { $count } треки до «{ $name }»: { $reason }
+    [many] Не вдалося додати { $count } треків до «{ $name }»: { $reason }
+   *[other] Не вдалося додати { $count } треку до «{ $name }»: { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] Не вдалося додати { $count } трек до списку відтворення: { $reason }
+    [few] Не вдалося додати { $count } треки до списку відтворення: { $reason }
+    [many] Не вдалося додати { $count } треків до списку відтворення: { $reason }
+   *[other] Не вдалося додати { $count } треку до списку відтворення: { $reason }
+}
+library-error-playlist-place = Треки додано до «{ $name }», але не туди, куди їх перетягнули: { $reason }
+library-error-playlist-place-unnamed = Треки додано, але не туди, куди їх перетягнули: { $reason }
+library-error-playlist-move = Не вдалося перемістити треки в списку відтворення: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Не вдалося вилучити { $count } трек зі списку відтворення: { $reason }
+    [few] Не вдалося вилучити { $count } треки зі списку відтворення: { $reason }
+    [many] Не вдалося вилучити { $count } треків зі списку відтворення: { $reason }
+   *[other] Не вдалося вилучити { $count } треку зі списку відтворення: { $reason }
+}
+library-error-playlist-import = Не вдалося імпортувати «{ $name }»: { $reason }
+library-error-playlist-undo = Не вдалося скасувати зміну списку відтворення: { $reason }
+library-error-playlist-redo = Не вдалося повторити зміну списку відтворення: { $reason }
+library-error-station-save = { $count ->
+    [one] Не вдалося зберегти { $count } станцію: { $reason }
+    [few] Не вдалося зберегти { $count } станції: { $reason }
+    [many] Не вдалося зберегти { $count } станцій: { $reason }
+   *[other] Не вдалося зберегти { $count } станції: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Не вдалося вилучити { $count } станцію: { $reason }
+    [few] Не вдалося вилучити { $count } станції: { $reason }
+    [many] Не вдалося вилучити { $count } станцій: { $reason }
+   *[other] Не вдалося вилучити { $count } станції: { $reason }
+}
 library-reason-disk-full = диск заповнений
 library-reason-read-only = до теки бібліотеки не можна записати
 library-reason-damaged = файл бібліотеки пошкоджено

@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 use std::sync::mpsc;
 
-use gpui::{App, Entity, Task};
+use gpui::{App, Context, Entity, Task};
 use rox_library::rusqlite::{self, Connection};
 use rox_library::store;
 
@@ -82,6 +82,27 @@ pub fn write<T: Send + 'static>(
 
     cx.background_executor()
         .spawn(async move { result.recv().await.unwrap_or_else(|_| Err(never_opened())) })
+}
+
+/// `write`, with a failure handed to `report` to put in the library's status line.
+pub fn write_reported<T: Send + 'static>(
+    library: &Entity<Library>,
+    cx: &mut App,
+    report: impl FnOnce(&mut Library, &rusqlite::Error, &mut Context<Library>) + 'static,
+    work: impl FnOnce(&mut Connection) -> rusqlite::Result<(T, bool)> + Send + 'static,
+) -> Task<rusqlite::Result<T>> {
+    let wrote = write(library, cx, work);
+    let library = library.clone();
+
+    cx.spawn(async move |cx| {
+        let result = wrote.await;
+        if let Err(e) = &result {
+            library
+                .update(cx, |library, cx| report(library, e, cx))
+                .ok();
+        }
+        result
+    })
 }
 
 fn never_opened() -> rusqlite::Error {
@@ -231,5 +252,40 @@ mod tests {
         until(cx, || landed.borrow().is_some());
         assert_eq!(*landed.borrow(), Some(true));
         assert_eq!(urls(&db), ["http://a"]);
+    }
+
+    #[gpui::test]
+    fn a_failed_station_write_leads_the_status_line(cx: &mut TestAppContext) {
+        rox_i18n::pin_thread_locale("en-CA");
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let library = library(&db, cx);
+        cx.run_until_parked();
+
+        let wrote = cx.update(|cx| {
+            super::write_reported(
+                &library,
+                cx,
+                |library, e, cx| library.station_save_failed(2, e, cx),
+                |conn| {
+                    conn.execute_batch(
+                        "CREATE TEMP TRIGGER refuse BEFORE INSERT ON tracks
+                         BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                    )?;
+                    stations::put(conn, &[station("http://a"), station("http://b")])
+                        .map(|()| ((), false))
+                },
+            )
+        });
+        let landed = Rc::new(RefCell::new(None));
+        let slot = landed.clone();
+        cx.spawn(async move |_| *slot.borrow_mut() = Some(wrote.await.is_err()))
+            .detach();
+
+        until(cx, || landed.borrow().is_some());
+        assert_eq!(*landed.borrow(), Some(true), "the caller still hears of it");
+        let status = library.read_with(cx, |library, _| library.status());
+        assert_eq!(status, "Couldn't save 2 stations: forced");
+        assert!(urls(&db).is_empty());
     }
 }

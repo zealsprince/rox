@@ -570,6 +570,59 @@ library-error-record-edit = Теги сохранены, но библиотек
 library-error-record-rename = Файлы переименованы, но библиотека не смогла учесть новые имена: { $reason }
 library-error-rate = Не удалось сохранить оценку в библиотеке: { $reason }
 library-error-load = Не удалось прочитать библиотеку: { $reason }
+library-error-favourite = { $count ->
+    [one] Не удалось сохранить избранное: { $reason }
+    [few] Не удалось сохранить избранное: { $reason }
+    [many] Не удалось сохранить избранное: { $reason }
+   *[other] Не удалось сохранить избранное: { $reason }
+}
+library-error-bookmark-save = Не удалось сохранить закладку: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Не удалось удалить закладку: { $reason }
+    [few] Не удалось удалить закладки: { $reason }
+    [many] Не удалось удалить закладки: { $reason }
+   *[other] Не удалось удалить закладки: { $reason }
+}
+library-error-playlist-create = Не удалось создать «{ $name }»: { $reason }
+library-error-playlist-rename = Не удалось переименовать плейлист в «{ $name }»: { $reason }
+library-error-playlist-rules = Не удалось сохранить правила плейлиста: { $reason }
+library-error-playlist-delete = Не удалось удалить плейлист: { $reason }
+library-error-playlist-add = { $count ->
+    [one] Не удалось добавить { $count } трек в «{ $name }»: { $reason }
+    [few] Не удалось добавить { $count } трека в «{ $name }»: { $reason }
+    [many] Не удалось добавить { $count } треков в «{ $name }»: { $reason }
+   *[other] Не удалось добавить { $count } трека в «{ $name }»: { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] Не удалось добавить { $count } трек в плейлист: { $reason }
+    [few] Не удалось добавить { $count } трека в плейлист: { $reason }
+    [many] Не удалось добавить { $count } треков в плейлист: { $reason }
+   *[other] Не удалось добавить { $count } трека в плейлист: { $reason }
+}
+library-error-playlist-place = Треки добавлены в «{ $name }», но не туда, куда их перетащили: { $reason }
+library-error-playlist-place-unnamed = Треки добавлены, но не туда, куда их перетащили: { $reason }
+library-error-playlist-move = Не удалось переместить треки в плейлисте: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Не удалось убрать { $count } трек из плейлиста: { $reason }
+    [few] Не удалось убрать { $count } трека из плейлиста: { $reason }
+    [many] Не удалось убрать { $count } треков из плейлиста: { $reason }
+   *[other] Не удалось убрать { $count } трека из плейлиста: { $reason }
+}
+library-error-playlist-import = Не удалось импортировать «{ $name }»: { $reason }
+library-error-playlist-undo = Не удалось отменить изменение плейлиста: { $reason }
+library-error-playlist-redo = Не удалось повторить изменение плейлиста: { $reason }
+library-error-station-save = { $count ->
+    [one] Не удалось сохранить { $count } станцию: { $reason }
+    [few] Не удалось сохранить { $count } станции: { $reason }
+    [many] Не удалось сохранить { $count } станций: { $reason }
+   *[other] Не удалось сохранить { $count } станции: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Не удалось удалить { $count } станцию: { $reason }
+    [few] Не удалось удалить { $count } станции: { $reason }
+    [many] Не удалось удалить { $count } станций: { $reason }
+   *[other] Не удалось удалить { $count } станции: { $reason }
+}
 library-reason-disk-full = диск заполнен
 library-reason-read-only = в папку библиотеки нельзя записать
 library-reason-damaged = файл библиотеки повреждён

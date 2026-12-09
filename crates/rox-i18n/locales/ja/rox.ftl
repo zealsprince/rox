@@ -547,6 +547,38 @@ library-error-record-edit = タグは保存されましたが、ライブラリ�
 library-error-record-rename = ファイル名は変更されましたが、ライブラリに新しい名前を反映できませんでした: { $reason }
 library-error-rate = レーティングをライブラリに保存できませんでした: { $reason }
 library-error-load = ライブラリを読み込めませんでした: { $reason }
+library-error-favourite = { $count ->
+   *[other] お気に入りを保存できませんでした: { $reason }
+}
+library-error-bookmark-save = ブックマークを保存できませんでした: { $reason }
+library-error-bookmark-remove = { $count ->
+   *[other] ブックマークを削除できませんでした: { $reason }
+}
+library-error-playlist-create = "{ $name }" を作成できませんでした: { $reason }
+library-error-playlist-rename = プレイリストの名前を "{ $name }" に変更できませんでした: { $reason }
+library-error-playlist-rules = プレイリストのルールを保存できませんでした: { $reason }
+library-error-playlist-delete = プレイリストを削除できませんでした: { $reason }
+library-error-playlist-add = { $count ->
+   *[other] { $count } 曲を "{ $name }" に追加できませんでした: { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+   *[other] { $count } 曲をプレイリストに追加できませんでした: { $reason }
+}
+library-error-playlist-place = 曲は "{ $name }" に追加されましたが、ドロップした位置に置けませんでした: { $reason }
+library-error-playlist-place-unnamed = 曲は追加されましたが、ドロップした位置に置けませんでした: { $reason }
+library-error-playlist-move = プレイリスト内の曲を移動できませんでした: { $reason }
+library-error-playlist-remove = { $count ->
+   *[other] { $count } 曲をプレイリストから削除できませんでした: { $reason }
+}
+library-error-playlist-import = "{ $name }" をインポートできませんでした: { $reason }
+library-error-playlist-undo = プレイリストの変更を元に戻せませんでした: { $reason }
+library-error-playlist-redo = プレイリストの変更をやり直せませんでした: { $reason }
+library-error-station-save = { $count ->
+   *[other] { $count } 局を保存できませんでした: { $reason }
+}
+library-error-station-remove = { $count ->
+   *[other] { $count } 局を削除できませんでした: { $reason }
+}
 library-reason-disk-full = ディスクがいっぱいです
 library-reason-read-only = ライブラリのフォルダーに書き込めません
 library-reason-damaged = ライブラリのファイルが壊れています

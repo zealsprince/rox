@@ -865,8 +865,27 @@ impl Library {
         cx.notify();
     }
 
+    /// For a station write made through `library_io`, off the Library's own connection.
+    pub fn station_save_failed(
+        &mut self,
+        count: usize,
+        error: &rusqlite::Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.write_failed(Failed::StationSave { count }, error, cx);
+    }
+
+    pub fn station_remove_failed(
+        &mut self,
+        count: usize,
+        error: &rusqlite::Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.write_failed(Failed::StationRemove { count }, error, cx);
+    }
+
     fn write_failed(&mut self, failed: Failed, error: &rusqlite::Error, cx: &mut Context<Self>) {
-        log::warn!("library: {} failed: {error}", failed.key());
+        log::warn!("library: {} failed: {error}", failed.attempt());
         self.hold_failure(failed.key(), failed.line(error), cx);
     }
 
@@ -896,6 +915,11 @@ impl Library {
         })
         .detach();
         cx.notify();
+    }
+
+    /// A failed write is leading the status. It stands alone then, without the selection's count.
+    pub fn failure_held(&self) -> bool {
+        self.held.is_some()
     }
 
     pub fn status(&self) -> SharedString {
@@ -2026,10 +2050,10 @@ impl Library {
 
         match playlists::set_favourites(conn, track_ids, on, now_secs()) {
             Ok(()) => cx.emit(LibraryEvent::PlaylistsChanged),
-            Err(e) => log::warn!(
-                "library: setting favourite {on} on {} tracks failed: {e}",
-                track_ids.len()
-            ),
+            Err(e) => {
+                let count = track_ids.len();
+                self.write_failed(Failed::Favourite { count }, &e, cx);
+            }
         }
     }
 
@@ -2065,30 +2089,39 @@ impl Library {
     ) -> Option<i64> {
         let track_id = self.id_for_key(key)?;
         let conn = self.conn.as_ref()?;
-        let id =
-            bookmarks::add(conn, track_id, &key.to_fragment(), position_ms, name, color).ok()?;
-        cx.emit(LibraryEvent::BookmarksChanged);
-        Some(id)
+        match bookmarks::add(conn, track_id, &key.to_fragment(), position_ms, name, color) {
+            Ok(id) => {
+                cx.emit(LibraryEvent::BookmarksChanged);
+                Some(id)
+            }
+            Err(e) => {
+                self.write_failed(Failed::BookmarkSave, &e, cx);
+                None
+            }
+        }
     }
 
     pub fn rename_bookmark(&mut self, id: i64, name: &str, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        if bookmarks::rename(conn, id, name).is_ok() {
-            cx.emit(LibraryEvent::BookmarksChanged);
+        match bookmarks::rename(conn, id, name) {
+            Ok(_) => cx.emit(LibraryEvent::BookmarksChanged),
+            Err(e) => self.write_failed(Failed::BookmarkSave, &e, cx),
         }
     }
 
     pub fn set_bookmark_color(&mut self, id: i64, color: Option<&str>, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        if bookmarks::set_color(conn, id, color).is_ok() {
-            cx.emit(LibraryEvent::BookmarksChanged);
+        match bookmarks::set_color(conn, id, color) {
+            Ok(_) => cx.emit(LibraryEvent::BookmarksChanged),
+            Err(e) => self.write_failed(Failed::BookmarkSave, &e, cx),
         }
     }
 
     pub fn move_bookmark(&mut self, id: i64, position_ms: u32, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        if bookmarks::set_position(conn, id, position_ms).is_ok() {
-            cx.emit(LibraryEvent::BookmarksChanged);
+        match bookmarks::set_position(conn, id, position_ms) {
+            Ok(_) => cx.emit(LibraryEvent::BookmarksChanged),
+            Err(e) => self.write_failed(Failed::BookmarkSave, &e, cx),
         }
     }
 
@@ -2099,23 +2132,36 @@ impl Library {
 
     pub fn remove_track_bookmarks(&mut self, track_ids: &[i64], cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        if matches!(bookmarks::remove_for_tracks(conn, track_ids), Ok(n) if n > 0) {
-            cx.emit(LibraryEvent::BookmarksChanged);
+        match bookmarks::remove_for_tracks(conn, track_ids) {
+            Ok(0) => {}
+            Ok(_) => cx.emit(LibraryEvent::BookmarksChanged),
+            Err(e) => {
+                let count = self.bookmark_count_for(track_ids) as usize;
+                self.write_failed(Failed::BookmarkRemove { count }, &e, cx);
+            }
         }
     }
 
     pub fn remove_bookmark(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        if bookmarks::remove(conn, id).is_ok() {
-            cx.emit(LibraryEvent::BookmarksChanged);
+        match bookmarks::remove(conn, id) {
+            Ok(_) => cx.emit(LibraryEvent::BookmarksChanged),
+            Err(e) => self.write_failed(Failed::BookmarkRemove { count: 1 }, &e, cx),
         }
     }
 
     pub fn create_playlist(&mut self, name: &str, cx: &mut Context<Self>) -> Option<i64> {
         let conn = self.conn.as_ref()?;
-        let id = playlists::create(conn, name, now_secs()).ok()?;
-        cx.emit(LibraryEvent::PlaylistsChanged);
-        Some(id)
+        match playlists::create(conn, name, now_secs()) {
+            Ok(id) => {
+                cx.emit(LibraryEvent::PlaylistsChanged);
+                Some(id)
+            }
+            Err(e) => {
+                self.write_failed(Failed::PlaylistCreate { name }, &e, cx);
+                None
+            }
+        }
     }
 
     pub fn create_smart_playlist(
@@ -2125,9 +2171,16 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Option<i64> {
         let conn = self.conn.as_ref()?;
-        let id = playlists::create_smart(conn, name, def, now_secs()).ok()?;
-        cx.emit(LibraryEvent::PlaylistsChanged);
-        Some(id)
+        match playlists::create_smart(conn, name, def, now_secs()) {
+            Ok(id) => {
+                cx.emit(LibraryEvent::PlaylistsChanged);
+                Some(id)
+            }
+            Err(e) => {
+                self.write_failed(Failed::PlaylistCreate { name }, &e, cx);
+                None
+            }
+        }
     }
 
     pub fn set_playlist_definition(
@@ -2137,33 +2190,40 @@ impl Library {
         cx: &mut Context<Self>,
     ) {
         let Some(conn) = &self.conn else { return };
-        if playlists::set_definition(conn, id, def, now_secs()).is_ok() {
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        match playlists::set_definition(conn, id, def, now_secs()) {
+            Ok(_) => cx.emit(LibraryEvent::PlaylistsChanged),
+            Err(e) => self.write_failed(Failed::PlaylistRules, &e, cx),
         }
     }
 
     pub fn rename_playlist(&mut self, id: i64, name: &str, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
         let was = playlist_undo::name(conn, id).ok().flatten();
-        if playlists::rename(conn, id, name, now_secs()).is_ok() {
-            if let Some(was) = was.filter(|was| was != name) {
-                self.record_playlists(vec![Change::Rename {
-                    playlist_id: id,
-                    name: was,
-                }]);
-            }
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        if let Err(e) = playlists::rename(conn, id, name, now_secs()) {
+            self.write_failed(Failed::PlaylistRename { name }, &e, cx);
+            return;
         }
+
+        if let Some(was) = was.filter(|was| was != name) {
+            self.record_playlists(vec![Change::Rename {
+                playlist_id: id,
+                name: was,
+            }]);
+        }
+        cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
     pub fn delete_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
-        if playlists::delete(conn, id).is_ok() {
-            self.playlist_undo.retain(|step| !step.0.touches(id));
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        if let Err(e) = playlists::delete(conn, id) {
+            self.write_failed(Failed::PlaylistDelete, &e, cx);
+            return;
         }
+
+        self.playlist_undo.retain(|step| !step.0.touches(id));
+        cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
     pub fn add_to_playlist(&mut self, id: i64, track_ids: &[i64], cx: &mut Context<Self>) {
@@ -2175,10 +2235,7 @@ impl Library {
                 self.record_playlists(vec![Change::Delete(added)]);
                 cx.emit(LibraryEvent::PlaylistsChanged);
             }
-            Err(e) => log::warn!(
-                "library: adding {} tracks to playlist {id} failed: {e}",
-                track_ids.len()
-            ),
+            Err(e) => self.add_failed(id, track_ids.len(), &e, cx),
         }
     }
 
@@ -2194,19 +2251,43 @@ impl Library {
         };
 
         let placed = playlist_undo::placements(conn, id).unwrap_or_default();
-        let Ok(members) = playlists::add(conn, id, track_ids, now_secs()) else {
-            return;
+        let members = match playlists::add(conn, id, track_ids, now_secs()) {
+            Ok(members) => members,
+            Err(e) => {
+                self.add_failed(id, track_ids.len(), &e, cx);
+                return;
+            }
         };
         if members.is_empty() {
             return;
         }
 
-        if before.is_some() {
-            let _ = playlists::place_members(conn, id, &members, before, now_secs());
-        }
+        // The tracks are in, at the end. A failed move leaves them there and says so.
+        let place = match before {
+            Some(_) => playlists::place_members(conn, id, &members, before, now_secs()),
+            None => Ok(()),
+        };
 
         self.record_playlists(vec![Change::Delete(members), Change::Place(placed)]);
         cx.emit(LibraryEvent::PlaylistsChanged);
+
+        if let Err(e) = place {
+            let name = self
+                .conn
+                .as_ref()
+                .and_then(|conn| playlist_undo::name(conn, id).ok().flatten());
+            let name = name.as_deref();
+            self.write_failed(Failed::PlaylistPlace { name }, &e, cx);
+        }
+    }
+
+    fn add_failed(&mut self, id: i64, count: usize, e: &rusqlite::Error, cx: &mut Context<Self>) {
+        let name = self
+            .conn
+            .as_ref()
+            .and_then(|conn| playlist_undo::name(conn, id).ok().flatten());
+        let name = name.as_deref();
+        self.write_failed(Failed::PlaylistAdd { count, name }, e, cx);
     }
 
     pub fn place_playlist_members(
@@ -2233,28 +2314,31 @@ impl Library {
         ids.extend(moving);
         let held = playlist_undo::rows(conn, &ids).unwrap_or_default();
 
-        if playlists::place_members(conn, playlist_id, members, before, now_secs()).is_ok() {
-            let kept: HashSet<i64> = playlist_undo::rows(conn, &ids)
-                .unwrap_or_default()
-                .iter()
-                .map(|row| row.id)
-                .collect();
-            let placed = held
-                .iter()
-                .map(|row| playlist_undo::Placement {
-                    member: row.id,
-                    playlist_id: row.playlist_id,
-                    position: row.position,
-                })
-                .collect();
-            let deduped: Vec<_> = held
-                .into_iter()
-                .filter(|row| !kept.contains(&row.id))
-                .collect();
-
-            self.record_playlists(vec![Change::Insert(deduped), Change::Place(placed)]);
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        if let Err(e) = playlists::place_members(conn, playlist_id, members, before, now_secs()) {
+            self.write_failed(Failed::PlaylistMove, &e, cx);
+            return;
         }
+
+        let kept: HashSet<i64> = playlist_undo::rows(conn, &ids)
+            .unwrap_or_default()
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        let placed = held
+            .iter()
+            .map(|row| playlist_undo::Placement {
+                member: row.id,
+                playlist_id: row.playlist_id,
+                position: row.position,
+            })
+            .collect();
+        let deduped: Vec<_> = held
+            .into_iter()
+            .filter(|row| !kept.contains(&row.id))
+            .collect();
+
+        self.record_playlists(vec![Change::Insert(deduped), Change::Place(placed)]);
+        cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
     pub fn remove_playlist_members(&mut self, member_ids: &[i64], cx: &mut Context<Self>) {
@@ -2263,10 +2347,14 @@ impl Library {
         };
 
         let gone = playlist_undo::rows(conn, member_ids).unwrap_or_default();
-        if playlists::remove_members(conn, member_ids, now_secs()).is_ok() {
-            self.record_playlists(vec![Change::Insert(gone)]);
-            cx.emit(LibraryEvent::PlaylistsChanged);
+        if let Err(e) = playlists::remove_members(conn, member_ids, now_secs()) {
+            let count = member_ids.len();
+            self.write_failed(Failed::PlaylistRemove { count }, &e, cx);
+            return;
         }
+
+        self.record_playlists(vec![Change::Insert(gone)]);
+        cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
     pub fn undo_playlists(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2291,8 +2379,23 @@ impl Library {
                 return false;
             };
 
-            let Ok(Some(reverse)) = playlist_undo::apply(conn, &step, now_secs()) else {
-                continue;
+            // A step with nothing left to act on gives way to the next older one. A failed one
+            // goes back on its stack for the next press to try again.
+            let reverse = match playlist_undo::apply(conn, &step, now_secs()) {
+                Ok(Some(reverse)) => reverse,
+                Ok(None) => continue,
+                Err(e) => {
+                    match back {
+                        true => self.playlist_undo.restore_undo(PlaylistStep(step)),
+                        false => self.playlist_undo.restore_redo(PlaylistStep(step)),
+                    }
+                    let failed = match back {
+                        true => Failed::PlaylistUndo,
+                        false => Failed::PlaylistRedo,
+                    };
+                    self.write_failed(failed, &e, cx);
+                    return false;
+                }
             };
 
             match back {
@@ -2337,11 +2440,24 @@ impl Library {
             .iter()
             .filter_map(|entry| resolve_m3u_entry(conn, base_dir, entry))
             .collect();
-        let id = playlists::create(conn, name, now_secs()).ok()?;
-        if !ids.is_empty() {
-            playlists::add(conn, id, &ids, now_secs()).ok()?;
-        }
+        let id = match playlists::create(conn, name, now_secs()) {
+            Ok(id) => id,
+            Err(e) => {
+                self.write_failed(Failed::PlaylistImport { name }, &e, cx);
+                return None;
+            }
+        };
+        let filled = match ids.is_empty() {
+            true => Ok(Vec::new()),
+            false => playlists::add(conn, id, &ids, now_secs()),
+        };
+
+        // The playlist exists either way, so the panel hears of it.
         cx.emit(LibraryEvent::PlaylistsChanged);
+        if let Err(e) = filled {
+            self.write_failed(Failed::PlaylistImport { name }, &e, cx);
+            return None;
+        }
         Some(id)
     }
 
@@ -3399,8 +3515,7 @@ fn tidy_at_launch(
     ensured.and(deduped).and(departed)
 }
 
-/// A library step that failed, as the status line words it. The reason is the database's own
-/// message, which comes in English.
+/// A library step that failed, as the status line words it.
 enum Failed<'a> {
     Open,
     GenreMerge { source: &'a str, target: &'a str },
@@ -3414,6 +3529,22 @@ enum Failed<'a> {
     RecordRename,
     Rate,
     Load,
+    Favourite { count: usize },
+    BookmarkSave,
+    BookmarkRemove { count: usize },
+    PlaylistCreate { name: &'a str },
+    PlaylistRename { name: &'a str },
+    PlaylistRules,
+    PlaylistDelete,
+    PlaylistAdd { count: usize, name: Option<&'a str> },
+    PlaylistPlace { name: Option<&'a str> },
+    PlaylistMove,
+    PlaylistRemove { count: usize },
+    PlaylistImport { name: &'a str },
+    PlaylistUndo,
+    PlaylistRedo,
+    StationSave { count: usize },
+    StationRemove { count: usize },
 }
 
 impl Failed<'_> {
@@ -3431,6 +3562,69 @@ impl Failed<'_> {
             Failed::RecordRename => "library-error-record-rename",
             Failed::Rate => "library-error-rate",
             Failed::Load => "library-error-load",
+            Failed::Favourite { .. } => "library-error-favourite",
+            Failed::BookmarkSave => "library-error-bookmark-save",
+            Failed::BookmarkRemove { .. } => "library-error-bookmark-remove",
+            Failed::PlaylistCreate { .. } => "library-error-playlist-create",
+            Failed::PlaylistRename { .. } => "library-error-playlist-rename",
+            Failed::PlaylistRules => "library-error-playlist-rules",
+            Failed::PlaylistDelete => "library-error-playlist-delete",
+            Failed::PlaylistAdd { name: Some(_), .. } => "library-error-playlist-add",
+            Failed::PlaylistAdd { name: None, .. } => "library-error-playlist-add-unnamed",
+            Failed::PlaylistPlace { name: Some(_) } => "library-error-playlist-place",
+            Failed::PlaylistPlace { name: None } => "library-error-playlist-place-unnamed",
+            Failed::PlaylistMove => "library-error-playlist-move",
+            Failed::PlaylistRemove { .. } => "library-error-playlist-remove",
+            Failed::PlaylistImport { .. } => "library-error-playlist-import",
+            Failed::PlaylistUndo => "library-error-playlist-undo",
+            Failed::PlaylistRedo => "library-error-playlist-redo",
+            Failed::StationSave { .. } => "library-error-station-save",
+            Failed::StationRemove { .. } => "library-error-station-remove",
+        }
+    }
+
+    /// What was tried, in English for the log whatever the UI speaks.
+    fn attempt(&self) -> String {
+        match self {
+            Failed::Open => "opening the library".into(),
+            Failed::GenreMerge { source, target } => {
+                format!("merging genre {source:?} into {target:?}")
+            }
+            Failed::GenreUnmerge { target } => format!("unmerging the genres in {target:?}"),
+            Failed::ClearVectors => "clearing the acoustic vectors".into(),
+            Failed::ClearTempos => "clearing the tempos".into(),
+            Failed::ClearListens => "clearing the imported listens".into(),
+            Failed::Link => "linking tracks".into(),
+            Failed::Unlink => "unlinking tracks".into(),
+            Failed::RecordEdit => "recording a tag edit".into(),
+            Failed::RecordRename => "recording a file rename".into(),
+            Failed::Rate => "saving a rating".into(),
+            Failed::Load => "reading the library".into(),
+            Failed::Favourite { count } => {
+                format!("saving the favourite on {}", counted(*count, "track"))
+            }
+            Failed::BookmarkSave => "saving a bookmark".into(),
+            Failed::BookmarkRemove { count } => format!("removing {}", counted(*count, "bookmark")),
+            Failed::PlaylistCreate { name } => format!("creating playlist {name:?}"),
+            Failed::PlaylistRename { name } => format!("renaming a playlist to {name:?}"),
+            Failed::PlaylistRules => "saving a smart playlist's rules".into(),
+            Failed::PlaylistDelete => "deleting a playlist".into(),
+            Failed::PlaylistAdd { count, name } => {
+                let tracks = counted(*count, "track");
+                format!("adding {tracks} to playlist {:?}", name.unwrap_or("?"))
+            }
+            Failed::PlaylistPlace { name } => {
+                format!("placing added tracks in playlist {:?}", name.unwrap_or("?"))
+            }
+            Failed::PlaylistMove => "moving tracks in a playlist".into(),
+            Failed::PlaylistRemove { count } => {
+                format!("removing {} from a playlist", counted(*count, "track"))
+            }
+            Failed::PlaylistImport { name } => format!("importing playlist {name:?}"),
+            Failed::PlaylistUndo => "undoing a playlist change".into(),
+            Failed::PlaylistRedo => "redoing a playlist change".into(),
+            Failed::StationSave { count } => format!("saving {}", counted(*count, "station")),
+            Failed::StationRemove { count } => format!("removing {}", counted(*count, "station")),
         }
     }
 
@@ -3451,8 +3645,40 @@ impl Failed<'_> {
                 rox_i18n::t!(self.key(), target = target.to_string(), reason = reason)
             }
 
+            Failed::PlaylistAdd { count, name } => rox_i18n::t!(
+                self.key(),
+                count = *count as u64,
+                name = name.unwrap_or_default().to_string(),
+                reason = reason
+            ),
+
+            Failed::PlaylistPlace { name: Some(name) } => {
+                rox_i18n::t!(self.key(), name = name.to_string(), reason = reason)
+            }
+
+            Failed::Favourite { count }
+            | Failed::BookmarkRemove { count }
+            | Failed::PlaylistRemove { count }
+            | Failed::StationSave { count }
+            | Failed::StationRemove { count } => {
+                rox_i18n::t!(self.key(), count = *count as u64, reason = reason)
+            }
+
+            Failed::PlaylistCreate { name }
+            | Failed::PlaylistRename { name }
+            | Failed::PlaylistImport { name } => {
+                rox_i18n::t!(self.key(), name = name.to_string(), reason = reason)
+            }
+
             _ => rox_i18n::t!(self.key(), reason = reason),
         }
+    }
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        _ => format!("{count} {noun}s"),
     }
 }
 
@@ -3744,9 +3970,21 @@ mod tests {
             Failed::RecordRename,
             Failed::Rate,
             Failed::Load,
+            Failed::PlaylistAdd {
+                count: 3,
+                name: Some("Road Trip"),
+            },
+            Failed::PlaylistPlace { name: None },
         ];
         for failed in &failures {
             let line = failed.line(&error);
+
+            // The log gets English words, never the key.
+            let attempt = failed.attempt();
+            assert!(
+                !attempt.is_empty() && !attempt.contains("library-"),
+                "{attempt}"
+            );
 
             // A missing key comes back bracketed, so this also proves the key exists.
             assert!(!line.contains('\u{27e6}'), "{line}");
@@ -4679,6 +4917,7 @@ mod tests {
             library.update(cx, |library, cx| library.rate(id, 80, cx));
             let line = rox_i18n::t!("library-error-rate", reason = "forced");
             assert_eq!(status(&library, cx), line);
+            assert!(library.read_with(cx, |library, _| library.failure_held()));
             assert_eq!(*failed.borrow(), std::slice::from_ref(&line));
 
             // What a refresh landing does to the status underneath.
@@ -4720,6 +4959,7 @@ mod tests {
             let back = status(&library, cx);
             assert_ne!(back, twice);
             assert_eq!(back, crate::catalog::status_line(1, None, None));
+            assert!(!library.read_with(cx, |library, _| library.failure_held()));
         }
 
         #[gpui::test]
@@ -4744,6 +4984,146 @@ mod tests {
             let link = rox_i18n::t!("library-error-link", reason = "forced");
             assert_eq!(status(&library, cx), link);
             assert_eq!(failed.borrow().len(), 2);
+        }
+
+        #[gpui::test]
+        fn a_failed_heart_and_playlist_add_say_so(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+            let id = seed(&library, cx);
+            let trip = library
+                .update(cx, |library, cx| library.create_playlist("Road Trip", cx))
+                .unwrap();
+
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse BEFORE INSERT ON playlist_tracks
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            library.update(cx, |library, cx| library.set_favourites(&[id], true, cx));
+            let heart = rox_i18n::t!("library-error-favourite", count = 1u64, reason = "forced");
+            assert_eq!(status(&library, cx), heart);
+            assert_eq!(heart, "Couldn't save the favourite: forced");
+
+            library.update(cx, |library, cx| {
+                library.add_to_playlist(trip, &[id, id + 1], cx)
+            });
+            assert_eq!(
+                status(&library, cx),
+                "Couldn't add 2 tracks to \"Road Trip\": forced"
+            );
+            assert_eq!(failed.borrow().len(), 2);
+        }
+
+        #[gpui::test]
+        fn tracks_added_but_not_placed_say_which_half_failed(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, _) = opened(&db, cx);
+            let id = seed(&library, cx);
+            let trip = library
+                .update(cx, |library, cx| library.create_playlist("Road Trip", cx))
+                .unwrap();
+            library.update(cx, |library, cx| library.add_to_playlist(trip, &[id], cx));
+            let first = library.update(cx, |library, _| {
+                library
+                    .conn
+                    .as_ref()
+                    .unwrap()
+                    .query_row("SELECT id FROM playlist_tracks", [], |row| row.get(0))
+                    .unwrap()
+            });
+
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF position ON playlist_tracks
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            library.update(cx, |library, cx| {
+                library.add_to_playlist_at(trip, &[id + 1], Some(first), cx)
+            });
+            assert_eq!(
+                status(&library, cx),
+                "The tracks were added to \"Road Trip\", but couldn't be put where they were \
+                 dropped: forced"
+            );
+
+            let count: i64 = library.update(cx, |library, _| {
+                library
+                    .conn
+                    .as_ref()
+                    .unwrap()
+                    .query_row("SELECT COUNT(*) FROM playlist_tracks", [], |row| row.get(0))
+                    .unwrap()
+            });
+            assert_eq!(count, 2, "the add landed");
+        }
+
+        fn members(library: &Entity<Library>, cx: &mut TestAppContext) -> Vec<i64> {
+            library.update(cx, |library, _| {
+                let conn = library.conn.as_ref().unwrap();
+                let mut query = conn
+                    .prepare("SELECT track_id FROM playlist_tracks ORDER BY position")
+                    .unwrap();
+                query
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect()
+            })
+        }
+
+        #[gpui::test]
+        fn a_failed_undo_stays_on_the_stack_for_the_next_press(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+            let id = seed(&library, cx);
+            let trip = library
+                .update(cx, |library, cx| library.create_playlist("Road Trip", cx))
+                .unwrap();
+            library.update(cx, |library, cx| library.add_to_playlist(trip, &[id], cx));
+            library.update(cx, |library, cx| {
+                library.add_to_playlist(trip, &[id + 1], cx)
+            });
+            let steps = |library: &Entity<Library>, cx: &mut TestAppContext| {
+                library.update(cx, |library, _| {
+                    let all = library.playlist_undo.steps_mut().count();
+                    (all, library.playlist_undo.can_redo())
+                })
+            };
+            assert_eq!(steps(&library, cx), (2, false));
+
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse BEFORE DELETE ON playlist_tracks
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            assert!(!library.update(cx, |library, cx| library.undo_playlists(cx)));
+            let undo = rox_i18n::t!("library-error-playlist-undo", reason = "forced");
+            assert_eq!(status(&library, cx), undo);
+            assert_eq!(*failed.borrow(), [undo]);
+            assert_eq!(
+                steps(&library, cx),
+                (2, false),
+                "the stacks are as they were"
+            );
+            assert_eq!(members(&library, cx), [id, id + 1]);
+
+            // The next press retries the newest step, and the older one is still there behind it.
+            refuse(&library, "DROP TRIGGER refuse", cx);
+            assert!(library.update(cx, |library, cx| library.undo_playlists(cx)));
+            assert_eq!(members(&library, cx), [id]);
+            assert!(library.update(cx, |library, cx| library.undo_playlists(cx)));
+            assert!(members(&library, cx).is_empty());
+            assert_eq!(failed.borrow().len(), 1);
         }
     }
 }

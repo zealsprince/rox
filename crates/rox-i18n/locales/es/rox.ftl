@@ -571,6 +571,45 @@ library-error-record-edit = Las etiquetas se guardaron, pero la biblioteca no pu
 library-error-record-rename = Los archivos se renombraron, pero la biblioteca no pudo registrar los nombres nuevos: { $reason }
 library-error-rate = No se pudo guardar la valoración en la biblioteca: { $reason }
 library-error-load = No se pudo leer la biblioteca: { $reason }
+library-error-favourite = { $count ->
+    [one] No se pudo guardar el favorito: { $reason }
+   *[other] No se pudieron guardar los favoritos: { $reason }
+}
+library-error-bookmark-save = No se pudo guardar el marcador: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] No se pudo quitar el marcador: { $reason }
+   *[other] No se pudieron quitar los marcadores: { $reason }
+}
+library-error-playlist-create = No se pudo crear "{ $name }": { $reason }
+library-error-playlist-rename = No se pudo cambiar el nombre de la lista a "{ $name }": { $reason }
+library-error-playlist-rules = No se pudieron guardar las reglas de la lista: { $reason }
+library-error-playlist-delete = No se pudo eliminar la lista: { $reason }
+library-error-playlist-add = { $count ->
+    [one] No se pudo añadir 1 pista a "{ $name }": { $reason }
+   *[other] No se pudieron añadir { $count } pistas a "{ $name }": { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] No se pudo añadir 1 pista a la lista: { $reason }
+   *[other] No se pudieron añadir { $count } pistas a la lista: { $reason }
+}
+library-error-playlist-place = Las pistas se añadieron a "{ $name }", pero no se pudieron colocar donde se soltaron: { $reason }
+library-error-playlist-place-unnamed = Las pistas se añadieron, pero no se pudieron colocar donde se soltaron: { $reason }
+library-error-playlist-move = No se pudieron mover las pistas de la lista: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] No se pudo quitar la pista de la lista: { $reason }
+   *[other] No se pudieron quitar { $count } pistas de la lista: { $reason }
+}
+library-error-playlist-import = No se pudo importar "{ $name }": { $reason }
+library-error-playlist-undo = No se pudo deshacer el cambio en la lista: { $reason }
+library-error-playlist-redo = No se pudo rehacer el cambio en la lista: { $reason }
+library-error-station-save = { $count ->
+    [one] No se pudo guardar la emisora: { $reason }
+   *[other] No se pudieron guardar { $count } emisoras: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] No se pudo quitar la emisora: { $reason }
+   *[other] No se pudieron quitar { $count } emisoras: { $reason }
+}
 library-reason-disk-full = el disco está lleno
 library-reason-read-only = no se puede escribir en la carpeta de la biblioteca
 library-reason-damaged = el archivo de la biblioteca está dañado

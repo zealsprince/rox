@@ -547,6 +547,38 @@ library-error-record-edit = 标签已保存，但媒体库未能记录：{ $reas
 library-error-record-rename = 文件已重命名，但媒体库未能记录新名称：{ $reason }
 library-error-rate = 无法在媒体库中保存评分：{ $reason }
 library-error-load = 无法读取媒体库：{ $reason }
+library-error-favourite = { $count ->
+   *[other] 无法保存收藏：{ $reason }
+}
+library-error-bookmark-save = 无法保存书签：{ $reason }
+library-error-bookmark-remove = { $count ->
+   *[other] 无法删除书签：{ $reason }
+}
+library-error-playlist-create = 无法创建“{ $name }”：{ $reason }
+library-error-playlist-rename = 无法把播放列表重命名为“{ $name }”：{ $reason }
+library-error-playlist-rules = 无法保存播放列表的规则：{ $reason }
+library-error-playlist-delete = 无法删除播放列表：{ $reason }
+library-error-playlist-add = { $count ->
+   *[other] 无法把 { $count } 首曲目添加到“{ $name }”：{ $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+   *[other] 无法把 { $count } 首曲目添加到播放列表：{ $reason }
+}
+library-error-playlist-place = 曲目已添加到“{ $name }”，但没能放到拖放的位置：{ $reason }
+library-error-playlist-place-unnamed = 曲目已添加，但没能放到拖放的位置：{ $reason }
+library-error-playlist-move = 无法移动播放列表中的曲目：{ $reason }
+library-error-playlist-remove = { $count ->
+   *[other] 无法从播放列表移除 { $count } 首曲目：{ $reason }
+}
+library-error-playlist-import = 无法导入“{ $name }”：{ $reason }
+library-error-playlist-undo = 无法撤销对播放列表的更改：{ $reason }
+library-error-playlist-redo = 无法重做对播放列表的更改：{ $reason }
+library-error-station-save = { $count ->
+   *[other] 无法保存 { $count } 个电台：{ $reason }
+}
+library-error-station-remove = { $count ->
+   *[other] 无法删除 { $count } 个电台：{ $reason }
+}
 library-reason-disk-full = 磁盘已满
 library-reason-read-only = 无法写入媒体库文件夹
 library-reason-damaged = 媒体库文件已损坏

@@ -563,6 +563,45 @@ library-error-record-edit = As tags foram salvas, mas a biblioteca não consegui
 library-error-record-rename = Os arquivos foram renomeados, mas a biblioteca não conseguiu registrar os novos nomes: { $reason }
 library-error-rate = Não foi possível salvar a avaliação na biblioteca: { $reason }
 library-error-load = Não foi possível ler a biblioteca: { $reason }
+library-error-favourite = { $count ->
+    [one] Não foi possível salvar o favorito: { $reason }
+   *[other] Não foi possível salvar os favoritos: { $reason }
+}
+library-error-bookmark-save = Não foi possível salvar o marcador: { $reason }
+library-error-bookmark-remove = { $count ->
+    [one] Não foi possível remover o marcador: { $reason }
+   *[other] Não foi possível remover os marcadores: { $reason }
+}
+library-error-playlist-create = Não foi possível criar "{ $name }": { $reason }
+library-error-playlist-rename = Não foi possível renomear a playlist para "{ $name }": { $reason }
+library-error-playlist-rules = Não foi possível salvar as regras da playlist: { $reason }
+library-error-playlist-delete = Não foi possível excluir a playlist: { $reason }
+library-error-playlist-add = { $count ->
+    [one] Não foi possível adicionar 1 faixa a "{ $name }": { $reason }
+   *[other] Não foi possível adicionar { $count } faixas a "{ $name }": { $reason }
+}
+library-error-playlist-add-unnamed = { $count ->
+    [one] Não foi possível adicionar 1 faixa à playlist: { $reason }
+   *[other] Não foi possível adicionar { $count } faixas à playlist: { $reason }
+}
+library-error-playlist-place = As faixas foram adicionadas a "{ $name }", mas não onde foram soltas: { $reason }
+library-error-playlist-place-unnamed = As faixas foram adicionadas, mas não onde foram soltas: { $reason }
+library-error-playlist-move = Não foi possível mover as faixas na playlist: { $reason }
+library-error-playlist-remove = { $count ->
+    [one] Não foi possível tirar a faixa da playlist: { $reason }
+   *[other] Não foi possível tirar { $count } faixas da playlist: { $reason }
+}
+library-error-playlist-import = Não foi possível importar "{ $name }": { $reason }
+library-error-playlist-undo = Não foi possível desfazer a alteração na playlist: { $reason }
+library-error-playlist-redo = Não foi possível refazer a alteração na playlist: { $reason }
+library-error-station-save = { $count ->
+    [one] Não foi possível salvar a estação: { $reason }
+   *[other] Não foi possível salvar { $count } estações: { $reason }
+}
+library-error-station-remove = { $count ->
+    [one] Não foi possível remover a estação: { $reason }
+   *[other] Não foi possível remover { $count } estações: { $reason }
+}
 library-reason-disk-full = o disco está cheio
 library-reason-read-only = não é possível gravar na pasta da biblioteca
 library-reason-damaged = o arquivo da biblioteca está danificado

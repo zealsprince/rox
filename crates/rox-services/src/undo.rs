@@ -71,6 +71,17 @@ impl<S: Step> History<S> {
         });
     }
 
+    /// Puts back a step taken with `take_undo` that couldn't be applied, so the next undo tries
+    /// it again. The redos stay as they were.
+    pub fn restore_undo(&mut self, step: S) {
+        self.redone(step);
+    }
+
+    /// The redo side of `restore_undo`.
+    pub fn restore_redo(&mut self, step: S) {
+        self.undone(step);
+    }
+
     pub fn take_redo(&mut self) -> Option<S> {
         self.redos.pop().map(|entry| entry.step)
     }

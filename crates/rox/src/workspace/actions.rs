@@ -275,6 +275,28 @@ pub(super) fn offer_fresh_library(
     .detach();
 }
 
+/// The status line words a failed write, but a hidden menubar takes the status line with it.
+/// The setting is global, so it holds for every workspace window: the toast goes to the front
+/// one, keyed so a new failure replaces the last instead of stacking.
+pub(super) fn toast_failed_writes(library: &Entity<Library>, cx: &mut App) {
+    cx.subscribe(library, |_, event, cx| {
+        let LibraryEvent::WriteFailed(line) = event else {
+            return;
+        };
+        if !settings::hide_menubar() {
+            return;
+        }
+
+        let line = line.clone();
+        with_front_workspace(cx, move |_, window, cx| {
+            rox_panel_api::toast::Toast::new(panel::Tone::Bad, line)
+                .key("library-write-failed")
+                .show(window, cx);
+        });
+    })
+    .detach();
+}
+
 fn ask_fresh_library(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     let ask = rox_panel_api::openers::Confirm {
         title: rox_i18n::t!("library-damaged-title"),

@@ -361,15 +361,13 @@ impl StationsPanel {
 
     /// The projection reloads after it, and its `Updated` reads the list again.
     fn write(&mut self, found: Vec<Station>, cx: &mut Context<Self>) {
-        library_io::write(&self.state.library, cx, move |conn| {
-            match stations::put(conn, &found) {
-                Ok(()) => Ok(((), true)),
-                Err(e) => {
-                    log::warn!("stations: writing {} rows failed: {e}", found.len());
-                    Err(e)
-                }
-            }
-        })
+        let count = found.len();
+        library_io::write_reported(
+            &self.state.library,
+            cx,
+            move |library, e, cx| library.station_save_failed(count, e, cx),
+            move |conn| stations::put(conn, &found).map(|()| ((), true)),
+        )
         .detach();
     }
 
@@ -413,13 +411,32 @@ impl StationsPanel {
         self.publish_selection(cx);
 
         let urls = urls.to_vec();
-        library_io::write(&self.state.library, cx, move |conn| {
+        let asked = urls.len();
+        let library = self.state.library.clone();
+
+        // Each URL goes on its own, so the ones that went still reload while the rest report.
+        let wrote = library_io::write(&library, cx, move |conn| {
+            let mut failed = None;
             for url in &urls {
                 if let Err(e) = stations::remove(conn, url) {
                     log::warn!("stations: removing a station failed: {e}");
+                    let count = failed.as_ref().map_or(0, |(count, _)| *count);
+                    failed = Some((count + 1, e));
                 }
             }
-            Ok(((), true))
+            Ok((failed, true))
+        });
+        cx.spawn(async move |_, cx| {
+            let (count, e) = match wrote.await {
+                Ok(None) => return,
+                Ok(Some(failed)) => failed,
+                Err(e) => (asked, e),
+            };
+            library
+                .update(cx, |library, cx| {
+                    library.station_remove_failed(count, &e, cx)
+                })
+                .ok();
         })
         .detach();
     }

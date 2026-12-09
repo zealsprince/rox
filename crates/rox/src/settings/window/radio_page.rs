@@ -183,15 +183,13 @@ impl SettingsWindow {
         found: Vec<Station>,
         cx: &mut Context<Self>,
     ) -> Task<rusqlite::Result<()>> {
-        library_io::write(&self.library, cx, move |conn| {
-            match stations::put(conn, &found) {
-                Ok(()) => Ok(((), true)),
-                Err(e) => {
-                    log::warn!("stations: writing {} rows failed: {e}", found.len());
-                    Err(e)
-                }
-            }
-        })
+        let count = found.len();
+        library_io::write_reported(
+            &self.library,
+            cx,
+            move |library, e, cx| library.station_save_failed(count, e, cx),
+            move |conn| stations::put(conn, &found).map(|()| ((), true)),
+        )
     }
 
     pub(super) fn add_station(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -332,15 +330,12 @@ impl SettingsWindow {
 
     pub(super) fn remove_station(&mut self, url: &str, cx: &mut Context<Self>) {
         let url = url.to_string();
-        library_io::write(&self.library, cx, move |conn| {
-            match stations::remove(conn, &url) {
-                Ok(()) => Ok(((), true)),
-                Err(e) => {
-                    log::warn!("stations: removing a station failed: {e}");
-                    Err(e)
-                }
-            }
-        })
+        library_io::write_reported(
+            &self.library,
+            cx,
+            |library, e, cx| library.station_remove_failed(1, e, cx),
+            move |conn| stations::remove(conn, &url).map(|()| ((), true)),
+        )
         .detach();
     }
 

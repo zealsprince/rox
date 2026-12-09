@@ -4820,6 +4820,7 @@ transport-favourite-remove = Rimuovi dai preferiti
 transport-live = IN DIRETTA
 transport-live-opening = Connessione alla stazione
 transport-opening-track = Apertura del brano
+transport-waiting-disk = In attesa del disco
 transport-live-reconnecting = Il flusso è caduto; riconnessione in corso
 transport-live-dropped = Il flusso è sparito
 transport-live-jump = Torna alla diretta

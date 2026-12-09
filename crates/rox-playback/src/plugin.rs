@@ -6,7 +6,7 @@ use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rox_library::locator::PluginStream;
 use symphonia::core::io::MediaSource;
@@ -79,6 +79,7 @@ pub struct PluginSource {
     buf_start: u64,
     pos: u64,
     recovery: Option<Recovery>,
+    cursor: Option<Arc<AtomicU64>>,
 }
 
 impl PluginSource {
@@ -91,12 +92,25 @@ impl PluginSource {
             buf_start: 0,
             pos: 0,
             recovery: None,
+            cursor: None,
         }
     }
 
     pub fn with_recovery(mut self, recovery: Recovery) -> PluginSource {
         self.recovery = Some(recovery);
         self
+    }
+
+    /// Mirrors the read position, so the engine can see what the next read will ask for.
+    pub fn with_cursor(mut self, cursor: Arc<AtomicU64>) -> PluginSource {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    fn mirror(&self) {
+        if let Some(cursor) = &self.cursor {
+            cursor.store(self.pos, Ordering::Relaxed);
+        }
     }
 
     fn head(&self) -> u64 {
@@ -228,6 +242,7 @@ impl Read for PluginSource {
         let n = out.len().min(self.buf.len() - off);
         out[..n].copy_from_slice(&self.buf[off..off + n]);
         self.pos += n as u64;
+        self.mirror();
 
         Ok(n)
     }
@@ -250,6 +265,7 @@ impl Seek for PluginSource {
 
         if target >= self.buf_start && target <= self.head() {
             self.pos = target;
+            self.mirror();
             return Ok(target);
         }
 
@@ -260,6 +276,7 @@ impl Seek for PluginSource {
         self.buf.clear();
         self.buf_start = target;
         self.pos = target;
+        self.mirror();
 
         Ok(target)
     }

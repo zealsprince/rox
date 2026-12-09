@@ -25,6 +25,17 @@ pub fn live_buffer_cap() -> usize {
     usize::try_from(cap).unwrap_or(usize::MAX)
 }
 
+/// Local read-ahead holds the playing track and the next in memory, and this caps the two together.
+/// The same share and floor as the live buffer.
+pub fn read_ahead_cap() -> u64 {
+    static CAP: OnceLock<u64> = OnceLock::new();
+
+    *CAP.get_or_init(|| match total() {
+        Some(total) => share_of(total),
+        None => CAP_UNKNOWN,
+    })
+}
+
 fn share_of(total: u64) -> u64 {
     ((total as f64 * LIVE_BUFFER_SHARE) as u64).max(MIN_CAP)
 }
@@ -112,6 +123,11 @@ mod tests {
         if let Some(total) = total() {
             assert!(live_buffer_cap() as u64 <= total);
         }
+    }
+
+    #[test]
+    fn read_ahead_takes_the_live_buffers_share() {
+        assert_eq!(read_ahead_cap(), live_buffer_cap() as u64);
     }
 
     #[cfg(target_os = "linux")]

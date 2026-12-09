@@ -2201,6 +2201,7 @@ impl Player {
                 gains,
                 spans,
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
+                read_ahead: Default::default(),
                 opener: crate::openers::current(),
             },
             queue,

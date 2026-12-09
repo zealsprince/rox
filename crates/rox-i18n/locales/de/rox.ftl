@@ -4761,6 +4761,7 @@ transport-favourite-remove = Aus Favoriten entfernen
 transport-live = LIVE
 transport-live-opening = Verbindung zum Sender wird aufgebaut
 transport-opening-track = Titel wird geöffnet
+transport-waiting-disk = Warten auf den Datenträger
 transport-live-reconnecting = Der Stream ist abgerissen; neuer Verbindungsversuch
 transport-live-dropped = Der Stream ist weg
 transport-live-jump = Zum Live-Punkt springen

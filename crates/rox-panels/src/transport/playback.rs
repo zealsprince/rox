@@ -1084,9 +1084,12 @@ impl TransportPanel {
         let playing = player.is_playing();
         let active = player.is_active();
 
-        let waiting = player
-            .stream_state()
-            .filter(|state| matches!(state, StreamState::Opening | StreamState::Reconnecting));
+        let waiting = player.stream_state().filter(|state| {
+            matches!(
+                state,
+                StreamState::Opening | StreamState::Reconnecting | StreamState::Waiting
+            )
+        });
 
         let opening = player.opening().is_some();
         let volume = player.volume();
@@ -1268,6 +1271,7 @@ impl TransportPanel {
                         Some(StreamState::Reconnecting) => {
                             rox_i18n::t!("transport-live-reconnecting")
                         }
+                        Some(StreamState::Waiting) => rox_i18n::t!("transport-waiting-disk"),
                         Some(_) => rox_i18n::t!("transport-live-opening"),
                         None if opening => rox_i18n::t!("transport-opening-track"),
                         None if playing => rox_i18n::t!("playback-pause"),

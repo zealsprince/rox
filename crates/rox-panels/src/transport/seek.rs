@@ -1005,7 +1005,9 @@ pub(crate) fn live_tint(stream: Option<StreamState>, paused: bool, t: f32) -> (g
     }
 
     match stream {
-        Some(StreamState::Opening) | Some(StreamState::Reconnecting) => (
+        Some(StreamState::Opening)
+        | Some(StreamState::Reconnecting)
+        | Some(StreamState::Waiting) => (
             palette::text_muted(),
             pulse(t, rox_core::settings::reduce_motion()),
         ),
@@ -1176,6 +1178,7 @@ fn live_mark(
     let tip = match stream {
         Some(StreamState::Opening) => Some(rox_i18n::t!("transport-live-opening")),
         Some(StreamState::Reconnecting) => Some(rox_i18n::t!("transport-live-reconnecting")),
+        Some(StreamState::Waiting) => Some(rox_i18n::t!("transport-waiting-disk")),
         Some(StreamState::Dropped) => Some(rox_i18n::t!("transport-live-dropped")),
         Some(StreamState::Live) | None => behind.then(|| rox_i18n::t!("transport-live-jump")),
     };

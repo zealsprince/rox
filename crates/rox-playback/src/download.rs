@@ -14,6 +14,11 @@ const READ_WAIT: Duration = Duration::from_secs(10);
 
 const TRAIL_POLL: Duration = Duration::from_millis(200);
 
+const HOLD_POLL: Duration = Duration::from_millis(25);
+
+/// How long a read waits before it says so. Shorter, and a seek on a healthy disk would flash it.
+pub const WAIT_SHOWN: Duration = Duration::from_millis(200);
+
 pub trait Buffered: Send + Sync {
     fn length(&self) -> u64;
 
@@ -24,10 +29,35 @@ pub trait Buffered: Send + Sync {
     fn hint(&self) -> &str;
 
     fn trail(&self, offset: u64, len: usize, stop: &AtomicBool) -> Option<Vec<u8>>;
+
+    /// True when a read of these bytes won't wait: they're in, or the download has failed and
+    /// the read would fail at once.
+    fn ready(&self, from: u64, to: u64) -> bool;
+
+    /// Moves the download to `at` if that byte isn't in or on its way.
+    fn prefer(&self, at: u64);
+
+    fn complete(&self) -> bool;
+}
+
+/// How long a read waits for bytes that haven't come in.
+pub enum Wait {
+    /// A stream: past this, the read fails and the caller's recovery takes over.
+    Bounded(Duration),
+    /// A local file: a slow disk is still the file, so the read waits for as long as it takes.
+    Held(Hold),
+}
+
+pub struct Hold {
+    /// Polled while waiting; true calls the read off with an error.
+    pub abort: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// True once a read has waited [`WAIT_SHOWN`], false when it ends.
+    pub on_wait: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 pub struct Download {
     inner: Arc<Inner>,
+    wait: Wait,
 }
 
 struct Inner {
@@ -105,6 +135,15 @@ impl Download {
         length: u64,
         hint: &str,
     ) -> Result<(Download, Arc<dyn Buffered>), String> {
+        Download::start_with(reader, length, hint, Wait::Bounded(READ_WAIT))
+    }
+
+    pub fn start_with(
+        reader: Box<dyn ReadAt>,
+        length: u64,
+        hint: &str,
+        wait: Wait,
+    ) -> Result<(Download, Arc<dyn Buffered>), String> {
         let inner = Arc::new(Inner {
             length,
             hint: hint.to_string(),
@@ -128,7 +167,7 @@ impl Download {
 
         let buffered: Arc<dyn Buffered> = inner.clone();
 
-        Ok((Download { inner }, buffered))
+        Ok((Download { inner, wait }, buffered))
     }
 }
 
@@ -228,16 +267,17 @@ impl ReadAt for Download {
             return Ok(Vec::new());
         }
 
-        let deadline = Instant::now() + READ_WAIT;
+        let began = Instant::now();
+        let mut shown = false;
         let mut state = inner.state.lock().map_err(|_| "the download is poisoned")?;
 
-        loop {
+        let answer = loop {
             if let Some((_, end)) = state.covering(offset) {
-                return Ok(state.slice(offset, end.min(offset + len as u64)));
+                break Ok(state.slice(offset, end.min(offset + len as u64)));
             }
 
             if let Some(failed) = &state.failed {
-                return Err(failed.clone());
+                break Err(failed.clone());
             }
 
             let coming = state
@@ -247,20 +287,43 @@ impl ReadAt for Download {
                 state.want = Some(offset);
             }
 
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(format!(
-                    "no bytes at {offset} within {}s",
-                    READ_WAIT.as_secs()
-                ));
-            }
+            let nap = match &self.wait {
+                Wait::Bounded(limit) => {
+                    let left = limit.saturating_sub(began.elapsed());
+                    if left.is_zero() {
+                        break Err(format!("no bytes at {offset} within {}s", limit.as_secs()));
+                    }
+
+                    left
+                }
+
+                Wait::Held(hold) => {
+                    if (hold.abort)() {
+                        break Err(format!("the read at {offset} was called off"));
+                    }
+
+                    if !shown && began.elapsed() >= WAIT_SHOWN {
+                        shown = true;
+                        (hold.on_wait)(true);
+                    }
+
+                    HOLD_POLL
+                }
+            };
 
             state = inner
                 .changed
-                .wait_timeout(state, left)
+                .wait_timeout(state, nap)
                 .map_err(|_| "the download is poisoned")?
                 .0;
+        };
+        drop(state);
+
+        if let (true, Wait::Held(hold)) = (shown, &self.wait) {
+            (hold.on_wait)(false);
         }
+
+        answer
     }
 }
 
@@ -282,6 +345,38 @@ impl Buffered for Inner {
 
     fn hint(&self) -> &str {
         &self.hint
+    }
+
+    fn ready(&self, from: u64, to: u64) -> bool {
+        let to = to.min(self.length);
+        if from >= to {
+            return true;
+        }
+
+        let Ok(state) = self.state.lock() else {
+            return true;
+        };
+
+        state.whole.is_some()
+            || state.failed.is_some()
+            || state.covering(from).is_some_and(|(_, end)| end >= to)
+    }
+
+    fn prefer(&self, at: u64) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+
+        let coming = state
+            .flight
+            .is_some_and(|(start, end)| start <= at && at < end);
+        if at < self.length && state.covering(at).is_none() && !coming {
+            state.want = Some(at);
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.state.lock().is_ok_and(|state| state.whole.is_some())
     }
 
     fn trail(&self, offset: u64, len: usize, stop: &AtomicBool) -> Option<Vec<u8>> {
@@ -549,6 +644,159 @@ mod tests {
             "no reads after the drop"
         );
         assert!(buffered.bytes().is_none());
+    }
+
+    /// Serves bytes below `open_until` and holds every read past it until released.
+    struct Gated {
+        bytes: Vec<u8>,
+        open_until: u64,
+        released: Arc<AtomicBool>,
+    }
+
+    impl ReadAt for Gated {
+        fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+            while offset >= self.open_until && !self.released.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+
+            let cap = match self.released.load(Ordering::Relaxed) {
+                true => self.bytes.len(),
+                false => self.open_until as usize,
+            };
+            let start = (offset as usize).min(cap);
+            let end = (start + len).min(cap);
+
+            Ok(self.bytes[start..end].to_vec())
+        }
+    }
+
+    fn gated(len: usize, open_until: u64) -> (Gated, Arc<AtomicBool>) {
+        let released = Arc::new(AtomicBool::new(false));
+        let gated = Gated {
+            bytes: pattern(len),
+            open_until,
+            released: Arc::clone(&released),
+        };
+
+        (gated, released)
+    }
+
+    fn hold(abort: Arc<AtomicBool>, seen: Arc<std::sync::Mutex<Vec<bool>>>) -> Wait {
+        Wait::Held(Hold {
+            abort: Arc::new(move || abort.load(Ordering::Relaxed)),
+            on_wait: Arc::new(move |waiting| seen.lock().unwrap().push(waiting)),
+        })
+    }
+
+    #[test]
+    fn a_bounded_read_gives_up_on_a_stall() {
+        let len = CHUNK * 4;
+        let (reader, _released) = gated(len, CHUNK as u64);
+        let (download, _) = Download::start_with(
+            Box::new(reader),
+            len as u64,
+            "flac",
+            Wait::Bounded(Duration::from_millis(50)),
+        )
+        .unwrap();
+
+        let err = download.read_at((CHUNK * 2) as u64, 10).unwrap_err();
+        assert!(err.starts_with("no bytes at"), "{err}");
+    }
+
+    #[test]
+    fn a_held_read_waits_out_the_stall_and_says_it_waited() {
+        let len = CHUNK * 4;
+        let (reader, released) = gated(len, CHUNK as u64);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let wait = hold(Arc::new(AtomicBool::new(false)), Arc::clone(&seen));
+        let (download, _) =
+            Download::start_with(Box::new(reader), len as u64, "flac", wait).unwrap();
+
+        // Several times the bounded limit above, and past the point the read says it's waiting.
+        let stall = Duration::from_millis(400);
+        std::thread::spawn(move || {
+            std::thread::sleep(stall);
+            released.store(true, Ordering::Relaxed);
+        });
+
+        let began = Instant::now();
+        let far = (CHUNK * 3 + 5) as u64;
+        assert_eq!(
+            download.read_at(far, 10).unwrap(),
+            pattern(len)[far as usize..][..10]
+        );
+
+        assert!(began.elapsed() >= stall, "the read really waited");
+        assert_eq!(*seen.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
+    fn a_held_read_that_comes_at_once_says_nothing() {
+        let len = CHUNK * 2;
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let wait = hold(Arc::new(AtomicBool::new(false)), Arc::clone(&seen));
+        let reader = Memory {
+            bytes: pattern(len),
+            reads: Arc::new(AtomicUsize::new(0)),
+            fail_after: usize::MAX,
+            delay: Duration::ZERO,
+        };
+        let (download, _) =
+            Download::start_with(Box::new(reader), len as u64, "flac", wait).unwrap();
+
+        assert_eq!(download.read_at(0, 10).unwrap(), pattern(len)[..10]);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_held_read_is_called_off_when_asked() {
+        let len = CHUNK * 4;
+        let (reader, _released) = gated(len, CHUNK as u64);
+        let abort = Arc::new(AtomicBool::new(false));
+        let wait = hold(Arc::clone(&abort), Default::default());
+        let (download, _) =
+            Download::start_with(Box::new(reader), len as u64, "flac", wait).unwrap();
+
+        let asked = Arc::clone(&abort);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            asked.store(true, Ordering::Relaxed);
+        });
+
+        let began = Instant::now();
+        let err = download.read_at((CHUNK * 3) as u64, 10).unwrap_err();
+        assert!(err.contains("called off"), "{err}");
+        assert!(began.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn ready_answers_for_bytes_in_and_prefer_moves_the_download() {
+        let len = CHUNK * 20;
+        let (download, buffered, _) = download_paced(len, usize::MAX, Duration::from_millis(5));
+        download.read_at(0, 1).unwrap();
+
+        let far = (CHUNK * 15) as u64;
+        buffered.prefer(far);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !buffered.ready(far, far + 10) {
+            assert!(Instant::now() < deadline, "the preferred bytes never came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            buffered.ranges().len() > 1 || buffered.complete(),
+            "the download jumped ahead: {:?}",
+            buffered.ranges()
+        );
+
+        assert!(
+            buffered.ready(len as u64, len as u64 + 5),
+            "past the end never waits"
+        );
+        wait_complete(&buffered);
+        assert!(buffered.ready(0, len as u64));
+        assert!(buffered.complete());
     }
 
     #[test]

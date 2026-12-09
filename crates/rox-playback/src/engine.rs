@@ -27,6 +27,7 @@ use crate::gain;
 use crate::http::StationInfo;
 use crate::icy::TitleSink;
 use crate::latency;
+use crate::local::{Ahead, LocalReader, ReadAhead};
 use crate::plugin::{Opener, PluginSource, Recovery};
 use crate::resample::Resampler;
 use crate::shared::{
@@ -80,6 +81,8 @@ pub enum Cmd {
         albums: bool,
     },
     SetLiveBuffer(u32),
+    /// Applies from the next track opened.
+    SetReadAhead(ReadAhead),
     SetGainRule(gain::GainRule),
     SwapOutput(Producer<f32>),
     Quit,
@@ -98,6 +101,12 @@ const MIN_NAP: StdDuration = StdDuration::from_millis(1);
 const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
 const SEEK_END_MARGIN_SECS: f64 = 0.1;
+
+/// How far past the decoder's next read a read-ahead track must be loaded before it decodes.
+/// Several packets of any codec here, so a packet never straddles bytes still on the disk.
+const GATE_BYTES: u64 = 128 * 1024;
+
+const GATE_NAP: StdDuration = StdDuration::from_millis(10);
 
 /// Decode thread only.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +137,31 @@ struct Source {
     opened_at: Option<Instant>,
     tape: Option<Arc<Tape>>,
     live_ext: String,
+    ahead: Option<Ahead>,
+    /// A seek a command called off while its bytes were on a stalled disk, tried again after.
+    owed_seek: Option<f64>,
+}
+
+/// The next local track, read into memory on its own thread while this one plays, so the gapless
+/// hand-off never waits on the disk.
+struct Prefetch {
+    idx: usize,
+    handle: std::thread::JoinHandle<Prefetched>,
+}
+
+enum Prefetched {
+    Loaded(Box<crate::local::Loaded>),
+    /// The mode doesn't read this file ahead.
+    Skipped,
+    /// Over what was left of the cap, or the open failed: the open tries again as usual.
+    Retry,
+}
+
+/// How a local file reaches the decoder.
+enum LocalPlan {
+    Direct,
+    Ahead(Box<crate::local::Loaded>),
+    Failed(String),
 }
 
 /// Integer math, so consecutive spans share a frame and splice exactly.
@@ -189,6 +223,12 @@ pub struct Engine {
     /// what is would reopen the one left.
     navigated: Option<usize>,
     live_buffer_secs: u32,
+    read_ahead: ReadAhead,
+    local_reader: LocalReader,
+    read_ahead_cap: u64,
+    prefetch: Option<Prefetch>,
+    stalled_since: Option<Instant>,
+    stall_shown: Option<usize>,
     opener: Option<Opener>,
     marks_rev: u64,
     marks_at: Instant,
@@ -220,6 +260,7 @@ pub struct StartQueue {
     pub gains: Vec<gain::ReplayGain>,
     pub spans: Vec<Option<Span>>,
     pub live_buffer_secs: u32,
+    pub read_ahead: ReadAhead,
     pub opener: Option<Opener>,
 }
 
@@ -239,6 +280,7 @@ impl Engine {
             gains,
             spans,
             live_buffer_secs,
+            read_ahead,
             opener,
         } = queue;
 
@@ -286,6 +328,12 @@ impl Engine {
             hung_up: None,
             navigated: None,
             live_buffer_secs: live_buffer_secs.max(LIVE_BUFFER_MIN_SECS),
+            read_ahead,
+            local_reader: crate::local::local_reader(),
+            read_ahead_cap: crate::memory::read_ahead_cap(),
+            prefetch: None,
+            stalled_since: None,
+            stall_shown: None,
             opener,
             marks_rev: 0,
             marks_at: Instant::now(),
@@ -474,6 +522,10 @@ impl Engine {
                             tape.set_cap_secs(secs);
                         }
                     }
+                    Cmd::SetReadAhead(mode) => {
+                        self.read_ahead = mode;
+                        self.prefetch = None;
+                    }
                     Cmd::SetGainRule(rule) => {
                         self.rule = rule;
 
@@ -528,6 +580,14 @@ impl Engine {
                 continue;
             }
 
+            if let Some(secs) = source.as_ref().and_then(|src| src.owed_seek) {
+                source = self.seek_to(source.take(), secs);
+                if source.as_ref().is_some_and(|src| src.owed_seek.is_some()) {
+                    self.nap(GATE_NAP);
+                }
+                continue;
+            }
+
             // Stale runahead already in the ring still plays: cutting the audible track mid-note would be worse.
             // Never while hung up, which would reconnect under a pause.
             if reopen_runahead && self.hung_up.is_none() {
@@ -565,12 +625,24 @@ impl Engine {
             self.pending.clear();
             self.pending_pos = 0;
 
+            self.tend_prefetch(source.as_ref());
+
             if self.fade_due(source.as_ref()) {
                 source = self.start_boundary_fade(source.take());
             }
 
             match source.as_mut() {
                 Some(src) => {
+                    // A read past the loaded bytes would block this thread, and with it every
+                    // command, for as long as the disk stalls.
+                    let fading_open = self.fade.as_ref().is_none_or(|f| f.src.gate_open());
+                    if !src.gate_open() || !fading_open {
+                        self.note_stall(true);
+                        self.nap(GATE_NAP);
+                        continue;
+                    }
+                    self.note_stall(false);
+
                     let device_rate = self.device_rate;
                     let mut more = src.next_chunk(device_rate, &mut self.pending);
 
@@ -705,8 +777,11 @@ impl Engine {
                 self.shared.publish_stream(i, StreamState::Opening);
             }
 
+            let local = self.local_plan(i);
+
             match Source::open_titled(
                 &self.queue[i],
+                local,
                 self.device_rate,
                 self.spans[i],
                 on_title,
@@ -749,6 +824,123 @@ impl Engine {
         }
 
         None
+    }
+
+    fn local_plan(&mut self, i: usize) -> LocalPlan {
+        let Locator::Local(path) = &self.queue[i] else {
+            return LocalPlan::Direct;
+        };
+
+        if let Some(prefetch) = self.prefetch.take().filter(|p| p.idx == i) {
+            match prefetch.handle.join() {
+                Ok(Prefetched::Loaded(loaded)) => return LocalPlan::Ahead(loaded),
+                Ok(Prefetched::Skipped) => return LocalPlan::Direct,
+                Ok(Prefetched::Retry) | Err(_) => {}
+            }
+        }
+
+        if !self.read_ahead.applies(path) {
+            return LocalPlan::Direct;
+        }
+
+        let loaded = crate::local::load(
+            path,
+            self.read_ahead_cap,
+            &self.local_reader,
+            Arc::clone(&self.shared.interrupt),
+            self.on_wait(i),
+        );
+
+        match loaded {
+            Ok(Some(loaded)) => LocalPlan::Ahead(Box::new(loaded)),
+            Ok(None) => LocalPlan::Direct,
+            Err(e) => LocalPlan::Failed(e.to_string()),
+        }
+    }
+
+    fn note_stall(&mut self, stalled: bool) {
+        if !stalled {
+            self.stalled_since = None;
+            if let Some(idx) = self.stall_shown.take() {
+                self.shared.publish_waiting(idx, false);
+            }
+
+            return;
+        }
+
+        let since = *self.stalled_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= crate::download::WAIT_SHOWN {
+            self.shared.publish_waiting(self.idx, true);
+            self.stall_shown = Some(self.idx);
+        }
+    }
+
+    fn on_wait(&self, i: usize) -> Arc<dyn Fn(bool) + Send + Sync> {
+        let shared = Arc::clone(&self.shared);
+        Arc::new(move |waiting| shared.publish_waiting(i, waiting))
+    }
+
+    /// Starts the next track's read-ahead once this one is all in memory, and drops one the queue
+    /// has moved away from.
+    fn tend_prefetch(&mut self, source: Option<&Source>) {
+        // A fading track still holds its bytes, so it counts against the cap with the playing one.
+        let fading = self
+            .fade
+            .as_ref()
+            .and_then(|fade| fade.src.ahead.as_ref())
+            .map_or(0, |ahead| ahead.length);
+
+        let budget = source
+            .and_then(|src| src.ahead.as_ref())
+            .filter(|ahead| ahead.buffered.complete())
+            .map(|ahead| {
+                self.read_ahead_cap
+                    .saturating_sub(ahead.length)
+                    .saturating_sub(fading)
+            });
+
+        let next = self
+            .next_pos()
+            .map(|p| self.order[p].idx)
+            .filter(|i| *i != self.idx);
+
+        let target = match (budget, next) {
+            (Some(budget), Some(i)) if self.read_ahead != ReadAhead::Never => {
+                match &self.queue[i] {
+                    Locator::Local(path) => Some((i, path.clone(), budget)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+
+        let Some((i, path, budget)) = target else {
+            self.prefetch = None;
+            return;
+        };
+        if self.prefetch.as_ref().is_some_and(|p| p.idx == i) {
+            return;
+        }
+
+        let mode = self.read_ahead;
+        let reader = Arc::clone(&self.local_reader);
+        let interrupt = Arc::clone(&self.shared.interrupt);
+        let on_wait = self.on_wait(i);
+
+        let spawned = std::thread::Builder::new()
+            .name("prefetch".into())
+            .spawn(move || {
+                if !mode.applies(&path) {
+                    return Prefetched::Skipped;
+                }
+
+                match crate::local::load(&path, budget, &reader, interrupt, on_wait) {
+                    Ok(Some(loaded)) => Prefetched::Loaded(Box::new(loaded)),
+                    Ok(None) | Err(_) => Prefetched::Retry,
+                }
+            });
+
+        self.prefetch = spawned.ok().map(|handle| Prefetch { idx: i, handle });
     }
 
     fn adopt(&mut self, p: usize, info: TrackInfo, start: u64, after: u64) {
@@ -1069,8 +1261,8 @@ impl Engine {
         }
 
         let landed = match reopened.as_mut() {
-            Some((src, _, _)) => src.seek(secs),
-            None => source.as_mut().and_then(|src| src.seek(secs)),
+            Some((src, _, _)) => src.seek_owing(secs),
+            None => source.as_mut().and_then(|src| src.seek_owing(secs)),
         };
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
@@ -2018,6 +2210,7 @@ impl Source {
     ) -> Result<(Source, TrackInfo), String> {
         let (source, info, _) = Source::open_titled(
             locator,
+            LocalPlan::Direct,
             device_rate,
             span,
             crate::icy::no_titles(),
@@ -2035,6 +2228,7 @@ impl Source {
     #[allow(clippy::too_many_arguments)]
     fn open_titled(
         locator: &Locator,
+        local: LocalPlan,
         device_rate: u32,
         span: Option<Span>,
         on_title: TitleSink,
@@ -2050,10 +2244,28 @@ impl Source {
 
         let mut stated_secs = None;
 
+        let mut ahead = None;
+
         let (mss, hint, origin, station, tape, live_ext) = match locator {
             Locator::Local(path) => {
-                let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-                let mss = MediaSourceStream::new(Box::new(file), Default::default());
+                let mss = match local {
+                    LocalPlan::Direct => {
+                        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                        MediaSourceStream::new(Box::new(file), Default::default())
+                    }
+
+                    LocalPlan::Ahead(loaded) => {
+                        let crate::local::Loaded {
+                            source,
+                            ahead: held,
+                        } = *loaded;
+                        (on_buffer)(Arc::downgrade(&held.buffered));
+                        ahead = Some(held);
+                        MediaSourceStream::new(Box::new(source), Default::default())
+                    }
+
+                    LocalPlan::Failed(e) => return Err(e),
+                };
 
                 let mut hint = Hint::new();
                 if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -2176,6 +2388,7 @@ impl Source {
         )?;
         let mut source = source;
         source.live_ext = live_ext;
+        source.ahead = ahead;
 
         Ok((source, info, station))
     }
@@ -2335,6 +2548,8 @@ impl Source {
             opened_at: remote.then_some(began),
             tape,
             live_ext: String::new(),
+            ahead: None,
+            owed_seek: None,
         };
 
         if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
@@ -2528,7 +2743,55 @@ impl Source {
         self.seek(a as f64 / self.device_rate as f64)
     }
 
+    /// False while the decoder's next read would wait on the disk, or a seek is still owed.
+    fn gate_open(&self) -> bool {
+        if self.owed_seek.is_some() {
+            return false;
+        }
+        let Some(ahead) = &self.ahead else {
+            return true;
+        };
+
+        let at = ahead.cursor.load(Ordering::Relaxed);
+        if ahead.buffered.ready(at, at + GATE_BYTES) {
+            return true;
+        }
+
+        ahead.buffered.prefer(at);
+        false
+    }
+
+    /// A seek a command calls off is owed rather than lost, so it lands once the bytes come in.
+    fn seek_owing(&mut self, secs: f64) -> Option<f64> {
+        let landed = self.seek(secs);
+
+        let called_off = self
+            .ahead
+            .as_ref()
+            .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed));
+        self.owed_seek = (landed.is_none() && called_off).then_some(secs);
+
+        landed
+    }
+
     fn seek(&mut self, secs: f64) -> Option<f64> {
+        // Only a seek may be called off by a command: a packet read cut short would leave the
+        // decoder mid-frame.
+        if let Some(ahead) = &self.ahead {
+            ahead.called_off.store(false, Ordering::Relaxed);
+            ahead.armed.store(true, Ordering::Relaxed);
+        }
+
+        let landed = self.seek_unarmed(secs);
+
+        if let Some(ahead) = &self.ahead {
+            ahead.armed.store(false, Ordering::Relaxed);
+        }
+
+        landed
+    }
+
+    fn seek_unarmed(&mut self, secs: f64) -> Option<f64> {
         let secs = self.inside_track(secs);
         let Some(span) = self.span else {
             let landed = self.seek_file(secs)?;
@@ -5121,23 +5384,28 @@ mod tests {
 
     impl Running {
         fn start(locators: Vec<Locator>) -> Running {
-            Running::boot(locators, None)
+            Running::boot(locators, None, |_| {})
         }
 
         fn restored(locators: Vec<Locator>, fake: Arc<crate::http::testing::Fake>) -> Running {
-            Running::boot(locators, Some(fake))
+            Running::boot(locators, Some(fake), |_| {})
+        }
+
+        fn configured(locators: Vec<Locator>, configure: impl FnOnce(&mut Engine)) -> Running {
+            Running::boot(locators, None, configure)
         }
 
         fn boot(
             locators: Vec<Locator>,
             paused: Option<Arc<crate::http::testing::Fake>>,
+            configure: impl FnOnce(&mut Engine),
         ) -> Running {
             let shared = Arc::new(Shared::new(locators.len()));
             shared.flush_ack.store(u64::MAX, Ordering::Release);
             shared.playing.store(paused.is_none(), Ordering::Relaxed);
             let (producer, consumer) = rtrb::RingBuffer::<f32>::new(8192);
             let (tx, rx) = mpsc::channel::<Cmd>();
-            let engine = Engine::new(
+            let mut engine = Engine::new(
                 StartQueue {
                     locators,
                     ..StartQueue::default()
@@ -5147,6 +5415,7 @@ mod tests {
                 48_000,
                 rx,
             );
+            configure(&mut engine);
 
             let decode = std::thread::spawn(move || match paused {
                 Some(fake) => crate::http::testing::with_transport(fake, || engine.run()),
@@ -5731,5 +6000,581 @@ mod tests {
         assert!(err.contains("static message"), "{err}");
 
         assert_eq!(guard_decode("decode", path, || 7).ok(), Some(7));
+    }
+
+    /// Counts the opens the engine asks of its local reader.
+    fn counting_reader(opens: Arc<std::sync::atomic::AtomicUsize>) -> LocalReader {
+        let plain = crate::local::local_reader();
+
+        Arc::new(move |path| {
+            opens.fetch_add(1, Ordering::Relaxed);
+            plain(path)
+        })
+    }
+
+    #[test]
+    fn read_ahead_never_keeps_the_plain_file_open() {
+        let fx = Fixtures::new("read-ahead-never");
+        let path = fx.wav("tone.wav", 1.0);
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.local_reader = counting_reader(Arc::clone(&opens));
+        let (src, _, _) = e.open_file_at(0).expect("it opens");
+
+        assert_eq!(
+            opens.load(Ordering::Relaxed),
+            0,
+            "the read-ahead path never ran"
+        );
+        assert!(src.ahead.is_none());
+        assert!(e.shared.buffered(0).is_none(), "nothing published");
+    }
+
+    #[test]
+    fn a_read_ahead_open_reads_the_same_track_as_the_file() {
+        let fx = Fixtures::new("read-ahead-same");
+        let path = fx.wav("tone.wav", 2.0);
+        let (mut file, file_info) = Source::open(&local(&path), 48_000, None).expect("it opens");
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.read_ahead = ReadAhead::Always;
+        let (mut ahead, _, info) = e.open_file_at(0).expect("it opens");
+
+        assert!(ahead.ahead.is_some(), "read into memory");
+        assert_eq!(info.num_frames, file_info.num_frames);
+        assert_eq!(drain_source(&mut ahead), drain_source(&mut file));
+
+        let buffered = e.shared.buffered(0).expect("the loaded range is published");
+        wait_for("the read-ahead to finish", || buffered.complete());
+        assert_eq!(
+            buffered.ranges(),
+            vec![(0, std::fs::metadata(&path).unwrap().len())]
+        );
+    }
+
+    #[test]
+    fn a_read_ahead_seek_lands_where_the_files_does() {
+        let fx = Fixtures::new("read-ahead-seek");
+        let path = fx.wav("tone.wav", 3.0);
+        let (mut file, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.read_ahead = ReadAhead::Always;
+        let (mut ahead, _, _) = e.open_file_at(0).expect("it opens");
+
+        assert_eq!(ahead.seek(2.25), file.seek(2.25));
+        assert_eq!(drain_source(&mut ahead), drain_source(&mut file));
+        assert_eq!(ahead.seek(0.5), file.seek(0.5), "and back");
+        assert_eq!(drain_source(&mut ahead), drain_source(&mut file));
+    }
+
+    #[test]
+    fn a_file_over_the_cap_reads_from_disk() {
+        let fx = Fixtures::new("read-ahead-cap");
+        let path = fx.wav("tone.wav", 1.0);
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.read_ahead = ReadAhead::Always;
+        e.read_ahead_cap = 1024;
+        let (mut src, _, _) = e.open_file_at(0).expect("it opens");
+
+        assert!(src.ahead.is_none());
+        assert!(e.shared.buffered(0).is_none());
+        assert!(!drain_source(&mut src).is_empty(), "and still plays");
+    }
+
+    #[test]
+    fn a_missing_file_under_read_ahead_skips_the_way_it_always_has() {
+        let fx = Fixtures::new("read-ahead-missing");
+        let gone = fx.missing("gone.wav");
+        let there = fx.wav("there.wav", 0.5);
+
+        let mut e = engine_over(vec![local(&gone), local(&there)]);
+        e.read_ahead = ReadAhead::Always;
+        let (_, at, _) = e.open_file_at(0).expect("the second opens");
+
+        assert_eq!(at, 1, "the missing file was stepped over");
+    }
+
+    #[test]
+    fn the_read_ahead_command_applies_from_the_next_open() {
+        let fx = Fixtures::new("read-ahead-cmd");
+        let path = fx.wav("tone.wav", 0.5);
+
+        let mut run = Running::start(vec![local(&path), local(&path)]);
+        run.tx.send(Cmd::SetReadAhead(ReadAhead::Always)).unwrap();
+
+        let shared = Arc::clone(&run.shared);
+        let mut seen = false;
+        wait_for("the second track to open", || {
+            run.pump();
+            seen |= shared.buffered(1).is_some();
+            seen || shared.ended.load(Ordering::Relaxed)
+        });
+
+        assert!(seen, "the second open went through memory");
+        run.quit();
+    }
+
+    /// Notes how far playback had got the first time each file was opened for reading ahead.
+    fn watching_reader(
+        shared: Arc<Shared>,
+        opens: Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    ) -> LocalReader {
+        let plain = crate::local::local_reader();
+
+        Arc::new(move |path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let heard = shared.frames_consumed.load(Ordering::Relaxed);
+            opens.lock().unwrap().push((name, heard));
+
+            plain(path)
+        })
+    }
+
+    fn opens_of(opens: &std::sync::Mutex<Vec<(String, u64)>>, name: &str) -> Vec<u64> {
+        let opens = opens.lock().unwrap();
+        opens
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, heard)| *heard)
+            .collect()
+    }
+
+    #[test]
+    fn the_next_track_is_read_ahead_long_before_this_one_ends() {
+        let fx = Fixtures::new("prefetch-gapless");
+        let (a, b) = (fx.wav("a.wav", 1.0), fx.wav("b.wav", 0.5));
+        let opens = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let watched = Arc::clone(&opens);
+        let mut run = Running::configured(vec![local(&a), local(&b)], move |e| {
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = watching_reader(Arc::clone(&e.shared), watched);
+        });
+        run.play_out();
+
+        let b_opens = opens_of(&opens, "b.wav");
+        assert_eq!(b_opens.len(), 1, "one open, by the prefetch: {b_opens:?}");
+        // The ring holds 4096 frames, so an open at the end of a would come past 43,904 heard.
+        assert!(
+            b_opens[0] < 24_000,
+            "opened at {} frames into a",
+            b_opens[0]
+        );
+        assert_eq!(run.samples / 2, 72_000, "both tracks, every frame");
+        run.quit();
+    }
+
+    #[test]
+    fn a_crossfade_takes_the_prefetched_track_too() {
+        let fx = Fixtures::new("prefetch-fade");
+        let (a, b) = (fx.wav("a.wav", 1.0), fx.wav("b.wav", 1.0));
+        let opens = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let watched = Arc::clone(&opens);
+        let mut run = Running::configured(vec![local(&a), local(&b)], move |e| {
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = watching_reader(Arc::clone(&e.shared), watched);
+            e.fade_secs = 0.2;
+        });
+
+        let shared = Arc::clone(&run.shared);
+        let mut faded = false;
+        wait_for("the queue to play out", || {
+            run.pump();
+            faded |= shared.fade_len.load(Ordering::Relaxed) > 0;
+            shared.ended.load(Ordering::Relaxed)
+        });
+
+        assert!(faded, "the boundary crossfaded");
+        let b_opens = opens_of(&opens, "b.wav");
+        assert_eq!(b_opens.len(), 1, "the fade opened nothing new: {b_opens:?}");
+        assert!(
+            b_opens[0] < 24_000,
+            "opened at {} frames into a",
+            b_opens[0]
+        );
+        run.quit();
+    }
+
+    fn prefetched_idx(e: &Engine) -> Option<usize> {
+        e.prefetch.as_ref().map(|p| p.idx)
+    }
+
+    fn opened_ahead(e: &mut Engine) -> Option<Source> {
+        let source = e.open_at(0);
+        let buffered = source
+            .as_ref()
+            .and_then(|src| src.ahead.as_ref())
+            .map(|ahead| Arc::clone(&ahead.buffered))
+            .expect("read ahead");
+        wait_for("the first track to load", || buffered.complete());
+
+        source
+    }
+
+    #[test]
+    fn the_prefetch_follows_the_queue_through_edits() {
+        let fx = Fixtures::new("prefetch-edits");
+        let tracks: Vec<_> = ["a.wav", "b.wav", "c.wav", "d.wav"]
+            .iter()
+            .map(|name| local(fx.wav(name, 0.25)))
+            .collect();
+
+        let mut e = engine_over(tracks);
+        e.read_ahead = ReadAhead::Always;
+        let source = opened_ahead(&mut e);
+
+        e.tend_prefetch(source.as_ref());
+        assert_eq!(prefetched_idx(&e), Some(1));
+
+        e.remove(1);
+        e.tend_prefetch(source.as_ref());
+        assert_eq!(prefetched_idx(&e), Some(2), "a removal moves it on");
+
+        e.move_entry(3, Some(0));
+        e.tend_prefetch(source.as_ref());
+        assert_eq!(prefetched_idx(&e), Some(3), "a reorder moves it on");
+
+        let source = e.skip_to(source, e.find(2).unwrap(), false, None);
+        e.tend_prefetch(source.as_ref());
+        assert_eq!(
+            prefetched_idx(&e),
+            None,
+            "a skip to the last track leaves nothing next"
+        );
+
+        e.read_ahead = ReadAhead::Never;
+        let source = e.skip_to(source, 0, false, None);
+        e.tend_prefetch(source.as_ref());
+        assert_eq!(prefetched_idx(&e), None, "and never under Never");
+    }
+
+    #[test]
+    fn the_prefetch_stays_inside_the_cap_with_the_playing_track() {
+        let fx = Fixtures::new("prefetch-cap");
+        let (a, b) = (fx.wav("a.wav", 0.5), fx.wav("b.wav", 0.5));
+        let size = std::fs::metadata(&a).unwrap().len();
+
+        let mut e = engine_over(vec![local(&a), local(&b)]);
+        e.read_ahead = ReadAhead::Always;
+        e.read_ahead_cap = size * 2 - 1;
+        let source = opened_ahead(&mut e);
+
+        e.tend_prefetch(source.as_ref());
+        let handle = e.prefetch.take().expect("a prefetch ran").handle;
+        assert!(
+            matches!(handle.join(), Ok(Prefetched::Retry)),
+            "both tracks don't fit, so the next waits for its own open"
+        );
+
+        let (next, _, _) = e.open_file_at(1).expect("it opens");
+        assert!(next.ahead.is_some(), "on its own, it fits");
+    }
+
+    /// Holds every read that starts in `stall` until released, the way a network mount holds a
+    /// read it can't answer. The tail stays readable: every open reads it for trailing tags.
+    struct StalledFile {
+        bytes: Vec<u8>,
+        stall: std::ops::Range<u64>,
+        released: Arc<AtomicBool>,
+    }
+
+    impl crate::plugin::ReadAt for StalledFile {
+        fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+            while self.stall.contains(&offset) && !self.released.load(Ordering::Relaxed) {
+                std::thread::sleep(StdDuration::from_millis(2));
+            }
+
+            let cap = match self.released.load(Ordering::Relaxed) || offset >= self.stall.end {
+                true => self.bytes.len(),
+                false => self.stall.start as usize,
+            };
+            let start = (offset as usize).min(cap);
+            let end = (start + len).min(cap);
+
+            Ok(self.bytes[start..end].to_vec())
+        }
+    }
+
+    /// Stalls the named file from `from` to near its end; every other file reads as usual.
+    fn stalling_reader(name: &'static str, from: u64, released: Arc<AtomicBool>) -> LocalReader {
+        let plain = crate::local::local_reader();
+
+        Arc::new(move |path| {
+            if path.file_name().is_none_or(|n| n != name) {
+                return plain(path);
+            }
+
+            let bytes = std::fs::read(path)?;
+            let length = bytes.len() as u64;
+            let stalled = StalledFile {
+                bytes,
+                stall: from..length.saturating_sub(4096),
+                released: Arc::clone(&released),
+            };
+
+            Ok((Box::new(stalled) as Box<dyn crate::plugin::ReadAt>, length))
+        })
+    }
+
+    /// A 4 s track that stalls about 1.5 s in, then a short one after it.
+    fn stalled_run(fx: &Fixtures) -> (Running, Arc<AtomicBool>) {
+        stalled_run_over(fx.wav("a.wav", 4.0), fx)
+    }
+
+    fn stalled_run_over(a: PathBuf, fx: &Fixtures) -> (Running, Arc<AtomicBool>) {
+        let b = fx.wav("b.wav", 0.25);
+        let released = Arc::new(AtomicBool::new(false));
+
+        let name: &'static str = match a.extension().and_then(|e| e.to_str()) {
+            Some("flac") => "a.flac",
+            _ => "a.wav",
+        };
+        let reader = stalling_reader(name, 300_000, Arc::clone(&released));
+        let run = Running::configured(vec![local(&a), local(&b)], move |e| {
+            e.read_ahead = ReadAhead::Always;
+            e.local_reader = reader;
+        });
+
+        (run, released)
+    }
+
+    fn wait_until_waiting(run: &mut Running) {
+        let shared = Arc::clone(&run.shared);
+        wait_for("the waiting state", || {
+            run.pump();
+            shared.stream_state(0) == Some(StreamState::Waiting)
+        });
+    }
+
+    /// What the Player does for a command that answers now: raise the flag, then send.
+    fn send_now(run: &Running, cmd: Cmd) {
+        run.shared.interrupt();
+        run.tx.send(cmd).expect("the engine is listening");
+    }
+
+    fn answered_within(what: &str, limit: StdDuration, mut done: impl FnMut() -> bool) {
+        let began = Instant::now();
+        wait_for(what, &mut done);
+
+        let took = began.elapsed();
+        assert!(took < limit, "{what} took {took:?}");
+    }
+
+    #[test]
+    fn a_stalled_disk_still_answers_pause_and_next() {
+        let fx = Fixtures::new("stall-commands");
+        let (mut run, released) = stalled_run(&fx);
+        wait_until_waiting(&mut run);
+
+        let heard = run.samples / 2;
+        assert!(heard < 192_000, "stalled partway, at {heard} frames");
+
+        let shared = Arc::clone(&run.shared);
+        send_now(&run, Cmd::TogglePause);
+        answered_within("the pause", StdDuration::from_millis(100), || {
+            !shared.playing.load(Ordering::Relaxed)
+        });
+
+        send_now(&run, Cmd::Next);
+        answered_within("the skip", StdDuration::from_millis(100), || {
+            shared.tracks.lock().unwrap()[1].is_some()
+        });
+
+        wait_for("the waiting state to clear", || {
+            shared.stream_state(0).is_none()
+        });
+        released.store(true, Ordering::Relaxed);
+        run.quit();
+    }
+
+    #[test]
+    fn the_waiting_state_clears_when_the_bytes_come_in() {
+        let fx = Fixtures::new("stall-clears");
+        let (mut run, released) = stalled_run(&fx);
+        wait_until_waiting(&mut run);
+
+        released.store(true, Ordering::Relaxed);
+        let shared = Arc::clone(&run.shared);
+        wait_for("the waiting state to clear", || {
+            run.pump();
+            shared.stream_state(0).is_none()
+        });
+
+        run.play_out();
+        assert_eq!(run.samples / 2, 204_000, "nothing lost across the stall");
+        run.quit();
+    }
+
+    /// A FLAC seek reads the stalled bytes, so the command calls it off and the loop owes it.
+    #[test]
+    fn a_seek_into_bytes_not_loaded_keeps_the_commands_moving() {
+        let fx = Fixtures::new("stall-seek");
+        let a = flac_fixture(&fx, "a.flac", 4.0);
+        let (mut run, released) = stalled_run_over(a, &fx);
+        wait_until_waiting(&mut run);
+
+        run.tx.send(Cmd::Seek(3.5)).unwrap();
+        // Long enough for the seek to be waiting on the stalled bytes before the pause comes.
+        std::thread::sleep(StdDuration::from_millis(300));
+
+        let shared = Arc::clone(&run.shared);
+        send_now(&run, Cmd::TogglePause);
+        answered_within(
+            "the pause after the seek",
+            StdDuration::from_millis(100),
+            || !shared.playing.load(Ordering::Relaxed),
+        );
+
+        released.store(true, Ordering::Relaxed);
+        send_now(&run, Cmd::TogglePause);
+        wait_for("playback from the seek", || {
+            run.pump();
+            shared
+                .position(48_000)
+                .is_some_and(|(track, secs)| track == 0 && secs > 3.5)
+        });
+
+        run.play_out();
+        run.quit();
+    }
+
+    /// A FLAC file of verbatim frames, enough of the format for a decoder to seek in: a seek with
+    /// no seek table searches the file, reading as it goes.
+    fn flac_fixture(fx: &Fixtures, name: &str, secs: f64) -> PathBuf {
+        const BLOCK: usize = 4096;
+        let rate = 48_000u32;
+        let frames = (secs * rate as f64) as usize;
+
+        fn crc8(bytes: &[u8]) -> u8 {
+            bytes.iter().fold(0u8, |mut crc, b| {
+                crc ^= b;
+                for _ in 0..8 {
+                    crc = if crc & 0x80 != 0 {
+                        (crc << 1) ^ 0x07
+                    } else {
+                        crc << 1
+                    };
+                }
+                crc
+            })
+        }
+
+        fn crc16(bytes: &[u8]) -> u16 {
+            bytes.iter().fold(0u16, |mut crc, b| {
+                crc ^= (*b as u16) << 8;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000 != 0 {
+                        (crc << 1) ^ 0x8005
+                    } else {
+                        crc << 1
+                    };
+                }
+                crc
+            })
+        }
+
+        fn utf8(n: u32, out: &mut Vec<u8>) {
+            match n {
+                0..=0x7f => out.push(n as u8),
+                0x80..=0x7ff => out.extend([0xc0 | (n >> 6) as u8, 0x80 | (n & 0x3f) as u8]),
+                _ => out.extend([
+                    0xe0 | (n >> 12) as u8,
+                    0x80 | ((n >> 6) & 0x3f) as u8,
+                    0x80 | (n & 0x3f) as u8,
+                ]),
+            }
+        }
+
+        let mut out = b"fLaC".to_vec();
+        out.extend([0x80, 0, 0, 34]);
+        out.extend((BLOCK as u16).to_be_bytes());
+        out.extend((BLOCK as u16).to_be_bytes());
+        out.extend([0; 6]);
+        // 20 bits of rate, 3 of channels less one, 5 of bits per sample less one, 36 of length.
+        let packed: u64 = ((rate as u64) << 44) | (1 << 41) | (15 << 36) | frames as u64;
+        out.extend(packed.to_be_bytes());
+        out.extend([0; 16]);
+
+        for (n, start) in (0..frames).step_by(BLOCK).enumerate() {
+            let len = BLOCK.min(frames - start);
+            let mut frame = vec![0xff, 0xf8];
+            let size_code = if len == BLOCK { 0xc0 } else { 0x70 };
+            frame.push(size_code | 0x0a);
+            frame.push(0x18);
+            utf8(n as u32, &mut frame);
+            if len != BLOCK {
+                frame.extend(((len - 1) as u16).to_be_bytes());
+            }
+            frame.push(crc8(&frame));
+
+            for _channel in 0..2 {
+                frame.push(0x02);
+                for i in start..start + len {
+                    let t = i as f64 * 440.0 * std::f64::consts::TAU / rate as f64;
+                    frame.extend(((t.sin() * 8000.0) as i16).to_be_bytes());
+                }
+            }
+            let crc = crc16(&frame);
+            frame.extend(crc.to_be_bytes());
+            out.extend(frame);
+        }
+
+        let path = fx.0.join(name);
+        std::fs::write(&path, out).expect("writing the fixture");
+        path
+    }
+
+    #[test]
+    fn the_flac_fixture_decodes_and_seeks() {
+        let fx = Fixtures::new("flac-fixture");
+        let path = flac_fixture(&fx, "tone.flac", 1.5);
+
+        let (mut src, info) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        assert_eq!(info.num_frames, Some(72_000));
+        let landed = src.seek(1.0).expect("it seeks");
+        assert!((landed - 1.0).abs() < 0.1, "landed at {landed}");
+        assert!(!drain_source(&mut src).is_empty());
+    }
+
+    #[test]
+    fn a_seek_a_command_calls_off_is_owed_and_lands_later() {
+        let fx = Fixtures::new("owed-seek");
+        let path = flac_fixture(&fx, "tone.flac", 4.0);
+        let released = Arc::new(AtomicBool::new(false));
+
+        let mut e = engine_over(vec![local(&path)]);
+        e.read_ahead = ReadAhead::Always;
+        e.local_reader = stalling_reader("tone.flac", 400_000, Arc::clone(&released));
+        let (mut src, _, _) = e.open_file_at(0).expect("the head is in");
+
+        let buffered = src.ahead.as_ref().map(|a| Arc::clone(&a.buffered)).unwrap();
+        wait_for("the download to reach the stall", || {
+            buffered.ready(0, 400_000)
+        });
+
+        let interrupt = Arc::clone(&e.shared.interrupt);
+        let caller = std::thread::spawn(move || {
+            std::thread::sleep(StdDuration::from_millis(100));
+            interrupt.store(true, Ordering::Relaxed);
+        });
+
+        let began = Instant::now();
+        assert_eq!(src.seek_owing(3.5), None, "called off");
+        assert!(began.elapsed() < StdDuration::from_secs(2));
+        assert_eq!(src.owed_seek, Some(3.5));
+        assert!(!src.gate_open(), "nothing decodes while the seek is owed");
+        caller.join().unwrap();
+
+        e.shared.interrupt.store(false, Ordering::Relaxed);
+        released.store(true, Ordering::Relaxed);
+        let landed = src
+            .seek_owing(3.5)
+            .expect("it lands once the bytes come in");
+        assert!((landed - 3.5).abs() < 0.1, "landed at {landed}");
+        assert_eq!(src.owed_seek, None);
     }
 }

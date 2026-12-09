@@ -13,6 +13,7 @@ pub mod growing;
 pub mod http;
 pub mod icy;
 pub mod latency;
+pub mod local;
 pub mod memory;
 pub mod opus;
 pub mod output;

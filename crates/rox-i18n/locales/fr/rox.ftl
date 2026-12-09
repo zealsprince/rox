@@ -4847,6 +4847,7 @@ transport-favourite-remove = Retirer des favoris
 transport-live = EN DIRECT
 transport-live-opening = Connexion à la station
 transport-opening-track = Ouverture du morceau
+transport-waiting-disk = En attente du disque
 transport-live-reconnecting = Le flux a été coupé ; reconnexion
 transport-live-dropped = Le flux a disparu
 transport-live-jump = Revenir au direct

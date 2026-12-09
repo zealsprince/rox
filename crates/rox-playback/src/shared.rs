@@ -18,6 +18,8 @@ pub enum StreamState {
     Live,
     Reconnecting,
     Dropped,
+    /// A local file read into memory is waiting on a slow disk.
+    Waiting,
 }
 
 pub type StreamSink = Arc<dyn Fn(StreamState) + Send + Sync>;
@@ -281,6 +283,25 @@ impl Shared {
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 
+    /// Only a local track's empty slot takes the waiting state, so a stream's own state stands.
+    pub fn publish_waiting(&self, idx: usize, waiting: bool) {
+        let mut stream = self.stream.lock().unwrap();
+        let Some(slot) = stream.get_mut(idx) else {
+            return;
+        };
+
+        let next = match (waiting, *slot) {
+            (true, None) => Some(StreamState::Waiting),
+            (false, Some(StreamState::Waiting)) => None,
+            _ => return,
+        };
+        *slot = next;
+        drop(stream);
+
+        self.title_rev
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
     pub fn stream_state(&self, idx: usize) -> Option<StreamState> {
         self.stream.lock().unwrap().get(idx).copied().flatten()
     }
@@ -440,6 +461,25 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn waiting_marks_a_local_slot_and_clears_back_to_nothing() {
+        let shared = Shared::new(2);
+        shared.publish_waiting(0, true);
+        assert_eq!(shared.stream_state(0), Some(StreamState::Waiting));
+
+        shared.publish_waiting(0, false);
+        assert_eq!(shared.stream_state(0), None);
+
+        shared.publish_stream(1, StreamState::Reconnecting);
+        shared.publish_waiting(1, true);
+        shared.publish_waiting(1, false);
+        assert_eq!(
+            shared.stream_state(1),
+            Some(StreamState::Reconnecting),
+            "a stream keeps its own state"
+        );
+    }
 
     #[test]
     fn a_refusal_is_read_once() {

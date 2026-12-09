@@ -4854,6 +4854,7 @@ transport-favourite-remove = Quitar de favoritos
 transport-live = EN VIVO
 transport-live-opening = Conectando con la emisora
 transport-opening-track = Abriendo la pista
+transport-waiting-disk = Esperando al disco
 transport-live-reconnecting = Se cortó la emisión; reconectando
 transport-live-dropped = La emisión se perdió
 transport-live-jump = Ir al directo

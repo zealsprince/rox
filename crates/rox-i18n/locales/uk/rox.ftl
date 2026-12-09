@@ -4855,6 +4855,7 @@ transport-favourite-remove = Прибрати з улюбленого
 transport-live = ЕФІР
 transport-live-opening = Підключення до станції
 transport-opening-track = Відкриваємо трек
+transport-waiting-disk = Чекаємо на диск
 transport-live-reconnecting = Потік обірвався, триває перепідключення
 transport-live-dropped = Потік зник
 transport-live-jump = Перейти до ефіру

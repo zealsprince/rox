@@ -20,7 +20,7 @@ use rox_library::cue::TrackKey;
 use rox_library::folders::{Node, build_roots, node_at, sum_counts};
 use rox_library::projection::{FilterField, Projection};
 use rox_library::sort::natural_cmp;
-use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use serde::{Deserialize, Serialize};
 
@@ -2035,6 +2035,9 @@ impl FolderTreePanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.config.search, &this.search, window, cx)
+            }))
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,

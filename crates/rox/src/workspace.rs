@@ -49,7 +49,7 @@ use rox_core::settings::{
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::actions::{
-    CloseWindow, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback,
+    CloseWindow, FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback,
 };
 use rox_panel_api::openers::{PresetApply, Rebuilt};
 use rox_panel_api::panel::{self, AppState, Jumps, TabHosts, Tone};

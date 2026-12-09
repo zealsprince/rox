@@ -17,7 +17,7 @@ use rox_library::cue::{Origin, SourceId, TrackKey};
 use rox_library::projection::{FilterSet, Filterable, TrackFields, parse_query};
 use rox_library::store::TrackMeta;
 
-use rox_panel_api::actions::{QUEUE_UNDO_CONTEXT, Redo, Undo};
+use rox_panel_api::actions::{FocusSearch, QUEUE_UNDO_CONTEXT, Redo, Undo};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -1508,6 +1508,9 @@ impl QueuePanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.config.search, &this.search, window, cx)
+            }))
             .key_context(QUEUE_UNDO_CONTEXT)
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
                 this.state

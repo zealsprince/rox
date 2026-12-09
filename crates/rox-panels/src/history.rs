@@ -17,7 +17,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::listens::{Cursor, NeverOrder, TrackPlays};
 use rox_library::projection::{FilterSet, parse_query};
-use rox_panel_api::actions::JumpToPlaying;
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -1628,6 +1628,9 @@ impl HistoryPanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.config.search, &this.search, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if !this.search.read(cx).is_focused(window, cx) {

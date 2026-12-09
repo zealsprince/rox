@@ -12,6 +12,7 @@ use crate::panel::{self, AppState, PanelChrome, PanelSettings};
 use crate::panel_settings;
 use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::SharedQueryEvent;
+use rox_panel_api::actions::FocusSearch;
 use rox_panel_api::suggest;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -292,6 +293,9 @@ impl SearchPanel {
         let chips = crate::query::shared_query::filter_chips(&self.state.query, cx);
         let base = div()
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(true, &this.search, window, cx)
+            }))
             .size_full()
             .bg(palette::bg_root())
             .px(tokens::SPACE_SM);

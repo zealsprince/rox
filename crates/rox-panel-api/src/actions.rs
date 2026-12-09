@@ -9,7 +9,8 @@ actions!(
         TypeAheadNext,
         TypeAheadPrev,
         JumpToPlaying,
-        CloseWindow
+        CloseWindow,
+        FocusSearch
     ]
 );
 

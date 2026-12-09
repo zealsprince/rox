@@ -16,7 +16,7 @@ use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
-use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, LibraryWait};
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
@@ -4052,6 +4052,9 @@ impl LibraryPanel {
             .flex_col()
             .bg(palette::bg_panel())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.show_search, &this.search, window, cx)
+            }))
             .when_some(self.key_context(cx), |d, context| d.key_context(context))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);

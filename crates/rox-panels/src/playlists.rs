@@ -16,7 +16,7 @@ use gpui_component::{Icon, IconName, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use rox_panel_api::actions::{PLAYLISTS_UNDO_CONTEXT, Redo, Undo};
+use rox_panel_api::actions::{FocusSearch, PLAYLISTS_UNDO_CONTEXT, Redo, Undo};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -1691,6 +1691,9 @@ impl PlaylistsPanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.config.search, &this.search, window, cx)
+            }))
             .key_context(PLAYLISTS_UNDO_CONTEXT)
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
                 this.state

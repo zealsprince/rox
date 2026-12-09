@@ -17,7 +17,7 @@ use gpui_component::{Icon, Root};
 use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
+use crate::actions::{FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
 use rox_core::settings;
@@ -1973,6 +1973,8 @@ impl Render for PopoutHost {
                 .on_action(cx.listener(|this, _: &OpenPanelSettings, window, cx| {
                     this.panel_view.open_settings(window, cx);
                 }))
+                // The app-wide handler would raise the main window's search, away from this one.
+                .on_action(|_: &FocusSearch, _, _| {})
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()

@@ -35,6 +35,18 @@ pub struct SearchBox {
 
 impl EventEmitter<SearchEvent> for SearchBox {}
 
+/// FocusSearch from inside a panel lands in the panel's own box while it shows. With no box, or
+/// pressed again from the box, it goes on to the global search, which stays one more press away.
+pub fn focus_own(shown: bool, search: &Entity<SearchBox>, window: &mut Window, cx: &mut App) {
+    let focus = search.read(cx).focus_handle(cx);
+    if !shown || focus.is_focused(window) {
+        cx.propagate();
+        return;
+    }
+
+    window.focus(&focus);
+}
+
 impl SearchBox {
     pub fn new(
         placeholder: &'static str,
@@ -199,5 +211,271 @@ impl SearchBox {
                 }
             }))
             .child(input)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use gpui::{
+        Axis, EntityId, KeyBinding, Render, TestAppContext, VisualTestContext, WeakEntity, div,
+        prelude::*,
+    };
+    use rox_dock::{DockArea, DockItem, Panel, PanelEvent, PanelView, TabPanel};
+
+    use super::*;
+    use crate::actions::FocusSearch;
+    use crate::panel;
+
+    // Draws its box the way the grid panels do: in the tab strip when the strip carries it,
+    // as its own row otherwise.
+    struct Boxed {
+        focus: FocusHandle,
+        search: Entity<SearchBox>,
+        shown: bool,
+        tab_panel: Option<WeakEntity<TabPanel>>,
+        _dismissed: Subscription,
+    }
+
+    impl Boxed {
+        fn new(shown: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+            let search = cx.new(|cx| SearchBox::new("source-browser-search", "", window, cx));
+            let _dismissed =
+                cx.subscribe_in(&search, window, |this: &mut Self, _, event, window, _| {
+                    if let SearchEvent::Dismissed = event {
+                        window.focus(&this.focus);
+                    }
+                });
+
+            Boxed {
+                focus: cx.focus_handle(),
+                search,
+                shown,
+                tab_panel: None,
+                _dismissed,
+            }
+        }
+    }
+
+    impl EventEmitter<PanelEvent> for Boxed {}
+
+    impl Focusable for Boxed {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for Boxed {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let row = self.shown && panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
+
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                    focus_own(this.shown, &this.search, window, cx)
+                }))
+                .when(row, |d| {
+                    d.child(self.search.update(cx, |search, cx| search.element(cx)))
+                })
+        }
+    }
+
+    impl Panel for Boxed {
+        fn panel_name(&self) -> &'static str {
+            "Boxed"
+        }
+
+        fn title_suffix(
+            &mut self,
+            _: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> Option<impl IntoElement> {
+            self.shown
+                .then(|| self.search.update(cx, |search, cx| search.element(cx)))
+        }
+
+        fn on_added_to(
+            &mut self,
+            tabs: WeakEntity<TabPanel>,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) {
+            self.tab_panel = Some(tabs);
+        }
+    }
+
+    // Stands in for the workspace, whose handler raises the global search.
+    struct Host {
+        area: Entity<DockArea>,
+        global: Rc<Cell<usize>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("Workspace")
+                .on_action(cx.listener(|this, _: &FocusSearch, _, _| {
+                    this.global.set(this.global.get() + 1);
+                }))
+                .child(self.area.clone())
+        }
+    }
+
+    struct Layout {
+        tabbed: [Entity<Boxed>; 2],
+        alone: Entity<Boxed>,
+        bare: Entity<Boxed>,
+        global: Rc<Cell<usize>>,
+    }
+
+    fn layout(cx: &mut TestAppContext) -> (Layout, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.bind_keys([KeyBinding::new("ctrl-l", FocusSearch, Some("Workspace"))]);
+        });
+
+        let global = Rc::new(Cell::new(0));
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let area = cx.new(|cx| DockArea::new("area", None, window, cx));
+            let weak = area.downgrade();
+
+            let tabbed = [true, true].map(|shown| cx.new(|cx| Boxed::new(shown, window, cx)));
+            let alone = cx.new(|cx| Boxed::new(true, window, cx));
+            let bare = cx.new(|cx| Boxed::new(false, window, cx));
+
+            let group = |panels: Vec<Arc<dyn PanelView>>, window: &mut Window, cx: &mut App| {
+                DockItem::tabs(panels, &weak, window, cx)
+            };
+            let items = vec![
+                group(
+                    tabbed.iter().map(|p| Arc::new(p.clone()) as _).collect(),
+                    window,
+                    cx,
+                ),
+                group(vec![Arc::new(alone.clone())], window, cx),
+                group(vec![Arc::new(bare.clone())], window, cx),
+            ];
+            let center = DockItem::split(Axis::Vertical, items, &weak, window, cx);
+            area.update(cx, |area, cx| area.set_center(center, window, cx));
+
+            made = Some(Layout {
+                tabbed,
+                alone,
+                bare,
+                global: global.clone(),
+            });
+            // The box's input reads the window's root as a gpui-component Root.
+            let host = cx.new(|_| Host { area, global });
+            gpui_component::Root::new(host, window, cx)
+        });
+        cx.run_until_parked();
+
+        (made.expect("the window was built"), cx)
+    }
+
+    fn focus(panel: &Entity<Boxed>, cx: &mut VisualTestContext) {
+        let handle = cx.update(|_, cx| panel.read(cx).focus.clone());
+        cx.update(|window, _| window.focus(&handle));
+        cx.run_until_parked();
+    }
+
+    fn holds(panel: &Entity<Boxed>, cx: &mut VisualTestContext) -> (bool, bool) {
+        cx.update(|window, cx| {
+            let panel = panel.read(cx);
+            (
+                panel.focus.is_focused(window),
+                panel.search.read(cx).is_focused(window, cx),
+            )
+        })
+    }
+
+    fn id(panel: &Entity<Boxed>) -> EntityId {
+        panel.entity_id()
+    }
+
+    #[gpui::test]
+    fn a_row_box_takes_the_press_and_hands_the_next_one_on(cx: &mut TestAppContext) {
+        let (layout, cx) = layout(cx);
+        let alone = &layout.alone;
+        cx.update(|_, cx| {
+            let tabs = alone.read(cx).tab_panel.clone();
+            assert!(
+                panel::draws_own_header(&tabs, id(alone), cx),
+                "a lone tab draws its own row"
+            );
+        });
+
+        focus(alone, cx);
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(
+            holds(alone, cx),
+            (false, true),
+            "the panel's own box took focus"
+        );
+        assert_eq!(layout.global.get(), 0, "and the global search wasn't asked");
+
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(
+            layout.global.get(),
+            1,
+            "a second press goes on to the global search"
+        );
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            holds(alone, cx),
+            (true, false),
+            "escape hands focus back to the panel"
+        );
+    }
+
+    #[gpui::test]
+    fn a_strip_box_follows_the_active_tab(cx: &mut TestAppContext) {
+        let (layout, cx) = layout(cx);
+        let [shown, hidden] = &layout.tabbed;
+        cx.update(|_, cx| {
+            let tabs = shown.read(cx).tab_panel.clone();
+            assert!(
+                !panel::draws_own_header(&tabs, id(shown), cx),
+                "the strip carries the group"
+            );
+        });
+
+        focus(shown, cx);
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(
+            holds(shown, cx),
+            (false, true),
+            "the active tab's box took focus"
+        );
+        assert_eq!(holds(hidden, cx), (false, false), "and not the other tab's");
+        assert_eq!(layout.global.get(), 0);
+
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(
+            layout.global.get(),
+            1,
+            "a press from the strip box goes on too"
+        );
+    }
+
+    #[gpui::test]
+    fn a_panel_with_no_box_leaves_the_press_to_the_global_search(cx: &mut TestAppContext) {
+        let (layout, cx) = layout(cx);
+
+        focus(&layout.bare, cx);
+        cx.simulate_keystrokes("ctrl-l");
+        assert_eq!(layout.global.get(), 1);
+        assert_eq!(
+            holds(&layout.bare, cx),
+            (true, false),
+            "the panel kept focus here"
+        );
     }
 }

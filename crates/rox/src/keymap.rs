@@ -9,8 +9,8 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    CloseWindow, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback, TypeAheadNext,
-    TypeAheadPrev,
+    CloseWindow, FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback,
+    TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
@@ -23,9 +23,9 @@ use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
     BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue, CueClear, CueNext,
     CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
-    FillSortNames, FindDuplicates, FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize,
-    MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog,
-    OpenChat, OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
+    FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace, IncreaseFontSize, MeasureReplayGain,
+    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog, OpenChat,
+    OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,

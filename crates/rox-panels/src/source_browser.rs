@@ -19,7 +19,7 @@ use rox_core::settings::SyncedCollection;
 use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use rox_library::cue::{TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
-use rox_panel_api::actions::JumpToPlaying;
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::plugin_actions;
 use rox_panel_api::spin::Spinner;

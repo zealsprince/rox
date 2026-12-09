@@ -10,7 +10,6 @@ actions!(
         OpenHealth,
         OpenPowerSearch,
         OpenQuickPlay,
-        FocusSearch,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,

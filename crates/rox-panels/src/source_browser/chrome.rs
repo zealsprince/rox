@@ -2,17 +2,21 @@ use super::*;
 
 impl SourceBrowserPanel {
     pub(super) fn body(&mut self, cx: &mut Context<Self>) -> Div {
-        let root =
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(palette::bg_root())
-                .track_focus(&self.focus)
-                .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(palette::bg_root())
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(!this.source().is_empty(), &this.search, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     this.on_key(event, window, cx)
-                }));
+                }),
+            );
 
         if self.source().is_empty() {
             return root.child(self.picker(cx));

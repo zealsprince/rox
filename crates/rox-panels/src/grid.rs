@@ -19,7 +19,7 @@ use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::sort::natural_cmp;
-use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_kit::config::{default_true, is_zero};
@@ -1875,6 +1875,9 @@ impl GridPanel {
             .size_full()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                crate::query::search::focus_own(this.config.search, &this.search, window, cx)
+            }))
             .key_context(panel::panel_nav_context(
                 &self.core.type_ahead,
                 self.core.type_ahead_at,

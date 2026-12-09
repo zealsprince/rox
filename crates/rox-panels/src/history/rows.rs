@@ -24,7 +24,8 @@ pub(super) struct Ask {
 pub(super) struct Listing {
     pub tracks: Vec<TrackPlays>,
     pub cursor: Option<Cursor>,
-    pub favourites: HashSet<i64>,
+    /// None when a favourites read asked after this listing has already landed.
+    pub favourites: Option<HashSet<i64>>,
 }
 
 pub(super) struct Page {
@@ -64,7 +65,7 @@ impl Ask {
         Ok(Listing {
             tracks,
             cursor,
-            favourites: playlists::favourite_track_ids(conn)?.into_iter().collect(),
+            favourites: Some(favourites(conn)?),
         })
     }
 
@@ -86,21 +87,32 @@ impl Ask {
     }
 }
 
+fn favourites(conn: &Connection) -> rusqlite::Result<HashSet<i64>> {
+    Ok(playlists::favourite_track_ids(conn)?.into_iter().collect())
+}
+
 /// A view that shows a history listing and lands the reads below.
 pub(super) trait Listed: Sized + 'static {
     fn reads(&mut self) -> &mut Reads;
     fn land(&mut self, listing: Listing, cx: &mut Context<Self>);
     fn land_page(&mut self, page: Page, cx: &mut Context<Self>);
+    fn land_favourites(&mut self, favourites: HashSet<i64>, cx: &mut Context<Self>);
 }
 
 /// The listing's reads. Each refresh starts a new listing: a read or a page asked for under an
 /// older one lands nothing, so rows never go back in time and a page never extends rows it
 /// wasn't read after.
+///
+/// Listings and favourites reads both bring the favourites set, numbered from one counter, and
+/// a set read before the one on show is dropped.
 #[derive(Default)]
 pub(super) struct Reads {
     rows: LibraryRead,
     page: LibraryRead,
+    favourites: LibraryRead,
     listing: u64,
+    asked: u64,
+    hearts: u64,
 }
 
 fn rows_of<V: Listed>(view: &mut V) -> &mut LibraryRead {
@@ -109,6 +121,10 @@ fn rows_of<V: Listed>(view: &mut V) -> &mut LibraryRead {
 
 fn page_of<V: Listed>(view: &mut V) -> &mut LibraryRead {
     &mut view.reads().page
+}
+
+fn favourites_of<V: Listed>(view: &mut V) -> &mut LibraryRead {
+    &mut view.reads().favourites
 }
 
 impl Reads {
@@ -120,6 +136,8 @@ impl Reads {
     pub fn refresh<V: Listed>(&mut self, library: &Entity<Library>, ask: Ask, cx: &mut Context<V>) {
         self.listing += 1;
         let listing = self.listing;
+        self.asked += 1;
+        let asked = self.asked;
 
         self.rows.read(
             library,
@@ -127,10 +145,40 @@ impl Reads {
             cx,
             rows_of::<V>,
             move |conn| ask.read(conn),
-            move |view, rows, cx| {
+            move |view, mut rows, cx| {
                 // A newer read the library refused while opening leaves this one running.
-                if view.reads().listing == listing {
-                    view.land(rows, cx);
+                if view.reads().listing != listing {
+                    return;
+                }
+
+                let reads = view.reads();
+                if reads.hearts > asked {
+                    rows.favourites = None;
+                } else {
+                    reads.hearts = asked;
+                }
+                view.land(rows, cx);
+            },
+        );
+    }
+
+    /// For a playlist change. Every change that also moves the rows brings Updated or
+    /// PlaysReloaded beside it, so the rows themselves stay.
+    pub fn hearts<V: Listed>(&mut self, library: &Entity<Library>, cx: &mut Context<V>) {
+        self.asked += 1;
+        let asked = self.asked;
+
+        self.favourites.read(
+            library,
+            "history favourites",
+            cx,
+            favourites_of::<V>,
+            favourites,
+            move |view, set, cx| {
+                let reads = view.reads();
+                if reads.hearts < asked {
+                    reads.hearts = asked;
+                    view.land_favourites(set, cx);
                 }
             },
         );
@@ -177,6 +225,7 @@ mod tests {
         tracks: Vec<TrackPlays>,
         cursor: Option<Cursor>,
         landings: usize,
+        favourites: HashSet<i64>,
     }
 
     impl Listed for View {
@@ -187,7 +236,14 @@ mod tests {
         fn land(&mut self, listing: Listing, _: &mut Context<Self>) {
             self.tracks = listing.tracks;
             self.cursor = listing.cursor;
+            if let Some(favourites) = listing.favourites {
+                self.favourites = favourites;
+            }
             self.landings += 1;
+        }
+
+        fn land_favourites(&mut self, favourites: HashSet<i64>, _: &mut Context<Self>) {
+            self.favourites = favourites;
         }
 
         fn land_page(&mut self, page: Page, _: &mut Context<Self>) {
@@ -200,6 +256,11 @@ mod tests {
         fn refresh(&mut self, ask: Ask, cx: &mut Context<Self>) {
             let library = self.library.clone();
             self.reads.refresh(&library, ask, cx);
+        }
+
+        fn hearts(&mut self, cx: &mut Context<Self>) {
+            let library = self.library.clone();
+            self.reads.hearts(&library, cx);
         }
 
         fn more(&mut self, ask: Ask, cx: &mut Context<Self>) {
@@ -264,6 +325,7 @@ mod tests {
             tracks: Vec::new(),
             cursor: None,
             landings: 0,
+            favourites: HashSet::new(),
         })
     }
 
@@ -383,5 +445,58 @@ mod tests {
         view.update(cx, |view, cx| view.refresh(alpha, cx));
         cx.run_until_parked();
         assert_eq!(titles(&view, cx), ["alpha", "alpha"]);
+    }
+
+    fn heart(db: &Path, title: &str) -> i64 {
+        let mut conn = store::open(db).unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM tracks WHERE title = ?1", [title], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        playlists::set_favourites(&mut conn, &[id], true, 1).unwrap();
+        id
+    }
+
+    #[gpui::test]
+    fn a_heart_lands_the_favourites_and_leaves_the_rows(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let view = view(&db, cx);
+        seeded(&db);
+
+        view.update(cx, |view, cx| view.refresh(ask(HistoryView::Most, 500), cx));
+        cx.run_until_parked();
+        let bravo = heart(&db, "bravo");
+
+        view.update(cx, |view, cx| view.hearts(cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.landings, 1, "no new listing");
+            assert_eq!(view.favourites, HashSet::from([bravo]));
+        });
+    }
+
+    #[gpui::test]
+    fn a_listing_and_a_heart_read_together_leave_the_newest_set(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let view = view(&db, cx);
+        seeded(&db);
+        let alpha = heart(&db, "alpha");
+
+        view.update(cx, |view, cx| {
+            view.refresh(ask(HistoryView::Recent, 500), cx);
+            view.hearts(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.landings, 1);
+            assert_eq!(view.favourites, HashSet::from([alpha]));
+            assert_eq!(
+                view.reads.hearts, view.reads.asked,
+                "the heart read's set is on show"
+            );
+        });
     }
 }

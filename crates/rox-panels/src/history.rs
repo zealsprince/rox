@@ -362,7 +362,9 @@ impl Listed for HistoryPanel {
     }
 
     fn land(&mut self, listing: Listing, cx: &mut Context<Self>) {
-        self.favourites = listing.favourites;
+        if let Some(favourites) = listing.favourites {
+            self.favourites = favourites;
+        }
         self.tracks = listing.tracks;
         self.cursor = listing.cursor;
         self.paging = false;
@@ -389,6 +391,11 @@ impl Listed for HistoryPanel {
         self.resolve_rows(start, cx);
         self.rebuild_rows();
     }
+
+    fn land_favourites(&mut self, favourites: HashSet<i64>, cx: &mut Context<Self>) {
+        self.favourites = favourites;
+        cx.notify();
+    }
 }
 
 impl HistoryPanel {
@@ -411,13 +418,13 @@ impl HistoryPanel {
                     this.patch_ratings(cx);
                     return;
                 }
-                if matches!(
-                    event,
-                    LibraryEvent::Updated
-                        | LibraryEvent::PlaylistsChanged
-                        | LibraryEvent::PlaysReloaded
-                ) {
-                    this.refresh(cx);
+                match event {
+                    LibraryEvent::Updated | LibraryEvent::PlaysReloaded => this.refresh(cx),
+                    LibraryEvent::PlaylistsChanged => {
+                        let library = this.state.library.clone();
+                        this.reads.hearts(&library, cx);
+                    }
+                    _ => {}
                 }
             },
         );

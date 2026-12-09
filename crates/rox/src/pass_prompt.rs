@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
@@ -9,6 +10,8 @@ use crate::{embeddings, recordings_job, replaygain_job, romanize_job, sortnames_
 use rox_core::settings::{AcousticSave, ReplayGainSave, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_library::projection::Projection;
+use rox_library::store;
 use rox_panel_api::panel;
 use rox_panel_kit::ScrubState;
 use rox_panel_kit::ui::{self as settings_ui, dialog_button, dialog_card, dialog_icon_button};
@@ -314,27 +317,19 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
     cx.notify();
     let source = matches!(pass, Pass::Acoustic).then(rox_services::acoustic::acoustic_source);
 
-    let sample = match pass {
-        Pass::Romanize => prompt
-            .library
-            .read(cx)
-            .projection()
-            .map(|projection| {
-                let stale = romanize_job::stale(&db_path);
-                let mut items = romanize_job::backlog(projection, &stale).items;
-                items.truncate(100);
-                items
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let projection = matches!(pass, Pass::Romanize)
+        .then(|| prompt.library.read(cx).projection().cloned())
+        .flatten();
     cx.spawn(async move |this, cx| {
         let measured = cx
             .background_executor()
             .spawn(async move {
                 match (pass, source) {
                     (Pass::Acoustic, Some(source)) => rox_acoustic::measure_pace(&source, &db_path)
-                        .map(|pace| Measured::Acoustic(source.id().to_string(), pace)),
+                        .map(|pace| {
+                            let missing = acoustic_backlog(&db_path, source.id());
+                            Measured::Acoustic(source.id().to_string(), pace, missing)
+                        }),
                     (Pass::Acoustic, None) => Err("no extractor to time".to_string()),
                     (Pass::ReplayGain, _) => {
                         replaygain_job::measure_pace(&db_path).map(Measured::ReplayGain)
@@ -350,6 +345,7 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
                             .to_string(),
                     ),
                     (Pass::Romanize, _) => {
+                        let sample = romanize_sample(projection.as_deref(), &db_path);
                         romanize_job::measure_pace(sample).map(Measured::Romanize)
                     }
 
@@ -371,13 +367,10 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
                 Ok(measured) => {
                     prompt.pace = measured.pace();
 
-                    if matches!(prompt.pass, Pass::Acoustic) {
-                        let source = rox_services::acoustic::acoustic_source();
-                        prompt.missing = prompt
-                            .library
-                            .read(cx)
-                            .acoustic_coverage(source.id())
-                            .missing() as u64;
+                    if let (Pass::Acoustic, Measured::Acoustic(_, _, missing)) =
+                        (prompt.pass, measured)
+                    {
+                        prompt.missing = *missing;
                     }
                 }
                 Err(e) => {
@@ -394,8 +387,36 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
     .detach();
 }
 
+/// The acoustic backlog after a pace probe, counted beside it off the UI thread. A database
+/// that won't open or count reads as no backlog, as the count on the UI connection did.
+fn acoustic_backlog(db_path: &Path, model: &str) -> u64 {
+    let counted =
+        store::open(db_path).and_then(|conn| rox_library::embeddings::coverage(&conn, model));
+
+    match counted {
+        Ok(coverage) => coverage.missing() as u64,
+        Err(e) => {
+            log::warn!("pace probe: counting the acoustic backlog failed: {e}");
+            0
+        }
+    }
+}
+
+/// The first hundred values the Romanize pass would read, which its pace probe times.
+fn romanize_sample(projection: Option<&Projection>, db_path: &Path) -> Vec<romanize_job::Item> {
+    let Some(projection) = projection else {
+        return Vec::new();
+    };
+
+    let stale = romanize_job::stale(db_path);
+    let mut items = romanize_job::backlog(projection, &stale).items;
+    items.truncate(100);
+    items
+}
+
+/// The acoustic probe also carries the backlog left once its sample was described.
 enum Measured {
-    Acoustic(String, f32),
+    Acoustic(String, f32, u64),
     ReplayGain(f32),
     Tempo(f32),
     Romanize(f32),
@@ -404,7 +425,7 @@ enum Measured {
 impl Measured {
     fn pace(&self) -> f32 {
         match self {
-            Measured::Acoustic(_, pace)
+            Measured::Acoustic(_, pace, _)
             | Measured::ReplayGain(pace)
             | Measured::Tempo(pace)
             | Measured::Romanize(pace) => *pace,
@@ -418,7 +439,7 @@ fn remember(measured: &Result<Measured, String>) {
     };
     let pace = measured.pace();
     match measured {
-        Measured::Acoustic(id, _) => {
+        Measured::Acoustic(id, _, _) => {
             let id = id.clone();
             Settings::update(move |s| {
                 s.session.acoustic_pace.insert(id.clone(), pace);
@@ -760,5 +781,47 @@ mod tests {
             assert_eq!(raising.len(), 1);
             assert!(raising.contains(&id));
         });
+    }
+
+    #[test]
+    fn the_acoustic_backlog_counts_the_model_and_reads_none_from_a_dead_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+        for n in 0..3 {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
+                                     disc_no, track_no, duration_ms, codec, bitrate,
+                                     sample_rate, bit_depth, size, mtime)
+                 VALUES (?1, 't', '', '', '', '', 0, 0, 1, 1000, 'flac', 0, 0, 0, 1, 1)",
+                [format!("/m/{n}.flac")],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO embeddings (track_id, model, dim, vec)
+             SELECT id, 'one', 1, x'00' FROM tracks LIMIT 1",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(acoustic_backlog(&db, "one"), 2);
+        assert_eq!(
+            acoustic_backlog(&db, "other"),
+            3,
+            "another model's vectors don't count"
+        );
+        assert_eq!(
+            acoustic_backlog(&tmp.path().join("gone").join("library.db"), "one"),
+            0,
+            "the UI connection's count read a failure as no backlog too"
+        );
+    }
+
+    #[test]
+    fn no_projection_gives_an_empty_romanize_sample() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(romanize_sample(None, &tmp.path().join("library.db")).is_empty());
     }
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration as StdDuration;
 use std::time::Instant;
 
@@ -86,6 +86,15 @@ pub enum Cmd {
     SetGainRule(gain::GainRule),
     SwapOutput(Producer<f32>),
     Quit,
+}
+
+/// Sends a command whose flag the sender already raised. A pass can clear that flag, find the
+/// channel still empty and park in an owed seek before the send lands, so the seek flag goes up
+/// again after it. Only the seek flag: a late `interrupt` could cut a network wait the command
+/// itself started.
+pub fn deliver(shared: &Shared, tx: &Sender<Cmd>, cmd: Cmd) {
+    let _ = tx.send(cmd);
+    shared.command_sent();
 }
 
 pub const CROSSFADE_MAX_SECS: f32 = 12.0;
@@ -6738,6 +6747,30 @@ mod tests {
             StdDuration::from_millis(100),
             || f32::from_bits(shared.volume_bits.load(Ordering::Relaxed)) == 0.25,
         );
+
+        released.store(true, Ordering::Relaxed);
+        run.quit();
+    }
+
+    #[test]
+    fn a_command_whose_flag_was_cleared_still_gets_through_a_stalled_seek() {
+        let fx = Fixtures::new("stall-late-send");
+        let a = flac_fixture(&fx, "a.flac", 4.0);
+        let (mut run, released) = stalled_run_over(a, &fx);
+        wait_until_waiting(&mut run);
+
+        send_queued(&run, Cmd::Seek(3.5));
+        std::thread::sleep(StdDuration::from_millis(300));
+
+        // The pass that took the seek cleared its flag and holds for the bytes. A sender that
+        // raised before that clear sends into the hold with no flag up.
+        assert!(!run.shared.yield_seek.load(Ordering::Relaxed));
+
+        let shared = Arc::clone(&run.shared);
+        deliver(&run.shared, &run.tx, Cmd::Volume(0.5));
+        answered_within("the volume", StdDuration::from_millis(100), || {
+            f32::from_bits(shared.volume_bits.load(Ordering::Relaxed)) == 0.5
+        });
 
         released.store(true, Ordering::Relaxed);
         run.quit();

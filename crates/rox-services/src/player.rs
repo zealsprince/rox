@@ -304,7 +304,7 @@ impl Session {
             false => self.shared.command_sent(),
         }
 
-        let _ = self.tx.send(cmd);
+        engine::deliver(&self.shared, &self.tx, cmd);
     }
 
     #[allow(clippy::too_many_arguments)]

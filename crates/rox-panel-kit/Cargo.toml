@@ -14,3 +14,7 @@ gpui-component = { workspace = true }
 rox-design = { path = "../rox-design" }
 rox-i18n = { path = "../rox-i18n" }
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# The headless TestAppContext, so the slider test can drop a real panel entity.
+gpui = { workspace = true, features = ["test-support"] }

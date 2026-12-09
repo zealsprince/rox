@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Action, AnyElement, App, Bounds, Context, Div, Element, ElementId, Entity, Focusable as _,
-    GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, Pixels, Point,
-    Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
-    svg,
+    Action, AnyElement, AnyWeakEntity, App, Bounds, Context, Div, Element, ElementId, Entity,
+    Focusable as _, GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
+    Pixels, Point, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div,
+    prelude::*, px, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -693,38 +693,69 @@ pub enum SliderWidth {
 
 pub const SLIDER_STEP: f32 = 0.025;
 
-fn slider_strip<P: 'static>(
+fn slider_strip(
     scrub: &ScrubState,
     fraction: f32,
     width: SliderWidth,
     step: f32,
-    apply: ApplyFraction<P>,
-    cx: &mut Context<P>,
-) -> SliderStrip<P> {
+    host: SliderHost,
+) -> SliderStrip {
     SliderStrip {
         scrub: scrub.clone(),
         fraction,
         width,
         step,
-        entity: cx.entity().downgrade(),
-        apply,
+        host,
     }
 }
 
+// The slider's panel behind a type-erased handle, so the strip and the readout compile once
+// instead of once per panel type.
 type ApplyFraction<P> = Rc<dyn Fn(&mut P, f32, &mut Context<P>)>;
+type SetFraction = Rc<dyn Fn(f32, &mut App)>;
+
+#[derive(Clone)]
+struct SliderHost {
+    /// Weak: a window keeps its last frame's handlers, and a strong one keeps a closed panel alive.
+    entity: AnyWeakEntity,
+    apply: SetFraction,
+}
+
+impl SliderHost {
+    fn new<P: 'static>(entity: WeakEntity<P>, apply: ApplyFraction<P>) -> Self {
+        SliderHost {
+            entity: entity.clone().into(),
+            apply: Rc::new(move |fraction, cx| {
+                let _ = entity.update(cx, |this, cx| apply(this, fraction, cx));
+            }),
+        }
+    }
+
+    fn alive(&self) -> bool {
+        self.entity.upgrade().is_some()
+    }
+
+    fn apply(&self, fraction: f32, cx: &mut App) {
+        (self.apply)(fraction, cx);
+    }
+
+    fn notify(&self, cx: &mut App) {
+        if self.alive() {
+            cx.notify(self.entity.entity_id());
+        }
+    }
+}
 
 #[derive(IntoElement)]
-struct SliderStrip<P: 'static> {
+struct SliderStrip {
     scrub: ScrubState,
     fraction: f32,
     width: SliderWidth,
     step: f32,
-    /// Weak: a window keeps its last frame's handlers, and a strong one keeps a closed panel alive.
-    entity: WeakEntity<P>,
-    apply: ApplyFraction<P>,
+    host: SliderHost,
 }
 
-impl<P: 'static> RenderOnce for SliderStrip<P> {
+impl RenderOnce for SliderStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = ui::control_focus(
             ElementId::NamedInteger("slider".into(), self.scrub.id() as u64),
@@ -737,8 +768,7 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
             fraction,
             width,
             step,
-            entity,
-            apply,
+            host,
         } = self;
         let look = tokens::slider_look();
         div()
@@ -752,22 +782,18 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
             .track_focus(&focus.tab_index(0).tab_stop(true))
             .on_mouse_down(MouseButton::Left, {
                 let scrub = scrub.clone();
-                let apply = apply.clone();
-                let entity = entity.clone();
+                let host = host.clone();
                 move |event: &MouseDownEvent, _, cx| {
                     ui::note_pointer_press(cx);
                     scrub.begin();
                     if let Some(fraction) = scrub.fraction(event.position.x) {
-                        let _ = entity.update(cx, |this, cx| {
-                            apply(this, fraction, cx);
-                            cx.notify();
-                        });
+                        host.apply(fraction, cx);
+                        host.notify(cx);
                     }
                 }
             })
             .on_key_down({
-                let apply = apply.clone();
-                let entity = entity.clone();
+                let host = host.clone();
                 move |event: &gpui::KeyDownEvent, _, cx| {
                     if event.keystroke.modifiers.modified() {
                         return;
@@ -779,10 +805,8 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
                         "end" => 1.0,
                         _ => return,
                     };
-                    let _ = entity.update(cx, |this, cx| {
-                        apply(this, moved.clamp(0.0, 1.0), cx);
-                        cx.notify();
-                    });
+                    host.apply(moved.clamp(0.0, 1.0), cx);
+                    host.notify(cx);
                     cx.stop_propagation();
                 }
             })
@@ -796,12 +820,9 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
                         let scrub = scrub.clone();
                         move |bounds, _, window, _| {
                             paint_slider(fraction, false, look, bounds, window);
-                            scrub_on_paint(&scrub, window, {
-                                let entity = entity.clone();
-                                let apply = apply.clone();
-                                move |fraction, cx| {
-                                    let _ = entity.update(cx, |this, cx| apply(this, fraction, cx));
-                                }
+                            let host = host.clone();
+                            scrub_on_paint(&scrub, window, move |fraction, cx| {
+                                host.apply(fraction, cx)
                             });
                         }
                     },
@@ -1040,15 +1061,13 @@ fn slider_edit_reaching<P: 'static>(
         step,
         parse,
         Rc::new(to_fraction),
-        Rc::new(apply),
-        cx,
+        SliderHost::new(cx.entity().downgrade(), Rc::new(apply)),
     )
 }
 
-// The body is generic over the panel only, not over each caller's closures, so it compiles
-// once per panel type instead of once per slider.
+// Generic over neither the panel nor the caller's closures, so the row compiles once.
 #[allow(clippy::too_many_arguments)]
-fn slider_edit_reaching_with<P: 'static>(
+fn slider_edit_reaching_with(
     scrub: &ScrubState,
     edit: &ValueEdit,
     fraction: f32,
@@ -1059,8 +1078,7 @@ fn slider_edit_reaching_with<P: 'static>(
     step: f32,
     parse: ParseTyped,
     to_fraction: Rc<dyn Fn(f32) -> f32>,
-    apply: ApplyFraction<P>,
-    cx: &mut Context<P>,
+    host: SliderHost,
 ) -> Div {
     let row = div()
         .flex()
@@ -1071,17 +1089,9 @@ fn slider_edit_reaching_with<P: 'static>(
             SliderWidth::Fixed => d,
             SliderWidth::Fill => d.w_full(),
         })
-        .child(slider_strip(
-            scrub,
-            fraction,
-            width,
-            step,
-            apply.clone(),
-            cx,
-        ));
+        .child(slider_strip(scrub, fraction, width, step, host.clone()));
     if let Some(input) = edit.editing(scrub.id()) {
         let id = scrub.id();
-        let entity = cx.entity().downgrade();
         return row.child(
             div()
                 .w(READOUT_W)
@@ -1102,7 +1112,7 @@ fn slider_edit_reaching_with<P: 'static>(
                             let edit = edit.clone();
                             move |_, _, window, _| {
                                 let edit = edit.clone();
-                                let entity = entity.clone();
+                                let host = host.clone();
                                 window.on_mouse_event(
                                     move |event: &MouseDownEvent, phase, _, cx| {
                                         if !phase.bubble()
@@ -1112,7 +1122,7 @@ fn slider_edit_reaching_with<P: 'static>(
                                             return;
                                         }
                                         edit.end();
-                                        let _ = entity.update(cx, |_, cx| cx.notify());
+                                        host.notify(cx);
                                     },
                                 );
                             }
@@ -1135,42 +1145,43 @@ fn slider_edit_reaching_with<P: 'static>(
             .rounded(tokens::RADIUS)
             .hover(|d| d.bg(palette::bg_control()))
             .cursor_text()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener({
-                    let edit = edit.clone();
-                    move |_: &mut P, _, window, cx| {
-                        let input = cx
-                            .new(|cx| InputState::new(window, cx).default_value(edit_text.clone()));
-                        let events = cx.subscribe_in(&input, window, {
-                            let edit = edit.clone();
-                            let to_fraction = to_fraction.clone();
-                            let apply = apply.clone();
-                            move |this: &mut P, input, event: &InputEvent, _, cx| match event {
-                                InputEvent::PressEnter { .. } => {
-                                    let text = input.read(cx).value().to_string();
-                                    if let Some(value) = parse(&text) {
-                                        let [floor, ceiling] = reach;
-                                        apply(this, to_fraction(value).clamp(floor, ceiling), cx);
-                                    }
-                                    edit.end();
-                                    cx.notify();
-                                }
-                                InputEvent::Blur => {
-                                    edit.end();
-                                    cx.notify();
-                                }
-                                _ => {}
-                            }
-                        });
-                        window.focus(&input.read(cx).focus_handle(cx));
-                        // A focus-tracking ancestor, like a settings window's root, would take it back.
-                        window.prevent_default();
-                        edit.begin(id, input, events);
-                        cx.notify();
+            .on_mouse_down(MouseButton::Left, {
+                let edit = edit.clone();
+                move |_, window, cx| {
+                    if !host.alive() {
+                        return;
                     }
-                }),
-            )
+
+                    let input =
+                        cx.new(|cx| InputState::new(window, cx).default_value(edit_text.clone()));
+                    let events = window.subscribe(&input, cx, {
+                        let edit = edit.clone();
+                        let to_fraction = to_fraction.clone();
+                        let host = host.clone();
+                        move |input, event: &InputEvent, _, cx| match event {
+                            InputEvent::PressEnter { .. } => {
+                                let text = input.read(cx).value().to_string();
+                                if let Some(value) = parse(&text) {
+                                    let [floor, ceiling] = reach;
+                                    host.apply(to_fraction(value).clamp(floor, ceiling), cx);
+                                }
+                                edit.end();
+                                host.notify(cx);
+                            }
+                            InputEvent::Blur => {
+                                edit.end();
+                                host.notify(cx);
+                            }
+                            _ => {}
+                        }
+                    });
+                    window.focus(&input.read(cx).focus_handle(cx));
+                    // A focus-tracking ancestor, like a settings window's root, would take it back.
+                    window.prevent_default();
+                    edit.begin(id, input, events);
+                    host.notify(cx);
+                }
+            })
             .child(readout),
     )
 }
@@ -1894,5 +1905,64 @@ mod tests {
         assert!(!type_ahead_hit("The Beatles", "eat"));
         assert!(!type_ahead_hit("Weekend", "end"));
         assert!(!type_ahead_hit("Daft Punk", "aft"));
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use std::rc::Rc;
+
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::{ScrubState, SliderHost, ValueEdit, value_slider_edit};
+
+    struct Panel {
+        applied: f32,
+    }
+
+    // A window keeps its last frame's elements and handlers until it draws again, so a slider row
+    // still held after its panel closed must not be what keeps the panel alive.
+    #[gpui::test]
+    fn a_slider_row_does_not_keep_its_panel_alive(cx: &mut TestAppContext) {
+        let panel = cx.new(|_| Panel { applied: 0.0 });
+        let weak = panel.downgrade();
+        let scrub = ScrubState::default();
+        let edit = ValueEdit::default();
+
+        let host = panel.update(cx, |_, cx| {
+            let apply = |this: &mut Panel, fraction, _: &mut gpui::Context<Panel>| {
+                this.applied = fraction;
+            };
+            SliderHost::new(cx.entity().downgrade(), Rc::new(apply))
+        });
+        cx.update(|cx| host.apply(0.5, cx));
+        assert_eq!(panel.read_with(cx, |panel, _| panel.applied), 0.5);
+
+        let row = panel.update(cx, |_, cx| {
+            value_slider_edit(
+                &scrub,
+                &edit,
+                0.25,
+                "25".into(),
+                "25".into(),
+                |value| value / 100.0,
+                |this: &mut Panel, fraction, cx| {
+                    this.applied = fraction;
+                    cx.notify();
+                },
+                cx,
+            )
+        });
+
+        drop(panel);
+        cx.run_until_parked();
+
+        assert!(weak.upgrade().is_none());
+        assert!(!host.alive());
+        cx.update(|cx| {
+            host.apply(1.0, cx);
+            host.notify(cx);
+        });
+        drop(row);
     }
 }

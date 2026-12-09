@@ -2056,32 +2056,27 @@ pub fn decode_peaks_trailing(
     stop: Arc<AtomicBool>,
     mut publish: impl FnMut(PeakLanes, Vec<bool>),
 ) -> Result<(), String> {
-    let open = |rate: u32| {
-        let source = crate::download::Trailing::new(Arc::clone(&buffered), Arc::clone(&stop));
-        let mss = MediaSourceStream::new(Box::new(source), Default::default());
-        let mut hint = Hint::new();
-        if !buffered.hint().is_empty() {
-            hint.with_extension(buffered.hint());
-        }
+    let source = crate::download::Trailing::new(Arc::clone(&buffered), Arc::clone(&stop));
+    let mss = MediaSourceStream::new(Box::new(source), Default::default());
+    let mut hint = Hint::new();
+    if !buffered.hint().is_empty() {
+        hint.with_extension(buffered.hint());
+    }
 
-        Source::build(
-            mss,
-            hint,
-            String::new(),
-            "trailing download".into(),
-            rate,
-            None,
-            None,
-            Some(secs),
-            Instant::now(),
-            false,
-            None,
-        )
-    };
-
-    let (probe, info) = open(48000)?;
-    drop(probe);
-    let (mut src, info) = open(info.sample_rate)?;
+    let (src, info) = Source::build(
+        mss,
+        hint,
+        String::new(),
+        "trailing download".into(),
+        48000,
+        None,
+        None,
+        Some(secs),
+        Instant::now(),
+        false,
+        None,
+    )?;
+    let mut src = src.at_own_rate(&info);
 
     let total = (secs * info.sample_rate as f64).round() as u64;
     let mut growing = crate::growing::Growing::new(bins, total, info.channels >= 2);
@@ -5376,6 +5371,57 @@ mod tests {
         let (src, info) = Source::open(&Locator::Local(path.clone()), 48_000, None).unwrap();
         assert_ne!(
             peaks_of(src, info, BINS).unwrap(),
+            native,
+            "a decode left at 48 kHz differs, so the test can tell"
+        );
+    }
+
+    /// What a source opened at `rate` grows into, fed the way the trailing decode feeds it.
+    fn grown_at(path: &Path, rate: u32, secs: f64, bins: usize) -> PeakLanes {
+        let (mut src, info) =
+            Source::open(&Locator::Local(path.to_path_buf()), rate, None).unwrap();
+        let total = (secs * info.sample_rate as f64).round() as u64;
+        let mut growing = crate::growing::Growing::new(bins, total, info.channels >= 2);
+        let (mut at, mut chunk) = (0u64, Vec::new());
+
+        loop {
+            chunk.clear();
+            let more = src.next_chunk(info.sample_rate, &mut chunk);
+            growing.add(at, &chunk);
+            at += (chunk.len() / 2) as u64;
+
+            if !more {
+                break;
+            }
+        }
+
+        growing.snapshot().0
+    }
+
+    #[test]
+    fn a_trailing_decode_runs_at_the_files_own_rate_from_one_open() {
+        let fx = Fixtures::new("peaks-trailing-rate");
+        let path = fx.wav_at("tone.wav", 1.0, 44_100);
+        const BINS: usize = 4096;
+
+        let bytes = std::fs::read(&path).unwrap();
+        let (_download, buffered) = crate::download::Download::start(
+            Box::new(Trickle(bytes.clone())),
+            bytes.len() as u64,
+            "wav",
+        )
+        .unwrap();
+
+        let mut last = None;
+        decode_peaks_trailing(buffered, 1.0, BINS, Default::default(), |lanes, _| {
+            last = Some(lanes);
+        })
+        .unwrap();
+
+        let native = grown_at(&path, 44_100, 1.0, BINS);
+        assert_eq!(last.unwrap(), native);
+        assert_ne!(
+            grown_at(&path, 48_000, 1.0, BINS),
             native,
             "a decode left at 48 kHz differs, so the test can tell"
         );

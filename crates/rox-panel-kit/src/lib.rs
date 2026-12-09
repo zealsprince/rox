@@ -1213,6 +1213,12 @@ pub fn toggle<P: 'static>(
     on_change: impl Fn(&mut P, bool, &mut Context<P>) + 'static,
     cx: &mut Context<P>,
 ) -> Toggle {
+    toggle_boxed(on, Rc::new(on_change), cx)
+}
+
+type OnToggle<P> = Rc<dyn Fn(&mut P, bool, &mut Context<P>)>;
+
+fn toggle_boxed<P: 'static>(on: bool, on_change: OnToggle<P>, cx: &mut Context<P>) -> Toggle {
     Toggle {
         on,
         on_change: Rc::new(cx.listener(move |this, _, _, cx| on_change(this, !on, cx))),
@@ -1996,6 +2002,35 @@ mod slider_tests {
             host.apply(1.0, cx);
             host.notify(cx);
         });
+        drop(row);
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::toggle;
+
+    struct Panel {
+        on: bool,
+    }
+
+    // Same reason as the slider row: a window's last frame can outlive the panel it drew.
+    #[gpui::test]
+    fn a_toggle_does_not_keep_its_panel_alive(cx: &mut TestAppContext) {
+        let panel = cx.new(|_| Panel { on: false });
+        let weak = panel.downgrade();
+
+        let row = panel.update(cx, |_, cx| {
+            toggle(false, |this: &mut Panel, on, _| this.on = on, cx)
+        });
+        assert!(!panel.read_with(cx, |panel, _| panel.on));
+
+        drop(panel);
+        cx.run_until_parked();
+
+        assert!(weak.upgrade().is_none());
         drop(row);
     }
 }

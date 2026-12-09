@@ -119,6 +119,7 @@ fn view_directly(inputs: &ViewInputs) -> View {
                     discs: true,
                     solo_heads: false,
                     collapse: None,
+                    items: None,
                 }),
         },
     )
@@ -307,4 +308,153 @@ fn type_ahead_pins_the_composer_like_the_comment() {
         Some(("comment", "vinyl"))
     );
     assert_eq!(TrackTable::type_ahead_pin("year:1999"), None);
+}
+
+fn composed(path: &str, title: &str, composer: &str, track_no: u16) -> TrackRow {
+    TrackRow {
+        title: title.into(),
+        composer: composer.into(),
+        ..track(path, "Ann", "One", track_no)
+    }
+}
+
+const NAMES: [&str; 4] = ["", "Alpha", "Beta", "Gamma"];
+
+/// A track under each of its composers, keyed by place in [`NAMES`], standing in for the
+/// Composer grouping.
+fn by_composer(projection: &Arc<Projection>, collapse: Option<&view::CollapseKeys>) -> View {
+    let items = |projection: &Projection, row: u32, out: &mut Vec<u64>| {
+        let s = projection.composer(row as usize);
+        out.extend(
+            rox_library::projection::composer_items(s)
+                .filter_map(|item| NAMES.iter().position(|name| *name == item))
+                .map(|at| at as u64),
+        );
+        if out.is_empty() {
+            out.push(0);
+        }
+    };
+    let unused = |_: &Projection, _: u32| 0;
+    let filter = FilterSet::default();
+
+    view::view_with_order(
+        projection,
+        Arc::new(projection.sort_canonical()),
+        &ViewSpec {
+            query: "",
+            filter: &filter,
+            similar: None,
+            sort: None,
+            grouping: Some(Grouping {
+                head_rows: 1,
+                pre_sort: None,
+                key: &unused,
+                discs: false,
+                solo_heads: true,
+                collapse,
+                items: Some(&items),
+            }),
+        },
+    )
+}
+
+fn id_of(projection: &Projection, title: &str) -> i64 {
+    let row = (0..projection.len() as u32)
+        .find(|&row| projection.resolve(row).title == title)
+        .unwrap();
+    projection.db_id[row as usize]
+}
+
+fn composers() -> Vec<TrackRow> {
+    vec![
+        composed("/m/1.flac", "Hymn", "Alpha; Beta", 1),
+        composed("/m/2.flac", "Aria", "Beta", 2),
+        composed("/m/3.flac", "Song", "", 3),
+    ]
+}
+
+#[test]
+fn one_picked_copy_stays_the_only_one_when_another_group_folds() {
+    let p = projection(&composers());
+    let hymn = id_of(&p, "Hymn");
+    let before = by_composer(&p, None);
+    let under_beta = placed_index(&before.rows, &before.groups, &p.db_id, hymn, 2).unwrap();
+    let under_alpha = placed_index(&before.rows, &before.groups, &p.db_id, hymn, 1).unwrap();
+    assert_ne!(under_beta, under_alpha);
+    assert_eq!(key_at(&before.rows, &before.groups, under_beta), Some(2));
+
+    let folded = view::CollapseKeys {
+        all: false,
+        except: HashSet::from([0]),
+    };
+    let after = by_composer(&p, Some(&folded));
+    let (picked, landed) = placed_picks(
+        &after.rows,
+        &after.groups,
+        &after.order,
+        &p.db_id,
+        &HashSet::from([hymn]),
+        &HashSet::from([(hymn, 2)]),
+    );
+
+    let now_under_beta = placed_index(&after.rows, &after.groups, &p.db_id, hymn, 2).unwrap();
+    assert_eq!(
+        picked,
+        HashSet::from([now_under_beta]),
+        "the Alpha copy stays unpicked"
+    );
+    assert_eq!(landed, HashSet::from([hymn]));
+}
+
+#[test]
+fn a_track_a_tag_edit_moves_out_of_its_group_falls_back_to_its_first_place() {
+    let p = projection(&composers());
+    let hymn = id_of(&p, "Hymn");
+
+    let mut edited = composers();
+    edited[0].composer = "Gamma".into();
+    let p = projection(&edited);
+    assert_eq!(id_of(&p, "Hymn"), hymn);
+    let after = by_composer(&p, None);
+
+    let (picked, _) = placed_picks(
+        &after.rows,
+        &after.groups,
+        &after.order,
+        &p.db_id,
+        &HashSet::from([hymn]),
+        &HashSet::from([(hymn, 2)]),
+    );
+
+    let picked: Vec<usize> = picked.into_iter().collect();
+    assert_eq!(picked.len(), 1);
+    assert_eq!(
+        key_at(&after.rows, &after.groups, picked[0]),
+        Some(3),
+        "now under Gamma"
+    );
+}
+
+#[test]
+fn a_view_with_repeats_plays_each_track_once() {
+    assert_eq!(
+        window_once(vec![1, 9, 2, 3, 9, 4], 4),
+        (vec![1, 2, 3, 9, 4], 3)
+    );
+    assert_eq!(window_once(vec![1, 9, 2, 9], 1), (vec![1, 9, 2], 1));
+    assert_eq!(first_places(vec![1, 9, 2, 9, 1]), [1, 9, 2]);
+}
+
+#[test]
+fn row_keys_agree_with_key_at_on_every_track_row() {
+    let p = projection(&composers());
+    let view = by_composer(&p, None);
+    let keys = row_keys(&view.rows, &view.groups);
+
+    for (ix, row) in view.rows.iter().enumerate() {
+        if matches!(row, Row::Track(_)) {
+            assert_eq!(keys[ix], key_at(&view.rows, &view.groups, ix), "row {ix}");
+        }
+    }
+    assert!(view.repeats);
 }

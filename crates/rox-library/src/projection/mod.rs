@@ -73,6 +73,7 @@ pub struct Projection {
     codec_ranks: OnceLock<Vec<u32>>,
     comment_ranks: OnceLock<Vec<u32>>,
     composer_ranks: OnceLock<Vec<u32>>,
+    composer_names: OnceLock<Box<ComposerNames>>,
     sort_ranks: OnceLock<Box<SortRanks>>,
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
@@ -575,6 +576,7 @@ impl Projection {
             codec_ranks: OnceLock::new(),
             comment_ranks: OnceLock::new(),
             composer_ranks: OnceLock::new(),
+            composer_names: OnceLock::new(),
             sort_ranks: OnceLock::new(),
             distinct_artists: OnceLock::new(),
             distinct_albums: OnceLock::new(),
@@ -640,6 +642,12 @@ impl Projection {
 
     pub fn composer(&self, row: usize) -> &str {
         &self.composers.strings[self.composer_sym(row) as usize]
+    }
+
+    /// The single names inside every composer string, for placing a track under each of them.
+    pub fn composer_names(&self) -> &ComposerNames {
+        self.composer_names
+            .get_or_init(|| Box::new(ComposerNames::new(&self.composers, self.fold)))
     }
 
     pub fn title_sort(&self, row: usize) -> &str {
@@ -916,6 +924,7 @@ impl Projection {
             self.codec_ranks = OnceLock::new();
             self.comment_ranks = OnceLock::new();
             self.composer_ranks = OnceLock::new();
+            self.composer_names = OnceLock::new();
             self.sort_ranks = OnceLock::new();
         }
     }
@@ -969,3 +978,66 @@ impl Projection {
 
 #[cfg(test)]
 mod tests;
+
+pub struct ComposerNames {
+    /// Each name once, in group order. An empty name, for tracks with no composer, sorts first.
+    pub names: Vec<String>,
+    /// Per composer symbol, the place in `names` of each name it holds.
+    pub of: Vec<Box<[u32]>>,
+}
+
+impl ComposerNames {
+    fn new(composers: &SymTable, fold: bool) -> Self {
+        let norm = |s: &str| {
+            if fold {
+                crate::fold::fold(s)
+            } else {
+                s.to_string()
+            }
+        };
+
+        // First casing seen wins the display, the way a folded library merges symbols.
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut held: Vec<Vec<usize>> = Vec::with_capacity(composers.strings.len());
+        for s in &composers.strings {
+            let mut items: Vec<&str> = composer_items(s).collect();
+            if items.is_empty() {
+                items.push("");
+            }
+
+            let mut ids: Vec<usize> = items
+                .into_iter()
+                .map(|item| {
+                    *seen.entry(norm(item)).or_insert_with(|| {
+                        names.push(item.to_string());
+                        names.len() - 1
+                    })
+                })
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            held.push(ids);
+        }
+
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        order.sort_by_cached_key(|&id| crate::fold::fold(&names[id]));
+        let mut rank = vec![0u32; names.len()];
+        for (at, &id) in order.iter().enumerate() {
+            rank[id] = at as u32;
+        }
+
+        ComposerNames {
+            names: order.iter().map(|&id| names[id].clone()).collect(),
+            of: held
+                .into_iter()
+                .map(|ids| ids.into_iter().map(|id| rank[id]).collect())
+                .collect(),
+        }
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        self.names.iter().map(|n| n.capacity() + 24).sum::<usize>()
+            + self.of.iter().map(|ids| ids.len() * 4 + 16).sum::<usize>()
+    }
+}

@@ -3316,6 +3316,58 @@ fn composers_intern_into_a_column_only_when_any_row_has_one() {
     }
 }
 
+#[test]
+fn composer_names_split_each_string_and_sort_the_names() {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    store::insert_batch(
+        &mut conn,
+        &[
+            composed("/m/1.flac", "One", "Telemann; bach"),
+            composed("/m/2.flac", "Two", ""),
+            composed("/m/3.flac", "Three", "Bach"),
+            composed("/m/4.flac", "Four", " ; Bach;Bach "),
+        ],
+    )
+    .unwrap();
+
+    let names_of = |p: &Projection, title: &str| -> Vec<String> {
+        let row = (0..p.len()).find(|&i| p.title.get(i) == title).unwrap();
+        let table = p.composer_names();
+        let mut names: Vec<String> = table.of[p.composer_sym(row) as usize]
+            .iter()
+            .map(|&at| table.names[at as usize].clone())
+            .collect();
+        names.sort();
+        names
+    };
+
+    let exact = Projection::load_serial(&conn, false).unwrap();
+    assert_eq!(
+        exact.composer_names().names,
+        ["", "bach", "Bach", "Telemann"]
+    );
+    assert_eq!(names_of(&exact, "One"), ["Telemann", "bach"]);
+    assert_eq!(
+        names_of(&exact, "Two"),
+        [""],
+        "no composer is the empty name"
+    );
+    assert_eq!(
+        names_of(&exact, "Four"),
+        ["Bach"],
+        "separators alone and repeats fold away"
+    );
+
+    let folded = Projection::load_serial(&conn, true).unwrap();
+    assert_eq!(
+        folded.composer_names().names.len(),
+        3,
+        "bach and Bach are one name"
+    );
+    assert_eq!(names_of(&folded, "One").len(), 2);
+}
+
 fn composer_library(
     tmp: &tempfile::TempDir,
     name: &str,

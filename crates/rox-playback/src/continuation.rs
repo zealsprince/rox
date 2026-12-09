@@ -455,6 +455,27 @@ mod tests {
         assert_eq!(picked(batch), all[6..9].to_vec());
     }
 
+    /// Under Group By Composer a track shows under each composer, and the library hands the
+    /// scope over with each track at its first place. So a track started under its second
+    /// composer resumes beside its first one.
+    #[test]
+    fn browse_resumes_a_repeated_track_from_its_first_place() {
+        let conn = library(10);
+        let all = ids(&conn);
+        let (a, shared, c, d, e) = (all[0], all[1], all[2], all[3], all[4]);
+        let shown = [a, shared, c, d, shared, e];
+        let mut seen = HashSet::new();
+        let scope: Vec<i64> = shown.into_iter().filter(|id| seen.insert(*id)).collect();
+        assert_eq!(scope, [a, shared, c, d, e]);
+
+        let batch = Browse.next(&conn, &seed(Scope::View(Arc::new(scope)), vec![shared], 2));
+        assert_eq!(
+            picked(batch),
+            [c, d],
+            "not e, its neighbour under the second composer"
+        );
+    }
+
     #[test]
     fn browse_widens_past_a_view_it_has_finished() {
         let conn = library(10);

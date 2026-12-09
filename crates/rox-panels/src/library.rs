@@ -116,6 +116,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
             discs: group_by == GroupBy::Album,
             solo_heads: inputs.sort.is_some_and(|(sort, _)| kind.sorted_by(sort)),
             collapse: collapse.as_ref(),
+            items: None,
         });
     view::view_with_order(
         &inputs.projection,
@@ -177,14 +178,159 @@ fn order_pos(view: &[Row], groups: &[Group], ix: usize) -> Option<usize> {
     Some(tracks)
 }
 
+/// Each view row's group key, None for a track outside any group.
+fn row_keys(view: &[Row], groups: &[Group]) -> Vec<Option<u64>> {
+    let mut out = Vec::with_capacity(view.len());
+    let (mut key, mut left) = (None, 0);
+    for row in view {
+        match *row {
+            Row::Head(g, line) => {
+                if line == 0 {
+                    let group = groups.get(g as usize);
+                    key = group.map(|group| group.key);
+                    left = group.map_or(0, |group| if group.collapsed { 0 } else { group.tracks });
+                }
+                out.push(key);
+            }
+            Row::Disc(_) => out.push(key),
+            Row::Track(_) if left > 0 => {
+                left -= 1;
+                out.push(key);
+            }
+            Row::Track(_) => {
+                key = None;
+                out.push(None);
+            }
+        }
+    }
+    out
+}
+
+/// The group key of the track row at `ix`.
+fn key_at(view: &[Row], groups: &[Group], ix: usize) -> Option<u64> {
+    let mut tracks = 0;
+    for i in (0..ix).rev() {
+        match view[i] {
+            Row::Track(_) => tracks += 1,
+            Row::Head(g, _) => {
+                let group = groups.get(g as usize)?;
+                return (!group.collapsed && tracks < group.tracks).then_some(group.key);
+            }
+            Row::Disc(_) => {}
+        }
+    }
+    None
+}
+
+/// The row showing track `id` inside the group keyed `key`.
+fn placed_index(view: &[Row], groups: &[Group], db_id: &[i64], id: i64, key: u64) -> Option<usize> {
+    let g = groups.iter().position(|group| group.key == key)?;
+    let group = &groups[g];
+    if group.collapsed {
+        return None;
+    }
+
+    let head = view.iter().position(|row| *row == Row::Head(g as u32, 0))?;
+    view[head..]
+        .iter()
+        .enumerate()
+        .filter_map(|(at, row)| match *row {
+            Row::Track(r) => Some((head + at, r)),
+            _ => None,
+        })
+        .take(group.tracks as usize)
+        .find(|&(_, r)| db_id.get(r as usize) == Some(&id))
+        .map(|(ix, _)| ix)
+}
+
+/// Where a kept selection lands when a track can sit in several groups: a track is picked
+/// again in the groups it was picked in, and only one that left all of them falls back to its
+/// first place. Returns the rows and the ids they cover.
+fn placed_picks(
+    view: &[Row],
+    groups: &[Group],
+    order: &[u32],
+    db_id: &[i64],
+    ids: &HashSet<i64>,
+    placed: &HashSet<(i64, u64)>,
+) -> (HashSet<usize>, HashSet<i64>) {
+    let id_of = |row: u32| db_id[row as usize];
+    let keys = row_keys(view, groups);
+    let mut selected = HashSet::new();
+    let mut landed = HashSet::new();
+    for (ix, row) in view.iter().enumerate() {
+        match *row {
+            Row::Track(row) => {
+                let id = id_of(row);
+                if keys[ix].is_some_and(|key| placed.contains(&(id, key))) {
+                    selected.insert(ix);
+                    landed.insert(id);
+                }
+            }
+            Row::Head(g, 0) => {
+                let Some(group) = groups.get(g as usize).filter(|group| group.collapsed) else {
+                    continue;
+                };
+                let members = order.get(group.members.clone()).unwrap_or(&[]);
+                let all = members
+                    .iter()
+                    .all(|&row| placed.contains(&(id_of(row), group.key)));
+                if !members.is_empty() && all {
+                    selected.insert(ix);
+                    landed.extend(members.iter().map(|&row| id_of(row)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // A tag edit can move a track out of every group it was picked in.
+    for (ix, row) in view.iter().enumerate() {
+        if let Row::Track(row) = *row {
+            let id = id_of(row);
+            if ids.contains(&id) && landed.insert(id) {
+                selected.insert(ix);
+            }
+        }
+    }
+    (selected, landed)
+}
+
+/// Keeps each id's first place, for a view where a track sits in several groups.
+fn first_places(ids: Vec<i64>) -> Vec<i64> {
+    let mut seen = HashSet::new();
+    ids.into_iter().filter(|id| seen.insert(*id)).collect()
+}
+
+/// Drops repeats from a play window, keeping the clicked copy at `start` and the first place
+/// of every other id. Returns the window and where the clicked track now sits.
+fn window_once(ids: Vec<i64>, start: usize) -> (Vec<i64>, usize) {
+    let clicked = ids.get(start).copied();
+    let mut seen: HashSet<i64> = clicked.into_iter().collect();
+    let mut out = Vec::with_capacity(ids.len());
+    let mut at = 0;
+    for (i, id) in ids.into_iter().enumerate() {
+        if i == start {
+            at = out.len();
+            out.push(id);
+        } else if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    (out, at)
+}
+
 #[derive(Clone, Copy)]
 enum Mark {
     Track(i64),
     Group(u64),
+    /// A track in one of its groups, for a view where it sits in several.
+    Placed(i64, u64),
 }
 
 struct Kept {
     ids: HashSet<i64>,
+    placed: HashSet<(i64, u64)>,
     cursor: Option<Mark>,
     anchor: Option<Mark>,
     top: Option<(usize, Mark)>,
@@ -218,6 +364,7 @@ fn install_view(
     delegate.groups = view.groups;
     delegate.order = view.order;
     delegate.collapsible = view.collapsible;
+    delegate.repeats = view.repeats;
     if delegate.view_projection != projection_gen {
         delegate.source_marks.clear();
         delegate.cover_paths.clear();
@@ -253,6 +400,7 @@ struct TrackTable {
     groups: Vec<Group>,
     order: Arc<Vec<u32>>,
     collapsible: bool,
+    repeats: bool,
     collapsed: BTreeMap<GroupBy, CollapseState>,
     headers: Headers,
     group_by: GroupBy,
@@ -557,9 +705,29 @@ impl TrackTable {
     fn selected_rows(&self) -> Vec<u32> {
         let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
         ixs.sort_unstable();
-        ixs.into_iter()
+        let mut rows: Vec<u32> = ixs
+            .into_iter()
             .flat_map(|ix| self.rows_at(ix).iter().copied())
-            .collect()
+            .collect();
+
+        if self.repeats {
+            let mut seen = HashSet::new();
+            rows.retain(|&row| seen.insert(row));
+        }
+        rows
+    }
+
+    /// Whether the row at `ix` shows the track `id`, the one marked at `row` in a view where
+    /// every track has one place.
+    fn shows(&self, ix: usize, row: Option<usize>, id: Option<i64>, cx: &App) -> bool {
+        if !self.repeats {
+            return row == Some(ix);
+        }
+
+        let shown = self
+            .track_at(ix)
+            .and_then(|row| self.projection(cx)?.db_id.get(row as usize).copied());
+        id.is_some() && shown == id
     }
 
     fn ids_of(&self, rows: &[u32], cx: &App) -> Vec<i64> {
@@ -613,6 +781,13 @@ impl TrackTable {
 
     fn mark_at(&self, ix: usize, projection: &Projection) -> Option<Mark> {
         match *self.view.get(ix)? {
+            Row::Track(row) if self.repeats => {
+                let id = projection.db_id[row as usize];
+                Some(match key_at(&self.view, &self.groups, ix) {
+                    Some(key) => Mark::Placed(id, key),
+                    None => Mark::Track(id),
+                })
+            }
             Row::Track(row) => Some(Mark::Track(projection.db_id[row as usize])),
             Row::Head(g, _) => Some(Mark::Group(self.groups.get(g as usize)?.key)),
             Row::Disc(_) => None,
@@ -630,6 +805,10 @@ impl TrackTable {
                 .iter()
                 .position(|&row| matches!(row, Row::Track(r) if projection.db_id[r as usize] == id))
                 .or_else(|| self.head_index(self.hidden_group(id, projection)?)),
+            Mark::Placed(id, key) => {
+                placed_index(&self.view, &self.groups, &projection.db_id, id, key)
+                    .or_else(|| self.index_of(Mark::Track(id), projection))
+            }
         }
     }
 
@@ -639,16 +818,36 @@ impl TrackTable {
         let same_build = self.view_projection == projection_gen;
         let mark = |ix: usize| {
             self.mark_at(ix, projection)
-                .filter(|mark| same_build || matches!(mark, Mark::Track(_)))
+                .filter(|mark| same_build || matches!(mark, Mark::Track(_) | Mark::Placed(..)))
         };
         let top =
             (top..self.view.len().min(top + 2)).find_map(|ix| mark(ix).map(|mark| (ix, mark)));
+        let placed = if self.repeats {
+            let keys = row_keys(&self.view, &self.groups);
+            self.selected
+                .iter()
+                .flat_map(|&ix| {
+                    let key = match self.view.get(ix) {
+                        Some(&Row::Head(g, _)) => self.groups.get(g as usize).map(|g| g.key),
+                        _ => keys.get(ix).copied().flatten(),
+                    };
+                    key.into_iter().flat_map(move |key| {
+                        let rows = self.rows_at(ix).iter();
+                        rows.map(move |&row| (projection.db_id[row as usize], key))
+                    })
+                })
+                .collect()
+        } else {
+            HashSet::new()
+        };
+
         Some(Kept {
             ids: self
                 .selected_rows()
                 .into_iter()
                 .map(|row| projection.db_id[row as usize])
                 .collect(),
+            placed,
             cursor: self.cursor.and_then(mark),
             anchor: self.anchor.and_then(mark),
             top,
@@ -659,7 +858,18 @@ impl TrackTable {
         let projection = self.projection(cx)?.clone();
         let mut selected = HashSet::new();
         let mut covered = 0;
-        if !kept.ids.is_empty() {
+        if self.repeats {
+            let (picked, landed) = placed_picks(
+                &self.view,
+                &self.groups,
+                &self.order,
+                &projection.db_id,
+                &kept.ids,
+                &kept.placed,
+            );
+            selected = picked;
+            covered = landed.len();
+        } else if !kept.ids.is_empty() {
             let picked = |row: u32| kept.ids.contains(&projection.db_id[row as usize]);
             for (ix, row) in self.view.iter().enumerate() {
                 match *row {
@@ -1520,9 +1730,10 @@ impl TableDelegate for TrackTable {
             .text_size(rems(self.row_font_scale()))
             .cursor_pointer()
             .when(selected, |d| d.bg(palette::alpha(palette::accent(), 0x26)))
-            .when(self.playing_row == Some(row_ix) && !selected, |d| {
-                d.bg(palette::alpha(palette::highlight(), 0x12))
-            })
+            .when(
+                self.shows(row_ix, self.playing_row, self.playing_id, cx) && !selected,
+                |d| d.bg(palette::alpha(palette::highlight(), 0x12)),
+            )
             .when_some(drag, |d, drag| {
                 d.on_drag(drag, |drag, _pos, _window, cx| {
                     cx.new(|_| PlayDragPreview {
@@ -1665,8 +1876,8 @@ impl TableDelegate for TrackTable {
             return div().into_any_element();
         };
         let v = projection.resolve(row);
-        let playing = self.playing_row == Some(row_ix);
-        let opening = self.opening_row == Some(row_ix);
+        let playing = self.shows(row_ix, self.playing_row, self.playing_id, cx);
+        let opening = self.shows(row_ix, self.opening_row, self.opening_id, cx);
         let readings = crate::settings::show_readings();
         let cell = div().truncate();
         let key = self.columns[col_ix].key.clone();
@@ -2013,6 +2224,7 @@ impl LibraryPanel {
             groups: Vec::new(),
             order: Arc::new(Vec::new()),
             collapsible: false,
+            repeats: false,
             collapsed: config.collapsed,
             headers: config.headers,
             group_by: config.group_by,
@@ -2695,6 +2907,7 @@ impl LibraryPanel {
                     groups: Vec::new(),
                     order: Arc::new(Vec::new()),
                     collapsible: false,
+                    repeats: false,
                 };
                 install_view(table, generation, live, empty, false, cx);
             });
@@ -3233,7 +3446,12 @@ impl LibraryPanel {
             let delegate = self.table.read(cx).delegate();
             delegate.order_pos(ix).and_then(|pos| {
                 let (range, start) = play_window(delegate.order.len(), pos, QUEUE_CAP)?;
-                Some((delegate.ids_of(&delegate.order[range], cx), start))
+                let ids = delegate.ids_of(&delegate.order[range], cx);
+                Some(if delegate.repeats {
+                    window_once(ids, start)
+                } else {
+                    (ids, start)
+                })
             })
         };
         let Some((ids, start)) = window else { return };
@@ -3256,6 +3474,11 @@ impl LibraryPanel {
                 .iter()
                 .map(|&row| projection.db_id[row as usize])
                 .collect();
+            let order = if delegate.repeats {
+                first_places(order)
+            } else {
+                order
+            };
             (
                 self.state.library.read(cx).keys_for(&ids),
                 continuation::Scope::View(order.into()),
@@ -3328,7 +3551,12 @@ impl LibraryPanel {
                 .into_iter()
                 .map(|pos| order[pos])
                 .collect();
-            delegate.ids_of(&rows, cx)
+            let ids = delegate.ids_of(&rows, cx);
+            if delegate.repeats {
+                first_places(ids)
+            } else {
+                ids
+            }
         };
         self.play_shuffled(ids, cx);
     }

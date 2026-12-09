@@ -149,6 +149,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
         "renderers.pack" => {
             return super::ipc_documents::pack_package(request, Kind::Renderer, cx);
         }
+        "tasks.status" => return tasks_status(state, request, cx),
         "debug.frames" => return super::frames::request(request, cx),
 
         #[cfg(debug_assertions)]
@@ -314,7 +315,6 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
         "settings.list" => Ok(super::ipc_settings::list()),
         "settings.get" => super::ipc_settings::get(params),
         "settings.set" => super::ipc_settings::set(params, cx),
-        "tasks.status" => Ok(tasks_status(state, cx)),
         "tasks.start" => tasks_start(state, params, cx),
         "tasks.stop" => tasks_stop(params, cx),
         "plugins.list" => Ok(super::ipc_plugins::list()),
@@ -481,90 +481,135 @@ fn pass_json(enabled: bool, missing: u64, extra: Value, progress: Option<Value>)
     out
 }
 
-fn tasks_status(state: &AppState, cx: &App) -> Value {
+/// The coverage counts and the two projection walks take about 100 ms on 50,000 tracks, so
+/// they run on the background executor and the reply waits for them. The progress of running
+/// passes is read here first.
+fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
+    let (_, _, responder) = request.into_parts();
     let settings = rox_core::settings::Settings::load();
-    let source = rox_services::acoustic::acoustic_source();
+    let (analysis_on, tempo_on) = (settings.acoustic_analysis, settings.tempo_analysis);
+    let model = rox_services::acoustic::acoustic_source().id().to_string();
     let library = state.library.read(cx);
-    let bpm = library.bpm_breakdown();
-    let sort = crate::sortnames_job::coverage(library.projection().map(|p| p.as_ref()));
-    let romanize = crate::romanize_job::coverage(
-        library.projection().map(|p| p.as_ref()),
-        &crate::romanize_job::stale(&library.db_path()),
-    );
+    let projection = library.projection().cloned();
+    let db_path = library.db_path();
     let recordings_blocked = crate::recordings_job::unavailable(library);
-    json!({
-        "acoustic": pass_json(
-            settings.acoustic_analysis,
-            library.acoustic_coverage(source.id()).missing() as u64,
-            json!({}),
-            crate::embeddings::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "replaygain": pass_json(
-            true,
-            library.replaygain_breakdown().missing,
-            json!({}),
-            crate::replaygain_job::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "tempo": pass_json(
-            settings.tempo_analysis,
-            bpm.missing,
-            json!({ "refused": bpm.refused }),
-            crate::tempo_job::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "sortnames": pass_json(
-            true,
-            sort.missing,
-            json!({ "unit": "artists", "non_latin": sort.non_latin, "total": sort.total }),
-            crate::sortnames_job::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "romanize": pass_json(
-            true,
-            romanize.missing,
 
-            json!({
-                "unit": "values",
-                "total": romanize.total,
-                "kanji": romanize.kanji,
-                "dictionary_installed": crate::romanize_job::dictionary_installed(),
-                "skipped": if crate::romanize_job::dictionary_installed() {
-                    0
-                } else {
-                    romanize.kanji
-                },
-            }),
-            crate::romanize_job::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "recordings": pass_json(
-            recordings_blocked.is_none(),
-            crate::recordings_job::backlog(library),
+    let acoustic = crate::embeddings::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+        })
+    });
+    let replaygain = crate::replaygain_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+        })
+    });
+    let tempo = crate::tempo_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+        })
+    });
+    let sortnames = crate::sortnames_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+        })
+    });
+    let romanizing = crate::romanize_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+        })
+    });
+    let recordings = crate::recordings_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "found": p.found(), "current": p.current(), "stopping": p.stopping(),
+            "eta_secs": p.eta_secs(),
+        })
+    });
+    let dictionary = crate::romanize_job::dictionary_installed();
+    let plugin_jobs = super::ipc_plugins::jobs();
 
-            json!({
-                "unit": "files",
-                "blocked": recordings_blocked.map(|why| why.reason()),
-            }),
-            crate::recordings_job::progress(cx).map(|p| json!({
-                "done": p.done(), "total": p.total(), "failed": p.failed(),
-                "found": p.found(), "current": p.current(), "stopping": p.stopping(),
-                "eta_secs": p.eta_secs(),
-            })),
-        ),
-        "plugin_jobs": super::ipc_plugins::jobs(),
-    })
+    // None while the library opens. The counts read as zero then, as they did on the UI thread.
+    let counts = rox_services::library_io::read(&state.library, cx, move |conn| {
+        rox_services::catalog::count_coverage(conn, &model, true)
+    });
+
+    cx.background_executor()
+        .spawn(async move {
+            let counts = match counts {
+                Some(read) => read.await.unwrap_or_else(|e| {
+                    log::warn!("ipc: task coverage unreadable, counting none: {e}");
+                    Default::default()
+                }),
+                None => Default::default(),
+            };
+            let rox_services::catalog::Coverage {
+                acoustic: covered,
+                gain,
+                bpm,
+                recordings: unidentified,
+            } = counts;
+
+            let projection = projection.as_deref();
+            let sort = crate::sortnames_job::coverage(projection);
+            let romanize = match projection {
+                Some(projection) => crate::romanize_job::coverage(
+                    Some(projection),
+                    &crate::romanize_job::stale(&db_path),
+                ),
+                None => Default::default(),
+            };
+
+            responder.respond(Ok(json!({
+                "acoustic": pass_json(
+                    analysis_on,
+                    covered.missing() as u64,
+                    json!({}),
+                    acoustic,
+                ),
+                "replaygain": pass_json(true, gain.missing, json!({}), replaygain),
+                "tempo": pass_json(
+                    tempo_on,
+                    bpm.missing,
+                    json!({ "refused": bpm.refused }),
+                    tempo,
+                ),
+                "sortnames": pass_json(
+                    true,
+                    sort.missing,
+                    json!({ "unit": "artists", "non_latin": sort.non_latin, "total": sort.total }),
+                    sortnames,
+                ),
+                "romanize": pass_json(
+                    true,
+                    romanize.missing,
+                    json!({
+                        "unit": "values",
+                        "total": romanize.total,
+                        "kanji": romanize.kanji,
+                        "dictionary_installed": dictionary,
+                        "skipped": if dictionary { 0 } else { romanize.kanji },
+                    }),
+                    romanizing,
+                ),
+                "recordings": pass_json(
+                    recordings_blocked.is_none(),
+                    unidentified.unwrap_or(0),
+                    json!({
+                        "unit": "files",
+                        "blocked": recordings_blocked.map(|why| why.reason()),
+                    }),
+                    recordings,
+                ),
+                "plugin_jobs": plugin_jobs,
+            })));
+        })
+        .detach();
 }
 
 fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {

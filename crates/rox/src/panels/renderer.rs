@@ -172,7 +172,7 @@ impl RendererPanel {
         target::renderer_id(&self.config.chrome.owner)
     }
 
-    fn renderer_name(&self) -> Option<String> {
+    pub(crate) fn renderer_name(&self) -> Option<String> {
         let id = self.renderer()?;
         let named = rox_services::renderers::all()
             .into_iter()

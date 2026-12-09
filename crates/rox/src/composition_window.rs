@@ -14,6 +14,7 @@ pub(crate) mod outline;
 use outline::{Node, RowKey};
 
 use crate::panel_settings;
+use crate::panels::renderer::RendererPanel;
 use crate::workspace::Workspace;
 use rox_core::settings::{self, LayoutSize, Settings};
 use rox_design::assets::icons;
@@ -371,7 +372,8 @@ impl CompositionView {
                     name: split_name(axis, at.place),
                     muted: false,
                     fold: foldable.then_some((key, folded)),
-                    summary: (foldable && folded).then(|| summary(&names_under(&node, cx))),
+                    summary: (foldable && folded)
+                        .then(|| summary(&names_under(&node, panel_label, cx))),
                     count: Some(children.len()),
                     controls: Some(controls),
                 },
@@ -433,7 +435,8 @@ impl CompositionView {
                     name,
                     muted: false,
                     fold: foldable.then_some((key, folded)),
-                    summary: (foldable && folded).then(|| summary(&names_under(&node, cx))),
+                    summary: (foldable && folded)
+                        .then(|| summary(&names_under(&node, panel_label, cx))),
                     count: Some(children.len()),
                     controls,
                 },
@@ -483,6 +486,9 @@ impl CompositionView {
         let id = panel.view().entity_id();
         let folded = kids > 0 && self.folded.contains(&id);
         let controls = self.panel_controls(&panel, &at.slot, group, cx);
+
+        // Without a name of its own the label already lists what the panel holds.
+        let listed = panel.tab_name(cx).is_none();
         self.push(
             out,
             Row {
@@ -493,7 +499,7 @@ impl CompositionView {
                 name: panel_label(&panel, cx),
                 muted: false,
                 fold: (kids > 0).then_some((id, folded)),
-                summary: folded.then(|| summary(&hosted_names(&panel, cx))),
+                summary: (folded && !listed).then(|| summary(&hosted_names(&panel, cx))),
                 count: (kids > 0).then_some(kids),
                 controls: Some(controls),
             },
@@ -519,7 +525,7 @@ impl CompositionView {
                     name: rox_i18n::t!("canvas-tree-grid", name = name),
                     muted: false,
                     fold: Some((key, grid_folded)),
-                    summary: grid_folded.then(|| summary(&names_under(&root, cx))),
+                    summary: grid_folded.then(|| summary(&names_under(&root, panel_label, cx))),
                     count: None,
                     controls: None,
                 },
@@ -1060,11 +1066,42 @@ fn split_name(axis: Axis, place: Option<(Axis, Place)>) -> SharedString {
 }
 
 fn panel_label(panel: &Arc<dyn PanelView>, cx: &App) -> SharedString {
-    let type_name = panel::display_name(panel.panel_name(cx));
-    match panel.tab_name(cx) {
-        Some(custom) => format!("{custom} ({type_name})").into(),
-        None => type_name.into(),
+    labelled(
+        panel::display_name(panel.panel_name(cx)),
+        panel.tab_name(cx),
+        panel_detail(panel, cx),
+    )
+}
+
+/// A name the user gave a panel leads, with its type after it. Without one the type leads,
+/// followed by what tells this panel from another of its type.
+fn labelled(
+    type_name: String,
+    custom: Option<SharedString>,
+    detail: Option<SharedString>,
+) -> SharedString {
+    match (custom, detail) {
+        (Some(custom), _) => format!("{custom} ({type_name})").into(),
+        (None, Some(detail)) => format!("{type_name} ({detail})").into(),
+        (None, None) => type_name.into(),
     }
+}
+
+/// The renderer a renderer panel runs, or the panels a panel holds.
+fn panel_detail(panel: &Arc<dyn PanelView>, cx: &App) -> Option<SharedString> {
+    if let Ok(renderer) = panel.view().downcast::<RendererPanel>() {
+        return renderer.read(cx).renderer_name().map(SharedString::from);
+    }
+
+    let held = hosted_names(panel, cx);
+    (!held.is_empty()).then(|| summary(&held).text())
+}
+
+/// A panel's name inside another panel's brackets, where its own would nest.
+fn short_name(panel: &Arc<dyn PanelView>, cx: &App) -> SharedString {
+    panel
+        .tab_name(cx)
+        .unwrap_or_else(|| panel::display_name(panel.panel_name(cx)).into())
 }
 
 fn panel_icon(panel: &Arc<dyn PanelView>, cx: &App) -> &'static str {
@@ -1073,14 +1110,16 @@ fn panel_icon(panel: &Arc<dyn PanelView>, cx: &App) -> &'static str {
         .unwrap_or(icons::APP_WINDOW)
 }
 
-fn names_under(node: &Arc<dyn PanelView>, cx: &App) -> Vec<SharedString> {
+type NameOf = fn(&Arc<dyn PanelView>, &App) -> SharedString;
+
+fn names_under(node: &Arc<dyn PanelView>, name: NameOf, cx: &App) -> Vec<SharedString> {
     let view = node.view();
     if let Ok(stack) = view.clone().downcast::<StackPanel>() {
         return stack
             .read(cx)
             .panels()
             .iter()
-            .flat_map(|child| names_under(child, cx))
+            .flat_map(|child| names_under(child, name, cx))
             .collect();
     }
     if let Ok(tabs) = view.downcast::<TabPanel>() {
@@ -1088,10 +1127,10 @@ fn names_under(node: &Arc<dyn PanelView>, cx: &App) -> Vec<SharedString> {
             .read(cx)
             .panels()
             .iter()
-            .map(|panel| panel_label(panel, cx))
+            .map(|panel| name(panel, cx))
             .collect();
     }
-    vec![panel_label(node, cx)]
+    vec![name(node, cx)]
 }
 
 fn hosted_names(panel: &Arc<dyn PanelView>, cx: &App) -> Vec<SharedString> {
@@ -1100,14 +1139,14 @@ fn hosted_names(panel: &Arc<dyn PanelView>, cx: &App) -> Vec<SharedString> {
         .into_iter()
         .flatten()
     {
-        names.extend(names_under(&grid.read(cx).items().view(), cx));
+        names.extend(names_under(&grid.read(cx).items().view(), short_name, cx));
     }
     for slot in crate::composite::hosted_children(panel, cx)
         .into_iter()
         .flatten()
     {
         names.push(match slot {
-            Some(child) => panel_label(&child, cx),
+            Some(child) => short_name(&child, cx),
             None => rox_i18n::t!("settings-workspace-tree-empty-slot"),
         });
     }
@@ -1433,6 +1472,27 @@ mod tests {
         );
         let few: Vec<SharedString> = vec!["Menu".into(), "Cover Art".into()];
         assert_eq!(summary(&few).text().as_ref(), "Menu, Cover Art");
+    }
+
+    #[test]
+    fn a_panel_is_told_apart_by_its_name_or_by_what_it_runs_or_holds() {
+        let label = |custom: Option<&'static str>, detail: Option<&'static str>| {
+            labelled(
+                "Group".into(),
+                custom.map(Into::into),
+                detail.map(Into::into),
+            )
+        };
+
+        assert_eq!(label(None, None).as_ref(), "Group");
+        assert_eq!(
+            label(None, Some("Filter, Library")).as_ref(),
+            "Group (Filter, Library)"
+        );
+        assert_eq!(
+            label(Some("Sidebar"), Some("Filter, Library")).as_ref(),
+            "Sidebar (Group)"
+        );
     }
 
     #[test]

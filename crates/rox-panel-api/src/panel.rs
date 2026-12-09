@@ -936,6 +936,22 @@ pub fn track_actions_with(
     cx: &mut App,
     on_play: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenu {
+    let play = (play_label.into(), Box::new(on_play) as OnPlay);
+    track_actions_erased(menu, state, ids, play, extras, window, cx)
+}
+
+type OnPlay = Box<dyn Fn(&mut Window, &mut App)>;
+
+// The menu body takes its caller's play row already boxed, so it compiles once.
+fn track_actions_erased(
+    menu: PopupMenu,
+    state: AppState,
+    ids: Vec<i64>,
+    (play_label, on_play): (SharedString, OnPlay),
+    extras: Extras,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
     let files = state.library.read(cx).local_ids(&ids);
     let reveal = files.first().copied();
     let mark_ids = ids.clone();

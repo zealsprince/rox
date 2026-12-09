@@ -481,9 +481,9 @@ fn pass_json(enabled: bool, missing: u64, extra: Value, progress: Option<Value>)
     out
 }
 
-/// The coverage counts and the two projection walks take about 100 ms on 50,000 tracks, so
-/// they run on the background executor and the reply waits for them. The progress of running
-/// passes is read here first.
+/// The counts are the Tasks window's read, about 100 ms on 50,000 tracks, so they run on the
+/// background executor and the reply waits for them. The progress of running passes is read
+/// here first.
 fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
     let (_, _, responder) = request.into_parts();
     let settings = rox_core::settings::Settings::load();
@@ -491,7 +491,6 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
     let model = rox_services::acoustic::acoustic_source().id().to_string();
     let library = state.library.read(cx);
     let projection = library.projection().cloned();
-    let db_path = library.db_path();
     let recordings_blocked = crate::recordings_job::unavailable(library);
 
     let acoustic = crate::embeddings::progress(cx).map(|p| {
@@ -536,7 +535,7 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
 
     // None while the library opens. The counts read as zero then, as they did on the UI thread.
     let counts = rox_services::library_io::read(&state.library, cx, move |conn| {
-        rox_services::catalog::count_coverage(conn, &model, true)
+        crate::tasks_window::count_tasks(conn, &model, projection.as_deref())
     });
 
     cx.background_executor()
@@ -548,22 +547,17 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
                 }),
                 None => Default::default(),
             };
-            let rox_services::catalog::Coverage {
-                acoustic: covered,
-                gain,
-                bpm,
-                recordings: unidentified,
+            let crate::tasks_window::TaskCounts {
+                coverage:
+                    rox_services::catalog::Coverage {
+                        acoustic: covered,
+                        gain,
+                        bpm,
+                        recordings: unidentified,
+                    },
+                sort,
+                romanize,
             } = counts;
-
-            let projection = projection.as_deref();
-            let sort = crate::sortnames_job::coverage(projection);
-            let romanize = match projection {
-                Some(projection) => crate::romanize_job::coverage(
-                    Some(projection),
-                    &crate::romanize_job::stale(&db_path),
-                ),
-                None => Default::default(),
-            };
 
             responder.respond(Ok(json!({
                 "acoustic": pass_json(

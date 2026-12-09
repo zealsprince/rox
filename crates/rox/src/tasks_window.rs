@@ -17,6 +17,8 @@ use crate::{
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_library::projection::Projection;
+use rox_library::rusqlite::{self, Connection};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel;
 use rox_panel_kit::ui as settings_ui;
@@ -645,6 +647,32 @@ struct Live {
     recordings: Option<Arc<recordings_job::Progress>>,
 }
 
+/// What the Tasks window and `tasks.status` count off the UI thread: the coverage counts and
+/// the sort name and romanization walks over the projection, about 100 ms on 50,000 tracks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TaskCounts {
+    pub coverage: Coverage,
+    pub sort: sortnames_job::Coverage,
+    pub romanize: romanize_job::Coverage,
+}
+
+pub(crate) fn count_tasks(
+    conn: &Connection,
+    model: &str,
+    projection: Option<&Projection>,
+) -> rusqlite::Result<TaskCounts> {
+    let romanize = match projection {
+        Some(projection) => romanize_job::coverage(Some(projection), &romanize_job::stale_in(conn)),
+        None => Default::default(),
+    };
+
+    Ok(TaskCounts {
+        coverage: count_coverage(conn, model, true)?,
+        sort: sortnames_job::coverage(projection),
+        romanize,
+    })
+}
+
 #[derive(Default)]
 struct Facts {
     roots: usize,
@@ -687,7 +715,7 @@ struct TasksWindow {
     recordings_found: usize,
     recordings_key_refused: bool,
     facts: Facts,
-    counts: Coverage,
+    counts: TaskCounts,
     counts_read: LibraryRead,
     prompt: Option<pass_prompt::Prompt>,
     value_edit: panel::ValueEdit,
@@ -789,7 +817,7 @@ impl TasksWindow {
             recordings_found: 0,
             recordings_key_refused: false,
             facts: Facts::default(),
-            counts: Coverage::default(),
+            counts: TaskCounts::default(),
             counts_read: LibraryRead::default(),
             prompt: None,
             value_edit: panel::ValueEdit::default(),
@@ -803,8 +831,7 @@ impl TasksWindow {
         self.library.as_ref().and_then(|library| library.upgrade())
     }
 
-    /// Refreshes what the projection answers now, and counts the rest off the UI thread: about
-    /// 120 ms on 50,000 tracks, on every library update and window activation.
+    /// On every library update and window activation. The counts land when the read does.
     fn read_facts(&mut self, cx: &mut Context<Self>) {
         let Some(library) = self.library() else {
             return;
@@ -816,12 +843,13 @@ impl TasksWindow {
 
     fn count(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
         let model = rox_services::acoustic::acoustic_source().id().to_string();
+        let projection = library.read(cx).projection().cloned();
         self.counts_read.read(
             library,
             "tasks",
             cx,
             |this| &mut this.counts_read,
-            move |conn| count_coverage(conn, &model, true),
+            move |conn| count_tasks(conn, &model, projection.as_deref()),
             |this, counts, cx| {
                 this.counts = counts;
                 this.build_facts(cx);
@@ -836,18 +864,18 @@ impl TasksWindow {
         let settings = Settings::load();
         let source = rox_services::acoustic::acoustic_source();
         let library = library.read(cx);
-        let Coverage {
-            acoustic,
-            gain: gains,
-            bpm,
-            recordings,
+        let TaskCounts {
+            coverage:
+                Coverage {
+                    acoustic,
+                    gain: gains,
+                    bpm,
+                    recordings,
+                },
+            sort,
+            romanize,
         } = self.counts;
         let recordings = recordings.unwrap_or(0);
-        let sort = sortnames_job::coverage(library.projection().map(|p| p.as_ref()));
-        let romanize = romanize_job::coverage(
-            library.projection().map(|p| p.as_ref()),
-            &romanize_job::stale(&library.db_path()),
-        );
         self.facts =
             Facts {
                 roots: library.roots().len(),

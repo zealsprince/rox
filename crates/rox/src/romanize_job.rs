@@ -57,13 +57,22 @@ pub struct Stale {
 }
 
 pub fn stale(db_path: &Path) -> Stale {
+    match store::open(db_path) {
+        Ok(conn) => stale_in(&conn),
+        Err(e) => {
+            log::warn!("romanize: stale rows unreadable, counting none: {e}");
+            Stale::default()
+        }
+    }
+}
+
+pub fn stale_in(conn: &rox_library::rusqlite::Connection) -> Stale {
     let marker = artist_meta::romanized_marker(rox_romanize::VERSION);
     let load = || -> rox_library::rusqlite::Result<Stale> {
-        let conn = store::open(db_path)?;
         Ok(Stale {
-            titles: track_meta::stale_romanized(&conn, &marker)?,
-            albums: album_meta::stale_romanized(&conn, &marker)?,
-            artists: artist_meta::stale_romanized(&conn, &marker)?,
+            titles: track_meta::stale_romanized(conn, &marker)?,
+            albums: album_meta::stale_romanized(conn, &marker)?,
+            artists: artist_meta::stale_romanized(conn, &marker)?,
         })
     };
     load().unwrap_or_else(|e| {

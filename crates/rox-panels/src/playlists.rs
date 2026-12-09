@@ -476,6 +476,8 @@ pub struct PlaylistsPanel {
     rows: Vec<Row>,
     albums: Vec<track_columns::AlbumGroup>,
     expanded: HashSet<i64>,
+    /// Expanded smart lists' member paths, kept until the library reloads.
+    smart_paths: HashMap<i64, String>,
     sources: HashMap<String, SourceMark>,
     favourites: HashSet<i64>,
     playing_key: Option<TrackKey>,
@@ -550,6 +552,9 @@ impl PlaylistsPanel {
                     this.patch_ratings(cx);
                     return;
                 }
+                if matches!(event, LibraryEvent::Updated) {
+                    this.smart_paths.clear();
+                }
                 if matches!(
                     event,
                     LibraryEvent::PlaylistsChanged
@@ -597,6 +602,7 @@ impl PlaylistsPanel {
             rows: Vec::new(),
             albums: Vec::new(),
             expanded,
+            smart_paths: HashMap::new(),
             sources: HashMap::new(),
             favourites: HashSet::new(),
             playing_key: None,
@@ -680,7 +686,7 @@ impl PlaylistsPanel {
                 .flatten();
             let (count, all) = match (&def, show_tracks) {
                 (Some(def), true) => {
-                    let rows = library.smart_tracks(def);
+                    let rows = library.smart_tracks(def, &mut self.smart_paths);
                     (rows.len() as u64, rows)
                 }
                 (Some(def), false) => (library.smart_ids(def).len() as u64, Vec::new()),

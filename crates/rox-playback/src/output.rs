@@ -20,7 +20,9 @@ mod wasapi;
 
 pub use owned::{Hold, Opened, Opening, Released, open_owned};
 
-const RING_SECS: f64 = 0.5;
+/// Room for the deepest fill target. How full it gets is the decode thread's call
+/// (`latency::fill_limit`), so the allocation alone changes nothing that's heard.
+const RING_SECS: f64 = crate::latency::DEEP_MS as f64 / 1000.0;
 /// Right after exclusive releases a device, CoreAudio refuses queries while it relocks the clock
 /// (OSStatus 56), so a shared open retries for a second instead of failing on a transient.
 const OPEN_TRIES: u32 = 20;

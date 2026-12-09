@@ -149,8 +149,8 @@ plugin on the decode thread, the same way it already reads from an HTTP connecti
 Opening can take seconds, so the service layer pre-opens the current and next entries,
 and the engine usually finds a stream ready. The pre-open has to finish before the
 engine opens the next entry ahead of the audible one (the runahead,
-`engine.rs:657-665`). The ring holds half a second of audio (`RING_SECS`,
-`rox-playback/src/output.rs:27`), so a cold open at a skip or a gapless boundary is
+`engine.rs:657-665`). The ring holds half a second of audio, or a second behind a
+track read into memory (`latency::fill_limit`), so a cold open at a skip or a gapless boundary is
 heard as silence between the tracks. That gap is accepted. A cold open inside the engine
 probably delays pause and seek too, since commands drain at the top of the decode loop
 (`engine.rs:418`). That's inferred from the loop shape and hasn't been measured. The

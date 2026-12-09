@@ -608,7 +608,8 @@ impl Engine {
             source = self.follow_tape(source);
 
             let capacity = self.producer.buffer().capacity();
-            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate);
+            let deep = self.fills_deep(source.as_ref());
+            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep);
             let stop = self.pending.len().min(self.pending_pos + room);
 
             if let Ok(chunk) = self.producer.write_chunk_uninit(stop - self.pending_pos) {
@@ -710,6 +711,14 @@ impl Engine {
 
             Err(RecvTimeoutError::Disconnected) => std::thread::sleep(for_),
         }
+    }
+
+    /// Only a track read into memory, playing or fading, gets the deeper ring. Everything else
+    /// buffers the half second it always has.
+    fn fills_deep(&self, source: Option<&Source>) -> bool {
+        let ahead = |src: &Source| src.ahead.is_some();
+
+        source.is_some_and(ahead) || self.fade.as_ref().is_some_and(|f| ahead(&f.src))
     }
 
     fn ring_nap(&self, live: bool) -> StdDuration {
@@ -5384,26 +5393,32 @@ mod tests {
 
     impl Running {
         fn start(locators: Vec<Locator>) -> Running {
-            Running::boot(locators, None, |_| {})
+            Running::boot(locators, None, 8192, |_| {})
         }
 
         fn restored(locators: Vec<Locator>, fake: Arc<crate::http::testing::Fake>) -> Running {
-            Running::boot(locators, Some(fake), |_| {})
+            Running::boot(locators, Some(fake), 8192, |_| {})
         }
 
         fn configured(locators: Vec<Locator>, configure: impl FnOnce(&mut Engine)) -> Running {
-            Running::boot(locators, None, configure)
+            Running::boot(locators, None, 8192, configure)
+        }
+
+        /// The ring `rings()` allocates at 48 kHz rather than the harness's short one.
+        fn full_size(locators: Vec<Locator>, configure: impl FnOnce(&mut Engine)) -> Running {
+            Running::boot(locators, None, FULL_RING, configure)
         }
 
         fn boot(
             locators: Vec<Locator>,
             paused: Option<Arc<crate::http::testing::Fake>>,
+            ring: usize,
             configure: impl FnOnce(&mut Engine),
         ) -> Running {
             let shared = Arc::new(Shared::new(locators.len()));
             shared.flush_ack.store(u64::MAX, Ordering::Release);
             shared.playing.store(paused.is_none(), Ordering::Relaxed);
-            let (producer, consumer) = rtrb::RingBuffer::<f32>::new(8192);
+            let (producer, consumer) = rtrb::RingBuffer::<f32>::new(ring);
             let (tx, rx) = mpsc::channel::<Cmd>();
             let mut engine = Engine::new(
                 StartQueue {
@@ -5440,6 +5455,31 @@ mod tests {
             self.shared
                 .frames_consumed
                 .store(self.samples / 2, Ordering::Relaxed);
+        }
+
+        fn consume(&mut self, samples: usize) {
+            let n = samples.min(self.consumer.slots()) & !1;
+            if let Ok(chunk) = self.consumer.read_chunk(n) {
+                chunk.commit_all();
+            }
+            self.samples += n as u64;
+            self.shared
+                .frames_consumed
+                .store(self.samples / 2, Ordering::Relaxed);
+        }
+
+        /// How full the ring got once the decode thread stopped pushing into it, with nothing
+        /// read out meanwhile. Stillness has to outlast `IDLE_NAP`, the longest the loop sleeps.
+        fn settled_fill(&self) -> usize {
+            let (mut last, mut same) = (usize::MAX, 0);
+            wait_for("the ring to settle", || {
+                let now = self.consumer.slots();
+                same = if now == last { same + 1 } else { 0 };
+                last = now;
+                same >= 200
+            });
+
+            last
         }
 
         fn play_out(&mut self) {
@@ -6576,5 +6616,260 @@ mod tests {
             .expect("it lands once the bytes come in");
         assert!((landed - 3.5).abs() < 0.1, "landed at {landed}");
         assert_eq!(src.owed_seek, None);
+    }
+
+    const FULL_RING: usize = 48_000 * 2;
+    const HALF_SECOND: usize = 48_000;
+
+    #[test]
+    fn only_a_track_in_memory_fills_past_the_half_second() {
+        let fx = Fixtures::new("ring-depth");
+        let path = fx.wav("tone.wav", 3.0);
+
+        let cases = [
+            ("never", ReadAhead::Never, u64::MAX, HALF_SECOND),
+            ("over the cap", ReadAhead::Always, 1024, HALF_SECOND),
+            ("in memory", ReadAhead::Always, u64::MAX, FULL_RING),
+        ];
+        for (what, mode, cap, want) in cases {
+            let mut run = Running::full_size(vec![local(&path)], |e| {
+                e.read_ahead = mode;
+                e.read_ahead_cap = cap;
+            });
+            assert_eq!(run.settled_fill(), want, "{what}");
+
+            // Most of it played, then left to refill: still no deeper.
+            run.consume(want * 3 / 4);
+            assert_eq!(run.settled_fill(), want, "{what}, refilled");
+            run.quit();
+        }
+    }
+
+    struct HandOff {
+        before: usize,
+        after: usize,
+        faded: bool,
+        cuts: u64,
+        heard: u64,
+    }
+
+    /// Two tracks, only one of them small enough to read into memory, played across the
+    /// boundary at whatever pace the decode thread keeps up with.
+    fn hand_off(name: &str, first_in_memory: bool, fade: f32) -> HandOff {
+        let fx = Fixtures::new(name);
+        let (a, b) = match first_in_memory {
+            true => (fx.wav("a.wav", 3.0), fx.wav("b.wav", 4.0)),
+            false => (fx.wav("a.wav", 4.0), fx.wav("b.wav", 3.0)),
+        };
+        let larger = std::fs::metadata(&a)
+            .unwrap()
+            .len()
+            .max(std::fs::metadata(&b).unwrap().len());
+
+        let mut run = Running::full_size(vec![local(&a), local(&b)], |e| {
+            e.read_ahead = ReadAhead::Always;
+            e.read_ahead_cap = larger - 1;
+            e.fade_secs = fade;
+        });
+        let before = run.settled_fill();
+        let cuts = run.cuts();
+
+        let shared = Arc::clone(&run.shared);
+        let mut faded = false;
+        // The shared fade window stays published after it closes, so past it is where it ends.
+        wait_for("the second track, past any fade", || {
+            run.consume(1920);
+            let len = shared.fade_len.load(Ordering::Relaxed);
+            faded |= len > 0;
+            let fade_end = shared.fade_at.load(Ordering::Relaxed) + len;
+
+            run.audible() == Some(1) && (len == 0 || run.samples / 2 > fade_end)
+        });
+        let after = run.settled_fill();
+        let cuts = run.cuts() - cuts;
+
+        run.play_out();
+        let heard = run.samples / 2;
+        run.quit();
+
+        HandOff {
+            before,
+            after,
+            faded,
+            cuts,
+            heard,
+        }
+    }
+
+    #[test]
+    fn the_ring_drains_to_the_half_second_behind_a_track_read_from_disk() {
+        let h = hand_off("depth-down", true, 0.0);
+
+        assert_eq!(h.before, FULL_RING, "a second behind the track in memory");
+        assert_eq!(h.after, HALF_SECOND, "and no more once it has drained");
+        assert_eq!(h.cuts, 0, "nothing flushed at the hand-off");
+        assert_eq!(h.heard, 336_000, "every frame of both");
+    }
+
+    #[test]
+    fn the_ring_deepens_behind_a_track_read_into_memory() {
+        let h = hand_off("depth-up", false, 0.0);
+
+        assert_eq!(h.before, HALF_SECOND);
+        assert_eq!(h.after, FULL_RING);
+        assert_eq!(h.cuts, 0);
+        assert_eq!(h.heard, 336_000);
+    }
+
+    #[test]
+    fn a_crossfade_out_of_memory_keeps_the_depth_until_the_fade_ends() {
+        let h = hand_off("depth-fade-down", true, 0.3);
+
+        assert!(h.faded, "the boundary crossfaded");
+        assert_eq!(h.before, FULL_RING);
+        assert_eq!(h.after, HALF_SECOND);
+        assert_eq!(h.cuts, 0);
+    }
+
+    #[test]
+    fn a_crossfade_into_memory_deepens_the_ring() {
+        let h = hand_off("depth-fade-up", false, 0.3);
+
+        assert!(h.faded, "the boundary crossfaded");
+        assert_eq!(h.before, HALF_SECOND);
+        assert_eq!(h.after, FULL_RING);
+        assert_eq!(h.cuts, 0);
+    }
+
+    #[test]
+    fn a_fade_holds_the_depth_while_either_side_is_in_memory() {
+        let fx = Fixtures::new("depth-either");
+        let (a, b) = (fx.wav("a.wav", 0.5), fx.wav("b.wav", 0.5));
+
+        let mut e = engine_over(vec![local(&a), local(&b)]);
+        e.read_ahead = ReadAhead::Always;
+        let ahead = e.open_file_at(0).expect("it opens").0;
+        e.read_ahead = ReadAhead::Never;
+        let plain = e.open_file_at(1).expect("it opens").0;
+
+        assert!(e.fills_deep(Some(&ahead)));
+        assert!(!e.fills_deep(Some(&plain)));
+        assert!(!e.fills_deep(None));
+
+        e.fade = Some(Fade {
+            src: ahead,
+            buf: Vec::new(),
+            read: 0,
+            take: Vec::new(),
+            done: 0,
+            len: 0,
+            ended: false,
+        });
+        assert!(e.fills_deep(Some(&plain)), "the fading track is in memory");
+    }
+
+    /// Holds every read of the named file until released, noting when the first one began.
+    fn blocked_reader(
+        name: &'static str,
+        released: Arc<AtomicBool>,
+        began: Arc<std::sync::Mutex<Option<Instant>>>,
+    ) -> LocalReader {
+        let plain = crate::local::local_reader();
+
+        Arc::new(move |path| {
+            if path.file_name().is_none_or(|n| n != name) {
+                return plain(path);
+            }
+
+            let bytes = std::fs::read(path)?;
+            let length = bytes.len() as u64;
+            let blocked = BlockedFile {
+                bytes,
+                released: Arc::clone(&released),
+                began: Arc::clone(&began),
+            };
+
+            Ok((Box::new(blocked) as Box<dyn crate::plugin::ReadAt>, length))
+        })
+    }
+
+    struct BlockedFile {
+        bytes: Vec<u8>,
+        released: Arc<AtomicBool>,
+        began: Arc<std::sync::Mutex<Option<Instant>>>,
+    }
+
+    impl crate::plugin::ReadAt for BlockedFile {
+        fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+            self.began.lock().unwrap().get_or_insert_with(Instant::now);
+            while !self.released.load(Ordering::Relaxed) {
+                std::thread::sleep(StdDuration::from_millis(2));
+            }
+
+            let start = (offset as usize).min(self.bytes.len());
+            let end = (start + len).min(self.bytes.len());
+
+            Ok(self.bytes[start..end].to_vec())
+        }
+    }
+
+    /// Plays in real time into the next track's open, which stalls, and says how long the
+    /// audio kept coming after the decode thread got stuck in it.
+    fn audio_after_a_stalled_open(first_in_memory: bool) -> StdDuration {
+        let fx = Fixtures::new(if first_in_memory {
+            "flow-deep"
+        } else {
+            "flow-steady"
+        });
+        let (a, b) = (fx.wav("a.wav", 3.0), fx.wav("b.wav", 2.5));
+        let (size_a, size_b) = (
+            std::fs::metadata(&a).unwrap().len(),
+            std::fs::metadata(&b).unwrap().len(),
+        );
+        // Either way b fits alone but not beside a, so nothing prefetches it.
+        let cap = match first_in_memory {
+            true => size_a + size_b - 1,
+            false => size_b,
+        };
+
+        let released = Arc::new(AtomicBool::new(false));
+        let began = Arc::new(std::sync::Mutex::new(None));
+        let reader = blocked_reader("b.wav", Arc::clone(&released), Arc::clone(&began));
+        let mut run = Running::full_size(vec![local(&a), local(&b)], move |e| {
+            e.read_ahead = ReadAhead::Always;
+            e.read_ahead_cap = cap;
+            e.local_reader = reader;
+        });
+
+        let started = Instant::now();
+        let mut starved = None;
+        while starved.is_none() && started.elapsed() < StdDuration::from_secs(8) {
+            std::thread::sleep(StdDuration::from_millis(2));
+
+            let due = (started.elapsed().as_secs_f64() * 48_000.0) as u64 * 2;
+            let want = due.saturating_sub(run.samples) as usize;
+            let had = run.consumer.slots();
+            run.consume(want);
+
+            let stuck = *began.lock().unwrap();
+            if let Some(stuck) = stuck.filter(|_| had < want) {
+                starved = Some(stuck.elapsed());
+            }
+        }
+
+        released.store(true, Ordering::Relaxed);
+        run.quit();
+
+        starved.expect("the audio ran out")
+    }
+
+    #[test]
+    #[ignore = "plays in real time for about seven seconds"]
+    fn measure_audio_left_when_the_next_open_stalls() {
+        let steady = audio_after_a_stalled_open(false);
+        let deep = audio_after_a_stalled_open(true);
+        println!("audio after the stalled open: {steady:?} at 0.5 s, {deep:?} at 1.0 s");
+
+        assert!(deep > steady);
     }
 }

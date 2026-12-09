@@ -29,11 +29,10 @@ output callback owns nothing.
 ```
 
 - **Sample ring**: rtrb SPSC, `f32` interleaved stereo at the device rate, allocated
-  once at stream open. Capacity 500 ms (`device_rate` / 2 frames, so 24,000 at 48 kHz).
-  Deep enough that the decode thread's nap or a metadata hiccup never starves the
-  callback; shallow enough that it drains fast on flush. The capacity is fixed for the
-  life of the stream. How full the decode thread lets it get isn't; see the fill gate
-  under the decode loop.
+  once at stream open. Capacity 1 s (`device_rate` frames, so 48,000 at 48 kHz), which
+  is the deepest the decode thread ever fills it. The capacity is fixed for the life of
+  the stream. How full the decode thread lets it get isn't; see the fill gate under the
+  decode loop.
 - **PCM tap**: second rtrb SPSC, 16,384 samples. The callback pushes a pre-volume copy
   of every frame it plays and ignores push failure. A slow visualizer loses samples,
   never slows audio. Pre-volume, so the spectrum and signals track the program
@@ -331,11 +330,21 @@ Parameter latency falls out of that placement: a knob change is audible only onc
 samples already in the ring drain past it, so the fill is gated (`latency.rs`). An open
 chain editor takes a process-global hold, refcounted so a second editor can hold it
 alongside the first, and while one is out the push loop stops at 120 ms of buffered
-audio instead of the ring's full 500 ms. Nothing is resized or reallocated: the excess
-drains once when the hold is taken, the depth comes back when the last one
-drops, and the underrun cushion is thinner only for as long as someone is turning a
-knob. The EQ window holds it for its lifetime, so the OS close button releases it the
-same as the menu item does.
+audio. Nothing is resized or reallocated: the excess drains once when the hold is
+taken, the depth comes back when the last one drops, and the underrun cushion is
+thinner only for as long as someone is turning a knob. The EQ window holds it for its
+lifetime, so the OS close button releases it the same as the menu item does.
+
+Without a hold, the depth follows the track. One read into memory, playing or fading,
+fills the ring to 1 s; anything else (Never, a file over the cap, a station, a plugin
+stream) fills it to 500 ms. The extra half second covers the decode thread getting stuck
+opening the next track on a stalled network folder when nothing prefetched it: measured
+at 0.5 s of audio left at 500 ms and 1.0 s at 1 s. It doesn't help a stall inside a track
+already being read into memory, since decoding can't pass the loaded bytes either way.
+The cost is that an effect change lands up to 1 s late on those tracks, and that up to
+1 s of a next track removed after decoding reached it still plays. When the depth drops
+at a boundary nothing is flushed: the push loop waits until the ring has drained to
+500 ms.
 
 Failure shapes:
 

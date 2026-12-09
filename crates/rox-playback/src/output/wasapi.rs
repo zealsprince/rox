@@ -10,7 +10,7 @@ const HNS_PER_SEC: f64 = 10_000_000.0;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const DEFAULT_RATE: u32 = 48000;
 
-/// [`PERIODS`] of them must stay under what the 500 ms ring keeps stocked.
+/// [`PERIODS`] of them must stay under the ring's 500 ms steady fill (`latency::STEADY_MS`).
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const MAX_PERIOD_HNS: i64 = 1_000_000;
 

@@ -15,7 +15,7 @@ use crate::shared::Shared;
 const PERIOD_SECS: f64 = 0.01;
 
 const PERIODS: Frames = 4;
-/// [`PERIODS`] of them has to stay under what the 500 ms ring can keep stocked. Same ceiling as WASAPI.
+/// [`PERIODS`] of them has to stay under the ring's 500 ms steady fill (`latency::STEADY_MS`). Same ceiling as WASAPI.
 const MAX_PERIOD_SECS: f64 = 0.1;
 
 const DEFAULT_RATE: u32 = 48000;

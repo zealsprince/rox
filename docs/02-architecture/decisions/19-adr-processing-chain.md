@@ -73,12 +73,13 @@ the samples being decoded right now, which are behind however much already-proce
 audio the ring is holding. So a knob turn is heard after that audio drains, not
 immediately.
 
-The ring keeps its 500 ms of capacity, allocated once at stream open, because that's the
-underrun cushion and shrinking it would mean reallocating underneath a live stream. What
-changes instead is how full the decode thread allows it to get. While a chain editor is
+The ring keeps its capacity, allocated once at stream open, because that's the underrun
+cushion and shrinking it would mean reallocating underneath a live stream. What changes
+instead is how full the decode thread allows it to get: 500 ms, or 1 s behind a track
+read into memory (`latency.rs`). While a chain editor is
 open it holds a process-global refcount, and the push loop stops at 120 ms of buffered
 audio, so the wait between moving a slider and hearing it is 120 ms rather than half a
-second.
+second or more.
 
 That leaves a thinner underrun cushion for as long as an editor is up. It's accepted
 because an open editor is the moment a knob needs to respond, and the fill goes
@@ -92,7 +93,7 @@ match.
 
 That leaves the callback's volume multiply, which is a one-node chain that predates this
 ADR. It stays in the callback, because volume has to respond instantly and a chain-side
-volume would lag by the full ring depth, up to 500 ms. The multiply is short-circuited at
+volume would lag by the full ring depth, up to 1 s. The multiply is short-circuited at
 unity instead: when `volume == 1.0` the callback skips it entirely, so the sample is
 untouched rather than multiplied by one.
 
@@ -141,12 +142,12 @@ above on rate churn. Crossfade as a chain node, rejected because a node is 1:1 o
 stream and a fade needs two; putting the mix in the engine's source layer keeps the
 node contract trivial. ReplayGain as a chain node, rejected above on the two-live-gains
 problem a fade creates. Moving user volume into the chain to purify the callback,
-rejected on the 500 ms knob lag; the unity short-circuit gets the same bit-perfect
+rejected on the ring-deep knob lag; the unity short-circuit gets the same bit-perfect
 result without it. A second ring and mixing in the callback, rejected as a rewrite of
 the output layer's one-producer simplicity for no audible difference.
 
 Trade: parameter changes are audible only after the ring drains, 120 ms with an editor
-open and up to 500 ms without. That's the price of the pre-ring placement. An EQ slider
+open and up to 500 ms without, or 1 s on a track read into memory. That's the price of the pre-ring placement. An EQ slider
 feels a touch behind where a callback-side chain would feel live, and in exchange the
 callback stays provably allocation- and lock-free. Fade-window decoding runs two decoders
 at once, a CPU bump bounded by the fade length. Exclusive output is per-platform FFI

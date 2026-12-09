@@ -271,6 +271,24 @@ pub fn tile(
     )
 }
 
+/// Up to four album covers, or the one there is, with no face of its own.
+pub fn mosaic_tile(
+    thumbs: &[Thumb],
+    side: Pixels,
+    rounding: f32,
+    lift: Pixels,
+    art_side: ArtSide,
+    margin: Pixels,
+) -> AnyElement {
+    let content = if thumbs.len() >= MOSAIC {
+        mosaic_content(thumbs, rounding, false)
+    } else {
+        let first = thumbs.first().cloned().unwrap_or(Thumb::Missing);
+        art_content(first, rounding, 16., false)
+    };
+    tile_frame(content, side, lift, art_side, margin)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn genre_tile(
     face: TileFace,

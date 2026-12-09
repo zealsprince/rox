@@ -458,3 +458,110 @@ fn row_keys_agree_with_key_at_on_every_track_row() {
     }
     assert!(view.repeats);
 }
+
+fn under_composer(projection: &Arc<Projection>, query: &str) -> ViewInputs {
+    ViewInputs {
+        group_by: GroupBy::Composer,
+        ..inputs(projection, query, Some(1))
+    }
+}
+
+fn group_names(projection: &Projection, view: &View) -> Vec<String> {
+    view.groups
+        .iter()
+        .map(
+            |group| match GroupKind::Composer.group_name(projection, group) {
+                GroupName::Name(name) => name,
+                GroupName::Album(..) => unreachable!(),
+            },
+        )
+        .collect()
+}
+
+fn group_titles(projection: &Projection, view: &View, at: usize) -> Vec<String> {
+    view.order[view.groups[at].members.clone()]
+        .iter()
+        .map(|&row| projection.resolve(row).title.to_string())
+        .collect()
+}
+
+#[test]
+fn group_by_composer_shows_a_shared_track_under_each_name() {
+    let p = projection(&composers());
+    let view = compute_rows(&under_composer(&p, ""));
+
+    assert!(view.repeats);
+    assert_eq!(group_names(&p, &view), ["", "Alpha", "Beta"]);
+    assert_eq!(
+        view.groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
+        [1, 1, 2]
+    );
+    assert_eq!(group_titles(&p, &view, 2), ["Hymn", "Aria"]);
+}
+
+#[test]
+fn a_composer_pin_leaves_only_the_matching_names() {
+    let p = projection(&composers());
+
+    let pinned = compute_rows(&under_composer(&p, "composer:alph"));
+    assert_eq!(group_names(&p, &pinned), ["Alpha"]);
+    assert_eq!(group_titles(&p, &pinned, 0), ["Hymn"]);
+    assert!(!pinned.repeats);
+
+    let bare = compute_rows(&under_composer(&p, "hymn"));
+    assert_eq!(
+        group_names(&p, &bare),
+        ["Alpha", "Beta"],
+        "a bare word keeps every place"
+    );
+}
+
+#[test]
+fn a_composer_pick_in_the_filter_leaves_only_that_name() {
+    let p = projection(&composers());
+    let mut picked = under_composer(&p, "");
+    picked
+        .filter
+        .toggle(rox_library::projection::FilterField::Composer, "Beta");
+
+    let view = compute_rows(&picked);
+
+    assert_eq!(group_names(&p, &view), ["Beta"]);
+    assert_eq!(group_titles(&p, &view, 0), ["Hymn", "Aria"]);
+}
+
+#[test]
+fn a_column_sort_under_composer_keeps_each_name_one_run() {
+    let mut rows = composers();
+    rows.push(composed("/m/4.flac", "Etude", "Alpha", 4));
+    let p = projection(&rows);
+    let mut sorted = under_composer(&p, "");
+    sorted.sort = Some((rox_library::projection::SortKey::Title, false));
+
+    let view = compute_rows(&sorted);
+
+    // Song sits alone under Unknown, and a lone track under a foreign sort shows bare.
+    assert_eq!(group_names(&p, &view), ["Alpha", "Beta"]);
+    assert_eq!(
+        group_titles(&p, &view, 0),
+        ["Etude", "Hymn"],
+        "the sort holds inside"
+    );
+    assert_eq!(group_titles(&p, &view, 1), ["Aria", "Hymn"]);
+}
+
+#[test]
+fn a_folded_composer_is_saved_and_found_by_name() {
+    let p = projection(&composers());
+    let mut folded = under_composer(&p, "");
+    folded.collapse.flip(GroupName::Name("Beta".into()));
+
+    let view = compute_rows(&folded);
+
+    let collapsed: Vec<bool> = view.groups.iter().map(|g| g.collapsed).collect();
+    assert_eq!(collapsed, [false, false, true]);
+    assert_eq!(
+        GroupKind::Composer.group_name(&p, &view.groups[2]),
+        GroupName::Name("Beta".into())
+    );
+}

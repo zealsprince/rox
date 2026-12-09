@@ -25,7 +25,9 @@ use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
 use rox_core::{QUEUE_CAP, SHUFFLE_SEED};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
-use rox_library::view::{self, CollapseState, Group, Grouping, Row, View, ViewSpec};
+use rox_library::view::{
+    self, CollapseState, Group, GroupKind, GroupName, Grouping, Row, View, ViewSpec,
+};
 use rox_services::backdrop::WindowBackdrop;
 
 use crate::assets::icons;
@@ -101,6 +103,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
 
     let collapse =
         (!inputs.collapse.is_default()).then(|| inputs.collapse.keys(kind, &inputs.projection));
+    let items = kind.items(&inputs.query, &inputs.filter);
     let grouping = inputs
         .head_rows
         .filter(|_| inputs.query.is_empty() || inputs.group_search_results)
@@ -116,7 +119,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
             discs: group_by == GroupBy::Album,
             solo_heads: inputs.sort.is_some_and(|(sort, _)| kind.sorted_by(sort)),
             collapse: collapse.as_ref(),
-            items: None,
+            items: items.as_deref(),
         });
     view::view_with_order(
         &inputs.projection,
@@ -1009,6 +1012,25 @@ impl TrackTable {
                 self.art_margin_px(),
             );
         }
+        if self.group_by == GroupBy::Composer {
+            let thumbs: Vec<Thumb> = self
+                .group_art_paths(g, cx)
+                .iter()
+                .map(|path| {
+                    self.state
+                        .thumbs
+                        .update(cx, |thumbs, cx| thumbs.get(path, cx))
+                })
+                .collect();
+            return group_head::mosaic_tile(
+                &thumbs,
+                self.tile_side(),
+                self.tile_rounding(),
+                lift,
+                self.art_side,
+                self.art_margin_px(),
+            );
+        }
         let thumb = self.group_thumb(g, cx);
         group_head::tile(
             thumb,
@@ -1077,6 +1099,7 @@ impl TrackTable {
                             vec![projection.db_id[group.first as usize]]
                         }
                         GroupBy::Genre if !v.genre.is_empty() => self.mosaic_ids(g, projection),
+                        GroupBy::Composer => self.mosaic_ids(g, projection),
                         _ => Vec::new(),
                     }
                 })
@@ -1155,6 +1178,10 @@ impl TrackTable {
                             v.year.to_string()
                         }
                     }
+                    GroupBy::Composer => match GroupKind::Composer.group_name(projection, group) {
+                        GroupName::Name(name) => name,
+                        GroupName::Album(..) => String::new(),
+                    },
                 };
 
                 let name_reading = match self.group_by {
@@ -1165,7 +1192,7 @@ impl TrackTable {
                             v.album_artist_sort
                         }
                     }
-                    GroupBy::Genre | GroupBy::Year => "",
+                    GroupBy::Genre | GroupBy::Year | GroupBy::Composer => "",
                 };
                 group_head::GroupHead {
                     name: SharedString::from(name),
@@ -2825,7 +2852,7 @@ impl LibraryPanel {
                 return false;
             };
 
-            let name = delegate.group_by.kind().name(projection, group.first);
+            let name = delegate.group_by.kind().group_name(projection, group);
             let group_by = delegate.group_by;
             let collapsed = &mut table.delegate_mut().collapsed;
             let state = collapsed.entry(group_by).or_default();
@@ -3810,13 +3837,14 @@ impl LibraryPanel {
             let rows = rows.when(header_mode != Headers::Off, |rows| {
                 rows.keyed(
                     "library-group-by",
-                    &["album", "artist", "genre", "year"],
+                    &["album", "artist", "genre", "year", "composer"],
                     panel::choices_shared(
                         &[
                             (rox_i18n::t!("head-piece-album"), GroupBy::Album),
                             (rox_i18n::t!("head-piece-artist"), GroupBy::Artist),
                             (rox_i18n::t!("head-piece-genre"), GroupBy::Genre),
                             (rox_i18n::t!("head-piece-year"), GroupBy::Year),
+                            (rox_i18n::t!("tags-field-composer"), GroupBy::Composer),
                         ],
                         self.group_by,
                         |this: &mut Self, group_by, cx| this.set_group_by(group_by, cx),
@@ -4112,6 +4140,7 @@ impl Panel for LibraryPanel {
                     (GroupBy::Artist, rox_i18n::t!("head-piece-artist")),
                     (GroupBy::Genre, rox_i18n::t!("head-piece-genre")),
                     (GroupBy::Year, rox_i18n::t!("head-piece-year")),
+                    (GroupBy::Composer, rox_i18n::t!("tags-field-composer")),
                 ] {
                     submenu = submenu.item(panel::check_row(
                         name,

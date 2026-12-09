@@ -61,6 +61,8 @@ pub enum GroupKind {
     Artist,
     Genre,
     Year,
+    /// A track sits under each of its composers.
+    Composer,
 }
 
 impl GroupKind {
@@ -73,6 +75,11 @@ impl GroupKind {
             GroupKind::Artist => projection.album_artist[i] as u64,
             GroupKind::Genre => projection.genre[i] as u64,
             GroupKind::Year => projection.year[i] as u64,
+            GroupKind::Composer => {
+                let names = projection.composer_names();
+                let held = &names.of[projection.composer_sym(i) as usize];
+                held.iter().copied().min().unwrap_or(0) as u64
+            }
         }
     }
 
@@ -87,6 +94,7 @@ impl GroupKind {
             GroupKind::Artist => by_artist,
             GroupKind::Genre => key == SortKey::Genre,
             GroupKind::Year => key == SortKey::Year,
+            GroupKind::Composer => key == SortKey::Composer,
         }
     }
 
@@ -103,7 +111,76 @@ impl GroupKind {
             }
             GroupKind::Genre => GroupName::Name(sym(&projection.genres, projection.genre[i])),
             GroupKind::Year => GroupName::Name(projection.year[i].to_string()),
+            GroupKind::Composer => {
+                let names = &projection.composer_names().names;
+                GroupName::Name(names[self.key(projection, row) as usize].clone())
+            }
         }
+    }
+
+    /// The name of a group as built, which for a track in several groups depends on which
+    /// group it is.
+    pub fn group_name(self, projection: &Projection, group: &Group) -> GroupName {
+        match self {
+            GroupKind::Composer => {
+                let names = &projection.composer_names().names;
+                GroupName::Name(names.get(group.key as usize).cloned().unwrap_or_default())
+            }
+            _ => self.name(projection, group.first),
+        }
+    }
+
+    /// The keys that place a track in several groups, for the kinds that do. Under a composer
+    /// pin or a Composer pick in the filter, a track only sits under the names that match.
+    pub fn items(self, query: &str, filter: &FilterSet) -> Option<Box<ItemKeys>> {
+        if self != GroupKind::Composer {
+            return None;
+        }
+
+        let pins: Vec<String> = crate::projection::parse_query(query)
+            .into_iter()
+            .filter(|term| {
+                term.field == Some(crate::projection::QueryField::Composer)
+                    && term.mode == crate::projection::TermMode::Match
+            })
+            .map(|term| term.needle)
+            .collect();
+        let picks: Vec<String> = filter
+            .fields
+            .iter()
+            .filter(|(field, _)| *field == crate::projection::FilterField::Composer)
+            .flat_map(|(_, values)| values.iter().cloned())
+            .collect();
+
+        Some(Box::new(
+            move |projection: &Projection, row: u32, out: &mut Vec<u64>| {
+                let names = projection.composer_names();
+                let held = &names.of[projection.composer_sym(row as usize) as usize];
+                let wanted = |name: &str| {
+                    let pinned = pins.is_empty() || {
+                        let folded = crate::fold::fold(name);
+                        pins.iter().any(|pin| folded.contains(pin.as_str()))
+                    };
+                    let picked = picks.is_empty()
+                        || picks
+                            .iter()
+                            .any(|pick| crate::value_eq(name, pick, projection.fold));
+                    pinned && picked
+                };
+
+                out.extend(
+                    held.iter()
+                        .filter(|&&at| wanted(&names.names[at as usize]))
+                        .map(|&at| at as u64),
+                );
+
+                // A pin can match across the "; " that joins two names, and then no single name
+                // holds it. The track still matched, so it keeps every place.
+                if out.is_empty() {
+                    out.extend(held.iter().map(|&at| at as u64));
+                }
+            },
+        ))
     }
 }
 
@@ -199,6 +276,24 @@ impl CollapseState {
                     GroupName::Name(year) => year.parse::<u16>().ok().map(u64::from),
                     GroupName::Album(..) => None,
                 }));
+            }
+            GroupKind::Composer => {
+                let saved: HashSet<String> = self
+                    .except
+                    .iter()
+                    .filter_map(|name| match name {
+                        GroupName::Name(name) => Some(norm(name)),
+                        GroupName::Album(..) => None,
+                    })
+                    .collect();
+                let names = &projection.composer_names().names;
+                except.extend(
+                    names
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, name)| saved.contains(&norm(name)))
+                        .map(|(at, _)| at as u64),
+                );
             }
         }
         CollapseKeys {
@@ -936,16 +1031,20 @@ mod tests {
         let mut a = track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16);
         a.genre = "Jazz".into();
         a.year = 1999;
+        a.composer = "Bach".into();
         let mut b = track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16);
         b.genre = "Rock".into();
         b.year = 2001;
+        b.composer = "Telemann".into();
         let p = projection(&[a, b]);
+        assert!(GroupKind::Composer.sorted_by(SortKey::Composer));
 
         for kind in [
             GroupKind::Album,
             GroupKind::Artist,
             GroupKind::Genre,
             GroupKind::Year,
+            GroupKind::Composer,
         ] {
             for row in 0..p.len() as u32 {
                 let mut state = CollapseState::default();
@@ -1591,5 +1690,82 @@ mod tests {
         assert_eq!(titles(&p, &rows), ["Hymn", "Aria"]);
         assert_eq!(keys, [2, 2]);
         assert!(!repeats);
+    }
+
+    /// Run with `--release -- --ignored --nocapture`. One track in four has two composers.
+    #[test]
+    #[ignore]
+    fn composer_grouping_cost_against_genre_at_50k() {
+        const TRACKS: usize = 50_000;
+        let rows: Vec<TrackRow> = (0..TRACKS)
+            .map(|i| {
+                let composer = if i % 4 == 0 {
+                    format!("Composer {}; Composer {}", i % 1999, (i * 7) % 1999)
+                } else {
+                    format!("Composer {}", i % 1999)
+                };
+                shaped(
+                    &format!("/m/{i}.flac"),
+                    &format!("Artist {}", i % 3001),
+                    &format!("Album {}", i % 5003),
+                    &format!("Title {i}"),
+                    &format!("Genre {}", i % 211),
+                    1950 + (i % 70) as u16,
+                    &composer,
+                    (i % 20) as u16 + 1,
+                )
+            })
+            .collect();
+        let p = projection(&rows);
+        let order = Arc::new(p.sort_canonical());
+        let filter = FilterSet::default();
+
+        let started = std::time::Instant::now();
+        let names = p.composer_names();
+        let table_ms = started.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "item table: {} names, {} composer strings, {:.1} ms to build, {} KiB",
+            names.names.len(),
+            names.of.len(),
+            table_ms,
+            names.heap_bytes() / 1024
+        );
+
+        let median = |kind: GroupKind, pre_sort: Option<SortKey>| -> (f64, usize) {
+            let key = move |projection: &Projection, row: u32| kind.key(projection, row);
+            let items = kind.items("", &filter);
+            let spec = ViewSpec {
+                query: "",
+                filter: &filter,
+                similar: None,
+                sort: None,
+                grouping: Some(Grouping {
+                    head_rows: 2,
+                    pre_sort,
+                    key: &key,
+                    discs: false,
+                    solo_heads: false,
+                    collapse: None,
+                    items: items.as_deref(),
+                }),
+            };
+
+            let mut times = Vec::new();
+            let mut rows = 0;
+            for _ in 0..21 {
+                let started = std::time::Instant::now();
+                let view = view_with_order(&p, order.clone(), &spec);
+                times.push(started.elapsed().as_secs_f64() * 1e3);
+                rows = view.rows.len();
+            }
+            times.sort_by(f64::total_cmp);
+            (times[times.len() / 2], rows)
+        };
+
+        let (genre, genre_rows) = median(GroupKind::Genre, Some(SortKey::Genre));
+        let (composer, composer_rows) = median(GroupKind::Composer, None);
+        println!("genre:    {genre:.2} ms median of 21, {genre_rows} rows");
+        println!("composer: {composer:.2} ms median of 21, {composer_rows} rows");
+        println!("composer / genre: {:.2}x", composer / genre);
     }
 }

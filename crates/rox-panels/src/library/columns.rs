@@ -331,6 +331,7 @@ pub enum GroupBy {
     Artist,
     Genre,
     Year,
+    Composer,
 }
 
 impl GroupBy {
@@ -340,12 +341,14 @@ impl GroupBy {
             GroupBy::Artist => GroupKind::Artist,
             GroupBy::Genre => GroupKind::Genre,
             GroupBy::Year => GroupKind::Year,
+            GroupBy::Composer => GroupKind::Composer,
         }
     }
 
+    /// Composer needs none: its groups come out of the item keys in order.
     pub fn sort(self) -> Option<SortKey> {
         match self {
-            GroupBy::Album | GroupBy::Artist => None,
+            GroupBy::Album | GroupBy::Artist | GroupBy::Composer => None,
             GroupBy::Genre => Some(SortKey::Genre),
             GroupBy::Year => Some(SortKey::Year),
         }
@@ -353,7 +356,7 @@ impl GroupBy {
 
     pub fn search_sort(self) -> SortKey {
         match self {
-            GroupBy::Album | GroupBy::Artist => SortKey::AlbumArtist,
+            GroupBy::Album | GroupBy::Artist | GroupBy::Composer => SortKey::AlbumArtist,
             GroupBy::Genre => SortKey::Genre,
             GroupBy::Year => SortKey::Year,
         }
@@ -952,6 +955,27 @@ mod tests {
 
         let again: LibraryConfig =
             serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
+        assert!(again.collapsed == saved.collapsed);
+    }
+
+    #[test]
+    fn composer_grouping_and_its_folds_round_trip() {
+        let saved: LibraryConfig = serde_json::from_str(
+            r#"{"group_by": "composer", "collapsed": {"composer": {"except": ["Bach"]}}}"#,
+        )
+        .unwrap();
+        assert!(saved.group_by == super::GroupBy::Composer);
+        let bach = rox_library::view::GroupName::Name("Bach".into());
+        assert_eq!(
+            saved.collapsed[&super::GroupBy::Composer].except,
+            vec![bach]
+        );
+
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json["group_by"], "composer");
+        assert_eq!(json["collapsed"]["composer"]["except"][0], "Bach");
+        let again: LibraryConfig = serde_json::from_value(json).unwrap();
+        assert!(again.group_by == super::GroupBy::Composer);
         assert!(again.collapsed == saved.collapsed);
     }
 

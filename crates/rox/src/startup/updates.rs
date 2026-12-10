@@ -54,6 +54,10 @@ const MARKER: &str = "bridge.json";
 /// The marker is a few dozen bytes. Anything near this isn't one.
 const MARKER_CAP: u64 = 1024;
 
+/// Tag fetches on the way down to the next major. Three reach a build four
+/// majors behind and keep the worst check at five of the hour's 60 API calls.
+const MAX_HOPS: u64 = 3;
+
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 
 /// The version the menubar chip announces, a live static because the
@@ -193,7 +197,7 @@ pub fn fetch_latest() -> Result<Release, String> {
     let listed: Vec<Api> = serde_json::from_str(&get_api(RELEASES)?).map_err(|e| e.to_string())?;
     let current = Version::parse(CURRENT).map_err(|e| e.to_string())?;
 
-    decide(
+    resolve(
         listed,
         wants_prereleases(&Settings::load()),
         &current,
@@ -209,6 +213,115 @@ pub fn fetch_latest() -> Result<Release, String> {
         },
     )
     .ok_or_else(|| "no published release carries a version tag".to_string())
+}
+
+/// [`decide`], and when that finds nothing newer than this build, a [`walk`]
+/// down from the nearest listed major past the next one.
+fn resolve(
+    mut listed: Vec<Api>,
+    include_prereleases: bool,
+    current: &Version,
+    mut marker: impl FnMut(&Api) -> Option<Version>,
+    mut tagged: impl FnMut(&Version) -> Result<Api, String>,
+) -> Option<Release> {
+    let start = listed
+        .iter()
+        .enumerate()
+        .filter_map(|(index, api)| Some((index, listed_version(api, include_prereleases)?)))
+        .filter(|(_, version)| version.major > current.major + 1)
+        .min_by(|(_, a), (_, b)| a.major.cmp(&b.major).then(b.cmp(a)));
+
+    // pick never takes a release past the next major, so pulling one out
+    // leaves decide's answer as it was.
+    let start = start.map(|(index, version)| (version, listed.swap_remove(index)));
+    let decided = decide(
+        listed,
+        include_prereleases,
+        current,
+        &mut marker,
+        &mut tagged,
+    );
+
+    let newer = |release: &Release| Version::parse(&release.version).is_ok_and(|v| v > *current);
+    if decided.as_ref().is_some_and(newer) {
+        return decided;
+    }
+
+    start
+        .and_then(|(version, api)| {
+            walk(
+                version,
+                api,
+                include_prereleases,
+                current,
+                &mut marker,
+                &mut tagged,
+            )
+        })
+        .or(decided)
+}
+
+/// Follows markers down from `version` one major a hop until a `from` lands
+/// in `current`'s major, then settles it the way [`decide`] settles one hop.
+/// None on any break, so half a chain offers nothing.
+fn walk(
+    mut version: Version,
+    mut api: Api,
+    include_prereleases: bool,
+    current: &Version,
+    marker: &mut impl FnMut(&Api) -> Option<Version>,
+    tagged: &mut impl FnMut(&Version) -> Result<Api, String>,
+) -> Option<Release> {
+    // The hop count is fixed by the majors, so a chain past the cap costs no
+    // request at all.
+    if version.major.saturating_sub(current.major + 1) > MAX_HOPS {
+        return None;
+    }
+
+    loop {
+        let from = marker(&api)?;
+
+        // Exactly one major down, so the walk always ends and never skips a
+        // major's conversion.
+        if version.major.checked_sub(1) != Some(from.major) {
+            log::warn!("update check: v{version} names v{from}, not the major below");
+            return None;
+        }
+
+        if from.major == current.major {
+            return match crossing(Some(from), current) {
+                Crossing::Catch(from) => {
+                    let own = fetch_tagged(tagged, &from)?;
+                    let accepted = accept_tagged(own, &from, include_prereleases, current);
+                    if accepted.is_none() {
+                        log::warn!("update check: v{from} isn't an update for {current}");
+                    }
+
+                    accepted.map(|(own, own_api)| release(&own, own_api, None))
+                }
+
+                Crossing::Offer(from) => Some(release(&version, api, from)),
+            };
+        }
+
+        let hop = fetch_tagged(tagged, &from)?;
+        if listed_version(&hop, include_prereleases).as_ref() != Some(&from) {
+            log::warn!("update check: v{from} isn't the release its marker names");
+            return None;
+        }
+
+        version = from;
+        api = hop;
+    }
+}
+
+fn fetch_tagged(
+    tagged: &mut impl FnMut(&Version) -> Result<Api, String>,
+    from: &Version,
+) -> Option<Api> {
+    tagged(from)
+        .map_err(|e| log::warn!("update check: v{from}: {e}"))
+        .ok()
 }
 
 /// [`fetch_latest`] past the list, with the marker and the tag fetch passed
@@ -370,12 +483,7 @@ fn accept_tagged(
 fn pick(listed: Vec<Api>, include_prereleases: bool, current: &Version) -> Option<(Version, Api)> {
     let mut eligible: Vec<(Version, Api)> = listed
         .into_iter()
-        .filter(|api| !api.draft)
-        .filter_map(|api| {
-            let version = Version::parse(api.tag_name.trim_start_matches('v')).ok()?;
-            let prerelease = api.prerelease || !version.pre.is_empty();
-            (include_prereleases || !prerelease).then_some((version, api))
-        })
+        .filter_map(|api| Some((listed_version(&api, include_prereleases)?, api)))
         .collect();
     eligible.sort_by(|(a, _), (b, _)| b.cmp(a));
 
@@ -391,6 +499,18 @@ fn pick(listed: Vec<Api>, include_prereleases: bool, current: &Version) -> Optio
     };
 
     chosen.map(|index| eligible.swap_remove(index))
+}
+
+/// None for a draft, a tag that isn't a version, or a candidate the check
+/// leaves out.
+fn listed_version(api: &Api, include_prereleases: bool) -> Option<Version> {
+    if api.draft {
+        return None;
+    }
+
+    let version = Version::parse(api.tag_name.trim_start_matches('v')).ok()?;
+    let prerelease = api.prerelease || !version.pre.is_empty();
+    (include_prereleases || !prerelease).then_some(version)
 }
 
 /// None-safe like [`is_newer`]: a version that doesn't parse is an
@@ -939,6 +1059,274 @@ mod tests {
         let mut page = next_major_page();
         page.push(listed("v1.36.5", false, false));
         let release = decide(
+            page,
+            false,
+            &Version::new(1, 36, 4),
+            |_| panic!("no marker on this path"),
+            |_| panic!("no tag fetch on this path"),
+        )
+        .unwrap();
+        assert_eq!(release.version, "1.36.5");
+    }
+
+    /// Ten releases of one major, newest first.
+    fn page_of(major: u64) -> Vec<Api> {
+        (0..10)
+            .rev()
+            .map(|minor| listed(&format!("v{major}.{minor}.0"), false, false))
+            .collect()
+    }
+
+    /// Every version answers the tag fetch with its own plain release.
+    fn published<'a>(versions: &[&'a str]) -> Vec<(&'a str, Result<Api, String>)> {
+        versions
+            .iter()
+            .map(|version| (*version, Ok(listed(&format!("v{version}"), false, false))))
+            .collect()
+    }
+
+    /// [`resolve`] over `page`. A release's marker is looked up by its version
+    /// in `markers`, and a tag fetch takes its answer out of `tags`, a 404 once
+    /// it's gone. Also the versions the tag fetch was asked for.
+    fn walked(
+        page: Vec<Api>,
+        current: &str,
+        bridge: Option<u64>,
+        markers: &[(&str, &str)],
+        mut tags: Vec<(&str, Result<Api, String>)>,
+    ) -> (Option<(Release, Offer)>, Vec<String>) {
+        let mut asked = Vec::new();
+        let resolved = resolve(
+            page,
+            false,
+            &Version::parse(current).unwrap(),
+            |api| {
+                let version = api.tag_name.trim_start_matches('v');
+                markers
+                    .iter()
+                    .find(|(of, _)| *of == version)
+                    .map(|(_, from)| Version::parse(from).unwrap())
+            },
+            |from| {
+                asked.push(from.to_string());
+                match tags.iter().position(|(of, _)| *of == from.to_string()) {
+                    Some(index) => tags.swap_remove(index).1,
+                    None => Err("service returned 404".to_string()),
+                }
+            },
+        );
+
+        let resolved = resolved.map(|release| {
+            let from = release.bridge_from.as_deref();
+            let offer = offer_for(&release.version, current, bridge, from);
+            (release, offer)
+        });
+        (resolved, asked)
+    }
+
+    /// The version [`decide`] lands on for a page with no next major, which
+    /// never reads a marker.
+    fn today(page: Vec<Api>, current: &str) -> Option<String> {
+        decide(
+            page,
+            false,
+            &Version::parse(current).unwrap(),
+            |_| panic!("no marker without a next major"),
+            |_| panic!("no tag fetch without a next major"),
+        )
+        .map(|release| release.version)
+    }
+
+    #[test]
+    fn three_majors_up_the_markers_lead_to_the_own_majors_last_release() {
+        let markers = [("4.9.0", "3.2.1"), ("3.2.1", "2.9.4"), ("2.9.4", "1.36.5")];
+        let tags = published(&["3.2.1", "2.9.4", "1.36.5"]);
+        let (resolved, asked) = walked(page_of(4), "1.36.4", Some(2), &markers, tags);
+
+        let (release, offer) = resolved.unwrap();
+        assert_eq!(release.version, "1.36.5");
+        assert!(release.url.ends_with("/v1.36.5"));
+        assert_eq!(release.bridge_from, None);
+        assert_eq!(offer, Offer::Update);
+        assert_eq!(asked, ["3.2.1", "2.9.4", "1.36.5"]);
+    }
+
+    #[test]
+    fn the_bridge_two_majors_behind_crosses_to_the_next_majors_last_release() {
+        let markers = [("3.9.0", "2.9.4"), ("2.9.4", "1.36.5")];
+        let (resolved, asked) = walked(
+            page_of(3),
+            "1.36.5",
+            Some(2),
+            &markers,
+            published(&["2.9.4"]),
+        );
+
+        let (release, offer) = resolved.unwrap();
+        assert_eq!(release.version, "2.9.4");
+        assert!(release.url.ends_with("/v2.9.4"));
+        assert_eq!(release.bridge_from.as_deref(), Some("1.36.5"));
+        assert_eq!(offer, Offer::Bridge);
+        assert_eq!(asked, ["2.9.4"]);
+    }
+
+    #[test]
+    fn a_build_that_isnt_the_bridge_gets_a_notice_at_the_end_of_the_walk() {
+        let markers = [("3.9.0", "2.9.4"), ("2.9.4", "1.36.5")];
+
+        // At the marked release without being cut as the bridge.
+        let (resolved, _) = walked(page_of(3), "1.36.5", None, &markers, published(&["2.9.4"]));
+        let (release, offer) = resolved.unwrap();
+        assert_eq!(release.version, "2.9.4");
+        assert_eq!(offer, Offer::Notice);
+
+        // Past the marked release, which the next major won't convert from.
+        let (resolved, asked) = walked(
+            page_of(3),
+            "1.36.6",
+            Some(2),
+            &markers,
+            published(&["2.9.4"]),
+        );
+        let (release, offer) = resolved.unwrap();
+        assert_eq!(release.version, "2.9.4");
+        assert_eq!(release.bridge_from.as_deref(), Some("1.36.5"));
+        assert_eq!(offer, Offer::Notice);
+        assert_eq!(asked, ["2.9.4"]);
+    }
+
+    #[test]
+    fn a_broken_chain_leaves_the_listing_as_it_was() {
+        type Markers = &'static [(&'static str, &'static str)];
+        type Tags = Vec<(&'static str, Result<Api, String>)>;
+        type Break = (&'static str, Markers, fn() -> Tags);
+
+        let whole: Markers = &[("3.9.0", "2.9.4"), ("2.9.4", "1.36.5")];
+        let start_bare: Markers = &[("2.9.4", "1.36.5")];
+        let hop_bare: Markers = &[("3.9.0", "2.9.4")];
+        let candidate: Markers = &[("3.9.0", "2.9.4-rc.1"), ("2.9.4-rc.1", "1.36.5")];
+
+        let breaks: [Break; 9] = [
+            ("no marker on the start", start_bare, || {
+                published(&["2.9.4"])
+            }),
+            ("no marker on the hop", hop_bare, || published(&["2.9.4"])),
+            ("the hop's fetch fails", whole, Vec::new),
+            ("the hop is a draft", whole, || {
+                vec![("2.9.4", Ok(listed("v2.9.4", true, false)))]
+            }),
+            ("the hop answers another tag", whole, || {
+                vec![("2.9.4", Ok(listed("v2.9.5", false, false)))]
+            }),
+            ("the hop is flagged a candidate", whole, || {
+                vec![("2.9.4", Ok(listed("v2.9.4", false, true)))]
+            }),
+            ("the hop names a candidate", candidate, || {
+                published(&["2.9.4-rc.1"])
+            }),
+            ("the own release's fetch fails", whole, || {
+                published(&["2.9.4"])
+            }),
+            ("the own release is a draft", whole, || {
+                let mut tags = published(&["2.9.4"]);
+                tags.push(("1.36.5", Ok(listed("v1.36.5", true, false))));
+                tags
+            }),
+        ];
+
+        // A page of the far major alone answers nothing, and one with an
+        // older own release answers that release, which isn't new.
+        let pages: [fn() -> Vec<Api>; 2] = [
+            || page_of(3),
+            || {
+                let mut page = page_of(3);
+                page.push(listed("v1.36.0", false, false));
+                page
+            },
+        ];
+
+        for (name, markers, tags) in breaks {
+            for page in pages {
+                let expected = today(page(), "1.36.4");
+                let (resolved, _) = walked(page(), "1.36.4", Some(2), markers, tags());
+                assert_eq!(resolved.map(|(r, _)| r.version), expected, "{name}");
+            }
+        }
+        assert_eq!(today(pages[1](), "1.36.4").as_deref(), Some("1.36.0"));
+    }
+
+    #[test]
+    fn a_marker_that_points_up_or_sideways_ends_the_walk() {
+        let breaks: [&[(&str, &str)]; 5] = [
+            &[("3.9.0", "3.0.0")],
+            &[("3.9.0", "4.0.0")],
+            &[("3.9.0", "1.36.5")],
+            &[("3.9.0", "2.9.4"), ("2.9.4", "2.0.0")],
+            &[("3.9.0", "2.9.4"), ("2.9.4", "3.9.0")],
+        ];
+
+        for markers in breaks {
+            let tags = published(&["3.0.0", "4.0.0", "2.9.4", "2.0.0", "1.36.5", "3.9.0"]);
+            let (resolved, asked) = walked(page_of(3), "1.36.5", Some(2), markers, tags);
+            assert!(resolved.is_none(), "{markers:?}");
+            assert!(asked.len() <= 1, "{markers:?}: {asked:?}");
+        }
+    }
+
+    /// A chain from `top`'s newest release down to 1.36.5, one major a hop.
+    fn chain_from(top: u64) -> Vec<(String, String)> {
+        let mut chain = vec![(format!("{top}.9.0"), format!("{}.9.0", top - 1))];
+        for major in (2..top).rev() {
+            let from = match major {
+                2 => "1.36.5".to_string(),
+                _ => format!("{}.9.0", major - 1),
+            };
+            chain.push((format!("{major}.9.0"), from));
+        }
+        chain
+    }
+
+    #[test]
+    fn the_walk_stops_at_its_hop_cap() {
+        for (top, reaches) in [(2 + MAX_HOPS, true), (3 + MAX_HOPS, false)] {
+            let chain = chain_from(top);
+            let markers: Vec<(&str, &str)> = chain
+                .iter()
+                .map(|(of, from)| (of.as_str(), from.as_str()))
+                .collect();
+            let hops: Vec<&str> = chain.iter().skip(1).map(|(of, _)| of.as_str()).collect();
+
+            let (resolved, asked) =
+                walked(page_of(top), "1.36.5", Some(2), &markers, published(&hops));
+            if reaches {
+                let (release, offer) = resolved.unwrap();
+                assert_eq!(release.version, "2.9.0");
+                assert_eq!(offer, Offer::Bridge);
+                assert_eq!(asked.len() as u64, MAX_HOPS);
+            } else {
+                assert!(resolved.is_none());
+                assert!(asked.is_empty(), "{asked:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_listed_next_major_takes_one_hop_as_before() {
+        let mut page = next_major_page();
+        page.insert(0, listed("v3.0.0", false, false));
+        let markers = [("2.9.0", "1.36.5"), ("3.0.0", "2.9.0")];
+
+        let (resolved, asked) = walked(page, "1.36.5", Some(2), &markers, Vec::new());
+        let (release, offer) = resolved.unwrap();
+        assert_eq!(release.version, "2.9.0");
+        assert_eq!(release.bridge_from.as_deref(), Some("1.36.5"));
+        assert_eq!(offer, Offer::Bridge);
+        assert!(asked.is_empty());
+
+        // An own-major update on the page reads no marker at all.
+        let mut page = page_of(3);
+        page.push(listed("v1.36.5", false, false));
+        let release = resolve(
             page,
             false,
             &Version::new(1, 36, 4),

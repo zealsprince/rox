@@ -5,6 +5,7 @@
 
 pub mod about_window;
 pub mod desktop_integration;
+pub mod refusal;
 pub mod single_instance;
 pub mod updater;
 pub mod updates;

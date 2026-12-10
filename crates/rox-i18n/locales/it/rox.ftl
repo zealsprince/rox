@@ -1996,6 +1996,15 @@ about-version-available = La versione { $version } è disponibile
 about-version-ready = La versione { $version } è pronta
 about-window-title = rox - Informazioni
 
+## Refused data folder
+launch-refused-folder = Cartella dati: { $folder }
+launch-refused-newer = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/v1 a cui tornare.
+launch-refused-newer-backup = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi rox { $major }, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/v1. Le modifiche fatte in rox { $major } non sono in queste copie.
+launch-refused-newer-title = Questi dati sono nel formato di rox { $major }
+launch-refused-newer-title-unknown = Questi dati sono nel formato di un rox più recente
+launch-refused-newer-unknown = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/v1 a cui tornare.
+launch-refused-newer-unknown-backup = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi il rox più recente, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/v1. Le modifiche fatte nel rox più recente non sono in queste copie.
+
 ## Welcome window
 welcome-add-folder = Aggiungi cartella
 welcome-and = e

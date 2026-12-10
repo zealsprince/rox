@@ -325,6 +325,12 @@ fn main() {
     install_openers();
     // Before the app boots, so the file filter reads the real argv, not gpui's.
     let (launch_mode, launch_files) = rox_library::open_files::from_args();
+    // Before the instance claim and the log, the first things that write in
+    // the folder, so a folder rox 2 converted is left exactly as it was.
+    let folder = rox_core::settings::data_dir_unmade();
+    if let Some(refusal) = startup::refusal::check(&folder) {
+        startup::refusal::show(refusal, folder);
+    }
     // One rox per data directory: a running one takes this launch, and this
     // process exits before opening a compositor connection.
     let Some(instance) = startup::single_instance::claim(launch_mode, &launch_files) else {

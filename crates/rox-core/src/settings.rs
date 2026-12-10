@@ -117,6 +117,12 @@ pub fn data_dir() -> PathBuf {
     dir.clone()
 }
 
+/// [`data_dir`] without creating it, for the launch check that must leave a
+/// refused folder as it found it.
+pub fn data_dir_unmade() -> PathBuf {
+    DATA_DIR.get_or_init(resolve_data_dir).0.clone()
+}
+
 pub fn portable() -> bool {
     DATA_DIR.get_or_init(resolve_data_dir).1
 }

@@ -2058,6 +2058,16 @@ about-version-available = Version { $version } is available
 about-version-ready = Version { $version } is ready
 about-window-title = rox - About
 
+## Refused data folder
+
+launch-refused-folder = Data folder: { $folder }
+launch-refused-newer = rox { $version } last opened this data folder, and rox { $current } can't read what it saved. The folder has no backup/v1 to go back to.
+launch-refused-newer-backup = rox { $version } last opened this data folder, and rox { $current } can't read what it saved. To go back, quit rox { $major }, delete library.db-wal and library.db-shm from the data folder if they're there, then copy the contents of its backup/v1 folder over it. Changes made in rox { $major } aren't in those copies.
+launch-refused-newer-title = This data is in rox { $major }'s format
+launch-refused-newer-title-unknown = This data is in a newer rox's format
+launch-refused-newer-unknown = A newer rox last opened this data folder, and rox { $current } can't read what it saved. The folder has no backup/v1 to go back to.
+launch-refused-newer-unknown-backup = A newer rox last opened this data folder, and rox { $current } can't read what it saved. To go back, quit the newer rox, delete library.db-wal and library.db-shm from the data folder if they're there, then copy the contents of its backup/v1 folder over it. Changes made in the newer rox aren't in those copies.
+
 ## Welcome window
 
 welcome-add-folder = Add Folder

@@ -1990,6 +1990,15 @@ about-version-available = Доступна версия { $version }
 about-version-ready = Версия { $version } готова
 about-window-title = rox - О программе
 
+## Refused data folder
+launch-refused-folder = Папка данных: { $folder }
+launch-refused-newer = Последней эту папку данных открывала версия rox { $version }, и rox { $current } не может прочитать сохранённые ею данные. В папке нет backup/v1, к которому можно вернуться.
+launch-refused-newer-backup = Последней эту папку данных открывала версия rox { $version }, и rox { $current } не может прочитать сохранённые ею данные. Чтобы вернуться, закройте rox { $major }, удалите из папки данных library.db-wal и library.db-shm, если они там есть, затем скопируйте поверх неё содержимое её папки backup/v1. Изменений, сделанных в rox { $major }, в этих копиях нет.
+launch-refused-newer-title = Эти данные в формате rox { $major }
+launch-refused-newer-title-unknown = Эти данные в формате более новой версии rox
+launch-refused-newer-unknown = Последней эту папку данных открывала более новая версия rox, и rox { $current } не может прочитать сохранённые ею данные. В папке нет backup/v1, к которому можно вернуться.
+launch-refused-newer-unknown-backup = Последней эту папку данных открывала более новая версия rox, и rox { $current } не может прочитать сохранённые ею данные. Чтобы вернуться, закройте более новую версию rox, удалите из папки данных library.db-wal и library.db-shm, если они там есть, затем скопируйте поверх неё содержимое её папки backup/v1. Изменений, сделанных в более новой версии rox, в этих копиях нет.
+
 ## Welcome window
 welcome-add-folder = Добавить папку
 welcome-and = и

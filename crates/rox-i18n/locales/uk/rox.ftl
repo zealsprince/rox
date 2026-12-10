@@ -2005,6 +2005,15 @@ about-version-available = Доступна версія { $version }
 about-version-ready = Версія { $version } готова
 about-window-title = rox - Про програму
 
+## Refused data folder
+launch-refused-folder = Тека даних: { $folder }
+launch-refused-newer = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/v1, до якого можна повернутися.
+launch-refused-newer-backup = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте rox { $major }, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/v1. Змін, зроблених у rox { $major }, у цих копіях немає.
+launch-refused-newer-title = Ці дані у форматі rox { $major }
+launch-refused-newer-title-unknown = Ці дані у форматі новішої версії rox
+launch-refused-newer-unknown = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/v1, до якого можна повернутися.
+launch-refused-newer-unknown-backup = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте новішу версію rox, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/v1. Змін, зроблених у новішій версії rox, у цих копіях немає.
+
 ## Welcome window
 welcome-add-folder = Додати теку
 welcome-and = і

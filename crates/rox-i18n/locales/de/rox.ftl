@@ -1976,6 +1976,15 @@ about-version-available = Version { $version } ist verfügbar
 about-version-ready = Version { $version } ist bereit
 about-window-title = rox - Über
 
+## Refused data folder
+launch-refused-folder = Datenordner: { $folder }
+launch-refused-newer = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/v1, zu dem du zurückkehren kannst.
+launch-refused-newer-backup = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende rox { $major }, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/v1 darüber. Änderungen aus rox { $major } sind in diesen Kopien nicht enthalten.
+launch-refused-newer-title = Diese Daten sind im Format von rox { $major }
+launch-refused-newer-title-unknown = Diese Daten sind im Format eines neueren rox
+launch-refused-newer-unknown = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/v1, zu dem du zurückkehren kannst.
+launch-refused-newer-unknown-backup = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende das neuere rox, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/v1 darüber. Änderungen aus dem neueren rox sind in diesen Kopien nicht enthalten.
+
 ## Welcome window
 welcome-add-folder = Ordner hinzufügen
 welcome-and = und

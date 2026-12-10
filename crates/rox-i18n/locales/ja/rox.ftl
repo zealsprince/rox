@@ -1942,6 +1942,15 @@ about-version-available = バージョン { $version } が利用できます
 about-version-ready = バージョン { $version } の準備ができました
 about-window-title = rox - バージョン情報
 
+## Refused data folder
+launch-refused-folder = データフォルダー: { $folder }
+launch-refused-newer = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/v1 がありません。
+launch-refused-newer-backup = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。元に戻すには、rox { $major } を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/v1 フォルダーの中身をデータフォルダーに上書きコピーしてください。rox { $major } で行った変更はこのコピーに含まれません。
+launch-refused-newer-title = このデータは rox { $major } の形式です
+launch-refused-newer-title-unknown = このデータは新しい rox の形式です
+launch-refused-newer-unknown = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/v1 がありません。
+launch-refused-newer-unknown-backup = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。元に戻すには、新しい rox を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/v1 フォルダーの中身をデータフォルダーに上書きコピーしてください。新しい rox で行った変更はこのコピーに含まれません。
+
 ## Welcome window
 welcome-add-folder = フォルダーを追加
 welcome-and = と

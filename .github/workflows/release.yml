@@ -415,6 +415,19 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # Names the one 1.x release this major converts data from. A 1.x build
+      # that no longer finds its own major in the release list reads this,
+      # fetches that release by tag and updates to it before it can cross.
+      # A release without it sends those builds to a notice and a manual
+      # download, so an empty value fails the job.
+      - name: Bridge marker
+        run: |
+          from=$(sed -n 's/^pub const LAST_V1: &str = "\(.*\)";$/\1/p' crates/rox-core/src/release.rs)
+          if [ -z "$from" ]; then
+            echo "::error::LAST_V1 not found in crates/rox-core/src/release.rs"
+            exit 1
+          fi
+          printf '{"from":"%s"}\n' "$from" > artifacts/bridge.json
       # One sha256sum line per artifact, published beside them. The in-app
       # updater downloads this first and refuses any artifact whose bytes
       # don't hash to its entry, so a truncated or tampered download never

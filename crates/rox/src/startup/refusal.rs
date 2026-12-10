@@ -156,7 +156,18 @@ impl Render for RefusalView {
                     .text_color(palette::text_muted())
                     .child(folder_line(&self.folder)),
             )
-            .child(div().flex().flex_row().justify_end().mt_auto().child(quit))
+            // Not mt_auto: with an auto margin in the column, taffy 0.9 takes
+            // the gaps out of the spare height but never places them. The row
+            // takes the spare height and bottoms Quit.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .items_end()
+                    .justify_end()
+                    .child(quit),
+            )
     }
 }
 

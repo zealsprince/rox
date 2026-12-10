@@ -705,6 +705,7 @@ mod tests {
             version,
             url: String::new(),
             assets: Vec::new(),
+            bridge_from: None,
         };
         let own = release(format!("{}.999.0", current.major));
         let next = release(format!("{}.0.0", current.major + 1));
@@ -717,6 +718,23 @@ mod tests {
         assert_eq!(
             may_install(&next, true),
             updates::BRIDGE_TO == Some(current.major + 1)
+        );
+
+        // The next major converts from another release of this major, so even
+        // the confirm step can't take it.
+        let refused = Release {
+            bridge_from: Some(format!("{}.0.0-alpha.0", current.major)),
+            ..next.clone()
+        };
+        assert!(!may_install(&refused, true));
+
+        let marked = Release {
+            bridge_from: Some(updates::CURRENT.to_string()),
+            ..next
+        };
+        assert_eq!(
+            may_install(&marked, true),
+            may_install(&release(format!("{}.0.0", current.major + 1)), true)
         );
     }
 

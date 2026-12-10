@@ -1253,13 +1253,24 @@ mod tests {
         assert_eq!(find_program("rox-plugins-test-only-tool", None), None);
     }
 
+    /// Writes the script from a child shell. Written in-process, any test
+    /// forking on another thread inherits the open descriptor until its
+    /// child execs, and running the script in that window fails with "Text
+    /// file busy".
     #[cfg(unix)]
     fn script(scratch: &Scratch, rel: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        let path = scratch.0.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 
-        let path = scratch.file(rel);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let status = Command::new("sh")
+            .arg("-c")
+            .arg(r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""#)
+            .arg("sh")
+            .arg(&path)
+            .arg(body)
+            .status()
+            .unwrap();
+        assert!(status.success(), "writing {}", path.display());
 
         path
     }

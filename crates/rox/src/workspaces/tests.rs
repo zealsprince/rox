@@ -1807,15 +1807,16 @@ fn backups_an_earlier_rox_2_left_stay_where_they_are() {
     assert!(!data.join("backup/v1/workspaces/Lacework.json").exists());
 }
 
-/// A copy of the folder 1.36.4's own types wrote, with a library at the schema it leaves.
-fn data_1_36_4(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data-1.36.4");
-    let data = scratch(tmp, "data-1364");
+/// A copy of the folder 1.36.5's own code wrote, stamp included, with a library at the schema it
+/// leaves.
+fn data_1_36_5(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data-1.36.5");
+    let data = scratch(tmp, "data-1365");
     std::fs::create_dir_all(data.join("workspaces")).unwrap();
     for rel in rox_core::settings::backup::SETTINGS
         .iter()
         .copied()
-        .chain(["workspaces/Etching.json"])
+        .chain([rox_core::settings::stamp::FILE, "workspaces/Etching.json"])
     {
         std::fs::copy(fixture.join(rel), data.join(rel)).unwrap();
     }
@@ -1834,11 +1835,11 @@ fn library_version(data: &Path) -> i64 {
 }
 
 #[test]
-fn a_1_36_4_folder_is_backed_up_before_its_library_steps_to_32() {
+fn a_1_36_5_folder_is_backed_up_before_its_library_steps_to_32() {
     use crate::startup::adopt::{Shape, classify};
 
     let tmp = tempfile::tempdir().unwrap();
-    let (fixture, data) = data_1_36_4(&tmp);
+    let (fixture, data) = data_1_36_5(&tmp);
     assert_eq!(classify(&data), Shape::LastV1);
 
     // main's order: the backup after the claim, then the library's open in prestart.
@@ -1860,16 +1861,16 @@ fn a_1_36_4_folder_is_backed_up_before_its_library_steps_to_32() {
     assert_eq!(
         classify(&data),
         Shape::LastV1,
-        "still 1.36.4's until the stamp"
+        "still 1.36.5's until the stamp"
     );
 }
 
 #[test]
-fn the_1_36_4_folder_is_adopted_with_its_originals_in_backup_v1() {
+fn the_1_36_5_folder_is_adopted_with_its_originals_in_backup_v1() {
     use crate::startup::adopt::{Shape, classify};
 
     let tmp = tempfile::tempdir().unwrap();
-    let (fixture, data) = data_1_36_4(&tmp);
+    let (fixture, data) = data_1_36_5(&tmp);
     assert_eq!(classify(&data), Shape::LastV1);
 
     let original = std::fs::read(data.join("library.db")).unwrap();
@@ -1897,9 +1898,9 @@ fn the_1_36_4_folder_is_adopted_with_its_originals_in_backup_v1() {
 }
 
 #[test]
-fn a_1_36_4_run_after_adoption_never_touches_the_first_backup() {
+fn a_1_36_5_run_after_adoption_never_touches_the_first_backup() {
     let tmp = tempfile::tempdir().unwrap();
-    let (fixture, data) = data_1_36_4(&tmp);
+    let (fixture, data) = data_1_36_5(&tmp);
     crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
     let conn = rox_library::store::open(&data.join("library.db")).unwrap();
@@ -1907,7 +1908,8 @@ fn a_1_36_4_run_after_adoption_never_touches_the_first_backup() {
     drop(conn);
     rox_core::settings::stamp::write(&data).unwrap();
 
-    // 1.36.4 again: it saves its settings and a workspace json of the same name.
+    // 1.36.5 again: it saves its settings and a workspace json of the same name, and leaves rox
+    // 2's stamp alone.
     std::fs::write(data.join("settings.json"), "{\"language\":\"de\"}").unwrap();
     std::fs::copy(
         fixture.join("workspaces/Etching.json"),

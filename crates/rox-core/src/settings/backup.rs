@@ -1,5 +1,5 @@
-//! The 1.36.4 originals rox 2 changes, kept once under `backup/v1` at the paths they had in the
-//! data folder. Copying that folder back over the data folder puts 1.36.4's files back, once
+//! The 1.36.5 originals rox 2 changes, kept once under `backup/v1` at the paths they had in the
+//! data folder. Copying that folder back over the data folder puts 1.36.5's files back, once
 //! rox 2's `library.db-wal` and `library.db-shm` are deleted: SQLite would replay a log left
 //! beside the restored library into it.
 //!
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub const V1: &str = "backup/v1";
 
-/// The settings files as 1.36.4 splits them, copied before rox 2's first write to any of them.
+/// The settings files as 1.36.5 splits them, copied before rox 2's first write to any of them.
 pub const SETTINGS: [&str; 6] = [
     "settings.json",
     "workspace.json",
@@ -23,7 +23,7 @@ pub const SETTINGS: [&str; 6] = [
     "presets.json",
 ];
 
-/// The library and its write-ahead log. Committed changes 1.36.4 never checkpointed live only
+/// The library and its write-ahead log. Committed changes 1.36.5 never checkpointed live only
 /// in the log, so a copy without it would be missing them. The `-shm` index is rebuilt by SQLite.
 pub const LIBRARY: &str = "library.db";
 pub const LIBRARY_LOG: &str = "library.db-wal";
@@ -103,7 +103,7 @@ pub fn take(data: &Path, rel: &Path) -> io::Result<PathBuf> {
 
 /// Copies the library and its log, if it has one. A kept `library.db` marks the pair done, so
 /// the log goes first, and a log a cut-short copy left behind is replaced or dropped: replayed
-/// into the kept library, it would change what 1.36.4 left.
+/// into the kept library, it would change what 1.36.5 left.
 pub fn keep_library(data: &Path) -> io::Result<Kept> {
     let dir = ready(data, Path::new(""))?;
     let kept = dir.join(LIBRARY);

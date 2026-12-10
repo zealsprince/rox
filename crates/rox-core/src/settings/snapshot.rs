@@ -1412,13 +1412,13 @@ mod tests {
         }
     }
 
-    /// The fixture is what 1.36.4's own types wrote, through its own `write_json`.
+    /// The fixture is what 1.36.5's own types wrote, through its own `write_json`.
     #[test]
-    fn a_folder_1_36_4_wrote_loads_field_by_field_and_nothing_is_set_aside() {
+    fn a_folder_1_36_5_wrote_loads_field_by_field_and_nothing_is_set_aside() {
         let _turn = look_turn();
         let folder = Folder::new();
         let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox/tests/fixtures/data-1.36.4");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox/tests/fixtures/data-1.36.5");
         for name in FILES {
             std::fs::copy(fixture.join(name), folder.path(name)).unwrap();
         }
@@ -1466,7 +1466,7 @@ mod tests {
         assert_eq!(found, ADOPTION_DRIFT, "{found:#?}");
     }
 
-    /// What doesn't carry over from 1.36.4 as it was written. Each line is a decision, not noise.
+    /// What doesn't carry over from 1.36.5 as it was written. Each line is a decision, not noise.
     const ADOPTION_DRIFT: &[&str] = &[
         // The Development page and its switch went in rox 2 (89902d68).
         "settings.json/experimental: false -> (gone)",

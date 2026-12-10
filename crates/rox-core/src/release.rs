@@ -19,7 +19,7 @@ macro_rules! repo_url {
 pub const REPO: &str = repo_url!("");
 
 /// The only 1.x release whose data folder rox 2 adopts. Anything older is sent here first.
-pub const LAST_V1: &str = "1.36.4";
+pub const LAST_V1: &str = "1.36.5";
 
 /// Release tags carry a leading `v`.
 pub fn tag(version: &str) -> String {
@@ -42,7 +42,7 @@ mod tests {
     fn the_release_page_names_the_tag() {
         assert_eq!(
             release_page(&tag(LAST_V1)),
-            "https://github.com/zealsprince/rox/releases/tag/v1.36.4"
+            "https://github.com/zealsprince/rox/releases/tag/v1.36.5"
         );
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 
-/// Where 1.36.4, the last 1.x release, leaves a library. rox 2 adopts no older one.
+/// Where 1.36.5, the last 1.x release, leaves a library: the step 1.36.4 added. rox 2 adopts no
+/// older one.
 pub const LAST_V1_VERSION: i64 = 31;
 
 /// The first step makes the schema 1.36.4 left at step 31 in one go and is stamped 31. A step

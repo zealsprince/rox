@@ -16,7 +16,7 @@ use crate::startup::no_window;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    Older,
+    Older(Older),
     Newer,
     Backup(String),
 
@@ -29,7 +29,7 @@ pub enum Refusal {
 impl Refusal {
     pub fn of(shape: &Shape) -> Option<Refusal> {
         match shape {
-            Shape::Older(Older::PreSplit | Older::Database(_)) => Some(Refusal::Older),
+            Shape::Older(older) => Some(Refusal::Older(older.clone())),
             Shape::Newer(_) => Some(Refusal::Newer),
             _ => None,
         }
@@ -37,7 +37,7 @@ impl Refusal {
 
     fn title(&self) -> SharedString {
         match self {
-            Refusal::Older => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
+            Refusal::Older(_) => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
             Refusal::Backup(_) => rox_i18n::t!("launch-refused-backup-title"),
             Refusal::OlderRunning => rox_i18n::t!("launch-refused-running-title"),
@@ -46,7 +46,16 @@ impl Refusal {
 
     fn body(&self) -> SharedString {
         match self {
-            Refusal::Older => rox_i18n::t!("launch-refused-older", version = LAST_V1),
+            Refusal::Older(Older::Stamped(found)) if !found.is_empty() => rox_i18n::t!(
+                "launch-refused-older-stamped",
+                version = LAST_V1,
+                found = found.clone()
+            ),
+            // A stamp that names LAST_V1 or rox 2 got past the stamp check, so what's old is a file.
+            Refusal::Older(Older::PreSplit | Older::Database(_)) => {
+                rox_i18n::t!("launch-refused-older-files", version = LAST_V1)
+            }
+            Refusal::Older(_) => rox_i18n::t!("launch-refused-older", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer"),
             Refusal::Backup(reason) => rox_i18n::t!(
                 "launch-refused-backup",
@@ -61,7 +70,7 @@ impl Refusal {
     /// send anyone to.
     fn link(&self) -> Option<(SharedString, String)> {
         match self {
-            Refusal::Older => Some((
+            Refusal::Older(_) => Some((
                 rox_i18n::t!("launch-refused-get", version = LAST_V1),
                 release::release_page(&release::tag(LAST_V1)),
             )),
@@ -209,7 +218,11 @@ mod tests {
         assert_eq!(Refusal::of(&Shape::Adopted), None);
         assert_eq!(
             Refusal::of(&Shape::Older(Older::Database(30))),
-            Some(Refusal::Older)
+            Some(Refusal::Older(Older::Database(30)))
+        );
+        assert_eq!(
+            Refusal::of(&Shape::Older(Older::Unstamped)),
+            Some(Refusal::Older(Older::Unstamped))
         );
         assert_eq!(
             Refusal::of(&Shape::Newer(crate::startup::adopt::Newer::Database(40))),
@@ -219,10 +232,29 @@ mod tests {
 
     #[test]
     fn the_older_refusal_links_the_last_v1_release() {
-        let (_, url) = Refusal::Older.link().unwrap();
+        let (_, url) = Refusal::Older(Older::Unstamped).link().unwrap();
         assert!(url.ends_with(&format!("/releases/tag/v{LAST_V1}")), "{url}");
         assert!(Refusal::Backup("full".into()).link().is_none());
         assert!(Refusal::OlderRunning.link().is_none());
+    }
+
+    #[test]
+    fn the_older_body_says_what_the_stamp_names() {
+        rox_i18n::pin_thread_locale("en-CA");
+
+        let body = |older| Refusal::Older(older).body().to_string();
+        let unstamped = body(Older::Unstamped);
+        let stamped = body(Older::Stamped("1.36.4".into()));
+        let files = body(Older::Database(30));
+
+        assert!(stamped.contains("rox 1.36.4"), "{stamped}");
+        assert!(!unstamped.contains("1.36.4"), "{unstamped}");
+        assert_eq!(body(Older::Stamped(String::new())), unstamped);
+        assert_eq!(body(Older::PreSplit), files);
+        for text in [&unstamped, &stamped, &files] {
+            assert!(text.contains(&format!("rox {LAST_V1}")), "{text}");
+            assert!(text.ends_with("None of your data was changed."), "{text}");
+        }
     }
 
     #[test]

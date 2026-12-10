@@ -1,5 +1,5 @@
 //! Which rox last used a data folder, read before anything opens or writes in it. rox 2 adopts
-//! only what 1.36.4 leaves, and refuses older and newer folders whole.
+//! only a folder 1.36.5 stamped, and refuses older and newer folders whole.
 
 use std::path::Path;
 
@@ -21,10 +21,10 @@ pub enum Shape {
     /// Nothing rox keeps is there yet.
     Fresh,
 
-    /// What 1.36.4 leaves.
+    /// What 1.36.5 leaves, by its stamp.
     LastV1,
 
-    /// rox 2's own: stamped, or carrying what only an earlier rox 2 writes.
+    /// rox 2's own: stamped by it, or carrying what only an earlier rox 2 writes.
     Adopted,
 
     Older(Older),
@@ -33,6 +33,12 @@ pub enum Shape {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Older {
+    /// 1.x data with no stamp: no 1.x before 1.36.5 writes one.
+    Unstamped,
+
+    /// A 1.x stamp naming another version, which it holds.
+    Stamped(String),
+
     /// One settings.json, from before 1.9.
     PreSplit,
 
@@ -81,9 +87,24 @@ pub fn classify(dir: &Path) -> Shape {
         return Shape::Newer(Newer::Format(stamp.format));
     }
 
+    // A 1.x stamp only names the 1.x that opened the folder last.
+    let ours = stamped
+        .as_ref()
+        .is_some_and(|stamp| stamp.format > stamp::V1_FORMAT)
+        || earlier_rox_2(dir);
+    let library = matches!(database, Peek::Version { version, pages } if version > 0 || pages > 1);
+    let v1_data = settings || shards > 0 || library;
+
+    if v1_data && !ours {
+        match stamped.map(|stamp| stamp.written_by) {
+            None => return Shape::Older(Older::Unstamped),
+            Some(by) if by != LAST_V1 => return Shape::Older(Older::Stamped(by)),
+            Some(_) => {}
+        }
+    }
+
     // A folder rox 2 already holds can lose one of these: deleted by hand, or a first save cut
     // short. The next save writes it again, so only a folder rox 2 never held is pre-split.
-    let ours = stamped.is_some() || earlier_rox_2(dir);
     if settings && shards < SHARDS.len() && !ours {
         return Shape::Older(Older::PreSplit);
     }
@@ -102,12 +123,7 @@ pub fn classify(dir: &Path) -> Shape {
         return Shape::Adopted;
     }
 
-    let library = matches!(database, Peek::Version { version, .. } if version > 0);
-    if settings || shards > 0 || library {
-        Shape::LastV1
-    } else {
-        Shape::Fresh
-    }
+    if v1_data { Shape::LastV1 } else { Shape::Fresh }
 }
 
 /// Builds from before the stamp left these, and 1.x writes none of them.
@@ -127,11 +143,18 @@ fn earlier_rox_2(dir: &Path) -> bool {
         || dir.join("workspaces").join("v1-backup").is_dir()
 }
 
-/// Copies what 1.36.4 left into `backup/v1` before rox 2 opens any of it. The library is copied
-/// only while it's still at 1.36.4's step: past it, a launch cut short before the stamp already
-/// stepped it, and that launch made the copy before its open.
+/// Copies what 1.36.5 left into `backup/v1` before rox 2 opens any of it. The library is copied
+/// only while it's still at the last 1.x step: past it, a launch cut short before the stamp
+/// already stepped it, and that launch made the copy before its open.
 pub fn back_up(folder: &Path) -> std::io::Result<()> {
     rox_core::settings::backup::keep_settings(folder)?;
+
+    // 1.36.5 leaves a stamp from a higher format alone. Without its own stamp in the backup,
+    // copying the backup over the folder would leave rox 2's there and the folder would read
+    // as adopted.
+    if folder.join(stamp::FILE).is_file() {
+        rox_core::settings::backup::keep(folder, Path::new(stamp::FILE))?;
+    }
 
     let library = store::peek::peek(&folder.join(rox_core::settings::backup::LIBRARY));
     if let Ok(Peek::Version { version, .. }) = library
@@ -195,6 +218,25 @@ mod tests {
         (tmp, dir)
     }
 
+    /// The stamp a 1.x writes, as 1.36.5 spells it.
+    fn v1_stamp(dir: &Path, written_by: &str) {
+        let text = format!("{{\n  \"format\": 0,\n  \"written_by\": \"{written_by}\"\n}}");
+        std::fs::write(dir.join(stamp::FILE), text).unwrap();
+    }
+
+    /// A copy of the folder 1.36.5's own code wrote, stamp included.
+    fn fixture() -> (tempfile::TempDir, PathBuf) {
+        let (tmp, dir) = folder();
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data-1.36.5");
+        for entry in std::fs::read_dir(&from).unwrap().flatten() {
+            if entry.file_type().unwrap().is_file() {
+                std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+            }
+        }
+        database(&dir, 31, 40);
+        (tmp, dir)
+    }
+
     #[test]
     fn an_empty_or_missing_folder_is_fresh() {
         let (tmp, dir) = folder();
@@ -206,9 +248,10 @@ mod tests {
     }
 
     #[test]
-    fn the_backup_copies_a_library_at_1_36_4s_step_once() {
+    fn the_backup_copies_a_library_at_the_last_v1_step_once() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         database(&dir, 31, 40);
         let kept = dir.join("backup/v1/library.db");
 
@@ -216,8 +259,13 @@ mod tests {
         let original = std::fs::read(dir.join("library.db")).unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), original);
         assert!(dir.join("backup/v1/settings.json").is_file());
+        assert_eq!(
+            std::fs::read(dir.join("backup/v1").join(stamp::FILE)).unwrap(),
+            std::fs::read(dir.join(stamp::FILE)).unwrap(),
+            "1.36.5's stamp is kept with its files"
+        );
 
-        // A launch cut short after its open: stepped, never stamped, so still 1.36.4's shape.
+        // A launch cut short after its open: stepped, never stamped, so still 1.36.5's shape.
         database(&dir, 32, 41);
         assert_eq!(classify(&dir), Shape::LastV1);
         back_up(&dir).unwrap();
@@ -225,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_library_past_1_36_4s_step_is_never_kept_as_its_original() {
+    fn a_library_past_the_last_v1_step_is_never_kept_as_its_original() {
         let (_tmp, dir) = folder();
         split(&dir);
         database(&dir, 32, 41);
@@ -237,24 +285,102 @@ mod tests {
     }
 
     #[test]
-    fn what_1_36_4_leaves_is_the_last_v1() {
+    fn what_1_36_5_leaves_is_the_last_v1() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         database(&dir, 31, 40);
         assert_eq!(classify(&dir), Shape::LastV1);
+    }
+
+    #[test]
+    fn the_folder_1_36_5_wrote_is_the_last_v1() {
+        let (_tmp, dir) = fixture();
+        assert_eq!(
+            stamp::read(&dir),
+            Some(stamp::Stamp {
+                format: stamp::V1_FORMAT,
+                written_by: LAST_V1.to_string(),
+            })
+        );
+        assert_eq!(classify(&dir), Shape::LastV1);
+    }
+
+    #[test]
+    fn the_folder_1_36_5_wrote_without_its_stamp_is_older() {
+        let (_tmp, dir) = fixture();
+        std::fs::remove_file(dir.join(stamp::FILE)).unwrap();
+        assert_eq!(classify(&dir), Shape::Older(Older::Unstamped));
+    }
+
+    #[test]
+    fn the_folder_1_36_5_wrote_stamped_by_another_version_is_older() {
+        let (_tmp, dir) = fixture();
+        for other in ["1.36.4", "1.36.5-rc.1", "1.36.6", "2.0.0", ""] {
+            v1_stamp(&dir, other);
+            assert_eq!(
+                classify(&dir),
+                Shape::Older(Older::Stamped(other.to_string())),
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn v1_data_without_a_stamp_is_older() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        assert_eq!(classify(&dir), Shape::Older(Older::Unstamped));
+
+        database(&dir, 31, 40);
+        assert_eq!(classify(&dir), Shape::Older(Older::Unstamped));
+
+        let (_tmp, dir) = folder();
+        database(&dir, 31, 40);
+        assert_eq!(
+            classify(&dir),
+            Shape::Older(Older::Unstamped),
+            "a library alone"
+        );
+    }
+
+    #[test]
+    fn a_v1_stamp_alone_is_not_rox_2s() {
+        let (_tmp, dir) = folder();
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        v1_stamp(&dir, LAST_V1);
+        assert_eq!(classify(&dir), Shape::Older(Older::PreSplit));
+
+        let (_tmp, dir) = folder();
+        v1_stamp(&dir, LAST_V1);
+        assert_eq!(classify(&dir), Shape::Fresh, "a stamp is no data");
+    }
+
+    #[test]
+    fn an_adoption_cut_short_stays_adopted() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        database(&dir, 32, 41);
+        v1_stamp(&dir, LAST_V1);
+        std::fs::write(dir.join("workspace.json.bak-v1"), "{}").unwrap();
+        assert_eq!(classify(&dir), Shape::Adopted);
     }
 
     #[test]
     fn settings_without_a_library_are_the_last_v1() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         assert_eq!(classify(&dir), Shape::LastV1);
     }
 
+    /// 1.36.5 stamps the folder even when its library didn't open, so the stamp alone proves
+    /// nothing about the library.
     #[test]
-    fn a_library_below_step_31_is_older() {
+    fn a_stamped_library_below_step_31_is_older() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         database(&dir, 30, 40);
         assert_eq!(classify(&dir), Shape::Older(Older::Database(30)));
 
@@ -266,6 +392,7 @@ mod tests {
     fn a_library_from_before_the_ladder_is_older_and_a_blank_one_is_not() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         database(&dir, 0, 12);
         assert_eq!(classify(&dir), Shape::Older(Older::Database(0)));
 
@@ -278,6 +405,9 @@ mod tests {
     fn a_single_settings_file_is_older() {
         let (_tmp, dir) = folder();
         std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        assert_eq!(classify(&dir), Shape::Older(Older::Unstamped));
+
+        v1_stamp(&dir, LAST_V1);
         assert_eq!(classify(&dir), Shape::Older(Older::PreSplit));
 
         database(&dir, 31, 40);
@@ -374,6 +504,16 @@ mod tests {
             split(&dir);
             database(&dir, 31, 40);
             std::fs::create_dir_all(dir.join("workspaces")).unwrap();
+            assert_eq!(classify(&dir), Shape::Older(Older::Unstamped), "{n}");
+
+            trace(&dir);
+            assert_eq!(classify(&dir), Shape::Adopted, "{n} unstamped");
+
+            let (_tmp, dir) = folder();
+            split(&dir);
+            database(&dir, 31, 40);
+            std::fs::create_dir_all(dir.join("workspaces")).unwrap();
+            v1_stamp(&dir, LAST_V1);
             assert_eq!(classify(&dir), Shape::LastV1, "{n}");
 
             trace(&dir);
@@ -385,6 +525,7 @@ mod tests {
     fn a_damaged_library_is_left_to_the_library_open() {
         let (_tmp, dir) = folder();
         split(&dir);
+        v1_stamp(&dir, LAST_V1);
         std::fs::write(dir.join("library.db"), vec![7u8; PAGE]).unwrap();
         assert_eq!(classify(&dir), Shape::LastV1);
     }

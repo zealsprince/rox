@@ -8,9 +8,12 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "format.json";
 
-/// rox 2's data format. 1.x is format 0. A build that changes a file so this one can't read it
-/// raises the number, and a build older than the folder then refuses it whole.
+/// rox 2's data format. A build that changes a file so this one can't read it raises the number,
+/// and a build older than the folder then refuses it whole.
 pub const FORMAT: u32 = 1;
+
+/// What 1.36.5 writes.
+pub const V1_FORMAT: u32 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {

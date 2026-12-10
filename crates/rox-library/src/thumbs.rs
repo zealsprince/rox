@@ -24,7 +24,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Where 1.36.4, the last 1.x release, leaves thumbs.db.
+/// Where 1.36.5, the last 1.x release, leaves thumbs.db.
 const LAST_V1_VERSION: i64 = 2;
 
 /// The first step makes the schema 1.36.4 left at step 2 in one go and is stamped 2.

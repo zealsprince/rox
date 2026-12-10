@@ -132,7 +132,7 @@ jobs:
           cd rox-player-bin
           curl -fsSLo SHA256SUMS.txt \
             "https://github.com/zealsprince/rox/releases/download/v$VERSION/SHA256SUMS.txt"
-          sha=$(awk -v f="rox-v$VERSION-linux-x86_64.tar.gz" '$2 == f { print $1 }' SHA256SUMS.txt)
+          sha=$(awk -v f="rox-$VERSION-linux-x86_64.tar.gz" '$2 == f { print $1 }' SHA256SUMS.txt)
           rm SHA256SUMS.txt
           if [ -z "$sha" ]; then
             echo "::error::No linux-x86_64 tarball checksum in SHA256SUMS.txt for v$VERSION"

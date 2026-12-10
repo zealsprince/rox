@@ -207,7 +207,7 @@ jobs:
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          staging="rox-v$VERSION-${{ matrix.artifact }}"
+          staging="rox-$VERSION-${{ matrix.artifact }}"
           mkdir -p "$staging"
           cp target/release/rox "$staging/"
           cp target/release/rox-mcp "$staging/"
@@ -281,10 +281,10 @@ jobs:
           # Styled drag-to-install image (background, icon layout). The DMG
           # gets its own signature so Gatekeeper judges the container as well
           # as the app inside.
-          scripts/make-dmg.sh rox.app "rox-v$VERSION-${{ matrix.artifact }}.dmg"
+          scripts/make-dmg.sh rox.app "rox-$VERSION-${{ matrix.artifact }}.dmg"
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
             codesign --force --timestamp -s "$APPLE_SIGNING_IDENTITY" \
-              "rox-v$VERSION-${{ matrix.artifact }}.dmg"
+              "rox-$VERSION-${{ matrix.artifact }}.dmg"
           fi
 
       # Notarization is what clears the Gatekeeper warning on downloaded
@@ -295,7 +295,7 @@ jobs:
       - name: Notarize (macOS)
         if: runner.os == 'macOS' && env.APPLE_API_KEY != '' && env.APPLE_SIGNING_IDENTITY != ''
         run: |
-          dmg="rox-v$VERSION-${{ matrix.artifact }}.dmg"
+          dmg="rox-$VERSION-${{ matrix.artifact }}.dmg"
           echo "$APPLE_API_KEY" > "$RUNNER_TEMP/notary-key.p8"
           auth=(--key "$RUNNER_TEMP/notary-key.p8" \
             --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
@@ -342,7 +342,7 @@ jobs:
         run: |
           Compress-Archive -Path target/release/rox.exe, target/release/rox-mcp.exe, `
             scripts/dist/README.txt, LICENSE `
-            -DestinationPath "rox-v$env:VERSION-${{ matrix.artifact }}.zip"
+            -DestinationPath "rox-$env:VERSION-${{ matrix.artifact }}.zip"
 
       # Inno Setup wizard around the same binaries: Start Menu shortcut,
       # Add/Remove Programs entry, in-place upgrades. ISCC is preinstalled on
@@ -363,7 +363,7 @@ jobs:
           endpoint: https://neu.codesigning.azure.net/
           signing-account-name: rox
           certificate-profile-name: rox-public
-          files: ${{ github.workspace }}\rox-v${{ env.VERSION }}-${{ matrix.artifact }}-setup.exe
+          files: ${{ github.workspace }}\rox-${{ env.VERSION }}-${{ matrix.artifact }}-setup.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -372,12 +372,12 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            rox-v*.tar.gz
-            rox-v*.zip
-            rox-v*.dmg
-            rox-v*-setup.exe
-            rox-v*.AppImage
-            rox-v*.AppImage.zsync
+            rox-*.tar.gz
+            rox-*.zip
+            rox-*.dmg
+            rox-*-setup.exe
+            rox-*.AppImage
+            rox-*.AppImage.zsync
             rox_*.deb
           if-no-files-found: error
 

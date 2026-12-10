@@ -131,11 +131,13 @@ case "$VERSION" in
     *-*) CHANNEL=latest-all ;;
     *) CHANNEL=latest ;;
 esac
-UPDATE_INFO="gh-releases-zsync|zealsprince|rox|$CHANNEL|rox-v*-linux-x86_64.AppImage.zsync"
+# The major is part of the pattern, so AppImageUpdate never crosses into the next one. Every 1.x
+# asked for rox-v*, which no 2.x name matches.
+UPDATE_INFO="gh-releases-zsync|zealsprince|rox|$CHANNEL|rox-${VERSION%%.*}.*-linux-x86_64.AppImage.zsync"
 
 # --appimage-extract-and-run because the build container has no FUSE. -u writes the .zsync into the
 # working directory, so it runs from the output dir to keep the pair together.
-NAME="rox-v$VERSION-linux-x86_64.AppImage"
+NAME="rox-$VERSION-linux-x86_64.AppImage"
 (
     cd "$OUT"
     ARCH=x86_64 "$TOOLS/appimagetool-x86_64.AppImage" --appimage-extract-and-run \

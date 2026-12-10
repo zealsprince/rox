@@ -65,7 +65,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       MANIFEST: com.zealsprince.rox.yml
-      BUNDLE: rox-v${{ inputs.version }}-flatpak-x86_64.flatpak
+      BUNDLE: rox-${{ inputs.version }}-flatpak-x86_64.flatpak
     steps:
       - uses: actions/checkout@v7
 
@@ -138,7 +138,7 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3
         with:
           manifest-path: ${{ runner.temp }}/flathub/build/com.zealsprince.rox.yml
-          bundle: rox-v${{ inputs.version }}-flatpak-x86_64.flatpak
+          bundle: rox-${{ inputs.version }}-flatpak-x86_64.flatpak
           cache-key: flatpak-full-urls-${{ steps.prepare.outputs.lock }}
           mirror-screenshots-url: https://dl.flathub.org/media
           upload-artifact: false
@@ -151,5 +151,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: flatpak-x86_64
-          path: rox-v*.flatpak
+          path: rox-*.flatpak
           if-no-files-found: error

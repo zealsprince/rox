@@ -68,11 +68,7 @@ impl UpdateCheck {
     fn from_cache(settings: &Settings) -> Self {
         match &settings.session.update_cache {
             Some(cache) => {
-                let release = updates::Release {
-                    version: cache.latest.clone(),
-                    url: cache.url.clone(),
-                    assets: Vec::new(),
-                };
+                let release = updates::Release::from_cache(cache);
                 if release.offered(settings) {
                     UpdateCheck::Available(release)
                 } else {

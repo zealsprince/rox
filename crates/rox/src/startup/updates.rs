@@ -16,13 +16,27 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// None in every other release, so no build can cross a major unless it was cut as the bridge.
 pub const BRIDGE_TO: Option<u64> = None;
 
-/// The list rather than the "latest" endpoint, which hides prereleases. The API's largest page, so
-/// a build still finds its own major's newest release after the next major has published many.
+/// The list rather than the "latest" endpoint, which hides prereleases. A build whose major has
+/// scrolled off the page reaches that major's last release through the next major's [`MARKER`].
 const RELEASES: &str = concat!(
     "https://api.github.com/repos/",
     rox_core::repo_slug!(),
-    "/releases?per_page=100"
+    "/releases?per_page=10"
 );
+
+/// One release, by tag: the version follows the `v`.
+const RELEASE_BY_TAG: &str = concat!(
+    "https://api.github.com/repos/",
+    rox_core::repo_slug!(),
+    "/releases/tags/v"
+);
+
+/// The asset every release of a new major carries, `{"from":"1.36.5"}`: the one release of the
+/// previous major it converts data from.
+const MARKER: &str = "bridge.json";
+
+/// The marker is a few dozen bytes. Anything near this isn't one.
+const MARKER_CAP: u64 = 1024;
 
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 
@@ -38,11 +52,7 @@ pub fn refresh_available(settings: &Settings) {
         .update_cache
         .as_ref()
         .filter(|cache| {
-            let release = Release {
-                version: cache.latest.clone(),
-                url: cache.url.clone(),
-                assets: Vec::new(),
-            };
+            let release = Release::from_cache(cache);
             // A major this build can't install leaves nothing to click toward.
             release.offered(settings)
                 && release.offer() != Offer::Notice
@@ -62,6 +72,10 @@ pub struct Release {
     pub version: String,
     pub url: String,
     pub assets: Vec<Asset>,
+    /// A next major's marker, when it names a release of this build's major.
+    /// Cached, so a page drawn from the cache can't offer a crossing the next
+    /// major would refuse.
+    pub bridge_from: Option<String>,
 }
 
 #[derive(Clone)]
@@ -84,6 +98,15 @@ pub enum Offer {
 }
 
 impl Release {
+    pub fn from_cache(cache: &UpdateCache) -> Self {
+        Release {
+            version: cache.latest.clone(),
+            url: cache.url.clone(),
+            assets: Vec::new(),
+            bridge_from: cache.bridge_from.clone(),
+        }
+    }
+
     pub fn is_new(&self) -> bool {
         is_newer(&self.version, CURRENT).unwrap_or(false)
     }
@@ -97,7 +120,12 @@ impl Release {
     }
 
     pub fn offer(&self) -> Offer {
-        offer_for(&self.version, CURRENT, BRIDGE_TO)
+        offer_for(
+            &self.version,
+            CURRENT,
+            BRIDGE_TO,
+            self.bridge_from.as_deref(),
+        )
     }
 
     pub fn offered(&self, settings: &Settings) -> bool {
@@ -129,18 +157,74 @@ struct ApiAsset {
 }
 
 pub fn fetch_latest() -> Result<Release, String> {
-    let text = agent()
-        .get(RELEASES)
+    let listed: Vec<Api> = serde_json::from_str(&get_api(RELEASES)?).map_err(|e| e.to_string())?;
+    let current = Version::parse(CURRENT).map_err(|e| e.to_string())?;
+
+    decide(
+        listed,
+        wants_prereleases(&Settings::load()),
+        &current,
+        |api| {
+            fetch_marker(api).unwrap_or_else(|e| {
+                log::warn!("update check: {MARKER}: {e}");
+                None
+            })
+        },
+        |from| {
+            get_api(&format!("{RELEASE_BY_TAG}{from}"))
+                .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()))
+        },
+    )
+    .ok_or_else(|| "no published release carries a version tag".to_string())
+}
+
+/// [`fetch_latest`] past the list, with the marker and the tag fetch passed
+/// in so every branch runs without a network.
+fn decide(
+    listed: Vec<Api>,
+    include_prereleases: bool,
+    current: &Version,
+    marker: impl FnOnce(&Api) -> Option<Version>,
+    tagged: impl FnOnce(&Version) -> Result<Api, String>,
+) -> Option<Release> {
+    let (version, api) = pick(listed, include_prereleases, current)?;
+
+    if version.major != current.major + 1 {
+        return Some(release(&version, api, None));
+    }
+
+    // A marker that can't be read leaves the next major as it was before
+    // markers existed.
+    match crossing(marker(&api), current) {
+        Crossing::Offer(from) => Some(release(&version, api, from)),
+
+        Crossing::Catch(from) => {
+            match tagged(&from).map(|own| accept_tagged(own, &from, include_prereleases, current)) {
+                Ok(Some((own, own_api))) => return Some(release(&own, own_api, None)),
+                Ok(None) => log::warn!("update check: v{from} isn't an update for {current}"),
+                Err(e) => log::warn!("update check: v{from}: {e}"),
+            }
+
+            // Still a notice: the next major won't take this build's data.
+            Some(release(&version, api, Some(from)))
+        }
+    }
+}
+
+/// Same agent and headers for every API call, so the tag fetch can't drift
+/// from the list.
+fn get_api(url: &str) -> Result<String, String> {
+    agent()
+        .get(url)
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| e.to_string())?
         .into_string()
-        .map_err(|e| e.to_string())?;
-    let listed: Vec<Api> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let current = Version::parse(CURRENT).map_err(|e| e.to_string())?;
-    let (version, api) = pick(listed, wants_prereleases(&Settings::load()), &current)
-        .ok_or_else(|| "no published release carries a version tag".to_string())?;
-    Ok(Release {
+        .map_err(|e| e.to_string())
+}
+
+fn release(version: &Version, api: Api, bridge_from: Option<Version>) -> Release {
+    Release {
         version: version.to_string(),
         url: api.html_url,
         assets: api
@@ -152,7 +236,95 @@ pub fn fetch_latest() -> Result<Release, String> {
                 bytes: a.size,
             })
             .collect(),
-    })
+        bridge_from: bridge_from.map(|from| from.to_string()),
+    }
+}
+
+/// Ok(None) when the release carries no marker. The download URL comes from
+/// the API answer and redirects to GitHub's asset host, which the agent
+/// follows. No Accept header: that's for the API, and the checksum fetch
+/// sends none either.
+fn fetch_marker(api: &Api) -> Result<Option<Version>, String> {
+    use std::io::Read;
+
+    let Some(asset) = api.assets.iter().find(|a| a.name == MARKER) else {
+        return Ok(None);
+    };
+
+    if asset.size > MARKER_CAP {
+        return Err(format!(
+            "{} bytes, past the {MARKER_CAP} byte cap",
+            asset.size
+        ));
+    }
+
+    let response = agent()
+        .get(&asset.browser_download_url)
+        .call()
+        .map_err(|e| rox_net::providers::net_reason(&e))?;
+
+    // One byte past the cap, so an oversized body is refused, never cut.
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MARKER_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MARKER_CAP {
+        return Err(format!("past the {MARKER_CAP} byte cap"));
+    }
+
+    parse_marker(&bytes).map(Some)
+}
+
+#[derive(Deserialize)]
+struct Marker {
+    from: String,
+}
+
+/// The version goes into a URL. semver's grammar has no room for a slash or
+/// a query, and build metadata is refused outright.
+fn parse_marker(bytes: &[u8]) -> Result<Version, String> {
+    let marker: Marker = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let from = Version::parse(marker.from.trim_start_matches('v')).map_err(|e| e.to_string())?;
+
+    if !from.build.is_empty() {
+        return Err(format!("{from} carries build metadata"));
+    }
+
+    Ok(from)
+}
+
+/// What a next major's marker leaves this build to do.
+#[derive(Debug, PartialEq)]
+enum Crossing {
+    /// The marker names a newer release of this build's own major, which
+    /// comes first.
+    Catch(Version),
+    /// Offer the next major. A `from` in this build's major rides along for
+    /// [`offer_for`]; a missing marker or one naming another major is None.
+    Offer(Option<Version>),
+}
+
+fn crossing(from: Option<Version>, current: &Version) -> Crossing {
+    match from {
+        Some(from) if from.major == current.major && from > *current => Crossing::Catch(from),
+        Some(from) if from.major == current.major => Crossing::Offer(Some(from)),
+        _ => Crossing::Offer(None),
+    }
+}
+
+/// The release the marker sent this build to, held to everything [`pick`]
+/// holds a listed one to, and to being exactly the release asked for.
+fn accept_tagged(
+    api: Api,
+    from: &Version,
+    include_prereleases: bool,
+    current: &Version,
+) -> Option<(Version, Api)> {
+    let (version, api) = pick(vec![api], include_prereleases, current)?;
+    (version == *from && version.major == current.major && version > *current)
+        .then_some((version, api))
 }
 
 /// The newest release of `current`'s major wins when it's newer. Only past that does the next major
@@ -183,14 +355,19 @@ fn pick(listed: Vec<Api>, include_prereleases: bool, current: &Version) -> Optio
     chosen.map(|index| eligible.swap_remove(index))
 }
 
-fn offer_for(latest: &str, current: &str, bridge: Option<u64>) -> Offer {
+/// `from` is the next major's marker. When it names another release of this build's major, the
+/// next major would refuse this build's data, bridge or not.
+fn offer_for(latest: &str, current: &str, bridge: Option<u64>, from: Option<&str>) -> Offer {
     let (Ok(latest), Ok(current)) = (Version::parse(latest), Version::parse(current)) else {
         return Offer::Update;
     };
+    let refused = from
+        .and_then(|from| Version::parse(from).ok())
+        .is_some_and(|from| from.major == current.major && from != current);
 
     if latest.major <= current.major {
         Offer::Update
-    } else if latest.major == current.major + 1 && bridge == Some(latest.major) {
+    } else if latest.major == current.major + 1 && bridge == Some(latest.major) && !refused {
         Offer::Bridge
     } else {
         Offer::Notice
@@ -282,6 +459,7 @@ pub fn cache(release: &Release) -> UpdateCache {
         checked_at: now(),
         latest: release.version.clone(),
         url: release.url.clone(),
+        bridge_from: release.bridge_from.clone(),
     }
 }
 
@@ -496,14 +674,292 @@ mod tests {
 
     #[test]
     fn only_the_bridge_offers_the_next_major() {
-        assert_eq!(offer_for("1.36.5", "1.36.4", Some(2)), Offer::Update);
-        assert_eq!(offer_for("2.0.0", "1.36.5", Some(2)), Offer::Bridge);
-        assert_eq!(offer_for("2.0.0-rc.1", "1.36.5", Some(2)), Offer::Bridge);
-        assert_eq!(offer_for("2.0.0", "1.36.5", None), Offer::Notice);
-        assert_eq!(offer_for("3.0.0", "1.36.5", Some(2)), Offer::Notice);
-        assert_eq!(offer_for("3.0.0", "1.36.5", Some(3)), Offer::Notice);
-        assert_eq!(offer_for("3.0.0", "2.9.0", None), Offer::Notice);
-        assert_eq!(offer_for("nightly", "1.36.5", Some(2)), Offer::Update);
+        assert_eq!(offer_for("1.36.5", "1.36.4", Some(2), None), Offer::Update);
+        assert_eq!(offer_for("2.0.0", "1.36.5", Some(2), None), Offer::Bridge);
+        assert_eq!(
+            offer_for("2.0.0-rc.1", "1.36.5", Some(2), None),
+            Offer::Bridge
+        );
+        assert_eq!(offer_for("2.0.0", "1.36.5", None, None), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "1.36.5", Some(2), None), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "1.36.5", Some(3), None), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "2.9.0", None, None), Offer::Notice);
+        assert_eq!(offer_for("nightly", "1.36.5", Some(2), None), Offer::Update);
+    }
+
+    #[test]
+    fn a_marker_naming_another_release_turns_the_bridge_into_a_notice() {
+        assert_eq!(
+            offer_for("2.0.0", "1.36.5", Some(2), Some("1.36.5")),
+            Offer::Bridge
+        );
+        assert_eq!(
+            offer_for("2.0.0", "1.36.5", None, Some("1.36.5")),
+            Offer::Notice
+        );
+        assert_eq!(
+            offer_for("2.0.0", "1.36.6", Some(2), Some("1.36.5")),
+            Offer::Notice
+        );
+        assert_eq!(
+            offer_for("2.0.0", "1.36.5", Some(2), Some("1.36.6")),
+            Offer::Notice
+        );
+
+        // Another major or junk is no marker at all.
+        assert_eq!(
+            offer_for("2.0.0", "1.36.5", Some(2), Some("2.0.0")),
+            Offer::Bridge
+        );
+        assert_eq!(
+            offer_for("2.0.0", "1.36.5", Some(2), Some("junk")),
+            Offer::Bridge
+        );
+        assert_eq!(
+            offer_for("1.36.6", "1.36.5", Some(2), Some("1.36.4")),
+            Offer::Update
+        );
+    }
+
+    #[test]
+    fn a_marker_reads_only_a_clean_version() {
+        assert_eq!(
+            parse_marker(br#"{"from":"1.36.5"}"#),
+            Ok(Version::new(1, 36, 5))
+        );
+        assert_eq!(
+            parse_marker(br#"{"from":"v1.36.5","notes":"later fields are fine"}"#),
+            Ok(Version::new(1, 36, 5))
+        );
+        assert_eq!(
+            parse_marker(br#"{"from":"1.37.0-rc.1"}"#).map(|v| v.to_string()),
+            Ok("1.37.0-rc.1".to_string())
+        );
+
+        let refused: [&[u8]; 7] = [
+            br#"{"from":"1.36.5+build"}"#,
+            br#"{"from":"1.36.5/../../x"}"#,
+            br#"{"from":"latest"}"#,
+            br#"{"from":136}"#,
+            br#"{"to":"1.36.5"}"#,
+            b"",
+            b"\xff\xfe",
+        ];
+        for bytes in refused {
+            assert!(
+                parse_marker(bytes).is_err(),
+                "{}",
+                String::from_utf8_lossy(bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn the_marker_sends_a_build_behind_it_to_its_own_major() {
+        let v = |text: &str| Version::parse(text).unwrap();
+        let current = v("1.36.5");
+
+        assert_eq!(
+            crossing(Some(v("1.36.6")), &current),
+            Crossing::Catch(v("1.36.6"))
+        );
+        assert_eq!(
+            crossing(Some(v("1.36.5")), &current),
+            Crossing::Offer(Some(v("1.36.5")))
+        );
+        assert_eq!(
+            crossing(Some(v("1.36.4")), &current),
+            Crossing::Offer(Some(v("1.36.4")))
+        );
+        assert_eq!(crossing(Some(v("2.0.0")), &current), Crossing::Offer(None));
+        assert_eq!(crossing(Some(v("0.9.0")), &current), Crossing::Offer(None));
+        assert_eq!(crossing(None, &current), Crossing::Offer(None));
+    }
+
+    #[test]
+    fn the_tagged_release_is_held_to_the_listed_rules() {
+        let v = |text: &str| Version::parse(text).unwrap();
+        let current = v("1.36.4");
+        let accepted = |api: Api, from: &str, include: bool| {
+            accept_tagged(api, &v(from), include, &current).map(|(version, _)| version.to_string())
+        };
+
+        assert_eq!(
+            accepted(listed("v1.36.5", false, false), "1.36.5", false).as_deref(),
+            Some("1.36.5")
+        );
+        assert_eq!(
+            accepted(listed("v1.36.5", true, false), "1.36.5", false),
+            None
+        );
+        assert_eq!(
+            accepted(listed("v1.36.6", false, false), "1.36.5", false),
+            None
+        );
+        assert_eq!(
+            accepted(listed("nightly", false, false), "1.36.5", false),
+            None
+        );
+
+        // Matching what was asked for isn't enough on its own.
+        assert_eq!(
+            accepted(listed("v1.36.4", false, false), "1.36.4", false),
+            None
+        );
+        assert_eq!(
+            accepted(listed("v1.36.3", false, false), "1.36.3", false),
+            None
+        );
+        assert_eq!(
+            accepted(listed("v2.0.0", false, false), "2.0.0", false),
+            None
+        );
+
+        assert_eq!(
+            accepted(listed("v1.36.5", false, true), "1.36.5", false),
+            None
+        );
+        assert_eq!(
+            accepted(listed("v1.36.5", false, true), "1.36.5", true).as_deref(),
+            Some("1.36.5")
+        );
+        assert_eq!(
+            accepted(listed("v1.37.0-rc.1", false, false), "1.37.0-rc.1", false),
+            None
+        );
+    }
+
+    /// What a build sees once the next major has filled the page.
+    fn next_major_page() -> Vec<Api> {
+        (0..10)
+            .rev()
+            .map(|minor| listed(&format!("v2.{minor}.0"), false, false))
+            .collect()
+    }
+
+    /// The decided release and what it lets `current` do under `bridge`. The
+    /// tag fetch answers `tagged`, and panics when nothing should ask.
+    fn decided(
+        page: Vec<Api>,
+        current: &str,
+        bridge: Option<u64>,
+        marker: Option<&str>,
+        tagged: Option<Result<Api, String>>,
+    ) -> (Release, Offer) {
+        let marker = marker.map(|m| Version::parse(m).unwrap());
+        let expected = marker.clone();
+        let release = decide(
+            page,
+            false,
+            &Version::parse(current).unwrap(),
+            |_| marker,
+            |from| {
+                assert_eq!(Some(from), expected.as_ref());
+                tagged.expect("no tag fetch on this path")
+            },
+        )
+        .unwrap();
+        let offer = offer_for(
+            &release.version,
+            current,
+            bridge,
+            release.bridge_from.as_deref(),
+        );
+        (release, offer)
+    }
+
+    #[test]
+    fn a_build_that_slept_lands_on_its_majors_last_release() {
+        let (release, offer) = decided(
+            next_major_page(),
+            "1.36.4",
+            None,
+            Some("1.36.5"),
+            Some(Ok(listed("v1.36.5", false, false))),
+        );
+        assert_eq!(release.version, "1.36.5");
+        assert!(release.url.ends_with("/v1.36.5"));
+        assert_eq!(release.bridge_from, None);
+        assert_eq!(offer, Offer::Update);
+
+        // The recorded release, as the tag endpoint answers it on its own.
+        let listing: Vec<serde_json::Value> = serde_json::from_str(LISTING).unwrap();
+        let recorded: Api = serde_json::from_value(listing[0].clone()).unwrap();
+        let (release, offer) = decided(
+            next_major_page(),
+            "1.23.6",
+            None,
+            Some("1.24.0"),
+            Some(Ok(recorded)),
+        );
+        assert_eq!(release.version, "1.24.0");
+        assert_eq!(offer, Offer::Update);
+        assert!(release.assets.iter().any(|a| a.name == "SHA256SUMS.txt"));
+    }
+
+    #[test]
+    fn the_release_the_marker_names_crosses_as_before() {
+        let (release, offer) = decided(next_major_page(), "1.36.5", Some(2), Some("1.36.5"), None);
+        assert_eq!(release.version, "2.9.0");
+        assert_eq!(release.bridge_from.as_deref(), Some("1.36.5"));
+        assert_eq!(offer, Offer::Bridge);
+
+        let (_, offer) = decided(next_major_page(), "1.36.5", None, Some("1.36.5"), None);
+        assert_eq!(offer, Offer::Notice);
+    }
+
+    #[test]
+    fn a_build_past_the_marked_release_only_sees_a_notice() {
+        let (release, offer) = decided(next_major_page(), "1.36.6", Some(2), Some("1.36.5"), None);
+        assert_eq!(release.version, "2.9.0");
+        assert_eq!(offer, Offer::Notice);
+    }
+
+    #[test]
+    fn without_a_usable_marker_the_next_major_is_offered_as_before() {
+        for marker in [None, Some("2.0.0"), Some("0.9.0")] {
+            let (release, offer) = decided(next_major_page(), "1.36.5", Some(2), marker, None);
+            assert_eq!(release.version, "2.9.0");
+            assert_eq!(release.bridge_from, None);
+            assert_eq!(offer, Offer::Bridge, "{marker:?}");
+
+            let (_, offer) = decided(next_major_page(), "1.36.5", None, marker, None);
+            assert_eq!(offer, Offer::Notice, "{marker:?}");
+        }
+    }
+
+    #[test]
+    fn a_marked_release_that_cant_be_had_leaves_a_notice() {
+        let unreachable = Err("service returned 404".to_string());
+        let draft = Ok(listed("v1.36.6", true, false));
+        let wrong = Ok(listed("v1.36.7", false, false));
+        for tagged in [unreachable, draft, wrong] {
+            let (release, offer) = decided(
+                next_major_page(),
+                "1.36.5",
+                Some(2),
+                Some("1.36.6"),
+                Some(tagged),
+            );
+            assert_eq!(release.version, "2.9.0");
+            assert_eq!(release.bridge_from.as_deref(), Some("1.36.6"));
+            assert_eq!(offer, Offer::Notice);
+        }
+    }
+
+    #[test]
+    fn an_own_major_update_on_the_page_never_reads_a_marker() {
+        let mut page = next_major_page();
+        page.push(listed("v1.36.5", false, false));
+        let release = decide(
+            page,
+            false,
+            &Version::new(1, 36, 4),
+            |_| panic!("no marker on this path"),
+            |_| panic!("no tag fetch on this path"),
+        )
+        .unwrap();
+        assert_eq!(release.version, "1.36.5");
     }
 
     fn release(version: &str) -> Release {
@@ -511,6 +967,7 @@ mod tests {
             version: version.to_string(),
             url: String::new(),
             assets: Vec::new(),
+            bridge_from: None,
         }
     }
 
@@ -532,9 +989,8 @@ mod tests {
         assert!(!auto_installs(&release(CURRENT), true, true));
     }
 
-    #[test]
-    fn parses_the_listing_as_github_sends_it() {
-        let text = r#"[
+    /// A real API answer from 2026-09-05, so a renamed field fails here first.
+    const LISTING: &str = r#"[
           {
             "tag_name": "v1.24.0",
             "html_url": "https://github.com/zealsprince/rox/releases/tag/v1.24.0",
@@ -561,7 +1017,10 @@ mod tests {
             "assets": []
           }
         ]"#;
-        let listed: Vec<Api> = serde_json::from_str(text).unwrap();
+
+    #[test]
+    fn parses_the_listing_as_github_sends_it() {
+        let listed: Vec<Api> = serde_json::from_str(LISTING).unwrap();
         let (version, api) = pick(listed, false, &Version::new(1, 0, 0)).unwrap();
         assert_eq!(version.to_string(), "1.24.0");
         assert_eq!(api.assets.len(), 2);

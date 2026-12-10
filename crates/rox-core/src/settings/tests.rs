@@ -2724,3 +2724,43 @@ fn a_declared_number_comes_back_inside_its_bounds_on_load() {
     kept.normalize();
     assert_eq!(kept.app_font_size, stock.app_font_size);
 }
+
+/// Shipped builds read the same session file, with the cache as they
+/// knew it.
+#[test]
+fn an_update_cache_stays_readable_to_shipped_builds() {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Shipped {
+        checked_at: u64,
+        latest: String,
+        url: String,
+    }
+
+    let marked = UpdateCache {
+        checked_at: 99,
+        latest: "2.0.0".to_string(),
+        url: "https://x".to_string(),
+        bridge_from: Some("1.36.5".to_string()),
+    };
+    let text = serde_json::to_string(&marked).unwrap();
+    let shipped: Shipped = serde_json::from_str(&text).unwrap();
+    assert_eq!(shipped.checked_at, 99);
+    assert_eq!(shipped.latest, "2.0.0");
+    assert_eq!(shipped.url, "https://x");
+
+    let back: UpdateCache = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.bridge_from.as_deref(), Some("1.36.5"));
+
+    let plain = UpdateCache {
+        bridge_from: None,
+        ..marked
+    };
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("bridge_from"), "{text}");
+
+    let old: UpdateCache =
+        serde_json::from_str(r#"{ "checked_at": 99, "latest": "1.9.0", "url": "https://x" }"#)
+            .unwrap();
+    assert_eq!(old.bridge_from, None);
+}

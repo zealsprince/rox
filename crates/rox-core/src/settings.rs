@@ -420,6 +420,10 @@ pub struct UpdateCache {
     pub checked_at: u64,
     pub latest: String,
     pub url: String,
+    /// The `from` of a next major's `bridge.json`. Left out when None, so a
+    /// cache without one is written as it was before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_from: Option<String>,
 }
 
 pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;

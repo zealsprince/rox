@@ -2471,6 +2471,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - パワーサーチ
 
 ## About window
+about-back = 戻る
 about-check-failed = GitHub に接続できませんでした
 about-check-for-updates = 更新を確認
 about-checking = 確認中...
@@ -2478,12 +2479,17 @@ about-download = ダウンロード
 about-downloading = ダウンロード中... { $percent }%
 about-get-it = 入手する
 about-license-lead = rox は GNU AGPLv3 のもとで自由に使えるソフトウェアです。ソースは
+about-major-backup = 変更するファイルのコピーは、データフォルダー内の backup/v1 フォルダーに残ります。
+about-major-candidate = これはリリース候補です。
+about-major-confirm = ダウンロードしてインストール
+about-major-converts = rox { $version } は設定、ワークスペース、ライブラリを rox { $major } では読めない新しい形式に変換します。
+about-major-elsewhere = rox { $version } は新しいメジャーバージョンです。rox { $major } の最終リリースからインストールします。
+about-major-update = rox { $version } に更新
 about-notice-lead = このプログラムにはライセンスの写しが同梱されているはずです。無ければこちらを
 about-release-notes = リリースノート
 about-restart-now = 今すぐ再起動
 about-up-to-date = 最新のバージョンです
 about-update-failed = 更新に失敗しました: { $error }
-about-update-major-note = これはメジャーアップデートです。保存済みのワークスペースが、以前のバージョンの rox では読めない新しい形式に変換されます。
 about-version = バージョン { $version }
 about-version-available = バージョン { $version } が利用できます
 about-version-ready = バージョン { $version } の準備ができました
@@ -2986,6 +2992,7 @@ updater-no-asset = このリリースには { $name } がありません
 updater-no-checksums = このリリースには { $sums } がありません。検証できないダウンロードは拒否します
 updater-no-release-build = このプラットフォーム向けのリリースビルドがありません
 updater-overran = ダウンロードがリリースの示すサイズを超えました
+updater-release-changed = 確認のあとで最新リリースが変わりました。もう一度更新を確認してください
 updater-short = ダウンロードが { $bytes } バイト中 { $done } バイトで止まりました
 updater-size-mismatch = サーバーの提示は { $claimed } バイト、リリースの記載は { $bytes } バイトです
 

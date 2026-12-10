@@ -2470,6 +2470,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - 高级搜索
 
 ## About window
+about-back = 返回
 about-check-failed = 连不上 GitHub
 about-check-for-updates = 检查更新
 about-checking = 正在检查…
@@ -2477,12 +2478,17 @@ about-download = 下载
 about-downloading = 正在下载… { $percent }%
 about-get-it = 去下载
 about-license-lead = rox 是 GNU AGPLv3 下的自由软件。源码在
+about-major-backup = 它改动的每个文件都会在数据文件夹的 backup/v1 文件夹里留一份副本。
+about-major-candidate = 这是候选版本。
+about-major-confirm = 下载并安装
+about-major-converts = rox { $version } 会把你的设置、工作区和媒体库转换成 rox { $major } 无法读取的新格式。
+about-major-elsewhere = rox { $version } 是新的大版本，需要从 rox { $major } 的最后一个版本安装。
+about-major-update = 更新到 rox { $version }
 about-notice-lead = 你应该随本程序收到一份许可证副本。如果没有，请见
 about-release-notes = 发行说明
 about-restart-now = 立即重启
 about-up-to-date = 你用的已经是最新版本
 about-update-failed = 更新失败：{ $error }
-about-update-major-note = 这是一次大版本更新。它会把已保存的工作区转换为旧版本 rox 无法读取的新格式。
 about-version = 版本 { $version }
 about-version-available = 有新版本 { $version }
 about-version-ready = 版本 { $version } 已就绪
@@ -2985,6 +2991,7 @@ updater-no-asset = 这个版本没有 { $name }
 updater-no-checksums = 这个版本没有 { $sums }；拒绝无法校验的下载
 updater-no-release-build = 这个平台没有发行版构建
 updater-overran = 下载超过了这个版本写明的大小
+updater-release-changed = 检查之后最新版本变了；请重新检查更新
 updater-short = 下载停在了 { $bytes } 字节中的 { $done }
 updater-size-mismatch = 服务器给的是 { $claimed } 字节，这个版本写明的是 { $bytes }
 

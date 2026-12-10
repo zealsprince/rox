@@ -2587,6 +2587,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - Búsqueda avanzada
 
 ## About window
+about-back = Atrás
 about-check-failed = No se pudo llegar a GitHub
 about-check-for-updates = Buscar actualizaciones
 about-checking = Comprobando...
@@ -2594,12 +2595,17 @@ about-download = Descargar
 about-downloading = Descargando... { $percent }%
 about-get-it = Conseguirla
 about-license-lead = rox es software libre bajo la GNU AGPLv3. El código está en
+about-major-backup = Una copia de cada archivo que cambia queda en la carpeta backup/v1 dentro de tu carpeta de datos.
+about-major-candidate = Esta es una versión candidata.
+about-major-confirm = Descargar e instalar
+about-major-converts = rox { $version } convierte tus ajustes, espacios de trabajo y biblioteca a un formato nuevo que rox { $major } no puede leer.
+about-major-elsewhere = rox { $version } es una nueva versión mayor. Se instala desde la última versión de rox { $major }.
+about-major-update = Actualizar a rox { $version }
 about-notice-lead = Deberías haber recibido una copia de la licencia con este programa. Si no, mira en
 about-release-notes = Notas de la versión
 about-restart-now = Reiniciar ahora
 about-up-to-date = Tienes la última versión
 about-update-failed = La actualización falló: { $error }
-about-update-major-note = Esta es una actualización importante. Convierte tus espacios de trabajo guardados a un formato nuevo que las versiones anteriores de rox no pueden leer.
 about-version = Versión { $version }
 about-version-available = La versión { $version } está disponible
 about-version-ready = La versión { $version } está lista
@@ -3105,6 +3111,7 @@ updater-no-asset = la publicación no tiene { $name }
 updater-no-checksums = la publicación no tiene { $sums }; se rechaza una descarga que no se puede verificar
 updater-no-release-build = no hay compilación publicada para esta plataforma
 updater-overran = la descarga se pasó del tamaño que indica la publicación
+updater-release-changed = la última versión cambió desde la comprobación; vuelve a buscar actualizaciones
 updater-short = la descarga se detuvo en { $done } de { $bytes } bytes
 updater-size-mismatch = el servidor ofreció { $claimed } bytes, la publicación indica { $bytes }
 

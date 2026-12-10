@@ -2598,6 +2598,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - Розширений пошук
 
 ## About window
+about-back = Назад
 about-check-failed = Не вдалося дістатися GitHub
 about-check-for-updates = Перевірити оновлення
 about-checking = Перевіряємо...
@@ -2605,12 +2606,17 @@ about-download = Завантажити
 about-downloading = Завантажуємо... { $percent }%
 about-get-it = Отримати
 about-license-lead = rox - вільне програмне забезпечення під GNU AGPLv3. Вихідний код на
+about-major-backup = Копії змінених файлів лишаються в теці backup/v1 у вашій теці даних.
+about-major-candidate = Це кандидат у випуски.
+about-major-confirm = Завантажити й установити
+about-major-converts = rox { $version } перетворює налаштування, робочі простори й медіатеку на новий формат, який rox { $major } не зможе прочитати.
+about-major-elsewhere = Вийшла нова основна версія rox { $version }. Вона встановлюється з останнього випуску rox { $major }.
+about-major-update = Оновити до rox { $version }
 about-notice-lead = Разом із програмою ви мали отримати копію ліцензії. Якщо ні, дивіться
 about-release-notes = Нотатки випуску
 about-restart-now = Перезапустити зараз
 about-up-to-date = У вас найновіша версія
 about-update-failed = Оновлення не вдалося: { $error }
-about-update-major-note = Це велике оновлення. Воно перетворює збережені робочі простори на новий формат, який старі версії rox не зможуть прочитати.
 about-version = Версія { $version }
 about-version-available = Доступна версія { $version }
 about-version-ready = Версія { $version } готова
@@ -3122,6 +3128,7 @@ updater-no-asset = у випуску немає { $name }
 updater-no-checksums = у випуску немає { $sums }; відмовляємося від завантаження, яке не перевірити
 updater-no-release-build = для цієї платформи немає збірки випуску
 updater-overran = завантаження вийшло за розмір, який заявляє випуск
+updater-release-changed = після перевірки останній випуск змінився; перевірте оновлення ще раз
 updater-short = завантаження спинилося на { $done } з { $bytes } байтів
 updater-size-mismatch = сервер запропонував { $claimed } байтів, випуск заявляє { $bytes }
 

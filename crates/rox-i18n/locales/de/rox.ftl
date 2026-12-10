@@ -2536,6 +2536,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - Erweiterte Suche
 
 ## About window
+about-back = Zurück
 about-check-failed = GitHub war nicht erreichbar
 about-check-for-updates = Nach Updates suchen
 about-checking = Suche...
@@ -2543,12 +2544,17 @@ about-download = Herunterladen
 about-downloading = Lade herunter... { $percent } %
 about-get-it = Holen
 about-license-lead = rox ist freie Software unter der GNU AGPLv3. Der Quelltext liegt auf
+about-major-backup = Von jeder Datei, die es ändert, bleibt eine Kopie im Ordner backup/v1 deines Datenordners.
+about-major-candidate = Dies ist ein Release Candidate.
+about-major-confirm = Herunterladen und installieren
+about-major-converts = rox { $version } wandelt deine Einstellungen, Arbeitsflächen und Bibliothek in ein neues Format um, das rox { $major } nicht lesen kann.
+about-major-elsewhere = rox { $version } ist eine neue Hauptversion. Sie wird aus dem letzten Release von rox { $major } installiert.
+about-major-update = Auf rox { $version } aktualisieren
 about-notice-lead = Diesem Programm sollte eine Kopie der Lizenz beiliegen. Falls nicht, siehe
 about-release-notes = Versionshinweise
 about-restart-now = Jetzt neu starten
 about-up-to-date = Du hast die neueste Version
 about-update-failed = Das Update ist fehlgeschlagen: { $error }
-about-update-major-note = Dies ist ein großes Update. Es wandelt deine gespeicherten Arbeitsflächen in ein neues Format um, das ältere Versionen von rox nicht lesen können.
 about-version = Version { $version }
 about-version-available = Version { $version } ist verfügbar
 about-version-ready = Version { $version } ist bereit
@@ -3054,6 +3060,7 @@ updater-no-asset = das Release hat kein { $name }
 updater-no-checksums = das Release hat kein { $sums }; ein nicht prüfbarer Download wird abgelehnt
 updater-no-release-build = kein Release-Build für diese Plattform
 updater-overran = der Download lief über die Größe hinaus, die das Release angibt
+updater-release-changed = das neueste Release hat sich seit der Prüfung geändert; such erneut nach Updates
 updater-short = der Download stoppte bei { $done } von { $bytes } Bytes
 updater-size-mismatch = der Server bot { $claimed } Bytes an, das Release gibt { $bytes } an
 

@@ -2583,6 +2583,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - Расширенный поиск
 
 ## About window
+about-back = Назад
 about-check-failed = Не удалось связаться с GitHub
 about-check-for-updates = Проверить обновления
 about-checking = Проверка...
@@ -2590,12 +2591,17 @@ about-download = Скачать
 about-downloading = Скачивание... { $percent }%
 about-get-it = Получить
 about-license-lead = rox — это свободное ПО под GNU AGPLv3. Исходный код лежит на
+about-major-backup = Копии изменённых файлов остаются в папке backup/v1 внутри папки данных.
+about-major-candidate = Это кандидат в выпуски.
+about-major-confirm = Скачать и установить
+about-major-converts = rox { $version } преобразует настройки, рабочие пространства и медиатеку в новый формат, который rox { $major } прочитать не сможет.
+about-major-elsewhere = Вышла новая основная версия rox { $version }. Она устанавливается из последнего выпуска rox { $major }.
+about-major-update = Обновить до rox { $version }
 about-notice-lead = Копия лицензии должна была прийти вместе с программой. Если нет, смотрите
 about-release-notes = Заметки о выпуске
 about-restart-now = Перезапустить сейчас
 about-up-to-date = У вас последняя версия
 about-update-failed = Обновление не удалось: { $error }
-about-update-major-note = Это крупное обновление. Оно преобразует сохранённые рабочие пространства в новый формат, который старые версии rox не смогут прочитать.
 about-version = Версия { $version }
 about-version-available = Доступна версия { $version }
 about-version-ready = Версия { $version } готова
@@ -3107,6 +3113,7 @@ updater-no-asset = в выпуске нет { $name }
 updater-no-checksums = в выпуске нет { $sums }; непроверяемая загрузка отклонена
 updater-no-release-build = для этой платформы нет сборки в выпуске
 updater-overran = загрузка вышла за размер, заявленный в выпуске
+updater-release-changed = после проверки последний выпуск сменился; проверьте обновления ещё раз
 updater-short = { $bytes ->
     [one] загрузка остановилась на { $done } из { $bytes } байта
     [few] загрузка остановилась на { $done } из { $bytes } байт

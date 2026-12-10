@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,11 +12,16 @@ use crate::startup::updater;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
-/// The list rather than the "latest" endpoint, which hides prereleases.
+/// Set by hand, and only in the last release of a major: the next major this build may install.
+/// None in every other release, so no build can cross a major unless it was cut as the bridge.
+pub const BRIDGE_TO: Option<u64> = None;
+
+/// The list rather than the "latest" endpoint, which hides prereleases. The API's largest page, so
+/// a build still finds its own major's newest release after the next major has published many.
 const RELEASES: &str = concat!(
     "https://api.github.com/repos/",
     rox_core::repo_slug!(),
-    "/releases?per_page=10"
+    "/releases?per_page=100"
 );
 
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
@@ -37,7 +43,9 @@ pub fn refresh_available(settings: &Settings) {
                 url: cache.url.clone(),
                 assets: Vec::new(),
             };
+            // A major this build can't install leaves nothing to click toward.
             release.offered(settings)
+                && release.offer() != Offer::Notice
                 && settings.session.update_dismissed.as_deref() != Some(cache.latest.as_str())
         })
         .map(|cache| cache.latest.clone());
@@ -63,6 +71,18 @@ pub struct Asset {
     pub bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Offer {
+    Update,
+
+    /// The next major, seen from its bridge build: installs only through the About window's
+    /// confirm step.
+    Bridge,
+
+    /// A major this build can't install: shown with its release notes.
+    Notice,
+}
+
 impl Release {
     pub fn is_new(&self) -> bool {
         is_newer(&self.version, CURRENT).unwrap_or(false)
@@ -74,6 +94,10 @@ impl Release {
 
     pub fn is_prerelease(&self) -> bool {
         is_prerelease(&self.version)
+    }
+
+    pub fn offer(&self) -> Offer {
+        offer_for(&self.version, CURRENT, BRIDGE_TO)
     }
 
     pub fn offered(&self, settings: &Settings) -> bool {
@@ -113,7 +137,8 @@ pub fn fetch_latest() -> Result<Release, String> {
         .into_string()
         .map_err(|e| e.to_string())?;
     let listed: Vec<Api> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let (version, api) = pick(listed, wants_prereleases(&Settings::load()))
+    let current = Version::parse(CURRENT).map_err(|e| e.to_string())?;
+    let (version, api) = pick(listed, wants_prereleases(&Settings::load()), &current)
         .ok_or_else(|| "no published release carries a version tag".to_string())?;
     Ok(Release {
         version: version.to_string(),
@@ -130,8 +155,10 @@ pub fn fetch_latest() -> Result<Release, String> {
     })
 }
 
-fn pick(listed: Vec<Api>, include_prereleases: bool) -> Option<(Version, Api)> {
-    listed
+/// The newest release of `current`'s major wins when it's newer. Only past that does the next major
+/// count, never one further out, so an install reaches the last release of its major first.
+fn pick(listed: Vec<Api>, include_prereleases: bool, current: &Version) -> Option<(Version, Api)> {
+    let mut eligible: Vec<(Version, Api)> = listed
         .into_iter()
         .filter(|api| !api.draft)
         .filter_map(|api| {
@@ -139,7 +166,40 @@ fn pick(listed: Vec<Api>, include_prereleases: bool) -> Option<(Version, Api)> {
             let prerelease = api.prerelease || !version.pre.is_empty();
             (include_prereleases || !prerelease).then_some((version, api))
         })
-        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .collect();
+    eligible.sort_by(|(a, _), (b, _)| b.cmp(a));
+
+    let newest_in = |majors: RangeInclusive<u64>| {
+        eligible
+            .iter()
+            .position(|(version, _)| majors.contains(&version.major))
+    };
+    let next = current.major + 1;
+    let chosen = match newest_in(current.major..=current.major) {
+        Some(index) if eligible[index].0 > *current => Some(index),
+        _ => newest_in(next..=next).or_else(|| newest_in(0..=current.major)),
+    };
+
+    chosen.map(|index| eligible.swap_remove(index))
+}
+
+fn offer_for(latest: &str, current: &str, bridge: Option<u64>) -> Offer {
+    let (Ok(latest), Ok(current)) = (Version::parse(latest), Version::parse(current)) else {
+        return Offer::Update;
+    };
+
+    if latest.major <= current.major {
+        Offer::Update
+    } else if latest.major == current.major + 1 && bridge == Some(latest.major) {
+        Offer::Bridge
+    } else {
+        Offer::Notice
+    }
+}
+
+/// Never a major: those wait for the About window's confirm step.
+fn auto_installs(release: &Release, enabled: bool, can_update: bool) -> bool {
+    enabled && release.is_new() && release.offer() == Offer::Update && can_update
 }
 
 pub fn check_on_launch(cx: &mut gpui::App) {
@@ -158,10 +218,7 @@ pub fn check_on_launch(cx: &mut gpui::App) {
                 Settings::update(|s| s.session.update_cache = Some(cache(&release)));
                 refresh_available(&Settings::load());
 
-                if auto_download
-                    && release.is_new()
-                    && !release.is_major()
-                    && updater::can_update()
+                if auto_installs(&release, auto_download, updater::can_update())
                     && let Some(job) = updater::begin(&release)
                 {
                     job();
@@ -336,17 +393,143 @@ mod tests {
                 listed("nightly", false, false),
             ]
         };
-        let (stable, _) = pick(releases(), false).unwrap();
+        let current = Version::new(1, 20, 0);
+        let (stable, _) = pick(releases(), false, &current).unwrap();
         assert_eq!(stable.to_string(), "1.24.0");
-        let (candidate, api) = pick(releases(), true).unwrap();
+        let (candidate, api) = pick(releases(), true, &current).unwrap();
         assert_eq!(candidate.to_string(), "1.25.0-rc.1");
         assert!(api.html_url.ends_with("v1.25.0-rc.1"));
         let flagged = vec![
             listed("v1.24.1", false, true),
             listed("v1.24.0", false, false),
         ];
-        assert_eq!(pick(flagged, false).unwrap().0.to_string(), "1.24.0");
-        assert!(pick(vec![listed("nightly", false, false)], true).is_none());
+        assert_eq!(
+            pick(flagged, false, &current).unwrap().0.to_string(),
+            "1.24.0"
+        );
+        assert!(pick(vec![listed("nightly", false, false)], true, &current).is_none());
+    }
+
+    fn picked(listed: Vec<Api>, include_prereleases: bool, current: &str) -> String {
+        let current = Version::parse(current).unwrap();
+        pick(listed, include_prereleases, &current)
+            .unwrap()
+            .0
+            .to_string()
+    }
+
+    #[test]
+    fn an_own_major_update_wins_over_a_newer_major() {
+        let releases = || {
+            vec![
+                listed("v2.1.0", false, false),
+                listed("v2.0.0", false, false),
+                listed("v1.36.5", false, false),
+                listed("v1.36.4", false, false),
+            ]
+        };
+        assert_eq!(picked(releases(), false, "1.36.4"), "1.36.5");
+        assert_eq!(picked(releases(), false, "1.30.0"), "1.36.5");
+    }
+
+    #[test]
+    fn the_tip_of_a_major_sees_the_next_one() {
+        let releases = vec![
+            listed("v3.0.0", false, false),
+            listed("v2.1.0", false, false),
+            listed("v2.0.0", false, false),
+            listed("v1.36.5", false, false),
+        ];
+        // Never two majors out, even when that one is the newest overall.
+        assert_eq!(picked(releases, false, "1.36.5"), "2.1.0");
+    }
+
+    #[test]
+    fn with_no_next_major_the_tip_is_up_to_date() {
+        let releases = || {
+            vec![
+                listed("v3.0.0", false, false),
+                listed("v1.36.5", false, false),
+                listed("v1.36.4", false, false),
+            ]
+        };
+        assert_eq!(picked(releases(), false, "1.36.5"), "1.36.5");
+        // A build newer than anything listed in its major still answers with
+        // something that isn't new.
+        assert_eq!(picked(releases(), false, "1.37.0"), "1.36.5");
+    }
+
+    #[test]
+    fn candidates_follow_the_toggle_in_both_majors() {
+        let releases = || {
+            vec![
+                listed("v2.0.0-rc.1", false, true),
+                listed("v1.37.0-rc.1", false, true),
+                listed("v1.36.5", false, false),
+            ]
+        };
+        // Off: the tip sees no next major yet, and the older build only its own.
+        assert_eq!(picked(releases(), false, "1.36.5"), "1.36.5");
+        assert_eq!(picked(releases(), false, "1.36.4"), "1.36.5");
+        // On: the own-major candidate still comes first.
+        assert_eq!(picked(releases(), true, "1.36.5"), "1.37.0-rc.1");
+        assert_eq!(picked(releases(), true, "1.37.0-rc.1"), "2.0.0-rc.1");
+
+        let next_only = vec![
+            listed("v2.0.0-rc.2", false, true),
+            listed("v2.0.0-rc.1", false, true),
+            listed("v1.36.5", false, false),
+        ];
+        assert_eq!(picked(next_only, true, "1.36.5"), "2.0.0-rc.2");
+    }
+
+    #[test]
+    fn unparsed_tags_stay_out_of_every_major() {
+        let releases = vec![
+            listed("nightly", false, false),
+            listed("v2.x", false, false),
+            listed("v2.0.0", true, false),
+            listed("v1.36.5", false, false),
+        ];
+        assert_eq!(picked(releases, false, "1.36.5"), "1.36.5");
+    }
+
+    #[test]
+    fn only_the_bridge_offers_the_next_major() {
+        assert_eq!(offer_for("1.36.5", "1.36.4", Some(2)), Offer::Update);
+        assert_eq!(offer_for("2.0.0", "1.36.5", Some(2)), Offer::Bridge);
+        assert_eq!(offer_for("2.0.0-rc.1", "1.36.5", Some(2)), Offer::Bridge);
+        assert_eq!(offer_for("2.0.0", "1.36.5", None), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "1.36.5", Some(2)), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "1.36.5", Some(3)), Offer::Notice);
+        assert_eq!(offer_for("3.0.0", "2.9.0", None), Offer::Notice);
+        assert_eq!(offer_for("nightly", "1.36.5", Some(2)), Offer::Update);
+    }
+
+    fn release(version: &str) -> Release {
+        Release {
+            version: version.to_string(),
+            url: String::new(),
+            assets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_launch_download_never_takes_a_major() {
+        let current = Version::parse(CURRENT).unwrap();
+        let own = release(&format!("{}.999.0", current.major));
+        let next = release(&format!("{}.0.0", current.major + 1));
+        let next_candidate = release(&format!("{}.0.0-rc.1", current.major + 1));
+        let further = release(&format!("{}.0.0", current.major + 2));
+
+        assert!(auto_installs(&own, true, true));
+        assert!(!auto_installs(&own, false, true));
+        assert!(!auto_installs(&own, true, false));
+        for major in [&next, &next_candidate, &further] {
+            assert!(major.is_new(), "{}", major.version);
+            assert!(!auto_installs(major, true, true), "{}", major.version);
+        }
+        assert!(!auto_installs(&release(CURRENT), true, true));
     }
 
     #[test]
@@ -379,7 +562,7 @@ mod tests {
           }
         ]"#;
         let listed: Vec<Api> = serde_json::from_str(text).unwrap();
-        let (version, api) = pick(listed, false).unwrap();
+        let (version, api) = pick(listed, false, &Version::new(1, 0, 0)).unwrap();
         assert_eq!(version.to_string(), "1.24.0");
         assert_eq!(api.assets.len(), 2);
         assert_eq!(api.assets[0].name, "rox-v1.24.0-linux-x86_64.tar.gz");

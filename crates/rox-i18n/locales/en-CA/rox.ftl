@@ -2617,6 +2617,7 @@ search-window-title = rox - Power Search
 
 ## About window
 
+about-back = Back
 about-check-failed = Couldn't reach GitHub
 about-check-for-updates = Check for Updates
 about-checking = Checking...
@@ -2624,12 +2625,17 @@ about-download = Download
 about-downloading = Downloading... { $percent }%
 about-get-it = Get It
 about-license-lead = rox is free software under the GNU AGPLv3. The source is on
+about-major-backup = Copies of the files it changes stay in the backup/v1 folder inside your data folder.
+about-major-candidate = This is a release candidate.
+about-major-confirm = Download and Install
+about-major-converts = rox { $version } converts your settings, workspaces and library to a new format that rox { $major } can't read.
+about-major-elsewhere = rox { $version } is a new major version. It installs from the last release of rox { $major }.
+about-major-update = Update to rox { $version }
 about-notice-lead = You should have received a copy of the license with this program. If not, see
 about-release-notes = Release Notes
 about-restart-now = Restart Now
 about-up-to-date = You're on the latest version
 about-update-failed = The update failed: { $error }
-about-update-major-note = This is a major update. It converts your saved workspaces to a new format that older versions of rox can't read.
 about-version = Version { $version }
 about-version-available = Version { $version } is available
 about-version-ready = Version { $version } is ready
@@ -3142,6 +3148,7 @@ updater-no-asset = the release has no { $name }
 updater-no-checksums = the release has no { $sums }; refusing an unverifiable download
 updater-no-release-build = no release build for this platform
 updater-overran = the download ran past the size the release states
+updater-release-changed = the latest release changed since the check; check for updates again
 updater-short = the download stopped at { $done } of { $bytes } bytes
 updater-size-mismatch = the server offered { $claimed } bytes, the release states { $bytes }
 

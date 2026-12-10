@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use crate::startup::updates::{self, Release};
+use crate::startup::updates::{self, Offer, Release};
 
 /// Matches release.yml's matrix.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -127,7 +127,17 @@ fn spawn_relauncher(pid: u32, appimage: &Path) -> std::io::Result<()> {
         .map(drop)
 }
 
+/// Refuses a major: only [`begin_confirmed`] installs one.
 pub fn begin(release: &Release) -> Option<impl FnOnce() + Send + 'static + use<>> {
+    start(release, false)
+}
+
+/// The About window's confirm step, the one way into a major.
+pub fn begin_confirmed(release: &Release) -> Option<impl FnOnce() + Send + 'static + use<>> {
+    start(release, true)
+}
+
+fn start(release: &Release, confirmed: bool) -> Option<impl FnOnce() + Send + 'static + use<>> {
     let progress = Arc::new(Progress::default());
     {
         let mut state = STATE.lock().unwrap();
@@ -138,7 +148,7 @@ pub fn begin(release: &Release) -> Option<impl FnOnce() + Send + 'static + use<>
     }
     let release = release.clone();
     Some(move || {
-        let outcome = download_and_apply(&release, &progress);
+        let outcome = download_and_apply(&release, confirmed, &progress);
         let mut state = STATE.lock().unwrap();
         *state = match outcome {
             Ok(version) => {
@@ -168,7 +178,11 @@ pub fn clean_leftovers() {
     }
 }
 
-fn download_and_apply(release: &Release, progress: &Progress) -> Result<String, String> {
+fn download_and_apply(
+    release: &Release,
+    confirmed: bool,
+    progress: &Progress,
+) -> Result<String, String> {
     let release = if release.assets.is_empty() {
         updates::fetch_latest()?
     } else {
@@ -177,15 +191,37 @@ fn download_and_apply(release: &Release, progress: &Progress) -> Result<String, 
     if !release.is_new() {
         return Err(rox_i18n::t!("updater-already-latest").to_string());
     }
+
+    // After the refetch, which can land on a different release than the one the window showed.
+    if !may_install(&release, confirmed) {
+        return Err(rox_i18n::t!("updater-release-changed").to_string());
+    }
+
     let archive = fetch_verified(&release, progress)?;
     let applied = apply(&archive);
     let _ = std::fs::remove_file(&archive);
     applied.map(|()| release.version.clone())
 }
 
+fn may_install(release: &Release, confirmed: bool) -> bool {
+    match release.offer() {
+        Offer::Update => true,
+        Offer::Bridge => confirmed,
+        Offer::Notice => false,
+    }
+}
+
+/// From major 2 on the name drops the `v`, so no 1.x before the bridge finds a 2.x file.
+fn asset_name(version: &str, platform: &str) -> String {
+    match semver::Version::parse(version) {
+        Ok(parsed) if parsed.major >= 2 => format!("rox-{version}-{platform}"),
+        _ => format!("rox-v{version}-{platform}"),
+    }
+}
+
 fn fetch_verified(release: &Release, progress: &Progress) -> Result<PathBuf, String> {
     let platform = platform().ok_or_else(|| rox_i18n::t_static("updater-no-release-build"))?;
-    let name = format!("rox-v{}-{platform}", release.version);
+    let name = asset_name(&release.version, platform);
     let asset = release
         .assets
         .iter()
@@ -598,6 +634,56 @@ mod tests {
         );
         assert_eq!(expected_sum(manifest, "something else entirely"), None);
         assert_eq!(expected_sum(manifest, "rox-v1.2.0-macos-aarch64.dmg"), None);
+    }
+
+    #[test]
+    fn the_artifact_name_follows_the_releases_major() {
+        assert_eq!(
+            asset_name("1.36.5", "linux-x86_64.tar.gz"),
+            "rox-v1.36.5-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name("1.37.0-rc.1", "windows-x86_64.zip"),
+            "rox-v1.37.0-rc.1-windows-x86_64.zip"
+        );
+        assert_eq!(
+            asset_name("2.0.0", "linux-x86_64.tar.gz"),
+            "rox-2.0.0-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name("2.0.0-rc.1", "macos-aarch64.dmg"),
+            "rox-2.0.0-rc.1-macos-aarch64.dmg"
+        );
+        assert_eq!(
+            asset_name("1.36.5", "linux-x86_64.AppImage"),
+            "rox-v1.36.5-linux-x86_64.AppImage"
+        );
+        assert_eq!(
+            asset_name("2.1.0", "linux-x86_64.AppImage"),
+            "rox-2.1.0-linux-x86_64.AppImage"
+        );
+    }
+
+    #[test]
+    fn a_major_installs_only_through_the_confirm_step() {
+        let current = semver::Version::parse(updates::CURRENT).unwrap();
+        let release = |version: String| Release {
+            version,
+            url: String::new(),
+            assets: Vec::new(),
+        };
+        let own = release(format!("{}.999.0", current.major));
+        let next = release(format!("{}.0.0", current.major + 1));
+        let further = release(format!("{}.0.0", current.major + 2));
+
+        assert!(may_install(&own, false));
+        assert!(may_install(&own, true));
+        assert!(!may_install(&further, true));
+        assert!(!may_install(&next, false));
+        assert_eq!(
+            may_install(&next, true),
+            updates::BRIDGE_TO == Some(current.major + 1)
+        );
     }
 
     #[test]

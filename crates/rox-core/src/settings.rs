@@ -6,10 +6,12 @@
 //! reloads first so one writer's save never reverts another's fields.
 //!
 //! `layouts` holds the named dock presets, `panel_presets` the named single
-//! panels. The settings window lives up in rox, with the widgets.
+//! panels, `stamp` the data format and the version that last opened the
+//! folder. The settings window lives up in rox, with the widgets.
 
 pub mod layouts;
 pub mod panel_presets;
+pub mod stamp;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

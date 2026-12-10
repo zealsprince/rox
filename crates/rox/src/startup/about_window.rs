@@ -1,7 +1,8 @@
 //! The about window: the build's identity, a link back to the project, and
 //! the update check with the updater behind it. Where the install can replace
 //! itself the check offers a download and a restart; everywhere else it's a
-//! link to the release page.
+//! link to the release page. A next major goes through a confirm step of its
+//! own on the bridge build, and is only a notice on every other.
 
 use gpui::{
     App, Bounds, Context, Div, Global, MouseButton, Pixels, ScrollHandle, SharedString, Size,
@@ -29,8 +30,9 @@ const LICENSE_URL: &str = "https://www.gnu.org/licenses/";
 /// Tuned on the stock 16px rem.
 const WINDOW_WIDTH: f32 = 960.;
 const WINDOW_HEIGHT: f32 = 240.;
-/// A major's note is one more row, and two in the locales that wrap it.
-/// Without the room it pushes the update buttons under the fold.
+/// A major's notice is one more row, and two in the locales that wrap it.
+/// The confirm step needs the same room. Without it the buttons go under
+/// the fold.
 const MAJOR_NOTE_ROOM: f32 = 58.;
 
 /// Sized against the app font: a larger font would push the copy offscreen.
@@ -102,6 +104,8 @@ struct AboutWindow {
     state: AppState,
     backdrop: WindowBackdrop,
     update_check: UpdateCheck,
+    /// The confirm step before a next major, open in place of the page.
+    confirming: bool,
     /// A fallback for fonts large enough to outgrow the sized window.
     scroll: ScrollHandle,
     /// This window pumps its own frames, so the backdrop needs its own wake.
@@ -119,6 +123,7 @@ impl AboutWindow {
             state,
             backdrop: WindowBackdrop::default(),
             update_check: UpdateCheck::from_cache(&Settings::load()),
+            confirming: false,
             scroll: ScrollHandle::new(),
             _backdrop_changed,
         }
@@ -130,6 +135,7 @@ impl AboutWindow {
             return;
         }
         self.update_check = UpdateCheck::Checking;
+        self.confirming = false;
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -177,32 +183,123 @@ impl AboutWindow {
         cx.notify();
     }
 
+    /// The confirm step's button, and the only caller of the updater's
+    /// confirmed start.
+    fn download_major(&mut self, release: &updates::Release, cx: &mut Context<Self>) {
+        self.confirming = false;
+        if let Some(job) = updater::begin_confirmed(release) {
+            cx.background_executor()
+                .spawn(async move { job() })
+                .detach();
+        }
+        Self::poll_update(cx);
+        cx.notify();
+    }
+
     fn release_buttons(release: &updates::Release, cx: &mut Context<Self>) -> Vec<SmallButton> {
         let url = release.url.clone();
-        if updater::can_update() {
-            let release = release.clone();
-            vec![
-                small_button(
-                    rox_i18n::t!("about-release-notes"),
+        let notes = small_button(
+            rox_i18n::t!("about-release-notes"),
+            icons::EXTERNAL_LINK,
+            false,
+            cx.listener(move |_, _, _, cx| cx.open_url(&url)),
+        );
+
+        match release.offer() {
+            // Nothing this build can install, so no link that reads as one.
+            updates::Offer::Notice => vec![notes],
+
+            _ if !updater::can_update() => {
+                let url = release.url.clone();
+                vec![small_button(
+                    rox_i18n::t!("about-get-it"),
                     icons::EXTERNAL_LINK,
                     false,
                     cx.listener(move |_, _, _, cx| cx.open_url(&url)),
-                ),
+                )]
+            }
+
+            updates::Offer::Bridge => vec![
+                notes,
                 small_button(
-                    rox_i18n::t!("about-download"),
-                    icons::DOWNLOAD,
+                    rox_i18n::t!("about-major-update", version = release.version.clone()),
+                    icons::CHEVRON_RIGHT,
                     false,
-                    cx.listener(move |_, _, _, cx| Self::download(&release, cx)),
+                    cx.listener(|this, _, _, cx| {
+                        this.confirming = true;
+                        cx.notify();
+                    }),
                 ),
-            ]
-        } else {
-            vec![small_button(
-                rox_i18n::t!("about-get-it"),
-                icons::EXTERNAL_LINK,
-                false,
-                cx.listener(move |_, _, _, cx| cx.open_url(&url)),
-            )]
+            ],
+
+            updates::Offer::Update => {
+                let release = release.clone();
+                vec![
+                    notes,
+                    small_button(
+                        rox_i18n::t!("about-download"),
+                        icons::DOWNLOAD,
+                        false,
+                        cx.listener(move |_, _, _, cx| Self::download(&release, cx)),
+                    ),
+                ]
+            }
         }
+    }
+
+    /// What a next major does to the data, with its own confirm and a way
+    /// back. Takes the identity column's place.
+    fn major_step(release: &updates::Release, cx: &mut Context<Self>) -> Div {
+        let version = release.version.clone();
+        let major = current_major().to_string();
+        let confirmed = release.clone();
+
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(small_button(
+                rox_i18n::t!("about-back"),
+                icons::CHEVRON_LEFT,
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.confirming = false;
+                    cx.notify();
+                }),
+            ))
+            .child(small_button(
+                rox_i18n::t!("about-major-confirm"),
+                icons::DOWNLOAD,
+                false,
+                cx.listener(move |this, _, _, cx| this.download_major(&confirmed, cx)),
+            ));
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(tokens::SPACE_MD)
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(palette::text_bright())
+                    .child(rox_i18n::t!(
+                        "about-major-update",
+                        version = version.clone()
+                    )),
+            )
+            .child(line(rox_i18n::t!(
+                "about-major-converts",
+                version = version,
+                major = major
+            )))
+            .child(line(rox_i18n::t!("about-major-backup")))
+            .when(release.is_prerelease(), |d| {
+                d.child(line(rox_i18n::t!("about-major-candidate")))
+            })
+            .child(buttons)
     }
 
     fn check_button(&self, cx: &mut Context<Self>) -> SmallButton {
@@ -233,6 +330,10 @@ impl AboutWindow {
         })
         .detach();
     }
+}
+
+fn current_major() -> u64 {
+    semver::Version::parse(updates::CURRENT).map_or(0, |version| version.major)
 }
 
 fn line(text: impl Into<SharedString>) -> Div {
@@ -347,10 +448,40 @@ impl Render for AboutWindow {
                 .when_some(note, |d, note| d.child(line(note)))
                 .children(buttons);
 
-            let major_note = self
-                .update_check
-                .is_major()
-                .then(|| line(rox_i18n::t!("about-update-major-note")));
+            let major_note = match &self.update_check {
+                UpdateCheck::Available(release) if release.offer() == updates::Offer::Notice => {
+                    Some(line(rox_i18n::t!(
+                        "about-major-elsewhere",
+                        version = release.version.clone(),
+                        major = current_major().to_string()
+                    )))
+                }
+
+                // A packaged install never reaches the confirm step, so the
+                // page says what the step would.
+                UpdateCheck::Available(release)
+                    if release.offer() == updates::Offer::Bridge && !updater::can_update() =>
+                {
+                    Some(line(rox_i18n::t!(
+                        "about-major-converts",
+                        version = release.version.clone(),
+                        major = current_major().to_string()
+                    )))
+                }
+
+                _ => None,
+            };
+
+            // Only while nothing runs: a started download shows on the page.
+            let step = match (&self.update_check, updater::status()) {
+                (
+                    UpdateCheck::Available(release),
+                    updater::Status::Idle | updater::Status::Failed { .. },
+                ) if self.confirming && release.offer() == updates::Offer::Bridge => {
+                    Some(Self::major_step(release, cx))
+                }
+                _ => None,
+            };
 
             let identity = div()
                 .flex()
@@ -406,7 +537,7 @@ impl Render for AboutWindow {
                         .flex_none()
                         .text_color(palette::text_bright()),
                 )
-                .child(identity);
+                .child(step.unwrap_or(identity));
 
             div()
                 .size_full()

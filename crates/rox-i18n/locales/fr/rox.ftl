@@ -2015,6 +2015,7 @@ search-seed-caption = { $source }: { $count }
 search-window-title = rox - Recherche avancée
 
 ## About window
+about-back = Retour
 about-check-failed = GitHub est injoignable
 about-check-for-updates = Vérifier les mises à jour
 about-checking = Vérification...
@@ -2022,12 +2023,17 @@ about-download = Télécharger
 about-downloading = Téléchargement... { $percent } %
 about-get-it = Récupérer
 about-license-lead = rox est un logiciel libre sous GNU AGPLv3. Les sources sont sur
+about-major-backup = Une copie de chaque fichier modifié reste dans le dossier backup/v1 de ton dossier de données.
+about-major-candidate = Il s'agit d'une version candidate.
+about-major-confirm = Télécharger et installer
+about-major-converts = rox { $version } convertit tes réglages, espaces de travail et bibliothèque dans un nouveau format que rox { $major } ne peut pas lire.
+about-major-elsewhere = rox { $version } est une nouvelle version majeure. Elle s'installe depuis la dernière version de rox { $major }.
+about-major-update = Mettre à jour vers rox { $version }
 about-notice-lead = Tu devrais avoir reçu une copie de la licence avec ce programme. Sinon, voir
 about-release-notes = Notes de version
 about-restart-now = Redémarrer maintenant
 about-up-to-date = Tu as la dernière version
 about-update-failed = La mise à jour a échoué : { $error }
-about-update-major-note = Il s'agit d'une mise à jour majeure. Elle convertit vos espaces de travail enregistrés dans un nouveau format que les anciennes versions de rox ne peuvent pas lire.
 about-version = Version { $version }
 about-version-available = La version { $version } est disponible
 about-version-ready = La version { $version } est prête
@@ -2503,6 +2509,7 @@ updater-no-asset = la version n'a pas de { $name }
 updater-no-checksums = la version n'a pas de { $sums } ; téléchargement invérifiable refusé
 updater-no-release-build = pas de version compilée pour cette plateforme
 updater-overran = le téléchargement a dépassé la taille annoncée par la version
+updater-release-changed = la dernière version a changé depuis la vérification ; recherche à nouveau les mises à jour
 updater-short = le téléchargement s'est arrêté à { $done } sur { $bytes } octets
 updater-size-mismatch = le serveur a proposé { $claimed } octets, la version en annonce { $bytes }
 

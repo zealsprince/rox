@@ -156,9 +156,16 @@ pub fn mark(shape: &Shape, folder: &Path) {
 
 /// Keeps what 1.36.5 left, then stamps the folder before anything converts. A launch cut short
 /// after this resumes as rox 2's, so a backup is never made of rox 2's own conversions.
-pub fn take_over(folder: &Path) -> std::io::Result<()> {
-    back_up(folder)?;
-    stamp::write(folder)
+pub fn take_over(folder: &Path) -> Result<(), TakeOverFailed> {
+    back_up(folder).map_err(TakeOverFailed::Backup)?;
+    stamp::write(folder).map_err(TakeOverFailed::Stamp)
+}
+
+/// The step of `take_over` that failed. A failed stamp comes after a whole backup.
+#[derive(Debug)]
+pub enum TakeOverFailed {
+    Backup(std::io::Error),
+    Stamp(std::io::Error),
 }
 
 /// Copies what 1.36.5 left into `backup/v1` before rox 2 opens any of it. The library is copied
@@ -462,6 +469,25 @@ mod tests {
             "nothing converted"
         );
         assert_eq!(classify(&dir), Shape::Adopted);
+    }
+
+    #[test]
+    fn a_stamp_that_cant_be_written_refuses_after_a_whole_backup() {
+        use crate::startup::refusal::Refusal;
+
+        let (_tmp, dir) = fixture();
+        let v1_stamp = std::fs::read(dir.join(stamp::FILE)).unwrap();
+
+        // A folder at the stamp's staging name fails its write and nothing the backup touches.
+        std::fs::create_dir(dir.join(format!("{}.tmp", stamp::FILE))).unwrap();
+
+        let refusal = Refusal::from(take_over(&dir).unwrap_err());
+
+        assert!(matches!(refusal, Refusal::Stamp(_)), "{refusal:?}");
+        assert!(dir.join(backup::V1).join("settings.json").is_file());
+        assert!(dir.join(backup::V1).join("library.db").is_file());
+        assert_eq!(std::fs::read(dir.join(stamp::FILE)).unwrap(), v1_stamp);
+        assert_eq!(classify(&dir), Shape::LastV1, "nothing converted");
     }
 
     /// Going back: the kept set copied over the folder, rox 2's workspaces left where they are.

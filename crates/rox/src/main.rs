@@ -404,7 +404,7 @@ fn main() {
     if shape == startup::adopt::Shape::LastV1
         && let Err(e) = startup::adopt::take_over(&folder)
     {
-        startup::refusal::show(startup::refusal::Refusal::Backup(e.to_string()), folder);
+        startup::refusal::show(e.into(), folder);
     }
 
     // The library's open below writes in the folder long before `finish`. A first launch that

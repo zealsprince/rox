@@ -11,7 +11,7 @@ use rox_design::assets::Assets;
 use rox_design::palette;
 use rox_panel_api::panel;
 
-use crate::startup::adopt::{Older, Shape};
+use crate::startup::adopt::{Older, Shape, TakeOverFailed};
 use crate::startup::no_window;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,9 @@ pub enum Refusal {
     Older(Older),
     Newer,
     Backup(String),
+
+    /// The backup is made and rox 2's stamp couldn't be written, so nothing converted.
+    Stamp(String),
 
     /// The socket took a launch twice without an answer, so the rox holding the folder is older
     /// than the reply. That's all it proves. Only the unix socket reports it.
@@ -40,6 +43,7 @@ impl Refusal {
             Refusal::Older(_) => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
             Refusal::Backup(_) => rox_i18n::t!("launch-refused-backup-title"),
+            Refusal::Stamp(_) => rox_i18n::t!("launch-refused-stamp-title"),
             Refusal::OlderRunning => rox_i18n::t!("launch-refused-running-title"),
         }
     }
@@ -62,11 +66,16 @@ impl Refusal {
                 version = LAST_V1,
                 reason = reason.clone()
             ),
+            Refusal::Stamp(reason) => rox_i18n::t!(
+                "launch-refused-stamp",
+                version = LAST_V1,
+                reason = reason.clone()
+            ),
             Refusal::OlderRunning => rox_i18n::t!("launch-refused-running"),
         }
     }
 
-    /// The button's label and the page it opens. A failed backup or a running rox has no rox to
+    /// The button's label and the page it opens. A failed takeover or a running rox has no rox to
     /// send anyone to.
     fn link(&self) -> Option<(SharedString, String)> {
         match self {
@@ -78,7 +87,7 @@ impl Refusal {
                 rox_i18n::t!("launch-refused-get-latest"),
                 release::releases_page(),
             )),
-            Refusal::Backup(_) | Refusal::OlderRunning => None,
+            Refusal::Backup(_) | Refusal::Stamp(_) | Refusal::OlderRunning => None,
         }
     }
 
@@ -93,6 +102,15 @@ impl Refusal {
             out.push_str(&url);
         }
         out
+    }
+}
+
+impl From<TakeOverFailed> for Refusal {
+    fn from(failed: TakeOverFailed) -> Self {
+        match failed {
+            TakeOverFailed::Backup(e) => Refusal::Backup(e.to_string()),
+            TakeOverFailed::Stamp(e) => Refusal::Stamp(e.to_string()),
+        }
     }
 }
 
@@ -123,7 +141,8 @@ fn language_in(folder: &Path) -> Option<String> {
 }
 
 const WIDTH: f32 = 560.;
-const HEIGHT: f32 = 300.;
+// Room for five lines of body. The takeover refusals run to five in most locales.
+const HEIGHT: f32 = 320.;
 
 fn open(refusal: Refusal, folder: PathBuf, cx: &mut App) {
     // Root draws from gpui-component's theme global. Its init reads no file.
@@ -158,7 +177,15 @@ impl Render for RefusalView {
             folder = self.folder.display().to_string()
         );
 
-        let mut buttons = div().flex().flex_row().justify_end().gap_2().mt_auto();
+        // Not mt_auto: with an auto margin in the column, taffy 0.9 takes the gaps out of the spare
+        // height but never places them. The row takes the spare height and bottoms its buttons.
+        let mut buttons = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .items_end()
+            .justify_end()
+            .gap_2();
         if let Some((label, url)) = self.refusal.link() {
             buttons = buttons.child(button("get", label, true).on_click(move |_, _, cx| {
                 rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
@@ -235,6 +262,7 @@ mod tests {
         let (_, url) = Refusal::Older(Older::Unstamped).link().unwrap();
         assert!(url.ends_with(&format!("/releases/tag/v{LAST_V1}")), "{url}");
         assert!(Refusal::Backup("full".into()).link().is_none());
+        assert!(Refusal::Stamp("read-only".into()).link().is_none());
         assert!(Refusal::OlderRunning.link().is_none());
     }
 

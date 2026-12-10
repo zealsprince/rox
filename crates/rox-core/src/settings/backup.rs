@@ -1,7 +1,11 @@
-//! The 1.36.5 originals rox 2 changes, kept once under `backup/v1` at the paths they had in the
-//! data folder. Copying that folder back over the data folder puts 1.36.5's files back, once
-//! rox 2's `library.db-wal` and `library.db-shm` are deleted: SQLite would replay a log left
-//! beside the restored library into it.
+//! The 1.36.5 originals rox 2 changes, kept under `backup/v1` at the paths they had in the data
+//! folder. Copying that folder back over the data folder puts 1.36.5's files back, once rox 2's
+//! `library.db-wal` and `library.db-shm` are deleted: SQLite would replay a log left beside the
+//! restored library into it.
+//!
+//! A folder that went back to 1.36.5 and changed there gets a fresh set when rox 2 adopts it
+//! again. The set before moves to `backup/v1 (2)` and up, so `backup/v1` always holds what
+//! 1.36.5 left last.
 //!
 //! Every folder on the way is made here as a real folder, never followed: a link planted at
 //! `backup` or `backup/v1` would otherwise send the copy, credentials included, wherever it
@@ -76,7 +80,9 @@ pub fn keep(data: &Path, rel: &Path) -> io::Result<Kept> {
 }
 
 /// Moves `data/rel` into the backup. A name already kept there is never replaced: the file
-/// takes `<stem> (2).<ext>` and up instead, the way saved workspaces dodge a taken name.
+/// takes `<stem> (2).<ext>` and up instead, the way saved workspaces dodge a taken name. A file
+/// whose bytes are already kept under one of those names is dropped, or going back and forward
+/// again would keep it twice and the next way back would bring both.
 pub fn take(data: &Path, rel: &Path) -> io::Result<PathBuf> {
     let (dir, name) = split(rel)?;
     let dir = ready(data, dir)?;
@@ -88,17 +94,31 @@ pub fn take(data: &Path, rel: &Path) -> io::Result<PathBuf> {
         .map(|ext| format!(".{}", ext.to_string_lossy()));
     let ext = ext.unwrap_or_default();
 
-    let to = (1..)
-        .map(|n| match n {
-            1 => dir.join(name),
-            n => dir.join(format!("{stem} ({n}){ext}")),
-        })
-        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
-        .expect("an unbounded range always finds a free name");
+    let from = data.join(rel);
+    let names = (1..).map(|n| match n {
+        1 => dir.join(name),
+        n => dir.join(format!("{stem} ({n}){ext}")),
+    });
 
-    std::fs::rename(data.join(rel), &to)?;
+    for to in names {
+        match std::fs::symlink_metadata(&to) {
+            Ok(meta) if meta.is_file() && same_bytes(&from, &to)? => {
+                std::fs::remove_file(&from)?;
 
-    Ok(to)
+                return Ok(to);
+            }
+
+            Ok(_) => {}
+
+            Err(_) => {
+                std::fs::rename(&from, &to)?;
+
+                return Ok(to);
+            }
+        }
+    }
+
+    unreachable!("an unbounded range always finds a free name")
 }
 
 /// Copies the library and its log, if it has one. A kept `library.db` marks the pair done, so
@@ -145,6 +165,110 @@ pub fn keep_settings(data: &Path) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether `data/rel` no longer matches its copy. A copy that isn't there is no difference,
+/// since `keep` fills it in. An original gone since its copy was made is one.
+pub fn differs(data: &Path, rel: &Path) -> io::Result<bool> {
+    let Some(kept) = kept(data, rel)? else {
+        return Ok(false);
+    };
+
+    let from = data.join(rel);
+    match std::fs::symlink_metadata(&from) {
+        Ok(_) => Ok(!same_bytes(&from, &kept)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+/// `differs` for the library and its log as `keep_library` keeps them: a kept `library.db` marks
+/// the pair done, and a log on only one side is a difference.
+pub fn library_differs(data: &Path) -> io::Result<bool> {
+    if kept(data, Path::new(LIBRARY))?.is_none() {
+        return Ok(false);
+    }
+
+    if differs(data, Path::new(LIBRARY))? {
+        return Ok(true);
+    }
+
+    match kept(data, Path::new(LIBRARY_LOG))? {
+        Some(_) => differs(data, Path::new(LIBRARY_LOG)),
+        None => Ok(std::fs::symlink_metadata(data.join(LIBRARY_LOG)).is_ok()),
+    }
+}
+
+/// Moves `backup/v1` to the first free `backup/v1 (2)` and up, the names `take` gives files, so
+/// a fresh set can take its place.
+pub fn set_aside(data: &Path) -> io::Result<PathBuf> {
+    let v1 = data.join(V1);
+    for at in [v1.parent().unwrap_or(data), &v1] {
+        if !std::fs::symlink_metadata(at)?.is_dir() {
+            return Err(not_a_folder(at));
+        }
+    }
+
+    let name = v1.file_name().unwrap_or_default().to_string_lossy();
+    let to = (2..)
+        .map(|n| v1.with_file_name(format!("{name} ({n})")))
+        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
+        .expect("an unbounded range always finds a free name");
+
+    std::fs::rename(&v1, &to)?;
+
+    Ok(to)
+}
+
+/// The copy of `rel` in the backup, if a plain file is there. Reads only, and like `ready`
+/// follows no link on the way.
+fn kept(data: &Path, rel: &Path) -> io::Result<Option<PathBuf>> {
+    let (dir, name) = split(rel)?;
+    let mut at = data.to_path_buf();
+
+    for part in Path::new(V1).join(dir).components() {
+        at.push(part);
+
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(not_a_folder(&at)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+
+    let at = at.join(name);
+    match std::fs::symlink_metadata(&at) {
+        Ok(meta) if meta.is_file() => Ok(Some(at)),
+
+        // `keep` replaces a link and stops at anything else, so neither is a copy to compare.
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Streams both, since a library can run to hundreds of megabytes.
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::io::Read as _;
+
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+
+    let (mut left, mut right) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let read = a.read(&mut left)?;
+        if read == 0 {
+            return Ok(true);
+        }
+
+        b.read_exact(&mut right[..read])?;
+        if left[..read] != right[..read] {
+            return Ok(false);
+        }
+    }
 }
 
 fn split(rel: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
@@ -385,6 +509,61 @@ mod tests {
         assert_eq!(std::fs::read_to_string(second).unwrap(), "second");
     }
 
+    #[test]
+    fn a_set_aside_takes_the_next_free_number() {
+        let (_tmp, data) = data();
+        std::fs::write(data.join("settings.json"), "first").unwrap();
+        keep_settings(&data).unwrap();
+        std::fs::create_dir_all(data.join("backup/v1 (2)")).unwrap();
+
+        let aside = set_aside(&data).unwrap();
+
+        assert_eq!(aside, data.join("backup/v1 (3)"));
+        assert_eq!(
+            std::fs::read_to_string(aside.join("settings.json")).unwrap(),
+            "first"
+        );
+        assert!(!data.join(V1).exists());
+    }
+
+    #[test]
+    fn only_a_copy_that_disagrees_differs() {
+        let (_tmp, data) = data();
+        std::fs::write(data.join("settings.json"), "first").unwrap();
+        std::fs::write(data.join("session.json"), "first").unwrap();
+        assert!(
+            !differs(&data, Path::new("settings.json")).unwrap(),
+            "no backup yet"
+        );
+
+        keep(&data, Path::new("settings.json")).unwrap();
+        assert!(!differs(&data, Path::new("settings.json")).unwrap());
+        assert!(
+            !differs(&data, Path::new("session.json")).unwrap(),
+            "not kept yet"
+        );
+
+        std::fs::write(data.join("settings.json"), "second").unwrap();
+        assert!(differs(&data, Path::new("settings.json")).unwrap());
+
+        std::fs::remove_file(data.join("settings.json")).unwrap();
+        assert!(
+            differs(&data, Path::new("settings.json")).unwrap(),
+            "gone since"
+        );
+    }
+
+    #[test]
+    fn a_log_on_one_side_of_the_kept_library_differs() {
+        let (_tmp, data) = data();
+        std::fs::write(data.join(LIBRARY), "pages").unwrap();
+        keep_library(&data).unwrap();
+        assert!(!library_differs(&data).unwrap());
+
+        std::fs::write(data.join(LIBRARY_LOG), "frames").unwrap();
+        assert!(library_differs(&data).unwrap());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_at_a_backup_folder_is_never_followed() {
@@ -399,7 +578,13 @@ mod tests {
 
             assert!(keep_settings(&data).is_err(), "{name}");
             assert!(take(&data, Path::new("accounts.json")).is_err(), "{name}");
+            assert!(
+                differs(&data, Path::new("accounts.json")).is_err(),
+                "{name}"
+            );
+            assert!(set_aside(&data).is_err(), "{name}");
             assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "{name}");
+            assert!(data.join(name).symlink_metadata().unwrap().is_symlink());
             assert_eq!(
                 std::fs::read_to_string(data.join("accounts.json")).unwrap(),
                 "secret"

@@ -402,10 +402,14 @@ fn main() {
     // After the claim: a launch that hands off to a running rox must not copy files that rox
     // is still writing.
     if shape == startup::adopt::Shape::LastV1
-        && let Err(e) = startup::adopt::back_up(&folder)
+        && let Err(e) = startup::adopt::take_over(&folder)
     {
         startup::refusal::show(startup::refusal::Refusal::Backup(e.to_string()), folder);
     }
+
+    // The library's open below writes in the folder long before `finish`. A first launch that
+    // dies in between would leave a library and no stamp, and that reads as an older rox's.
+    startup::adopt::mark(&shape, &folder);
 
     // The library's open and first load start here, beside the platform's and the window's
     // construction. What the job reads from process state is set first: its log lines, the

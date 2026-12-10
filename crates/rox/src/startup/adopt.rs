@@ -1,10 +1,10 @@
 //! Which rox last used a data folder, read before anything opens or writes in it. rox 2 adopts
 //! only a folder 1.36.5 stamped, and refuses older and newer folders whole.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rox_core::release::LAST_V1;
-use rox_core::settings::{WORKSPACE_VERSION, stamp};
+use rox_core::settings::{WORKSPACE_VERSION, backup, stamp};
 use rox_library::store::{self, peek::Peek};
 
 /// The files the 1.9 split made. A settings.json without all of them is the single file from
@@ -24,7 +24,7 @@ pub enum Shape {
     /// What 1.36.5 leaves, by its stamp.
     LastV1,
 
-    /// rox 2's own: stamped by it, or carrying what only an earlier rox 2 writes.
+    /// rox 2's own: stamped by it, or unstamped and carrying what only an earlier rox 2 writes.
     Adopted,
 
     Older(Older),
@@ -87,11 +87,12 @@ pub fn classify(dir: &Path) -> Shape {
         return Shape::Newer(Newer::Format(stamp.format));
     }
 
-    // A 1.x stamp only names the 1.x that opened the folder last.
-    let ours = stamped
-        .as_ref()
-        .is_some_and(|stamp| stamp.format > stamp::V1_FORMAT)
-        || earlier_rox_2(dir);
+    // A 1.x stamp means a 1.x opened the folder last, whatever an earlier rox 2 left in it:
+    // going back to 1.36.5 restores its stamp and leaves rox 2's workspaces where they are.
+    let ours = match &stamped {
+        Some(stamp) => stamp.format > stamp::V1_FORMAT,
+        None => earlier_rox_2(dir),
+    };
     let library = matches!(database, Peek::Version { version, pages } if version > 0 || pages > 1);
     let v1_data = settings || shards > 0 || library;
 
@@ -143,30 +144,88 @@ fn earlier_rox_2(dir: &Path) -> bool {
         || dir.join("workspaces").join("v1-backup").is_dir()
 }
 
+/// Stamps a fresh folder, or one already rox 2's, before the launch writes anything else in it.
+/// A write that fails here is tried again, and logged, by `finish`.
+pub fn mark(shape: &Shape, folder: &Path) {
+    // A refused folder is never written in, and 1.36.5's is stamped by `take_over`, after its
+    // backup.
+    if matches!(shape, Shape::Fresh | Shape::Adopted) {
+        let _ = stamp::write(folder);
+    }
+}
+
+/// Keeps what 1.36.5 left, then stamps the folder before anything converts. A launch cut short
+/// after this resumes as rox 2's, so a backup is never made of rox 2's own conversions.
+pub fn take_over(folder: &Path) -> std::io::Result<()> {
+    back_up(folder)?;
+    stamp::write(folder)
+}
+
 /// Copies what 1.36.5 left into `backup/v1` before rox 2 opens any of it. The library is copied
 /// only while it's still at the last 1.x step: past it, a launch cut short before the stamp
 /// already stepped it, and that launch made the copy before its open.
+///
+/// A set from an earlier adoption that 1.36.5 has changed since moves aside for a fresh one.
 pub fn back_up(folder: &Path) -> std::io::Result<()> {
-    rox_core::settings::backup::keep_settings(folder)?;
+    // Under rox 2's own stamp, files that differ from the set are its conversions, never
+    // originals. Only 1.36.5's stamp says it opened the folder since.
+    if stamp::read(folder).is_some_and(|stamp| stamp.format == stamp::V1_FORMAT)
+        && changed_since_kept(folder)?
+    {
+        backup::set_aside(folder)?;
+    }
+
+    backup::keep_settings(folder)?;
 
     // 1.36.5 leaves a stamp from a higher format alone. Without its own stamp in the backup,
     // copying the backup over the folder would leave rox 2's there and the folder would read
     // as adopted.
     if folder.join(stamp::FILE).is_file() {
-        rox_core::settings::backup::keep(folder, Path::new(stamp::FILE))?;
+        backup::keep(folder, Path::new(stamp::FILE))?;
     }
 
-    let library = store::peek::peek(&folder.join(rox_core::settings::backup::LIBRARY));
-    if let Ok(Peek::Version { version, .. }) = library
-        && version == store::LAST_V1_VERSION
-    {
-        rox_core::settings::backup::keep_library(folder)?;
+    if library_at_last_v1_step(folder) {
+        backup::keep_library(folder)?;
     }
 
     Ok(())
 }
 
-/// Marks the folder as rox 2's once the launch's conversions have run.
+/// Whether anything `back_up` keeps, or a workspace file rox 2 moves into the set, differs from
+/// its copy there.
+fn changed_since_kept(folder: &Path) -> std::io::Result<bool> {
+    let mut kept: Vec<PathBuf> = backup::SETTINGS.iter().map(PathBuf::from).collect();
+    kept.push(PathBuf::from(stamp::FILE));
+
+    if let Ok(entries) = std::fs::read_dir(folder.join("workspaces")) {
+        kept.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .map(|entry| PathBuf::from("workspaces").join(entry.file_name()))
+                .filter(|rel| {
+                    rel.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                }),
+        );
+    }
+
+    for rel in &kept {
+        if backup::differs(folder, rel)? {
+            return Ok(true);
+        }
+    }
+
+    Ok(library_at_last_v1_step(folder) && backup::library_differs(folder)?)
+}
+
+fn library_at_last_v1_step(folder: &Path) -> bool {
+    let library = store::peek::peek(&folder.join(backup::LIBRARY));
+    matches!(library, Ok(Peek::Version { version, .. }) if version == store::LAST_V1_VERSION)
+}
+
+/// Logs an adoption. The folder was stamped before anything wrote in it, by `mark` or
+/// `take_over`, so the write here only repeats one that failed.
 pub fn finish(shape: &Shape) {
     if shape.refused() {
         return;
@@ -233,6 +292,9 @@ mod tests {
                 std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
             }
         }
+        std::fs::create_dir_all(dir.join("workspaces")).unwrap();
+        let workspace = "workspaces/Etching.json";
+        std::fs::copy(from.join(workspace), dir.join(workspace)).unwrap();
         database(&dir, 31, 40);
         (tmp, dir)
     }
@@ -357,13 +419,174 @@ mod tests {
     }
 
     #[test]
-    fn an_adoption_cut_short_stays_adopted() {
+    fn a_fresh_folder_is_stamped_before_its_library_opens() {
+        let (_tmp, dir) = folder();
+        let shape = classify(&dir);
+        assert_eq!(shape, Shape::Fresh);
+
+        mark(&shape, &dir);
+
+        // The first launch dies after the library's open made its file.
+        database(&dir, 32, 41);
+        assert_eq!(classify(&dir), Shape::Adopted);
+    }
+
+    #[test]
+    fn a_refused_or_unkept_folder_is_never_marked() {
         let (_tmp, dir) = folder();
         split(&dir);
-        database(&dir, 32, 41);
+        database(&dir, 31, 41);
+
+        let shape = classify(&dir);
+        assert_eq!(shape, Shape::Older(Older::Unstamped));
+        mark(&shape, &dir);
+        assert!(stamp::read(&dir).is_none());
+
         v1_stamp(&dir, LAST_V1);
-        std::fs::write(dir.join("workspace.json.bak-v1"), "{}").unwrap();
+        let shape = classify(&dir);
+        assert_eq!(shape, Shape::LastV1);
+        mark(&shape, &dir);
+        assert_eq!(stamp::read(&dir).unwrap().format, stamp::V1_FORMAT);
+    }
+
+    #[test]
+    fn an_adoption_cut_short_after_its_backup_stays_adopted() {
+        let (_tmp, dir) = fixture();
+        assert_eq!(classify(&dir), Shape::LastV1);
+
+        take_over(&dir).unwrap();
+
+        assert_eq!(stamp::read(&dir).unwrap().format, stamp::FORMAT);
+        assert!(
+            dir.join("workspaces/Etching.json").is_file(),
+            "nothing converted"
+        );
         assert_eq!(classify(&dir), Shape::Adopted);
+    }
+
+    /// Going back: the kept set copied over the folder, rox 2's workspaces left where they are.
+    fn go_back(dir: &Path) {
+        std::fs::write(dir.join("workspaces/Etching.roxw"), "").unwrap();
+        let v1 = dir.join(backup::V1);
+        for rel in kept_files(&v1) {
+            std::fs::copy(v1.join(&rel), dir.join(&rel)).unwrap();
+        }
+    }
+
+    fn kept_files(root: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![PathBuf::new()];
+        while let Some(rel) = pending.pop() {
+            for entry in std::fs::read_dir(root.join(&rel)).unwrap().flatten() {
+                let rel = rel.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(rel);
+                } else {
+                    found.push(rel);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    fn contents(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        kept_files(root)
+            .into_iter()
+            .map(|rel| {
+                let bytes = std::fs::read(root.join(&rel)).unwrap();
+                (rel, bytes)
+            })
+            .collect()
+    }
+
+    /// The first adoption as main runs it, with the workspace's move done by hand.
+    fn adopt(dir: &Path) {
+        take_over(dir).unwrap();
+        backup::take(dir, Path::new("workspaces/Etching.json")).unwrap();
+        std::fs::write(dir.join("settings.json"), "{\"rox\":2}").unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_went_back_to_1_36_5_is_the_last_v1_again() {
+        let (_tmp, dir) = fixture();
+        adopt(&dir);
+        assert_eq!(classify(&dir), Shape::Adopted);
+
+        go_back(&dir);
+
+        assert_eq!(classify(&dir), Shape::LastV1);
+    }
+
+    #[test]
+    fn a_second_adoption_after_changes_in_1_36_5_keeps_a_second_set() {
+        let (_tmp, dir) = fixture();
+        adopt(&dir);
+        let first = contents(&dir.join(backup::V1));
+        go_back(&dir);
+        std::fs::write(dir.join("settings.json"), "{\"language\":\"de\"}").unwrap();
+
+        back_up(&dir).unwrap();
+
+        assert_eq!(contents(&dir.join("backup/v1 (2)")), first);
+        let kept = dir.join(backup::V1);
+        for rel in ["settings.json", "accounts.json", stamp::FILE, "library.db"] {
+            assert_eq!(
+                std::fs::read(kept.join(rel)).unwrap(),
+                std::fs::read(dir.join(rel)).unwrap(),
+                "{rel}"
+            );
+        }
+        assert!(
+            !kept.join("workspaces").exists(),
+            "the workspace moves in with its conversion"
+        );
+    }
+
+    #[test]
+    fn a_workspace_changed_in_1_36_5_keeps_a_second_set() {
+        let (_tmp, dir) = fixture();
+        adopt(&dir);
+        go_back(&dir);
+        std::fs::write(dir.join("workspaces/Etching.json"), "{}").unwrap();
+
+        back_up(&dir).unwrap();
+
+        assert!(dir.join("backup/v1 (2)/workspaces/Etching.json").is_file());
+    }
+
+    #[test]
+    fn a_second_adoption_with_nothing_changed_keeps_one_set() {
+        let (_tmp, dir) = fixture();
+        adopt(&dir);
+        let first = contents(&dir.join(backup::V1));
+        go_back(&dir);
+
+        back_up(&dir).unwrap();
+
+        assert_eq!(contents(&dir.join(backup::V1)), first);
+        assert!(!dir.join("backup/v1 (2)").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_kept_set_stops_a_second_adoption() {
+        let (tmp, dir) = fixture();
+        adopt(&dir);
+        go_back(&dir);
+        std::fs::write(dir.join("settings.json"), "{\"language\":\"de\"}").unwrap();
+
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::rename(dir.join(backup::V1), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join(backup::V1)).unwrap();
+        let before = contents(&elsewhere);
+
+        assert!(back_up(&dir).is_err());
+
+        assert_eq!(contents(&elsewhere), before);
+        assert!(!dir.join("backup/v1 (2)").exists());
+        let link = dir.join(backup::V1).symlink_metadata().unwrap();
+        assert!(link.is_symlink());
     }
 
     #[test]
@@ -492,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn what_an_earlier_rox_2_left_is_adopted() {
+    fn what_an_earlier_rox_2_left_is_adopted_only_without_a_stamp() {
         let traces: [fn(&Path); 4] = [
             |dir| std::fs::write(dir.join("workspaces/Lace.roxw"), "").unwrap(),
             |dir| std::fs::create_dir_all(dir.join("assets")).unwrap(),
@@ -509,15 +732,24 @@ mod tests {
             trace(&dir);
             assert_eq!(classify(&dir), Shape::Adopted, "{n} unstamped");
 
+            // 1.36.5's stamp says it opened the folder last, whatever rox 2 left.
             let (_tmp, dir) = folder();
             split(&dir);
             database(&dir, 31, 40);
             std::fs::create_dir_all(dir.join("workspaces")).unwrap();
+            trace(&dir);
             v1_stamp(&dir, LAST_V1);
             assert_eq!(classify(&dir), Shape::LastV1, "{n}");
 
-            trace(&dir);
-            assert_eq!(classify(&dir), Shape::Adopted, "{n}");
+            v1_stamp(&dir, "1.36.4");
+            assert_eq!(
+                classify(&dir),
+                Shape::Older(Older::Stamped("1.36.4".to_string())),
+                "{n}"
+            );
+
+            stamp::write(&dir).unwrap();
+            assert_eq!(classify(&dir), Shape::Adopted, "{n} stamped by rox 2");
         }
     }
 

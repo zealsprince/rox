@@ -1716,8 +1716,8 @@ fn the_folder_migration_converts_once_and_keeps_the_json() {
     assert_eq!(saved_in(&dir).len(), 2);
     assert!(!json.exists());
     assert!(
-        data.join("backup/v1/workspaces/Lacework (2).json")
-            .is_file()
+        !data.join("backup/v1/workspaces/Lacework (2).json").exists(),
+        "the same bytes aren't kept twice"
     );
 
     let _ = std::fs::remove_dir_all(&data);
@@ -1938,7 +1938,18 @@ fn a_1_36_5_run_after_adoption_never_touches_the_first_backup() {
         std::fs::read(fixture.join("workspaces/Etching.json")).unwrap(),
         "the first original stays"
     );
-    assert!(data.join("backup/v1/workspaces/Etching (2).json").is_file());
+    assert!(
+        !data.join("backup/v1/workspaces/Etching (2).json").exists(),
+        "the same bytes aren't kept twice"
+    );
+
+    // A workspace of that name that 1.36.5 changed is kept beside the first.
+    std::fs::write(data.join("workspaces/Etching.json"), "{}").unwrap();
+    rox_core::settings::backup::take(&data, Path::new("workspaces/Etching.json")).unwrap();
+    assert_eq!(
+        std::fs::read(data.join("backup/v1/workspaces/Etching (2).json")).unwrap(),
+        b"{}"
+    );
 }
 
 #[test]

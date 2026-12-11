@@ -231,15 +231,11 @@ fn library_at_last_v1_step(folder: &Path) -> bool {
     matches!(library, Ok(Peek::Version { version, .. }) if version == store::LAST_V1_VERSION)
 }
 
-/// Logs an adoption. The folder was stamped before anything wrote in it, by `mark` or
-/// `take_over`, so the write here only repeats one that failed.
+/// The folder was stamped before anything wrote in it, by `mark` or `take_over`, so the write
+/// here only repeats one that failed.
 pub fn finish(shape: &Shape) {
     if shape.refused() {
         return;
-    }
-
-    if *shape == Shape::LastV1 {
-        log::info!("data folder: adopted what rox {LAST_V1} left");
     }
 
     if let Err(e) = stamp::write(&rox_core::settings::data_dir()) {

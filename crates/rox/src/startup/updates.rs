@@ -606,7 +606,7 @@ fn crosses_major(latest: &str, current: &str) -> Option<bool> {
     Some(Version::parse(latest).ok()?.major > Version::parse(current).ok()?.major)
 }
 
-fn is_prerelease(version: &str) -> bool {
+pub(crate) fn is_prerelease(version: &str) -> bool {
     Version::parse(version).is_ok_and(|v| !v.pre.is_empty())
 }
 

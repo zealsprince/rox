@@ -38,7 +38,7 @@ impl Refusal {
         }
     }
 
-    fn title(&self) -> SharedString {
+    pub(super) fn title(&self) -> SharedString {
         match self {
             Refusal::Older(_) => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
@@ -91,7 +91,7 @@ impl Refusal {
         }
     }
 
-    fn lines(&self, folder: &Path) -> String {
+    pub(super) fn lines(&self, folder: &Path) -> String {
         let folder = rox_i18n::t!(
             "launch-refused-folder",
             folder = folder.display().to_string()
@@ -134,13 +134,13 @@ pub fn show(refusal: Refusal, folder: PathBuf) -> ! {
 }
 
 /// settings.json's language read as plain JSON. A file that won't parse gives the source locale.
-fn language_in(folder: &Path) -> Option<String> {
+pub(super) fn language_in(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("settings.json")).ok()?;
     let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
     settings.get("language")?.as_str().map(str::to_owned)
 }
 
-const WIDTH: f32 = 560.;
+pub(super) const WIDTH: f32 = 560.;
 // Room for five lines of body. The takeover refusals run to five in most locales.
 const HEIGHT: f32 = 320.;
 
@@ -172,51 +172,63 @@ struct RefusalView {
 
 impl Render for RefusalView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let folder = rox_i18n::t!(
-            "launch-refused-folder",
-            folder = self.folder.display().to_string()
-        );
-
-        // Not mt_auto: with an auto margin in the column, taffy 0.9 takes the gaps out of the spare
-        // height but never places them. The row takes the spare height and bottoms its buttons.
-        let mut buttons = div()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .items_end()
-            .justify_end()
-            .gap_2();
-        if let Some((label, url)) = self.refusal.link() {
-            buttons = buttons.child(button("get", label, true).on_click(move |_, _, cx| {
-                rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
-            }));
-        }
-        buttons = buttons.child(
-            button("quit", rox_i18n::t!("launch-refused-quit"), false)
-                .on_click(|_, _, cx| cx.quit()),
-        );
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_6()
-            .bg(palette::bg_root_opaque())
-            .text_color(palette::text())
-            .child(div().text_lg().child(self.refusal.title()))
-            .child(div().child(self.refusal.body()))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette::text_muted())
-                    .child(folder),
-            )
-            .child(buttons)
+        page(&self.refusal, &self.folder)
     }
 }
 
-fn button(id: &'static str, label: SharedString, primary: bool) -> gpui::Stateful<gpui::Div> {
+/// Also what the consent window turns into when its takeover fails.
+pub(super) fn page(refusal: &Refusal, folder: &Path) -> gpui::Div {
+    // Not mt_auto: with an auto margin in the column, taffy 0.9 takes the gaps out of the spare
+    // height but never places them. The row takes the spare height and bottoms its buttons.
+    let mut buttons = div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .items_end()
+        .justify_end()
+        .gap_2();
+    if let Some((label, url)) = refusal.link() {
+        buttons = buttons.child(button("get", label, true).on_click(move |_, _, cx| {
+            rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
+        }));
+    }
+    buttons = buttons.child(
+        button("quit", rox_i18n::t!("launch-refused-quit"), false).on_click(|_, _, cx| cx.quit()),
+    );
+
+    column(refusal.title(), &[refusal.body()], folder).child(buttons)
+}
+
+/// Title, body paragraphs and the muted folder line, for a row of buttons to follow.
+pub(super) fn column(title: SharedString, body: &[SharedString], folder: &Path) -> gpui::Div {
+    let folder = rox_i18n::t!(
+        "launch-refused-folder",
+        folder = folder.display().to_string()
+    );
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_6()
+        .bg(palette::bg_root_opaque())
+        .text_color(palette::text())
+        .child(div().text_lg().child(title))
+        .children(body.iter().map(|text| div().child(text.clone())))
+        .child(
+            div()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child(folder),
+        )
+}
+
+pub(super) fn button(
+    id: &'static str,
+    label: SharedString,
+    primary: bool,
+) -> gpui::Stateful<gpui::Div> {
     let (fill, ink) = if primary {
         (palette::accent(), palette::text_on(palette::accent()))
     } else {

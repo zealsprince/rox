@@ -1,5 +1,6 @@
 pub mod about_window;
 pub mod adopt;
+pub mod consent;
 pub mod desktop_integration;
 
 #[cfg(any(windows, test))]

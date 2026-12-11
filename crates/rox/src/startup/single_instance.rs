@@ -291,8 +291,20 @@ pub fn claim(_args: &LaunchArgs) -> Option<Server> {
     Some(Server {})
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn serve(server: Server, cx: &mut App) {
+    serve_with(server, adopt, cx);
+}
+
+/// While the consent window is up: a second launch raises it and is answered as taken, so it
+/// neither waits out a silence nor reaches the folder. Its files are dropped.
+#[cfg(any(unix, windows))]
+pub fn serve_asking(server: Server, raise: fn(&mut App), cx: &mut App) {
+    serve_with(server, move |_, cx| raise(cx), cx);
+}
+
+#[cfg(unix)]
+fn serve_with(server: Server, take: impl Fn(Launch, &mut App) + 'static, cx: &mut App) {
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::MetadataExt as _;
 
@@ -327,7 +339,7 @@ pub fn serve(server: Server, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         while let Ok((launch, mut stream)) = launches.recv().await {
-            if cx.update(|cx| adopt(launch, cx)).is_err() {
+            if cx.update(|cx| take(launch, cx)).is_err() {
                 let _ = stream.write_all(LEAVING);
                 break;
             }
@@ -352,7 +364,7 @@ pub fn serve(server: Server, cx: &mut App) {
 }
 
 #[cfg(windows)]
-pub fn serve(server: Server, cx: &mut App) {
+fn serve_with(server: Server, take: impl Fn(Launch, &mut App) + 'static, cx: &mut App) {
     if let Some(reason) = server.unguarded {
         log::warn!("single instance: running without the guard: {reason}");
     }
@@ -370,7 +382,7 @@ pub fn serve(server: Server, cx: &mut App) {
                     continue;
                 }
             };
-            if cx.update(|cx| adopt(launch, cx)).is_err() {
+            if cx.update(|cx| take(launch, cx)).is_err() {
                 break;
             }
         }
@@ -380,6 +392,9 @@ pub fn serve(server: Server, cx: &mut App) {
 
 #[cfg(not(any(unix, windows)))]
 pub fn serve(_server: Server, _cx: &mut App) {}
+
+#[cfg(not(any(unix, windows)))]
+pub fn serve_asking(_server: Server, _raise: fn(&mut App), _cx: &mut App) {}
 
 /// Filtered again here: what arrives is only as trustworthy as the socket.
 #[cfg(any(unix, windows))]

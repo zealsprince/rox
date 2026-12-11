@@ -388,24 +388,19 @@ fn main() {
 
     let launch = rox_library::open_files::from_args();
     // Before the instance claim and the log, the first things that write in the folder, so a
-    // refused folder is left exactly as it was.
+    // refused folder, or one still waiting on its question, is left exactly as it was.
     let folder = rox_core::settings::data_dir_unmade();
     let shape = startup::adopt::classify(&folder);
     if let Some(refusal) = startup::refusal::Refusal::of(&shape) {
         startup::refusal::show(refusal, folder);
     }
+    if startup::consent::asks(&shape) {
+        startup::consent::ask(&launch, folder);
+    }
     // One rox per data directory, decided before a compositor connection opens.
     let Some(instance) = startup::single_instance::claim(&launch) else {
         return;
     };
-
-    // After the claim: a launch that hands off to a running rox must not copy files that rox
-    // is still writing.
-    if shape == startup::adopt::Shape::LastV1
-        && let Err(e) = startup::adopt::take_over(&folder)
-    {
-        startup::refusal::show(e.into(), folder);
-    }
 
     // The library's open below writes in the folder long before `finish`. A first launch that
     // dies in between would leave a library and no stamp, and that reads as an older rox's.

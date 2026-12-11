@@ -1,21 +1,23 @@
-//! The 1.36.5 originals rox 2 changes, kept under `backup/v1` at the paths they had in the data
+//! The 1.36.5 originals rox 2 changes, kept under `backup/1.36.5` at the paths they had in the data
 //! folder. Copying that folder back over the data folder puts 1.36.5's files back, once rox 2's
 //! `library.db-wal` and `library.db-shm` are deleted: SQLite would replay a log left beside the
 //! restored library into it.
 //!
 //! A folder that went back to 1.36.5 and changed there gets a fresh set when rox 2 adopts it
-//! again. The set before moves to `backup/v1 (2)` and up, so `backup/v1` always holds what
+//! again. The set before moves to `backup/1.36.5 (2)` and up, so `backup/1.36.5` always holds what
 //! 1.36.5 left last.
 //!
 //! Every folder on the way is made here as a real folder, never followed: a link planted at
-//! `backup` or `backup/v1` would otherwise send the copy, credentials included, wherever it
+//! `backup` or `backup/1.36.5` would otherwise send the copy, credentials included, wherever it
 //! points. Anything that isn't a plain folder at one of those names stops the backup, and the
 //! callers then leave the original alone.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const V1: &str = "backup/v1";
+/// Named for the one release rox 2 adopts from, [`crate::release::LAST_V1`]. 1.36.5 names the
+/// same folder in its own strings, so the two have to agree.
+pub const V1: &str = "backup/1.36.5";
 
 /// The settings files as 1.36.5 splits them, copied before rox 2's first write to any of them.
 pub const SETTINGS: [&str; 6] = [
@@ -40,7 +42,7 @@ pub enum Kept {
     Already,
 }
 
-/// Makes `backup/v1/<rel_dir>` under `data` one folder at a time and hands back its path.
+/// Makes `backup/1.36.5/<rel_dir>` under `data` one folder at a time and hands back its path.
 pub fn ready(data: &Path, rel_dir: &Path) -> io::Result<PathBuf> {
     let mut at = data.to_path_buf();
 
@@ -199,7 +201,7 @@ pub fn library_differs(data: &Path) -> io::Result<bool> {
     }
 }
 
-/// Moves `backup/v1` to the first free `backup/v1 (2)` and up, the names `take` gives files, so
+/// Moves `backup/1.36.5` to the first free `backup/1.36.5 (2)` and up, the names `take` gives files, so
 /// a fresh set can take its place.
 pub fn set_aside(data: &Path) -> io::Result<PathBuf> {
     let v1 = data.join(V1);
@@ -342,6 +344,11 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_set_is_named_for_the_release_rox_2_adopts_from() {
+        assert_eq!(V1, format!("backup/{}", crate::release::LAST_V1));
+    }
+
     fn data() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("rox");
@@ -448,7 +455,7 @@ mod tests {
             keep(&data, Path::new("windows.json")).unwrap(),
             Kept::Copied
         );
-        let kept = data.join("backup/v1/windows.json");
+        let kept = data.join("backup/1.36.5/windows.json");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "first");
 
         std::fs::write(data.join("windows.json"), "second").unwrap();
@@ -470,7 +477,7 @@ mod tests {
         std::fs::set_permissions(&accounts, std::fs::Permissions::from_mode(0o600)).unwrap();
 
         keep_settings(&data).unwrap();
-        let kept = std::fs::metadata(data.join("backup/v1/accounts.json")).unwrap();
+        let kept = std::fs::metadata(data.join("backup/1.36.5/accounts.json")).unwrap();
         assert_eq!(kept.permissions().mode() & 0o777, 0o600);
     }
 
@@ -499,12 +506,15 @@ mod tests {
 
         std::fs::write(workspaces.join("Lacework.json"), "first").unwrap();
         let first = take(&data, Path::new("workspaces/Lacework.json")).unwrap();
-        assert_eq!(first, data.join("backup/v1/workspaces/Lacework.json"));
+        assert_eq!(first, data.join("backup/1.36.5/workspaces/Lacework.json"));
         assert!(!workspaces.join("Lacework.json").exists());
 
         std::fs::write(workspaces.join("Lacework.json"), "second").unwrap();
         let second = take(&data, Path::new("workspaces/Lacework.json")).unwrap();
-        assert_eq!(second, data.join("backup/v1/workspaces/Lacework (2).json"));
+        assert_eq!(
+            second,
+            data.join("backup/1.36.5/workspaces/Lacework (2).json")
+        );
         assert_eq!(std::fs::read_to_string(first).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(second).unwrap(), "second");
     }
@@ -514,11 +524,11 @@ mod tests {
         let (_tmp, data) = data();
         std::fs::write(data.join("settings.json"), "first").unwrap();
         keep_settings(&data).unwrap();
-        std::fs::create_dir_all(data.join("backup/v1 (2)")).unwrap();
+        std::fs::create_dir_all(data.join("backup/1.36.5 (2)")).unwrap();
 
         let aside = set_aside(&data).unwrap();
 
-        assert_eq!(aside, data.join("backup/v1 (3)"));
+        assert_eq!(aside, data.join("backup/1.36.5 (3)"));
         assert_eq!(
             std::fs::read_to_string(aside.join("settings.json")).unwrap(),
             "first"
@@ -567,7 +577,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_at_a_backup_folder_is_never_followed() {
-        for name in ["backup", "backup/v1"] {
+        for name in ["backup", "backup/1.36.5"] {
             let (tmp, data) = data();
             let elsewhere = tmp.path().join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
@@ -594,7 +604,7 @@ mod tests {
 
     #[test]
     fn a_file_at_a_backup_folder_stops_it() {
-        for name in ["backup", "backup/v1"] {
+        for name in ["backup", "backup/1.36.5"] {
             let (_tmp, data) = data();
             std::fs::create_dir_all(data.join("backup")).unwrap();
             std::fs::remove_dir(data.join(name)).ok();
@@ -616,7 +626,7 @@ mod tests {
         let (tmp, data) = data();
         let target = tmp.path().join("not-yet");
         std::fs::create_dir_all(data.join(V1)).unwrap();
-        std::os::unix::fs::symlink(&target, data.join("backup/v1/settings.json")).unwrap();
+        std::os::unix::fs::symlink(&target, data.join("backup/1.36.5/settings.json")).unwrap();
         std::fs::write(data.join("settings.json"), "original").unwrap();
 
         assert_eq!(
@@ -624,7 +634,7 @@ mod tests {
             Kept::Copied
         );
 
-        let kept = data.join("backup/v1/settings.json");
+        let kept = data.join("backup/1.36.5/settings.json");
         assert!(!target.exists(), "the link's target is never created");
         assert!(!kept.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "original");

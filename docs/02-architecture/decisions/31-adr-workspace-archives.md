@@ -48,10 +48,10 @@ folder for the ones that carry files, because a zip in git can't be diffed or re
 
 The format moves one way. rox reads a version 1 bundle and writes only version 2.
 Upgrading drains every `ShaderAsset.data` into a file and an asset entry, and keeps what
-it replaced under `backup/v1/`, at the path each file had in the data folder: each saved
-`workspaces/<name>.json` moves to `backup/v1/workspaces/`, and the live shard is copied to
-`backup/v1/workspace.json`. A version 1 `.json` export from someone else still imports
-and is upgraded on the way in. Going back to 1.x means copying `backup/v1` back over the data folder.
+it replaced under `backup/1.36.5/`, at the path each file had in the data folder: each saved
+`workspaces/<name>.json` moves to `backup/1.36.5/workspaces/`, and the live shard is copied to
+`backup/1.36.5/workspace.json`. A version 1 `.json` export from someone else still imports
+and is upgraded on the way in. Going back to 1.x means copying `backup/1.36.5` back over the data folder.
 The adopting launch also copies `library.db` there, with its `-wal` when 1.x left one, before
 rox 2 opens it. Restoring it means deleting rox 2's `library.db-wal` and `library.db-shm`
 first, since SQLite replays a log it finds beside the library.

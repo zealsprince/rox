@@ -2402,7 +2402,7 @@ fn a_v1_look_moves_its_assets_to_files_once() {
     let mut look: LookState = serde_json::from_str(&v1).unwrap();
     assert!(drain_v1_look_in(&mut look, &assets_dir, &shard, false));
 
-    let backup = dir.join("backup/v1/workspace.json");
+    let backup = dir.join("backup/1.36.5/workspace.json");
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), v1);
     assert_eq!(look.bundle.version, WORKSPACE_VERSION);
     let asset = &look.bundle.assets[0];
@@ -2434,9 +2434,9 @@ fn a_v1_look_backs_up_past_a_dangling_link_at_the_backup_name() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let shard = dir.join("workspace.json");
-    let backup = dir.join("backup/v1/workspace.json");
+    let backup = dir.join("backup/1.36.5/workspace.json");
     let target = dir.join("not-yet");
-    std::fs::create_dir_all(dir.join("backup/v1")).unwrap();
+    std::fs::create_dir_all(dir.join("backup/1.36.5")).unwrap();
     std::os::unix::fs::symlink(&target, &backup).unwrap();
 
     let v1 = serde_json::json!({

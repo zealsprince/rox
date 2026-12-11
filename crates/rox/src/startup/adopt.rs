@@ -168,7 +168,7 @@ pub enum TakeOverFailed {
     Stamp(std::io::Error),
 }
 
-/// Copies what 1.36.5 left into `backup/v1` before rox 2 opens any of it. The library is copied
+/// Copies what 1.36.5 left into `backup/1.36.5` before rox 2 opens any of it. The library is copied
 /// only while it's still at the last 1.x step: past it, a launch cut short before the stamp
 /// already stepped it, and that launch made the copy before its open.
 ///
@@ -322,14 +322,14 @@ mod tests {
         split(&dir);
         v1_stamp(&dir, LAST_V1);
         database(&dir, 31, 40);
-        let kept = dir.join("backup/v1/library.db");
+        let kept = dir.join("backup/1.36.5/library.db");
 
         back_up(&dir).unwrap();
         let original = std::fs::read(dir.join("library.db")).unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), original);
-        assert!(dir.join("backup/v1/settings.json").is_file());
+        assert!(dir.join("backup/1.36.5/settings.json").is_file());
         assert_eq!(
-            std::fs::read(dir.join("backup/v1").join(stamp::FILE)).unwrap(),
+            std::fs::read(dir.join("backup/1.36.5").join(stamp::FILE)).unwrap(),
             std::fs::read(dir.join(stamp::FILE)).unwrap(),
             "1.36.5's stamp is kept with its files"
         );
@@ -349,8 +349,8 @@ mod tests {
 
         back_up(&dir).unwrap();
 
-        assert!(!dir.join("backup/v1/library.db").exists());
-        assert!(dir.join("backup/v1/settings.json").is_file());
+        assert!(!dir.join("backup/1.36.5/library.db").exists());
+        assert!(dir.join("backup/1.36.5/settings.json").is_file());
     }
 
     #[test]
@@ -554,7 +554,7 @@ mod tests {
 
         back_up(&dir).unwrap();
 
-        assert_eq!(contents(&dir.join("backup/v1 (2)")), first);
+        assert_eq!(contents(&dir.join("backup/1.36.5 (2)")), first);
         let kept = dir.join(backup::V1);
         for rel in ["settings.json", "accounts.json", stamp::FILE, "library.db"] {
             assert_eq!(
@@ -578,7 +578,10 @@ mod tests {
 
         back_up(&dir).unwrap();
 
-        assert!(dir.join("backup/v1 (2)/workspaces/Etching.json").is_file());
+        assert!(
+            dir.join("backup/1.36.5 (2)/workspaces/Etching.json")
+                .is_file()
+        );
     }
 
     #[test]
@@ -591,7 +594,7 @@ mod tests {
         back_up(&dir).unwrap();
 
         assert_eq!(contents(&dir.join(backup::V1)), first);
-        assert!(!dir.join("backup/v1 (2)").exists());
+        assert!(!dir.join("backup/1.36.5 (2)").exists());
     }
 
     #[cfg(unix)]
@@ -610,7 +613,7 @@ mod tests {
         assert!(back_up(&dir).is_err());
 
         assert_eq!(contents(&elsewhere), before);
-        assert!(!dir.join("backup/v1 (2)").exists());
+        assert!(!dir.join("backup/1.36.5 (2)").exists());
         let link = dir.join(backup::V1).symlink_metadata().unwrap();
         assert!(link.is_symlink());
     }

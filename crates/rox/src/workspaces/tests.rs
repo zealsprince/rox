@@ -1635,7 +1635,7 @@ fn a_bundle_1_36_2_wrote_imports_and_converts() {
         serde_json::to_value(&migrated).unwrap(),
         serde_json::to_value(&stored).unwrap()
     );
-    assert!(data.join("backup/v1/workspaces/Etching.json").is_file());
+    assert!(data.join("backup/1.36.5/workspaces/Etching.json").is_file());
 
     let _ = std::fs::remove_dir_all(&data);
     let _ = std::fs::remove_dir_all(&into);
@@ -1694,10 +1694,10 @@ fn the_folder_migration_converts_once_and_keeps_the_json() {
     assert_eq!(names, ["Lacework", "Plain"]);
     assert!(!json.exists());
     assert_eq!(
-        std::fs::read_to_string(data.join("backup/v1/workspaces/Lacework.json")).unwrap(),
+        std::fs::read_to_string(data.join("backup/1.36.5/workspaces/Lacework.json")).unwrap(),
         text
     );
-    assert!(data.join("backup/v1/workspaces/Plain.json").is_file());
+    assert!(data.join("backup/1.36.5/workspaces/Plain.json").is_file());
 
     let (bundle, _) = resolve_in(&dir, "Lacework").unwrap();
     let id = &bundle.assets[0].id;
@@ -1716,7 +1716,9 @@ fn the_folder_migration_converts_once_and_keeps_the_json() {
     assert_eq!(saved_in(&dir).len(), 2);
     assert!(!json.exists());
     assert!(
-        !data.join("backup/v1/workspaces/Lacework (2).json").exists(),
+        !data
+            .join("backup/1.36.5/workspaces/Lacework (2).json")
+            .exists(),
         "the same bytes aren't kept twice"
     );
 
@@ -1755,7 +1757,10 @@ fn a_filename_collision_survives_the_migration() {
     };
     assert_eq!(accent("Nightfall").as_deref(), Some("#111111"));
     assert_eq!(accent("Nightfall (2)").as_deref(), Some("#222222"));
-    assert!(data.join("backup/v1/workspaces/Nightfall.json").is_file());
+    assert!(
+        data.join("backup/1.36.5/workspaces/Nightfall.json")
+            .is_file()
+    );
 
     let _ = std::fs::remove_dir_all(&data);
 }
@@ -1803,8 +1808,8 @@ fn backups_an_earlier_rox_2_left_stay_where_they_are() {
         std::fs::read_to_string(data.join("workspace.json.bak-v1")).unwrap(),
         "kept too"
     );
-    assert!(data.join("backup/v1/workspaces/Plain.json").is_file());
-    assert!(!data.join("backup/v1/workspaces/Lacework.json").exists());
+    assert!(data.join("backup/1.36.5/workspaces/Plain.json").is_file());
+    assert!(!data.join("backup/1.36.5/workspaces/Lacework.json").exists());
 }
 
 /// A copy of the folder 1.36.5's own code wrote, stamp included, with a library at the schema it
@@ -1845,7 +1850,7 @@ fn a_1_36_5_folder_is_backed_up_before_its_library_steps_to_32() {
     // main's order: the backup after the claim, then the library's open in prestart.
     crate::startup::adopt::back_up(&data).unwrap();
     assert_eq!(
-        std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
+        std::fs::read(data.join("backup/1.36.5/settings.json")).unwrap(),
         std::fs::read(fixture.join("settings.json")).unwrap()
     );
     assert_eq!(library_version(&data), 31, "the backup opens no library");
@@ -1854,7 +1859,7 @@ fn a_1_36_5_folder_is_backed_up_before_its_library_steps_to_32() {
     rox_library::store::init_schema(&conn).unwrap();
     assert_eq!(library_version(&data), 32);
     assert_eq!(
-        library_version(&data.join("backup/v1")),
+        library_version(&data.join("backup/1.36.5")),
         31,
         "the kept library"
     );
@@ -1877,7 +1882,7 @@ fn the_1_36_5_folder_is_adopted_with_its_originals_in_backup_v1() {
     crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
 
-    let backup = data.join("backup/v1");
+    let backup = data.join("backup/1.36.5");
     assert_eq!(std::fs::read(backup.join("library.db")).unwrap(), original);
     for rel in rox_core::settings::backup::SETTINGS
         .iter()
@@ -1924,9 +1929,9 @@ fn a_1_36_5_run_after_adoption_never_touches_the_first_backup() {
     crate::startup::adopt::back_up(&data).unwrap();
     migrate_v1_files_in(&data);
 
-    assert_eq!(library_version(&data.join("backup/v1")), 31);
+    assert_eq!(library_version(&data.join("backup/1.36.5")), 31);
     assert_eq!(
-        std::fs::read(data.join("backup/v1/settings.json")).unwrap(),
+        std::fs::read(data.join("backup/1.36.5/settings.json")).unwrap(),
         std::fs::read(fixture.join("settings.json")).unwrap()
     );
     assert!(
@@ -1934,12 +1939,14 @@ fn a_1_36_5_run_after_adoption_never_touches_the_first_backup() {
         "converted again"
     );
     assert_eq!(
-        std::fs::read(data.join("backup/v1/workspaces/Etching.json")).unwrap(),
+        std::fs::read(data.join("backup/1.36.5/workspaces/Etching.json")).unwrap(),
         std::fs::read(fixture.join("workspaces/Etching.json")).unwrap(),
         "the first original stays"
     );
     assert!(
-        !data.join("backup/v1/workspaces/Etching (2).json").exists(),
+        !data
+            .join("backup/1.36.5/workspaces/Etching (2).json")
+            .exists(),
         "the same bytes aren't kept twice"
     );
 
@@ -1947,7 +1954,7 @@ fn a_1_36_5_run_after_adoption_never_touches_the_first_backup() {
     std::fs::write(data.join("workspaces/Etching.json"), "{}").unwrap();
     rox_core::settings::backup::take(&data, Path::new("workspaces/Etching.json")).unwrap();
     assert_eq!(
-        std::fs::read(data.join("backup/v1/workspaces/Etching (2).json")).unwrap(),
+        std::fs::read(data.join("backup/1.36.5/workspaces/Etching (2).json")).unwrap(),
         b"{}"
     );
 }

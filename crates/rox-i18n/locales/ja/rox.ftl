@@ -1926,7 +1926,7 @@ about-download = ダウンロード
 about-downloading = ダウンロード中... { $percent }%
 about-get-it = 入手する
 about-license-lead = rox は GNU AGPLv3 のもとで自由に使えるソフトウェアです。ソースは
-about-major-backup = 変更するファイルのコピーは、データフォルダー内の backup/v1 フォルダーに残ります。
+about-major-backup = 変更するファイルのコピーは、データフォルダー内の backup/{ $current } フォルダーに残ります。
 about-major-candidate = これはリリース候補です。
 about-major-confirm = ダウンロードしてインストール
 about-major-converts = rox { $version } は設定、ワークスペース、ライブラリを rox { $major } では読めない新しい形式に変換します。
@@ -1944,12 +1944,12 @@ about-window-title = rox - バージョン情報
 
 ## Refused data folder
 launch-refused-folder = データフォルダー: { $folder }
-launch-refused-newer = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/v1 がありません。
-launch-refused-newer-backup = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。元に戻すには、rox { $major } を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/v1 フォルダーの中身をデータフォルダーに上書きコピーしてください。rox { $major } で行った変更はこのコピーに含まれません。
+launch-refused-newer = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/{ $current } がありません。
+launch-refused-newer-backup = このデータフォルダーを最後に開いたのは rox { $version } で、rox { $current } はその保存内容を読めません。元に戻すには、rox { $major } を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/{ $current } フォルダーの中身をデータフォルダーに上書きコピーしてください。rox { $major } で行った変更はこのコピーに含まれません。
 launch-refused-newer-title = このデータは rox { $major } の形式です
 launch-refused-newer-title-unknown = このデータは新しい rox の形式です
-launch-refused-newer-unknown = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/v1 がありません。
-launch-refused-newer-unknown-backup = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。元に戻すには、新しい rox を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/v1 フォルダーの中身をデータフォルダーに上書きコピーしてください。新しい rox で行った変更はこのコピーに含まれません。
+launch-refused-newer-unknown = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。このフォルダーには戻すための backup/{ $current } がありません。
+launch-refused-newer-unknown-backup = このデータフォルダーを最後に開いたのは新しい rox で、rox { $current } はその保存内容を読めません。元に戻すには、新しい rox を終了し、データフォルダーに library.db-wal と library.db-shm があれば削除してから、その backup/{ $current } フォルダーの中身をデータフォルダーに上書きコピーしてください。新しい rox で行った変更はこのコピーに含まれません。
 
 ## Welcome window
 welcome-add-folder = フォルダーを追加

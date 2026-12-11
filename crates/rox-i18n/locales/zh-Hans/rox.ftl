@@ -1925,7 +1925,7 @@ about-download = 下载
 about-downloading = 正在下载… { $percent }%
 about-get-it = 去下载
 about-license-lead = rox 是 GNU AGPLv3 下的自由软件。源码在
-about-major-backup = 它改动的每个文件都会在数据文件夹的 backup/v1 文件夹里留一份副本。
+about-major-backup = 它改动的每个文件都会在数据文件夹的 backup/{ $current } 文件夹里留一份副本。
 about-major-candidate = 这是候选版本。
 about-major-confirm = 下载并安装
 about-major-converts = rox { $version } 会把你的设置、工作区和媒体库转换成 rox { $major } 无法读取的新格式。
@@ -1943,12 +1943,12 @@ about-window-title = rox - 关于
 
 ## Refused data folder
 launch-refused-folder = 数据文件夹：{ $folder }
-launch-refused-newer = 最后打开这个数据文件夹的是 rox { $version }，rox { $current } 无法读取它保存的内容。这个文件夹里没有可以退回的 backup/v1。
-launch-refused-newer-backup = 最后打开这个数据文件夹的是 rox { $version }，rox { $current } 无法读取它保存的内容。要退回，请退出 rox { $major }，如果数据文件夹里有 library.db-wal 和 library.db-shm 就删除它们，然后把其中 backup/v1 文件夹的内容复制并覆盖到数据文件夹。在 rox { $major } 里做的更改不在这些副本中。
+launch-refused-newer = 最后打开这个数据文件夹的是 rox { $version }，rox { $current } 无法读取它保存的内容。这个文件夹里没有可以退回的 backup/{ $current }。
+launch-refused-newer-backup = 最后打开这个数据文件夹的是 rox { $version }，rox { $current } 无法读取它保存的内容。要退回，请退出 rox { $major }，如果数据文件夹里有 library.db-wal 和 library.db-shm 就删除它们，然后把其中 backup/{ $current } 文件夹的内容复制并覆盖到数据文件夹。在 rox { $major } 里做的更改不在这些副本中。
 launch-refused-newer-title = 这些数据是 rox { $major } 的格式
 launch-refused-newer-title-unknown = 这些数据是较新版本 rox 的格式
-launch-refused-newer-unknown = 最后打开这个数据文件夹的是较新版本的 rox，rox { $current } 无法读取它保存的内容。这个文件夹里没有可以退回的 backup/v1。
-launch-refused-newer-unknown-backup = 最后打开这个数据文件夹的是较新版本的 rox，rox { $current } 无法读取它保存的内容。要退回，请退出较新版本的 rox，如果数据文件夹里有 library.db-wal 和 library.db-shm 就删除它们，然后把其中 backup/v1 文件夹的内容复制并覆盖到数据文件夹。在较新版本的 rox 里做的更改不在这些副本中。
+launch-refused-newer-unknown = 最后打开这个数据文件夹的是较新版本的 rox，rox { $current } 无法读取它保存的内容。这个文件夹里没有可以退回的 backup/{ $current }。
+launch-refused-newer-unknown-backup = 最后打开这个数据文件夹的是较新版本的 rox，rox { $current } 无法读取它保存的内容。要退回，请退出较新版本的 rox，如果数据文件夹里有 library.db-wal 和 library.db-shm 就删除它们，然后把其中 backup/{ $current } 文件夹的内容复制并覆盖到数据文件夹。在较新版本的 rox 里做的更改不在这些副本中。
 
 ## Welcome window
 welcome-add-folder = 添加文件夹

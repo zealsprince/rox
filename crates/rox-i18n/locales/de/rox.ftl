@@ -1960,7 +1960,7 @@ about-download = Herunterladen
 about-downloading = Lade herunter... { $percent } %
 about-get-it = Holen
 about-license-lead = rox ist freie Software unter der GNU AGPLv3. Der Quelltext liegt auf
-about-major-backup = Von jeder Datei, die es ändert, bleibt eine Kopie im Ordner backup/v1 deines Datenordners.
+about-major-backup = Von jeder Datei, die es ändert, bleibt eine Kopie im Ordner backup/{ $current } deines Datenordners.
 about-major-candidate = Dies ist ein Release Candidate.
 about-major-confirm = Herunterladen und installieren
 about-major-converts = rox { $version } wandelt deine Einstellungen, Arbeitsflächen und Bibliothek in ein neues Format um, das rox { $major } nicht lesen kann.
@@ -1978,12 +1978,12 @@ about-window-title = rox - Über
 
 ## Refused data folder
 launch-refused-folder = Datenordner: { $folder }
-launch-refused-newer = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/v1, zu dem du zurückkehren kannst.
-launch-refused-newer-backup = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende rox { $major }, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/v1 darüber. Änderungen aus rox { $major } sind in diesen Kopien nicht enthalten.
+launch-refused-newer = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/{ $current }, zu dem du zurückkehren kannst.
+launch-refused-newer-backup = rox { $version } hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende rox { $major }, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/{ $current } darüber. Änderungen aus rox { $major } sind in diesen Kopien nicht enthalten.
 launch-refused-newer-title = Diese Daten sind im Format von rox { $major }
 launch-refused-newer-title-unknown = Diese Daten sind im Format eines neueren rox
-launch-refused-newer-unknown = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/v1, zu dem du zurückkehren kannst.
-launch-refused-newer-unknown-backup = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende das neuere rox, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/v1 darüber. Änderungen aus dem neueren rox sind in diesen Kopien nicht enthalten.
+launch-refused-newer-unknown = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Der Ordner hat kein backup/{ $current }, zu dem du zurückkehren kannst.
+launch-refused-newer-unknown-backup = Ein neueres rox hat diesen Datenordner zuletzt geöffnet, und rox { $current } kann nicht lesen, was es gespeichert hat. Um zurückzukehren, beende das neuere rox, lösche library.db-wal und library.db-shm aus dem Datenordner, falls sie da sind, und kopiere dann den Inhalt seines Ordners backup/{ $current } darüber. Änderungen aus dem neueren rox sind in diesen Kopien nicht enthalten.
 
 ## Welcome window
 welcome-add-folder = Ordner hinzufügen

@@ -291,7 +291,10 @@ impl AboutWindow {
                 version = version,
                 major = major
             )))
-            .child(line(rox_i18n::t!("about-major-backup")))
+            .child(line(rox_i18n::t!(
+                "about-major-backup",
+                current = updates::CURRENT
+            )))
             .when(release.is_prerelease(), |d| {
                 d.child(line(rox_i18n::t!("about-major-candidate")))
             })

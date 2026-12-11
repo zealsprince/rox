@@ -1969,7 +1969,7 @@ about-download = Baixar
 about-downloading = Baixando... { $percent }%
 about-get-it = Obter
 about-license-lead = O rox é software livre sob a GNU AGPLv3. O código está em
-about-major-backup = Uma cópia de cada arquivo que ele altera fica na pasta backup/v1 dentro da sua pasta de dados.
+about-major-backup = Uma cópia de cada arquivo que ele altera fica na pasta backup/{ $current } dentro da sua pasta de dados.
 about-major-candidate = Esta é uma versão candidata.
 about-major-confirm = Baixar e instalar
 about-major-converts = O rox { $version } converte suas configurações, espaços de trabalho e biblioteca para um novo formato que o rox { $major } não consegue ler.
@@ -1987,12 +1987,12 @@ about-window-title = rox - Sobre
 
 ## Refused data folder
 launch-refused-folder = Pasta de dados: { $folder }
-launch-refused-newer = O rox { $version } foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. A pasta não tem um backup/v1 para onde voltar.
-launch-refused-newer-backup = O rox { $version } foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. Para voltar, feche o rox { $major }, apague library.db-wal e library.db-shm da pasta de dados se estiverem lá, depois copie o conteúdo da pasta backup/v1 dela por cima. As alterações feitas no rox { $major } não estão nessas cópias.
+launch-refused-newer = O rox { $version } foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. A pasta não tem um backup/{ $current } para onde voltar.
+launch-refused-newer-backup = O rox { $version } foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. Para voltar, feche o rox { $major }, apague library.db-wal e library.db-shm da pasta de dados se estiverem lá, depois copie o conteúdo da pasta backup/{ $current } dela por cima. As alterações feitas no rox { $major } não estão nessas cópias.
 launch-refused-newer-title = Estes dados estão no formato do rox { $major }
 launch-refused-newer-title-unknown = Estes dados estão no formato de um rox mais recente
-launch-refused-newer-unknown = Um rox mais recente foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. A pasta não tem um backup/v1 para onde voltar.
-launch-refused-newer-unknown-backup = Um rox mais recente foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. Para voltar, feche o rox mais recente, apague library.db-wal e library.db-shm da pasta de dados se estiverem lá, depois copie o conteúdo da pasta backup/v1 dela por cima. As alterações feitas no rox mais recente não estão nessas cópias.
+launch-refused-newer-unknown = Um rox mais recente foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. A pasta não tem um backup/{ $current } para onde voltar.
+launch-refused-newer-unknown-backup = Um rox mais recente foi o último a abrir esta pasta de dados, e o rox { $current } não consegue ler o que ele salvou. Para voltar, feche o rox mais recente, apague library.db-wal e library.db-shm da pasta de dados se estiverem lá, depois copie o conteúdo da pasta backup/{ $current } dela por cima. As alterações feitas no rox mais recente não estão nessas cópias.
 
 ## Welcome window
 welcome-add-folder = Adicionar pasta

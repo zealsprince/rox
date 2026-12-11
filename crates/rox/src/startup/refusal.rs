@@ -16,9 +16,13 @@ pub struct Refusal {
     /// The stamp's `written_by` and its major, when it parses as a version.
     writer: Option<(String, u64)>,
 
-    /// Whether the folder has the `backup/v1` copies rox 2 keeps.
+    /// Whether the folder has the copies rox 2 keeps of this version's files.
     backup: bool,
 }
+
+/// Where the next major keeps the files it converts, in a folder named for
+/// the version that left them. It only adopts from this exact version.
+const BACKUP: &str = "backup";
 
 /// A folder is refused only when its stamp names a format newer than this
 /// build's. No stamp or an unreadable one opens as it always has.
@@ -35,7 +39,7 @@ pub fn decide(stamp: Option<Stamp>, backup: bool) -> Option<Refusal> {
 pub fn check(folder: &Path) -> Option<Refusal> {
     decide(
         stamp::read(folder),
-        folder.join("backup").join("v1").is_dir(),
+        folder.join(BACKUP).join(env!("CARGO_PKG_VERSION")).is_dir(),
     )
 }
 
@@ -245,7 +249,11 @@ mod tests {
         );
         assert!(with.contains("quit rox 2,"), "{with}");
         assert!(
-            without.ends_with("no backup/v1 to go back to."),
+            without.ends_with(concat!(
+                "no backup/",
+                env!("CARGO_PKG_VERSION"),
+                " to go back to."
+            )),
             "{without}"
         );
     }
@@ -277,7 +285,7 @@ mod tests {
         .unwrap();
         assert_eq!(check(&folder).map(|r| r.backup), Some(false));
 
-        std::fs::create_dir_all(folder.join("backup").join("v1")).unwrap();
+        std::fs::create_dir_all(folder.join(BACKUP).join(env!("CARGO_PKG_VERSION"))).unwrap();
         assert_eq!(check(&folder).map(|r| r.backup), Some(true));
 
         let _ = std::fs::remove_dir_all(&folder);

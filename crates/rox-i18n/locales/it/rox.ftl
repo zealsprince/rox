@@ -1980,7 +1980,7 @@ about-download = Scarica
 about-downloading = Scaricamento... { $percent }%
 about-get-it = Scaricalo
 about-license-lead = rox è software libero sotto la GNU AGPLv3. Il sorgente è su
-about-major-backup = Una copia di ogni file che modifica resta nella cartella backup/v1 della tua cartella dati.
+about-major-backup = Una copia di ogni file che modifica resta nella cartella backup/{ $current } della tua cartella dati.
 about-major-candidate = Questa è una release candidate.
 about-major-confirm = Scarica e installa
 about-major-converts = rox { $version } converte impostazioni, spazi di lavoro e libreria in un nuovo formato che rox { $major } non può leggere.
@@ -1998,12 +1998,12 @@ about-window-title = rox - Informazioni
 
 ## Refused data folder
 launch-refused-folder = Cartella dati: { $folder }
-launch-refused-newer = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/v1 a cui tornare.
-launch-refused-newer-backup = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi rox { $major }, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/v1. Le modifiche fatte in rox { $major } non sono in queste copie.
+launch-refused-newer = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/{ $current } a cui tornare.
+launch-refused-newer-backup = rox { $version } è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi rox { $major }, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/{ $current }. Le modifiche fatte in rox { $major } non sono in queste copie.
 launch-refused-newer-title = Questi dati sono nel formato di rox { $major }
 launch-refused-newer-title-unknown = Questi dati sono nel formato di un rox più recente
-launch-refused-newer-unknown = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/v1 a cui tornare.
-launch-refused-newer-unknown-backup = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi il rox più recente, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/v1. Le modifiche fatte nel rox più recente non sono in queste copie.
+launch-refused-newer-unknown = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. La cartella non ha un backup/{ $current } a cui tornare.
+launch-refused-newer-unknown-backup = Un rox più recente è stato l'ultimo ad aprire questa cartella dati, e rox { $current } non può leggere ciò che ha salvato. Per tornare indietro, chiudi il rox più recente, elimina library.db-wal e library.db-shm dalla cartella dati se ci sono, poi copia sopra di essa il contenuto della sua cartella backup/{ $current }. Le modifiche fatte nel rox più recente non sono in queste copie.
 
 ## Welcome window
 welcome-add-folder = Aggiungi cartella

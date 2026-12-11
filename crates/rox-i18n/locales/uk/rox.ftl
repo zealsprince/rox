@@ -1989,7 +1989,7 @@ about-download = Завантажити
 about-downloading = Завантажуємо... { $percent }%
 about-get-it = Отримати
 about-license-lead = rox - вільне програмне забезпечення під GNU AGPLv3. Вихідний код на
-about-major-backup = Копії змінених файлів лишаються в теці backup/v1 у вашій теці даних.
+about-major-backup = Копії змінених файлів лишаються в теці backup/{ $current } у вашій теці даних.
 about-major-candidate = Це кандидат у випуски.
 about-major-confirm = Завантажити й установити
 about-major-converts = rox { $version } перетворює налаштування, робочі простори й медіатеку на новий формат, який rox { $major } не зможе прочитати.
@@ -2007,12 +2007,12 @@ about-window-title = rox - Про програму
 
 ## Refused data folder
 launch-refused-folder = Тека даних: { $folder }
-launch-refused-newer = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/v1, до якого можна повернутися.
-launch-refused-newer-backup = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте rox { $major }, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/v1. Змін, зроблених у rox { $major }, у цих копіях немає.
+launch-refused-newer = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/{ $current }, до якого можна повернутися.
+launch-refused-newer-backup = Востаннє цю теку даних відкривала версія rox { $version }, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте rox { $major }, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/{ $current }. Змін, зроблених у rox { $major }, у цих копіях немає.
 launch-refused-newer-title = Ці дані у форматі rox { $major }
 launch-refused-newer-title-unknown = Ці дані у форматі новішої версії rox
-launch-refused-newer-unknown = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/v1, до якого можна повернутися.
-launch-refused-newer-unknown-backup = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте новішу версію rox, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/v1. Змін, зроблених у новішій версії rox, у цих копіях немає.
+launch-refused-newer-unknown = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. У теці немає backup/{ $current }, до якого можна повернутися.
+launch-refused-newer-unknown-backup = Востаннє цю теку даних відкривала новіша версія rox, і rox { $current } не може прочитати збережені нею дані. Щоб повернутися, закрийте новішу версію rox, видаліть з теки даних library.db-wal і library.db-shm, якщо вони там є, потім скопіюйте поверх неї вміст її теки backup/{ $current }. Змін, зроблених у новішій версії rox, у цих копіях немає.
 
 ## Welcome window
 welcome-add-folder = Додати теку

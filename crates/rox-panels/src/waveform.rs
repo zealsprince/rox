@@ -299,6 +299,13 @@ impl Motion {
 
 const MIN_BAR: f32 = 2.0;
 
+fn held_remote(key: &TrackKey) -> peaks::Held {
+    peaks::Held::Remote {
+        source: key.source.to_string(),
+        key: key.path.to_string_lossy().into_owned(),
+    }
+}
+
 enum Peaks {
     None,
     Decoding,
@@ -596,6 +603,8 @@ pub struct WaveformPanel {
     from: Shape,
     to: Shape,
     morph_at: Instant,
+    /// The next finished shape is drawn whole, with no ease from the shape before it.
+    snap: bool,
     scrub: ScrubState,
     bar_w_scrub: ScrubState,
     gap_scrub: ScrubState,
@@ -669,6 +678,7 @@ impl WaveformPanel {
             from: Shape::Blank,
             to: Shape::Blank,
             morph_at: Instant::now(),
+            snap: false,
             scrub: ScrubState::default(),
             bar_w_scrub: ScrubState::default(),
             gap_scrub: ScrubState::default(),
@@ -735,6 +745,9 @@ impl WaveformPanel {
             self.peaks = Peaks::Building(Building::trailing(Arc::clone(loaded), secs));
         }
 
+        let held = peaks::Held::File(path.clone());
+        self.show_held(&held);
+
         self.generation += 1;
         let generation = self.generation;
 
@@ -761,7 +774,7 @@ impl WaveformPanel {
                     return;
                 }
                 this.peaks = match result {
-                    Ok(peaks) => Peaks::Ready(Arc::new(peaks)),
+                    Ok(peaks) => this.finished(held, peaks),
                     Err(e) => {
                         log::warn!("waveform decode failed: {e}");
                         Peaks::Failed
@@ -774,11 +787,39 @@ impl WaveformPanel {
         .detach();
     }
 
+    /// Shows the track's finished peaks at once when they're held in memory, which they are
+    /// for a panel made while its track plays.
+    fn show_held(&mut self, track: &peaks::Held) {
+        self.snap = false;
+
+        if let Some(lanes) = peaks::held(track) {
+            self.peaks = Peaks::Ready(lanes);
+            self.snap = true;
+        }
+    }
+
+    /// The state for peaks that just finished. Peaks equal to the ones on screen keep the
+    /// shape on screen, so it doesn't ease into a copy of itself.
+    fn finished(&self, track: peaks::Held, lanes: PeakLanes) -> Peaks {
+        let lanes = match &self.peaks {
+            Peaks::Ready(shown) if **shown == lanes => Arc::clone(shown),
+
+            _ => Arc::new(lanes),
+        };
+        peaks::hold(track, Arc::clone(&lanes));
+
+        Peaks::Ready(lanes)
+    }
+
     fn start_remote(&mut self, key: TrackKey, cx: &mut Context<Self>) {
         self.track = None;
         self.remote = Some(key.clone());
         self.peaks = Peaks::Decoding;
         self.stand_in_since = self.epoch.elapsed().as_secs_f32();
+
+        let held = held_remote(&key);
+        self.show_held(&held);
+
         self.generation += 1;
         let generation = self.generation;
 
@@ -798,7 +839,11 @@ impl WaveformPanel {
                 }
 
                 this.peaks = match stored {
-                    Some(lanes) => Peaks::Ready(Arc::new(lanes)),
+                    Some(lanes) => this.finished(held, lanes),
+
+                    // Held peaks stay up when the store has none for the track.
+                    None if matches!(this.peaks, Peaks::Ready(_)) => return,
+
                     None => Peaks::Waiting,
                 };
                 cx.notify();
@@ -820,6 +865,7 @@ impl WaveformPanel {
             peaks => *peaks = Peaks::Decoding,
         }
         let generation = self.generation;
+        let held = held_remote(&key);
 
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -836,7 +882,7 @@ impl WaveformPanel {
                     return;
                 }
                 this.peaks = match result {
-                    Ok(lanes) => Peaks::Ready(Arc::new(lanes)),
+                    Ok(lanes) => this.finished(held, lanes),
                     Err(e) => {
                         log::warn!("waveform decode failed: {e}");
                         Peaks::Failed
@@ -1997,11 +2043,14 @@ impl WaveformPanel {
                     .map(|d| (now.position_secs / d) as f32)
                     .unwrap_or(0.0);
                 hover_duration = now.duration_secs.filter(|d| *d > 0.0);
-                self.retarget(Shape::Peaks(
-                    peaks.clone(),
-                    self.config.split_channels,
-                    progress,
-                ));
+
+                let shape = Shape::Peaks(peaks.clone(), self.config.split_channels, progress);
+                if std::mem::take(&mut self.snap) {
+                    self.from = shape.clone();
+                    self.to = shape;
+                } else {
+                    self.retarget(shape);
+                }
                 self.strip(marker, ab, marks.clone(), cues.clone(), Vec::new())
                     .into_any_element()
             }

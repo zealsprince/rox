@@ -226,7 +226,12 @@ impl SettingsWindow {
             .child(action_cell(remove))
     }
 
-    pub(super) fn library_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
+    pub(super) fn library_page(
+        &self,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PageBody {
         let busy = self.library.read(cx).busy();
         let scanning = busy.is_some();
 
@@ -465,6 +470,7 @@ impl SettingsWindow {
                     )
                 },
             ))
+            .section(self.saved_orders_section(q, window, cx))
             .section(self.acoustic_section(q, cx))
             .section(self.tempo_section(q, cx))
             .section(self.dictionary_section(q, cx))

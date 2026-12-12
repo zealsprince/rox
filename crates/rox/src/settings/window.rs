@@ -84,6 +84,7 @@ mod plugins_page;
 mod providers_page;
 mod radio_page;
 mod renderers_page;
+mod saved_orders;
 mod shader_page;
 mod storage_page;
 mod subsonic;
@@ -266,6 +267,12 @@ enum Pending {
     },
     DeleteDictionary(&'static rox_romanize::dictionary::Dictionary),
     DeleteModel(&'static rox_acoustic::models::Model),
+    ApplyOrder {
+        kind: rox_library::order::Kind,
+        order: rox_library::order::Order,
+        label: SharedString,
+        reach: crate::workspace::Reach,
+    },
 }
 
 impl Pending {
@@ -286,7 +293,8 @@ impl Pending {
             | Pending::DeletePanelPreset { .. }
             | Pending::RemoveAsset { .. }
             | Pending::DeleteDictionary(_)
-            | Pending::DeleteModel(_) => true,
+            | Pending::DeleteModel(_)
+            | Pending::ApplyOrder { .. } => true,
 
             Pending::EnablePlugin(card) => card.cautious(),
 
@@ -353,6 +361,9 @@ struct SettingsWindow {
     border_split: bool,
     value_edit: panel::ValueEdit,
     scroll: ScrollHandle,
+    /// The section the page was asked to open at, until that section is built.
+    landing: std::cell::Cell<Option<&'static str>>,
+    order_form: saved_orders::OrderForm,
     nav_scroll: ScrollHandle,
     library: Entity<Library>,
     state: AppState,
@@ -608,7 +619,10 @@ impl SettingsWindow {
                 cx.notify();
             },
         );
-        let _library_repaint = cx.observe(&library, |_, _, cx| cx.notify());
+        let _library_repaint = cx.observe(&library, |this, _, cx| {
+            this.order_form.forget_preview();
+            cx.notify();
+        });
         let _library_jobs =
             cx.subscribe(
                 &library,
@@ -639,6 +653,7 @@ impl SettingsWindow {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let _language_changed = cx.observe_global::<settings::LanguageSwitch>(|this, cx| {
             this.language = Settings::load().language;
+            this.order_form.forget_preview();
             cx.notify();
         });
         let _file_edited = cx.observe_global::<crate::settings::SettingsEdited>(|this, cx| {
@@ -837,6 +852,7 @@ impl SettingsWindow {
                 cx,
             )
         });
+        let order_form = saved_orders::OrderForm::new(window, cx);
         let _exclude_submit = cx.subscribe_in(
             &exclude_input,
             window,
@@ -1002,6 +1018,8 @@ impl SettingsWindow {
             border_split: appearance_frame.border.uniform().is_none(),
             value_edit: panel::ValueEdit::default(),
             scroll: ScrollHandle::new(),
+            landing: std::cell::Cell::new(None),
+            order_form,
             nav_scroll: ScrollHandle::new(),
             library,
             state: app_state,
@@ -1293,6 +1311,7 @@ impl SettingsWindow {
         self.flush_pending_edits(this, cx).detach();
 
         self.page = page;
+        self.landing.set(None);
         if !self.search_scoped {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -1311,15 +1330,17 @@ impl SettingsWindow {
     }
 
     fn sync_requested_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((key, search)) = rox_panel_api::panel_settings::requested_app_page(cx) else {
+        let Some(asked) = rox_panel_api::panel_settings::requested_app_page(cx) else {
             return;
         };
+        let (key, search) = (asked.key, asked.search);
 
         let Some(&(page, ..)) = PAGES.iter().find(|&&(_, label, _)| label == key) else {
             return;
         };
 
         self.open_page(page, window, cx);
+        self.landing.set(asked.section);
 
         let card = crate::needs::requested_card(cx)
             .and_then(|(kind, id)| plugins_page::EnableCard::for_package(kind, &id));
@@ -1348,7 +1369,7 @@ impl SettingsWindow {
             Page::Application => self.application_page(q, cx),
             Page::Integrations => self.integrations_page(q, cx),
             Page::Keymap => self.keymap_page(q, cx),
-            Page::Library => self.library_page(q, cx),
+            Page::Library => self.library_page(q, window, cx),
             Page::Mcp => self.mcp_page(q, window, cx),
             Page::MlModels => self.ml_models_page(q, cx),
             Page::Playback => self.playback_page(q, cx),
@@ -1878,6 +1899,12 @@ mod tests {
             },
             Pending::DeleteDictionary(&rox_romanize::dictionary::IPADIC),
             Pending::DeleteModel(&rox_acoustic::models::CATALOG[0]),
+            Pending::ApplyOrder {
+                kind: rox_library::order::Kind::Album,
+                order: Default::default(),
+                label: "a".into(),
+                reach: Default::default(),
+            },
         ] {
             assert!(pending.destructive());
         }

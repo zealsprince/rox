@@ -1,7 +1,7 @@
 # ADR 41: One order model, held per panel, changed through one control
 
-**Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, and the
-list's labels and preview set by its amendments of the same date
+**Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
+list's labels and preview, and saved orders set by its amendments of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -152,3 +152,50 @@ how Metro's grids reach the strip through two Drawers. Any other child of the
 arrangement keeps its own row. This corrects the Trade paragraph: a panel hosted in a
 group or a drawer draws a header row only when it isn't the one passed up, or when no
 strip shows above its arrangement.
+
+**Amended 2026-12-12: orders can be saved, and one can be written into every panel.**
+Andrew's words: "Saved orders (and nice UI to make them), panels shared them, we can have
+something under "Library" in the main settings for this. Maybe even an "Apply to All".
+This gives the global escape hatch without having some two way binding crap." His answers
+on four points put to him: how far Apply to All reaches, "Saved layouts too", the option
+that read "Also rewrites the stored copies of layouts that aren't on screen. Changes
+state you can't see and marks those layouts as edited."; whether it takes a kind's own
+orders, "Built-ins too (Recommended)"; where the hand-arranged artist order is kept, "By
+name, in settings (Recommended)"; and Metro's header rows, "Keep them all". On the way
+from a panel to the saved orders: "Once the custom sort functionality is in, can we have
+a button on the header row here to take you to the settings where you would add custom
+sorts?"
+
+A saved order is a name, a kind and a list of sorts, kept in settings.json. Every sort
+list of its kind offers it under the kind's own orders. A panel that takes one copies its
+sorts and holds no name, so nothing binds the two: renaming, changing or deleting a saved
+order changes no panel, and the button shows a saved order's name only while the panel's
+sorts are the same as its sorts. Saved orders are built on Settings > Library, from the
+kind's keys in turn with a direction on each, beside the first rows of the library under
+them.
+
+Apply to All writes one order into every panel that lists its kind, and it is a single
+write. The order is the builder's: a saved order, one of the kind's own, or keys put
+together for the occasion. It goes into the open panels in every window, and into the
+panels of that kind in the live look's saved layouts. A table is of the kind its list
+shows. The confirm gives the number of open panels and the number in layouts no window is
+on. Other saved workspaces are left as they are.
+
+A layout holds a working copy from the first time a window leaves it, and arriving on the
+layout opens that copy in place of the saved one. Apply to All writes a layout's saved
+copy, and its working copy where it has one, and makes no working copy. A layout that had
+none still opens from its saved copy, so the write marks no layout as edited. The saved
+copy changes with no Save Layout, and nothing puts the earlier orders back.
+
+The Sorting section of a panel's Behavior page has a button on its header row that opens
+Settings > Library at the saved orders, and a line that says what Apply to All writes.
+
+"By name, in settings" settles two of the questions left open under "Full drag order.":
+an arrangement identifies an artist by name, and it is kept in settings. Metro keeps
+every header row it has.
+
+Alternatives: a panel bound to a saved order by name, which follows it as it changes,
+declined in the words above. Apply to All over the open panels alone. Making a working
+copy for every layout and leaving the saved copies alone, which would let each layout go
+back to what was saved and would leave a new window on a saved layout with the earlier
+order.

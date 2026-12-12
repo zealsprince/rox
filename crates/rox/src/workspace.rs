@@ -133,6 +133,8 @@ mod post_shader;
 pub(crate) use post_shader::*;
 mod menu_model;
 pub(crate) use menu_model::*;
+mod orders;
+pub(crate) use orders::*;
 
 const MENU_BAR_H: f32 = 30.0;
 

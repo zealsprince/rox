@@ -416,6 +416,7 @@ fn main() {
     rox_i18n::set_locale(early.language.as_deref());
     declared::FOLD_CASE.prime(early.fold_case);
     declared::NAMELESS_LAST.prime(early.nameless_last);
+    rox_core::settings::orders::prime(&early.saved_orders);
     rox_services::catalog::prestart(early);
 
     // After the claim, so a launch that only hands files to a running rox needs no display.

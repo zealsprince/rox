@@ -319,6 +319,40 @@ A config that holds `sort_key` and `sort_desc` is read by `fold_sorting`: a colu
 keeps each group whole becomes that kind's order, and any other column becomes the
 tracks' order with the headings off.
 
+Under a kind's own orders the list has the saved orders of that kind, under a Saved
+Orders label. A saved order is a name, a kind and a list of sorts, kept in `saved_orders`
+in settings.json (`rox_core::settings::orders`). Picking one copies its sorts into the
+panel's config, which holds no name. The button shows a saved order's name while the
+panel's order runs the same sorts (`orders::name_of`), and the order's keys otherwise.
+Picking the saved row in use takes the order again as it was saved, with no turn. The
+arrow of the order in use is on the saved row while the panel runs a saved order's sorts,
+and on the kind's own row of those keys otherwise. Tab
+moves the keyboard to the block under the one it's in and Shift+Tab to the block above.
+While the keyboard is off the rows of orders the preview is of the order in use. The
+preview shows where the window is at least as wide as the list drew and the preview
+together.
+
+Settings > Library has the Saved Orders section
+(`crates/rox/src/settings/window/saved_orders.rs`): the saved orders, and a builder that
+holds a kind, that kind's keys in turn with a direction on each, the first rows of the
+library under those keys, and a name. The keys are edited in the arrange editor under its
+own captions (`arrange_editor_captioned`). Start From loads one of the kind's own orders.
+
+Apply to All writes the builder's order into every panel that lists the builder's kind
+(`workspace::order_all`). The open panels in every window take it through
+`order::set_all`, which reaches each panel that called `order::enlist` when it was built.
+The panels in the live look's saved layouts take it in their saved dumps and in the
+working copies the look holds (`rox_panels::orders::reordered`, which reads and writes a
+saved config the way the panel does). No working copy is made. A table is of the kind its
+list shows: its grouping's with headings on, tracks with them off. The confirm gives two
+counts from `workspace::order_reach`: the open panels, and the panels in layouts no
+window is on, read from a layout's working copy where it has one. Other saved workspaces
+are not written.
+
+The Sorting section of a panel's Behavior page has a Saved Orders button on its header
+row, which opens Settings > Library at that section (`panel_settings::open_app_section`),
+and a line saying what Apply to All writes.
+
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
 `padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a

@@ -487,6 +487,8 @@ impl GridPanel {
         });
         let order_control = cx
             .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
+        rox_panel_api::order::enlist(cx);
+
         let mut this = GridPanel {
             state,
             config,

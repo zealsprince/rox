@@ -7043,6 +7043,7 @@ dependencies = [
  "rox-design",
  "rox-dock",
  "rox-i18n",
+ "rox-library",
  "rox-package",
  "rox-playback",
  "rox-viz",

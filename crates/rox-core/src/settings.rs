@@ -9,6 +9,7 @@ mod legacy;
 mod live;
 pub mod live_look;
 pub mod look_history;
+pub mod orders;
 pub mod panel_presets;
 mod paths;
 mod pending;
@@ -154,6 +155,12 @@ pub struct Settings {
     pub link_recordings: bool,
     pub fold_case: bool,
     pub nameless_last: bool,
+
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient::vec"
+    )]
+    pub saved_orders: Vec<orders::SavedOrder>,
     pub split_genre_compounds: bool,
     pub break_hard_links: bool,
     pub show_readings: bool,
@@ -1552,6 +1559,7 @@ impl Default for Settings {
             link_recordings: false,
             fold_case: false,
             nameless_last: false,
+            saved_orders: Vec::new(),
             split_genre_compounds: true,
             break_hard_links: false,
             show_readings: true,
@@ -1693,6 +1701,10 @@ impl Settings {
         self.backdrop_visual = visual;
 
         changed |= fix(&mut self.scrobble_threshold, clamp_threshold);
+
+        let saved = orders::tidy(self.saved_orders.clone());
+        changed |= saved != self.saved_orders;
+        self.saved_orders = saved;
 
         // Negative origins are real on multi-monitor setups, so only the size gets floored.
         let bad_frame = self

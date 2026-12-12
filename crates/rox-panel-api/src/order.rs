@@ -1,32 +1,38 @@
 use gpui::{
-    AnyElement, App, Context, Corner, Entity, FocusHandle, KeyBinding, KeyDownEvent, MouseButton,
-    Pixels, SharedString, Window, actions, div, prelude::*, px, relative, svg,
+    AnyElement, App, Context, Corner, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent,
+    MouseButton, Pixels, SharedString, WeakEntity, Window, actions, canvas, div, prelude::*, px,
+    relative, svg,
 };
 use gpui_component::Selectable;
 use gpui_component::menu::PopupMenu;
 use gpui_component::popover::Popover;
+use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::order::{Cut, Kind, Order, Sort, Value, choices, head_rows};
 use rox_library::projection::SortKey;
-use rox_panel_kit::ui::{Query, Rows, Section, menu_button};
+use rox_panel_kit::ui::{Query, Rows, Section, menu_button, small_button};
 use rox_services::catalog::Library;
 
 use crate::panel::{self, PanelSettings};
 use crate::panel_settings;
 
-actions!(order_list, [NextBlock]);
+actions!(order_list, [NextBlock, PreviousBlock]);
 
 const LIST_CONTEXT: &str = "OrderList";
 
 const SECTION: &str = "sorting";
+
+/// The page of the app's settings that holds the saved orders, and the section's name on it.
+pub const SAVED_PAGE: &str = "settings-page-library";
+pub const SAVED_SECTION: &str = "saved-orders";
 
 /// The window's root binds Tab to move focus, and a binding runs before any key listener.
 /// These are in the list's own context, which is deeper than the root's and wins.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("tab", NextBlock, Some(LIST_CONTEXT)),
-        KeyBinding::new("shift-tab", NextBlock, Some(LIST_CONTEXT)),
+        KeyBinding::new("shift-tab", PreviousBlock, Some(LIST_CONTEXT)),
     ]
 }
 
@@ -34,10 +40,6 @@ const ROW_H: Pixels = px(22.);
 
 const LIST_MIN_W: Pixels = px(220.);
 const PREVIEW_W: Pixels = px(280.);
-
-/// The room the list is taken to need when deciding whether the preview fits beside it in
-/// the window.
-const LIST_ROOM: Pixels = px(340.);
 
 /// The fewest of the library's things the preview shows.
 const PREVIEW_ROWS: usize = 8;
@@ -155,14 +157,29 @@ pub fn section<P: Ordered>(
     titled(q, |rows| page_rows(rows, panel, window, cx))
 }
 
-/// The customize page's sorting section, holding the rows `build` gives it.
+/// The customize page's sorting section, holding the rows `build` gives it. Its header
+/// has the way to the saved orders in the app's settings.
 pub fn titled(q: &Query, build: impl FnOnce(Rows) -> Rows) -> Section {
+    let saved = small_button(
+        rox_i18n::t!("order-saved"),
+        icons::SETTINGS,
+        false,
+        |_, window, cx| panel_settings::open_app_section(SAVED_PAGE, SAVED_SECTION, window, cx),
+    );
+    let note = || {
+        div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("order-apply-note"))
+            .into_any_element()
+    };
+
     Section::new(
         q,
         icons::LIST_ORDERED,
         rox_i18n::t!("order-section"),
-        None,
-        build,
+        Some(saved.into_any_element()),
+        |rows| build(rows.custom(&["sort", "order", "saved", "apply"], note)),
     )
     .named(SECTION)
 }
@@ -194,6 +211,74 @@ pub fn by_listens(order: &Order) -> bool {
         .any(|sort| matches!(sort.key, SortKey::Plays | SortKey::LastPlayed))
 }
 
+/// An open panel that sorts, as an order written into every panel reaches it.
+trait Reach {
+    fn open(&self) -> bool;
+
+    fn lists(&self, cx: &App) -> Option<Kind>;
+
+    fn take(&self, order: &Order, cx: &mut App);
+}
+
+impl<P: Ordered> Reach for WeakEntity<P> {
+    fn open(&self) -> bool {
+        self.is_upgradable()
+    }
+
+    fn lists(&self, cx: &App) -> Option<Kind> {
+        Some(self.upgrade()?.read(cx).order_control().read(cx).kind())
+    }
+
+    fn take(&self, order: &Order, cx: &mut App) {
+        self.update(cx, |panel, cx| panel.set_order(order.clone(), cx))
+            .ok();
+    }
+}
+
+#[derive(Default)]
+struct Reached(Vec<Box<dyn Reach>>);
+
+impl Global for Reached {}
+
+/// Puts the panel within reach of [`listing`] and [`set_all`]. A panel that sorts calls
+/// this as it is built. The panels closed since the last call are forgotten here.
+pub fn enlist<P: Ordered>(cx: &mut Context<P>) {
+    let panel = cx.weak_entity();
+
+    let reached = &mut cx.default_global::<Reached>().0;
+    reached.retain(|reach| reach.open());
+    reached.push(Box::new(panel));
+}
+
+/// Runs `visit` over the open panels that list `kind`, and returns how many there are.
+fn each_listing(kind: Kind, cx: &mut App, mut visit: impl FnMut(&dyn Reach, &mut App)) -> usize {
+    let reached = std::mem::take(&mut cx.default_global::<Reached>().0);
+
+    let mut count = 0;
+    for reach in &reached {
+        if reach.lists(cx) == Some(kind) {
+            visit(reach.as_ref(), cx);
+            count += 1;
+        }
+    }
+
+    // A panel built by a visit enlisted itself in the emptied list.
+    let built = std::mem::replace(&mut cx.default_global::<Reached>().0, reached);
+    cx.default_global::<Reached>().0.extend(built);
+
+    count
+}
+
+/// How many open panels list `kind`, in every window.
+pub fn listing(kind: Kind, cx: &mut App) -> usize {
+    each_listing(kind, cx, |_, _| {})
+}
+
+/// Has every open panel that lists `kind` take `order`, in every window. How many did.
+pub fn set_all(kind: Kind, order: &Order, cx: &mut App) -> usize {
+    each_listing(kind, cx, |reach, cx| reach.take(order, cx))
+}
+
 /// A key the open list takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
@@ -204,8 +289,10 @@ pub enum Press {
     Left,
     Right,
     Apply,
-    /// On to the list's other block.
+    /// On to the block under the one the keyboard is in, the last going round to the first.
     Next,
+    /// Back to the block above.
+    Previous,
 }
 
 impl Press {
@@ -230,8 +317,8 @@ impl Press {
     }
 }
 
-/// The blocks of an open list: the row of groupings, in a panel that has one, the orders
-/// under it, and the entry at the foot that opens the panel's settings.
+/// The blocks of an open list, top to bottom: the row of groupings, in a panel that has one,
+/// the orders under it, and the entry at the foot that opens the panel's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
     Groups,
@@ -247,10 +334,12 @@ pub enum Picked {
     Settings,
 }
 
-/// The open list: which kind's orders it holds and where the keyboard is.
+/// The open list: which kind's orders it holds and where the keyboard is. The saved orders
+/// of the kind are rows under its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picker {
     kind: Kind,
+    saved: Vec<SavedOrder>,
     cursor: usize,
     /// The keyboard's place on the row of groupings, in a list that has the row.
     group: Option<usize>,
@@ -264,6 +353,7 @@ impl Picker {
     pub fn new(kind: Kind, order: &Order, group: Option<Option<Kind>>) -> Self {
         Self {
             kind,
+            saved: Vec::new(),
             cursor: order.choice(kind).unwrap_or(0),
             group: group.map(|group| GROUPS.iter().position(|g| *g == group).unwrap_or(0)),
             foot: false,
@@ -276,6 +366,43 @@ impl Picker {
         self
     }
 
+    /// Lists `saved` under the kind's own orders, `order` being the panel's.
+    pub fn with_saved(mut self, saved: Vec<SavedOrder>, order: &Order) -> Self {
+        self.saved = saved;
+        self.cursor = self.row_of(order);
+        self
+    }
+
+    pub fn saved(&self) -> &[SavedOrder] {
+        &self.saved
+    }
+
+    fn rows(&self) -> usize {
+        choices(self.kind).len() + self.saved.len()
+    }
+
+    /// The saved order on `row`.
+    fn saved_at(&self, row: usize) -> Option<&SavedOrder> {
+        self.saved.get(row.checked_sub(choices(self.kind).len())?)
+    }
+
+    /// The row `order` is: the saved order whose sorts it runs, or the choice its keys are.
+    fn row_of(&self, order: &Order) -> usize {
+        self.saved_row(order)
+            .or(order.choice(self.kind))
+            .unwrap_or(0)
+    }
+
+    /// The row a saved order whose sorts `order` runs is on.
+    pub fn saved_row(&self, order: &Order) -> Option<usize> {
+        let at = self
+            .saved
+            .iter()
+            .position(|saved| saved.is(self.kind, order))?;
+
+        Some(choices(self.kind).len() + at)
+    }
+
     pub fn cursor(&self) -> usize {
         self.cursor
     }
@@ -285,11 +412,13 @@ impl Picker {
     }
 
     /// How many lines the list has under the label of its orders, the row of groupings
-    /// counting two with its own label. The preview beside the list fills as many.
+    /// counting two with its own label and the saved orders one more for theirs. The
+    /// preview beside the list fills as many.
     pub fn lines(&self) -> usize {
         let groups = if self.group.is_some() { 2 } else { 0 };
+        let saved_label = usize::from(!self.saved.is_empty());
 
-        choices(self.kind).len() + groups + usize::from(self.foot)
+        self.rows() + saved_label + groups + usize::from(self.foot)
     }
 
     /// The keyboard's place on the row of groupings while it's on that row.
@@ -297,14 +426,38 @@ impl Picker {
         self.group.filter(|_| self.block == Block::Groups)
     }
 
-    /// Takes the orders of another kind, the keyboard staying in the block it's in.
-    fn relist(&mut self, kind: Kind, order: &Order) {
+    /// Takes the orders of another kind and its saved ones, the keyboard staying in the
+    /// block it's in.
+    fn relist(&mut self, kind: Kind, saved: Vec<SavedOrder>, order: &Order) {
         self.kind = kind;
-        self.cursor = order.choice(kind).unwrap_or(0);
+        self.saved = saved;
+        self.cursor = self.row_of(order);
+    }
+
+    /// The block `forward` of the one the keyboard is in, going round at either end.
+    fn beside(&self, forward: bool) -> Block {
+        let blocks: Vec<Block> = [
+            self.group.map(|_| Block::Groups),
+            Some(Block::Orders),
+            self.foot.then_some(Block::Foot),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+
+        let at = blocks.iter().position(|b| *b == self.block).unwrap_or(0);
+        let step = if forward { 1 } else { blocks.len() - 1 };
+
+        blocks[(at + step) % blocks.len()]
     }
 
     /// Moves the keyboard, or returns what the press asks for.
     pub fn press(&mut self, press: Press, order: &Order) -> Option<Picked> {
+        if let Press::Next | Press::Previous = press {
+            self.block = self.beside(press == Press::Next);
+            return None;
+        }
+
         match self.block {
             Block::Groups => self.press_group(press),
 
@@ -329,28 +482,23 @@ impl Picker {
 
             Press::Apply => return Some(Picked::Group(GROUPS[at])),
 
-            Press::Down | Press::Next => self.block = Block::Orders,
+            Press::Down => self.block = Block::Orders,
 
-            Press::Up => {}
+            Press::Up | Press::Next | Press::Previous => {}
         }
 
         None
     }
 
     fn press_order(&mut self, press: Press, order: &Order) -> Option<Picked> {
-        if press == Press::Next && self.foot {
-            self.block = Block::Foot;
-            return None;
-        }
-
-        if press == Press::Next || (press == Press::Up && self.cursor == 0) {
+        if press == Press::Up && self.cursor == 0 {
             if self.group.is_some() {
                 self.block = Block::Groups;
             }
             return None;
         }
 
-        let last = choices(self.kind).len().checked_sub(1)?;
+        let last = self.rows().checked_sub(1)?;
 
         match press {
             Press::Up => self.cursor = self.cursor.saturating_sub(1),
@@ -367,7 +515,7 @@ impl Picker {
 
             Press::Apply => return self.pick(self.cursor, order).map(Picked::Order),
 
-            Press::Next => {}
+            Press::Next | Press::Previous => {}
         }
 
         None
@@ -376,10 +524,6 @@ impl Picker {
     fn press_foot(&mut self, press: Press) -> Option<Picked> {
         match press {
             Press::Up => self.block = Block::Orders,
-
-            Press::Next if self.group.is_some() => self.block = Block::Groups,
-
-            Press::Next => self.block = Block::Orders,
 
             Press::Apply => return Some(Picked::Settings),
 
@@ -394,8 +538,17 @@ impl Picker {
     }
 
     /// The order the row under the cursor stands for, with every sort spelled out: `order`
-    /// on the row it is, and on any other row the order a pick would give.
+    /// on the row it is, and on any other row the order a pick would give. Off the rows of
+    /// orders it is `order`, which is what the list shows.
     pub fn pointed(&self, order: &Order) -> Order {
+        if self.block != Block::Orders {
+            return order.spelled(self.kind);
+        }
+
+        if let Some(saved) = self.saved_at(self.cursor) {
+            return saved.sorts.clone();
+        }
+
         let on_it = order.choice(self.kind) == Some(self.cursor);
 
         let pointed = match choices(self.kind).get(self.cursor) {
@@ -409,7 +562,7 @@ impl Picker {
 
     /// Puts the keyboard on the order row the pointer is over. Whether that moved it.
     pub fn point_row(&mut self, row: usize) -> bool {
-        if row >= choices(self.kind).len() || (self.block, self.cursor) == (Block::Orders, row) {
+        if row >= self.rows() || (self.block, self.cursor) == (Block::Orders, row) {
             return false;
         }
 
@@ -428,8 +581,17 @@ impl Picker {
         true
     }
 
-    /// Picking a row takes its order. Picking the row `order` already is turns it round.
+    /// Picking a row takes its order. Picking the row `order` already is turns it round,
+    /// except on a saved order, which is taken as it was saved every time.
     pub fn pick(&mut self, row: usize, order: &Order) -> Option<Order> {
+        if let Some(saved) = self.saved_at(row) {
+            let sorts = saved.sorts.clone();
+            self.cursor = row;
+            self.block = Block::Orders;
+
+            return Some(sorts.settled(self.kind));
+        }
+
         let choice = choices(self.kind).get(row)?;
         self.cursor = row;
         self.block = Block::Orders;
@@ -459,13 +621,17 @@ pub struct OrderControl {
     picker: Picker,
     open: Option<Site>,
     preview: Vec<PreviewRow>,
+    /// How wide the list last drew, which decides whether the preview fits beside it.
+    list_w: Option<Pixels>,
     return_to: Option<FocusHandle>,
 }
 
+/// One of the library's things as a preview shows it: its name, and what it has under the
+/// order's keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PreviewRow {
-    name: SharedString,
-    values: Vec<SharedString>,
+pub struct PreviewRow {
+    pub name: SharedString,
+    pub values: Vec<SharedString>,
 }
 
 impl OrderControl {
@@ -485,6 +651,7 @@ impl OrderControl {
             picker: Picker::new(kind, &Order::default(), None),
             open: None,
             preview: Vec::new(),
+            list_w: None,
             return_to: None,
         }
     }
@@ -497,7 +664,7 @@ impl OrderControl {
     pub fn relist(&mut self, kind: Kind, cut: Option<Cut>, order: &Order, cx: &mut Context<Self>) {
         self.kind = kind;
         self.cut = cut;
-        self.picker.relist(kind, order);
+        self.picker.relist(kind, orders::saved_of(kind), order);
 
         if self.open.is_some() {
             self.refresh(order, cx);
@@ -529,7 +696,8 @@ impl OrderControl {
         group: Option<Option<Kind>>,
         cx: &mut Context<Self>,
     ) {
-        let picker = Picker::new(self.kind, order, group);
+        let picker =
+            Picker::new(self.kind, order, group).with_saved(orders::saved_of(self.kind), order);
 
         self.open = Some(site);
         self.picker = match site {
@@ -583,7 +751,12 @@ impl OrderControl {
 
 /// The first `count` things of the library under `order`: units of `cut`, or tracks with
 /// none.
-fn preview(cut: Option<Cut>, order: &Order, count: usize, library: &Library) -> Vec<PreviewRow> {
+pub fn preview(
+    cut: Option<Cut>,
+    order: &Order,
+    count: usize,
+    library: &Library,
+) -> Vec<PreviewRow> {
     let Some(projection) = library.projection() else {
         return Vec::new();
     };
@@ -719,7 +892,7 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
     }
 }
 
-fn keys_label(
+pub fn keys_label(
     kind: Kind,
     cut: Option<Cut>,
     keys: impl IntoIterator<Item = SortKey>,
@@ -738,9 +911,13 @@ fn keys_label(
     })
 }
 
-/// What the button calls `order`: its keys, the leading one first. Base order goes by the
-/// keys of the kind's first choice.
+/// What the button calls `order`: the name of the saved order whose sorts it runs, or its
+/// keys, the leading one first. Base order goes by the keys of the kind's first choice.
 pub fn order_label(kind: Kind, cut: Option<Cut>, order: &Order) -> SharedString {
+    if let Some(name) = orders::name_of(kind, order) {
+        return name.into();
+    }
+
     match order.choice(kind) {
         Some(row) => keys_label(kind, cut, choices(kind)[row].keys.iter().copied()),
 
@@ -764,7 +941,7 @@ fn arrow(sort: Option<Sort>) -> &'static str {
     arrow_for(sort.is_some_and(|sort| sort.descending))
 }
 
-fn arrow_for(descending: bool) -> &'static str {
+pub fn arrow_for(descending: bool) -> &'static str {
     if descending {
         icons::ARROW_DOWN
     } else {
@@ -879,9 +1056,14 @@ fn list<P: Ordered>(
             let cursor = state.picker.cursor();
             let block = state.picker.block();
             let group_cursor = state.picker.group_cursor();
-            let picked = order.choice(kind).filter(|_| !outside);
+            let picked_saved = state.picker.saved_row(&order).filter(|_| !outside);
+            let picked = order
+                .choice(kind)
+                .filter(|_| !outside && picked_saved.is_none());
+            let saved = state.picker.saved().to_vec();
 
-            let fits = window.viewport_size().width >= LIST_ROOM + PREVIEW_W;
+            let list_w = state.list_w.unwrap_or(LIST_MIN_W);
+            let fits = window.viewport_size().width >= list_w + PREVIEW_W;
             let preview = Some(state.preview.clone())
                 .filter(|rows| fits && !rows.is_empty())
                 .map(preview_pane);
@@ -914,8 +1096,7 @@ fn list<P: Ordered>(
                     .child(div().flex().flex_row().gap(px(2.)).children(segments))
             });
 
-            let rows = choices(kind).iter().enumerate().map(|(row, choice)| {
-                let direction = (picked == Some(row)).then(|| arrow(leading));
+            let order_row = |row: usize, label: SharedString, in_use: bool| {
                 let pick = {
                     let control = control.clone();
                     let order = order.clone();
@@ -937,8 +1118,8 @@ fn list<P: Ordered>(
                 };
 
                 list_row(
-                    keys_label(kind, cut, choice.keys.iter().copied()),
-                    direction,
+                    label,
+                    in_use.then(|| arrow(leading)),
                     block == Block::Orders && row == cursor,
                 )
                 .on_mouse_move(move |_, _, cx| point(cx))
@@ -946,6 +1127,40 @@ fn list<P: Ordered>(
                     window.prevent_default();
                     pick(cx);
                 })
+            };
+
+            let built_in = choices(kind).len();
+            let rows: Vec<gpui::Div> = choices(kind)
+                .iter()
+                .enumerate()
+                .map(|(row, choice)| {
+                    order_row(
+                        row,
+                        keys_label(kind, cut, choice.keys.iter().copied()),
+                        picked == Some(row),
+                    )
+                })
+                .collect();
+
+            let saved_rows: Vec<gpui::Div> = saved
+                .iter()
+                .enumerate()
+                .map(|(at, saved)| {
+                    let row = built_in + at;
+
+                    order_row(row, saved.name.clone().into(), picked_saved == Some(row))
+                })
+                .collect();
+            let saved_block = (!saved_rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .mt(tokens::SPACE_XS)
+                    .pt(tokens::SPACE_XS)
+                    .border_t_1()
+                    .border_color(palette::border_light())
+                    .child(block_label(rox_i18n::t!("order-saved")))
+                    .children(saved_rows)
             });
 
             let foot = (site == Site::Panel).then(|| {
@@ -972,6 +1187,7 @@ fn list<P: Ordered>(
             });
 
             let list = div()
+                .relative()
                 .min_w(LIST_MIN_W)
                 .p(tokens::SPACE_XS)
                 .flex()
@@ -979,7 +1195,9 @@ fn list<P: Ordered>(
                 .children(groups)
                 .child(block_label(orders_label(kind, group.is_some())))
                 .children(rows)
-                .children(foot);
+                .children(saved_block)
+                .children(foot)
+                .child(ruler(control.clone(), view));
 
             div()
                 .flex()
@@ -1001,6 +1219,16 @@ fn list<P: Ordered>(
                     move |_: &NextBlock, _, cx| {
                         let picked = control
                             .update(cx, |control, cx| control.press(Press::Next, &order, cx));
+                        apply(picked, cx);
+                    }
+                })
+                .on_action({
+                    let control = control.clone();
+                    let order = order.clone();
+                    let apply = apply.clone();
+                    move |_: &PreviousBlock, _, cx| {
+                        let picked = control
+                            .update(cx, |control, cx| control.press(Press::Previous, &order, cx));
                         apply(picked, cx);
                     }
                 })
@@ -1026,6 +1254,27 @@ fn list<P: Ordered>(
                 .child(list)
         })
         .into_any_element()
+}
+
+/// Reports how wide the list drew, from inside it.
+fn ruler(control: Entity<OrderControl>, view: gpui::EntityId) -> impl IntoElement {
+    canvas(
+        move |bounds, _, cx| {
+            let width = bounds.size.width;
+            if control.read(cx).list_w == Some(width) {
+                return;
+            }
+
+            let control = control.clone();
+            cx.defer(move |cx| {
+                control.update(cx, |control, _| control.list_w = Some(width));
+                cx.notify(view);
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn block_label(label: SharedString) -> gpui::Div {
@@ -1104,28 +1353,31 @@ fn foot_row(label: SharedString, cursor: bool) -> gpui::Div {
         .child(div().flex_1().whitespace_nowrap().child(label))
 }
 
-fn preview_pane(rows: Vec<PreviewRow>) -> gpui::Div {
-    let lines = rows.into_iter().map(|row| {
-        let values = row.values.into_iter().map(|value| {
-            div()
-                .flex_shrink()
-                .min_w_0()
-                .max_w(relative(0.4))
-                .truncate()
-                .text_color(palette::text_muted())
-                .child(value)
-        });
-
+/// One line of a preview: the name, then each value in muted text.
+pub fn preview_line(row: PreviewRow) -> gpui::Div {
+    let values = row.values.into_iter().map(|value| {
         div()
-            .h(ROW_H)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_SM)
-            .child(div().flex_1().min_w_0().truncate().child(row.name))
-            .children(values)
+            .flex_shrink()
+            .min_w_0()
+            .max_w(relative(0.4))
+            .truncate()
+            .text_color(palette::text_muted())
+            .child(value)
     });
+
+    div()
+        .h(ROW_H)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .px(tokens::SPACE_SM)
+        .child(div().flex_1().min_w_0().truncate().child(row.name))
+        .children(values)
+}
+
+fn preview_pane(rows: Vec<PreviewRow>) -> gpui::Div {
+    let lines = rows.into_iter().map(preview_line);
 
     div()
         .w(PREVIEW_W)
@@ -1306,7 +1558,7 @@ mod tests {
         assert_eq!(picker.pick_group(4), Some(Picked::Group(Some(Kind::Year))));
         assert_eq!(picker.group_cursor(), Some(4));
 
-        picker.relist(Kind::Year, &by(SortKey::Plays, true));
+        picker.relist(Kind::Year, Vec::new(), &by(SortKey::Plays, true));
         assert_eq!(picker.cursor(), 3, "the row of the new kind's order");
         assert_eq!(picker.block(), Block::Groups);
         assert_eq!(picker.pick_group(9), None);
@@ -1419,6 +1671,129 @@ mod tests {
         plain.press(Press::Next, &order);
         plain.press(Press::Next, &order);
         assert_eq!(plain.block(), Block::Orders);
+    }
+
+    #[test]
+    fn shift_tab_goes_round_the_other_way() {
+        let order = Order::default();
+        let mut picker = Picker::new(Kind::Track, &order, Some(None)).footed();
+
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            picker.press(Press::Previous, &order);
+            seen.push(picker.block());
+        }
+        assert_eq!(seen, [Block::Groups, Block::Foot, Block::Orders]);
+
+        let keys = bindings();
+        assert_ne!(
+            keys[0].action().name(),
+            keys[1].action().name(),
+            "Tab and Shift+Tab are two actions"
+        );
+    }
+
+    fn saved_order(name: &str, sorts: Order) -> SavedOrder {
+        SavedOrder {
+            name: name.into(),
+            kind: Kind::Album,
+            sorts,
+        }
+    }
+
+    fn two_saved() -> Vec<SavedOrder> {
+        let newest: Order = [
+            Sort {
+                key: SortKey::Added,
+                descending: true,
+            },
+            Sort {
+                key: SortKey::AlbumArtist,
+                descending: false,
+            },
+        ]
+        .into_iter()
+        .collect();
+
+        vec![
+            saved_order("Newest", newest),
+            saved_order("Quiet", by(SortKey::Plays, false)),
+        ]
+    }
+
+    #[test]
+    fn saved_orders_are_rows_under_the_kinds_own() {
+        let order = Order::default();
+        let built_in = choices(Kind::Album).len();
+        let mut picker = Picker::new(Kind::Album, &order, None)
+            .footed()
+            .with_saved(two_saved(), &order);
+
+        assert_eq!(
+            picker.cursor(),
+            0,
+            "base order is the first of the kind's own"
+        );
+        assert_eq!(
+            picker.lines(),
+            built_in + 2 + 1 + 1,
+            "their label and the entry"
+        );
+        assert_eq!(picker.saved_row(&order), None);
+
+        picker.press(Press::Last, &order);
+        assert_eq!(picker.cursor(), built_in + 1);
+        assert_eq!(picker.pointed(&order), by(SortKey::Plays, false));
+
+        picker.press(Press::Down, &order);
+        assert_eq!(
+            picker.block(),
+            Block::Foot,
+            "the entry is under the last saved"
+        );
+
+        assert!(picker.point_row(built_in));
+        assert!(!picker.point_row(built_in + 2));
+    }
+
+    #[test]
+    fn a_saved_order_is_taken_as_it_was_saved_every_time() {
+        let saved = two_saved();
+        let newest = saved[0].sorts.clone();
+        let built_in = choices(Kind::Album).len();
+        let mut picker =
+            Picker::new(Kind::Album, &Order::default(), None).with_saved(saved, &Order::default());
+
+        let picked = picker.pick(built_in, &Order::default()).unwrap();
+        assert_eq!(picked, newest);
+        assert_eq!(picker.pick(built_in, &picked).unwrap(), newest, "no turn");
+
+        let opened = Picker::new(Kind::Album, &newest, None).with_saved(two_saved(), &newest);
+        assert_eq!(opened.cursor(), built_in, "on the saved order in use");
+        assert_eq!(opened.saved_row(&newest), Some(built_in));
+
+        let plays = by(SortKey::Plays, false);
+        let on_both = Picker::new(Kind::Album, &plays, None).with_saved(two_saved(), &plays);
+        assert_eq!(
+            on_both.cursor(),
+            built_in + 1,
+            "a saved order comes before the choice of the same keys"
+        );
+    }
+
+    #[test]
+    fn off_the_orders_the_preview_is_of_the_order_in_use() {
+        let newest = by(SortKey::Added, true);
+        let mut picker = Picker::new(Kind::Album, &newest, Some(Some(Kind::Album))).footed();
+
+        picker.point_row(6);
+        assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
+
+        picker.point_foot();
+        assert_eq!(picker.pointed(&newest), newest, "on the settings entry");
+
+        picker.pick_group(2);
+        assert_eq!(picker.pointed(&newest), newest, "on the row of groupings");
     }
 
     #[test]

@@ -419,8 +419,16 @@ fn open_target(panel: Target, cx: &mut App) {
         .insert(id, handle);
 }
 
+/// A page of the app's settings a panel asked for, with the search to run on it or the
+/// section to open it at.
+pub struct AppPage {
+    pub key: &'static str,
+    pub search: Option<SharedString>,
+    pub section: Option<&'static str>,
+}
+
 #[derive(Default)]
-struct RequestedAppPage(Option<(&'static str, Option<SharedString>)>);
+struct RequestedAppPage(Option<AppPage>);
 
 impl Global for RequestedAppPage {}
 
@@ -428,20 +436,35 @@ impl Global for RequestedAppPage {}
 pub const SETTINGS_ACTION: &str = "rox::OpenSettings";
 
 pub fn open_app_page(key: &'static str, window: &mut Window, cx: &mut App) {
-    open_app_rows(key, None, window, cx);
+    open_app_rows(key, None, None, window, cx);
 }
 
 pub fn open_app_search(key: &'static str, search: SharedString, window: &mut Window, cx: &mut App) {
-    open_app_rows(key, Some(search), window, cx);
+    open_app_rows(key, Some(search), None, window, cx);
+}
+
+/// Opens the page scrolled to the section a page gave that name.
+pub fn open_app_section(
+    key: &'static str,
+    section: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_app_rows(key, None, Some(section), window, cx);
 }
 
 fn open_app_rows(
     key: &'static str,
     search: Option<SharedString>,
+    section: Option<&'static str>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    cx.set_global(RequestedAppPage(Some((key, search))));
+    cx.set_global(RequestedAppPage(Some(AppPage {
+        key,
+        search,
+        section,
+    })));
 
     let Ok(action) = cx.build_action(SETTINGS_ACTION, None) else {
         log::warn!("the settings window's action is not registered");
@@ -451,7 +474,7 @@ fn open_app_rows(
     window.dispatch_action(action, cx);
 }
 
-pub fn requested_app_page(cx: &mut App) -> Option<(&'static str, Option<SharedString>)> {
+pub fn requested_app_page(cx: &mut App) -> Option<AppPage> {
     cx.default_global::<RequestedAppPage>().0.take()
 }
 

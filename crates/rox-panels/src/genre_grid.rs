@@ -334,6 +334,8 @@ impl GenreGridPanel {
         let order_control = cx.new(|cx| {
             OrderControl::new(Kind::Genre, Some(Cut::GenreTerm), state.library.clone(), cx)
         });
+        rox_panel_api::order::enlist(cx);
+
         let mut this = GenreGridPanel {
             state,
             config,

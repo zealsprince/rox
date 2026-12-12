@@ -269,6 +269,19 @@ pub fn offers(kind: Kind, key: SortKey) -> bool {
         .any(|choice| choice.keys.contains(&key))
 }
 
+/// Every key a list of `kind` can be sorted by, in the order its choices first use them.
+pub fn keys(kind: Kind) -> Vec<SortKey> {
+    let mut keys = Vec::new();
+
+    for key in choices(kind).iter().flat_map(|choice| choice.keys) {
+        if !keys.contains(key) {
+            keys.push(*key);
+        }
+    }
+
+    keys
+}
+
 /// Whether picking `key` starts with its largest value: the newest, the most played, the
 /// highest rated.
 pub fn descends_first(key: SortKey) -> bool {
@@ -1806,6 +1819,21 @@ mod tests {
         assert!(!offers(Kind::Artist, SortKey::Rating));
         assert!(offers(Kind::Genre, SortKey::Genre));
         assert!(!offers(Kind::Year, SortKey::Bpm));
+
+        assert_eq!(
+            keys(Kind::Artist),
+            [
+                SortKey::AlbumArtist,
+                SortKey::Year,
+                SortKey::Added,
+                SortKey::LastPlayed,
+                SortKey::Plays,
+                SortKey::Albums,
+                SortKey::Tracks,
+                SortKey::Duration,
+            ]
+        );
+        assert_eq!(keys(Kind::Album).len(), 9, "the album artist once");
     }
 
     #[test]

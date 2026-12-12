@@ -494,6 +494,26 @@ impl LibraryConfig {
         self.sort_desc = false;
         self
     }
+
+    /// The config with `order` as the order of what its list holds, when that is `kind`:
+    /// its groups with headings on, its tracks with them off. Taking an order ends a sort
+    /// by likeness, as picking one in the panel does.
+    pub fn ordered(self, kind: Kind, order: &Order) -> Option<Self> {
+        let mut config = self.folded();
+        config.similar = None;
+
+        if grouping(config.headers, config.group_by).unwrap_or(Kind::Track) != kind {
+            return None;
+        }
+
+        if order.is_base() {
+            config.orders.remove(&kind);
+        } else {
+            config.orders.insert(kind, order.clone());
+        }
+
+        Some(config)
+    }
 }
 
 use crate::track_ui::track_columns::fold_row_height;

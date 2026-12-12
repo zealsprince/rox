@@ -804,8 +804,20 @@ impl SettingsWindow {
             _ => None,
         };
 
-        let signals = match self.pending.as_ref()? {
-            Pending::AddSignals { words, .. } => words.clone(),
+        let lines: Vec<SharedString> = match self.pending.as_ref()? {
+            Pending::AddSignals { words, .. } => {
+                words.iter().map(|word| word.clone().into()).collect()
+            }
+
+            Pending::ApplyOrder { kind, reach, .. } => vec![
+                rox_i18n::t!(
+                    "order-apply-kind",
+                    kind = saved_orders::kind_label(*kind).to_string()
+                ),
+                rox_i18n::t!("order-apply-open", count = reach.open),
+                rox_i18n::t!("order-apply-stored", count = reach.stored),
+            ],
+
             _ => Vec::new(),
         };
         let offer = matches!(self.pending.as_ref()?, Pending::AddSignals { .. });
@@ -1018,6 +1030,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::ApplyOrder { label, .. } => (
+                rox_i18n::t!("order-apply-title", order = label.to_string()),
+                rox_i18n::t!("order-apply-body"),
+                rox_i18n::t!("order-apply-all"),
+                None,
+            ),
             Pending::ClearListens => (
                 rox_i18n::t!("listens-clear-title"),
                 rox_i18n::t!(
@@ -1074,7 +1092,7 @@ impl SettingsWindow {
                                 .gap(tokens::SPACE_MD)
                                 .child(div().child(title))
                                 .child(line(body))
-                                .children(signals.into_iter().map(|word| line(word.into())))
+                                .children(lines.into_iter().map(line))
                                 .children(self.export_both_row(cx)),
                         },
                         div()
@@ -1172,6 +1190,10 @@ impl SettingsWindow {
             }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
+            Some(Pending::ApplyOrder { kind, order, .. }) => {
+                crate::workspace::order_all(kind, &order, cx);
+                cx.notify();
+            }
             Some(Pending::ClearListens) => {
                 let split = self.listens().imported > 0;
                 self.clear_listens(

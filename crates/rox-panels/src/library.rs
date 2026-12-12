@@ -2423,6 +2423,7 @@ impl LibraryPanel {
         let listed = delegate.listed();
         let order_control =
             cx.new(|cx| OrderControl::new(listed, Cut::of(listed), state.library.clone(), cx));
+        rox_panel_api::order::enlist(cx);
 
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)

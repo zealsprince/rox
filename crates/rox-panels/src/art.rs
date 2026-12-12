@@ -487,6 +487,8 @@ impl ArtPanel {
         });
         let order_control = cx
             .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
+        rox_panel_api::order::enlist(cx);
+
         let mut this = ArtPanel {
             state,
             config,

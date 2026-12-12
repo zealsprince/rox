@@ -373,6 +373,8 @@ impl ArtistGridPanel {
             let cut = config.group.cut();
             OrderControl::new(Kind::Artist, Some(cut), state.library.clone(), cx)
         });
+        rox_panel_api::order::enlist(cx);
+
         let mut this = ArtistGridPanel {
             state,
             config,

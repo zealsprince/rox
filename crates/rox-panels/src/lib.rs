@@ -17,6 +17,7 @@ pub mod library;
 pub mod lyrics;
 pub mod metadata;
 pub mod milkdrop;
+pub mod orders;
 pub mod oscilloscope;
 pub mod output;
 pub mod playlists;

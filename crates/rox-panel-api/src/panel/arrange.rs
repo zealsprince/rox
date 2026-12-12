@@ -743,6 +743,23 @@ pub fn dedup<V: PartialEq + Copy + 'static>(
     out
 }
 
+/// What an editor calls its two wells: the one holding what is placed, and the tray of
+/// what isn't.
+#[derive(Clone)]
+pub struct Captions {
+    pub placed: SharedString,
+    pub tray: SharedString,
+}
+
+impl Default for Captions {
+    fn default() -> Self {
+        Self {
+            placed: rox_i18n::t!("arrange-shown"),
+            tray: rox_i18n::t!("arrange-hidden"),
+        }
+    }
+}
+
 pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
     id: &'static str,
     registry: impl Into<Arrangement<V>>,
@@ -750,11 +767,25 @@ pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
     apply: impl Fn(&mut P, Vec<V>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    arrange_rows_editor(
+    arrange_editor_captioned(id, registry, items, Captions::default(), apply, cx)
+}
+
+/// [`arrange_editor`] for a list whose entries aren't shown or hidden, under its own
+/// captions.
+pub fn arrange_editor_captioned<P: 'static, V: PartialEq + Copy + 'static>(
+    id: &'static str,
+    registry: impl Into<Arrangement<V>>,
+    items: &[V],
+    captions: Captions,
+    apply: impl Fn(&mut P, Vec<V>, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Stateful<Div> {
+    rows_editor(
         id,
         registry,
         &[items.to_vec()],
         Some(1),
+        captions,
         move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
         cx,
     )
@@ -765,6 +796,18 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     registry: impl Into<Arrangement<V>>,
     rows: &[Vec<V>],
     max_rows: Option<usize>,
+    apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Stateful<Div> {
+    rows_editor(id, registry, rows, max_rows, Captions::default(), apply, cx)
+}
+
+fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
+    id: &'static str,
+    registry: impl Into<Arrangement<V>>,
+    rows: &[Vec<V>],
+    max_rows: Option<usize>,
+    captions: Captions,
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
@@ -1053,9 +1096,9 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
         .flex()
         .flex_col()
         .gap(tokens::SPACE_XS)
-        .child(caption(rox_i18n::t!("arrange-shown")))
+        .child(caption(captions.placed))
         .child(wells)
-        .child(caption(rox_i18n::t!("arrange-hidden")))
+        .child(caption(captions.tray))
         .child(tray)
 }
 

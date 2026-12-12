@@ -1424,6 +1424,10 @@ fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
         applied.push("tempo_analysis");
     }
 
+    if settings::orders::reseed(&edited.saved_orders, cx) {
+        applied.push("saved_orders");
+    }
+
     if crate::addons::readdress(&edited.addons_origin, cx) {
         applied.push("addons_origin");
     }

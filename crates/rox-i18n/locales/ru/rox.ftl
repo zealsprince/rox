@@ -2264,7 +2264,7 @@ workspace-restored-title = Возвращено «{ $name }»
 workspace-applied-body = Заменённый вид хранится до следующего применения.
 workspace-restore-previous = Вернуть прежний вид
 workspace-restore-earlier-failed = Не удалось вернуть этот макет
-settings-workspace-from-catalog = Из дополнений
+settings-workspace-from-addons = Из дополнений
 settings-workspace-update-available = Есть обновление
 settings-workspace-previous = Последнее применение заменило «{ $name }». Он хранится до следующего.
 settings-workspace-previous-unnamed = Последнее применение заменило вид без названия. Он хранится до следующего.
@@ -5474,78 +5474,78 @@ canvas-weight-targets = Цели рендера { $count }, { $megapixels } Мп
 canvas-weight-heavy-targets = Цели рендера: { $megapixels } Мп, больше, чем рисуется плавно
 canvas-weight-heavy-targets-following = Цели рендера: { $megapixels } Мп, больше, чем рисуется плавно. По элементу, не считаются, пока не рисуют: { $count }
 
-## Catalog
+## Add-ons
 
-catalog-window-title = Дополнения
-menu-catalog = Дополнения
-keymap-open-catalog = Дополнения
+addons-window-title = Дополнения
+menu-addons = Дополнения
+keymap-open-addons = Дополнения
     .description = Рабочие пространства, рендереры, плагины и объекты для установки
-catalog-placeholder = Поиск по названию, автору, описанию или тегу
-catalog-tab-workspaces = Рабочие пространства
-catalog-tab-plugins = Плагины
-catalog-tab-objects = Объекты
-catalog-tab-updates = Обновления
-catalog-kind-workspace = Рабочее пространство
-catalog-kind-plugin = Плагин
-catalog-kind-object = Объект
-catalog-loading = Загрузка дополнений...
-catalog-unreachable = Не удалось связаться с сервером дополнений
-catalog-saved-copy = Не удалось связаться с сервером дополнений, поэтому это копия, сохранённая в прошлый раз
-catalog-retry = Повторить
-catalog-empty = Здесь пока ничего нет
-catalog-none = В дополнениях ничего не найдено по запросу «{ $text }»
-catalog-more = Показаны первые { $shown }. Уточните поиск.
-catalog-pick = Выберите пакет, чтобы увидеть его здесь
-catalog-by = автор { $author }
-catalog-installed = Установлено
-catalog-install = Установить
-catalog-update = Обновить
-catalog-update-available = Доступно обновление
-catalog-cancel = Отмена
-catalog-downloading = { $done } из { $total }
-catalog-busy = Сначала устанавливается { $name }
-catalog-install-failed = Не удалось установить: { $reason }
-catalog-installed-quiet = Установлено и сохранено. Нет открытого окна rox, где это можно предложить.
-catalog-replace = Заменить
-catalog-keep-both = Оставить оба
-catalog-update-choice-workspace = Заменить перезапишет вашу копию. Оставить оба сохранит эту рядом с ней.
-catalog-update-choice-object = Заменить перезапишет вашу копию. Оставить оба сохранит эту рядом с ней. В обоих случаях её предложат поставить на холст как новую копию, а копии, уже стоящие на холсте, останутся как есть.
-catalog-object-updated = Обновлено, новую копию предложено поставить на холст. Копии, уже стоящие на нём, останутся как есть.
-catalog-replace-failed = Не удалось заменить, ваша копия не изменилась: { $reason }
-catalog-record-loading = Загрузка подробностей...
-catalog-record-failed = Не удалось загрузить подробности: { $reason }
-catalog-version = Версия
-catalog-published = Опубликовано
-catalog-license = Лицензия
-catalog-size = Размер
-catalog-tags = Теги
-catalog-needs = Требует
-catalog-homepage = Сайт
-catalog-notes = В этой версии
-catalog-link-unknown = В дополнениях нет пакета { $id }
-catalog-link-too-new = Для { $name } нужна более новая версия rox
-catalog-why-no-connection = нет соединения с сервером дополнений
-catalog-why-timed-out = сервер дополнений слишком долго не отвечал
-catalog-why-refused = сервер дополнений отклонил запрос ({ $status })
-catalog-why-redirected = сервер дополнений прислал перенаправление, а rox здесь перенаправлениям не следует
-catalog-why-too-large = ответ сервера дополнений больше, чем принимает rox
-catalog-why-wrong-size = размер загрузки не совпадает с указанным в дополнениях
-catalog-why-wrong-checksum = загрузка не совпадает с контрольной суммой из дополнений
-catalog-why-cancelled = установка отменена
-catalog-why-unreadable = ответ сервера дополнений не читается ({ $detail })
-catalog-why-no-index = дополнения ещё не загружены
-catalog-why-no-package = в дополнениях нет пакета { $id }
-catalog-why-too-new = нужен rox v{ $version } или новее
-catalog-why-busy = ещё идёт другая установка
-catalog-why-not-package = загрузка не является пакетом, который rox может прочитать ({ $detail })
-catalog-why-interrupted = установка остановилась, не завершившись
-catalog-updates-chip = { $count ->
+addons-placeholder = Поиск по названию, автору, описанию или тегу
+addons-tab-workspaces = Рабочие пространства
+addons-tab-plugins = Плагины
+addons-tab-objects = Объекты
+addons-tab-updates = Обновления
+addons-kind-workspace = Рабочее пространство
+addons-kind-plugin = Плагин
+addons-kind-object = Объект
+addons-loading = Загрузка дополнений...
+addons-unreachable = Не удалось связаться с сервером дополнений
+addons-saved-copy = Не удалось связаться с сервером дополнений, поэтому это копия, сохранённая в прошлый раз
+addons-retry = Повторить
+addons-empty = Здесь пока ничего нет
+addons-none = В дополнениях ничего не найдено по запросу «{ $text }»
+addons-more = Показаны первые { $shown }. Уточните поиск.
+addons-pick = Выберите пакет, чтобы увидеть его здесь
+addons-by = автор { $author }
+addons-installed = Установлено
+addons-install = Установить
+addons-update = Обновить
+addons-update-available = Доступно обновление
+addons-cancel = Отмена
+addons-downloading = { $done } из { $total }
+addons-busy = Сначала устанавливается { $name }
+addons-install-failed = Не удалось установить: { $reason }
+addons-installed-quiet = Установлено и сохранено. Нет открытого окна rox, где это можно предложить.
+addons-replace = Заменить
+addons-keep-both = Оставить оба
+addons-update-choice-workspace = Заменить перезапишет вашу копию. Оставить оба сохранит эту рядом с ней.
+addons-update-choice-object = Заменить перезапишет вашу копию. Оставить оба сохранит эту рядом с ней. В обоих случаях её предложат поставить на холст как новую копию, а копии, уже стоящие на холсте, останутся как есть.
+addons-object-updated = Обновлено, новую копию предложено поставить на холст. Копии, уже стоящие на нём, останутся как есть.
+addons-replace-failed = Не удалось заменить, ваша копия не изменилась: { $reason }
+addons-record-loading = Загрузка подробностей...
+addons-record-failed = Не удалось загрузить подробности: { $reason }
+addons-version = Версия
+addons-published = Опубликовано
+addons-license = Лицензия
+addons-size = Размер
+addons-tags = Теги
+addons-needs = Требует
+addons-homepage = Сайт
+addons-notes = В этой версии
+addons-link-unknown = В дополнениях нет пакета { $id }
+addons-link-too-new = Для { $name } нужна более новая версия rox
+addons-why-no-connection = нет соединения с сервером дополнений
+addons-why-timed-out = сервер дополнений слишком долго не отвечал
+addons-why-refused = сервер дополнений отклонил запрос ({ $status })
+addons-why-redirected = сервер дополнений прислал перенаправление, а rox здесь перенаправлениям не следует
+addons-why-too-large = ответ сервера дополнений больше, чем принимает rox
+addons-why-wrong-size = размер загрузки не совпадает с указанным в дополнениях
+addons-why-wrong-checksum = загрузка не совпадает с контрольной суммой из дополнений
+addons-why-cancelled = установка отменена
+addons-why-unreadable = ответ сервера дополнений не читается ({ $detail })
+addons-why-no-index = дополнения ещё не загружены
+addons-why-no-package = в дополнениях нет пакета { $id }
+addons-why-too-new = нужен rox v{ $version } или новее
+addons-why-busy = ещё идёт другая установка
+addons-why-not-package = загрузка не является пакетом, который rox может прочитать ({ $detail })
+addons-why-interrupted = установка остановилась, не завершившись
+addons-updates-chip = { $count ->
     [one] { $count } обновление дополнений
     [few] { $count } обновления дополнений
     [many] { $count } обновлений дополнений
    *[other] { $count } обновления дополнений
 }
-catalog-updates-chip-tip = Новые версии того, что установлено из дополнений
+addons-updates-chip-tip = Новые версии того, что установлено из дополнений
 
 canvas-look-hover = При наведении
 canvas-look-pressed = При нажатии
@@ -5645,70 +5645,70 @@ canvas-ease-default = По умолчанию ({ $ms } мс)
 canvas-ease-cut = Сразу
 canvas-ease-ms = { $ms } мс
 
-## Catalog: renderers, what a look needs, and the catalog's address
+## Add-ons: renderers, what a look needs, and the Add-ons address
 
-catalog-tab-renderers = Рендереры
-catalog-kind-renderer = Рендерер
-catalog-elsewhere = Дополнения на { $host }, заданы в настройках
-catalog-downloading-from = { $done } из { $total } с { $host }
-catalog-install-failed-from = Не удалось установить с { $host }: { $reason }
-catalog-installed-from-file = Установлено из файла
-catalog-why-not-a-package = загруженный файл не является пакетом, который rox может прочитать
-catalog-tier-sandboxed = В песочнице
-catalog-tier-network = В песочнице, пользуется сетью
-catalog-tier-folders = В песочнице, читает ваши папки
-catalog-tier-network-folders = В песочнице, пользуется сетью и вашими папками
-catalog-tier-unconfined = Работает с вашими правами
-catalog-tier-unknown = Не сообщает, в песочнице ли он
-catalog-tier-here = Здесь работает с вашими правами
-catalog-runs = Как он работает, по данным этого сервера дополнений
-catalog-runs-card = Его собственная карточка скажет, что он получит на этом компьютере, прежде чем вы его включите.
-catalog-runs-unknown = Дополнения не сообщают, работает ли он в песочнице, поэтому rox показывает его вместе с теми, что работают с вашими правами.
-catalog-hosts = { $count ->
+addons-tab-renderers = Рендереры
+addons-kind-renderer = Рендерер
+addons-elsewhere = Дополнения на { $host }, заданы в настройках
+addons-downloading-from = { $done } из { $total } с { $host }
+addons-install-failed-from = Не удалось установить с { $host }: { $reason }
+addons-installed-from-file = Установлено из файла
+addons-why-not-a-package = загруженный файл не является пакетом, который rox может прочитать
+addons-tier-sandboxed = В песочнице
+addons-tier-network = В песочнице, пользуется сетью
+addons-tier-folders = В песочнице, читает ваши папки
+addons-tier-network-folders = В песочнице, пользуется сетью и вашими папками
+addons-tier-unconfined = Работает с вашими правами
+addons-tier-unknown = Не сообщает, в песочнице ли он
+addons-tier-here = Здесь работает с вашими правами
+addons-runs = Как он работает, по данным этого сервера дополнений
+addons-runs-card = Его собственная карточка скажет, что он получит на этом компьютере, прежде чем вы его включите.
+addons-runs-unknown = Дополнения не сообщают, работает ли он в песочнице, поэтому rox показывает его вместе с теми, что работают с вашими правами.
+addons-hosts = { $count ->
     [one] Он называет { $count } хост: { $hosts }
     [few] Он называет { $count } хоста: { $hosts }
     [many] Он называет { $count } хостов: { $hosts }
    *[other] Он называет { $count } хоста: { $hosts }
 }
-catalog-hosts-more = { $hosts } и ещё { $more }
-catalog-loose-count = { $count ->
+addons-hosts-more = { $hosts } и ещё { $more }
+addons-loose-count = { $count ->
     [one] { $count } пакет здесь работает с вашими правами
     [few] { $count } пакета здесь работают с вашими правами
     [many] { $count } пакетов здесь работают с вашими правами
    *[other] { $count } пакета здесь работают с вашими правами
 }
-catalog-loose-held = { $count ->
+addons-loose-held = { $count ->
     [one] Подходит ещё { $count }, и он работает с вашими правами
     [few] Подходят ещё { $count }, и они работают с вашими правами
     [many] Подходят ещё { $count }, и они работают с вашими правами
    *[other] Подходят ещё { $count }, и они работают с вашими правами
 }
-catalog-loose-shown = { $count ->
+addons-loose-shown = { $count ->
     [one] Показан { $count } пакет, который работает с вашими правами
     [few] Показаны { $count } пакета, которые работают с вашими правами
     [many] Показаны { $count } пакетов, которые работают с вашими правами
    *[other] Показаны { $count } пакета, которые работают с вашими правами
 }
-catalog-loose-show = Показать
-catalog-loose-hide = Скрыть
-catalog-loose-only = Всё на этой вкладке работает с вашими правами
-catalog-none-sandboxed = Ничего в песочнице не найдено по запросу «{ $text }»
-catalog-no-sandbox-here = У rox нет песочницы на этой системе, поэтому здесь все они работают с вашими правами.
-catalog-source = Источник
-catalog-no-build = Нет сборки для этого компьютера
-catalog-no-build-why = Для этого компьютера, { $platform }, сборки нет. Есть сборки для { $platforms }.
-catalog-no-build-none = Для этого компьютера, { $platform }, сборки нет.
-catalog-no-build-count = { $count ->
+addons-loose-show = Показать
+addons-loose-hide = Скрыть
+addons-loose-only = Всё на этой вкладке работает с вашими правами
+addons-none-sandboxed = Ничего в песочнице не найдено по запросу «{ $text }»
+addons-no-sandbox-here = У rox нет песочницы на этой системе, поэтому здесь все они работают с вашими правами.
+addons-source = Источник
+addons-no-build = Нет сборки для этого компьютера
+addons-no-build-why = Для этого компьютера, { $platform }, сборки нет. Есть сборки для { $platforms }.
+addons-no-build-none = Для этого компьютера, { $platform }, сборки нет.
+addons-no-build-count = { $count ->
     [one] У { $count } пакета нет сборки для этого компьютера
     [few] У { $count } пакетов нет сборки для этого компьютера
     [many] У { $count } пакетов нет сборки для этого компьютера
    *[other] У { $count } пакета нет сборки для этого компьютера
 }
-catalog-update-wider-mark = Просит больше
-catalog-update-wider = Это обновление просит больше, чем ваша версия:
-catalog-wider-hosts = Больше хостов, чем у вашей версии
-catalog-update-changed = Это обновление меняет то, как он работает, но не получает доступа ни к чему новому. Ваша версия: { $was }
-catalog-update-uncompared = rox не может определить, как работает ваша версия, поэтому не может сказать, что меняет это обновление. Это скажет его карточка.
+addons-update-wider-mark = Просит больше
+addons-update-wider = Это обновление просит больше, чем ваша версия:
+addons-wider-hosts = Больше хостов, чем у вашей версии
+addons-update-changed = Это обновление меняет то, как он работает, но не получает доступа ни к чему новому. Ваша версия: { $was }
+addons-update-uncompared = rox не может определить, как работает ваша версия, поэтому не может сказать, что меняет это обновление. Это скажет его карточка.
 need-missing = { $kind ->
     [renderer] Рендерер { $name } не установлен
    *[plugin] Плагин { $name } не установлен
@@ -5742,10 +5742,10 @@ settings-plugins-standing-restarting = Завершился, запускает�
 settings-plugins-renderer-last-words = Последний вывод
 settings-plugins-card-ask-programs = Программы, которые он запускает, вне системных папок
 settings-plugins-card-programs-moved = Программа, которую он запускает, находится по другому пути, чем при последнем включении.
-settings-application-section-catalog = Дополнения
-settings-application-catalog-address = Адрес дополнений
+settings-application-section-addons = Дополнения
+settings-application-addons-address = Адрес дополнений
     .description = Откуда читают окно дополнений и его проверка обновлений. Оставьте пустым для собственного адреса rox. Установленное с одного адреса получает обновления только с него
-settings-application-catalog-address-refused = Адрес https только с хостом, например https://addons.example.org
+settings-application-addons-address-refused = Адрес https только с хостом, например https://addons.example.org
 track-info-scrobbles-need-account = Счётчики скробблов появятся, когда в «Настройки > { $page }» будет подключён аккаунт Last.fm
 track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»
 lastfm-pro-required-own = Last.fm отклоняет ваш API-ключ: аккаунту, которому принадлежит ключ, нужна подписка Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока у этого аккаунта нет Pro

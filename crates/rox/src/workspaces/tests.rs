@@ -1426,17 +1426,17 @@ fn a_replace_keeps_the_recorded_file_and_its_name() {
     let tmp = tempfile::tempdir().unwrap();
     let saved = scratch(&tmp, "replace-saved");
     let incoming = scratch(&tmp, "replace-incoming");
-    let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
+    let stored = versioned(&saved, "Add-ons Look.roxw", "Add-ons Look", "1");
 
     let download = versioned(&incoming, "download-0.roxw", "Renamed Look", "2");
     let bundle = replace_file(&download, &stored).unwrap();
-    assert_eq!(bundle.name, "Catalog Look");
+    assert_eq!(bundle.name, "Add-ons Look");
 
     let names: Vec<String> = saved_in(&saved).into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["Catalog Look"]);
+    assert_eq!(names, ["Add-ons Look"]);
 
     let read = roxw::read_bundle(&stored).unwrap();
-    assert_eq!(read.name, "Catalog Look");
+    assert_eq!(read.name, "Add-ons Look");
     assert_eq!(read.meta.version, "2");
 
     let _ = std::fs::remove_dir_all(&saved);
@@ -1449,8 +1449,8 @@ fn a_replace_whose_name_inside_points_elsewhere_takes_the_file_stem() {
     let saved = scratch(&tmp, "replace-stem");
     let incoming = scratch(&tmp, "replace-stem-incoming");
 
-    let stored = versioned(&saved, "Mine.roxw", "Catalog Look", "1");
-    let download = versioned(&incoming, "download-0.roxw", "Catalog Look", "2");
+    let stored = versioned(&saved, "Mine.roxw", "Add-ons Look", "1");
+    let download = versioned(&incoming, "download-0.roxw", "Add-ons Look", "2");
 
     assert_eq!(replace_file(&download, &stored).unwrap().name, "Mine");
     assert_eq!(roxw::read_bundle(&stored).unwrap().meta.version, "2");
@@ -1464,7 +1464,7 @@ fn a_replace_that_fails_its_check_leaves_the_old_file_as_it_was() {
     let tmp = tempfile::tempdir().unwrap();
     let saved = scratch(&tmp, "replace-fail");
     let incoming = scratch(&tmp, "replace-fail-incoming");
-    let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
+    let stored = versioned(&saved, "Add-ons Look.roxw", "Add-ons Look", "1");
     let before = std::fs::read(&stored).unwrap();
 
     let junk = incoming.join("download-0.roxw");
@@ -1494,15 +1494,15 @@ fn keep_both_stores_a_deduped_copy_and_leaves_the_old_file() {
     let tmp = tempfile::tempdir().unwrap();
     let saved = scratch(&tmp, "keep-both");
     let incoming = scratch(&tmp, "keep-both-incoming");
-    let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
+    let stored = versioned(&saved, "Add-ons Look.roxw", "Add-ons Look", "1");
     let before = std::fs::read(&stored).unwrap();
 
-    let download = versioned(&incoming, "download-0.roxw", "Catalog Look", "2");
+    let download = versioned(&incoming, "download-0.roxw", "Add-ons Look", "2");
     let bundle = import_file_in(&saved, &download).unwrap();
-    assert_eq!(bundle.name, "Catalog Look (2)");
+    assert_eq!(bundle.name, "Add-ons Look (2)");
 
     assert_eq!(std::fs::read(&stored).unwrap(), before);
-    let kept = roxw::read_bundle(&saved.join("Catalog Look (2).roxw")).unwrap();
+    let kept = roxw::read_bundle(&saved.join("Add-ons Look (2).roxw")).unwrap();
     assert_eq!(kept.meta.version, "2");
 
     let _ = std::fs::remove_dir_all(&saved);
@@ -2233,8 +2233,8 @@ mod hand_written {
 
     use super::super::reseed_hand_written;
 
-    /// Edits that change one thing from a base every other key already runs as. The catalog address
-    /// stays rox's own, since moving it reloads the catalog files in the data folder. The language
+    /// Edits that change one thing from a base every other key already runs as. The Add-ons address
+    /// stays rox's own, since moving it reloads the Add-ons files in the data folder. The language
     /// stays on choices that read as the source locale, so tests running beside these keep their
     /// strings. "System" would follow whatever the machine speaks.
     fn base(cx: &mut App) -> Settings {

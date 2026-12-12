@@ -419,7 +419,7 @@ struct SettingsWindow {
     ffmpeg_path: Entity<InputState>,
     ffmpeg_test: Option<Result<String, String>>,
     program_folders: plugins_page::ProgramFolders,
-    catalog_address: application_page::CatalogAddress,
+    addons_address: application_page::AddonsAddress,
     cjk_fonts_missing: bool,
     threshold_scrub: ScrubState,
     storage: Option<StorageInfo>,
@@ -853,8 +853,8 @@ impl SettingsWindow {
         });
         let program_folders =
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
-        let catalog_address =
-            application_page::CatalogAddress::new(&settings.catalog_origin, window, cx);
+        let addons_address =
+            application_page::AddonsAddress::new(&settings.addons_origin, window, cx);
 
         let discord_first_line = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1065,7 +1065,7 @@ impl SettingsWindow {
             ffmpeg_path,
             ffmpeg_test: None,
             program_folders,
-            catalog_address,
+            addons_address,
             cjk_fonts_missing: false,
             threshold_scrub: ScrubState::default(),
             storage: None,
@@ -1200,7 +1200,7 @@ impl SettingsWindow {
         self.commit_lastfm(cx);
         self.commit_plugin_config(cx);
         self.commit_program_folders(cx);
-        self.commit_catalog_address(cx);
+        self.commit_addons_address(cx);
 
         self.subsonic_commit(this, cx).unwrap_or(Task::ready(()))
     }
@@ -1217,7 +1217,7 @@ impl SettingsWindow {
 
         let saved = Settings::load();
         self.typed.follow_file(&saved, window, cx);
-        self.catalog_address.follow_file(&saved, window, cx);
+        self.addons_address.follow_file(&saved, window, cx);
         self.program_folders.follow_file(&saved, window, cx);
         self.follow_plugin_config(&saved, window, cx);
         self.follow_subsonic(&saved, window, cx);

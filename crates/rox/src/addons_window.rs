@@ -17,13 +17,13 @@ use rox_panel_api::spin::Spinner;
 use rox_core::fmt::fmt_bytes;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_net::sources::catalog::{self as wire, Index, Kind, Link, Record, Summary, Tier, is_slug};
+use rox_net::sources::addons::{self as wire, Index, Kind, Link, Record, Summary, Tier, is_slug};
 use rox_panel_api::panel;
 use rox_panel_api::toast::{self, Toast};
 use rox_plugins::sandbox::{Support, Unavailable};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
-use crate::catalog;
+use crate::addons;
 use crate::startup::updates::CURRENT;
 use rox_package::preview::Preview;
 use rox_panel_kit::PlaceholderKey as _;
@@ -70,12 +70,12 @@ const HOSTS_SHOWN: usize = 3;
 
 // ── Opening ──
 
-struct OpenCatalog {
+struct OpenAddons {
     window: AnyWindowHandle,
-    view: WeakEntity<CatalogWindow>,
+    view: WeakEntity<AddonsWindow>,
 }
 
-impl Global for OpenCatalog {}
+impl Global for OpenAddons {}
 
 pub(crate) fn open(cx: &mut App) {
     open_on(None, false, cx);
@@ -86,7 +86,7 @@ pub(crate) fn open_updates(cx: &mut App) {
 }
 
 pub(crate) fn refreshed(cx: &mut App) {
-    let Some(open) = cx.try_global::<OpenCatalog>() else {
+    let Some(open) = cx.try_global::<OpenAddons>() else {
         return;
     };
     let (handle, view) = (open.window, open.view.clone());
@@ -99,7 +99,7 @@ pub(crate) fn refreshed(cx: &mut App) {
 }
 
 pub(crate) fn origin_moved(cx: &mut App) {
-    let Some(open) = cx.try_global::<OpenCatalog>() else {
+    let Some(open) = cx.try_global::<OpenAddons>() else {
         return;
     };
     let (handle, view) = (open.window, open.view.clone());
@@ -125,7 +125,7 @@ pub(crate) fn open_link(link: &str, cx: &mut App) {
             false => "isn't one",
         };
         log::info!(
-            "catalog: dropped a link that {why} of rox://install/<kind>/<id>: {:?}",
+            "addons: dropped a link that {why} of rox://install/<kind>/<id>: {:?}",
             link.chars().take(80).collect::<String>()
         );
         return;
@@ -156,7 +156,7 @@ fn open_on(select: Option<String>, updates: bool, cx: &mut App) {
 }
 
 fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
-    if let Some(open) = cx.try_global::<OpenCatalog>() {
+    if let Some(open) = cx.try_global::<OpenAddons>() {
         let (handle, view) = (open.window, open.view.clone());
         let link = select.clone();
 
@@ -181,10 +181,10 @@ fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
 
     panel::open_child_window(
         cx,
-        || rox_i18n::t!("catalog-window-title"),
+        || rox_i18n::t!("addons-window-title"),
         bounds,
         Some(MIN_SIZE),
-        move |window, cx| cx.new(|cx| CatalogWindow::new(front, select, updates, window, cx)),
+        move |window, cx| cx.new(|cx| AddonsWindow::new(front, select, updates, window, cx)),
     );
 }
 
@@ -212,11 +212,11 @@ impl Tab {
 
     fn label(self) -> SharedString {
         match self {
-            Tab::Workspaces => rox_i18n::t!("catalog-tab-workspaces"),
-            Tab::Renderers => rox_i18n::t!("catalog-tab-renderers"),
-            Tab::Plugins => rox_i18n::t!("catalog-tab-plugins"),
-            Tab::Objects => rox_i18n::t!("catalog-tab-objects"),
-            Tab::Updates => rox_i18n::t!("catalog-tab-updates"),
+            Tab::Workspaces => rox_i18n::t!("addons-tab-workspaces"),
+            Tab::Renderers => rox_i18n::t!("addons-tab-renderers"),
+            Tab::Plugins => rox_i18n::t!("addons-tab-plugins"),
+            Tab::Objects => rox_i18n::t!("addons-tab-objects"),
+            Tab::Updates => rox_i18n::t!("addons-tab-updates"),
         }
     }
 }
@@ -403,7 +403,7 @@ fn listing(index: Index) -> Listing {
 
     for summary in &index.packages {
         let entry = entry(summary);
-        if catalog::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
+        if addons::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
             listing.too_new.insert(entry.key, entry.name);
             continue;
         }
@@ -411,9 +411,9 @@ fn listing(index: Index) -> Listing {
         listing.entries.push(entry);
     }
 
-    listing.installed = catalog::installed()
+    listing.installed = addons::installed()
         .into_iter()
-        .filter(|record| catalog::from_here(record) && catalog::on_disk(record))
+        .filter(|record| addons::from_here(record) && addons::on_disk(record))
         .map(|installed| installed.key())
         .collect();
     listing.from_file = listing
@@ -422,13 +422,13 @@ fn listing(index: Index) -> Listing {
         .filter(|entry| !listing.installed.contains(&entry.key) && from_a_file(entry))
         .map(|entry| entry.key.clone())
         .collect();
-    let updates = catalog::updates();
-    listing.asking = catalog::asking(&updates);
+    let updates = addons::updates();
+    listing.asking = addons::asking(&updates);
     listing.was = updates
         .iter()
         .filter(|summary| summary.tier.is_some())
         .map(|summary| {
-            let tier = catalog::installed_tier(summary.kind, &summary.id);
+            let tier = addons::installed_tier(summary.kind, &summary.id);
             (summary.key(), tier)
         })
         .collect();
@@ -438,7 +438,7 @@ fn listing(index: Index) -> Listing {
         Support::Sandbox { gaps, .. } => (None, gaps.hosts),
         Support::Unavailable(why) => (Some(why), false),
     };
-    listing.platform = catalog::platform();
+    listing.platform = addons::platform();
 
     listing.found = listing
         .entries
@@ -531,44 +531,44 @@ fn line(text: &str, max: usize) -> String {
     rox_package::text::plain(text, max, false)
 }
 
-fn why(problem: &catalog::Problem) -> SharedString {
-    use catalog::Problem;
+fn why(problem: &addons::Problem) -> SharedString {
+    use addons::Problem;
     use rox_net::download::Failure;
 
     let detail = |text: &str| line(text, REASON_MAX);
     match problem {
         Problem::Net(failure) => match failure {
-            Failure::NoConnection => rox_i18n::t!("catalog-why-no-connection"),
-            Failure::TimedOut => rox_i18n::t!("catalog-why-timed-out"),
+            Failure::NoConnection => rox_i18n::t!("addons-why-no-connection"),
+            Failure::TimedOut => rox_i18n::t!("addons-why-timed-out"),
             Failure::Refused(status) => {
-                rox_i18n::t!("catalog-why-refused", status = u64::from(*status))
+                rox_i18n::t!("addons-why-refused", status = u64::from(*status))
             }
-            Failure::Redirected(_) => rox_i18n::t!("catalog-why-redirected"),
-            Failure::OverCap(_) => rox_i18n::t!("catalog-why-too-large"),
+            Failure::Redirected(_) => rox_i18n::t!("addons-why-redirected"),
+            Failure::OverCap(_) => rox_i18n::t!("addons-why-too-large"),
             Failure::SizeOffered { .. } | Failure::RanPast(_) | Failure::Short { .. } => {
-                rox_i18n::t!("catalog-why-wrong-size")
+                rox_i18n::t!("addons-why-wrong-size")
             }
-            Failure::WrongChecksum { .. } => rox_i18n::t!("catalog-why-wrong-checksum"),
-            Failure::Cancelled => rox_i18n::t!("catalog-why-cancelled"),
+            Failure::WrongChecksum { .. } => rox_i18n::t!("addons-why-wrong-checksum"),
+            Failure::Cancelled => rox_i18n::t!("addons-why-cancelled"),
             Failure::Unreadable(text) => {
-                rox_i18n::t!("catalog-why-unreadable", detail = detail(text))
+                rox_i18n::t!("addons-why-unreadable", detail = detail(text))
             }
             Failure::BadChecksum | Failure::Other(_) => detail(&failure.to_string()).into(),
         },
-        Problem::NoIndex => rox_i18n::t!("catalog-why-no-index"),
-        Problem::NoSuchPackage(id) => rox_i18n::t!("catalog-why-no-package", id = id.clone()),
+        Problem::NoIndex => rox_i18n::t!("addons-why-no-index"),
+        Problem::NoSuchPackage(id) => rox_i18n::t!("addons-why-no-package", id = id.clone()),
         Problem::TooNew { need, .. } => {
-            rox_i18n::t!("catalog-why-too-new", version = need.to_string())
+            rox_i18n::t!("addons-why-too-new", version = need.to_string())
         }
-        Problem::Busy(_) => rox_i18n::t!("catalog-why-busy"),
+        Problem::Busy(_) => rox_i18n::t!("addons-why-busy"),
         Problem::Package(text) if text == rox_package::NOT_A_PACKAGE => {
-            rox_i18n::t!("catalog-why-not-a-package")
+            rox_i18n::t!("addons-why-not-a-package")
         }
         Problem::Package(text) if rox_plugins::kind::refused(text).is_some() => {
             crate::documents::package_reason(text)
         }
-        Problem::Package(text) => rox_i18n::t!("catalog-why-not-package", detail = detail(text)),
-        Problem::Interrupted(_) => rox_i18n::t!("catalog-why-interrupted"),
+        Problem::Package(text) => rox_i18n::t!("addons-why-not-package", detail = detail(text)),
+        Problem::Interrupted(_) => rox_i18n::t!("addons-why-interrupted"),
         Problem::Other(text) => detail(text).into(),
     }
 }
@@ -595,10 +595,10 @@ fn kind_icon(kind: Kind) -> &'static str {
 
 pub(crate) fn kind_label(kind: Kind) -> SharedString {
     match kind {
-        Kind::Workspace => rox_i18n::t!("catalog-kind-workspace"),
-        Kind::Renderer => rox_i18n::t!("catalog-kind-renderer"),
-        Kind::Plugin => rox_i18n::t!("catalog-kind-plugin"),
-        Kind::Object | Kind::Unknown => rox_i18n::t!("catalog-kind-object"),
+        Kind::Workspace => rox_i18n::t!("addons-kind-workspace"),
+        Kind::Renderer => rox_i18n::t!("addons-kind-renderer"),
+        Kind::Plugin => rox_i18n::t!("addons-kind-plugin"),
+        Kind::Object | Kind::Unknown => rox_i18n::t!("addons-kind-object"),
     }
 }
 
@@ -622,7 +622,7 @@ enum Outcome {
 
 // ── The window ──
 
-struct CatalogWindow {
+struct AddonsWindow {
     player: Option<EntityId>,
     art: Option<Entity<NowPlayingArt>>,
     backdrop: WindowBackdrop,
@@ -656,7 +656,7 @@ struct CatalogWindow {
     _art_changed: Option<Subscription>,
 }
 
-impl CatalogWindow {
+impl AddonsWindow {
     fn new(
         front: Option<(EntityId, Entity<NowPlayingArt>)>,
         link: Option<String>,
@@ -665,7 +665,7 @@ impl CatalogWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let find = cx.new(|cx| {
-            InputState::new(window, cx).placeholder_key("catalog-placeholder", window, cx)
+            InputState::new(window, cx).placeholder_key("addons-placeholder", window, cx)
         });
         window.focus(&find.focus_handle(cx));
 
@@ -685,12 +685,12 @@ impl CatalogWindow {
             .map(|art| cx.observe(art, |_, _, cx| cx.notify()));
 
         let view = cx.weak_entity();
-        cx.set_global(OpenCatalog {
+        cx.set_global(OpenAddons {
             window: window.window_handle(),
             view,
         });
 
-        let mut this = CatalogWindow {
+        let mut this = AddonsWindow {
             player,
             art,
             backdrop: WindowBackdrop::default(),
@@ -718,7 +718,7 @@ impl CatalogWindow {
             outcome: None,
             cancelled: None,
             polling: false,
-            elsewhere: catalog::elsewhere(),
+            elsewhere: addons::elsewhere(),
             focus: cx.focus_handle(),
             _find_events,
             _art_changed,
@@ -727,7 +727,7 @@ impl CatalogWindow {
         this.load_saved(window, cx);
         this.refresh(window, cx);
 
-        if catalog::running(cx).is_some() {
+        if addons::running(cx).is_some() {
             this.poll_install(cx);
         }
 
@@ -740,7 +740,7 @@ impl CatalogWindow {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { catalog::load().map(listing) })
+                .spawn(async move { addons::load().map(listing) })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -764,7 +764,7 @@ impl CatalogWindow {
         self.failed = None;
         cx.notify();
 
-        let refreshing = catalog::refresh(cx);
+        let refreshing = addons::refresh(cx);
         cx.spawn_in(window, async move |this, cx| {
             let fetched = refreshing.await;
             let fetched = cx
@@ -790,7 +790,7 @@ impl CatalogWindow {
                         }
                     }
                     Err(reason) => {
-                        log::warn!("catalog: refreshing: {reason}");
+                        log::warn!("addons: refreshing: {reason}");
                         this.failed = Some(why(&reason));
                         this.settle_link(true, window, cx);
                     }
@@ -830,7 +830,7 @@ impl CatalogWindow {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { catalog::load().map(listing) })
+                .spawn(async move { addons::load().map(listing) })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -855,7 +855,7 @@ impl CatalogWindow {
         self.previews.clear();
         self.queue.clear();
         self.outcome = None;
-        self.elsewhere = catalog::elsewhere();
+        self.elsewhere = addons::elsewhere();
         self.refilter(cx);
         self.load_saved(window, cx);
         self.refresh(window, cx);
@@ -917,8 +917,8 @@ impl CatalogWindow {
 
         self.link = None;
         let message = match listing.too_new.get(&key) {
-            Some(name) => rox_i18n::t!("catalog-link-too-new", name = name.clone()),
-            None => rox_i18n::t!("catalog-link-unknown", id = key),
+            Some(name) => rox_i18n::t!("addons-link-too-new", name = name.clone()),
+            None => rox_i18n::t!("addons-link-unknown", id = key),
         };
         Toast::new(panel::Tone::Info, message).show(window, cx);
     }
@@ -1016,7 +1016,7 @@ impl CatalogWindow {
         };
 
         self.cards.insert(id.clone(), Card::Loading);
-        let fetching = catalog::fetch_record(kind, &package, cx);
+        let fetching = addons::fetch_record(kind, &package, cx);
 
         cx.spawn(async move |this, cx| {
             let fetched = fetching.await;
@@ -1034,9 +1034,9 @@ impl CatalogWindow {
                         Card::Ready(detail)
                     }
                     Err(reason) => {
-                        log::warn!("catalog: record {id}: {reason}");
+                        log::warn!("addons: record {id}: {reason}");
                         Card::Failed(rox_i18n::t!(
-                            "catalog-record-failed",
+                            "addons-record-failed",
                             reason = why(&reason).to_string()
                         ))
                     }
@@ -1074,7 +1074,7 @@ impl CatalogWindow {
                     .spawn({
                         let path = path.clone();
                         async move {
-                            catalog::preview(&path).and_then(|bytes| {
+                            addons::preview(&path).and_then(|bytes| {
                                 crate::previews::render_image(&bytes, Some(BANNER_SIDE))
                             })
                         }
@@ -1087,7 +1087,7 @@ impl CatalogWindow {
                     let shot = match decoded {
                         Ok(image) => Shot::Ready(image),
                         Err(e) => {
-                            log::info!("catalog: preview {path}: {e}");
+                            log::info!("addons: preview {path}: {e}");
                             Shot::Failed
                         }
                     };
@@ -1104,7 +1104,7 @@ impl CatalogWindow {
 
     // ── Install ──
 
-    fn install(&mut self, id: String, choice: catalog::Choice, cx: &mut Context<Self>) {
+    fn install(&mut self, id: String, choice: addons::Choice, cx: &mut Context<Self>) {
         self.outcome = None;
         self.cancelled = None;
 
@@ -1116,7 +1116,7 @@ impl CatalogWindow {
                 .as_ref()
                 .is_some_and(|listing| listing.updates.contains(&id));
 
-        let installing = catalog::install(&id, choice, cx);
+        let installing = addons::install(&id, choice, cx);
         self.poll_install(cx);
         cx.notify();
 
@@ -1145,16 +1145,16 @@ impl CatalogWindow {
                     Err(reason) => {
                         let reason = why(&reason).to_string();
                         let said = match choice {
-                            catalog::Choice::Replace => {
-                                rox_i18n::t!("catalog-replace-failed", reason = reason)
+                            addons::Choice::Replace => {
+                                rox_i18n::t!("addons-replace-failed", reason = reason)
                             }
-                            catalog::Choice::KeepBoth => match &this.elsewhere {
+                            addons::Choice::KeepBoth => match &this.elsewhere {
                                 Some(host) => rox_i18n::t!(
-                                    "catalog-install-failed-from",
+                                    "addons-install-failed-from",
                                     host = host.as_str(),
                                     reason = reason
                                 ),
-                                None => rox_i18n::t!("catalog-install-failed", reason = reason),
+                                None => rox_i18n::t!("addons-install-failed", reason = reason),
                             },
                         };
                         this.outcome = Some((id, Outcome::Failed(said)));
@@ -1168,11 +1168,11 @@ impl CatalogWindow {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, _)) = catalog::running(cx) {
+        if let Some((id, _)) = addons::running(cx) {
             self.cancelled = Some(id);
         }
 
-        catalog::cancel(cx);
+        addons::cancel(cx);
         cx.notify();
     }
 
@@ -1188,7 +1188,7 @@ impl CatalogWindow {
 
                 let live = this.update(cx, |_, cx| {
                     cx.notify();
-                    catalog::running(cx).is_some()
+                    addons::running(cx).is_some()
                 });
                 if !matches!(live, Ok(true)) {
                     break;
@@ -1220,7 +1220,7 @@ impl CatalogWindow {
                     .text_xs()
                     .text_color(palette::text_muted())
                     .child(Icon::default().path(icons::GLOBE).xsmall())
-                    .child(rox_i18n::t!("catalog-elsewhere", host = host.clone()))
+                    .child(rox_i18n::t!("addons-elsewhere", host = host.clone()))
             }))
     }
 
@@ -1268,16 +1268,16 @@ impl CatalogWindow {
                         .min_w_0()
                         .text_xs()
                         .text_color(palette::text())
-                        .child(rox_i18n::t!("catalog-saved-copy")),
+                        .child(rox_i18n::t!("addons-saved-copy")),
                 )
                 .child(self.retry_button(cx)),
         )
     }
 
     fn retry_button(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("catalog-retry")
+        Button::new("addons-retry")
             .icon(Icon::default().path(icons::REFRESH_CW))
-            .label(rox_i18n::t!("catalog-retry"))
+            .label(rox_i18n::t!("addons-retry"))
             .small()
             .outline()
             .disabled(self.refreshing)
@@ -1301,7 +1301,7 @@ impl CatalogWindow {
 
     fn nothing_yet(&self, cx: &mut Context<Self>) -> Div {
         if let Some(reason) = self.failed.clone() {
-            return Self::centered(rox_i18n::t!("catalog-unreachable"))
+            return Self::centered(rox_i18n::t!("addons-unreachable"))
                 .child(
                     div()
                         .max_w(px(420.))
@@ -1321,7 +1321,7 @@ impl CatalogWindow {
             .text_sm()
             .text_color(palette::text_muted())
             .child(Spinner::new())
-            .child(rox_i18n::t!("catalog-loading"))
+            .child(rox_i18n::t!("addons-loading"))
     }
 
     fn list(&self, listing: &Listing, cx: &mut Context<Self>) -> Div {
@@ -1340,10 +1340,10 @@ impl CatalogWindow {
 
         if self.shown.is_empty() {
             let said = match (self.query.is_empty(), self.loose > 0) {
-                (true, false) => rox_i18n::t!("catalog-empty"),
-                (true, true) => rox_i18n::t!("catalog-loose-only"),
-                (false, false) => rox_i18n::t!("catalog-none", text = self.query.clone()),
-                (false, true) => rox_i18n::t!("catalog-none-sandboxed", text = self.query.clone()),
+                (true, false) => rox_i18n::t!("addons-empty"),
+                (true, true) => rox_i18n::t!("addons-loose-only"),
+                (false, false) => rox_i18n::t!("addons-none", text = self.query.clone()),
+                (false, true) => rox_i18n::t!("addons-none-sandboxed", text = self.query.clone()),
             };
             let mut empty = Self::centered(said);
             if self.loose > 0 && listing.unavailable.is_some() {
@@ -1352,7 +1352,7 @@ impl CatalogWindow {
                         .max_w(px(320.))
                         .text_xs()
                         .text_color(palette::text_faint())
-                        .child(rox_i18n::t!("catalog-no-sandbox-here")),
+                        .child(rox_i18n::t!("addons-no-sandbox-here")),
                 );
             }
 
@@ -1375,20 +1375,20 @@ impl CatalogWindow {
         };
         if self.matched > self.shown.len() {
             rows.push(footnote(rox_i18n::t!(
-                "catalog-more",
+                "addons-more",
                 shown = self.shown.len()
             )));
         }
         if self.no_build > 0 {
             rows.push(footnote(rox_i18n::t!(
-                "catalog-no-build-count",
+                "addons-no-build-count",
                 count = self.no_build
             )));
         }
 
         column.child(
             div()
-                .id("catalog-list")
+                .id("addons-list")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -1406,18 +1406,18 @@ impl CatalogWindow {
         let showing = self.show_loose.contains(&self.tab);
         let (said, label, icon) = match showing {
             true => (
-                rox_i18n::t!("catalog-loose-shown", count = self.loose),
-                rox_i18n::t!("catalog-loose-hide"),
+                rox_i18n::t!("addons-loose-shown", count = self.loose),
+                rox_i18n::t!("addons-loose-hide"),
                 icons::EYE_OFF,
             ),
             false if !self.query.is_empty() && self.held > 0 => (
-                rox_i18n::t!("catalog-loose-held", count = self.held),
-                rox_i18n::t!("catalog-loose-show"),
+                rox_i18n::t!("addons-loose-held", count = self.held),
+                rox_i18n::t!("addons-loose-show"),
                 icons::EYE,
             ),
             false => (
-                rox_i18n::t!("catalog-loose-count", count = self.loose),
-                rox_i18n::t!("catalog-loose-show"),
+                rox_i18n::t!("addons-loose-count", count = self.loose),
+                rox_i18n::t!("addons-loose-show"),
                 icons::EYE,
             ),
         };
@@ -1448,7 +1448,7 @@ impl CatalogWindow {
                         .child(said),
                 )
                 .child(
-                    Button::new("catalog-loose")
+                    Button::new("addons-loose")
                         .icon(Icon::default().path(icon))
                         .label(label)
                         .xsmall()
@@ -1469,7 +1469,7 @@ impl CatalogWindow {
         let id = entry.key.clone();
 
         div()
-            .id(("catalog-row", ix))
+            .id(("addons-row", ix))
             .flex()
             .items_center()
             .gap(tokens::SPACE_SM)
@@ -1528,7 +1528,7 @@ impl CatalogWindow {
                                 .truncate()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(rox_i18n::t!("catalog-by", author = entry.author.clone())),
+                                .child(rox_i18n::t!("addons-by", author = entry.author.clone())),
                         )
                     })
                     .child(
@@ -1569,7 +1569,7 @@ impl CatalogWindow {
 
         let Some(entry) = self.selected.as_deref().and_then(|id| self.entry(id)) else {
             return pane
-                .child(Self::centered(rox_i18n::t!("catalog-pick")))
+                .child(Self::centered(rox_i18n::t!("addons-pick")))
                 .into_any_element();
         };
         let card = self.cards.get(&entry.key);
@@ -1612,7 +1612,7 @@ impl CatalogWindow {
                     .text_color(palette::text_muted())
                     .child(kind_label(entry.kind))
                     .when(!entry.author.is_empty(), |d| {
-                        d.child(rox_i18n::t!("catalog-by", author = entry.author.clone()))
+                        d.child(rox_i18n::t!("addons-by", author = entry.author.clone()))
                     }),
             )
             .child(self.action(entry, cx));
@@ -1646,7 +1646,7 @@ impl CatalogWindow {
                     .text_xs()
                     .text_color(palette::text_muted())
                     .child(Spinner::new())
-                    .child(rox_i18n::t!("catalog-record-loading")),
+                    .child(rox_i18n::t!("addons-record-loading")),
             ),
             Some(Card::Failed(line)) => page.child(
                 div()
@@ -1667,7 +1667,7 @@ impl CatalogWindow {
                         .pt(tokens::SPACE_SM)
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("catalog-notes")),
+                        .child(rox_i18n::t!("addons-notes")),
                 )
                 .child(
                     div()
@@ -1679,7 +1679,7 @@ impl CatalogWindow {
 
         pane.child(
             div()
-                .id("catalog-detail")
+                .id("addons-detail")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -1689,14 +1689,14 @@ impl CatalogWindow {
     }
 
     fn banner(&self, previews: &[Preview], entry: &Entry) -> Option<Div> {
-        let set = crate::previews::Set::of_catalog(&entry.name, previews)?;
+        let set = crate::previews::Set::of_addons(&entry.name, previews)?;
         let first = set.first();
         let kind = entry.kind;
 
         let clickable = |index: usize, picture: Div| {
             let set = set.clone();
             div()
-                .id(("catalog-preview", index))
+                .id(("addons-preview", index))
                 .cursor_pointer()
                 .child(picture)
                 .on_click(move |_, _, cx| crate::previews::open(set.clone(), index, cx))
@@ -1757,7 +1757,7 @@ impl CatalogWindow {
         let installed = listing.is_some_and(|listing| listing.installed.contains(&entry.key));
         let update = listing.is_some_and(|listing| listing.updates.contains(&entry.key));
         let asking = listing.is_some_and(|listing| listing.asking.contains(&entry.key));
-        let running = catalog::running(cx);
+        let running = addons::running(cx);
 
         match &running {
             Some((key, progress)) if *key == entry.key => {
@@ -1780,22 +1780,22 @@ impl CatalogWindow {
                                 .text_color(palette::text_muted())
                                 .child(match &self.elsewhere {
                                     Some(host) => rox_i18n::t!(
-                                        "catalog-downloading-from",
+                                        "addons-downloading-from",
                                         done = fmt_bytes(progress.done()),
                                         total = fmt_bytes(progress.total()),
                                         host = host.as_str()
                                     ),
                                     None => rox_i18n::t!(
-                                        "catalog-downloading",
+                                        "addons-downloading",
                                         done = fmt_bytes(progress.done()),
                                         total = fmt_bytes(progress.total())
                                     ),
                                 }),
                         )
                         .child(
-                            Button::new("catalog-cancel")
+                            Button::new("addons-cancel")
                                 .icon(Icon::default().path(icons::STOP))
-                                .label(rox_i18n::t!("catalog-cancel"))
+                                .label(rox_i18n::t!("addons-cancel"))
                                 .small()
                                 .outline()
                                 .disabled(stopping)
@@ -1825,8 +1825,8 @@ impl CatalogWindow {
                 };
 
                 let explained = match entry.kind {
-                    Kind::Object => rox_i18n::t!("catalog-update-choice-object"),
-                    _ => rox_i18n::t!("catalog-update-choice-workspace"),
+                    Kind::Object => rox_i18n::t!("addons-update-choice-object"),
+                    _ => rox_i18n::t!("addons-update-choice-workspace"),
                 };
 
                 column = column
@@ -1836,16 +1836,16 @@ impl CatalogWindow {
                             .flex_wrap()
                             .gap(tokens::SPACE_XS)
                             .child(button(
-                                "catalog-replace",
+                                "addons-replace",
                                 icons::REFRESH_CW,
-                                rox_i18n::t!("catalog-replace"),
-                                catalog::Choice::Replace,
+                                rox_i18n::t!("addons-replace"),
+                                addons::Choice::Replace,
                             ))
                             .child(button(
-                                "catalog-keep-both",
+                                "addons-keep-both",
                                 icons::COPY,
-                                rox_i18n::t!("catalog-keep-both"),
-                                catalog::Choice::KeepBoth,
+                                rox_i18n::t!("addons-keep-both"),
+                                addons::Choice::KeepBoth,
                             )),
                     )
                     .child(
@@ -1859,23 +1859,23 @@ impl CatalogWindow {
 
             _ => {
                 let label = if update {
-                    rox_i18n::t!("catalog-update")
+                    rox_i18n::t!("addons-update")
                 } else {
-                    rox_i18n::t!("catalog-install")
+                    rox_i18n::t!("addons-install")
                 };
                 let id = entry.key.clone();
                 let unbuilt = listing.filter(|listing| !builds_here(entry, &listing.platform));
 
                 column = column.child(
                     div().flex().child(
-                        Button::new("catalog-install")
+                        Button::new("addons-install")
                             .icon(Icon::default().path(icons::DOWNLOAD))
                             .label(label)
                             .small()
                             .outline()
                             .disabled(running.is_some() || unbuilt.is_some())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.install(id.clone(), catalog::Choice::KeepBoth, cx)
+                                this.install(id.clone(), addons::Choice::KeepBoth, cx)
                             })),
                     ),
                 );
@@ -1890,11 +1890,11 @@ impl CatalogWindow {
                         .collect::<Vec<_>>();
                     let said = match builds.is_empty() {
                         true => rox_i18n::t!(
-                            "catalog-no-build-none",
+                            "addons-no-build-none",
                             platform = platform_name(&listing.platform)
                         ),
                         false => rox_i18n::t!(
-                            "catalog-no-build-why",
+                            "addons-no-build-why",
                             platform = platform_name(&listing.platform),
                             platforms = builds.join(", ")
                         ),
@@ -1914,7 +1914,7 @@ impl CatalogWindow {
                         div()
                             .text_xs()
                             .text_color(palette::text_muted())
-                            .child(rox_i18n::t!("catalog-installed-from-file")),
+                            .child(rox_i18n::t!("addons-installed-from-file")),
                     );
                 }
             }
@@ -1931,13 +1931,13 @@ impl CatalogWindow {
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("catalog-installed-quiet")),
+                    .child(rox_i18n::t!("addons-installed-quiet")),
             ),
             Some((key, Outcome::ObjectUpdated)) if *key == entry.key => column.child(
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("catalog-object-updated")),
+                    .child(rox_i18n::t!("addons-object-updated")),
             ),
             _ => column,
         }
@@ -1949,7 +1949,7 @@ impl CatalogWindow {
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("catalog-busy", name = other.name.clone())),
+                    .child(rox_i18n::t!("addons-busy", name = other.name.clone())),
             ),
             None => column,
         }
@@ -1957,7 +1957,7 @@ impl CatalogWindow {
 
     fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let listed = self.entry(id).cloned();
-        let need = crate::needs::for_catalog(id);
+        let need = crate::needs::for_addons(id);
 
         let Some(need) = need else {
             let name = match &listed {
@@ -1972,27 +1972,27 @@ impl CatalogWindow {
         };
 
         let button = match (&need.act, &listed) {
-            (Some(crate::needs::Act::Catalog(_)), Some(listed)) => {
+            (Some(crate::needs::Act::Addons(_)), Some(listed)) => {
                 let package = listed.key.clone();
                 let unbuilt = self
                     .listing
                     .as_ref()
                     .is_some_and(|listing| !builds_here(listed, &listing.platform));
                 Some(
-                    Button::new(SharedString::from(format!("catalog-need-{package}")))
+                    Button::new(SharedString::from(format!("addons-need-{package}")))
                         .icon(Icon::default().path(icons::DOWNLOAD))
-                        .label(rox_i18n::t!("catalog-install"))
+                        .label(rox_i18n::t!("addons-install"))
                         .xsmall()
                         .outline()
-                        .disabled(catalog::running(cx).is_some() || unbuilt)
+                        .disabled(addons::running(cx).is_some() || unbuilt)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.install(package.clone(), catalog::Choice::KeepBoth, cx)
+                            this.install(package.clone(), addons::Choice::KeepBoth, cx)
                         }))
                         .into_any_element(),
                 )
             }
 
-            (Some(crate::needs::Act::Catalog(_)), None) | (None, _) => None,
+            (Some(crate::needs::Act::Addons(_)), None) | (None, _) => None,
 
             (Some(act), _) => Some(crate::needs::button(act, id)),
         };
@@ -2032,7 +2032,7 @@ impl CatalogWindow {
             .gap(tokens::SPACE_SM)
             .child(SharedString::from(entry.source.clone()))
             .child(
-                Button::new("catalog-copy-source")
+                Button::new("addons-copy-source")
                     .icon(Icon::default().path(icons::COPY))
                     .label(rox_i18n::t!("settings-common-copy"))
                     .xsmall()
@@ -2052,17 +2052,17 @@ impl CatalogWindow {
         let mut facts: Vec<(SharedString, AnyElement)> = Vec::new();
 
         if !entry.version.is_empty() {
-            facts.push((rox_i18n::t!("catalog-version"), text(entry.version.clone())));
+            facts.push((rox_i18n::t!("addons-version"), text(entry.version.clone())));
         }
         if let Some(published) = detail.map(|d| &d.published).filter(|p| !p.is_empty()) {
-            facts.push((rox_i18n::t!("catalog-published"), text(published.clone())));
+            facts.push((rox_i18n::t!("addons-published"), text(published.clone())));
         }
         if !entry.license.is_empty() {
-            facts.push((rox_i18n::t!("catalog-license"), text(entry.license.clone())));
+            facts.push((rox_i18n::t!("addons-license"), text(entry.license.clone())));
         }
-        facts.push((rox_i18n::t!("catalog-size"), text(fmt_bytes(entry.bytes))));
+        facts.push((rox_i18n::t!("addons-size"), text(fmt_bytes(entry.bytes))));
         if !entry.tags.is_empty() {
-            facts.push((rox_i18n::t!("catalog-tags"), text(entry.tags.join(", "))));
+            facts.push((rox_i18n::t!("addons-tags"), text(entry.tags.join(", "))));
         }
 
         if !entry.requires.is_empty() {
@@ -2072,7 +2072,7 @@ impl CatalogWindow {
                 .map(|id| self.needed(id, cx))
                 .collect();
             facts.push((
-                rox_i18n::t!("catalog-needs"),
+                rox_i18n::t!("addons-needs"),
                 div()
                     .flex()
                     .flex_col()
@@ -2109,11 +2109,11 @@ impl CatalogWindow {
         }
 
         if !entry.source.is_empty() {
-            facts.push((rox_i18n::t!("catalog-source"), self.source(entry, cx)));
+            facts.push((rox_i18n::t!("addons-source"), self.source(entry, cx)));
         }
 
         if let Some(homepage) = detail.and_then(|d| d.homepage.clone()) {
-            facts.push((rox_i18n::t!("catalog-homepage"), link_view(homepage)));
+            facts.push((rox_i18n::t!("addons-homepage"), link_view(homepage)));
         }
 
         div()
@@ -2168,18 +2168,18 @@ fn row_mark(icon: &'static str, label: SharedString) -> Div {
 }
 
 fn installed_mark() -> Div {
-    row_mark(icons::CHECK, rox_i18n::t!("catalog-installed"))
+    row_mark(icons::CHECK, rox_i18n::t!("addons-installed"))
 }
 
 fn update_mark() -> Div {
-    row_mark(icons::ARROW_UP, rox_i18n::t!("catalog-update-available"))
+    row_mark(icons::ARROW_UP, rox_i18n::t!("addons-update-available"))
         .px(tokens::SPACE_XS)
         .rounded_full()
         .bg(palette::accent())
         .text_color(palette::text_on_accent())
 }
 
-impl Render for CatalogWindow {
+impl Render for AddonsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);

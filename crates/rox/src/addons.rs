@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use rox_core::settings::{self, WorkspaceBundle, roxo, roxw};
 use rox_net::download::{self, Failure, Progress};
-use rox_net::sources::catalog::{self as wire, Index, Kind, Origin, Record, Summary};
+use rox_net::sources::addons::{self as wire, Index, Kind, Origin, Record, Summary};
 use rox_panel_api::panel;
 use rox_panel_api::toast::Toast;
 use rox_plugins::package;
@@ -83,7 +83,7 @@ pub(crate) fn readdress(text: &str, cx: &mut App) -> bool {
     }
 
     log::info!(
-        "catalog: address set to {}",
+        "addons: address set to {}",
         match text.is_empty() {
             true => "rox's own",
             false => text,
@@ -105,7 +105,7 @@ fn swap_address(address: &RwLock<String>, text: &str) -> bool {
 
 fn origin() -> Result<Origin, Problem> {
     #[cfg(debug_assertions)]
-    if let Ok(text) = std::env::var("ROX_CATALOG_ORIGIN") {
+    if let Ok(text) = std::env::var("ROX_ADDONS_ORIGIN") {
         return Origin::new(&text).map_err(Problem::Other);
     }
 
@@ -138,7 +138,7 @@ pub(crate) fn elsewhere() -> Option<String> {
 }
 
 fn origin_dir() -> PathBuf {
-    let root = settings::catalog_dir();
+    let root = settings::addons_dir();
     match origin() {
         Ok(origin) if origin.as_str() != ORIGIN => {
             root.join(ELSEWHERE).join(preview_name(origin.as_str()))
@@ -152,7 +152,7 @@ fn index_path() -> PathBuf {
 }
 
 fn installed_path() -> PathBuf {
-    settings::catalog_dir().join(INSTALLED_FILE)
+    settings::addons_dir().join(INSTALLED_FILE)
 }
 
 // ── The index ──
@@ -240,7 +240,7 @@ pub(crate) fn refresh_now() -> Result<Index, Problem> {
     let index = wire::parse_index(&text).map_err(Failure::Unreadable)?;
 
     for reason in &index.dropped {
-        log::warn!("catalog: index {reason}");
+        log::warn!("addons: index {reason}");
     }
 
     write_atomic(&index_path(), text.as_bytes()).map_err(Problem::Other)?;
@@ -249,7 +249,7 @@ pub(crate) fn refresh_now() -> Result<Index, Problem> {
     note_updates();
     prune_previews(&index);
 
-    log::info!("catalog: {} packages", index.packages.len());
+    log::info!("addons: {} packages", index.packages.len());
     Ok(index)
 }
 
@@ -264,7 +264,7 @@ pub(crate) fn moved(cx: &mut App) {
     cx.spawn(async move |cx| {
         reading.await;
         cx.update(|cx| {
-            crate::catalog_window::origin_moved(cx);
+            crate::addons_window::origin_moved(cx);
             cx.refresh_windows();
         })
         .ok();
@@ -273,7 +273,7 @@ pub(crate) fn moved(cx: &mut App) {
 }
 
 pub(crate) fn landed(cx: &mut App) {
-    crate::catalog_window::refreshed(cx);
+    crate::addons_window::refreshed(cx);
     cx.refresh_windows();
 }
 
@@ -301,7 +301,7 @@ pub(crate) fn fetch_record(kind: Kind, id: &str, cx: &App) -> Task<Result<Record
 
         // Only reached once the wire has checked the id is a slug.
         for reason in &record.dropped {
-            log::warn!("catalog: record {}: {reason}", wire::name(kind, &id));
+            log::warn!("addons: record {}: {reason}", wire::name(kind, &id));
         }
 
         Ok(record)
@@ -325,7 +325,7 @@ pub(crate) fn preview(path: &str) -> Result<Vec<u8>, String> {
 
     let bytes = wire::fetch_preview(&origin, path).map_err(|e| e.to_string())?;
     if let Err(e) = write_atomic(&file, &bytes) {
-        log::warn!("catalog: keeping a preview: {e}");
+        log::warn!("addons: keeping a preview: {e}");
     }
 
     Ok(bytes)
@@ -372,13 +372,13 @@ fn prune_previews(index: &Index) {
         if plain && stale_preview(&name, modified, &named, now) {
             match std::fs::remove_file(entry.path()) {
                 Ok(()) => removed += 1,
-                Err(e) => log::warn!("catalog: pruning a preview: {e}"),
+                Err(e) => log::warn!("addons: pruning a preview: {e}"),
             }
         }
     }
 
     if removed > 0 {
-        log::info!("catalog: pruned {removed} cached previews");
+        log::info!("addons: pruned {removed} cached previews");
     }
 }
 
@@ -448,7 +448,7 @@ fn edit_installs(edit: impl FnOnce(&mut Installs)) {
     edit(&mut installs);
 
     if installs != read {
-        settings::write_json(&installed_path(), &installs, "catalog installs");
+        settings::write_json(&installed_path(), &installs, "addons installs");
     }
 }
 
@@ -827,14 +827,14 @@ fn start(
 
                 match fetched {
                     Ok((installed, stored)) => {
-                        log::info!("catalog: installed {}", installed.key());
+                        log::info!("addons: installed {}", installed.key());
                         offer(stored, cx);
 
                         landed(cx);
                         Ok(installed)
                     }
                     Err(e) => {
-                        log::warn!("catalog: installing {name}: {e}");
+                        log::warn!("addons: installing {name}: {e}");
                         Err(e)
                     }
                 }
@@ -851,7 +851,7 @@ fn start(
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn incoming_dir() -> PathBuf {
-    settings::catalog_dir().join(INCOMING)
+    settings::addons_dir().join(INCOMING)
 }
 
 fn fetch_and_store(
@@ -900,7 +900,7 @@ fn fetch_and_store(
             Ok(path) => Some(path),
             Err(why) => {
                 log::warn!(
-                    "catalog: {}: not replacing {:?}, keeping both: {why}",
+                    "addons: {}: not replacing {:?}, keeping both: {why}",
                     summary.key(),
                     record.file
                 );
@@ -969,7 +969,7 @@ fn store(
         Kind::Workspace => {
             if let Some(into) = into {
                 let bundle = crate::workspaces::replace_file(file, into)?;
-                log::info!("catalog: replaced {}", into.display());
+                log::info!("addons: replaced {}", into.display());
 
                 return Ok((
                     Stored::Workspace(Box::new(bundle), update),
@@ -1013,7 +1013,7 @@ fn store(
         Kind::Object => {
             if let Some(into) = into {
                 let name = crate::objects::replace(file, into)?;
-                log::info!("catalog: replaced {}", into.display());
+                log::info!("addons: replaced {}", into.display());
 
                 return Ok((Stored::Object(name), into.to_path_buf()));
             }
@@ -1234,22 +1234,22 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_address_is_rox_s_own_catalog() {
+    fn an_empty_address_is_rox_s_own_addons() {
         let own = origin_for("").unwrap();
         assert_eq!(own.as_str(), ORIGIN);
         assert_eq!(origin_key(&own), "");
 
-        let other = origin_for("https://catalog.example").unwrap();
-        assert_eq!(origin_key(&other), "https://catalog.example");
+        let other = origin_for("https://addons.example").unwrap();
+        assert_eq!(origin_key(&other), "https://addons.example");
 
-        assert!(origin_for("http://catalog.example").is_err());
-        assert!(origin_for("https://catalog.example/v1").is_err());
+        assert!(origin_for("http://addons.example").is_err());
+        assert!(origin_for("https://addons.example/v1").is_err());
     }
 
     #[test]
-    fn only_the_catalog_a_package_came_from_offers_its_update() {
+    fn only_the_addons_origin_a_package_came_from_offers_its_update() {
         let index = index(&[("look", NEW, "1.0.0"), ("lamp", NEW, "1.0.0")]);
-        let elsewhere = "https://catalog.example";
+        let elsewhere = "https://addons.example";
         let records = [
             installed("look", OLD),
             Installed {
@@ -1421,13 +1421,13 @@ mod tests {
 
     #[test]
     fn a_preview_is_kept_under_a_name_rox_makes() {
-        let name = preview_name("https://catalog.example/v1/previews/../../a b.png");
+        let name = preview_name("https://addons.example/v1/previews/../../a b.png");
 
         assert_eq!(name.len(), 32);
         assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(
             name,
-            preview_name("https://catalog.example/v1/previews/b.png")
+            preview_name("https://addons.example/v1/previews/b.png")
         );
     }
 
@@ -1437,8 +1437,8 @@ mod tests {
         let old = Some(now - PREVIEW_KEEP - Duration::from_secs(60));
         let recent = Some(now - Duration::from_secs(60));
 
-        let named_one = preview_name("https://catalog.example/v1/previews/a.webp");
-        let unnamed = preview_name("https://catalog.example/v1/previews/gone.webp");
+        let named_one = preview_name("https://addons.example/v1/previews/a.webp");
+        let unnamed = preview_name("https://addons.example/v1/previews/gone.webp");
         let named: HashSet<String> = [named_one.clone()].into();
 
         assert!(!stale_preview(&named_one, old, &named, now));
@@ -1465,7 +1465,7 @@ mod tests {
     fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
         let dir = tmp
             .path()
-            .join(format!("rox-catalog-{tag}-{}", std::process::id()));
+            .join(format!("rox-addons-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("workspaces")).unwrap();
         std::fs::create_dir_all(dir.join("objects")).unwrap();

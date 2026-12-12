@@ -5,7 +5,7 @@ actions!(
     rox,
     [
         OpenSettings,
-        OpenCatalog,
+        OpenAddons,
         OpenStats,
         OpenHealth,
         OpenPowerSearch,
@@ -248,7 +248,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWindow, cx| crate::open_workspace(cx));
     cx.on_action(|_: &OpenConsole, cx| crate::console_window::open(cx));
     cx.on_action(|_: &OpenTasks, cx| crate::tasks_window::open(cx));
-    cx.on_action(|_: &OpenCatalog, cx| crate::catalog_window::open(cx));
+    cx.on_action(|_: &OpenAddons, cx| crate::addons_window::open(cx));
     cx.on_action(|_: &OpenEqualizer, cx| crate::eq_window::open(cx));
     cx.on_action(|_: &OpenPresetPicker, cx| {
         crate::milkdrop_picker::open(Box::new(crate::backdrop_visual::BackdropHost), cx)

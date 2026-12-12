@@ -2219,7 +2219,7 @@ workspace-restored-title = "{ $name }" wiederhergestellt
 workspace-applied-body = Der ersetzte Look bleibt bis zum nächsten Anwenden erhalten.
 workspace-restore-previous = Vorherigen Look wiederherstellen
 workspace-restore-earlier-failed = Dieses Layout ließ sich nicht wiederherstellen
-settings-workspace-from-catalog = Aus den Add-ons
+settings-workspace-from-addons = Aus den Add-ons
 settings-workspace-update-available = Update verfügbar
 settings-workspace-previous = Das letzte Anwenden hat { $name } ersetzt. Er bleibt bis zum nächsten erhalten.
 settings-workspace-previous-unnamed = Das letzte Anwenden hat einen Look ohne Namen ersetzt. Er bleibt bis zum nächsten erhalten.
@@ -5388,76 +5388,76 @@ canvas-weight-targets = Render-Ziele { $count }, { $megapixels } Megapixel
 canvas-weight-heavy-targets = Render-Ziele: { $megapixels } Megapixel, mehr als sich flüssig zeichnen lässt
 canvas-weight-heavy-targets-following = Render-Ziele: { $megapixels } Megapixel, mehr als sich flüssig zeichnen lässt. Folgen ihrem Element und zählen erst, wenn sie zeichnen: { $count }
 
-## Catalog
+## Add-ons
 
-catalog-window-title = Add-ons
-menu-catalog = Add-ons
-keymap-open-catalog = Add-ons
+addons-window-title = Add-ons
+menu-addons = Add-ons
+keymap-open-addons = Add-ons
     .description = Arbeitsflächen, Renderer, Plugins und Objekte zum Installieren durchstöbern
-catalog-placeholder = Nach Name, Autor, Beschreibung oder Schlagwort suchen
-catalog-tab-workspaces = Arbeitsflächen
-catalog-tab-plugins = Plugins
-catalog-tab-objects = Objekte
-catalog-tab-updates = Updates
-catalog-kind-workspace = Arbeitsfläche
-catalog-kind-plugin = Plugin
-catalog-kind-object = Objekt
-catalog-loading = Add-ons werden geladen...
-catalog-unreachable = Die Add-ons waren nicht erreichbar
-catalog-saved-copy = Die Add-ons waren nicht erreichbar, das hier ist die zuletzt gespeicherte Kopie
-catalog-retry = Erneut versuchen
-catalog-empty = Hier gibt es noch nichts
-catalog-none = In den Add-ons passt nichts zu „{ $text }“
-catalog-more = Die ersten { $shown } werden gezeigt. Eine Suche grenzt sie ein.
-catalog-pick = Wähle ein Paket, um es hier zu sehen
-catalog-by = von { $author }
-catalog-installed = Installiert
-catalog-install = Installieren
-catalog-update = Aktualisieren
-catalog-update-available = Update verfügbar
-catalog-cancel = Abbrechen
-catalog-downloading = { $done } von { $total }
-catalog-busy = Zuerst wird { $name } installiert
-catalog-install-failed = Installation fehlgeschlagen: { $reason }
-catalog-installed-quiet = Installiert und abgelegt. Es ist kein rox-Fenster offen, in dem es angeboten werden könnte.
-catalog-replace = Ersetzen
-catalog-keep-both = Beide behalten
-catalog-update-choice-workspace = Ersetzen überschreibt deine Kopie. Beide behalten legt diese daneben ab.
-catalog-update-choice-object = Ersetzen überschreibt deine Kopie. Beide behalten legt diese daneben ab. In beiden Fällen wird sie deiner Leinwand als neue Kopie angeboten, und Kopien, die schon dort liegen, bleiben, wie sie sind.
-catalog-object-updated = Aktualisiert und deiner Leinwand als neue Kopie angeboten. Kopien, die schon dort liegen, bleiben, wie sie sind.
-catalog-replace-failed = Ersetzen fehlgeschlagen, deine Kopie ist unverändert: { $reason }
-catalog-record-loading = Details werden geladen...
-catalog-record-failed = Die Details ließen sich nicht laden: { $reason }
-catalog-version = Version
-catalog-published = Veröffentlicht
-catalog-license = Lizenz
-catalog-size = Größe
-catalog-tags = Schlagwörter
-catalog-needs = Braucht
-catalog-homepage = Website
-catalog-notes = In dieser Version
-catalog-link-unknown = In den Add-ons gibt es kein Paket namens { $id }
-catalog-link-too-new = { $name } braucht ein neueres rox als dieses
-catalog-why-no-connection = keine Verbindung zum Add-on-Server
-catalog-why-timed-out = der Add-on-Server hat zu lange nicht geantwortet
-catalog-why-refused = der Add-on-Server hat die Anfrage abgelehnt ({ $status })
-catalog-why-redirected = der Add-on-Server hat umgeleitet, und rox folgt hier keiner Weiterleitung
-catalog-why-too-large = die Antwort des Add-on-Servers ist größer, als rox annimmt
-catalog-why-wrong-size = der Download hat nicht die Größe, die die Add-ons angeben
-catalog-why-wrong-checksum = der Download passt nicht zur Prüfsumme in den Add-ons
-catalog-why-cancelled = die Installation wurde abgebrochen
-catalog-why-unreadable = die Antwort des Add-on-Servers lässt sich nicht lesen ({ $detail })
-catalog-why-no-index = die Add-ons sind noch nicht geladen
-catalog-why-no-package = in den Add-ons gibt es kein Paket namens { $id }
-catalog-why-too-new = es braucht rox v{ $version } oder neuer
-catalog-why-busy = eine andere Installation läuft noch
-catalog-why-not-package = der Download ist kein Paket, das rox lesen kann ({ $detail })
-catalog-why-interrupted = die Installation hat aufgehört, bevor sie fertig war
-catalog-updates-chip = { $count ->
+addons-placeholder = Nach Name, Autor, Beschreibung oder Schlagwort suchen
+addons-tab-workspaces = Arbeitsflächen
+addons-tab-plugins = Plugins
+addons-tab-objects = Objekte
+addons-tab-updates = Updates
+addons-kind-workspace = Arbeitsfläche
+addons-kind-plugin = Plugin
+addons-kind-object = Objekt
+addons-loading = Add-ons werden geladen...
+addons-unreachable = Die Add-ons waren nicht erreichbar
+addons-saved-copy = Die Add-ons waren nicht erreichbar, das hier ist die zuletzt gespeicherte Kopie
+addons-retry = Erneut versuchen
+addons-empty = Hier gibt es noch nichts
+addons-none = In den Add-ons passt nichts zu „{ $text }“
+addons-more = Die ersten { $shown } werden gezeigt. Eine Suche grenzt sie ein.
+addons-pick = Wähle ein Paket, um es hier zu sehen
+addons-by = von { $author }
+addons-installed = Installiert
+addons-install = Installieren
+addons-update = Aktualisieren
+addons-update-available = Update verfügbar
+addons-cancel = Abbrechen
+addons-downloading = { $done } von { $total }
+addons-busy = Zuerst wird { $name } installiert
+addons-install-failed = Installation fehlgeschlagen: { $reason }
+addons-installed-quiet = Installiert und abgelegt. Es ist kein rox-Fenster offen, in dem es angeboten werden könnte.
+addons-replace = Ersetzen
+addons-keep-both = Beide behalten
+addons-update-choice-workspace = Ersetzen überschreibt deine Kopie. Beide behalten legt diese daneben ab.
+addons-update-choice-object = Ersetzen überschreibt deine Kopie. Beide behalten legt diese daneben ab. In beiden Fällen wird sie deiner Leinwand als neue Kopie angeboten, und Kopien, die schon dort liegen, bleiben, wie sie sind.
+addons-object-updated = Aktualisiert und deiner Leinwand als neue Kopie angeboten. Kopien, die schon dort liegen, bleiben, wie sie sind.
+addons-replace-failed = Ersetzen fehlgeschlagen, deine Kopie ist unverändert: { $reason }
+addons-record-loading = Details werden geladen...
+addons-record-failed = Die Details ließen sich nicht laden: { $reason }
+addons-version = Version
+addons-published = Veröffentlicht
+addons-license = Lizenz
+addons-size = Größe
+addons-tags = Schlagwörter
+addons-needs = Braucht
+addons-homepage = Website
+addons-notes = In dieser Version
+addons-link-unknown = In den Add-ons gibt es kein Paket namens { $id }
+addons-link-too-new = { $name } braucht ein neueres rox als dieses
+addons-why-no-connection = keine Verbindung zum Add-on-Server
+addons-why-timed-out = der Add-on-Server hat zu lange nicht geantwortet
+addons-why-refused = der Add-on-Server hat die Anfrage abgelehnt ({ $status })
+addons-why-redirected = der Add-on-Server hat umgeleitet, und rox folgt hier keiner Weiterleitung
+addons-why-too-large = die Antwort des Add-on-Servers ist größer, als rox annimmt
+addons-why-wrong-size = der Download hat nicht die Größe, die die Add-ons angeben
+addons-why-wrong-checksum = der Download passt nicht zur Prüfsumme in den Add-ons
+addons-why-cancelled = die Installation wurde abgebrochen
+addons-why-unreadable = die Antwort des Add-on-Servers lässt sich nicht lesen ({ $detail })
+addons-why-no-index = die Add-ons sind noch nicht geladen
+addons-why-no-package = in den Add-ons gibt es kein Paket namens { $id }
+addons-why-too-new = es braucht rox v{ $version } oder neuer
+addons-why-busy = eine andere Installation läuft noch
+addons-why-not-package = der Download ist kein Paket, das rox lesen kann ({ $detail })
+addons-why-interrupted = die Installation hat aufgehört, bevor sie fertig war
+addons-updates-chip = { $count ->
     [one] { $count } Add-on-Update
    *[other] { $count } Add-on-Updates
 }
-catalog-updates-chip-tip = Neuere Versionen von dem, was aus den Add-ons installiert wurde
+addons-updates-chip-tip = Neuere Versionen von dem, was aus den Add-ons installiert wurde
 
 canvas-look-hover = Beim Überfahren
 canvas-look-pressed = Beim Drücken
@@ -5556,60 +5556,60 @@ canvas-ease-default = Standard ({ $ms } ms)
 canvas-ease-cut = Sofort
 canvas-ease-ms = { $ms } ms
 
-## Catalog: renderers, what a look needs, and the catalog's address
+## Add-ons: renderers, what a look needs, and the Add-ons address
 
-catalog-tab-renderers = Renderer
-catalog-kind-renderer = Renderer
-catalog-elsewhere = Die Add-ons unter { $host }, in den Einstellungen festgelegt
-catalog-downloading-from = { $done } von { $total } von { $host }
-catalog-install-failed-from = Installation von { $host } fehlgeschlagen: { $reason }
-catalog-installed-from-file = Aus einer Datei installiert
-catalog-why-not-a-package = der Download ist kein Paket, das rox lesen kann
-catalog-tier-sandboxed = In einer Sandbox
-catalog-tier-network = In einer Sandbox, nutzt das Netzwerk
-catalog-tier-folders = In einer Sandbox, liest deine Ordner
-catalog-tier-network-folders = In einer Sandbox, nutzt das Netzwerk und deine Ordner
-catalog-tier-unconfined = Läuft mit deinen Rechten
-catalog-tier-unknown = Sagt nicht, ob es in einer Sandbox läuft
-catalog-tier-here = Läuft hier mit deinen Rechten
-catalog-runs = Wie es läuft, laut diesem Add-on-Server
-catalog-runs-card = Seine eigene Karte sagt, was es auf diesem Computer bekommt, bevor du es einschaltest.
-catalog-runs-unknown = Die Add-ons sagen nicht, ob es in der Sandbox läuft, deshalb listet rox es bei denen, die mit deinen Rechten laufen.
-catalog-hosts = { $count ->
+addons-tab-renderers = Renderer
+addons-kind-renderer = Renderer
+addons-elsewhere = Die Add-ons unter { $host }, in den Einstellungen festgelegt
+addons-downloading-from = { $done } von { $total } von { $host }
+addons-install-failed-from = Installation von { $host } fehlgeschlagen: { $reason }
+addons-installed-from-file = Aus einer Datei installiert
+addons-why-not-a-package = der Download ist kein Paket, das rox lesen kann
+addons-tier-sandboxed = In einer Sandbox
+addons-tier-network = In einer Sandbox, nutzt das Netzwerk
+addons-tier-folders = In einer Sandbox, liest deine Ordner
+addons-tier-network-folders = In einer Sandbox, nutzt das Netzwerk und deine Ordner
+addons-tier-unconfined = Läuft mit deinen Rechten
+addons-tier-unknown = Sagt nicht, ob es in einer Sandbox läuft
+addons-tier-here = Läuft hier mit deinen Rechten
+addons-runs = Wie es läuft, laut diesem Add-on-Server
+addons-runs-card = Seine eigene Karte sagt, was es auf diesem Computer bekommt, bevor du es einschaltest.
+addons-runs-unknown = Die Add-ons sagen nicht, ob es in der Sandbox läuft, deshalb listet rox es bei denen, die mit deinen Rechten laufen.
+addons-hosts = { $count ->
     [one] Der Host, den es nennt: { $hosts }
    *[other] Die { $count } Hosts, die es nennt: { $hosts }
 }
-catalog-hosts-more = { $hosts } und { $more } weitere
-catalog-loose-count = { $count ->
+addons-hosts-more = { $hosts } und { $more } weitere
+addons-loose-count = { $count ->
     [one] Eines hier läuft mit deinen Rechten
    *[other] { $count } hier laufen mit deinen Rechten
 }
-catalog-loose-held = { $count ->
+addons-loose-held = { $count ->
     [one] Eines passt noch, und es läuft mit deinen Rechten
    *[other] { $count } weitere passen, und sie laufen mit deinen Rechten
 }
-catalog-loose-shown = { $count ->
+addons-loose-shown = { $count ->
     [one] Das eine, das mit deinen Rechten läuft, wird gezeigt
    *[other] Die { $count }, die mit deinen Rechten laufen, werden gezeigt
 }
-catalog-loose-show = Zeigen
-catalog-loose-hide = Ausblenden
-catalog-loose-only = Alles auf diesem Tab läuft mit deinen Rechten
-catalog-none-sandboxed = Nichts in einer Sandbox passt zu „{ $text }“
-catalog-no-sandbox-here = rox hat auf diesem System keine Sandbox, deshalb laufen diese hier alle mit deinen Rechten.
-catalog-source = Quelle
-catalog-no-build = Kein Build für diesen Computer
-catalog-no-build-why = Es gibt keinen Build davon für diesen Computer, { $platform }. Builds gibt es für { $platforms }.
-catalog-no-build-none = Es gibt keinen Build davon für diesen Computer, { $platform }.
-catalog-no-build-count = { $count ->
+addons-loose-show = Zeigen
+addons-loose-hide = Ausblenden
+addons-loose-only = Alles auf diesem Tab läuft mit deinen Rechten
+addons-none-sandboxed = Nichts in einer Sandbox passt zu „{ $text }“
+addons-no-sandbox-here = rox hat auf diesem System keine Sandbox, deshalb laufen diese hier alle mit deinen Rechten.
+addons-source = Quelle
+addons-no-build = Kein Build für diesen Computer
+addons-no-build-why = Es gibt keinen Build davon für diesen Computer, { $platform }. Builds gibt es für { $platforms }.
+addons-no-build-none = Es gibt keinen Build davon für diesen Computer, { $platform }.
+addons-no-build-count = { $count ->
     [one] Eines hat keinen Build für diesen Computer
    *[other] { $count } haben keinen Build für diesen Computer
 }
-catalog-update-wider-mark = Will mehr
-catalog-update-wider = Dieses Update will mehr als die Version, die du hast:
-catalog-wider-hosts = Mehr Hosts als die Version, die du hast
-catalog-update-changed = Dieses Update ändert, wie es läuft, und erreicht nichts Neues. Die Version, die du hast: { $was }
-catalog-update-uncompared = rox kann nicht erkennen, wie die Version läuft, die du hast, und deshalb nicht sagen, was dieses Update ändert. Seine Karte sagt es.
+addons-update-wider-mark = Will mehr
+addons-update-wider = Dieses Update will mehr als die Version, die du hast:
+addons-wider-hosts = Mehr Hosts als die Version, die du hast
+addons-update-changed = Dieses Update ändert, wie es läuft, und erreicht nichts Neues. Die Version, die du hast: { $was }
+addons-update-uncompared = rox kann nicht erkennen, wie die Version läuft, die du hast, und deshalb nicht sagen, was dieses Update ändert. Seine Karte sagt es.
 need-missing = { $kind ->
     [renderer] Der Renderer { $name } ist nicht installiert
    *[plugin] Das Plugin { $name } ist nicht installiert
@@ -5641,10 +5641,10 @@ settings-plugins-standing-restarting = Beendet, startet neu
 settings-plugins-renderer-last-words = Zuletzt ausgegeben
 settings-plugins-card-ask-programs = Die Programme, die er ausführt, außerhalb der Systemordner
 settings-plugins-card-programs-moved = Ein Programm, das er ausführt, liegt an einem anderen Pfad als beim letzten Einschalten.
-settings-application-section-catalog = Add-ons
-settings-application-catalog-address = Add-on-Adresse
+settings-application-section-addons = Add-ons
+settings-application-addons-address = Add-on-Adresse
     .description = Woher das Add-ons-Fenster und seine Update-Prüfung lesen. Leer lassen für die eigene Adresse von rox. Was du von einer Adresse installiert hast, bekommt Updates nur von dieser
-settings-application-catalog-address-refused = Eine https-Adresse nur mit einem Host, etwa https://addons.example.org
+settings-application-addons-address-refused = Eine https-Adresse nur mit einem Host, etwa https://addons.example.org
 track-info-scrobbles-need-account = Scrobble-Zahlen erscheinen, sobald unter Einstellungen > { $page } ein Last.fm-Konto verbunden ist
 track-info-scrobbles-need-lookups = Scrobble-Zahlen brauchen Last.fm, eingeschaltet unter Einstellungen > { $page }
 lastfm-pro-required-own = Last.fm lehnt deinen API-Schlüssel ab: Das Konto, dem ein Schlüssel gehört, braucht ein Last.fm-Pro-Abo. Scrobbeln funktioniert weiter. Lieblingslieder, der Import des Wiedergabeverlaufs, Künstlerinfos und Scrobble-Zahlen bleiben leer, bis dieses Konto Pro hat

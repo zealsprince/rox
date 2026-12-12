@@ -190,7 +190,7 @@ fn a_link_to_another_action_is_dropped() {
 }
 
 #[test]
-fn catalog_text_is_plain_and_bounded() {
+fn addons_text_is_plain_and_bounded() {
     assert_eq!(
         line("A\u{202E}gnp.exe\u{202C}\tname\r\nhere\u{0007}", 80),
         "Agnp.exe name here"
@@ -267,7 +267,7 @@ fn a_renderer_lists_under_renderers_whatever_its_name() {
     assert_eq!(Tab::of(Kind::Renderer), Some(Tab::Renderers));
     assert_eq!(
         kind_label(Kind::Renderer),
-        rox_i18n::t!("catalog-kind-renderer")
+        rox_i18n::t!("addons-kind-renderer")
     );
 }
 
@@ -309,7 +309,7 @@ fn listed(fields: &[(&str, &str, serde_json::Value)]) -> Listing {
                 "summary": "One line.",
                 "latest": {
                     "version": "1.0",
-                    "file": format!("files/{id}.{}", rox_net::sources::catalog::Kind::ext(
+                    "file": format!("files/{id}.{}", rox_net::sources::addons::Kind::ext(
                         serde_json::from_value(serde_json::json!(kind)).unwrap(),
                     )
                     .unwrap_or("zip")),
@@ -499,7 +499,7 @@ fn a_plugin_and_a_renderer_sharing_an_id_list_and_select_apart() {
 }
 
 #[test]
-fn a_catalog_entrys_headline_is_the_one_its_card_will_show() {
+fn an_addons_entry_headline_is_the_one_its_card_will_show() {
     rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
     let asks = |network: bool, hosts: &[&str], read: &[&str]| wire::Asks {
         network,

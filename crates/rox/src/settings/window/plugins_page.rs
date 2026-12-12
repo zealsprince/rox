@@ -850,9 +850,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn remove_plugin(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
-        // A package that stays installed keeps the Catalog's record, so its updates still show.
+        // A package that stays installed keeps its Add-ons record, so its updates still show.
         if !self.plugin_folder_present(kind, &id) {
-            crate::catalog::forget(&stored_package(kind, &id), cx);
+            crate::addons::forget(&stored_package(kind, &id), cx);
         }
 
         let removing = host::remove(kind, &id, cx);
@@ -887,7 +887,7 @@ impl SettingsWindow {
             this.update(cx, |this, cx| {
                 match outcome {
                     Ok(()) => {
-                        crate::catalog::forget(&stored_package(kind, &id), cx);
+                        crate::addons::forget(&stored_package(kind, &id), cx);
                         this.forget_plugin_inputs(kind, &id);
                     }
 

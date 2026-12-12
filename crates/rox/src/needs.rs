@@ -1,16 +1,16 @@
 //! Only a package's own enable card approves; nothing here chains one consent to another.
 
 use gpui::{App, Global, SharedString, Window};
-use rox_net::sources::catalog::{self as wire, Kind as Listing};
+use rox_net::sources::addons::{self as wire, Kind as Listing};
 use rox_plugins::Kind;
 use rox_services::plugins as host;
 use rox_services::renderers::{self, Refused};
 
-use crate::catalog::{self, Listed};
+use crate::addons::{self, Listed};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    Catalog(String),
+    Addons(String),
     SwitchOn(Kind, String),
     Page(&'static str),
 }
@@ -76,7 +76,7 @@ pub(crate) fn need(kind: Kind, id: &str) -> Option<Need> {
         .and_then(|folder| folder.manifest.as_ref())
         .map(|manifest| manifest.name.clone());
     let listed = match here {
-        Here::Missing => catalog::listed(listing(kind), id),
+        Here::Missing => addons::listed(listing(kind), id),
         _ => Listed::NoIndex,
     };
 
@@ -98,7 +98,7 @@ fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) 
         rox_i18n::t!(
             key,
             name = name,
-            kind = crate::catalog_window::kind_label(kind).to_string()
+            kind = crate::addons_window::kind_label(kind).to_string()
         )
     };
     let local = |key: &str| named(key, name.unwrap_or(id), listing(kind));
@@ -108,12 +108,12 @@ fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) 
         Here::Missing => match listed {
             Listed::Entry(summary) => (
                 not_installed("need-missing", kind, id, Some(&summary.name)),
-                Some(Act::Catalog(summary.key())),
+                Some(Act::Addons(summary.key())),
             ),
             Listed::Unlisted => (not_installed("need-unlisted", kind, id, None), None),
             Listed::NoIndex => (
                 not_installed("need-unknown", kind, id, None),
-                Some(Act::Catalog(written.clone())),
+                Some(Act::Addons(written.clone())),
             ),
         },
         Here::Off => (local("need-off"), Some(Act::SwitchOn(kind, id.to_string()))),
@@ -141,7 +141,7 @@ fn not_installed(key: &str, kind: Kind, id: &str, name: Option<&str>) -> SharedS
 }
 
 pub(crate) fn missing(id: &str) -> Need {
-    let listed = catalog::listed(Listing::Renderer, id);
+    let listed = addons::listed(Listing::Renderer, id);
     let need = worded(Kind::Renderer, id, Here::Missing, None, listed);
 
     need.unwrap_or_else(|| Need {
@@ -167,7 +167,7 @@ impl Act {
         use rox_design::assets::icons;
 
         match self {
-            Act::Catalog(_) => (rox_i18n::t!("need-find"), icons::DOWNLOAD),
+            Act::Addons(_) => (rox_i18n::t!("need-find"), icons::DOWNLOAD),
             Act::SwitchOn(..) => (rox_i18n::t!("canvas-target-switch-on"), icons::POWER),
             Act::Page(page) if *page == PLUGINS_PAGE => {
                 (rox_i18n::t!("need-open-plugins"), icons::SETTINGS)
@@ -178,7 +178,7 @@ impl Act {
 
     pub(crate) fn run(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Act::Catalog(name) => crate::catalog_window::open_package(name, cx),
+            Act::Addons(name) => crate::addons_window::open_package(name, cx),
             Act::SwitchOn(kind, id) => switch_on(*kind, id, window, cx),
             Act::Page(page) => rox_panel_api::panel_settings::open_app_page(page, window, cx),
         }
@@ -204,7 +204,7 @@ pub(crate) fn requested_card(cx: &mut App) -> Option<(Kind, String)> {
     cx.default_global::<RequestedCard>().0.take()
 }
 
-pub(crate) fn for_catalog(name: &str) -> Option<Need> {
+pub(crate) fn for_addons(name: &str) -> Option<Need> {
     let (kind, id) = wire::parse_name(name)?;
 
     need(kind.package()?, id)
@@ -246,7 +246,7 @@ mod tests {
     use super::*;
 
     fn listed(id: &str, name: &str, kind: &str) -> Listed {
-        let ext = rox_net::sources::catalog::Kind::ext(
+        let ext = rox_net::sources::addons::Kind::ext(
             serde_json::from_value(serde_json::json!(kind)).unwrap(),
         )
         .unwrap_or("zip");
@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_package_is_named_from_the_catalog_and_found_there() {
+    fn a_missing_package_is_named_from_addons_and_found_there() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         let need = worded(
@@ -290,7 +290,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(need.words, "The renderer Bars isn't installed");
-        assert_eq!(need.act, Some(Act::Catalog("renderer/roxr-bars".into())));
+        assert_eq!(need.act, Some(Act::Addons("renderer/roxr-bars".into())));
 
         let need = worded(
             Kind::Plugin,
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn an_id_the_catalog_doesnt_list_says_so_and_offers_nothing() {
+    fn an_id_addons_doesnt_list_says_so_and_offers_nothing() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         let need = worded(
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(need.words, "The renderer zealsprince-aero isn't installed");
         assert_eq!(
             need.act,
-            Some(Act::Catalog("renderer/zealsprince-aero".into()))
+            Some(Act::Addons("renderer/zealsprince-aero".into()))
         );
 
         let plugin = worded(Kind::Plugin, "gone", Here::Missing, None, Listed::NoIndex).unwrap();
@@ -423,7 +423,7 @@ mod tests {
             listed("aero", "Aero", "renderer"),
         )
         .unwrap();
-        assert_eq!(found.act, Some(Act::Catalog("renderer/aero".into())));
+        assert_eq!(found.act, Some(Act::Addons("renderer/aero".into())));
     }
 
     #[test]
@@ -436,12 +436,12 @@ mod tests {
             ])
             .is_empty()
         );
-        assert_eq!(for_catalog("workspace/aero"), None);
-        assert_eq!(for_catalog("aero"), None);
+        assert_eq!(for_addons("workspace/aero"), None);
+        assert_eq!(for_addons("aero"), None);
     }
 
     #[test]
-    fn a_name_from_the_catalog_is_plain_text() {
+    fn a_name_from_addons_is_plain_text() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         let need = worded(

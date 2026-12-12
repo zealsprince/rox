@@ -7,7 +7,7 @@ pub fn request(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
 
     if params.get("refresh").and_then(Value::as_bool) == Some(true) {
-        let refreshing = crate::catalog::refresh(cx);
+        let refreshing = crate::addons::refresh(cx);
         cx.spawn(async move |_| {
             let answer = refreshing.await.map(|index| {
                 json!({
@@ -27,11 +27,11 @@ pub fn request(request: Request, cx: &mut App) {
 
     if let Some(id) = params.get("install").and_then(Value::as_str) {
         let choice = match params.get("replace").and_then(Value::as_bool) {
-            Some(true) => crate::catalog::Choice::Replace,
-            _ => crate::catalog::Choice::KeepBoth,
+            Some(true) => crate::addons::Choice::Replace,
+            _ => crate::addons::Choice::KeepBoth,
         };
 
-        let installing = crate::catalog::install(id, choice, cx);
+        let installing = crate::addons::install(id, choice, cx);
         cx.spawn(async move |_| {
             let answer = installing
                 .await
@@ -46,8 +46,8 @@ pub fn request(request: Request, cx: &mut App) {
     if params.get("updates").and_then(Value::as_bool) == Some(true) {
         cx.background_executor()
             .spawn(async move {
-                let pending = crate::catalog::updates();
-                let asking = crate::catalog::asking(&pending);
+                let pending = crate::addons::updates();
+                let asking = crate::addons::asking(&pending);
                 let updates: Vec<Value> = pending
                     .iter()
                     .map(|summary| {
@@ -65,12 +65,12 @@ pub fn request(request: Request, cx: &mut App) {
     }
 
     if params.get("chip").and_then(Value::as_bool) == Some(true) {
-        return responder.respond(Ok(json!({ "chip": crate::catalog::chip_count() })));
+        return responder.respond(Ok(json!({ "chip": crate::addons::chip_count() })));
     }
 
     if params.get("cancel").and_then(Value::as_bool) == Some(true) {
-        let id = crate::catalog::running(cx).map(|(id, _)| id);
-        crate::catalog::cancel(cx);
+        let id = crate::addons::running(cx).map(|(id, _)| id);
+        crate::addons::cancel(cx);
         return responder.respond(Ok(json!({ "cancelled": id })));
     }
 

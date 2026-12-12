@@ -753,7 +753,7 @@ pub(crate) fn confirm_remove(
     canvas.close_object_dialog(window, cx);
 
     match remove(&name) {
-        Ok(()) => crate::catalog::forget(&file, cx),
+        Ok(()) => crate::addons::forget(&file, cx),
         Err(e) => log::warn!("objects: removing {name}: {e}"),
     }
 }
@@ -1402,17 +1402,17 @@ mod tests {
             roxo::write(path, &bundle, &[]).unwrap();
         };
 
-        lamp("Catalog Lamp", &root.join("first.roxo"));
+        lamp("Add-ons Lamp", &root.join("first.roxo"));
         assert_eq!(
             install_in(&dir, &root.join("first.roxo")).unwrap(),
-            "Catalog Lamp"
+            "Add-ons Lamp"
         );
-        let stored = dir.join("Catalog Lamp.roxo");
+        let stored = dir.join("Add-ons Lamp.roxo");
 
         lamp("Brighter Lamp", &root.join("second.roxo"));
         assert_eq!(
             replace(&root.join("second.roxo"), &stored).unwrap(),
-            "Catalog Lamp"
+            "Add-ons Lamp"
         );
         assert_eq!(roxo::read_bundle(&stored).unwrap().name, "Brighter Lamp");
         assert_eq!(all_in(&dir).len(), 1);

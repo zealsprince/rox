@@ -494,7 +494,7 @@ A workspace's card can name screenshots in `meta.previews`, in the shape and und
 rules a plugin's use (`rox_package::preview`, and [the plugins
 doc](10-plugins.md#screenshots)), each a file under `previews/` in the archive. A preview
 is read into memory under the archive's limits and never extracted, and the asset table
-doesn't list it. Import, a catalog Replace and a card edit carry the pictures over from
+doesn't list it. Import, an Add-ons Replace and a card edit carry the pictures over from
 the file they came in; one that's missing or fails a rule leaves the card with a line in
 the log. Applying a look clears `meta.previews` from the live bundle, which has no folder
 for them, so a save of the live look carries none until it's exported with a capture. An
@@ -550,7 +550,7 @@ embedded through `rox_design::assets`, and applying one checks each file against
 table entry the way an archive's are checked. No shipped look has a canvas. Aero, a single
 canvas filling the window with a renderer in its glass screen, is built in a repository of
 its own, `rox-aero`, which writes it with its images from scripts and packs it beside its
-renderer for the catalog. The canvas tests in `workspaces.rs` read a cut-down canvas look
+renderer for Add-ons. The canvas tests in `workspaces.rs` read a cut-down canvas look
 instead, `crates/rox/tests/fixtures/staged-canvas.json`: grids, stacked panes and a
 now-playing card with a growing cover, cases on the canvas's shape and the playing track's
 fields, buttons lit through hover and pressed looks, a shader item, a render target, panes

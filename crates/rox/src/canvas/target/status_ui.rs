@@ -134,7 +134,7 @@ pub(crate) enum Fix {
     SwitchOn,
     Settings,
     StartAgain,
-    Catalog,
+    Addons,
 }
 
 pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
@@ -143,7 +143,7 @@ pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
             Some(Fix::SwitchOn)
         }
         Status::Stopped(Some(Refused::Missing)) => match id.map(crate::needs::missing) {
-            Some(need) if need.act.is_some() => Some(Fix::Catalog),
+            Some(need) if need.act.is_some() => Some(Fix::Addons),
             _ => Some(Fix::Settings),
         },
         Status::Stopped(Some(
@@ -171,7 +171,7 @@ fn fix_words(fix: Fix) -> (SharedString, &'static str, &'static str) {
             icons::REFRESH_CW,
             "canvas-target-start-again",
         ),
-        Fix::Catalog => (
+        Fix::Addons => (
             rox_i18n::t!("need-find"),
             icons::DOWNLOAD,
             "canvas-target-find",

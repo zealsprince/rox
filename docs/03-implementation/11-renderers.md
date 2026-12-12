@@ -89,8 +89,8 @@ share one, and each is installed, approved, switched on and removed on its own.
 An installed renderer's row on the Renderers page has one control, Uninstall, a trash
 can. It puts nothing in the library, so there's nothing for a separate Remove to take.
 Uninstall kills the renderer's sessions, moves its `.roxr` or its folder to the system
-trash, then drops its record, approval, settings and cache folder and the Catalog's
-record of its install, so the Catalog offers Install again. The row goes, and Renderer
+trash, then drops its record, approval, settings and cache folder and the Add-ons
+record of its install, so Add-ons offers Install again. The row goes, and Renderer
 panels and render targets that named it draw nothing. It runs the plugin's path, with
 the same refusal of anything outside the two folders and the same answer when the trash
 fails ([the plugins doc](10-plugins.md#removing-and-uninstalling)). A renderer whose
@@ -106,7 +106,7 @@ folder is already gone has only Remove, the X, which clears its record.
 The names have to agree with what the manifest declares. A `.roxr` must hold a
 `renderer.json` that declares `capabilities.renderer`, and a `.roxp` a `plugin.json` that
 doesn't. Anything else is refused at every way in, the Install button, a drop, a double
-click, the command line, the Catalog, `rox --check` and the socket, before the manifest's
+click, the command line, Add-ons, `rox --check` and the socket, before the manifest's
 own checks run, with a line naming what it is (`peek`, `package.rs`):
 
 | What arrived | The line |
@@ -637,10 +637,10 @@ enable card over the panel's window. The panel saves the renderer as `plugin:<id
 renderer picked the panel says so and offers Pick a Renderer. With none installed it
 offers Open Renderers Settings. A stopped session shows its status with the same button
 the canvas inspector has: Switch On... for one switched off or not approved, Find in
-Catalog for one that isn't installed when the catalog lists it or hasn't been read, Open
-Renderers Settings for one that doesn't load or that the catalog doesn't list, Start
+Add-ons for one that isn't installed when Add-ons lists it or hasn't been read, Open
+Renderers Settings for one that doesn't load or that Add-ons doesn't list, Start
 Again for one stopped after its exits. A renderer that isn't installed is named from the
-catalog's saved index, "Stopped: Bars (Renderer) isn't installed", and never fetched for
+saved Add-ons index, "Stopped: Bars (Renderer) isn't installed", and never fetched for
 the line.
 
 The panel's settings choose its size the way the canvas inspector does ([The

@@ -502,7 +502,7 @@ pub fn check_on_launch(cx: &mut gpui::App) {
     let settings = Settings::load();
 
     refresh_available(&settings);
-    check_catalog(&settings, cx);
+    check_addons(&settings, cx);
 
     if rox_core::settings::first_run() || !auto_check_due(&settings) {
         return;
@@ -531,19 +531,19 @@ pub fn check_on_launch(cx: &mut gpui::App) {
     .detach();
 }
 
-fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
+fn check_addons(settings: &Settings, cx: &mut gpui::App) {
     let first_run = rox_core::settings::first_run();
     let switch = settings.check_updates;
 
     let check = cx.background_executor().spawn(async move {
-        let (installed, checked_at) = crate::catalog::on_record();
-        let refreshed = catalog_check_due(first_run, switch, installed, checked_at, now())
-            && crate::catalog::refresh_now()
-                .inspect_err(|e| log::warn!("catalog check: {e}"))
+        let (installed, checked_at) = crate::addons::on_record();
+        let refreshed = addons_check_due(first_run, switch, installed, checked_at, now())
+            && crate::addons::refresh_now()
+                .inspect_err(|e| log::warn!("addons check: {e}"))
                 .is_ok();
 
         if !refreshed {
-            crate::catalog::note_updates();
+            crate::addons::note_updates();
         }
 
         refreshed
@@ -553,7 +553,7 @@ fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
         let refreshed = check.await;
         cx.update(|cx| {
             if refreshed {
-                crate::catalog::landed(cx);
+                crate::addons::landed(cx);
             } else {
                 cx.refresh_windows();
             }
@@ -563,7 +563,7 @@ fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
     .detach();
 }
 
-fn catalog_check_due(
+fn addons_check_due(
     first_run: bool,
     check_updates: bool,
     installed: usize,
@@ -653,20 +653,20 @@ mod tests {
     const DAY_AGO: u64 = 1_000_000 - CHECK_INTERVAL;
 
     #[test]
-    fn the_catalog_is_not_asked_when_nothing_came_from_it() {
-        assert!(!catalog_check_due(false, true, 0, 0, 1_000_000));
-        assert!(!catalog_check_due(false, true, 0, DAY_AGO, 1_000_000));
+    fn addons_are_not_asked_when_nothing_came_from_them() {
+        assert!(!addons_check_due(false, true, 0, 0, 1_000_000));
+        assert!(!addons_check_due(false, true, 0, DAY_AGO, 1_000_000));
 
-        assert!(catalog_check_due(false, true, 1, DAY_AGO, 1_000_000));
+        assert!(addons_check_due(false, true, 1, DAY_AGO, 1_000_000));
     }
 
     #[test]
-    fn the_catalog_follows_the_update_switch() {
-        assert!(!catalog_check_due(false, false, 3, 0, 1_000_000));
-        assert!(!catalog_check_due(true, true, 3, 0, 1_000_000));
+    fn addons_follow_the_update_switch() {
+        assert!(!addons_check_due(false, false, 3, 0, 1_000_000));
+        assert!(!addons_check_due(true, true, 3, 0, 1_000_000));
 
-        assert!(catalog_check_due(false, true, 3, 0, 1_000_000));
-        assert!(!catalog_check_due(false, true, 3, DAY_AGO + 1, 1_000_000));
+        assert!(addons_check_due(false, true, 3, 0, 1_000_000));
+        assert!(!addons_check_due(false, true, 3, DAY_AGO + 1, 1_000_000));
     }
 
     fn listed(tag: &str, draft: bool, prerelease: bool) -> Api {

@@ -48,7 +48,7 @@ impl Origin {
     pub fn user(text: &str) -> Result<Origin, String> {
         let text = text.trim();
         let text = text.strip_suffix('/').unwrap_or(text);
-        let refused = || format!("{text} isn't a catalog address rox can use");
+        let refused = || format!("{text} isn't an add-ons address rox can use");
 
         if let Some(authority) = loopback(text) {
             return Origin::new(&format!("http://{authority}")).map_err(|_| refused());
@@ -115,7 +115,7 @@ fn plain_port(port: Option<&str>) -> bool {
 const HOST_MAX: usize = 253;
 
 /// Labelled with the host it goes to, so where a click lands is never text
-/// the catalog chose.
+/// Add-ons chose.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Link {
     pub url: String,
@@ -833,7 +833,7 @@ pub fn record_path(kind: &str, id: &str) -> String {
 fn image((content_type, bytes): (String, Vec<u8>)) -> Result<Vec<u8>, Failure> {
     if !content_type.starts_with("image/") {
         return Err(Failure::Unreadable(
-            "the catalog served a preview that isn't an image".into(),
+            "Add-ons served a preview that isn't an image".into(),
         ));
     }
 
@@ -1114,23 +1114,23 @@ mod tests {
         assert!(read.packages.is_empty());
         assert!(!read.dropped[0].contains("fake log"), "{:?}", read.dropped);
 
-        let origin = Origin::new("https://catalog.example").unwrap();
+        let origin = Origin::new("https://addons.example").unwrap();
         assert!(fetch_record(&origin, Kind::Plugin, "../index").is_err());
         assert!(fetch_record(&origin, Kind::Unknown, "x").is_err());
     }
 
     #[test]
     fn an_origin_is_a_bare_https_host() {
-        assert!(Origin::new("https://catalog.example").is_ok());
-        assert!(Origin::new("https://catalog.example:8443").is_ok());
+        assert!(Origin::new("https://addons.example").is_ok());
+        assert!(Origin::new("https://addons.example:8443").is_ok());
 
         for bad in [
-            "http://catalog.example",
-            "https://catalog.example/",
-            "https://catalog.example/v1",
-            "https://user@catalog.example",
-            "https://catalog.example?x",
-            "ftp://catalog.example",
+            "http://addons.example",
+            "https://addons.example/",
+            "https://addons.example/v1",
+            "https://user@addons.example",
+            "https://addons.example?x",
+            "ftp://addons.example",
             "https://",
             "http://localhost:8000",
             "http://127.0.0.1.example",
@@ -1138,10 +1138,10 @@ mod tests {
             assert!(Origin::new(bad).is_err(), "{bad}");
         }
 
-        let origin = Origin::new("https://catalog.example").unwrap();
+        let origin = Origin::new("https://addons.example").unwrap();
         assert_eq!(
             origin.resolve("files/a.roxw").unwrap(),
-            "https://catalog.example/v1/files/a.roxw"
+            "https://addons.example/v1/files/a.roxw"
         );
         assert!(origin.resolve("https://elsewhere.example/a").is_err());
     }
@@ -1149,11 +1149,11 @@ mod tests {
     #[test]
     fn a_users_address_is_a_plain_https_host() {
         for (typed, origin) in [
-            ("https://catalog.example", "https://catalog.example"),
-            ("https://catalog.example/", "https://catalog.example"),
+            ("https://addons.example", "https://addons.example"),
+            ("https://addons.example/", "https://addons.example"),
             (
-                "  https://Catalog.Example:8443 ",
-                "https://catalog.example:8443",
+                "  https://Addons.Example:8443 ",
+                "https://addons.example:8443",
             ),
             ("https://my-host.example.org", "https://my-host.example.org"),
         ] {
@@ -1161,32 +1161,32 @@ mod tests {
             assert_eq!(read.as_str(), origin, "{typed}");
         }
         assert_eq!(
-            Origin::user("https://catalog.example:8443").unwrap().host(),
-            "catalog.example:8443"
+            Origin::user("https://addons.example:8443").unwrap().host(),
+            "addons.example:8443"
         );
 
         for refused in [
             "",
-            "catalog.example",
-            "http://catalog.example",
-            "ftp://catalog.example",
-            "HTTPS://catalog.example",
+            "addons.example",
+            "http://addons.example",
+            "ftp://addons.example",
+            "HTTPS://addons.example",
             "https://",
-            "https://catalog.example/v1",
-            "https://catalog.example//",
-            "https://catalog.example/?x",
-            "https://catalog.example#top",
-            "https://user@catalog.example",
-            "https://user:pw@catalog.example",
+            "https://addons.example/v1",
+            "https://addons.example//",
+            "https://addons.example/?x",
+            "https://addons.example#top",
+            "https://user@addons.example",
+            "https://user:pw@addons.example",
             "https://[::1]",
             "https://exämple.org",
-            "https://.catalog.example",
-            "https://catalog.example-",
-            "https://catalog.example:port",
-            "https://catalog.example:123456",
-            "https://catalog.example:80:80",
-            "https://catalog example",
-            "https://catalog.example\u{202E}",
+            "https://.addons.example",
+            "https://addons.example-",
+            "https://addons.example:port",
+            "https://addons.example:123456",
+            "https://addons.example:80:80",
+            "https://addons example",
+            "https://addons.example\u{202E}",
             "http://localhost:8000",
             "http://127.0.0.1.example",
         ] {

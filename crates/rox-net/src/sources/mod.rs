@@ -1,7 +1,7 @@
 use serde_json::Value;
 
+pub mod addons;
 pub mod autoeq;
-pub mod catalog;
 pub mod radio_browser;
 pub mod stream_probe;
 pub mod subsonic;

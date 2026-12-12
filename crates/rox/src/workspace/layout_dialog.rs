@@ -9,7 +9,7 @@ pub(super) enum LayoutDialog {
     ConfirmApplyWorkspace {
         card: Box<crate::workspaces::ApplyCard>,
         imported: bool,
-        update: Option<crate::catalog::Update>,
+        update: Option<crate::addons::Update>,
     },
     ConfirmCloseLocked {
         panel: Arc<dyn PanelView>,
@@ -196,7 +196,7 @@ impl Workspace {
     pub(crate) fn offer_update(
         &mut self,
         bundle: &rox_core::settings::WorkspaceBundle,
-        update: crate::catalog::Update,
+        update: crate::addons::Update,
         cx: &mut Context<Self>,
     ) {
         self.layout_dialog = Some(LayoutDialog::ConfirmApplyWorkspace {

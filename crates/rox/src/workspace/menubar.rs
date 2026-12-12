@@ -83,7 +83,7 @@ impl Workspace {
             MenuAction::OpenQuickPlay => self.toggle_quick_play(window, cx),
             MenuAction::OpenConsole => crate::console_window::open(cx),
             MenuAction::OpenTasks => crate::tasks_window::open(cx),
-            MenuAction::OpenCatalog => crate::catalog_window::open(cx),
+            MenuAction::OpenAddons => crate::addons_window::open(cx),
             MenuAction::OpenEqualizer => crate::eq_window::open(cx),
             MenuAction::RescanLibrary => self.rescan_library(cx),
             MenuAction::MeasureReplayGain => {
@@ -982,8 +982,8 @@ impl Workspace {
                 d.child(bar_control(self.update_chip(version, cx)))
             })
             .when_some(
-                Some(crate::catalog::chip_count()).filter(|&count| count > 0),
-                |d, count| d.child(bar_control(self.catalog_chip(count))),
+                Some(crate::addons::chip_count()).filter(|&count| count > 0),
+                |d, count| d.child(bar_control(self.addons_chip(count))),
             )
             .when(!status.is_empty(), |d| {
                 let library = self.state.library.clone();
@@ -1230,12 +1230,12 @@ impl Workspace {
         )
     }
 
-    fn catalog_chip(&self, count: usize) -> impl IntoElement + use<> {
+    fn addons_chip(&self, count: usize) -> impl IntoElement + use<> {
         menubar_chip(
-            panel::Tip::keyed("catalog-chip", rox_i18n::t!("catalog-updates-chip-tip")),
-            rox_i18n::t!("catalog-updates-chip", count = count as u64),
-            |_, _, cx| crate::catalog_window::open_updates(cx),
-            crate::catalog::dismiss_chip,
+            panel::Tip::keyed("addons-chip", rox_i18n::t!("addons-updates-chip-tip")),
+            rox_i18n::t!("addons-updates-chip", count = count as u64),
+            |_, _, cx| crate::addons_window::open_updates(cx),
+            crate::addons::dismiss_chip,
         )
     }
 

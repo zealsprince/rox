@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use rox_core::settings::{self, PluginRecord, roxo, roxw};
-use rox_net::sources::catalog as wire;
+use rox_net::sources::addons as wire;
 use rox_package::preview::{self, Preview};
 use rox_plugins::sandbox::{Gaps, Support, Tier};
 use rox_plugins::{Kind, Loaded, package};
@@ -17,12 +17,12 @@ use crate::enable_card::{self, EnableCard, Mark, Model, ORDER, Part, Row, Sectio
 
 const USAGE: &str = "\
 usage: rox --check <file> [--since <older file>] [--previews <dir>]
-       rox --check-catalog <site dir>
+       rox --check-addons <site dir>
 
 --check reads a .roxp, .roxr, .roxw or .roxo the way rox's own import does and
 prints what it found as JSON. --since words the consent card as an update
 from the older file. --previews writes the pictures that passed into a new
-folder. --check-catalog reads <site dir>/v1/ with rox's Add-ons parser.
+folder. --check-addons reads <site dir>/v1/ with rox's Add-ons parser.
 Exit 0 passes, 1 is refused, 2 is a usage error.";
 
 const FULL_ABI: u32 = 6;
@@ -30,7 +30,7 @@ const FULL_ABI: u32 = 6;
 pub(crate) fn from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verb = args.first()?.as_str();
-    if verb != "--check" && verb != "--check-catalog" {
+    if verb != "--check" && verb != "--check-addons" {
         return None;
     }
 
@@ -50,17 +50,17 @@ enum Asked {
         since: Option<PathBuf>,
         previews: Option<PathBuf>,
     },
-    Catalog(PathBuf),
+    Addons(PathBuf),
 }
 
 fn parse(args: &[String]) -> Result<Asked, String> {
     let mut args = args.iter();
     let verb = args.next().map(String::as_str);
 
-    if verb == Some("--check-catalog") {
+    if verb == Some("--check-addons") {
         return match (args.next(), args.next()) {
-            (Some(dir), None) => Ok(Asked::Catalog(dir.into())),
-            _ => Err("--check-catalog takes one folder".into()),
+            (Some(dir), None) => Ok(Asked::Addons(dir.into())),
+            _ => Err("--check-addons takes one folder".into()),
         };
     }
 
@@ -88,7 +88,7 @@ fn run(asked: Asked) -> i32 {
     rox_i18n::set_locale(Some(rox_i18n::SOURCE_LOCALE));
 
     let report = match asked {
-        Asked::Catalog(dir) => check_catalog(&dir),
+        Asked::Addons(dir) => check_addons(&dir),
         Asked::File {
             file,
             since,
@@ -815,9 +815,9 @@ fn model_text(model: &Model, previews: &[Value]) -> String {
         .join("\n\n")
 }
 
-// ── A built catalog ──
+// ── A built add-ons site ──
 
-fn check_catalog(site: &Path) -> Value {
+fn check_addons(site: &Path) -> Value {
     let root = site.join("v1");
     let mut problems: Vec<String> = Vec::new();
 
@@ -873,7 +873,7 @@ fn check_catalog(site: &Path) -> Value {
         }
 
         for version in &record.versions {
-            if let Err(why) = crate::catalog::runs_here(&version.min_rox, &newest) {
+            if let Err(why) = crate::addons::runs_here(&version.min_rox, &newest) {
                 problems.push(format!("{id} {}: {why}", version.version));
             }
             if let Err(why) = check_published(&root, &version.file, version.bytes, &version.sha256)
@@ -1001,16 +1001,16 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&args(&["--check-catalog", "_site"])).unwrap(),
-            Asked::Catalog("_site".into())
+            parse(&args(&["--check-addons", "_site"])).unwrap(),
+            Asked::Addons("_site".into())
         );
 
         for bad in [
             &["--check"][..],
             &["--check", "a.roxp", "--since"],
             &["--check", "a.roxp", "--approve", "x"],
-            &["--check-catalog"],
-            &["--check-catalog", "a", "b"],
+            &["--check-addons"],
+            &["--check-addons", "a", "b"],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
@@ -1246,8 +1246,8 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_is_held_to_the_clients_rules() {
-        let scratch = Scratch::new("test-catalog");
+    fn addons_are_held_to_the_clients_rules() {
+        let scratch = Scratch::new("test-addons");
         let site = scratch.join("site");
         let file = renderer(&scratch, "glow", "1.0", json!({ "label": "Glow" }));
         let published = site.join("v1/files/glow-1.0.roxr");
@@ -1276,7 +1276,7 @@ mod tests {
             record.to_string().as_bytes(),
         );
 
-        let report = check_catalog(&site);
+        let report = check_addons(&site);
         assert_eq!(
             report["ok"],
             json!(false),
@@ -1294,11 +1294,11 @@ mod tests {
             &site.join("v1/packages/renderer/glow.json"),
             record.to_string().as_bytes(),
         );
-        let report = check_catalog(&site);
+        let report = check_addons(&site);
         assert_eq!(report["ok"], json!(true), "{report}");
 
         write(&published, b"something else");
-        let report = check_catalog(&site);
+        let report = check_addons(&site);
         assert_eq!(report["ok"], json!(false));
         assert!(
             report["problems"][0].as_str().unwrap().contains("glow"),

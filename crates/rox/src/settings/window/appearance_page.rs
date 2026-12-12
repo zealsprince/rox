@@ -367,9 +367,9 @@ impl SettingsWindow {
                 crate::backdrop_renderer::start_again(cx);
                 cx.notify();
             }
-            target::Fix::Catalog => {
+            target::Fix::Addons => {
                 if let Some(id) = crate::backdrop_renderer::config().renderer() {
-                    crate::catalog_window::open_package(id, cx);
+                    crate::addons_window::open_package(id, cx);
                 }
             }
         }

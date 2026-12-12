@@ -150,15 +150,15 @@ the approval in one write (`forget_plugin`, `rox-core/src/settings.rs`), its hom
 `plugin-home/<id>`, and its rows through `remove_source` (`remove`,
 `rox-services/src/plugins.rs`). The plugin stays listed, switched off, and switching it
 on again shows the enable card as a new install does. A package that stays installed
-keeps the Catalog's record of its install, so its updates still show. A Missing
+keeps its Add-ons record, so its updates still show. A Missing
 plugin, whose folder is already gone, has only this control, and it clears the
-Catalog's record too.
+Add-ons record too.
 
 Uninstall stops the plugin first, the way its switch does, then moves its `.roxp` or
 its folder to the system trash, never straight to deletion, so an author who trashes a
 folder they were writing can get it back (`uninstall`). Only then does it run Remove,
-delete rox's unpacked copies and clear the Catalog's record, so the Catalog offers
-Install again (`forget`, `rox/src/catalog.rs`). The data folder stays, and the
+delete rox's unpacked copies and clear its Add-ons record, so Add-ons offers
+Install again (`forget`, `rox/src/addons.rs`). The data folder stays, and the
 confirmation names its path when the plugin saved anything there. When the move fails,
 because there's no trash on the platform or the volume or the OS refuses it, nothing
 else runs: the plugin stays switched off with its record and approval, and its row
@@ -316,7 +316,7 @@ under `previews/` in the folder, with an optional caption and the theme it was t
 ```
 
 The shape and its rules are `rox_package::preview`, the same for a plugin, a renderer, a
-workspace, an object and a catalog record. A picture is PNG, JPEG or WebP, at most 2 MiB
+workspace, an object and an Add-ons record. A picture is PNG, JPEG or WebP, at most 2 MiB
 and at most 3840 by 2160 pixels, and a card shows six. `theme` is `light` or `dark`;
 anything else counts as either, and where rox has room for one picture it shows the
 first taken in its own theme, then the first with none, then the first. `meta` ignores
@@ -353,14 +353,14 @@ Where they show:
 | A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, and a count of the others after it, "+2", when there are others. A click on the picture opens the viewer on it, and one on the count opens it on the next |
 | The enable card, and a workspace's or an object's apply card | The pictures in one row at the top of the author's panel, under its "From the author" label and above the description. They share the row's width edge to edge with even gaps, each in the strip's 8 by 5 shape, no narrower than 88 and no wider than 256. A lone picture sits beside the description instead, at 112 by 70. When they don't all fit at 88, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). Each picture's tooltip names whose screenshots they are, and a click on one opens the viewer on it |
 | The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
-| The Catalog | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
+| Add-ons | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
 
 A picture is only ever drawn inside a frame of its own at a fixed or bounded size, never over rox's
 words and never in the card's banner, and clicking one only ever opens the viewer.
 
-A catalog record's `previews` takes the same entries, with `file` a plain path on the
+An Add-ons record's `previews` takes the same entries, with `file` a plain path on the
 origin. A bare path string still reads, as a picture with no caption or theme. Its
-pictures are fetched only while the Catalog window is open, through the client's capped
+pictures are fetched only while the Add-ons window is open, through the client's capped
 and cached fetch, and decoded under the same rules.
 
 ## Translations
@@ -441,7 +441,7 @@ asks for. The control socket and MCP list actions with their plain labels too
 use `shown_actions`.
 
 `rox --check` refuses a package with anything in `left_out`, with the reasons joined, so
-a catalog never lists one. A package that passes reports `languages`, the tags it
+Add-ons never lists one. A package that passes reports `languages`, the tags it
 carries, and `strings`: every string rox translates, as `{ "at", "plain",
 "translations" }` with `at` the path above, `plain` the string as rox shows it and
 `translations` an object of tag to text, after cleaning. A string with no translations

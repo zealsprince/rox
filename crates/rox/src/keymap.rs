@@ -24,7 +24,7 @@ use crate::workspace::{
     BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue, CueClear, CueNext,
     CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
     FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace, IncreaseFontSize, MeasureReplayGain,
-    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog, OpenChat,
+    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenAddons, OpenChat,
     OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
@@ -926,13 +926,13 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-open-tasks.description"
         ),
         command!(
-            "open_catalog",
-            "keymap-open-catalog",
+            "open_addons",
+            "keymap-open-addons",
             Group::Windows,
             WORKSPACE,
             &[],
-            OpenCatalog,
-            "keymap-open-catalog.description"
+            OpenAddons,
+            "keymap-open-addons.description"
         ),
         command!(
             "open_equalizer",

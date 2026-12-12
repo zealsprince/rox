@@ -1,6 +1,8 @@
 // Release builds use the GUI subsystem so Windows opens no console next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
+mod addons_window;
 mod asset_import;
 mod autoeq_window;
 mod backdrop_renderer;
@@ -9,8 +11,6 @@ mod bake;
 mod bake_dialog;
 mod bookmark_dialog;
 mod canvas;
-mod catalog;
-mod catalog_window;
 mod check;
 mod cjk_fonts;
 mod composite;
@@ -529,8 +529,8 @@ fn main() {
         set_plugin_favourites(settings.plugin_favourites, cx);
         set_unknown_plugin(settings.unknown_plugin.clone());
         rox_plugins::search::set_extra_dirs(split_folders(&settings.program_folders));
-        catalog::set_address(&settings.catalog_origin);
-        catalog::prime(cx);
+        addons::set_address(&settings.addons_origin);
+        addons::prime(cx);
         rox_plugins::env::announce();
         set_acoustic_analysis(settings.acoustic_analysis, cx);
         set_tempo_analysis(settings.tempo_analysis, cx);
@@ -562,7 +562,7 @@ fn main() {
         let open = (!launch.files.is_empty()).then_some((launch.mode, launch.files));
         open_workspace_window(workspace::WorkspaceStart::Restore, None, open, cx);
         documents::set_object_handler(documents::open_object);
-        documents::set_link_handler(catalog_window::open_link);
+        documents::set_link_handler(addons_window::open_link);
         documents::open(launch.documents, cx);
 
         workspace::native_menu::rebuild(cx);

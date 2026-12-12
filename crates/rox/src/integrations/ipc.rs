@@ -154,7 +154,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
         "debug.frames" => return super::frames::request(request, cx),
 
         #[cfg(debug_assertions)]
-        "debug.catalog" => return super::ipc_catalog::request(request, cx),
+        "debug.addons" => return super::ipc_addons::request(request, cx),
         _ => {}
     }
     let result = route(state, &request.method, &request.params, cx);

@@ -198,8 +198,8 @@ pub fn plugin_cache_dir() -> PathBuf {
     data_dir().join("plugin-cache")
 }
 
-pub fn catalog_dir() -> PathBuf {
-    data_dir().join("catalog")
+pub fn addons_dir() -> PathBuf {
+    data_dir().join("addons")
 }
 
 pub fn shader_eject_path(workspace: &str, shader: &str) -> PathBuf {

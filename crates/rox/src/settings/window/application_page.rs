@@ -1,10 +1,10 @@
 use gpui::Focusable as _;
-use rox_net::sources::catalog::Origin;
+use rox_net::sources::addons::Origin;
 
 use super::*;
 use crate::integrations::notifications;
 
-pub(super) struct CatalogAddress {
+pub(super) struct AddonsAddress {
     pub(super) input: Entity<InputState>,
     refused: bool,
     /// Typed into since the last commit. Only then does a commit write, so closing the window
@@ -13,15 +13,15 @@ pub(super) struct CatalogAddress {
     _change: Subscription,
 }
 
-impl CatalogAddress {
+impl AddonsAddress {
     pub(super) fn new(
         value: &str,
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
-    ) -> CatalogAddress {
+    ) -> AddonsAddress {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(crate::catalog::ORIGIN)
+                .placeholder(crate::addons::ORIGIN)
                 .default_value(value.to_string())
         });
 
@@ -31,14 +31,14 @@ impl CatalogAddress {
             |this: &mut SettingsWindow, input, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    let address = &mut this.catalog_address;
+                    let address = &mut this.addons_address;
                     address.refused = !address_reads(&text);
-                    address.touched |= text.trim() != Settings::load().catalog_origin;
+                    address.touched |= text.trim() != Settings::load().addons_origin;
                     cx.notify();
                 }
 
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    this.commit_catalog_address(cx);
+                    this.commit_addons_address(cx);
                     this.field_left(cx);
                 }
 
@@ -46,7 +46,7 @@ impl CatalogAddress {
             },
         );
 
-        CatalogAddress {
+        AddonsAddress {
             input,
             refused: !address_reads(value),
             touched: false,
@@ -58,11 +58,11 @@ impl CatalogAddress {
     pub(super) fn follow_file(&self, saved: &Settings, window: &mut Window, cx: &mut App) {
         let state = self.input.read(cx);
         let focused = state.focus_handle(cx).is_focused(window);
-        if self.touched || focused || state.value().trim() == saved.catalog_origin {
+        if self.touched || focused || state.value().trim() == saved.addons_origin {
             return;
         }
 
-        let value = saved.catalog_origin.clone();
+        let value = saved.addons_origin.clone();
         self.input
             .update(cx, |input, cx| input.set_value(value, window, cx));
     }
@@ -73,18 +73,18 @@ fn address_reads(text: &str) -> bool {
 }
 
 impl SettingsWindow {
-    pub(super) fn commit_catalog_address(&mut self, cx: &mut App) {
+    pub(super) fn commit_addons_address(&mut self, cx: &mut App) {
         let text = self
-            .catalog_address
+            .addons_address
             .input
             .read(cx)
             .value()
             .trim()
             .to_string();
-        if !self.catalog_address.touched || !address_reads(&text) {
+        if !self.addons_address.touched || !address_reads(&text) {
             return;
         }
-        self.catalog_address.touched = false;
+        self.addons_address.touched = false;
 
         let saved = match text.is_empty() {
             true => String::new(),
@@ -92,28 +92,28 @@ impl SettingsWindow {
                 .map(|origin| origin.as_str().to_string())
                 .unwrap_or_default(),
         };
-        if Settings::load().catalog_origin == saved {
+        if Settings::load().addons_origin == saved {
             return;
         }
 
-        crate::catalog::readdress(&saved, cx);
-        Settings::update(move |s| s.catalog_origin = saved);
+        crate::addons::readdress(&saved, cx);
+        Settings::update(move |s| s.addons_origin = saved);
     }
 
-    fn catalog_address_field(&self) -> AnyElement {
+    fn addons_address_field(&self) -> AnyElement {
         div()
             .flex()
             .flex_col()
             .items_end()
             .gap(tokens::SPACE_XS)
-            .child(Input::new(&self.catalog_address.input).w(px(280.)))
-            .when(self.catalog_address.refused, |d| {
+            .child(Input::new(&self.addons_address.input).w(px(280.)))
+            .when(self.addons_address.refused, |d| {
                 d.child(
                     div()
                         .max_w(px(440.))
                         .text_xs()
                         .text_color(palette::tone_bad())
-                        .child(rox_i18n::t!("settings-application-catalog-address-refused")),
+                        .child(rox_i18n::t!("settings-application-addons-address-refused")),
                 )
             })
             .into_any_element()
@@ -269,20 +269,13 @@ impl SettingsWindow {
             .section(Section::new(
                 q,
                 icons::DOWNLOAD,
-                rox_i18n::t!("settings-application-section-catalog"),
+                rox_i18n::t!("settings-application-section-addons"),
                 None,
                 |rows| {
                     rows.keyed(
-                        "settings-application-catalog-address",
-                        &[
-                            "catalog",
-                            "catalogue",
-                            "address",
-                            "origin",
-                            "host",
-                            "server",
-                        ],
-                        self.catalog_address_field(),
+                        "settings-application-addons-address",
+                        &["addons", "add-ons", "address", "origin", "host", "server"],
+                        self.addons_address_field(),
                     )
                 },
             ))

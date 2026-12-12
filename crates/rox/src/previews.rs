@@ -41,7 +41,7 @@ enum Source {
     Folder(PathBuf),
     Archive(PathBuf, Limits),
     Shipped,
-    Catalog,
+    Addons,
 }
 
 #[derive(Clone, Debug)]
@@ -138,12 +138,12 @@ impl Set {
         )
     }
 
-    pub(crate) fn of_catalog(name: &str, list: &[Preview]) -> Option<Set> {
+    pub(crate) fn of_addons(name: &str, list: &[Preview]) -> Option<Set> {
         Set::new(
             name,
-            Source::Catalog,
+            Source::Addons,
             list.iter().take(preview::MAX_COUNT).cloned().collect(),
-            "catalog".into(),
+            "addons".into(),
         )
     }
 }
@@ -169,7 +169,7 @@ impl SetData {
             Source::Shipped => rox_design::assets::workspace_preview_bytes(&picture.file)
                 .map(|bytes| bytes.into_owned())
                 .ok_or_else(|| format!("{} isn't shipped", picture.file)),
-            Source::Catalog => crate::catalog::preview(&picture.file),
+            Source::Addons => crate::addons::preview(&picture.file),
         }
     }
 

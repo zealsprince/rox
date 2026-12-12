@@ -52,8 +52,8 @@ canvas.
 This supersedes "Installing an object copies it into an `objects/` folder in the data
 directory and places nothing." `roxctl object install` and the socket's
 `objects.install` still only store the object. An object opened from outside rox,
-dropped on a canvas, or installed or updated from the catalog ([ADR
-36](36-adr-catalog.md)) is stored and then offered to the canvas that last had focus. An
+dropped on a canvas, or installed or updated from Add-ons ([ADR
+36](36-adr-addons.md)) is stored and then offered to the canvas that last had focus. An
 offer with nothing to review places at once, as [ADR 35](35-adr-package-security.md)'s
 amendment records.
 

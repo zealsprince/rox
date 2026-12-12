@@ -5,7 +5,7 @@ use gpui::{
 use gpui_component::{Icon, Sizable as _};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_net::sources::catalog::{self as wire, Kind, Link, Tier};
+use rox_net::sources::addons::{self as wire, Kind, Link, Tier};
 
 use super::{Entry, HOSTS_SHOWN, Listing, builds_here};
 use crate::enable_card::{Reach, Tone, no_sandbox, sandboxed_line};
@@ -23,15 +23,15 @@ fn tier_tone(tier: &Tier, sandbox_here: bool) -> Tone {
 
 pub(super) fn tier_words(tier: &Tier, sandbox_here: bool) -> (&'static str, SharedString, Rgba) {
     let said = match tier {
-        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => rox_i18n::t!("catalog-tier-here"),
-        Tier::Sandboxed => rox_i18n::t!("catalog-tier-sandboxed"),
+        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => rox_i18n::t!("addons-tier-here"),
+        Tier::Sandboxed => rox_i18n::t!("addons-tier-sandboxed"),
         Tier::Asks(asks) => match (asks.network, asks.read.is_empty()) {
-            (true, false) => rox_i18n::t!("catalog-tier-network-folders"),
-            (true, true) => rox_i18n::t!("catalog-tier-network"),
-            (false, _) => rox_i18n::t!("catalog-tier-folders"),
+            (true, false) => rox_i18n::t!("addons-tier-network-folders"),
+            (true, true) => rox_i18n::t!("addons-tier-network"),
+            (false, _) => rox_i18n::t!("addons-tier-folders"),
         },
-        Tier::Unconfined => rox_i18n::t!("catalog-tier-unconfined"),
-        Tier::Unknown => rox_i18n::t!("catalog-tier-unknown"),
+        Tier::Unconfined => rox_i18n::t!("addons-tier-unconfined"),
+        Tier::Unknown => rox_i18n::t!("addons-tier-unknown"),
     };
     let tone = tier_tone(tier, sandbox_here);
 
@@ -64,14 +64,14 @@ pub(super) fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
     if !builds_here(entry, &listing.platform) {
         marks = marks.child(mark(
             icons::INFO,
-            rox_i18n::t!("catalog-no-build"),
+            rox_i18n::t!("addons-no-build"),
             palette::text_muted(),
         ));
     }
     if matches!(moved(entry, listing), Some(Moved::Wider(_))) {
         marks = marks.child(mark(
             icons::ALERT,
-            rox_i18n::t!("catalog-update-wider-mark"),
+            rox_i18n::t!("addons-update-wider-mark"),
             palette::tone_warn(),
         ));
     }
@@ -123,13 +123,13 @@ fn ask_rows(asks: &wire::Asks) -> Vec<(&'static str, SharedString, SharedString)
                 let mut hosts = asks.hosts[..count.min(HOSTS_SHOWN)].join(", ");
                 if count > HOSTS_SHOWN {
                     hosts = rox_i18n::t!(
-                        "catalog-hosts-more",
+                        "addons-hosts-more",
                         hosts = hosts,
                         more = count - HOSTS_SHOWN
                     )
                     .to_string();
                 }
-                rox_i18n::t!("catalog-hosts", count = count, hosts = hosts)
+                rox_i18n::t!("addons-hosts", count = count, hosts = hosts)
             }
         };
         rows.push((
@@ -227,7 +227,7 @@ pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
         (Tier::Sandboxed, None) => vec![rox_i18n::t!("settings-plugins-card-sandboxed"), uses()],
         (Tier::Asks(asks), None) => vec![asks_line(asks, listing.hosts_unheld), uses()],
         (Tier::Unconfined, _) => vec![rox_i18n::t!("settings-plugins-card-not-sandboxed")],
-        (Tier::Unknown, _) => vec![rox_i18n::t!("catalog-runs-unknown")],
+        (Tier::Unknown, _) => vec![rox_i18n::t!("addons-runs-unknown")],
     };
     let mut lines = lines.into_iter();
 
@@ -301,14 +301,14 @@ pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("catalog-runs")),
+                    .child(rox_i18n::t!("addons-runs")),
             )
             .child(block)
             .child(
                 div()
                     .text_xs()
                     .text_color(palette::text_faint())
-                    .child(rox_i18n::t!("catalog-runs-card")),
+                    .child(rox_i18n::t!("addons-runs-card")),
             ),
     )
 }
@@ -322,13 +322,13 @@ pub(super) fn moved_block(moved: Moved) -> Div {
             let rows = wider.into_iter().map(|wider| {
                 let (icon, said) = match wider {
                     wire::Wider::Unconfined => {
-                        (icons::SHIELD_OFF, rox_i18n::t!("catalog-tier-unconfined"))
+                        (icons::SHIELD_OFF, rox_i18n::t!("addons-tier-unconfined"))
                     }
                     wire::Wider::Network => (
                         icons::GLOBE,
                         rox_i18n::t!("settings-plugins-card-ask-network"),
                     ),
-                    wire::Wider::Hosts => (icons::GLOBE, rox_i18n::t!("catalog-wider-hosts")),
+                    wire::Wider::Hosts => (icons::GLOBE, rox_i18n::t!("addons-wider-hosts")),
                     wire::Wider::Read(folder) if folder == "library" => (
                         icons::MUSIC,
                         rox_i18n::t!("settings-plugins-card-ask-library"),
@@ -356,7 +356,7 @@ pub(super) fn moved_block(moved: Moved) -> Div {
                         .text_xs()
                         .text_color(warn)
                         .child(svg().path(icons::ALERT).size(px(12.)).text_color(warn))
-                        .child(rox_i18n::t!("catalog-update-wider")),
+                        .child(rox_i18n::t!("addons-update-wider")),
                 )
                 .children(rows.map(|row| row.pl(tokens::SPACE_MD)))
         }
@@ -364,12 +364,12 @@ pub(super) fn moved_block(moved: Moved) -> Div {
         Moved::Changed(was) => {
             let (_, was, _) = tier_words(&was, true);
             div().child(line(rox_i18n::t!(
-                "catalog-update-changed",
+                "addons-update-changed",
                 was = was.to_string()
             )))
         }
 
-        Moved::Unknown => div().child(line(rox_i18n::t!("catalog-update-uncompared"))),
+        Moved::Unknown => div().child(line(rox_i18n::t!("addons-update-uncompared"))),
     }
 }
 
@@ -420,7 +420,7 @@ pub(super) fn link_view(link: Link) -> AnyElement {
         .cursor_pointer()
         .hover(|d| d.text_color(palette::accent_hover()))
         .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
-            rox_core::desktop::open_url(cx, "catalog: open link", &url)
+            rox_core::desktop::open_url(cx, "addons: open link", &url)
         })
         .child(SharedString::from(link.host))
         .child(Icon::default().path(icons::EXTERNAL_LINK).xsmall())

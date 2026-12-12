@@ -912,9 +912,9 @@ impl CanvasPanel {
                 self.start_target_again(id);
                 cx.notify();
             }
-            target::Ask::Fix(target::Fix::Catalog) => {
+            target::Ask::Fix(target::Fix::Addons) => {
                 if let Some(renderer) = target::renderer_id(&owner) {
-                    crate::catalog_window::open_package(renderer, cx);
+                    crate::addons_window::open_package(renderer, cx);
                 }
             }
         }

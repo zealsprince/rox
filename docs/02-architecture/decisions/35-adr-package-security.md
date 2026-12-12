@@ -49,20 +49,20 @@ a pixel count before anything is allocated. Fonts are capped in count and bytes,
 that fails to load is skipped. Manifests are read with a byte cap. A decoder for video
 or 3D models comes with its record on hostile input before rox adopts it.
 
-**The network.** rox talks to one catalog origin, compiled in, over https ([ADR
-36](36-adr-catalog.md)). A redirect off that origin is refused. A download is capped at
+**The network.** rox talks to one Add-ons origin, compiled in, over https ([ADR
+36](36-adr-addons.md)). A redirect off that origin is refused. A download is capped at
 the size its index record states, and its sha256 is checked before the file moves into
-place. Catalog text is shown as plain text, never rendered. A request carries nothing
+place. Add-ons text is shown as plain text, never rendered. A request carries nothing
 that identifies the user or what they have installed.
 
 **What the hash proves.** The index's sha256 proves a file is the one that was reviewed.
 It's fetched from the same origin as the file, so it proves nothing once that origin is
 compromised. rox already says as much about its model downloads, where the checksum is
 compiled in because one downloaded beside its file isn't a boundary
-(`rox-acoustic/src/models.rs:22-23`). The catalog can't compile its hashes in, since
+(`rox-acoustic/src/models.rs:22-23`). Add-ons can't compile its hashes in, since
 packages are published after rox ships. The slot for closing the gap is a detached
 signature over the index, checked against a key compiled into rox, and the name it would
-use is reserved in the catalog's layout. It isn't part of this record.
+use is reserved in the add-ons site's layout. It isn't part of this record.
 
 **Exports leak nothing.** A workspace and an object pass through the same path scrub a
 workspace export runs today (`rox-core/src/settings.rs:2976`) before they're written.
@@ -71,12 +71,12 @@ Alternatives: publisher signatures from the start, each author signing their own
 packages. It proves who made a package, and it needs key management for every author, a
 revocation story and an authority that vouches for keys. ADR 30 turned signing down for
 plugin trust because it needs an authority rox has chosen not to be, and that holds. A
-signature over the catalog's index is a different thing: one key, held by whoever
+signature over the add-ons index is a different thing: one key, held by whoever
 merges, proving where the index came from. It would approve nothing. The switch would
 still be the only approval.
 
 Signing the index now. It closes the compromised-origin case. It costs key custody, a
-signing step on every publish and a rotation plan, all before there's a catalog worth
+signing step on every publish and a rotation plan, all before there's an add-ons site worth
 attacking. The reserved name means it can arrive later without changing any format.
 
 Sandboxing plugin processes. ADR 30 decided this: a plugin runs as a subprocess with the
@@ -94,7 +94,7 @@ to review teaches people to click through the one that has something.
 
 Costs. Review is the only thing standing between a hostile plugin and a user who
 approves it. The enable card shows what a plugin declares, and nothing in rox checks
-what its code does. A compromised catalog origin isn't defended against while the index
+what its code does. A compromised Add-ons origin isn't defended against while the index
 is unsigned. The name rules refuse files that would be legal on the platform that made
 them: a Linux author can't ship two files that differ only by case, or one named `aux`.
 
@@ -115,7 +115,7 @@ pictures are read by rox and never reach the renderer.
 
 **Amended 2026-11-29: a fourth file, the same rules.** A renderer ships as a `.roxr` under [ADR 37](37-adr-render-targets.md)'s amendment of the same date: the plugin's format under its own extension and manifest name. It's read by the same archive checks, the same peek and the same unpack, and none of the rules above forks for it. It keeps an executable bit as a plugin does, and a renderer's folder holding `_rox/` fails to load. Install takes either kind down the one install path and puts each in its own folder. A package under the other kind's names is refused on every route with the same line, before its manifest is read further.
 
-**Amended 2026-12-02: a package's translations.** Text a package carries in other languages under [ADR 30](30-adr-plugins.md)'s amendment of the same date is untrusted in every language. Each translation is held to the rule of the string it replaces when the manifest is read, and cleaned the same way where that string is cleaned: the same caps, and no control character, bidi mark or zero-width character. One that breaks a rule is dropped for that string and the plain one shows, with the reason on the package's row. It never stops the package loading, but `rox --check` refuses it, so a catalog doesn't list it. Nothing that says who a package is or what it's granted is translated, and the consent card reads only the plain strings, so no language can make the card read differently. The folder hash covers the manifest, translations included, so a package whose translations change asks for approval again like any other manifest change, and Developer mode doesn't approve it on its own.
+**Amended 2026-12-02: a package's translations.** Text a package carries in other languages under [ADR 30](30-adr-plugins.md)'s amendment of the same date is untrusted in every language. Each translation is held to the rule of the string it replaces when the manifest is read, and cleaned the same way where that string is cleaned: the same caps, and no control character, bidi mark or zero-width character. One that breaks a rule is dropped for that string and the plain one shows, with the reason on the package's row. It never stops the package loading, but `rox --check` refuses it, so Add-ons doesn't list it. Nothing that says who a package is or what it's granted is translated, and the consent card reads only the plain strings, so no language can make the card read differently. The folder hash covers the manifest, translations included, so a package whose translations change asks for approval again like any other manifest change, and Developer mode doesn't approve it on its own.
 
 **Amended 2026-12-03: previews share the author's row.** In a card's author panel, two or more previews share the row's width edge to edge instead of sitting at the fixed small size, each keeping the strip's shape. Andrew's reason: "can we have the images fill the line? With 4 for instance there's still a gap". One tile never grows past a bound, 256 pixels wide, so a picture stays a picture of the package and never becomes the card. The rest of the rule holds: each is still in rox's frame, under the label naming whose pictures they are, never over rox's words, and a click still opens only rox's viewer. A lone preview keeps its small place beside the description, and the rows in rox's lists keep their fixed size.
 

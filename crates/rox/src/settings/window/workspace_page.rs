@@ -285,15 +285,15 @@ impl SettingsWindow {
                 entry
                     .path
                     .as_deref()
-                    .and_then(crate::catalog::workspace_mark),
+                    .and_then(crate::addons::workspace_mark),
                 |d, update| {
-                    d.child(tag(rox_i18n::t!("settings-workspace-from-catalog")))
+                    d.child(tag(rox_i18n::t!("settings-workspace-from-addons")))
                         .when(update, |d| {
                             d.child(small_button(
                                 rox_i18n::t!("settings-workspace-update-available"),
                                 icons::DOWNLOAD,
                                 false,
-                                cx.listener(|_, _, _, cx| crate::catalog_window::open_updates(cx)),
+                                cx.listener(|_, _, _, cx| crate::addons_window::open_updates(cx)),
                             ))
                         })
                 },
@@ -1235,7 +1235,7 @@ impl SettingsWindow {
 
     fn delete_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
         let removed = crate::workspaces::remove(name);
-        crate::catalog::forget(&removed, cx);
+        crate::addons::forget(&removed, cx);
 
         if self
             .workspace_card

@@ -292,7 +292,7 @@ impl RenderOnce for AuthorsView {
                     div()
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("catalog-notes")),
+                        .child(rox_i18n::t!("addons-notes")),
                 )
                 .child(
                     div()
@@ -532,7 +532,7 @@ pub(crate) struct ApplyText {
 fn apply_head(card: &ApplyCard) -> Head {
     Head {
         icon: icons::APP_WINDOW,
-        kind: crate::catalog_window::kind_label(rox_net::sources::catalog::Kind::Workspace),
+        kind: crate::addons_window::kind_label(rox_net::sources::addons::Kind::Workspace),
         name: crate::workspaces::display_title(&card.name).into(),
         byline: card.byline.clone(),
         purpose: None,
@@ -621,7 +621,7 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
 fn place_head(card: &crate::objects::PlaceCard) -> Head {
     Head {
         icon: icons::LAYERS,
-        kind: crate::catalog_window::kind_label(rox_net::sources::catalog::Kind::Object),
+        kind: crate::addons_window::kind_label(rox_net::sources::addons::Kind::Object),
         name: card.title.clone().into(),
         byline: card.byline.clone(),
         purpose: None,

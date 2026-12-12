@@ -1,13 +1,13 @@
-# Catalog
+# Add-ons
 
-The client side of the catalog: what rox reads from the catalog's origin, where it keeps
+The client side of Add-ons: what rox reads from the Add-ons origin, where it keeps
 it, how an install runs, how a look names what it needs from it, and how the user points
-rox at another catalog. The decisions are [ADR 36](../02-architecture/decisions/36-adr-catalog.md)
+rox at another Add-ons address. The decisions are [ADR 36](../02-architecture/decisions/36-adr-addons.md)
 and its amendments, with [ADR 35](../02-architecture/decisions/35-adr-package-security.md)
-for what an install may do. The site that serves a catalog isn't part of rox and isn't
+for what an install may do. The site that serves Add-ons isn't part of rox and isn't
 described here.
 
-> **Version-sensitive.** Read against the wire in `rox-net/src/sources/catalog.rs` and
+> **Version-sensitive.** Read against the wire in `rox-net/src/sources/addons.rs` and
 > `rox-net/src/download.rs` on `ureq` 2. The layout below is `/v1/`.
 
 ## The index
@@ -39,7 +39,7 @@ is dropped. An id is unique within its kind, so two entries may share an `id` wh
 `kind` differs: the pair is the key, written `<kind>/<id>` (`name` and `parse_name`), and
 a second entry with the same pair is dropped. The kind decides the tab an entry lists under and the extension its file has
 to carry, and the download is stored under that extension (`Kind::ext`,
-`rox-net/src/sources/catalog.rs`):
+`rox-net/src/sources/addons.rs`):
 
 | `kind` | The file | What it has to hold |
 |---|---|---|
@@ -52,8 +52,8 @@ An entry whose file has another extension is dropped with a line naming the one 
 ships as (`check_summary`). A download that holds the other kind's package is refused at
 the store step with the line a file from disk gets, "This is a renderer. A renderer ships
 as a .roxr file with a renderer.json manifest." or the plugin's, and the window shows it
-in the user's language (`store`, `rox/src/catalog.rs`; `why`,
-`rox/src/catalog_window.rs`). A renderer and a plugin both have to hold a manifest whose
+in the user's language (`store`, `rox/src/addons.rs`; `why`,
+`rox/src/addons_window.rs`). A renderer and a plugin both have to hold a manifest whose
 `id` is the entry's.
 
 `requires` lists what a workspace or an object uses, each as `<kind>/<id>`, and an entry
@@ -62,7 +62,7 @@ naming anything else is dropped. A package's record is `packages/<kind>/<id>.jso
 
 The fields that say where a package comes from, how it runs and where it has builds are
 read after the rest, each on its own (`extras`). One that doesn't read is left out with a
-line in the log and the entry still lists, and `rox --check-catalog` names it, since
+line in the log and the entry still lists, and `rox --check-addons` names it, since
 those lines land in `dropped` too.
 
 ```json
@@ -92,25 +92,25 @@ ones. A workspace and an object have no tier.
 
 ## Where it's kept
 
-Under the data folder's `catalog/`:
+Under the data folder's `addons/`:
 
 | Path | What |
 |---|---|
-| `index.json` | The last index rox's own catalog served, byte for byte |
+| `index.json` | The last index rox's own address served, byte for byte |
 | `previews/` | Pictures its window fetched, each under a hash of its URL |
-| `elsewhere/<hash>/index.json`, `elsewhere/<hash>/previews/` | The same for another catalog, one folder per origin, named by a hash of the origin |
-| `installed.json` | What was installed from any catalog, by the sha256 rox verified |
+| `elsewhere/<hash>/index.json`, `elsewhere/<hash>/previews/` | The same for another address, one folder per origin, named by a hash of the origin |
+| `installed.json` | What was installed from any address, by the sha256 rox verified |
 | `incoming/` | A download in flight, removed whatever the install answers |
 
 A record in `installed.json` has the package's `id`, `kind`, `sha256` and `file`, and
-`origin` when it came from a catalog other than rox's own, and it's found by its kind and
-id together. A record without `origin` is rox's own catalog's. An update is offered only
+`origin` when it came from an address other than rox's own, and it's found by its kind and
+id together. A record without `origin` came from rox's own. An update is offered only
 by the origin a package came from: the index's `latest.sha256` for the kind and id
 differs from the record's, and the record's origin is the one in use (`updates_in`). A
 dismissed update is kept by its kind, id and sha256.
 
 Uninstalling a plugin or a renderer in Settings drops its record once its file is in the
-system trash, so the Catalog offers Install again (`forget`). Removing a plugin that stays
+system trash, so Add-ons offers Install again (`forget`). Removing a plugin that stays
 installed keeps the record, so its updates still show. Removing one whose file is already
 gone drops it.
 
@@ -118,24 +118,24 @@ The index read last is also kept in memory with the origin it came from (`keep` 
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines
 that name a required package read only that, so a line drawn every frame never fetches.
 
-## How an entry runs, and what the Catalog lists first
+## How an entry runs, and what Add-ons lists first
 
-The tier is the catalog's word for how a package runs. The enable card, built from the
+The tier is the index's word for how a package runs. The enable card, built from the
 package's own manifest once it's installed, is what's true, and only its Switch On
-approves. The card in the Catalog says so once, under its banner: "Its own card says
+approves. The card in Add-ons says so once, under its banner: "Its own card says
 what it gets on this computer before you switch it on."
 
 An entry that runs code is held back on its tab when its tier isn't sandboxed, when it's
 `Unknown`, or when this system can't sandbox at all (`support`), since there everything
-runs with the user's permissions (`loose`, `rox/src/catalog_window.rs`). Workspaces,
+runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspaces,
 objects and the Updates tab hold nothing back.
 
 | Where | What it does |
 |---|---|
 | Renderers, Plugins | Sandboxed entries first, then the held-back ones when the filter is on, then entries with no build here. A line above the list counts the held-back ones with Show, off at every open (`view`) |
 | A search | Held-back matches are counted on that line: "2 more match, and they run with your permissions" |
-| A link or Find in Catalog | The entry it names lists and opens whatever the filter says, with its tier on the card |
-| The Catalog's Needs row | Names the tier beside Install when the need isn't sandboxed |
+| A link or Find in Add-ons | The entry it names lists and opens whatever the filter says, with its tier on the card |
+| The Add-ons Needs row | Names the tier beside Install when the need isn't sandboxed |
 | Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |
 
 A row and the card word a tier as the enable card's banner does, with its icon and tone:
@@ -145,7 +145,7 @@ A row and the card word a tier as the enable card's banner does, with its icon a
 | Sandboxed | Sandboxed | Sandboxed: it can't read your files or use the network. |
 | Sandboxed, asking | Sandboxed, uses the network (or reads your folders) | The enable card's first line for those asks (`sandboxed_line`), one clause for files and one for the network, with a host list this system can't hold read as any computer. Then each ask as the card words it under "It asks for", hosts folded after three with the count kept |
 | Unconfined | Runs with your permissions | Not sandboxed: it runs with your permissions... |
-| Unknown | Doesn't say whether it's sandboxed | The catalog doesn't say whether it runs in the sandbox... |
+| Unknown | Doesn't say whether it's sandboxed | Add-ons doesn't say whether it runs in the sandbox... |
 | Any, on a system rox can't sandbox | Runs with your permissions here | Not sandboxed, then the card's own reason for this system |
 
 A program the entry names is looked up on the search path a package gets
@@ -160,7 +160,7 @@ checks it.
 ## What a look needs
 
 A workspace's apply confirm, an object's place confirm, a stopped render target, the
-Renderer panel and the Catalog's Needs row all word a required `<kind>/<id>` the same way,
+Renderer panel and the Add-ons Needs row all word a required `<kind>/<id>` the same way,
 and look the package up by both (`need`, `rox/src/needs.rs`). An installed package is named from its manifest, and one
 that isn't from the index in memory. Nothing else is asked. A workspace's or an object's
 own layouts are read again for what they use, so a plain id its file lists names nothing
@@ -168,9 +168,9 @@ own layouts are read again for what they use, so a plain id its file lists names
 
 | Here | Line | Offers |
 |---|---|---|
-| Not installed, listed | Bars (Renderer) isn't installed | Find in Catalog, which opens the Catalog on it. In the Catalog's own Needs row, Install |
-| Not installed, not listed | renderer/old isn't installed, and the catalog doesn't list it | Nothing on a confirm. A stopped target offers Open Renderers Settings |
-| Not installed, no index read | renderer/old isn't installed | Find in Catalog |
+| Not installed, listed | Bars (Renderer) isn't installed | Find in Add-ons, which opens Add-ons on it. In the Add-ons window's own Needs row, Install |
+| Not installed, not listed | renderer/old isn't installed, and Add-ons doesn't list it | Nothing on a confirm. A stopped target offers Open Renderers Settings |
+| Not installed, no index read | renderer/old isn't installed | Find in Add-ons |
 | Installed and off, or changed since its approval | Bars (Renderer) is switched off | Switch On..., which opens its settings page with its enable card up |
 | A renderer whose declared programs aren't found | Bars (Renderer) needs a program that isn't found | Open Renderers Settings |
 | A plugin switched on that isn't running | Tones (Plugin) isn't running | Open Plugins Settings |
@@ -184,47 +184,47 @@ tell every target resting on a refusal to try again (`renderers_moved`,
 `rox/src/canvas/target.rs`).
 
 An install's confirm is drawn in the workspace's window, which comes in front of the
-Catalog window the user pressed Install in (`offer`, `rox/src/catalog.rs`).
+Add-ons window the user pressed Install in (`offer`, `rox/src/addons.rs`).
 
-## Another catalog
+## Another address
 
-Settings, Application, Catalog has one field, Catalog Address. Empty is rox's own
-catalog. The field takes `https://` and a plain host with an optional port, held to the
-rules the Catalog holds a homepage link to: letters, digits, dots and hyphens, not
+Settings, Application, Add-ons has one field, Add-ons Address. Empty is rox's own
+address. The field takes `https://` and a plain host with an optional port, held to the
+rules Add-ons holds a homepage link to: letters, digits, dots and hyphens, not
 starting or ending with a dot or a hyphen, one trailing slash dropped, and no path,
 query, fragment, credentials or bracketed address (`Origin::user`,
-`rox-net/src/sources/catalog.rs`). Anything else shows "An https address with only a
-host, like https://catalog.example.org" under the field and isn't saved. A debug build
-also takes `http://127.0.0.1` with a port, as `ROX_CATALOG_ORIGIN` does; a release build
+`rox-net/src/sources/addons.rs`). Anything else shows "An https address with only a
+host, like https://addons.example.org" under the field and isn't saved. A debug build
+also takes `http://127.0.0.1` with a port, as `ROX_ADDONS_ORIGIN` does; a release build
 compiles neither in.
 
-The address is saved when the edit ends. It moves the Catalog to the new origin at
+The address is saved when the edit ends. It moves Add-ons to the new origin at
 once: an open window drops what it showed and fetches the new index, and the saved
 index and previews for that origin are read in their place (`moved`). Nothing installed
 is removed or switched off.
 
-While the address isn't rox's own, the Catalog window says "The catalog at
-catalog.example.org, set in Settings" under its search box, and an install's progress and
+While the address isn't rox's own, the Add-ons window says "Add-ons at
+addons.example.org, set in Settings" under its search box, and an install's progress and
 its failure line name the host. The enable card doesn't: it's about what a package gets,
 and the same card shows for a file installed by hand.
 
 Only the field writes the address (`set_address`). An install link is
-`rox://install/<kind>/<id>` and is resolved against whatever catalog is set
-(`install_name`, `rox/src/catalog_window.rs`). A link without the kind, the old form,
+`rox://install/<kind>/<id>` and is resolved against whatever address is set
+(`install_name`, `rox/src/addons_window.rs`). A link without the kind, the old form,
 selects nothing and leaves a line in the log, as any other link rox can't read does. A workspace, an object and a package carry no
 settings. Plugins can't write settings, and the control socket's `settings.set` reaches
 only the keys it lists, which this isn't.
 
 ## Checking without the app
 
-A catalog's build has to refuse what rox would refuse, and it runs where no rox is
+The Add-ons site's build has to refuse what rox would refuse, and it runs where no rox is
 running. The `rox` binary does that on its own when its first argument asks, before it
 claims the single instance, reads a setting or opens a window (`from_args`,
 `rox/src/check.rs`):
 
 ```sh
 rox --check <file> [--since <older file>] [--previews <folder>]
-rox --check-catalog <site folder>
+rox --check-addons <site folder>
 ```
 
 Each prints one JSON report on stdout and exits 0 when everything passes, 1 when rox
@@ -249,7 +249,7 @@ the same report. `--since` builds the card with a record approved for the older 
 so the change list is the one someone updating sees. Building the card approves
 nothing: approval is still only `EnableCard::accept`.
 
-`--check-catalog` reads `<site folder>/v1/` the way the client does: the index and every
+`--check-addons` reads `<site folder>/v1/` the way the client does: the index and every
 record, at `packages/<kind>/<id>.json`, through `parse_index` and `parse_record` under their caps, nothing dropped, each
 record's newest version equal to the index's `latest`, every `min_rox` readable by
 `runs_here`, and every file and preview present at its stated size and hash, each
@@ -263,9 +263,9 @@ checking nor installing runs a file the package ships.
 
 | File | What it holds |
 |---|---|
-| `rox-net/src/sources/catalog.rs` | The wire: `Origin`, `Origin::user`, `Kind`, the index and the record |
-| `rox/src/catalog.rs` | The client: the origin in use, the saved index, the record of installs, the install |
-| `rox/src/catalog_window.rs` | The window: tabs by kind, the filter, the card, the Needs row |
+| `rox-net/src/sources/addons.rs` | The wire: `Origin`, `Origin::user`, `Kind`, the index and the record |
+| `rox/src/addons.rs` | The client: the origin in use, the saved index, the record of installs, the install |
+| `rox/src/addons_window.rs` | The window: tabs by kind, the filter, the card, the Needs row |
 | `rox/src/needs.rs` | A required id's words and what it offers |
-| `rox/src/settings/window/application_page.rs` | The Catalog Address field |
-| `rox/src/check.rs` | `rox --check` and `rox --check-catalog` |
+| `rox/src/settings/window/application_page.rs` | The Add-ons Address field |
+| `rox/src/check.rs` | `rox --check` and `rox --check-addons` |

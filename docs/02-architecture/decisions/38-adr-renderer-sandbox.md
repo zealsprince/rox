@@ -110,9 +110,9 @@ rox's device with it (rox restarts on device loss); learning that a path exists 
 `stat`; drawing anything it likes in its own target. A renderer granted the network can
 reach any service on this machine that listens on a TCP or UDP port.
 
-The catalog can require the sandboxed tier for what it lists by default, and show
+Add-ons can require the sandboxed tier for what it lists by default, and show
 unconfined packages behind a filter. Provenance is separate and still open: a publisher
-key per catalog entry, so an update is known to come from whoever published the version
+key per Add-ons entry, so an update is known to come from whoever published the version
 the user approved.
 
 **Alternatives.** Opt-in for 2.0, a renderer asking to be sandboxed, with the default
@@ -132,7 +132,7 @@ for it or ships it, and the profile's system paths are tested on NixOS only.
 
 **Open.**
 
-- Should the catalog refuse unconfined packages, or only mark them?
+- Should Add-ons refuse unconfined packages, or only mark them?
 
 **Amended 2026-11-27: the card's words.** Andrew's call after reading the rebuilt card, whose rows didn't say what they were. A sandboxed renderer's banner now opens with what it can't reach: "Sandboxed: it can't read your files or use the network.", then "It can use the graphics card and a cache folder of its own." Its asks are listed under "It also asks for", what this kernel can't stop under "This system's kernel can't stop it", and what rox sends it under "It will have access to". The package's description now comes before the banner, under its own caption. Each line claims what it claimed before, so the tiers, the asks and the approval record are unchanged. This supersedes the line quoted in 2.
 

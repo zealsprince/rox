@@ -13,7 +13,7 @@ in a network of its own whose one way out is a proxy in rox that holds it to the
 
 **Context.** ADR 30 refused a sandbox for plugins because a source or provider needs the
 network and often runs helper programs, and ADR 38's decision 6 left plugins on consent.
-The catalogue opening puts the question back: listing packages that run with the user's
+Opening Add-ons puts the question back: listing packages that run with the user's
 permissions means listing every plugin. A plugin's needs, measured against the three in
 the tree, are its package, its data folder, Python's standard library and, for a source
 on a web service, outbound TCP to that service and the trust store. None of that needs
@@ -32,7 +32,7 @@ on its row.
 **2. Sandboxed by default.** Andrew's call for 2.0. A plugin that declares neither
 `sandbox` nor `unconfined` runs sandboxed with no asks, the tier `"sandbox": {}` gets.
 `"unconfined": true` runs it with the user's permissions and gets the strongest card
-banner. The catalogue lists unconfined plugins only behind a filter.
+banner. Add-ons lists unconfined plugins only behind a filter.
 
 **3. Asks under `capabilities.sandbox`.** `"network"` is a list of hosts or `true`;
 `"read"` takes the renderer's folder names and `config:<key>`. Neither `sandbox` nor
@@ -126,7 +126,7 @@ written in the meantime would assume the user's home, and flipping later would b
 them all at once, ADR 38's argument for renderers.
 
 Hosts unenforced, the card saying "any computer" for every plugin with the network.
-Cheaper, and the catalogue couldn't tell a plugin for one service from one that can
+Cheaper, and Add-ons couldn't tell a plugin for one service from one that can
 reach the user's router.
 
 A unix socket for the proxy, or a port on the machine's loopback with a secret: see 6.

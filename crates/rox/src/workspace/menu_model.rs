@@ -70,9 +70,9 @@ pub(crate) const MENUS: &[Menu] = &[
                 action: MenuAction::OpenSettings,
             }),
             MenuEntry::Item(MenuItem {
-                label: "menu-catalog",
+                label: "menu-addons",
                 icon: icons::GALLERY,
-                action: MenuAction::OpenCatalog,
+                action: MenuAction::OpenAddons,
             }),
             MenuEntry::Section("menu-section-tuning"),
             MenuEntry::Item(MenuItem {
@@ -536,7 +536,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::OpenPowerSearch => "open_power_search",
         MenuAction::OpenQuickPlay => "open_quick_play",
         MenuAction::OpenTasks => "open_tasks",
-        MenuAction::OpenCatalog => "open_catalog",
+        MenuAction::OpenAddons => "open_addons",
         MenuAction::OpenEqualizer => "open_equalizer",
         MenuAction::RescanLibrary => "rescan_library",
         MenuAction::MeasureReplayGain => "measure_replaygain",

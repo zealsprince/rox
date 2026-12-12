@@ -2263,7 +2263,7 @@ workspace-restored-title = « { $name } » restauré
 workspace-applied-body = Le look remplacé est gardé jusqu’à la prochaine application.
 workspace-restore-previous = Restaurer le look précédent
 workspace-restore-earlier-failed = Impossible de restaurer cette disposition
-settings-workspace-from-catalog = Des Modules complémentaires
+settings-workspace-from-addons = Des Modules complémentaires
 settings-workspace-update-available = Mise à jour disponible
 settings-workspace-previous = La dernière application a remplacé { $name }. Il est gardé jusqu’à la prochaine.
 settings-workspace-previous-unnamed = La dernière application a remplacé un look sans nom. Il est gardé jusqu’à la prochaine.
@@ -5483,76 +5483,76 @@ canvas-weight-targets = Cibles de rendu { $count }, { $megapixels } mégapixels
 canvas-weight-heavy-targets = Cibles de rendu : { $megapixels } mégapixels, plus que ce qui s'affiche de façon fluide
 canvas-weight-heavy-targets-following = Cibles de rendu : { $megapixels } mégapixels, plus que ce qui s'affiche de façon fluide. Qui suivent leur élément et ne comptent qu'une fois affichées : { $count }
 
-## Catalog
+## Add-ons
 
-catalog-window-title = Modules complémentaires
-menu-catalog = Modules complémentaires
-keymap-open-catalog = Modules complémentaires
+addons-window-title = Modules complémentaires
+menu-addons = Modules complémentaires
+keymap-open-addons = Modules complémentaires
     .description = Parcourir les espaces de travail, moteurs de rendu, plugins et objets à installer
-catalog-placeholder = Chercher par nom, auteur, résumé ou étiquette
-catalog-tab-workspaces = Espaces de travail
-catalog-tab-plugins = Plugins
-catalog-tab-objects = Objets
-catalog-tab-updates = Mises à jour
-catalog-kind-workspace = Espace de travail
-catalog-kind-plugin = Plugin
-catalog-kind-object = Objet
-catalog-loading = Chargement des modules complémentaires...
-catalog-unreachable = Les modules complémentaires sont injoignables
-catalog-saved-copy = Les modules complémentaires sont injoignables, voici donc la copie enregistrée la dernière fois
-catalog-retry = Réessayer
-catalog-empty = Rien ici pour l'instant
-catalog-none = Rien dans les modules complémentaires ne correspond à « { $text } »
-catalog-more = Les { $shown } premiers sont affichés. Cherchez pour affiner.
-catalog-pick = Choisissez un paquet pour le voir ici
-catalog-by = par { $author }
-catalog-installed = Installé
-catalog-install = Installer
-catalog-update = Mettre à jour
-catalog-update-available = Mise à jour disponible
-catalog-cancel = Annuler
-catalog-downloading = { $done } sur { $total }
-catalog-busy = { $name } s'installe d'abord
-catalog-install-failed = Installation impossible : { $reason }
-catalog-installed-quiet = Installé et rangé. Aucune fenêtre rox n'est ouverte pour le proposer.
-catalog-replace = Remplacer
-catalog-keep-both = Garder les deux
-catalog-update-choice-workspace = Remplacer écrase votre copie. Garder les deux range celle-ci à côté.
-catalog-update-choice-object = Remplacer écrase votre copie. Garder les deux range celle-ci à côté. Dans les deux cas, elle est proposée à votre canevas comme nouvelle copie, et les copies déjà posées restent telles quelles.
-catalog-object-updated = Mis à jour et proposé à votre canevas comme nouvelle copie. Les copies déjà posées restent telles quelles.
-catalog-replace-failed = Remplacement impossible, votre copie n'a pas changé : { $reason }
-catalog-record-loading = Chargement des détails...
-catalog-record-failed = Impossible de charger les détails : { $reason }
-catalog-version = Version
-catalog-published = Publié
-catalog-license = Licence
-catalog-size = Taille
-catalog-tags = Étiquettes
-catalog-needs = Nécessite
-catalog-homepage = Site web
-catalog-notes = Dans cette version
-catalog-link-unknown = Les modules complémentaires n'ont aucun paquet nommé { $id }
-catalog-link-too-new = { $name } nécessite un rox plus récent que celui-ci
-catalog-why-no-connection = pas de connexion au serveur des modules complémentaires
-catalog-why-timed-out = le serveur des modules complémentaires a mis trop de temps à répondre
-catalog-why-refused = le serveur des modules complémentaires a refusé la requête ({ $status })
-catalog-why-redirected = le serveur des modules complémentaires a renvoyé une redirection, et rox n'en suit aucune ici
-catalog-why-too-large = la réponse du serveur des modules complémentaires dépasse ce que rox accepte
-catalog-why-wrong-size = le téléchargement n'a pas la taille indiquée par les modules complémentaires
-catalog-why-wrong-checksum = le téléchargement ne correspond pas à la somme de contrôle indiquée par les modules complémentaires
-catalog-why-cancelled = l'installation a été annulée
-catalog-why-unreadable = la réponse du serveur des modules complémentaires est illisible ({ $detail })
-catalog-why-no-index = les modules complémentaires ne sont pas encore chargés
-catalog-why-no-package = les modules complémentaires n'ont aucun paquet nommé { $id }
-catalog-why-too-new = il faut rox v{ $version } ou plus récent
-catalog-why-busy = une autre installation est en cours
-catalog-why-not-package = le téléchargement n'est pas un paquet que rox sait lire ({ $detail })
-catalog-why-interrupted = l'installation s'est arrêtée avant la fin
-catalog-updates-chip = { $count ->
+addons-placeholder = Chercher par nom, auteur, résumé ou étiquette
+addons-tab-workspaces = Espaces de travail
+addons-tab-plugins = Plugins
+addons-tab-objects = Objets
+addons-tab-updates = Mises à jour
+addons-kind-workspace = Espace de travail
+addons-kind-plugin = Plugin
+addons-kind-object = Objet
+addons-loading = Chargement des modules complémentaires...
+addons-unreachable = Les modules complémentaires sont injoignables
+addons-saved-copy = Les modules complémentaires sont injoignables, voici donc la copie enregistrée la dernière fois
+addons-retry = Réessayer
+addons-empty = Rien ici pour l'instant
+addons-none = Rien dans les modules complémentaires ne correspond à « { $text } »
+addons-more = Les { $shown } premiers sont affichés. Cherchez pour affiner.
+addons-pick = Choisissez un paquet pour le voir ici
+addons-by = par { $author }
+addons-installed = Installé
+addons-install = Installer
+addons-update = Mettre à jour
+addons-update-available = Mise à jour disponible
+addons-cancel = Annuler
+addons-downloading = { $done } sur { $total }
+addons-busy = { $name } s'installe d'abord
+addons-install-failed = Installation impossible : { $reason }
+addons-installed-quiet = Installé et rangé. Aucune fenêtre rox n'est ouverte pour le proposer.
+addons-replace = Remplacer
+addons-keep-both = Garder les deux
+addons-update-choice-workspace = Remplacer écrase votre copie. Garder les deux range celle-ci à côté.
+addons-update-choice-object = Remplacer écrase votre copie. Garder les deux range celle-ci à côté. Dans les deux cas, elle est proposée à votre canevas comme nouvelle copie, et les copies déjà posées restent telles quelles.
+addons-object-updated = Mis à jour et proposé à votre canevas comme nouvelle copie. Les copies déjà posées restent telles quelles.
+addons-replace-failed = Remplacement impossible, votre copie n'a pas changé : { $reason }
+addons-record-loading = Chargement des détails...
+addons-record-failed = Impossible de charger les détails : { $reason }
+addons-version = Version
+addons-published = Publié
+addons-license = Licence
+addons-size = Taille
+addons-tags = Étiquettes
+addons-needs = Nécessite
+addons-homepage = Site web
+addons-notes = Dans cette version
+addons-link-unknown = Les modules complémentaires n'ont aucun paquet nommé { $id }
+addons-link-too-new = { $name } nécessite un rox plus récent que celui-ci
+addons-why-no-connection = pas de connexion au serveur des modules complémentaires
+addons-why-timed-out = le serveur des modules complémentaires a mis trop de temps à répondre
+addons-why-refused = le serveur des modules complémentaires a refusé la requête ({ $status })
+addons-why-redirected = le serveur des modules complémentaires a renvoyé une redirection, et rox n'en suit aucune ici
+addons-why-too-large = la réponse du serveur des modules complémentaires dépasse ce que rox accepte
+addons-why-wrong-size = le téléchargement n'a pas la taille indiquée par les modules complémentaires
+addons-why-wrong-checksum = le téléchargement ne correspond pas à la somme de contrôle indiquée par les modules complémentaires
+addons-why-cancelled = l'installation a été annulée
+addons-why-unreadable = la réponse du serveur des modules complémentaires est illisible ({ $detail })
+addons-why-no-index = les modules complémentaires ne sont pas encore chargés
+addons-why-no-package = les modules complémentaires n'ont aucun paquet nommé { $id }
+addons-why-too-new = il faut rox v{ $version } ou plus récent
+addons-why-busy = une autre installation est en cours
+addons-why-not-package = le téléchargement n'est pas un paquet que rox sait lire ({ $detail })
+addons-why-interrupted = l'installation s'est arrêtée avant la fin
+addons-updates-chip = { $count ->
     [one] { $count } mise à jour des modules complémentaires
    *[other] { $count } mises à jour des modules complémentaires
 }
-catalog-updates-chip-tip = Des versions plus récentes de ce qui a été installé depuis les modules complémentaires
+addons-updates-chip-tip = Des versions plus récentes de ce qui a été installé depuis les modules complémentaires
 
 canvas-look-hover = Au survol
 canvas-look-pressed = À l'appui
@@ -5651,60 +5651,60 @@ canvas-ease-default = Par défaut ({ $ms } ms)
 canvas-ease-cut = Coupe
 canvas-ease-ms = { $ms } ms
 
-## Catalog: renderers, what a look needs, and the catalog's address
+## Add-ons: renderers, what a look needs, and the Add-ons address
 
-catalog-tab-renderers = Moteurs de rendu
-catalog-kind-renderer = Moteur de rendu
-catalog-elsewhere = Les modules complémentaires sur { $host }, choisis dans les réglages
-catalog-downloading-from = { $done } sur { $total } depuis { $host }
-catalog-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
-catalog-installed-from-file = Installé depuis un fichier
-catalog-why-not-a-package = le téléchargement n'est pas un paquet que rox sait lire
-catalog-tier-sandboxed = Dans un bac à sable
-catalog-tier-network = Dans un bac à sable, utilise le réseau
-catalog-tier-folders = Dans un bac à sable, lit vos dossiers
-catalog-tier-network-folders = Dans un bac à sable, utilise le réseau et vos dossiers
-catalog-tier-unconfined = S'exécute avec vos droits
-catalog-tier-unknown = Ne dit pas s'il est dans un bac à sable
-catalog-tier-here = S'exécute ici avec vos droits
-catalog-runs = Comment il s'exécute, d'après ce serveur de modules complémentaires
-catalog-runs-card = Sa propre carte dit ce qu'il obtient sur cet ordinateur avant que vous l'activiez.
-catalog-runs-unknown = Les modules complémentaires ne disent pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
-catalog-hosts = { $count ->
+addons-tab-renderers = Moteurs de rendu
+addons-kind-renderer = Moteur de rendu
+addons-elsewhere = Les modules complémentaires sur { $host }, choisis dans les réglages
+addons-downloading-from = { $done } sur { $total } depuis { $host }
+addons-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
+addons-installed-from-file = Installé depuis un fichier
+addons-why-not-a-package = le téléchargement n'est pas un paquet que rox sait lire
+addons-tier-sandboxed = Dans un bac à sable
+addons-tier-network = Dans un bac à sable, utilise le réseau
+addons-tier-folders = Dans un bac à sable, lit vos dossiers
+addons-tier-network-folders = Dans un bac à sable, utilise le réseau et vos dossiers
+addons-tier-unconfined = S'exécute avec vos droits
+addons-tier-unknown = Ne dit pas s'il est dans un bac à sable
+addons-tier-here = S'exécute ici avec vos droits
+addons-runs = Comment il s'exécute, d'après ce serveur de modules complémentaires
+addons-runs-card = Sa propre carte dit ce qu'il obtient sur cet ordinateur avant que vous l'activiez.
+addons-runs-unknown = Les modules complémentaires ne disent pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
+addons-hosts = { $count ->
     [one] L'hôte qu'il nomme : { $hosts }
    *[other] Les { $count } hôtes qu'il nomme : { $hosts }
 }
-catalog-hosts-more = { $hosts } et { $more } de plus
-catalog-loose-count = { $count ->
+addons-hosts-more = { $hosts } et { $more } de plus
+addons-loose-count = { $count ->
     [one] Un ici s'exécute avec vos droits
    *[other] { $count } ici s'exécutent avec vos droits
 }
-catalog-loose-held = { $count ->
+addons-loose-held = { $count ->
     [one] Un de plus correspond, et il s'exécute avec vos droits
    *[other] { $count } de plus correspondent, et ils s'exécutent avec vos droits
 }
-catalog-loose-shown = { $count ->
+addons-loose-shown = { $count ->
     [one] Celui qui s'exécute avec vos droits est affiché
    *[other] Les { $count } qui s'exécutent avec vos droits sont affichés
 }
-catalog-loose-show = Afficher
-catalog-loose-hide = Masquer
-catalog-loose-only = Tout dans cet onglet s'exécute avec vos droits
-catalog-none-sandboxed = Rien dans un bac à sable ne correspond à « { $text } »
-catalog-no-sandbox-here = rox n'a pas de bac à sable sur ce système, donc ici tous s'exécutent avec vos droits.
-catalog-source = Source
-catalog-no-build = Pas de version pour cet ordinateur
-catalog-no-build-why = Il n'y en a pas de version pour cet ordinateur, { $platform }. Il y en a pour { $platforms }.
-catalog-no-build-none = Il n'y en a pas de version pour cet ordinateur, { $platform }.
-catalog-no-build-count = { $count ->
+addons-loose-show = Afficher
+addons-loose-hide = Masquer
+addons-loose-only = Tout dans cet onglet s'exécute avec vos droits
+addons-none-sandboxed = Rien dans un bac à sable ne correspond à « { $text } »
+addons-no-sandbox-here = rox n'a pas de bac à sable sur ce système, donc ici tous s'exécutent avec vos droits.
+addons-source = Source
+addons-no-build = Pas de version pour cet ordinateur
+addons-no-build-why = Il n'y en a pas de version pour cet ordinateur, { $platform }. Il y en a pour { $platforms }.
+addons-no-build-none = Il n'y en a pas de version pour cet ordinateur, { $platform }.
+addons-no-build-count = { $count ->
     [one] Un n'a pas de version pour cet ordinateur
    *[other] { $count } n'ont pas de version pour cet ordinateur
 }
-catalog-update-wider-mark = Demande plus
-catalog-update-wider = Cette mise à jour demande plus que la version que vous avez :
-catalog-wider-hosts = Plus d'hôtes que la version que vous avez
-catalog-update-changed = Cette mise à jour change sa façon de s'exécuter, sans rien atteindre de nouveau. La version que vous avez : { $was }
-catalog-update-uncompared = rox ne sait pas comment s'exécute la version que vous avez, il ne peut donc pas dire ce que change cette mise à jour. Sa carte le dira.
+addons-update-wider-mark = Demande plus
+addons-update-wider = Cette mise à jour demande plus que la version que vous avez :
+addons-wider-hosts = Plus d'hôtes que la version que vous avez
+addons-update-changed = Cette mise à jour change sa façon de s'exécuter, sans rien atteindre de nouveau. La version que vous avez : { $was }
+addons-update-uncompared = rox ne sait pas comment s'exécute la version que vous avez, il ne peut donc pas dire ce que change cette mise à jour. Sa carte le dira.
 need-missing = { $kind ->
     [renderer] Le moteur de rendu { $name } n'est pas installé
    *[plugin] Le plugin { $name } n'est pas installé
@@ -5736,10 +5736,10 @@ settings-plugins-standing-restarting = A quitté, redémarrage
 settings-plugins-renderer-last-words = Sa dernière sortie
 settings-plugins-card-ask-programs = Les programmes qu'il lance, hors des dossiers du système
 settings-plugins-card-programs-moved = Un programme qu'il lance se trouve à un autre chemin que lors de votre dernière activation.
-settings-application-section-catalog = Modules complémentaires
-settings-application-catalog-address = Adresse des modules complémentaires
+settings-application-section-addons = Modules complémentaires
+settings-application-addons-address = Adresse des modules complémentaires
     .description = Là où la fenêtre des modules complémentaires et sa recherche de mises à jour lisent. Laissez vide pour l'adresse de rox. Ce que vous avez installé depuis une adresse n'est mis à jour que par celle-ci
-settings-application-catalog-address-refused = Une adresse https avec seulement un hôte, comme https://addons.example.org
+settings-application-addons-address-refused = Une adresse https avec seulement un hôte, comme https://addons.example.org
 track-info-scrobbles-need-account = Les compteurs de scrobbles apparaissent une fois un compte Last.fm connecté dans Réglages > { $page }
 track-info-scrobbles-need-lookups = Les compteurs de scrobbles demandent que Last.fm soit activé dans Réglages > { $page }
 lastfm-pro-required-own = Last.fm refuse votre clé d’API : le compte propriétaire d’une clé doit avoir un abonnement Last.fm Pro. Le scrobbling fonctionne toujours. Les titres aimés, l’import de l’historique d’écoute, les infos d’artiste et les compteurs de scrobbles restent vides tant que ce compte n’a pas Pro

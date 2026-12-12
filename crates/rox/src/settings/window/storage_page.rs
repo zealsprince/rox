@@ -1,3 +1,5 @@
+use rox_panel_api::spin::Spinner;
+
 use super::*;
 
 #[derive(Clone, Default)]
@@ -217,6 +219,7 @@ impl SettingsWindow {
 
         let listens = info.listens;
         let measured_tempos = self.bpm_coverage.measured;
+        let tempos_counted = self.coverage_read.landed();
         let tempos_inert = measured_tempos == 0
             || self.tempo_job.is_some()
             || self.library.read(cx).busy().is_some();
@@ -230,17 +233,20 @@ impl SettingsWindow {
                     rows.keyed(
                         "settings-storage-music-files",
                         &["size", "disk", "space"],
-                        readout(music),
+                        measured_readout(measured, music),
                     )
                     .keyed(
                         "settings-storage-catalog",
                         &["database", "catalog", "index", "size", "disk"],
-                        readout(human_size(store.catalog)),
+                        measured_readout(measured, human_size(store.catalog)),
                     )
                     .keyed(
                         "settings-storage-playlists-history",
                         &["playlists", "history", "listens", "genres", "size"],
-                        readout(human_size(store.playlists + store.history + store.genres)),
+                        measured_readout(
+                            measured,
+                            human_size(store.playlists + store.history + store.genres),
+                        ),
                     )
                     .keyed(
                         "settings-storage-listening-history",
@@ -257,7 +263,8 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(
+                            .child(measured_readout(
+                                measured,
                                 rox_i18n::t!("listens-count", count = listens.total).to_string(),
                             ))
                             .child(small_button(
@@ -280,7 +287,7 @@ impl SettingsWindow {
                     .keyed(
                         "settings-storage-lyrics",
                         &["size", "disk"],
-                        readout(human_size(info.lyrics)),
+                        measured_readout(measured, human_size(info.lyrics)),
                     )
                 },
             ))
@@ -293,16 +300,17 @@ impl SettingsWindow {
                     rows = rows.keyed(
                         "settings-storage-vectors",
                         &["acoustic", "embeddings", "vectors", "similar", "size"],
-                        readout(human_size(store.acoustic)),
+                        measured_readout(measured, human_size(store.acoustic)),
                     );
                     if models.is_empty() {
-                        return rows.when(measured, |rows| {
-                            rows.keyed(
-                                "settings-storage-models-empty",
-                                &["acoustic", "analysis", "model", "describe"],
-                                readout(rox_i18n::t!("settings-storage-none").to_string()),
-                            )
-                        });
+                        return rows.keyed(
+                            "settings-storage-models-empty",
+                            &["acoustic", "analysis", "model", "describe"],
+                            measured_readout(
+                                measured,
+                                rox_i18n::t!("settings-storage-none").to_string(),
+                            ),
+                        );
                     }
                     for (id, row) in models {
                         let terms = [
@@ -332,7 +340,8 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(
+                            .child(measured_readout(
+                                tempos_counted,
                                 rox_i18n::t!(
                                     "settings-common-tracks-count",
                                     count = measured_tempos
@@ -365,7 +374,7 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(human_size(info.thumbs)))
+                            .child(measured_readout(measured, human_size(info.thumbs)))
                             .child(small_button(
                                 rox_i18n::t!("settings-common-clear"),
                                 icons::TRASH,
@@ -381,7 +390,7 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(human_size(info.waveforms)))
+                            .child(measured_readout(measured, human_size(info.waveforms)))
                             .child(small_button(
                                 rox_i18n::t!("settings-common-clear"),
                                 icons::TRASH,
@@ -405,7 +414,7 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(human_size(info.artists)))
+                            .child(measured_readout(measured, human_size(info.artists)))
                             .child(small_button(
                                 rox_i18n::t!("settings-common-clear"),
                                 icons::TRASH,
@@ -424,12 +433,12 @@ impl SettingsWindow {
                     rows.keyed(
                         "settings-storage-model-weights",
                         &["model", "weights", "download", "ml", "size"],
-                        readout(human_size(info.weights)),
+                        measured_readout(measured, human_size(info.weights)),
                     )
                     .keyed(
                         "settings-storage-looks-layouts",
                         &["workspace", "layout", "shader", "icons", "look", "size"],
-                        readout(human_size(info.app_data)),
+                        measured_readout(measured, human_size(info.app_data)),
                     )
                 },
             ))
@@ -447,7 +456,7 @@ impl SettingsWindow {
                             .flex_row()
                             .items_center()
                             .gap(tokens::SPACE_SM)
-                            .child(readout(human_size(info.logs)))
+                            .child(measured_readout(measured, human_size(info.logs)))
                             .child(small_button(
                                 rox_i18n::t!("settings-common-reveal"),
                                 icons::FILE_TEXT,
@@ -464,6 +473,19 @@ impl SettingsWindow {
                 },
             ))
     }
+}
+
+/// A value still being measured holds its place with a spinner, so its row doesn't move when it
+/// lands.
+fn measured_readout(measured: bool, value: String) -> AnyElement {
+    if !measured {
+        return Spinner::new()
+            .xsmall()
+            .color(palette::accent().into())
+            .into_any_element();
+    }
+
+    readout(value).into_any_element()
 }
 
 fn db_size(db: &Path) -> u64 {

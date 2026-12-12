@@ -54,6 +54,7 @@ impl SettingsWindow {
     pub(crate) fn layout_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
+            .section(self.presets_section(q, live, cx))
             .section(Section::new(
                 q,
                 icons::LAYOUT_DASHBOARD,
@@ -69,7 +70,6 @@ impl SettingsWindow {
                     )
                 },
             ))
-            .section(self.presets_section(q, live, cx))
             .section(self.panel_presets_section(q, cx))
             .section(self.global_presets_section(q, cx))
     }

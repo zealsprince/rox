@@ -355,7 +355,7 @@ Where they show:
 
 | Place | What it draws |
 |---|---|
-| A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, and a count of the others after it, "+2", when there are others. A click on the picture opens the viewer on it, and one on the count opens it on the next |
+| A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, with a count of the others, "+2", as a badge in its bottom right corner when there are others. A click on the picture opens the viewer on it, and one on the badge opens it on the next |
 | The enable card, and a workspace's or an object's apply card | The pictures in one row at the top of the author's panel, under its "From the author" label and above the description. They share the row's width edge to edge with even gaps, each in the strip's 8 by 5 shape, no narrower than 88 and no wider than 256. A lone picture sits beside the description instead, at 112 by 70. When they don't all fit at 88, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). Each picture's tooltip names whose screenshots they are, and a click on one opens the viewer on it |
 | The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
 | Add-ons | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
@@ -1550,7 +1550,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Buttons | Install, Reveal Folder, Rescan, Plugin Guide |
 | After Install | Installed { $name }. It stays off until you switch it on |
 | Empty page | No plugins yet. Install one, or drop a .roxp into the plugins folder |
-| Row status | Missing, Failed, Changed on disk, Stopped after repeated crashes, Needs { $programs }, On, Off |
+| Row status | Under the name, after the version and the tier: Missing, Failed, Changed on disk, Stopped after repeated crashes, Needs { $programs }. A row that's simply on or off says nothing there, since its switch shows which |
 | Under a failed row | This plugin can't run |
 | Card head | The kind, Plugin: { $roles } (Source, Panels, Providers), over the name and the byline, beside a tile as tall as those lines. A renderer's line on where it draws sits under the head at the card's edge. `rox --check` prints the card's title, Switch on "{ $name }"? |
 | Author's panel | From the author, over the package's screenshots and description, on a surface of its own |

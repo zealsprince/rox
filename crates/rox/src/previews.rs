@@ -397,41 +397,42 @@ pub(crate) fn row_thumb(set: Option<Set>, id: &str, cx: &mut App) -> Option<AnyE
         .filter(|other| !failed(&set, *other, cx))
         .collect();
 
-    let thumb = framed(&set, index, ROW_W, ROW_H, cx);
-    let open_set = set.clone();
-    let shown = div()
-        .id(SharedString::from(format!("preview-thumb-{id}")))
-        .flex_none()
-        .cursor_pointer()
-        .child(thumb)
-        .tooltip({
-            let tip = tip.clone();
-            move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
-        })
-        .on_click(move |_, _, cx| open(open_set.clone(), index, cx));
-
     let more = others.first().map(|&next| {
+        let base = palette::bg_root_opaque();
+        let tip = tip.clone();
+        let set = set.clone();
         div()
             .id(SharedString::from(format!("preview-more-{id}")))
-            .flex_none()
+            .absolute()
+            .right(px(2.))
+            .bottom(px(2.))
+            .px(tokens::SPACE_XS)
+            .rounded_full()
+            .bg(palette::alpha(base, 0xA6))
+            .hover(|d| d.bg(palette::alpha(base, 0xE6)))
             .cursor_pointer()
             .text_xs()
-            .text_color(palette::text_muted())
-            .hover(|d| d.text_color(palette::text()))
+            .text_color(palette::text_bright())
             .child(format!("+{}", others.len()))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(move |_, _, cx| open(set.clone(), next, cx))
+            .on_click(move |_, _, cx| {
+                // The picture under the badge opens the viewer on itself.
+                cx.stop_propagation();
+                open(set.clone(), next, cx);
+            })
     });
 
+    let thumb = framed(&set, index, ROW_W, ROW_H, cx);
     Some(
         div()
+            .id(SharedString::from(format!("preview-thumb-{id}")))
+            .relative()
             .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .child(shown)
+            .cursor_pointer()
+            .child(thumb)
             .children(more)
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(move |_, _, cx| open(set.clone(), index, cx))
             .into_any_element(),
     )
 }

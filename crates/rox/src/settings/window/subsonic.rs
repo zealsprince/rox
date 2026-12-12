@@ -1,12 +1,14 @@
 //! A server's position in `subsonic` is its account's index in accounts.json.
 
+use std::collections::HashMap;
+
 use super::*;
 
 use gpui::Focusable;
 use rox_core::settings::{PluginRecord, SubsonicAccount};
 use rox_library::rusqlite;
 use rox_panel_kit::PlaceholderKey as _;
-use rox_services::sources::{SourceSynced, source_of};
+use rox_services::sources::{SourceSynced, is_source, source_of};
 
 const SUBSONIC_SYNC_POLL: Duration = Duration::from_millis(500);
 
@@ -272,8 +274,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn plugin_rows(&self) -> Vec<Stateful<Div>> {
-        self.plugins
-            .iter()
+        library_sources(&self.plugins)
             .map(|(record, stats)| plugin_row(record, *stats))
             .collect()
     }
@@ -867,10 +868,11 @@ impl SettingsWindow {
             .iter()
             .map(source_of)
             .collect();
-        let plugins: Vec<String> = self
-            .plugins
-            .iter()
-            .map(|(record, _)| rox_services::sources::plugin_source(record))
+        let plugins: Vec<(String, String)> = library_sources(&self.plugins)
+            .map(|(record, _)| {
+                let source = rox_services::sources::plugin_source(record);
+                (record.id.clone(), source)
+            })
             .collect();
 
         let library = self.library.clone();
@@ -886,9 +888,9 @@ impl SettingsWindow {
                     .map(|source| source.as_deref().map_or(Ok(Stats::default()), stats))
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 let plugins = plugins
-                    .iter()
-                    .map(|source| stats(source))
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                    .into_iter()
+                    .map(|(id, source)| Ok((id, stats(&source)?)))
+                    .collect::<rusqlite::Result<HashMap<_, _>>>()?;
 
                 Ok((servers, plugins))
             },
@@ -899,8 +901,9 @@ impl SettingsWindow {
                         form.stats = stats;
                     }
                 }
-                if plugins.len() == this.plugins.len() {
-                    for ((_, held), stats) in this.plugins.iter_mut().zip(plugins) {
+
+                for (record, held) in &mut this.plugins {
+                    if let Some(&stats) = plugins.get(&record.id).filter(|_| is_source(record)) {
                         *held = stats;
                     }
                 }
@@ -1085,6 +1088,13 @@ fn plugin_row(record: &PluginRecord, stats: Stats) -> Stateful<Div> {
         .child(div().w(ACTION_COL_W).flex_none())
 }
 
+/// The records the library page lists as sources. `plugins` holds the renderers' records too.
+fn library_sources(
+    plugins: &[(PluginRecord, Stats)],
+) -> impl Iterator<Item = &(PluginRecord, Stats)> {
+    plugins.iter().filter(|(record, _)| is_source(record))
+}
+
 /// A plugin already listed keeps its counts until `read_source_stats_if_shown` lands new ones, so
 /// a refresh doesn't show zeros for a frame. A new one starts at zero.
 pub(super) fn read_plugins(
@@ -1111,4 +1121,37 @@ fn block_row(key: &'static str, control: impl IntoElement) -> Div {
         rox_i18n::try_translate(&format!("{key}.description")),
         control,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use rox_plugins::Kind;
+
+    use super::*;
+
+    fn record(id: &str, kind: Kind) -> (PluginRecord, Stats) {
+        let record = PluginRecord {
+            id: id.into(),
+            kind,
+            enabled: true,
+            ..PluginRecord::default()
+        };
+
+        (record, Stats::default())
+    }
+
+    #[test]
+    fn a_renderer_never_gets_a_source_row() {
+        let plugins = [
+            record("ember", Kind::Renderer),
+            record("tones", Kind::Plugin),
+            record("tones", Kind::Renderer),
+        ];
+
+        let listed: Vec<(&str, Kind)> = library_sources(&plugins)
+            .map(|(record, _)| (record.id.as_str(), record.kind))
+            .collect();
+
+        assert_eq!(listed, [("tones", Kind::Plugin)]);
+    }
 }

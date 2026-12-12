@@ -475,8 +475,9 @@ pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> Option<Sh
 }
 
 impl Standing {
-    fn text(&self) -> SharedString {
-        match self {
+    /// `None` for On and Off, which the row's switch already shows.
+    fn text(&self) -> Option<SharedString> {
+        Some(match self {
             Standing::Missing => rox_i18n::t!("settings-plugins-standing-missing"),
             Standing::Failed(_) => rox_i18n::t!("settings-plugins-standing-failed"),
             Standing::Changed => rox_i18n::t!("settings-plugins-standing-changed"),
@@ -491,9 +492,8 @@ impl Standing {
             ),
             Standing::Quit => rox_i18n::t!("settings-plugins-standing-quit"),
             Standing::Restarting => rox_i18n::t!("settings-plugins-standing-restarting"),
-            Standing::On => rox_i18n::t!("settings-library-source-on"),
-            Standing::Off => rox_i18n::t!("settings-library-source-off"),
-        }
+            Standing::On | Standing::Off => return None,
+        })
     }
 }
 
@@ -1183,24 +1183,65 @@ impl SettingsWindow {
         );
 
         let fold = match foldable {
+            _ if renderer => None,
             true => {
                 let plugin = id.to_string();
-                icon_button(
-                    match open {
-                        true => icons::CHEVRON_DOWN,
-                        false => icons::CHEVRON_RIGHT,
-                    },
-                    false,
-                    cx.listener(move |this, _, _, cx| this.toggle_plugin_open(kind, &plugin, cx)),
+                Some(
+                    icon_button(
+                        match open {
+                            true => icons::CHEVRON_DOWN,
+                            false => icons::CHEVRON_RIGHT,
+                        },
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_plugin_open(kind, &plugin, cx)
+                        }),
+                    )
+                    .keyed(SharedString::from(format!("plugin-fold-{id}")))
+                    .into_any_element(),
                 )
-                .keyed(SharedString::from(format!("plugin-fold-{id}")))
-                .into_any_element()
             }
-            false => div()
-                .flex_none()
-                .w(px(14.) + tokens::SPACE_XS * 2.)
-                .into_any_element(),
+            false => Some(
+                div()
+                    .flex_none()
+                    .w(px(14.) + tokens::SPACE_XS * 2.)
+                    .into_any_element(),
+            ),
         };
+
+        let subtitle: Vec<SharedString> = (!version.is_empty())
+            .then(|| version.into())
+            .into_iter()
+            .chain(tier)
+            .chain(standing.text())
+            .collect();
+
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().truncate().child(match refused {
+                Some((folder, _)) => crate::documents::file_name(&folder.dir),
+                None => self.plugin_name(kind, id),
+            }))
+            .when(!subtitle.is_empty(), |d| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .gap(tokens::SPACE_SM)
+                        .overflow_hidden()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .children(
+                            subtitle
+                                .into_iter()
+                                .map(|part| div().flex_none().child(part)),
+                        ),
+                )
+            });
 
         let name = div()
             .flex_1()
@@ -1209,7 +1250,7 @@ impl SettingsWindow {
             .flex_row()
             .items_center()
             .gap(tokens::SPACE_SM)
-            .child(fold)
+            .children(fold)
             .child(
                 svg()
                     .path(match renderer {
@@ -1225,35 +1266,7 @@ impl SettingsWindow {
                 &key,
                 cx,
             ))
-            .child(div().min_w_0().truncate().child(match refused {
-                Some((folder, _)) => crate::documents::file_name(&folder.dir),
-                None => self.plugin_name(kind, id),
-            }))
-            .when(!version.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(version),
-                )
-            })
-            .when_some(tier, |d, tier| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(tier),
-                )
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(standing.text()),
-            );
+            .child(title);
 
         let remove_tip = match (renderer, folder.is_some()) {
             (false, true) => Some("settings-plugins-remove-tip"),
@@ -1924,6 +1937,22 @@ fn parse(kind: &Field, text: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn on_and_off_are_left_to_the_switch() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert_eq!(Standing::On.text(), None);
+        assert_eq!(Standing::Off.text(), None);
+        assert_eq!(
+            Standing::Missing.text(),
+            Some(rox_i18n::t!("settings-plugins-standing-missing"))
+        );
+        assert_eq!(
+            Standing::Quit.text(),
+            Some(rox_i18n::t!("settings-plugins-standing-quit"))
+        );
+    }
 
     #[test]
     fn the_contract_subset_draws_as_rows() {

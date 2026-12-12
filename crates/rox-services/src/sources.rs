@@ -110,8 +110,12 @@ fn accounts_state() -> AccountsState {
 }
 
 /// A renderer's record shares the list and may share an id, but it's never a library source.
+pub fn is_source(record: &PluginRecord) -> bool {
+    record.kind == Kind::Plugin
+}
+
 fn plugin_records(records: &[PluginRecord]) -> impl Iterator<Item = &PluginRecord> {
-    records.iter().filter(|record| record.kind == Kind::Plugin)
+    records.iter().filter(|record| is_source(record))
 }
 
 pub fn plugin_source(record: &PluginRecord) -> String {

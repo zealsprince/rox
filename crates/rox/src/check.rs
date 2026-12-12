@@ -30,7 +30,7 @@ const FULL_ABI: u32 = 6;
 pub(crate) fn from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verb = args.first()?.as_str();
-    if verb != "--check" && verb != "--check-addons" {
+    if !is_check(verb) {
         return None;
     }
 
@@ -41,6 +41,12 @@ pub(crate) fn from_args() -> Option<i32> {
             2
         }
     })
+}
+
+// A check verb this build doesn't know still has to be answered here. Left to fall
+// through it starts the app, and the build script that asked waits on a window.
+fn is_check(verb: &str) -> bool {
+    verb.starts_with("--check")
 }
 
 #[derive(Debug, PartialEq)]
@@ -62,6 +68,10 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             (Some(dir), None) => Ok(Asked::Addons(dir.into())),
             _ => Err("--check-addons takes one folder".into()),
         };
+    }
+
+    if let Some(unknown) = verb.filter(|verb| *verb != "--check") {
+        return Err(format!("{unknown} isn't a check this rox has"));
     }
 
     let file = args.next().ok_or("--check takes a file")?;
@@ -1011,9 +1021,38 @@ mod tests {
             &["--check", "a.roxp", "--approve", "x"],
             &["--check-addons"],
             &["--check-addons", "a", "b"],
+            &["--check-catalog", "_site"],
+            &["--checks", "a.roxp"],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_check_this_build_doesnt_know_is_answered_and_never_starts_the_app() {
+        for verb in [
+            "--check",
+            "--check-addons",
+            "--check-catalog",
+            "--check-later",
+        ] {
+            assert!(is_check(verb), "{verb}");
+        }
+
+        for verb in [
+            "--fresh",
+            "--new-instance",
+            "--portable",
+            "track.flac",
+            "check",
+        ] {
+            assert!(!is_check(verb), "{verb}");
+        }
+
+        assert_eq!(
+            parse(&args(&["--check-catalog", "_site"])).unwrap_err(),
+            "--check-catalog isn't a check this rox has"
+        );
     }
 
     #[test]

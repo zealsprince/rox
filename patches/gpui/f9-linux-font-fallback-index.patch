@@ -1,0 +1,1352 @@
+Linux font fallback: pin graphemes to the face cosmic-text's full walk picks, from a cmap index.
+
+cosmic-text 0.14 shapes a grapheme that its run font, script fallbacks and
+common fallbacks all miss by loading and shaping every installed face on
+the thread that lays text out. With 7,202 faces in the database one such
+grapheme cost a 1.12 s frame, loaded 3,989 faces and added 540 MB of
+resident memory.
+
+Before shaping a line, the Linux text system works out the face each
+grapheme would end up with, in cosmic-text's own order and over its own
+runs, and gives every grapheme outside the run font its own attribute span
+naming that face's family. cosmic-text then finds it in the earlier
+stages and never walks. Which faces map a character comes from a
+"font-coverage" thread that reads every distinct face's cmap once (the
+subtable rustybuzz would use) into code point ranges: 910,757 ranges,
+about 7 MB, built in 0.42 s with the files in the page cache and 2.5 s
+cold. Lookups go to it in batches and the answers stay for the session.
+
+A grapheme whose lookup hasn't landed, or that no face maps, is shaped as
+a default-ignorable placeholder of the same byte length and drawn as the
+run font's missing glyph. A line its run fonts and their fallback lists
+cover is shaped exactly as cosmic-text would shape it.
+
+`PlatformTextSystem::on_font_fallback_resolved` registers a callback the
+coverage thread calls when answers land. The app turns it into a task on
+the main thread that clears every window's line layout cache and
+refreshes every window, so placeholder text is shaped again. Adding fonts
+resets the index.
+
+Cargo.toml: the wayland and x11 features take unicode-script and
+unicode-segmentation, the versions cosmic-text already uses.
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -72,6 +72,8 @@
+     "bytemuck",
+     "ashpd/wayland",
+     "cosmic-text",
++    "unicode-script",
++    "unicode-segmentation",
+     "font-kit",
+     "calloop-wayland-source",
+     "wayland-backend",
+@@ -91,6 +93,8 @@
+     "bytemuck",
+     "ashpd",
+     "cosmic-text",
++    "unicode-script",
++    "unicode-segmentation",
+     "font-kit",
+     "as-raw-xcb-connection",
+     "x11rb",
+@@ -517,6 +521,15 @@
+ version = "5.2.0"
+ optional = true
+ 
++# rox patch: graphemes and scripts for the Linux font fallback, the versions cosmic-text uses.
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-script]
++version = "0.5.5"
++optional = true
++
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-segmentation]
++version = "1.10"
++optional = true
++
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-backend]
+ version = "0.3.3"
+ features = [
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -690,6 +690,34 @@
+             }
+         }));
+ 
++        // rox patch: a line laid out before its font lookup landed keeps placeholder glyphs until
++        // it's shaped again, and the layout caches would hand it back as it is.
++        let (fallback_resolved, mut fallback_resolved_rx) = futures::channel::mpsc::unbounded();
++        platform
++            .text_system()
++            .on_font_fallback_resolved(Box::new(move || {
++                fallback_resolved.unbounded_send(()).ok();
++            }));
++        app.borrow()
++            .spawn(async move |cx| {
++                use futures::StreamExt as _;
++
++                while fallback_resolved_rx.next().await.is_some() {
++                    while fallback_resolved_rx.try_recv().is_ok() {}
++
++                    let updated = cx.update(|cx| {
++                        for window in cx.windows.values().flatten() {
++                            window.text_system().clear_layouts();
++                        }
++                        cx.refresh_windows();
++                    });
++                    if updated.is_err() {
++                        break;
++                    }
++                }
++            })
++            .detach();
++
+         app
+     }
+ 
+--- /dev/null
++++ b/src/platform/linux/font_fallback.rs
+@@ -0,0 +1,821 @@
++//! Font fallback for graphemes that no font in cosmic-text's fallback list covers.
++//!
++//! cosmic-text 0.14 tries a run's own font, then its script fallbacks, then a short list of
++//! common fallback families. A grapheme none of those cover sends it through every installed
++//! face in turn, loading and shaping each one (`FontFallbackIter`'s last stage) on the thread
++//! that lays out text. With 7,202 faces in the database, typing "あア" into a search box with
++//! "𠀀" (a code point no face has) took a 1.12 s frame, loaded 3,989 faces and grew resident
++//! memory by 540 MB.
++//!
++//! This module decides, before cosmic-text shapes a line, which face each grapheme would end
++//! up with, and pins the graphemes that would start that walk to their face by giving them an
++//! attribute span of their own. Which face has a character is read from cmap tables on a
++//! background thread, once for every face, and kept as code point ranges. A grapheme whose
++//! lookup hasn't landed, or that no face covers, is shaped as a default-ignorable placeholder
++//! and drawn as the run font's missing glyph. When a lookup lands, the registered callback
++//! asks the app to lay text out again.
++
++use std::{
++    ops::Range,
++    sync::{Arc, mpsc},
++};
++
++use collections::{HashMap, HashSet};
++use cosmic_text::{
++    Attrs, AttrsList, Fallback, Family, FontSystem, PlatformFallback, ShapeLine, Shaping, Stretch,
++    Style, Weight, fontdb, ttf_parser,
++};
++use parking_lot::Mutex;
++use unicode_script::{Script, UnicodeScript};
++use unicode_segmentation::UnicodeSegmentation;
++
++/// Called on the coverage thread after it publishes the faces for a batch of characters.
++pub(crate) type FallbackResolved = Box<dyn Fn() + Send + Sync>;
++
++#[derive(Clone, Copy, PartialEq, Eq, Hash)]
++struct FaceStyle {
++    stretch: Stretch,
++    style: Style,
++    weight: Weight,
++}
++
++impl FaceStyle {
++    fn of(attrs: &Attrs) -> Self {
++        Self {
++            stretch: attrs.stretch,
++            style: attrs.style,
++            weight: attrs.weight,
++        }
++    }
++
++    fn of_face(face: &fontdb::FaceInfo) -> Self {
++        Self {
++            stretch: face.stretch,
++            style: face.style,
++            weight: face.weight,
++        }
++    }
++}
++
++/// The face a grapheme is shaped with.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++enum Answer {
++    /// The run's own font covers it.
++    Run,
++    Face(fontdb::ID),
++    /// Its coverage lookup hasn't landed.
++    Pending,
++    /// No installed face covers it.
++    Missing,
++}
++
++/// The text and attributes to shape in place of a line's own.
++pub(super) struct FallbackPlan {
++    pub(super) text: String,
++    pub(super) attrs_list: AttrsList,
++    missing: Vec<Range<usize>>,
++}
++
++impl FallbackPlan {
++    /// Turns each placeholder into the missing glyph of the font that shaped it, one glyph per
++    /// grapheme, as wide as that glyph's advance.
++    pub(super) fn draw_missing(&self, font_system: &mut FontSystem, line: &mut ShapeLine) {
++        if self.missing.is_empty() {
++            return;
++        }
++
++        let mut drawn = vec![false; self.missing.len()];
++        for span in &mut line.spans {
++            for word in &mut span.words {
++                word.glyphs.retain_mut(|glyph| {
++                    let Some(ix) = self.missing.iter().position(|r| r.contains(&glyph.start))
++                    else {
++                        return true;
++                    };
++
++                    if drawn[ix] {
++                        return false;
++                    }
++                    drawn[ix] = true;
++
++                    let advance = font_system.get_font(glyph.font_id).map_or(0.0, |font| {
++                        let face = font.rustybuzz();
++                        let advance = face.glyph_hor_advance(ttf_parser::GlyphId(0)).unwrap_or(0);
++                        advance as f32 / face.units_per_em() as f32
++                    });
++
++                    glyph.glyph_id = 0;
++                    glyph.end = self.missing[ix].end;
++                    glyph.x_advance = advance;
++                    glyph.y_advance = 0.0;
++                    glyph.x_offset = 0.0;
++                    glyph.y_offset = 0.0;
++                    true
++                });
++            }
++        }
++    }
++}
++
++pub(super) struct FontFallback {
++    /// Every face `get_font_matches` returns for a style, in its order: nearest weight first,
++    /// the lighter of two equally near weights first, then by id.
++    matches: HashMap<FaceStyle, Arc<[(u16, u16, fontdb::ID)]>>,
++    family_faces: HashMap<FaceStyle, HashMap<String, Option<fontdb::ID>>>,
++    cmap_subtables: HashMap<fontdb::ID, Option<u16>>,
++    coverage: Arc<Mutex<HashMap<char, Arc<[fontdb::ID]>>>>,
++    requested: HashSet<char>,
++    requests: Option<mpsc::Sender<char>>,
++    on_resolved: Arc<Mutex<Option<FallbackResolved>>>,
++}
++
++impl FontFallback {
++    pub(super) fn new() -> Self {
++        Self {
++            matches: HashMap::default(),
++            family_faces: HashMap::default(),
++            cmap_subtables: HashMap::default(),
++            coverage: Arc::default(),
++            requested: HashSet::default(),
++            requests: None,
++            on_resolved: Arc::default(),
++        }
++    }
++
++    pub(super) fn on_resolved(&self, callback: FallbackResolved) {
++        *self.on_resolved.lock() = Some(callback);
++    }
++
++    /// Forgets what depended on the faces in the database, after faces were removed.
++    pub(super) fn faces_removed(&mut self) {
++        self.matches.clear();
++        self.family_faces.clear();
++        self.cmap_subtables.clear();
++    }
++
++    /// Forgets every coverage lookup too, after faces were added: the coverage thread read the
++    /// database as it was when it started.
++    pub(super) fn faces_added(&mut self) {
++        self.faces_removed();
++        self.coverage = Arc::default();
++        self.requested.clear();
++        self.requests = None;
++    }
++
++    #[cfg(test)]
++    pub(super) fn is_pending(&self) -> bool {
++        let coverage = self.coverage.lock();
++        self.requested.iter().any(|ch| !coverage.contains_key(ch))
++    }
++
++    /// Returns what to shape in place of `text` and `attrs_list` when one of the line's
++    /// graphemes would send cosmic-text through every installed face, or `None` when none does.
++    pub(super) fn plan(
++        &mut self,
++        font_system: &mut FontSystem,
++        text: &str,
++        attrs_list: &AttrsList,
++    ) -> Option<FallbackPlan> {
++        if self.run_fonts_cover(font_system, text, attrs_list) {
++            return None;
++        }
++
++        // A grapheme its own scripts' fallbacks or the common fallbacks cover never reaches the
++        // walk, whatever else shares its run.
++        let mut may_walk = false;
++        for (start, grapheme) in text.grapheme_indices(true) {
++            let attrs = attrs_list.get_span(start);
++            if self.run_font_covers(font_system, &attrs, grapheme) {
++                continue;
++            }
++
++            let scripts = scripts_of(grapheme);
++            if !self.fallbacks_cover(font_system, &attrs, &scripts, grapheme) {
++                may_walk = true;
++                break;
++            }
++        }
++        if !may_walk {
++            return None;
++        }
++
++        // Once one grapheme is pinned, its run splits and the runs around it see other scripts,
++        // so every grapheme the run font lacks is pinned to the face it had in the whole run.
++        let (answers, walks) = self.answers(font_system, text, attrs_list);
++        if !walks {
++            return None;
++        }
++
++        Some(self.build_plan(font_system, text, attrs_list, answers))
++    }
++
++    /// Whether every character's run font maps it, the case for nearly every line.
++    fn run_fonts_cover(
++        &mut self,
++        font_system: &mut FontSystem,
++        text: &str,
++        attrs_list: &AttrsList,
++    ) -> bool {
++        let mut spans = Vec::new();
++        let mut end = 0;
++        for (range, attrs) in attrs_list.spans_iter() {
++            if range.start > end {
++                spans.push((end..range.start, attrs_list.defaults()));
++            }
++            spans.push((range.clone(), attrs.as_attrs()));
++            end = range.end;
++        }
++        if end < text.len() {
++            spans.push((end..text.len(), attrs_list.defaults()));
++        }
++
++        for (range, attrs) in spans {
++            let Some(run_text) = text.get(range) else {
++                return false;
++            };
++            if !self.run_font_covers(font_system, &attrs, run_text) {
++                return false;
++            }
++        }
++        true
++    }
++
++    fn run_font_covers(&mut self, font_system: &mut FontSystem, attrs: &Attrs, text: &str) -> bool {
++        let family = font_system.db().family_name(&attrs.family).to_string();
++        match self.family_face(font_system, &family, FaceStyle::of(attrs)) {
++            Some(id) => self.covers(font_system, id, text),
++            None => false,
++        }
++    }
++
++    fn fallbacks_cover(
++        &mut self,
++        font_system: &mut FontSystem,
++        attrs: &Attrs,
++        scripts: &[Script],
++        grapheme: &str,
++    ) -> bool {
++        let locale = font_system.locale().to_string();
++        let style = FaceStyle::of(attrs);
++        let families = scripts
++            .iter()
++            .flat_map(|script| PlatformFallback.script_fallback(*script, &locale))
++            .chain(PlatformFallback.common_fallback());
++
++        for family in families {
++            if let Some(id) = self.family_face(font_system, family, style)
++                && self.covers(font_system, id, grapheme)
++            {
++                return true;
++            }
++        }
++        false
++    }
++
++    /// The face each grapheme gets, in cosmic-text's order: the run's font, the fallbacks for
++    /// the scripts in the run, the common fallbacks, then every face the run's style matches.
++    /// Runs are cosmic-text's own: its words, split where attributes change. Also returns
++    /// whether any grapheme reaches that last stage.
++    fn answers(
++        &mut self,
++        font_system: &mut FontSystem,
++        text: &str,
++        attrs_list: &AttrsList,
++    ) -> (Vec<(Range<usize>, Answer)>, bool) {
++        let mut words = Vec::new();
++        let basic = ShapeLine::new(font_system, text, attrs_list, Shaping::Basic, 4);
++        for span in &basic.spans {
++            for word in &span.words {
++                let start = word.glyphs.iter().map(|glyph| glyph.start).min();
++                let end = word.glyphs.iter().map(|glyph| glyph.end).max();
++                if let (Some(start), Some(end)) = (start, end) {
++                    words.push(start..end);
++                }
++            }
++        }
++        words.sort_by_key(|word| word.start);
++
++        let locale = font_system.locale().to_string();
++        let mut answers = Vec::new();
++        let mut walks = false;
++        for word in words {
++            for run in runs_of(text, attrs_list, word) {
++                let attrs = attrs_list.get_span(run.start);
++                let style = FaceStyle::of(&attrs);
++                let run_family = font_system.db().family_name(&attrs.family).to_string();
++                let run_face = self.family_face(font_system, &run_family, style);
++
++                let mut chain: Vec<fontdb::ID> = Vec::new();
++                let families = scripts_of(&text[run.clone()])
++                    .into_iter()
++                    .flat_map(|script| PlatformFallback.script_fallback(script, &locale))
++                    .chain(PlatformFallback.common_fallback());
++                for family in families {
++                    if let Some(id) = self.family_face(font_system, family, style) {
++                        chain.push(id);
++                    }
++                }
++
++                for (offset, grapheme) in text[run.clone()].grapheme_indices(true) {
++                    let start = run.start + offset;
++                    let range = start..start + grapheme.len();
++
++                    if let Some(id) = run_face
++                        && self.covers(font_system, id, grapheme)
++                    {
++                        answers.push((range, Answer::Run));
++                        continue;
++                    }
++
++                    let chained = chain
++                        .iter()
++                        .copied()
++                        .find(|id| self.covers(font_system, *id, grapheme));
++                    let answer = match chained {
++                        Some(id) => Answer::Face(id),
++                        None => {
++                            walks = true;
++                            self.walk(font_system, style, grapheme)
++                        }
++                    };
++                    answers.push((range, answer));
++                }
++            }
++        }
++        (answers, walks)
++    }
++
++    /// The face cosmic-text's walk over every matching face settles on.
++    fn walk(&mut self, font_system: &mut FontSystem, style: FaceStyle, grapheme: &str) -> Answer {
++        let mut sets = Vec::new();
++        let mut pending = false;
++        for ch in grapheme.chars().filter(|ch| !is_default_ignorable(*ch)) {
++            match self.faces_with(font_system, ch) {
++                Some(faces) => sets.push(faces),
++                None => pending = true,
++            }
++        }
++        if pending {
++            return Answer::Pending;
++        }
++
++        let forbidden = PlatformFallback.forbidden_fallback();
++        let matches = self.matches(font_system, style);
++        let found = matches.iter().map(|(_, _, id)| *id).find(|id| {
++            sets.iter().all(|faces| faces.binary_search(id).is_ok())
++                && !forbidden
++                    .iter()
++                    .any(|family| face_has_family(font_system, *id, family))
++        });
++
++        match found {
++            Some(id) => Answer::Face(id),
++            None => Answer::Missing,
++        }
++    }
++
++    fn build_plan(
++        &mut self,
++        font_system: &mut FontSystem,
++        text: &str,
++        attrs_list: &AttrsList,
++        answers: Vec<(Range<usize>, Answer)>,
++    ) -> FallbackPlan {
++        let mut plan = FallbackPlan {
++            text: text.to_string(),
++            attrs_list: attrs_list.clone(),
++            missing: Vec::new(),
++        };
++
++        for (range, answer) in answers {
++            let grapheme = &text[range.clone()];
++            let pinned = match answer {
++                Answer::Run => continue,
++                Answer::Face(id) => self.pinning_family(font_system, id, grapheme),
++                Answer::Pending | Answer::Missing => None,
++            };
++
++            match pinned {
++                Some((family, style)) => {
++                    let attrs = attrs_list
++                        .get_span(range.start)
++                        .family(Family::Name(&family))
++                        .stretch(style.stretch)
++                        .style(style.style)
++                        .weight(style.weight);
++                    plan.attrs_list.add_span(range, &attrs);
++                }
++
++                None => {
++                    plan.text.replace_range(range.clone(), &placeholder(range.len()));
++                    plan.missing.push(range);
++                }
++            }
++        }
++
++        plan
++    }
++
++    /// A family name and style that make cosmic-text pick `id` as a run's font. It looks a
++    /// family up by name and takes the lowest id among same-style faces, so a family installed
++    /// twice can resolve to the other copy. That copy is accepted only if it covers the grapheme.
++    fn pinning_family(
++        &mut self,
++        font_system: &mut FontSystem,
++        id: fontdb::ID,
++        grapheme: &str,
++    ) -> Option<(String, FaceStyle)> {
++        let face = font_system.db().face(id)?;
++        let style = FaceStyle::of_face(face);
++        let names: Vec<String> = face.families.iter().map(|(name, _)| name.clone()).collect();
++
++        let mut fallback = None;
++        for name in names {
++            match self.family_face(font_system, &name, style) {
++                Some(found) if found == id => return Some((name, style)),
++
++                Some(found) if fallback.is_none() && self.covers(font_system, found, grapheme) => {
++                    fallback = Some((name, style));
++                }
++
++                _ => {}
++            }
++        }
++
++        if fallback.is_none() {
++            log::warn!(
++                "no family name selects font {:?} for {grapheme:?}",
++                font_system.db().face(id).map(|face| &face.post_script_name)
++            );
++        }
++        fallback
++    }
++
++    fn matches(
++        &mut self,
++        font_system: &FontSystem,
++        style: FaceStyle,
++    ) -> Arc<[(u16, u16, fontdb::ID)]> {
++        self.matches
++            .entry(style)
++            .or_insert_with(|| {
++                let attrs = Attrs::new()
++                    .stretch(style.stretch)
++                    .style(style.style)
++                    .weight(style.weight);
++                let mut keys: Vec<_> = font_system
++                    .db()
++                    .faces()
++                    .filter(|face| attrs.matches(face))
++                    .map(|face| {
++                        (
++                            style.weight.0.abs_diff(face.weight.0),
++                            face.weight.0,
++                            face.id,
++                        )
++                    })
++                    .collect();
++                keys.sort();
++                keys.into()
++            })
++            .clone()
++    }
++
++    /// The face cosmic-text takes for a family name: the first same-weight match holding it.
++    fn family_face(
++        &mut self,
++        font_system: &FontSystem,
++        family: &str,
++        style: FaceStyle,
++    ) -> Option<fontdb::ID> {
++        if let Some(found) = self
++            .family_faces
++            .get(&style)
++            .and_then(|faces| faces.get(family))
++        {
++            return *found;
++        }
++
++        let found = self
++            .matches(font_system, style)
++            .iter()
++            .filter(|(weight_diff, _, _)| *weight_diff == 0)
++            .map(|(_, _, id)| *id)
++            .find(|id| face_has_family(font_system, *id, family));
++
++        self.family_faces
++            .entry(style)
++            .or_default()
++            .insert(family.to_string(), found);
++        found
++    }
++
++    fn covers(&mut self, font_system: &mut FontSystem, id: fontdb::ID, text: &str) -> bool {
++        let Some(font) = font_system.get_font(id) else {
++            return false;
++        };
++        let face: &ttf_parser::Face = font.rustybuzz();
++        let subtable = *self
++            .cmap_subtables
++            .entry(id)
++            .or_insert_with(|| best_cmap_subtable(face));
++
++        text.chars().all(|ch| {
++            is_default_ignorable(ch)
++                || has_glyph(face, subtable, ch)
++                || (ch.is_whitespace() && has_glyph(face, subtable, ' '))
++        })
++    }
++
++    /// The faces whose cmap maps `ch`, sorted by id, or `None` while the lookup is out.
++    fn faces_with(&mut self, font_system: &FontSystem, ch: char) -> Option<Arc<[fontdb::ID]>> {
++        if let Some(faces) = self.coverage.lock().get(&ch) {
++            return Some(faces.clone());
++        }
++        if !self.requested.insert(ch) {
++            return None;
++        }
++
++        if self.requests.is_none() {
++            self.requests = spawn_coverage_thread(
++                font_system.db().clone(),
++                self.coverage.clone(),
++                self.on_resolved.clone(),
++            );
++        }
++        if let Some(requests) = &self.requests {
++            requests.send(ch).ok();
++        }
++        None
++    }
++}
++
++fn spawn_coverage_thread(
++    db: fontdb::Database,
++    coverage: Arc<Mutex<HashMap<char, Arc<[fontdb::ID]>>>>,
++    on_resolved: Arc<Mutex<Option<FallbackResolved>>>,
++) -> Option<mpsc::Sender<char>> {
++    let (requests, received) = mpsc::channel::<char>();
++    let spawned = std::thread::Builder::new()
++        .name("font-coverage".into())
++        .spawn(move || {
++            let index = CoverageIndex::build(&db);
++            drop(db);
++
++            while let Ok(first) = received.recv() {
++                let batch: Vec<char> = std::iter::once(first).chain(received.try_iter()).collect();
++                let found: Vec<_> = batch.into_iter().map(|ch| (ch, index.faces_with(ch))).collect();
++                coverage.lock().extend(found);
++
++                if let Some(on_resolved) = on_resolved.lock().as_ref() {
++                    on_resolved();
++                }
++            }
++        });
++
++    match spawned {
++        Ok(_) => Some(requests),
++        Err(error) => {
++            log::error!("font coverage thread failed to start: {error}");
++            None
++        }
++    }
++}
++
++/// The code points each face's cmap maps to a glyph, as inclusive ranges, read once for every
++/// face in a font file however many times the database lists it. Measured with cosmic-text's
++/// database here, 7,202 faces from 3,935 distinct ones: 910,757 ranges (7 MB), built in 0.42 s
++/// with the font files cached and 2.5 s cold.
++struct CoverageIndex {
++    faces: Vec<(Box<[(u32, u32)]>, Vec<fontdb::ID>)>,
++}
++
++impl CoverageIndex {
++    fn build(db: &fontdb::Database) -> Self {
++        let mut faces: Vec<(Box<[(u32, u32)]>, Vec<fontdb::ID>)> = Vec::new();
++        let mut by_file: HashMap<(std::path::PathBuf, u32), usize> = HashMap::default();
++        let listed: Vec<(fontdb::ID, Option<(std::path::PathBuf, u32)>)> = db
++            .faces()
++            .map(|face| {
++                let file = match &face.source {
++                    fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
++                        Some((path.clone(), face.index))
++                    }
++                    fontdb::Source::Binary(_) => None,
++                };
++                (face.id, file)
++            })
++            .collect();
++
++        for (id, file) in listed {
++            if let Some(ix) = file.as_ref().and_then(|file| by_file.get(file)) {
++                faces[*ix].1.push(id);
++                continue;
++            }
++
++            let Some(Some(ranges)) = db.with_face_data(id, code_point_ranges) else {
++                continue;
++            };
++
++            if let Some(file) = file {
++                by_file.insert(file, faces.len());
++            }
++            faces.push((ranges, vec![id]));
++        }
++
++        Self { faces }
++    }
++
++    fn faces_with(&self, ch: char) -> Arc<[fontdb::ID]> {
++        let code_point = u32::from(ch);
++        let mut found: Vec<fontdb::ID> = self
++            .faces
++            .iter()
++            .filter(|(ranges, _)| {
++                ranges
++                    .binary_search_by(|(start, end)| {
++                        if *end < code_point {
++                            std::cmp::Ordering::Less
++                        } else if *start > code_point {
++                            std::cmp::Ordering::Greater
++                        } else {
++                            std::cmp::Ordering::Equal
++                        }
++                    })
++                    .is_ok()
++            })
++            .flat_map(|(_, ids)| ids.iter().copied())
++            .collect();
++        found.sort_unstable();
++        found.into()
++    }
++}
++
++fn code_point_ranges(data: &[u8], index: u32) -> Option<Box<[(u32, u32)]>> {
++    let face = ttf_parser::Face::parse(data, index).ok()?;
++    let subtable = best_cmap_subtable(&face)?;
++    let subtable = face.tables().cmap?.subtables.get(subtable)?;
++
++    let mut code_points = Vec::new();
++    subtable.codepoints(|code_point| code_points.push(code_point));
++    code_points.sort_unstable();
++    code_points.dedup();
++
++    let mut ranges: Vec<(u32, u32)> = Vec::new();
++    for code_point in code_points {
++        if !subtable
++            .glyph_index(code_point)
++            .is_some_and(|glyph| glyph.0 != 0)
++        {
++            continue;
++        }
++
++        match ranges.last_mut() {
++            Some(last) if last.1 + 1 == code_point => last.1 = code_point,
++            _ => ranges.push((code_point, code_point)),
++        }
++    }
++    Some(ranges.into_boxed_slice())
++}
++
++/// cosmic-text's runs within a word: they break where the attributes of a grapheme stop being
++/// compatible with the run's.
++fn runs_of(text: &str, attrs_list: &AttrsList, word: Range<usize>) -> Vec<Range<usize>> {
++    let mut runs = Vec::new();
++    let mut start = word.start;
++    let mut attrs = attrs_list.defaults();
++
++    for (offset, _) in text[word.clone()].grapheme_indices(true) {
++        let at = word.start + offset;
++        let attrs_here = attrs_list.get_span(at);
++        if !attrs.compatible(&attrs_here) {
++            if start < at {
++                runs.push(start..at);
++            }
++            start = at;
++            attrs = attrs_here;
++        }
++    }
++    if start < word.end {
++        runs.push(start..word.end);
++    }
++    runs
++}
++
++/// The scripts cosmic-text looks up fallbacks for, in the order it does.
++fn scripts_of(text: &str) -> Vec<Script> {
++    let mut scripts = Vec::new();
++    for ch in text.chars() {
++        match ch.script() {
++            Script::Common | Script::Inherited | Script::Latin | Script::Unknown => {}
++            script => {
++                if !scripts.contains(&script) {
++                    scripts.push(script);
++                }
++            }
++        }
++    }
++    scripts
++}
++
++fn face_has_family(font_system: &FontSystem, id: fontdb::ID, family: &str) -> bool {
++    font_system
++        .db()
++        .face(id)
++        .is_some_and(|face| face.families.iter().any(|(name, _)| name == family))
++}
++
++/// The cmap subtable rustybuzz 0.14 shapes with: a Windows symbol table first, then the
++/// 32-bit Unicode tables, then the 16-bit ones.
++fn best_cmap_subtable(face: &ttf_parser::Face) -> Option<u16> {
++    use ttf_parser::PlatformId::{Unicode, Windows};
++
++    const ORDER: [(ttf_parser::PlatformId, u16); 9] = [
++        (Windows, 0),
++        (Windows, 10),
++        (Unicode, 6),
++        (Unicode, 4),
++        (Windows, 1),
++        (Unicode, 3),
++        (Unicode, 2),
++        (Unicode, 1),
++        (Unicode, 0),
++    ];
++
++    let cmap = face.tables().cmap?;
++    ORDER.iter().find_map(|(platform, encoding)| {
++        cmap.subtables
++            .into_iter()
++            .position(|subtable| {
++                subtable.platform_id == *platform && subtable.encoding_id == *encoding
++            })
++            .map(|ix| ix as u16)
++    })
++}
++
++/// Whether rustybuzz finds a glyph for `ch`, including its copy of the U+F000 symbol range at
++/// U+0000.
++fn has_glyph(face: &ttf_parser::Face, subtable: Option<u16>, ch: char) -> bool {
++    let Some(subtable) = subtable
++        .and_then(|ix| face.tables().cmap?.subtables.get(ix))
++    else {
++        return false;
++    };
++
++    let code_point = u32::from(ch);
++    let glyph = subtable.glyph_index(code_point).or_else(|| {
++        let symbol = subtable.platform_id == ttf_parser::PlatformId::Windows
++            && subtable.encoding_id == 0;
++        (symbol && code_point <= 0xFF)
++            .then(|| subtable.glyph_index(0xF000 + code_point))
++            .flatten()
++    });
++    glyph.is_some_and(|glyph| glyph.0 != 0)
++}
++
++/// rustybuzz 0.14's default-ignorable set. Shaping hides these behind the space glyph when the
++/// font lacks them, so they never count as missing.
++fn is_default_ignorable(ch: char) -> bool {
++    let ch = u32::from(ch);
++    match ch >> 16 {
++        0 => match ch >> 8 {
++            0x00 => ch == 0x00AD,
++            0x03 => ch == 0x034F,
++            0x06 => ch == 0x061C,
++            0x17 => (0x17B4..=0x17B5).contains(&ch),
++            0x18 => (0x180B..=0x180E).contains(&ch),
++            0x20 => {
++                (0x200B..=0x200F).contains(&ch)
++                    || (0x202A..=0x202E).contains(&ch)
++                    || (0x2060..=0x206F).contains(&ch)
++            }
++            0xFE => (0xFE00..=0xFE0F).contains(&ch) || ch == 0xFEFF,
++            0xFF => (0xFFF0..=0xFFF8).contains(&ch),
++            _ => false,
++        },
++
++        0x01 => (0x1D173..=0x1D17A).contains(&ch),
++
++        0x0E => (0xE0000..=0xE0FFF).contains(&ch),
++
++        _ => false,
++    }
++}
++
++/// Default-ignorable characters that are graphemes of their own, filling `len` bytes. A single
++/// byte has no default-ignorable character, so it takes a space.
++fn placeholder(len: usize) -> String {
++    let mut placeholder = String::with_capacity(len);
++    let mut left = len;
++    while left > 0 {
++        let piece = match left {
++            1 => ' ',
++            2 => '\u{00AD}',
++            3 | 5 => '\u{2060}',
++            _ => '\u{1D173}',
++        };
++        placeholder.push(piece);
++        left -= piece.len_utf8();
++    }
++    placeholder
++}
+--- a/src/platform/linux/text_system.rs
++++ b/src/platform/linux/text_system.rs
+@@ -19,6 +19,8 @@
+ use smallvec::SmallVec;
+ use std::{borrow::Cow, sync::Arc};
+ 
++use super::font_fallback::{FallbackResolved, FontFallback};
++
+ pub(crate) struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+@@ -42,6 +44,8 @@
+     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
+     /// for every font face in a family.
+     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
++    /// rox patch: picks a face for graphemes no font in cosmic-text's fallback list covers.
++    fallback: FontFallback,
+ }
+ 
+ struct LoadedFont {
+@@ -61,6 +65,7 @@
+             scratch: ShapeBuffer::default(),
+             loaded_fonts: Vec::new(),
+             font_ids_by_family_cache: HashMap::default(),
++            fallback: FontFallback::new(),
+         }))
+     }
+ }
+@@ -183,6 +188,10 @@
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+         self.0.write().layout_line(text, font_size, runs)
+     }
++
++    fn on_font_fallback_resolved(&self, callback: FallbackResolved) {
++        self.0.read().fallback.on_resolved(callback);
++    }
+ }
+ 
+ impl CosmicTextSystemState {
+@@ -203,6 +212,8 @@
+                 }
+             }
+         }
++        // rox patch: the coverage thread read the database without these faces.
++        self.fallback.faces_added();
+         Ok(())
+     }
+ 
+@@ -240,6 +251,8 @@
+                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
+             {
+                 self.font_system.db_mut().remove_face(font.id());
++                // rox patch: face lookups cached against the database drop the removed face.
++                self.fallback.faces_removed();
+                 continue;
+             };
+ 
+@@ -371,8 +384,8 @@
+         }
+     }
+ 
+-    #[profiling::function]
+-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
++    /// rox patch: the attributes `layout_line` shapes `font_runs` with.
++    fn attrs_list(&self, font_runs: &[FontRun]) -> AttrsList {
+         let mut attrs_list = AttrsList::new(&Attrs::new());
+         let mut offs = 0;
+         for run in font_runs {
+@@ -391,14 +404,33 @@
+             );
+             offs += run.len;
+         }
++        attrs_list
++    }
+ 
+-        let line = ShapeLine::new(
++    #[profiling::function]
++    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
++        let attrs_list = self.attrs_list(font_runs);
++
++        // rox patch: cosmic-text shapes a grapheme its fallback list doesn't cover with every
++        // installed face in turn. The plan pins such graphemes to a face first, so it never does.
++        let plan = self
++            .fallback
++            .plan(&mut self.font_system, text, &attrs_list);
++        let (text, attrs_list) = match &plan {
++            Some(plan) => (plan.text.as_str(), &plan.attrs_list),
++            None => (text, &attrs_list),
++        };
++
++        let mut line = ShapeLine::new(
+             &mut self.font_system,
+             text,
+-            &attrs_list,
++            attrs_list,
+             cosmic_text::Shaping::Advanced,
+             4,
+         );
++        if let Some(plan) = &plan {
++            plan.draw_missing(&mut self.font_system, &mut line);
++        }
+         let mut layout_lines = Vec::with_capacity(1);
+         line.layout_to_buffer(
+             &mut self.scratch,
+@@ -579,3 +611,265 @@
+     // TODO: Include other common emoji fonts
+     postscript_name == "NotoColorEmoji"
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{font, px};
++    use cosmic_text::fontdb;
++    use std::time::{Duration, Instant};
++
++    /// Faces cosmic-text has loaded from files: `FontSystem::get_font` maps a face's file and
++    /// swaps its source for the mapping.
++    fn loaded_faces(system: &CosmicTextSystem) -> usize {
++        system
++            .0
++            .read()
++            .font_system
++            .db()
++            .faces()
++            .filter(|face| matches!(face.source, fontdb::Source::SharedFile(..)))
++            .count()
++    }
++
++    fn installed_font(system: &CosmicTextSystem) -> FontId {
++        ["DejaVu Sans", "Noto Sans", "Liberation Sans"]
++            .into_iter()
++            .map(String::from)
++            .chain(system.all_font_names())
++            .find_map(|name| system.font_id(&font(name)).ok())
++            .expect("no usable font installed")
++    }
++
++    fn wait_for_lookups(system: &CosmicTextSystem) {
++        let deadline = Instant::now() + Duration::from_secs(600);
++        while system.0.read().fallback.is_pending() {
++            assert!(Instant::now() < deadline, "coverage lookups never landed");
++            std::thread::sleep(Duration::from_millis(20));
++        }
++    }
++
++    // Relies on U+3FFFD, unassigned, being in no face here. It can't show that the face a
++    // covered grapheme gets is the one cosmic-text's own walk would pick, or that a window
++    // repaints when a lookup lands.
++    #[test]
++    fn uncovered_grapheme_loads_a_handful_of_faces() {
++        let system = CosmicTextSystem::new();
++        let font_id = installed_font(&system);
++        let text = "a\u{3FFFD}b";
++        let runs = [FontRun {
++            len: text.len(),
++            font_id,
++        }];
++        let before = loaded_faces(&system);
++
++        let pending = system.layout_line(text, px(16.), &runs);
++        let after_pending = loaded_faces(&system) - before;
++
++        wait_for_lookups(&system);
++        let resolved = system.layout_line(text, px(16.), &runs);
++        let after_resolved = loaded_faces(&system) - before;
++
++        let installed = system.0.read().font_system.db().len();
++        eprintln!("loaded {after_pending} then {after_resolved} of {installed} faces");
++        assert!(
++            after_pending <= 16 && after_resolved <= 16,
++            "loaded {after_pending} then {after_resolved} of {installed} faces"
++        );
++
++        for layout in [pending, resolved] {
++            let indices: Vec<usize> = layout
++                .runs
++                .iter()
++                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
++                .collect();
++            assert_eq!(indices, [0, 1, 1 + '\u{3FFFD}'.len_utf8()]);
++        }
++    }
++
++    /// The face of each grapheme's first glyph, by the face's file, index and name, and whether
++    /// it's the missing glyph.
++    fn faces_by_grapheme(
++        state: &mut CosmicTextSystemState,
++        text: &str,
++        runs: &[FontRun],
++        planned: bool,
++    ) -> Vec<(usize, String, bool)> {
++        let attrs_list = state.attrs_list(runs);
++        let plan = if planned {
++            state.fallback.plan(&mut state.font_system, text, &attrs_list)
++        } else {
++            None
++        };
++        let (shaped_text, shaped_attrs) = match &plan {
++            Some(plan) => (plan.text.as_str(), &plan.attrs_list),
++            None => (text, &attrs_list),
++        };
++
++        let mut line = ShapeLine::new(
++            &mut state.font_system,
++            shaped_text,
++            shaped_attrs,
++            cosmic_text::Shaping::Advanced,
++            4,
++        );
++        if let Some(plan) = &plan {
++            plan.draw_missing(&mut state.font_system, &mut line);
++        }
++
++        let mut glyphs: Vec<_> = line
++            .spans
++            .iter()
++            .flat_map(|span| span.words.iter())
++            .flat_map(|word| word.glyphs.iter())
++            .map(|glyph| (glyph.start, glyph.font_id, glyph.glyph_id == 0))
++            .collect();
++        glyphs.sort_by_key(|(start, _, _)| *start);
++        glyphs.dedup_by_key(|(start, _, _)| *start);
++
++        glyphs
++            .into_iter()
++            .map(|(start, id, missing)| {
++                let face = state.font_system.db().face(id).unwrap();
++                let file = match &face.source {
++                    fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
++                        path.display().to_string()
++                    }
++                    fontdb::Source::Binary(_) => "embedded".to_string(),
++                };
++                let name = format!("{} #{} {}", face.post_script_name, face.index, file);
++                (start, name, missing)
++            })
++            .collect()
++    }
++
++    const SAMPLES: &[&str] = &[
++        "Hello, world",
++        "Привет мир",
++        "Γειά σου κόσμε",
++        "مرحبا بالعالم",
++        "שלום עולם",
++        "नमस्ते दुनिया",
++        "สวัสดีชาวโลก",
++        "안녕하세요 세계",
++        "こんにちは世界",
++        "你好世界",
++        "ქართული Հայերեն",
++        "ᏣᎳᎩ ⵜⴰⵎⴰⵣⵉⵖⵜ ሰላም",
++        "ꆈꌠ ꕙꔤ ߒߞߏ",
++        "བོད ខ្មែរ ລາວ မြန်မာ",
++        "ᐃᓄᒃᑎᑐᑦ ᚠᚢᚦ ᚁᚂ ꦗꦮ ㄅㄆ",
++        "e\u{301} か\u{3099} 1\u{fe0f}\u{20e3}",
++        "🎵 👨\u{200d}👩\u{200d}👧 🇩🇪",
++        "★♪→ ∀∂∈ ₿₹ ┌─┐",
++        "𝔄𝔅 𝄞 ⠁⠃ 𐀀",
++        "\u{f8ff} \u{e000}",
++        "あ\u{e000}漢 ★",
++        "zz 𐌀𐌁",
++        "zz 🐍 ᎠᎡ",
++        "★☆ אا",
++        "†‡ กส",
++        "⠀⣿ 𝄞",
++        "龍龎 𪛖",
++        "あア 𠀀",
++        "💀 一鿿 가",
++        "#🧿 ᚠᚡ",
++        "#\u{e000}\u{e001} ἀω ༀ",
++        "!𘠀𘠁 ⭐",
++        "!𓀀𓀁 ☃ 🎵",
++    ];
++
++    fn rss_mb() -> f64 {
++        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
++        let pages: f64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
++        pages * 4096. / 1048576.
++    }
++
++    // Run alone (`--ignored --exact`), since it reads this process's resident memory. Compares
++    // the face of every grapheme with cosmic-text's own fallback, which loads every face.
++    #[test]
++    #[ignore = "loads every installed face through cosmic-text's own fallback"]
++    fn pinned_faces_match_cosmic_text_fallback() {
++        let planned = CosmicTextSystem::new();
++        let font_id = installed_font(&planned);
++        let family = planned.0.read().loaded_font(font_id).font.id();
++        let family = planned.0.read().font_system.db().face(family).unwrap().families[0]
++            .0
++            .clone();
++        let runs = |text: &str| {
++            [FontRun {
++                len: text.len(),
++                font_id,
++            }]
++        };
++
++        let rss = rss_mb();
++        let before = loaded_faces(&planned);
++        for text in SAMPLES {
++            let started = Instant::now();
++            planned.layout_line(text, px(16.), &runs(text));
++            eprintln!("first layout {:>8.2?} {text}", started.elapsed());
++        }
++        let started = Instant::now();
++        wait_for_lookups(&planned);
++        eprintln!("lookups landed {:.2?} later", started.elapsed());
++        for text in SAMPLES {
++            let started = Instant::now();
++            planned.layout_line(text, px(16.), &runs(text));
++            eprintln!("second layout {:>8.2?} {text}", started.elapsed());
++        }
++        eprintln!(
++            "planned: {} faces loaded, rss {rss:.0} -> {:.0} MB",
++            loaded_faces(&planned) - before,
++            rss_mb()
++        );
++
++        let walked = CosmicTextSystem::new();
++        let walked_font = walked.font_id(&font(family)).unwrap();
++        assert_eq!(walked_font, font_id);
++
++        let mut mismatches = 0;
++        for text in SAMPLES {
++            let runs = runs(text);
++            let started = Instant::now();
++            let old = faces_by_grapheme(&mut walked.0.write(), text, &runs, false);
++            let old_time = started.elapsed();
++            let new = faces_by_grapheme(&mut planned.0.write(), text, &runs, true);
++            let was_planned = {
++                let mut state = planned.0.write();
++                let state = &mut *state;
++                let attrs_list = state.attrs_list(&runs);
++                state
++                    .fallback
++                    .plan(&mut state.font_system, text, &attrs_list)
++                    .is_some()
++            };
++
++            eprintln!(
++                "{text}: {} graphemes, {}, cosmic-text {old_time:.2?}",
++                old.len(),
++                if was_planned { "pinned" } else { "untouched" }
++            );
++            for (old, new) in old.iter().zip(&new) {
++                let marker = if old == new { "  " } else { "!!" };
++                if old != new {
++                    mismatches += 1;
++                }
++                eprintln!("  {marker} {:>3} {} {}", old.0, old.1, if old.2 { "(missing)" } else { "" });
++                if old != new {
++                    eprintln!("     new {} {}", new.1, if new.2 { "(missing)" } else { "" });
++                }
++            }
++            if old.len() != new.len() {
++                mismatches += 1;
++                eprintln!("  !! {} glyph starts against {}", old.len(), new.len());
++            }
++        }
++        eprintln!(
++            "cosmic-text's fallback: {} faces loaded, rss {:.0} MB",
++            loaded_faces(&walked),
++            rss_mb()
++        );
++        assert_eq!(mismatches, 0);
++    }
++}
+--- a/src/platform/linux.rs
++++ b/src/platform/linux.rs
+@@ -1,4 +1,6 @@
+ mod dispatcher;
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod font_fallback;
+ mod headless;
+ mod keyboard;
+ mod platform;
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -789,6 +789,10 @@
+         raster_bounds: Bounds<DevicePixels>,
+     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
++
++    /// rox patch: registers what to call, from any thread, when a font found in the background
++    /// changes how lines already laid out would shape.
++    fn on_font_fallback_resolved(&self, _callback: Box<dyn Fn() + Send + Sync>) {}
+ }
+ 
+ pub(crate) struct NoopTextSystem;
+--- a/src/text_system/line_layout.rs
++++ b/src/text_system/line_layout.rs
+@@ -455,6 +455,14 @@
+             .truncate(index.wrapped_lines_index);
+     }
+ 
++    /// rox patch: drops every cached layout, so the next request for a line shapes it again.
++    pub fn clear(&self) {
++        for frame in [&mut *self.previous_frame.lock(), &mut *self.current_frame.write()] {
++            frame.lines.clear();
++            frame.wrapped_lines.clear();
++        }
++    }
++
+     pub fn finish_frame(&self) {
+         let mut prev_frame = self.previous_frame.lock();
+         let mut curr_frame = self.current_frame.write();
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -356,6 +356,11 @@
+         self.line_layout_cache.truncate_layouts(index)
+     }
+ 
++    /// rox patch: drops this window's cached line layouts.
++    pub(crate) fn clear_layouts(&self) {
++        self.line_layout_cache.clear()
++    }
++
+     /// Shape the given line, at the given font_size, for painting to the screen.
+     /// Subsets of the line can be styled independently with the `runs` parameter.
+     ///

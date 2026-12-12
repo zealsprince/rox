@@ -70,7 +70,7 @@ around 3 minutes, the drive maxed out with CPU to spare. Like for like, fooyin
 re-imports the same collection from a reset in about 30 seconds where rox takes
 3. In every rox run the ceiling was the disk, never the player.
 
-rox ships as one binary: a 44 MB download that unpacks to 133 MB. Tauon's Flatpak is a
+rox ships as one binary: a 56 MB download that unpacks to 167 MB. Tauon's Flatpak is a
 [135 MB download](https://flathub.org/apps/com.github.taiko2k.tauonmb), the
 Spotify client idles between 300 and 900 MB. Foobar2000 itself stays lean, but
 you knew that, that's the point.

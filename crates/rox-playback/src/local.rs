@@ -55,7 +55,7 @@ pub struct Loaded {
     pub ahead: Ahead,
 }
 
-/// None for an empty file or one over `budget`, which read straight from disk as before.
+/// None for an empty file or one over `budget`, which read straight from disk.
 pub fn load(
     path: &Path,
     budget: u64,

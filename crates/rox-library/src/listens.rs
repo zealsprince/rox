@@ -2120,7 +2120,7 @@ mod tests {
         assert_eq!(count_map.get(&track2).copied(), None);
     }
 
-    /// Today's grouped form, kept as the oracle for the rewrite.
+    /// The plain GROUP BY form, the oracle the tests hold `most_played` to.
     fn most_played_grouped(conn: &Connection, limit: usize) -> Vec<TrackPlays> {
         let mut stmt = conn
             .prepare(&format!(

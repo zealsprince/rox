@@ -1,6 +1,6 @@
 Shared textures: a texture whose memory another process draws into.
 
-The GPU frame path (ADR 37): rox allocates a texture, lends its memory to a
+The GPU frame path for render targets: rox allocates a texture, lends its memory to a
 renderer process as an opaque fd, and samples what the renderer draws into
 it with no copy through the CPU. blade 0.7.1 can export and import memory
 through `TextureDesc::external`, but the image it makes has a fixed format,

@@ -436,7 +436,7 @@
       }
     },
     "ShaderAsset": {
-      "description": "One image a shader samples via `// @asset name: file`. The bytes live in\nthe workspace's asset table.\n\nAssets never gate: approval is over code, and an image can't run anything\n(ADR 23).",
+      "description": "One image a shader samples via `// @asset name: file`. The bytes live in\nthe workspace's asset table.\n\nAssets never gate: approval is over code, and an image can't run anything.",
       "type": "object",
       "properties": {
         "file": {
@@ -778,7 +778,7 @@
       ]
     },
     "BackdropRendererConfig": {
-      "description": "A renderer drawing the backdrop (ADR 37): one session per window that\nshows it, at the window's size times the render scale. Naming one\nswitches nothing on: it runs only once its own switch and approval say\nso.",
+      "description": "A renderer drawing the backdrop: one session per window that\nshows it, at the window's size times the render scale. Naming one\nswitches nothing on: it runs only once its own switch and approval say\nso.",
       "type": "object",
       "properties": {
         "enabled": {
@@ -833,7 +833,7 @@
       "type": "object",
       "properties": {
         "surface_opacity": {
-          "description": "How opaque the app's surfaces read, 0 to 1 (ADR 10).",
+          "description": "How opaque the app's surfaces read, 0 to 1.",
           "type": "number",
           "format": "float",
           "default": 1.0
@@ -865,7 +865,7 @@
           "default": true
         },
         "art_theming": {
-          "description": "Whether the playing track's art re-tints the palette (ADR 10).",
+          "description": "Whether the playing track's art re-tints the palette.",
           "type": "boolean",
           "default": false
         },
@@ -976,7 +976,7 @@
       }
     },
     "Frame": {
-      "description": "ADR 13's frame knobs in px, the defaults every panel's `PanelTheme` can\noverride.",
+      "description": "The frame knobs in px, the defaults every panel's `PanelTheme` can\noverride.",
       "type": "object",
       "properties": {
         "margin": {

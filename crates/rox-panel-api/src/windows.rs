@@ -230,7 +230,7 @@ pub fn close_on_escape(
 
 /// Used when no display is known yet, which is every Wayland launch: gpui reads the outputs only
 /// once its event loop runs. Vulkan guarantees 4096 as the smallest surface limit, so a window
-/// this size opens on any GPU at scale 1, and up to scale 4 on the 16384 limit common today.
+/// this size opens on any GPU at scale 1, and up to scale 4 on the common 16384 limit.
 const UNKNOWN_DISPLAY_LIMIT: Size<Pixels> = Size {
     width: px(4096.),
     height: px(4096.),

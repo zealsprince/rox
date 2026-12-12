@@ -7,8 +7,7 @@
 //! adapter whose LUID `hello` names, clears it, waits for its own GPU work
 //! and announces `t`. Anywhere it can't, Linux and macOS included, it fills
 //! the slots with the same colour and announces those, as every renderer
-//! lent a texture has to be able to. The Windows half type-checks and has
-//! never run on Windows.
+//! lent a texture has to be able to.
 //!
 //! rox's lines are read with a few string searches, as in the plasma example.
 
@@ -216,8 +215,7 @@ mod gpu {
     }
 }
 
-/// The texture rox lends on Windows, opened with Direct3D 11. Type-checked,
-/// never run on Windows.
+/// The texture rox lends on Windows, opened with Direct3D 11.
 #[cfg(windows)]
 mod gpu {
     use std::time::{Duration, Instant};

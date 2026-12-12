@@ -11,7 +11,7 @@ rox-library = { path = "../rox-library" }
 cpal = { version = "0.18", features = ["realtime"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Decode per ADR 2: every symphonia codec and container is pure Rust.
+# Decode: every symphonia codec and container is pure Rust.
 # The id3v2 reader matters for probing: without it a leading ID3v2 tag bigger
 # than the 1 MB probe depth (embedded cover art) makes the file unreadable.
 symphonia = { version = "0.6", default-features = false, features = [
@@ -20,7 +20,7 @@ symphonia = { version = "0.6", default-features = false, features = [
     "id3v1", "id3v2", "ape",
 ] }
 # The one codec symphonia 0.6 can't decode. No dependencies, no build script,
-# no C (ADR 2); its `unsafe` is SIMD intrinsics behind runtime detection.
+# no C; its `unsafe` is SIMD intrinsics behind runtime detection.
 # Single-stream only, see src/opus.rs.
 #
 # Chosen over opus-decoder 0.1.1, which panics on ordinary music (a u8 CELT
@@ -28,13 +28,13 @@ symphonia = { version = "0.6", default-features = false, features = [
 # libopus. tests/fixtures/dense-transients.opus is the regression;
 # tests/fixtures/README.md has the comparison.
 opus-pure = "0.2"
-# Byte transport for remote sources (ADR 29), the same client rox-net uses.
-# This is the layering exception ADR 29 records: the decode loop pulls bytes
+# Byte transport for remote sources, the same client rox-net uses.
+# A layering exception: the decode loop pulls bytes
 # from it synchronously, like a File. See src/http.rs.
 ureq = "2"
-# Wait-free SPSC ring for the RT boundary (ADR 3): the sample ring and the PCM tap.
+# Wait-free SPSC ring for the RT boundary: the sample ring and the PCM tap.
 rtrb = "0.3"
-# ADR 19's resampler, sinc path only (the ratio never changes mid-track).
+# The resampler, sinc path only (the ratio never changes mid-track).
 # Measured at 128 taps, 256x oversampling, 44.1k to 48k stereo: 0.33% of a
 # core in release, 1.8% in debug. Construction is 1.6 ms release / 3.0 ms
 # debug, so a seek reuses it through `Resampler::reset`.
@@ -42,20 +42,20 @@ rubato = { version = "5", default-features = false }
 realfft = "3.5"
 # Libraries only declare the facade; rox_core::logging installs the logger.
 log = "0.4"
-# EBU R128 loudness and true peak for ReplayGain measurement (ADR 19). Pure
+# EBU R128 loudness and true peak for ReplayGain measurement. Pure
 # Rust, and it merges block histories across instances for album gain.
 ebur128 = "0.1.10"
-# Broadcast sink encoder (ADR 22). Builds LAME from vendored source, so no
+# Broadcast sink encoder. Builds LAME from vendored source, so no
 # system library enters the build. LGPL beside AGPL is fine.
 mp3lame-encoder = "0.2"
-# AcoustID fingerprints (ADR 14). A pure Rust port of chromaprint, no C. It
+# AcoustID fingerprints. A pure Rust port of chromaprint, no C. It
 # pulls in rustfft and a second rubato (0.16 beside the engine's 5); the two
 # never exchange types, so that costs build time only.
 rusty-chromaprint = "0.3"
 # Icecast Basic auth and AcoustID's URL-safe fingerprint encoding.
 base64 = "0.22"
 
-# ADR 19's exclusive backend on Linux. cpal already links libasound; this
+# The exclusive backend on Linux. cpal already links libasound; this
 # reaches it directly because cpal can't open `hw:` or turn ALSA resampling off.
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.11"
@@ -74,7 +74,7 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
-# ADR 19's exclusive backend on Windows: cpal has no WASAPI exclusive. Same
+# The exclusive backend on Windows: cpal has no WASAPI exclusive. Same
 # version cpal 0.18 depends on, so the bindings compile once.
 [target.'cfg(target_os = "windows")'.dependencies]
 # MMCSS "Pro Audio" for the exclusive writer (src/rt.rs); cpal uses the same crate.

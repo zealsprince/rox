@@ -1,4 +1,4 @@
-//! Deliberately no constructor from an existing handle: a renderer that made the file could shrink it under rox's reads.
+//! No constructor from an existing handle: a renderer that made the file could shrink it under rox's reads.
 
 #[cfg(unix)]
 pub(crate) mod unix;

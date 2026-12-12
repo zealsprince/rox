@@ -13,7 +13,7 @@ doctest = false
 # bottoms out in one of its declarations.
 rox-milkdrop-sys = { path = "../rox-milkdrop-sys" }
 # The AudioFeed the worker pulls PCM from, the same one the spectrum panel
-# reads. This crate reaches no higher than that (ADR 28).
+# reads. This crate depends on nothing higher than that.
 rox-viz = { path = "../rox-viz" }
 # The thumbnail part file goes through its exclusive create (`fresh`).
 rox-package = { path = "../rox-package" }

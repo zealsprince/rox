@@ -1,6 +1,6 @@
 Make DispatchEventResult public so code outside gpui can call
 Window::dispatch_event. rox's control socket drives the UI with synthetic
-input for agent-side verification (ADR 22), and the method is already pub;
+input for agent-side verification, and the method is already pub;
 only its crate-private return type stopped external callers.
 
 --- a/src/window.rs

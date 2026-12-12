@@ -1019,7 +1019,7 @@ Diffed against the tree with every earlier patch applied.
      pub click_state: ClickState,
      pub current_cursor: Option<HCURSOR>,
      pub nc_button_pressed: Option<u32>,
-+    // rox patch: see `touch_gestures`.
++    // rox patch: touch gesture state.
 +    pub touch_gestures: TouchGestures,
  
      pub display: WindowsDisplay,

@@ -12,10 +12,9 @@ little in common. A plugin brings a music source into the
 library and speaks JSON-RPC. A renderer adds nothing to the library and speaks a wire of
 its own: JSON lines in, frame announcements out, pixels through the shared memory. It
 lists on the Renderers settings page with a switch of its own, the Plugins page's Enable
-Plugins doesn't reach it, and on Linux it runs in a sandbox, as a plugin does.
+Plugins doesn't affect it, and on Linux it runs in a sandbox, as a plugin does.
 
-This page is for installing and writing one. The full contract, every line on the wire
-and every byte of the shared memory, is the
+The full contract, every line on the wire and every byte of the shared memory, is the
 [renderer guide](docs/03-implementation/11-renderers.md).
 
 ## Where a renderer draws
@@ -29,9 +28,9 @@ and every byte of the shared memory, is the
   and its Size, Render Scale and Fit rows in the inspector choose how many pixels the
   renderer draws and how the picture fills the box.
 - The backdrop is a renderer drawing rox's window background behind every panel. Settings
-  > Appearance > Renderer Backdrop picks it, and it's never sent the pointer. It sits
-  behind the panels' text, and `hello` tells it it's the backdrop, so it can draw calmer
-  there, as both examples do.
+  > Appearance > Renderer Backdrop picks it, and it's never sent the pointer. `hello`
+  tells a renderer when it's the backdrop. Both examples draw dimmer there, since the
+  panels' text is on top, and plasma moves slower too.
 
 Each panel and each target runs its own copy of the renderer, and only while it's on
 screen. One the window hides, or a target off the stage, is paused, and rox never starts
@@ -67,33 +66,36 @@ renderer's folder in the plugins folder lists on this page with the same kind of
 
 ## The enable card
 
-The card is the one place rox asks. Its title names the renderer, with a Renderer chip
-beside it, the author, the version and the name the pickers list it by under it, and a
-line saying where a renderer draws. Then, in this order:
+The card is the one place rox asks. From the top:
 
-- why it's asking again, when it isn't the first time: what moved since you last
-  switched it on, each item marked New, Removed or Changed;
-- its description, under "The author's description", in a muted italic set apart from
-  everything rox says. A long one folds to three lines behind More;
-- how it runs, in a banner whose colour and icon follow what it can reach: a lock for
-  the sandbox with nothing extra, an open lock when it asks for more or this kernel
-  can't stop something, and a struck-out shield when nothing confines it (see
-  [The sandbox](#the-sandbox)). The banner's first line says what it reads and what it
-  reaches, one clause each, so it never names a limit and takes it back. Each ask past
-  the sandbox is a row of its own under "It asks for": the network, your library's
-  folders, the folders it names, and an interpreter outside the system's folders with
-  its paths. Under the network's row, one line says what it could send to any computer:
-  what it reads and what rox sends it, each named. Anything an older kernel can't stop
-  is a row under its own heading;
-- what it will have access to, a row each: the music's signals and the playing
-  position, your pointer while it's over its picture, and each thing its manifest asks
-  for on top: your theme's colours, the playing track's cover art, the music's spectrum
-  (how loud each frequency is, never the sound itself) along with the playing track's
-  tempo, and the signals it asks rox to
-  make from the music. Outside the sandbox the same rows sit under "From rox, it also
-  gets", since the banner already says it can reach everything else. Only the list of
-  signals folds away, under a count. Every grant and every ask is always a row you can
-  see.
+- **Title**: the renderer's name with a Renderer chip, then the author, the version, the
+  name the pickers list it by, and a line saying where a renderer draws.
+- **Why it's asking again**, when it isn't the first time: what moved since you last
+  switched it on, each item marked New, Removed or Changed.
+- **The author's description**, in a muted italic set apart from everything rox says. A
+  long one folds to three lines behind More.
+- **How it runs**: a banner whose first line says what it reads and what it reaches. Its
+  colour and icon follow what it can reach ([The sandbox](#the-sandbox)):
+  - a lock: the sandbox with nothing extra
+  - an open lock: it asks for more, or this kernel can't stop something
+  - a struck-out shield: nothing confines it
+- **Asks past the sandbox**, a row each:
+  - the network, with one line under it saying what it could send to any computer
+  - your library's folders
+  - the folders it names
+  - an interpreter outside the system's folders, with its paths
+  - anything an older kernel can't stop, under its own heading
+- **Access**, a row each:
+  - the music's signals and the playing position
+  - your pointer while it's over its picture
+  - your theme's colours, if it asks
+  - the playing track's cover art, if it asks
+  - the music's spectrum (how loud each frequency is, never the sound itself) and the
+    playing track's tempo, if it asks
+  - the signals it asks rox to make from the music, folded under a count
+
+  Outside the sandbox the access rows sit under a heading of their own, since the banner
+  already says it can reach everything else.
 
 Switch On approves exactly the files in the package, by a hash over every one of them,
 on this machine only. When any file changes, the renderer switches off and its row reads
@@ -142,7 +144,7 @@ where it has never been run.
 with settings a target lets the user change. [`swatch`](examples/renderers/swatch/) fills
 its target with one colour that turns through the hues, drawn into the GPU texture rox
 lends on Windows and into the slots everywhere else. It's there to try the texture on
-Windows, where it has never run. Each one's README says how to try it.
+Windows. Each one's README says how to try it.
 
 The smallest manifest that loads, as `renderer.json` in a folder named for its `id` in
 the renderers folder:
@@ -165,8 +167,8 @@ the renderers folder:
 `label` is what the pickers list. A renderer can't also declare a source, panels or
 providers, and a native program takes an `entry.native` table by platform instead of a
 script. The program reads `hello` from stdin, which gives the size to draw at and where
-the picture is shown, `"host"` as `panel`, `target` or `backdrop`, then writes each frame into one of the shared memory's two slots and announces it on stdout
-as `f <frame> <slot>`. The guide's [Writing a frame](docs/03-implementation/11-renderers.md#writing-a-frame)
+the picture is shown, `"host"` as `panel`, `target` or `backdrop`, then writes each frame
+into one of the shared memory's two slots and announces it on stdout as `f <frame> <slot>`. The guide's [Writing a frame](docs/03-implementation/11-renderers.md#writing-a-frame)
 and [The wire](docs/03-implementation/11-renderers.md#the-wire) give the exact steps, and
 the bars example follows them.
 
@@ -184,8 +186,9 @@ run it only on code you trust, and test the sandbox in rox itself.
 While you work on a renderer in its folder, Developer mode on its row approves your saves
 until rox quits, as long as `renderer.json` stays as you approved it. Pack, beside it,
 writes the folder to a `.roxr` to share, and `roxctl renderer pack <id> <file>` does the
-same from a script, as `roxctl renderer install <file>` installs one. What the renderer prints to stderr is in rox's
-log and the Console window (F12), along with rox's own lines about it.
+same from a script, as `roxctl renderer install <file>` installs one. What the renderer
+prints to stderr is in rox's log and the Console window (F12), along with rox's own lines
+about it.
 
 `rox --check bars.roxr` reads a package the way installing it does and prints, as JSON,
 its sandbox tier, each thing it asks for past the sandbox and its enable card as text,
@@ -194,34 +197,9 @@ the options.
 
 ## Screenshots
 
-A package can show what it does before anyone switches it on. Put the pictures in a
-`previews/` folder beside `renderer.json` and list them under `meta`:
-
-```json
-"meta": {
-  "previews": [
-    { "file": "previews/dark.png", "caption": "Browsing an album", "theme": "dark" },
-    { "file": "previews/light.png", "caption": "Browsing an album", "theme": "light" }
-  ]
-}
-```
-
-They show on the package's row, on its enable card and in a viewer a click opens. The
-row shows the one for the theme with a count of the rest beside it, and the card shows as
-many as its width holds and a tile counting the rest. Either opens the viewer, which
-steps through every one. Each
-picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
-six. `theme` says which theme the picture was taken in; rox shows the one that matches
-its own where it has room for one, so a pair taken in each looks right on both. A
-caption is a short line, at most 120 characters.
-
-A good one is rox with your renderer doing its job, at the size a person would use it,
-cropped to the part that matters. 1280 by 800 is plenty: a screenshot of a whole 4K
-screen is mostly empty space at thumbnail size and costs megabytes. JPEG or WebP keeps a
-photo-like picture small; PNG suits flat UI.
-
-Pack checks every picture and says which one it refused and why. The pictures are part
-of the folder hash, so changing one asks for approval again like any other file.
+A renderer lists pictures under `meta.previews` the way a plugin does, with the
+`previews/` folder beside `renderer.json`. [Screenshots](README_PLUGINS.md#screenshots)
+has the format and the limits.
 
 The stand-in can make one for you: `--dump 80 --dump-dir .` writes frame 80 as a PPM,
 which any image tool turns into a PNG. Bars and plasma carry a picture made that way.
@@ -245,21 +223,16 @@ under a top-level `translations` key with one object per language tag. Plasma's 
 }
 ```
 
-A setting is named by its `key` and a choice by its `value`, and a string you leave out
-shows as written. rox picks by the language its interface is in: that tag, then the
-language alone, so `pt` covers `pt-BR`, then the string as written. Switching rox's
-language rewords the settings rows at once, without restarting the renderer, and the
-renderer is still sent the same values. The renderer's name, author, licence,
-description, label and signal names are never translated, and the enable card always
-shows them as written.
+A setting is named by its `key` and a choice by its `value`. The renderer's name,
+author, licence, description, label and signal names are never translated. Switching
+rox's language rewords the settings rows at once, and the renderer is still sent the same
+values.
 
 Each translation is held to the rules of the string it replaces: at most 48 characters,
 not blank, no control character or bidi mark. One that breaks them, or names a setting or
-choice the manifest doesn't declare, is left out and the plain string shows, with a line
-on the renderer's row saying why. The renderer still loads. `rox --check` refuses a
-package with one, and lists the languages it carries and each string beside its
-translations. Translations are part of the manifest, so changing one asks for approval
-again.
+choice the manifest doesn't declare, is left out. Which language rox picks, what a broken
+translation shows, and what `rox --check` says about it work as they do for a plugin:
+[Translating a plugin's text](README_PLUGINS.md#translating-a-plugins-text).
 
 `hello` also says which language rox is shown in, as `locale`, for a renderer that draws
 text of its own. The stand-in sends `en-CA` unless `--locale` names another tag.
@@ -269,5 +242,5 @@ text of its own. The stand-in sends `en-CA` unless `--locale` names another tag.
 [docs/03-implementation/11-renderers.md](docs/03-implementation/11-renderers.md) holds
 the rest: every key the manifest takes, the shared memory's layout, each line rox sends
 and when, the size, the cover and spectrum mappings, the GPU texture a renderer can draw
-into on Linux and Windows (never run on Windows), the limits that stop a misbehaving one, what the sandbox allows path by
-path, and the stand-in host's options.
+into on Linux and Windows, the limits that stop a misbehaving one, what the sandbox
+allows path by path, and the stand-in host's options.

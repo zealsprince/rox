@@ -14,7 +14,7 @@ pass the way `screen` does. Box shadows, video surfaces, in-scene user
 shader quads and nested regions don't replay: their pixels stay on
 screen, they just cast nothing.
 
-Blade only for now. The DirectX renderer binds the register as an empty
+Blade only. The DirectX renderer binds the register as an empty
 SRV, which samples zeros, so a mask shader there runs against a
 transparent mask instead of breaking.
 
@@ -583,7 +583,7 @@ diff -ruN '--exclude=target' '--exclude=.rox-stamp' '--exclude=Cargo.lock' a/src
      order_bias: DrawOrder,
 +    // rox patch: mask spans by instance, derived from the marker operations
 +    // in `finish`. Each names the run of paint operations a shader mask
-+    // replays; see `begin_mask_span`.
++    // replays.
 +    mask_spans: std::collections::HashMap<u64, Range<usize>>,
      pub(crate) shadows: Vec<Shadow>,
      pub(crate) quads: Vec<Quad>,
@@ -662,7 +662,7 @@ diff -ruN '--exclude=target' '--exclude=.rox-stamp' '--exclude=Cargo.lock' a/src
      Primitive(Primitive),
      StartLayer(Bounds<ScaledPixels>),
      EndLayer,
-+    // rox patch: mask span markers, see `Scene::begin_mask_span`.
++    // rox patch: the markers that open and close a shader mask's span.
 +    StartMaskSpan(u64),
 +    EndMaskSpan,
  }

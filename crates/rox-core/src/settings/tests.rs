@@ -386,7 +386,6 @@ fn a_plugin_record_round_trips_through_the_accounts_file() {
             token: "t-1".into(),
         }],
         config: serde_json::json!({ "region": "ca" }),
-        sandbox_note_hidden: true,
     });
 
     let back: AccountsState =
@@ -395,6 +394,19 @@ fn a_plugin_record_round_trips_through_the_accounts_file() {
     assert_eq!(back.plugins, accounts.plugins);
     assert!(back.plugins[0].metadata);
     assert!(back.plugins[0].artist);
+}
+
+#[test]
+fn a_plugin_record_reads_past_a_field_it_doesnt_have() {
+    let record: PluginRecord = serde_json::from_value(serde_json::json!({
+        "id": "demo",
+        "enabled": true,
+        "sandbox_note_hidden": true,
+    }))
+    .unwrap();
+
+    assert_eq!(record.id, "demo");
+    assert!(record.enabled);
 }
 
 #[test]

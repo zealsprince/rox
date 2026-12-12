@@ -448,14 +448,11 @@ fn picked_words(written: &str) -> SharedString {
     }
 }
 
-pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> SharedString {
+pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> Option<SharedString> {
     use rox_plugins::sandbox::{Support, Unavailable};
 
-    match support {
-        Support::Sandbox { gaps, .. } if gaps.any() => {
-            rox_i18n::t!("settings-plugins-renderers-sandboxed-gaps")
-        }
-        Support::Sandbox { .. } => rox_i18n::t!("settings-plugins-renderers-sandboxed"),
+    let line = match support {
+        Support::Sandbox { .. } => return None,
         Support::Unavailable(Unavailable::Platform) => {
             rox_i18n::t!("settings-plugins-renderers-unsandboxed-platform")
         }
@@ -472,7 +469,9 @@ pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> SharedStr
             "settings-plugins-renderers-unsandboxed-failed",
             error = error.as_str()
         ),
-    }
+    };
+
+    Some(line)
 }
 
 impl Standing {
@@ -1056,13 +1055,9 @@ impl SettingsWindow {
             )
         });
 
-        PageBody::new().section(Section::new(
-            q,
-            icons::PLUG,
-            rox_i18n::t!("settings-page-plugins"),
-            Some(controls.into_any_element()),
-            |rows| {
-                rows.keyed(
+        PageBody::new().section(Section::bare(q, |rows| {
+            rows.custom(&keywords, || controls.into_any_element())
+                .keyed(
                     "settings-plugins-enable",
                     &["plugin", "extension", "source", "addon"],
                     panel::toggle(self.plugins_enabled, Self::set_plugins_enabled, cx),
@@ -1086,8 +1081,7 @@ impl SettingsWindow {
                     .custom(&keywords, || intro.into_any_element())
                     .custom(&keywords, || table.into_any_element())
                 })
-            },
-        ))
+        }))
     }
 
     pub(super) fn package_rows(
@@ -1435,51 +1429,6 @@ impl SettingsWindow {
             })
             .flatten();
 
-        let upgraded = (on && refused.is_none())
-            .then_some(folder)
-            .flatten()
-            .filter(|folder| rox_services::renderers::sandboxed_since_approval(folder, record))
-            .and_then(|_| {
-                let stopped = matches!(standing, Standing::Stopped(_));
-                if !stopped && record.is_some_and(|r| r.sandbox_note_hidden) {
-                    return None;
-                }
-
-                let mut lines = vec![rox_i18n::t!("settings-plugins-now-sandboxed")];
-                if stopped {
-                    lines.push(rox_i18n::t!("settings-plugins-now-sandboxed-stopped"));
-                }
-                let banner = panel::banner(
-                    match stopped {
-                        true => panel::Tone::Warn,
-                        false => panel::Tone::Info,
-                    },
-                    rox_i18n::t!("settings-plugins-now-sandboxed-title"),
-                    lines,
-                );
-
-                let page = cx.entity().downgrade();
-                let plugin = id.to_string();
-                let hide = (!stopped).then(|| {
-                    small_button(
-                        rox_i18n::t!("settings-plugins-now-sandboxed-hide"),
-                        icons::CLOSE,
-                        false,
-                        move |_, _, cx| {
-                            host::hide_sandbox_note(kind, &plugin);
-                            page.update(cx, |page, cx| {
-                                page.refresh_plugins(cx);
-                                cx.notify();
-                            })
-                            .ok();
-                        },
-                    )
-                    .keyed(SharedString::from(format!("plugin-{id}-hide-sandbox-note")))
-                });
-
-                Some(banner.children(hide))
-            });
-
         let turned_away = match (refused, kind) {
             (None, Kind::Plugin) => host::refused(id),
             _ => Vec::new(),
@@ -1511,7 +1460,6 @@ impl SettingsWindow {
             || sync_error.is_some()
             || trash_failed.is_some()
             || said.is_some()
-            || upgraded.is_some()
             || turned_away.is_some();
 
         div()
@@ -1553,7 +1501,6 @@ impl SettingsWindow {
                 ))
             })
             .children(left_out)
-            .children(upgraded)
             .children(turned_away)
             .when(open, |d| {
                 d.children(folder.map(|folder| self.plugin_details(folder, cx)))
@@ -2221,24 +2168,24 @@ mod tests {
         use rox_plugins::sandbox::{Gaps, Support, Unavailable};
 
         let sandbox = |gaps| Support::Sandbox { abi: 6, gaps };
-        assert_eq!(
-            sandbox_line(&sandbox(Gaps::default())),
-            rox_i18n::t!("settings-plugins-renderers-sandboxed")
-        );
+        assert_eq!(sandbox_line(&sandbox(Gaps::default())), None);
         assert_eq!(
             sandbox_line(&sandbox(Gaps {
                 signals: true,
                 truncate: false,
                 hosts: false,
             })),
-            rox_i18n::t!("settings-plugins-renderers-sandboxed-gaps")
+            None
         );
         assert_eq!(
             sandbox_line(&Support::Unavailable(Unavailable::NoLandlock)),
-            rox_i18n::t!("settings-plugins-renderers-unsandboxed-kernel")
+            Some(rox_i18n::t!(
+                "settings-plugins-renderers-unsandboxed-kernel"
+            ))
         );
 
-        let failed = sandbox_line(&Support::Unavailable(Unavailable::Failed("EPERM".into())));
+        let failed = sandbox_line(&Support::Unavailable(Unavailable::Failed("EPERM".into())))
+            .unwrap_or_default();
         assert!(failed.contains("EPERM"), "{failed}");
     }
 }

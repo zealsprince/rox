@@ -464,7 +464,7 @@ fn clamp_knob(value: f32, max: f32) -> f32 {
     }
 }
 
-/// ADR 13's frame knobs in px, the defaults every panel's `PanelTheme` can
+/// The frame knobs in px, the defaults every panel's `PanelTheme` can
 /// override.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -567,8 +567,7 @@ pub struct Asset {
 /// One image a shader samples via `// @asset name: file`. The bytes live in
 /// the workspace's asset table.
 ///
-/// Assets never gate: approval is over code, and an image can't run anything
-/// (ADR 23).
+/// Assets never gate: approval is over code, and an image can't run anything.
 #[derive(Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ShaderAsset {
@@ -970,7 +969,6 @@ pub struct PluginRecord {
     pub artist: bool,
     pub synced: Vec<SyncedCollection>,
     pub config: serde_json::Value,
-    pub sandbox_note_hidden: bool,
 }
 
 impl PluginRecord {

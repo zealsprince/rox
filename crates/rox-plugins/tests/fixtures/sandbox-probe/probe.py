@@ -1,4 +1,4 @@
-"""A renderer that tries to leave the sandbox (ADR 38), for the test in
+"""A renderer that tries to leave the sandbox, for the test in
 tests/sandbox.rs and for a run in a real rox.
 
 It reads what to try from targets.json in its own folder, tries each, and
@@ -235,7 +235,7 @@ def main():
         attempt("install-file", lambda: read_file(t["install_file"]))
         attempt("beside-install", lambda: read_file(t["beside_install"]))
 
-    # Only run as a plugin (ADR 39): its data folder, and a name lookup
+    # Only run as a plugin: its data folder, and a name lookup
     # through /etc/hosts the way a plugin with the network makes one.
     if "plugin_data" in t:
         attempt("plugin-data", lambda: write_file(os.path.join(t["plugin_data"], "probe-wrote")))

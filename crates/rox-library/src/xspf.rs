@@ -195,7 +195,7 @@ mod tests {
         assert!(xspf.contains("<title>NUL HERE</title>"));
         assert_eq!(parse(&xspf), ["/m/one.mp3"]);
 
-        // What the writer used to put out. Escaping alone doesn't help, no reader takes it.
+        // Raw control characters, as an unescaping writer would emit them. No reader accepts them.
         let raw = xspf.replace("NUL HERE", "NUL\0HERE\u{7}");
         assert!(parse(&raw).is_empty());
     }

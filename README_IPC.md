@@ -176,7 +176,7 @@ settings file saves it under (`dark`, `de`, `system`), or a number inside the ra
 `settings.list` states. Anything else, and any key not on the list, is an
 invalid-params error.
 
-What the list leaves out is left out on purpose. Accounts, tokens and passwords,
+Accounts, tokens and passwords,
 the folders rox reads and the programs it runs, the audio device and exclusive mode,
 and the update channel stay with the Settings window. So does every approval gate: the
 AI and MCP switches, the plugin switch and a plugin's enable, and a shader's approval.

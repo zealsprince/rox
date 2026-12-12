@@ -27,50 +27,43 @@ impl SettingsWindow {
                 .text_xs();
         let toggle = panel::toggle(self.mcp_enabled, Self::set_mcp_enabled, cx);
         let plugins = panel::toggle(self.mcp_plugins, Self::set_mcp_plugins, cx);
-        PageBody::new().section(Section::new(
-            q,
-            icons::LINK,
-            rox_i18n::t!("settings-page-mcp"),
-            self.mcp_enabled.then(|| {
-                small_button(
-                    rox_i18n::t!("settings-common-copy"),
-                    icons::COPY,
-                    false,
-                    move |_, window, cx| {
-                        rox_panel_api::toast::copy(snippet.clone(), window, cx);
-                    },
-                )
-                .into_any_element()
-            }),
-            move |rows| {
-                rows.keyed(
-                    "settings-mcp-enable",
-                    &["mcp", "enable", "server", "tools"],
-                    toggle,
-                )
-                .keyed(
-                    "settings-mcp-plugins",
-                    &["mcp", "plugins", "actions", "browse"],
-                    plugins,
-                )
-                .custom(
-                    &["mcp", "client", "config", "claude", "agent"],
-                    move || {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(tokens::SPACE_XS)
-                            .child(panel::setting_row(
-                                rox_i18n::t!("settings-mcp-client-config"),
-                                Some(rox_i18n::t!("settings-mcp-client-config.description")),
-                                div().into_any_element(),
-                            ))
-                            .child(block)
-                            .into_any_element()
-                    },
-                )
-            },
-        ))
+        let copy = self.mcp_enabled.then(|| {
+            small_button(
+                rox_i18n::t!("settings-common-copy"),
+                icons::COPY,
+                false,
+                move |_, window, cx| {
+                    rox_panel_api::toast::copy(snippet.clone(), window, cx);
+                },
+            )
+            .into_any_element()
+        });
+
+        PageBody::new().section(Section::bare(q, move |rows| {
+            rows.keyed(
+                "settings-mcp-enable",
+                &["mcp", "enable", "server", "tools"],
+                toggle,
+            )
+            .keyed(
+                "settings-mcp-plugins",
+                &["mcp", "plugins", "actions", "browse"],
+                plugins,
+            )
+            .custom(&["mcp", "client", "config", "claude", "agent"], move || {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tokens::SPACE_XS)
+                    .child(panel::setting_row(
+                        rox_i18n::t!("settings-mcp-client-config"),
+                        Some(rox_i18n::t!("settings-mcp-client-config.description")),
+                        copy.unwrap_or_else(|| div().into_any_element()),
+                    ))
+                    .child(block)
+                    .into_any_element()
+            })
+        }))
     }
 }
 

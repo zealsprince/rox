@@ -952,10 +952,6 @@ pub fn set_artist(id: &str, on: bool) {
     edit(Kind::Plugin, id, move |record| record.artist = on);
 }
 
-pub fn hide_sandbox_note(kind: Kind, id: &str) {
-    edit(kind, id, |record| record.sandbox_note_hidden = true);
-}
-
 pub fn set_config(kind: Kind, id: &str, key: &str, value: Value) {
     let key = key.to_string();
     edit(kind, id, move |record| {

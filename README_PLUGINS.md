@@ -20,7 +20,7 @@ A renderer is a different kind of package: a program that draws the picture in a
 panel or a render target on a canvas, fed the music's signals. It's built the same way
 under names of its own, a `.roxr` file with a `renderer.json` manifest in the renderers
 folder. It lists on the Renderers settings page with a switch of its own, Enable Plugins
-doesn't reach it, and it speaks a wire of its own.
+doesn't affect it, and it speaks a wire of its own.
 [README_RENDERERS.md](README_RENDERERS.md) covers installing and writing one, and
 [`examples/renderers`](examples/renderers/) has two to copy.
 
@@ -82,11 +82,14 @@ same, and is the clearest way to say a plugin needs nothing past it:
 ```
 
 Sandboxed, it reads and runs its own folder, writes its `data_dir` and a home folder rox
-makes for it, and uses the system's libraries and programs. It can't read your files or
-rox's data, can't reach rox's process or signal it, can't open a unix socket, so it
-never reaches the session bus or the display, and has no network. The card's banner
-reads "Sandboxed: it can't read your files or use the network." and its row on the
-Plugins page reads Sandboxed.
+makes for it, and uses the system's libraries and programs. It can't:
+
+- read your files or rox's data
+- reach rox's process or signal it
+- open a unix socket, so it never reaches the session bus or the display
+- use the network
+
+The card's banner and the plugin's row on the Plugins page both say it's sandboxed.
 
 It asks for more under `sandbox`, and the card names each ask:
 
@@ -103,22 +106,26 @@ It asks for more under `sandbox`, and the card names each ask:
   the user sets in one of its config fields ([A folder the user picks](#a-folder-the-user-picks)).
   Each is read-only. A name this rox doesn't know is skipped.
 
-With an ask, the banner's first line says what it reads and what it reaches, one clause
-each. A plugin with `"network": true` reads "Sandboxed: it can't read your files. It can
-reach any computer on the network.", and one that also reads `music` reads "Sandboxed: it
-reads only the folders listed below. It can reach any computer on the network." Where
-this system can't hold a host list, the banner says any computer. Each ask is a row under
-"It asks for".
+With an ask, the banner's first line says what it reads and what it reaches. Where this
+system can't hold a host list, the banner says any computer. Each ask gets a row of its
+own on the card.
 
 Under the network's row, one line says what the plugin could send to the computers it
-reaches, built from what your manifest makes rox hand it: what's in the folders it
-reads, what the user sets in its settings on the Plugins page (with passwords named when
-a field has `"format": "password"`), what the user opens, searches for, plays and keeps
-in your source, named by your plugin's name, the artist and title of songs not in the
-library that rox looks for there, what they fill in for the menu items whose action has
-`params`, the tags of tracks rox asks a lyrics or tag provider about and the artists it
-asks an artist provider about, each while that switch is on, and the paths of its own
-folders, which can show the user's name. Declare only what you use: each capability adds to that line.
+reaches. Each part of the manifest adds to it:
+
+| The manifest has | The line adds |
+|---|---|
+| `library` under `read` | what's in the library's folders |
+| `music`, `pictures` or another named folder under `read` | what's in those folders |
+| `config:<key>` under `read` | what's in the folder the user picks in its settings |
+| config fields | what the user enters in its settings, passwords named when a field has `"format": "password"` |
+| `source` | what the user opens, searches for, plays and keeps in it, and the artist and title of songs not in the library that rox looks for there |
+| a source action with `params` | what the user fills in when they run it |
+| a lyrics or tag provider | the artist, title, album and length of the tracks rox looks up, while that switch is on |
+| an artist provider | the artists a Biography panel shows, while its switch is on |
+| anything | the paths of its own folders, which can show the user's name |
+
+Declare only what you use.
 
 What changes for the plugin:
 
@@ -250,23 +257,20 @@ that asks under `capabilities` rather than under `capabilities.renderer`.
 
 #### A plugin written before 2.0
 
-Up to 2.0 a plugin that asked for nothing ran with your permissions. Now it runs
+Up to 2.0 a plugin that asked for nothing ran with your permissions. In 2.0 it runs
 sandboxed with no asks, and this is what that takes from it, with the way through:
 
-| It used to | Now |
+| A 1.x plugin that | Does this in 2.0 |
 |---|---|
 | Reach the network | List the computers under `network`, or ask for `"network": true`. |
 | Open a browser to sign in | Send a `notice` with a `link`, or answer an action with one: rox opens it when the user clicks. A device code or a token the user pastes into a config field both work. A sign-in that waits for the browser on a local port doesn't, since nothing outside reaches the plugin's network. |
 | Keep a token in the keyring | Keep it under `data_dir`, or in a `"format": "password"` config field. Neither is encrypted on disk. |
-| Keep config or a cache under your home | `HOME` is its own home folder now, which stays between runs, and `data_dir` is for what has to last. |
+| Keep config or a cache under your home | `HOME` is its own home folder, which stays between runs, and `data_dir` is for what has to last. |
 | Read a folder the user named | Ask for it with `config:<key>`. |
 | Run a program from under your home | List it in `programs`. |
 
-A plugin you switched on before this keeps its switch and runs sandboxed. Its row says
-it runs in the sandbox now, with a Hide button that puts the note away for that plugin.
-If it stops working because of it, the note comes back with what its author has to
-declare, and stays while the plugin is stopped. Its next card, when it updates, says so
-too.
+A 1.x plugin you switched on keeps its switch and runs sandboxed. Its next card, when it
+updates, says so.
 
 The approval records the tier the card read out, every ask in it, and what this system's
 kernel can and can't hold. A manifest that asks for more, and a system that can enforce
@@ -494,13 +498,15 @@ A package can show what it does before anyone switches it on. Put the pictures i
 }
 ```
 
-They show on the package's row, on its enable card and in a viewer a click opens. Each
-picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
+They show on the package's row, on its enable card and in a viewer a click opens. The
+row shows the one for the theme with a count of the rest beside it, and the card shows as
+many as its width holds and a tile counting the rest. Either opens the viewer, which
+steps through every one. Each picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
 six. `theme` says which theme the picture was taken in; rox shows the one that matches
 its own where it has room for one, so a pair taken in each looks right on both. A
 caption is a short line, at most 120 characters.
 
-A good one is rox with your plugin doing its job, at the size a person would use it,
+A good one is rox with your package doing its job, at the size a person would use it,
 cropped to the part that matters. 1280 by 800 is plenty: a screenshot of a whole 4K
 screen is mostly empty space at thumbnail size and costs megabytes. JPEG or WebP keeps a
 photo-like picture small; PNG suits flat UI.

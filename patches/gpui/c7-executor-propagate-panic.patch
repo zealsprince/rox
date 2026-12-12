@@ -7,7 +7,7 @@
 -        let (runnable, task) =
 -            async_task::spawn(future, move |runnable| dispatcher.dispatch(runnable, label));
 +        // rox patch: propagate_panic polls the future inside catch_unwind, so a
-+        // panicking task no longer unwinds out of Runnable::run and kills the
++        // panicking task doesn't unwind out of Runnable::run and kill the
 +        // worker thread for good. See spawn_local_with_source_location for the
 +        // same flag on the foreground side.
 +        let (runnable, task) = async_task::Builder::new().propagate_panic(true).spawn(

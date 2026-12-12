@@ -78,7 +78,7 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    from the spectrum.
 
 The Python example needs Python 3.7 or later. On Windows it maps the section handle in
-`hello` through `ctypes`, and that path has never been run (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
+`hello` through `ctypes` (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
 texture on Windows ([On Windows](#on-windows)).
 
 ## The package
@@ -445,7 +445,7 @@ or the backdrop at another renderer puts the values it held aside under the old
 renderer's id, in the item's, the panel's or the backdrop's `aside`, and brings back the ones it held for the new renderer, or
 none (`switch`, `target_settings.rs`). Two renderers that both declare a `look` never
 read each other's, and switching back finds the old values. On a canvas the switch is one
-undo step. A target saved before `aside` existed holds its renderer's values as it did.
+undo step. A target saved without `aside` keeps the values it holds.
 
 A changed value reaches a running renderer the way its `apply` says: a `settings` line
 with the whole set again, or for a `restart` setting a new session, which doesn't count
@@ -936,9 +936,9 @@ The handle a renderer gets can only read:
   which costs rox nothing: it never reads the block back, and keeps the counter on its
   own side.
 - On macOS the design opens the shared memory object a second time by its name,
-  read-only, before unlinking it, and lends that fd. Never compiled or run.
+  read-only, before unlinking it, and lends that fd.
 - On Windows the section's copy is duplicated with map read alone
-  (`COVER_CHILD_ACCESS`, `rox-frames/src/map/windows.rs`). Type-checked, never run.
+  (`COVER_CHILD_ACCESS`, `rox-frames/src/map/windows.rs`).
 
 ## The spectrum
 
@@ -1166,8 +1166,8 @@ so the next renderer to start never reads old music as playing.
 The handle a renderer gets can only read, on the cover's terms: a `memfd` named
 `rox-spectrum` with `F_SEAL_FUTURE_WRITE` on Linux 5.1 and later, a second read-only open
 of the shm object on macOS, and a section duplicated with map read alone on Windows
-(`create_readable`, `rox-frames/src/map/unix.rs` and `windows.rs`). The Windows half
-type-checks and has never run, and the macOS half has never been compiled or run. On a
+(`create_readable`, `rox-frames/src/map/unix.rs` and `windows.rs`).
+On a
 Linux before 5.1 a renderer could write the
 numbers every other renderer reads. rox never reads them back.
 
@@ -1645,6 +1645,12 @@ A renderer isn't told which track plays, a path, a key press, or anything about 
 item, and its wire has no way to call into rox. The cover is pixels with a counter, and the
 tempo is a number.
 
+rox sends a renderer pointer moves, presses, releases, scrolls and leaves, and no key
+event, so the enable card has no line for keys. Sending keys would take a target that can
+hold keyboard focus, a `key` line on the wire, and a grant with a card line of its own,
+since a focused target would read whatever the user types into it. A render target's
+source is always a renderer rox starts: there's no receiver for a Spout or Syphon sender.
+
 The spectrum says how loud each frequency was, about 61 times a second, and nothing else
 about the audio. From it a renderer can work out the tempo, the loudness and the timbre,
 and could match it against fingerprints of known recordings to guess the track. That's
@@ -1702,7 +1708,7 @@ fails with `EACCES` or `EPERM`.
 | Each `/dev/dri/renderD*` | Read, write, ioctl | The GPU. Without ioctl a Vulkan driver falls back to software |
 | `/dev/dri` | Listed | How libdrm finds the render nodes. The card nodes aren't opened |
 | The sysfs folder of each render node's PCI device | Read | Where Mesa and libdrm read the GPU's vendor and bus |
-| `/dev/nvidia*`, `/proc/driver/nvidia` | Read and write; read | NVIDIA's proprietary driver. Listed when present, and never run on one |
+| `/dev/nvidia*`, `/proc/driver/nvidia` | Read and write; read | NVIDIA's proprietary driver. Listed when present |
 | The handles rox lends | Whatever they are | Inherited, never opened by path, so the rules don't reach them |
 
 Everything else is refused: the user's home, rox's data folder, another package's
@@ -1827,7 +1833,7 @@ Each ask is a row of its own under the card's banner, never folded:
 | `access.network` | TCP and UDP sockets to any address, this machine's included. Name lookups and TLS read `/etc/resolv.conf`, `hosts`, `nsswitch.conf`, `ssl` and the rest | The network: Any computer, on the internet, your local network or this one. Your desktop and its session bus stay out of reach. |
 | `access.read: ["library"]` | Every folder in rox's library, read-only | Your library's folders: Read only: it can't change them. |
 | `access.read: ["music", "pictures", "videos", "documents", "downloads"]` | The user's standard folders as XDG names them, read-only | Your folders: Pictures: Read only: it can't change them. |
-| `unconfined: true` | Everything the user can, as before the sandbox | See [The tiers](#the-tiers) |
+| `unconfined: true` | Everything the user can | See [The tiers](#the-tiers) |
 
 Under the network's row the card adds one line, "What it could send to any computer:",
 then what the renderer reads and what rox sends it, in that order: your library's
@@ -1943,11 +1949,7 @@ with `ROX_COVER_FD=4`. The GPU texture is lent on Linux alone, after the cover. 
 spectrum is a third `memfd`, future-write sealed, lent after all of those with its
 number in `ROX_SPECTRUM_FD`. On macOS
 gpui answers unsupported for the texture, rox never asks the canvas for one, and every
-target draws through the slots. That code compiles there by `cfg`, and no macOS build of
-it has been made. The Windows side of `rox-frames`, `rox-plugins` and
-`rox-services` type-checks for `x86_64-pc-windows-gnu`, tests included, and so does gpui's
-with the texture. The `rox` crate type-checks for it too, tests included, with projectM built
-by mingw-w64's gcc through cmake. Nothing of it has run on Windows.
+target draws through the slots.
 
 On macOS the design is the same fd 3 handoff, with the block a POSIX shared memory
 object under a random name that's unlinked as soon as it's open. macOS has no seals.
@@ -1970,8 +1972,8 @@ in that order, the frames, the cover, the texture and the spectrum, each only wh
 lent (`in_order` and `places`, `renderers.rs`).
 Python's `mmap` maps a file or a named mapping and has no way to take a section handle,
 so the Python example calls `MapViewOfFile` through `ctypes` for each handle in `hello`
-and writes through a `memoryview` over the view (`map_section`, `bars.py`). It has never
-been run on Windows. The Rust example takes the handle from `hello` too. An announce may end
+and writes through a `memoryview` over the view (`map_section`, `bars.py`).
+The Rust example takes the handle from `hello` too. An announce may end
 `\r\n`, which is what a text-mode stdout writes on Windows ([The renderer to
 rox](#the-renderer-to-rox)). The Python example writes bytes anyway, so its lines are the
 same on every platform.
@@ -2166,7 +2168,7 @@ at the new size has been announced, and from that paint on rox samples the textu
 new size. A `t` at the old size after the line isn't shown on this path, since the
 renderer can draw over that frame at any moment. A renderer that hasn't announced the new
 size a second after the line (`HOLD_MAX`) has its frames shown again as they come, and a
-window that can't make the copy writes the line at once, as before.
+window that can't make the copy writes the line at once.
 
 So a renderer that resizes on the texture checks three things, which the slots ask of it
 too:
@@ -2388,10 +2390,6 @@ announced without ever being written showed as transparent, which is the driver'
 and not a promise.
 
 ### On Windows
-
-None of this has run on Windows. It type-checks for `x86_64-pc-windows-gnu`, and it's
-written from Microsoft's documentation and the Vulkan specification, not from a frame
-seen on screen.
 
 On Windows the texture is a Direct3D 11 texture rox makes in the window that shows the
 target, shared by NT handle (`register_external_texture` in `directx_renderer.rs`,

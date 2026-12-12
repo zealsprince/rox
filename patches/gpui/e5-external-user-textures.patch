@@ -1,6 +1,6 @@
 External user textures: a texture another process draws into.
 
-The GPU frame path for render targets (ADR 37). A renderer process draws
+The GPU frame path for render targets. A renderer process draws
 into memory the window allocated, and the window paints it with
 `paint_texture_quad` (e3) with no copy through the CPU. This adds
 `Window::register_external_texture(width, height) -> Result<(UserTextureId,
@@ -353,7 +353,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
  
 +/// rox patch: a texture this window allocated for another process to draw
 +/// into, and everything that process needs to import it. Linux and FreeBSD
-+/// only for now, over Vulkan: the memory is an opaque fd, which only the same
++/// over Vulkan: the memory is an opaque fd, which only the same
 +/// driver on the same device can import (compare the UUIDs first), into an
 +/// image made from exactly this create info with a dedicated allocation of
 +/// `allocation_size` bytes from `memory_type`. 2D, one mip and one layer,
@@ -441,7 +441,7 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
 +    /// that can't share this image as an opaque fd, this is an `Err`, and the
 +    /// caller falls back to uploading frames.
 +    ///
-+    /// rox patch: the GPU frame path for render targets (ADR 37).
++    /// rox patch: the GPU frame path for render targets.
 +    pub fn register_external_texture(
 +        &mut self,
 +        width: u32,

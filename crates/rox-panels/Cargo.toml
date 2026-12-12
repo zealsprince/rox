@@ -22,7 +22,7 @@ rox-library = { path = "../rox-library" }
 rox-playback = { path = "../rox-playback" }
 rox-net = { path = "../rox-net" }
 rox-viz = { path = "../rox-viz" }
-# libprojectM for the Milkdrop panel (ADR 28). The static C++ library it
+# libprojectM for the Milkdrop panel. The static C++ library it
 # links is why it sits behind one panel.
 rox-milkdrop = { path = "../rox-milkdrop" }
 # The metadata panel's Romanize button. The engine adds about 520 KiB (measured

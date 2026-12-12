@@ -2242,8 +2242,8 @@ diff -x .rox-stamp -ruN a/src/window.rs b/src/window.rs
 -        // template, which is exactly how a post-only shader identifies itself.
 +        // Classification by composition: drop a binding, and the source only
 +        // still resolves if it never referenced it. Cheaper to reason about
-+        // than walking naga's usage graph, and it's the same trick S2 used to
-+        // spot a screen-sampling source.
++        // than walking naga's usage graph, and `samples_screen` below is
++        // worked out the same way.
 +        let without_prev = ScreenBindings {
 +            screen: true,
 +            prev: false,

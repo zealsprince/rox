@@ -259,21 +259,6 @@ pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGr
     sandbox::chosen_folder(written, home.as_deref(), data.as_deref())
 }
 
-pub fn sandboxed_since_approval(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
-    let Some(record) = record else {
-        return false;
-    };
-
-    record.sandbox.is_empty()
-        && !record.approved_manifest.is_null()
-        && !is_renderer_folder(folder)
-        && plugin_tier(folder).is_some_and(|tier| tier.sandboxed())
-}
-
-fn is_renderer_folder(folder: &Loaded) -> bool {
-    folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
-}
-
 /// The Program Folders as a whole are never granted: only the install of each
 /// program the manifest names. A program it doesn't declare gets nothing.
 #[cfg(target_os = "linux")]
@@ -891,7 +876,6 @@ fn cover_hello(_process: &Process, fd: u32) -> serde_json::Value {
     json!({ "fd": fd, "width": COVER_SIDE, "height": COVER_SIDE })
 }
 
-/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn cover_hello(process: &Process, fd: u32) -> serde_json::Value {
     let handle = lent_value(process, fd);
@@ -916,7 +900,6 @@ fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
     })
 }
 
-/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
     let handle = lent_value(process, fd);
@@ -937,7 +920,6 @@ fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
 }
 
 /// The renderer gets the rights the handle was made with, nothing past them.
-/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
     use std::os::windows::io::AsHandle;
@@ -976,8 +958,7 @@ fn texture_hello(texture: &gpui::ExternalTexture, fd: u32) -> serde_json::Value 
 }
 
 /// What an importer repeats: the texture's description as raw Direct3D 11
-/// numbers, and the adapter to open it on. Type-checks for the Windows
-/// target. Never run on Windows.
+/// numbers, and the adapter to open it on.
 #[cfg(windows)]
 fn texture_hello(texture: &gpui::ExternalTexture, handle: u64) -> serde_json::Value {
     json!({

@@ -1652,7 +1652,7 @@ diff -x .rox-stamp -ruN a/src/window.rs b/src/window.rs
 +#[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 +pub struct UserTextureId(pub u32);
 +
-+/// rox patch: one fragment stage of a shader program, as ADR 23 describes it.
++/// rox patch: one fragment stage of a shader program.
 +/// rox's `// @pass` splitter hands these over in declaration order.
 +#[derive(Clone, Debug)]
 +pub struct UserShaderPass {
@@ -1740,8 +1740,8 @@ diff -x .rox-stamp -ruN a/src/window.rs b/src/window.rs
 +    }
 +}
 +
-+/// rox patch: how many passes and assets one chain may declare. Past this the
-+/// design being expressed wants a render graph, which ADR 23 refuses.
++/// rox patch: how many passes and assets one chain may declare. A chain stays
++/// a list, never a render graph, and eight is a ceiling, not a default.
 +const MAX_CHAIN_PASSES: usize = 8;
 +const MAX_CHAIN_ASSETS: usize = 8;
 +
@@ -1984,8 +1984,8 @@ diff -x .rox-stamp -ruN a/src/window.rs b/src/window.rs
 +
 +            // Classification by composition: drop a binding, and the pass only
 +            // still resolves if it never referenced it. Cheaper to reason
-+            // about than walking naga's usage graph, and it's the same trick
-+            // S2 used to spot a screen-sampling source.
++            // about than walking naga's usage graph, and every binding, the
++            // screen included, is classified this way.
 +            let mut bindings = Vec::with_capacity(superset.len());
 +            for binding in &superset {
 +                let referenced = match binding {
@@ -2027,8 +2027,8 @@ diff -x .rox-stamp -ruN a/src/window.rs b/src/window.rs
  
 -        // Classification by composition: drop a binding, and the source only
 -        // still resolves if it never referenced it. Cheaper to reason about
--        // than walking naga's usage graph, and it's the same trick S2 used to
--        // spot a screen-sampling source.
+-        // than walking naga's usage graph, and `samples_screen` below is
+-        // worked out the same way.
 -        let without_prev = ScreenBindings {
 -            screen: true,
 -            prev: false,

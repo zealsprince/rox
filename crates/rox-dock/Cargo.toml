@@ -1,5 +1,5 @@
-# Vendored from gpui-component 0.5.1 (src/dock), Apache-2.0, per the escape
-# hatch ADR 7 reserved. Everything non-dock still comes from the upstream
+# Vendored from gpui-component 0.5.1 (src/dock), Apache-2.0.
+# Everything non-dock still comes from the upstream
 # crate; this exists so we can change dock behavior directly. When bumping
 # gpui-component, re-diff this crate against upstream's src/dock.
 [package]

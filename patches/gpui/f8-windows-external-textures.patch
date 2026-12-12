@@ -1,8 +1,6 @@
 Windows external user textures: the render target's GPU texture on Direct3D 11.
 
-The Windows half of e5 and e9 for render targets (ADR 37's amendment of
-2026-12-12). Type-checked for x86_64-pc-windows-gnu and never run on
-Windows.
+The Windows half of e5 and e9 for render targets.
 
 `ExternalTexture` takes a second form under `cfg(target_os = "windows")`:
 an `OwnedHandle`, the access it was made with, the size, the DXGI format
@@ -24,8 +22,8 @@ registration checks that first and answers `Err` without it. Microsoft's
 `CreateSharedHandle` page names the keyed mutex as required and its flag
 reference as recommended; Chromium ships `SHARED | SHARED_NTHANDLE`
 without one, and `OpenSharedResource1` asks only for `SHARED_NTHANDLE`.
-A keyed mutex is a lock the other process can hold, which ADR 37 rules
-out. Nothing is waited on at registration: Direct3D 11 has no layouts to
+A keyed mutex is a lock the other process can hold, and the window never
+waits on anything the other process holds. Nothing is waited on at registration: Direct3D 11 has no layouts to
 hand over.
 
 The copy runs on the spot with `CopySubresourceRegion`, typeless to sRGB
@@ -111,7 +109,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform/windows/directx_renderer.rs b/s
 +const EXTERNAL_BIND: D3D11_BIND_FLAG = D3D11_BIND_FLAG(
 +    D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_UNORDERED_ACCESS.0,
 +);
-+// No keyed mutex: ADR 37 has this window wait on nothing the other process
++// No keyed mutex: this window never waits on anything the other process
 +// holds. NT handles need Windows 8 or later.
 +const EXTERNAL_MISC: D3D11_RESOURCE_MISC_FLAG =
 +    D3D11_RESOURCE_MISC_FLAG(D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0);
@@ -129,7 +127,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform/windows/directx_renderer.rs b/s
 +    /// `paint_texture_quad` draws it as it is, and never uploaded to. Nothing
 +    /// is waited on: Direct3D 11 has no layouts to hand over, and the handle
 +    /// is the only way in, so no other process can open it before this
-+    /// returns. Type-checked for Windows and never run there.
++    /// returns.
 +    pub(crate) fn register_external_texture(
 +        &mut self,
 +        id: u32,
@@ -339,7 +337,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform/windows/directx_renderer.rs b/s
 +        }
 +    }
 +
-+    /// rox patch: see `PlatformWindow::external_texture_lost`.
++    /// rox patch: whether external texture `id` died with a replaced device.
 +    pub(crate) fn external_texture_lost(&self, id: u32) -> bool {
 +        self.shaders.lost_external.contains(&id)
 +    }
@@ -363,12 +361,11 @@ diff -ruN -x .rox-stamp -x target a/src/platform/windows/directx_renderer.rs b/s
 diff -ruN -x .rox-stamp -x target a/src/platform/windows/window.rs b/src/platform/windows/window.rs
 --- a/src/platform/windows/window.rs	2026-12-11 23:56:52.438877817 -0600
 +++ b/src/platform/windows/window.rs	2026-12-12 00:34:36.311058770 -0600
-@@ -1131,6 +1131,33 @@
+@@ -1131,6 +1131,32 @@
              .update_user_texture(id, rgba8);
      }
  
-+    // rox patch: the Windows half of the render target's GPU texture (ADR 37).
-+    // Type-checked for Windows and never run there.
++    // rox patch: the Windows half of the render target's GPU texture.
 +    fn register_external_texture(
 +        &self,
 +        id: u32,
@@ -423,7 +420,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
 +///
 +/// The window samples it through an sRGB view whenever it paints and never
 +/// waits on the other process, so finish the GPU work on a frame before
-+/// saying it's there. Type-checked for Windows and never run there.
++/// saying it's there.
 +#[cfg(target_os = "windows")]
 +#[derive(Debug)]
 +pub struct ExternalTexture {
@@ -464,7 +461,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
          _id: u32,
 @@ -699,6 +738,11 @@
      /// rox patch: copies one texture's top-left corner into another's on the
-     /// next frame, see `Window::copy_user_texture`.
+     /// next frame.
      fn copy_user_texture(&self, _from: u32, _to: u32, _width: u32, _height: u32) {}
 +    /// rox patch: whether an external texture died with a device this window
 +    /// has since replaced. Only Windows recovers a lost device in place.
@@ -490,7 +487,7 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
 +    /// can't share this image, this is an `Err`, and the caller falls back to
 +    /// uploading frames.
      ///
-     /// rox patch: the GPU frame path for render targets (ADR 37).
+     /// rox patch: the GPU frame path for render targets.
      pub fn register_external_texture(
 @@ -3864,7 +3866,7 @@
          width: u32,
@@ -519,8 +516,8 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
 +    /// Windows the copy is made on the spot and waited for, so it has run by
 +    /// the time this returns.
      ///
-     /// rox patch: holding a render target's last frame while it resizes
-     /// (ADR 37).
+     /// rox patch: keeps a render target's last frame on screen while it
+     /// resizes.
 @@ -3909,7 +3913,7 @@
          width: u32,
          height: u32,
@@ -547,7 +544,7 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
 +    /// register another for the other process to open. Only Windows
 +    /// recovers a lost device in place, so elsewhere this is always false.
 +    ///
-+    /// rox patch: a render target's GPU texture after a device loss (ADR 37).
++    /// rox patch: a render target's GPU texture after a device loss.
 +    pub fn external_texture_lost(&self, id: UserTextureId) -> bool {
 +        self.platform_window.external_texture_lost(id.0)
 +    }

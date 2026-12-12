@@ -15,7 +15,7 @@ doctest = false
 # by platform.
 libm = "0.2"
 serde = { version = "1", features = ["derive"] }
-# Signals and routes ride the workspace bundle's derived JSON Schema (ADR 22).
+# Signals and routes are part of the workspace bundle's derived JSON Schema.
 schemars = "1"
 
 [dev-dependencies]

@@ -175,7 +175,7 @@ diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
          Err("unsupported".to_string())
      }
 +    /// rox patch: copies one texture's top-left corner into another's on the
-+    /// next frame, see `Window::copy_user_texture`.
++    /// next frame.
 +    fn copy_user_texture(&self, _from: u32, _to: u32, _width: u32, _height: u32) {}
      fn release_user_texture(&self, _id: u32) {}
      fn set_post_shader(&self, _chain: Option<&[ChainPassDesc]>) {}
@@ -198,8 +198,8 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
 +    /// Both ids have to be dynamic textures of this window, at least that
 +    /// size, and `to` can't be external. Linux and FreeBSD only.
 +    ///
-+    /// rox patch: holding a render target's last frame while it resizes
-+    /// (ADR 37).
++    /// rox patch: keeps a render target's last frame on screen while it
++    /// resizes.
 +    pub fn copy_user_texture(
 +        &mut self,
 +        from: UserTextureId,

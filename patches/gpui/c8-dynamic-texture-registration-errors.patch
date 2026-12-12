@@ -182,10 +182,10 @@ diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
              let id = self.user_textures.register_dynamic(width, height)?;
 -            self.platform_window
 -                .register_dynamic_texture(id.0, width, height);
-+            // A device that won't allocate the texture used to leave the id
-+            // registered over nothing: updates were accepted and the chain
-+            // sampled an unbound slot, which reads as black with no word
-+            // about why. Now the refusal comes back to the caller.
++            // Upstream leaves the id registered over nothing when the device
++            // won't allocate the texture: updates are accepted and the chain
++            // samples an unbound slot, which reads as black with no word
++            // about why. Here the refusal goes back to the caller.
 +            if let Err(message) = self
 +                .platform_window
 +                .register_dynamic_texture(id.0, width, height)

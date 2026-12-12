@@ -320,8 +320,8 @@ pub(super) fn landing(path: &Path, break_links: bool) -> Result<PathBuf, WriteEr
     Ok(real)
 }
 
-/// A file this user can't write is the user, or their system, saying no. The rename would replace
-/// it anyway, since that only needs the folder to be writable.
+/// A rename only needs the folder to be writable, so without this check a file this user can't
+/// write would be replaced anyway.
 ///
 /// Opening it for writing asks the system itself, so owner, group, ACLs, an immutable flag and a
 /// read-only mount all answer in one call. The open neither truncates nor writes, so the file

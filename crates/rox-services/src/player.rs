@@ -66,7 +66,7 @@ const OPEN_LIMIT: Duration = Duration::from_secs(10);
 /// parks it with the stuck error like any other.
 const STUCK_OPENS: usize = 2;
 
-/// How long quit waits for the stream to close, as it did when the close ran in line.
+/// How long quit waits for the stream to close.
 const QUIT_RELEASE: Duration = Duration::from_millis(200);
 
 const PAUSED_SHIFT_STEPS: f64 = 30.0;
@@ -2268,7 +2268,7 @@ impl Player {
         cx.notify();
     }
 
-    /// Quit waits for the stream to close, as it did when the close ran in line, up to a limit.
+    /// Quit waits for the stream to close, up to `QUIT_RELEASE`.
     fn close_for_quit(&mut self) {
         let Some(hold) = self.session.as_mut().and_then(|s| s.hold.take()) else {
             return;
@@ -2292,7 +2292,7 @@ impl Player {
 
     fn halt(&mut self, cx: &mut Context<Self>) {
         self.end_session();
-        // Throws a waiting or parked play away on purpose, queue and all.
+        // Stop drops a waiting or parked play, queue and all.
         self.pending = None;
         self.queue_undo.borrow_mut().clear();
         self.pump = None;

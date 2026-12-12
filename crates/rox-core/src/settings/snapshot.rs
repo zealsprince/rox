@@ -1,6 +1,6 @@
 //! The six settings files as last read. A load with nothing changed on disk costs one stat per
 //! file and a clone. A stamp that moved, or a file that appeared or vanished, rereads all six
-//! through the same path as before, guard and all, since a load reads across files (`migrated`).
+//! through the full load, guard and all, since a load reads across files (`migrated`).
 
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};

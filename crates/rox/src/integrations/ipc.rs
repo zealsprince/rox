@@ -533,7 +533,7 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
     let dictionary = crate::romanize_job::dictionary_installed();
     let plugin_jobs = super::ipc_plugins::jobs();
 
-    // None while the library opens. The counts read as zero then, as they did on the UI thread.
+    // None while the library opens. The counts read as zero then.
     let counts = rox_services::library_io::read(&state.library, cx, move |conn| {
         crate::tasks_window::count_tasks(conn, &model, projection.as_deref())
     });

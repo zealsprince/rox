@@ -32,7 +32,7 @@
                      }
  
 -                    let refreshing = mem::replace(&mut window.refreshing, true);
-+                    // rox patch: a re-render here no longer forces the cached views
++                    // rox patch: a re-render here doesn't force the cached views
 +                    // inside it to re-render too. Each one replays when its own
 +                    // cache key holds, nothing notified it, and it was drawn last
 +                    // frame: a child skipped while this view replayed holds ranges

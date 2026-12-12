@@ -249,7 +249,7 @@ pub struct Declared<S: Shard, V: Held> {
     pub get: fn(&S) -> V,
     pub put: fn(&mut S, V),
     pub live: Live<V>,
-    /// What a change does here past the store, in the order the old setter did it.
+    /// What a change does here past the store, in order.
     pub after: fn(&mut App),
     /// Opt-in: the socket reaches only what's marked.
     pub socket: bool,

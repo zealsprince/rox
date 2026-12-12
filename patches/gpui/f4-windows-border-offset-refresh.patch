@@ -28,7 +28,7 @@ Diffed against the tree with every earlier patch applied.
                  }
                  .log_err();
 +                // rox patch: the frame is back, and may not be the one the
-+                // window went fullscreen with (see `refresh_border_offset`).
++                // window went fullscreen with.
 +                this.refresh_border_offset();
              })
              .detach();

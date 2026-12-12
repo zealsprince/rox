@@ -22,8 +22,8 @@
                      };
  
 +                // rox patch: a truncated measure never comes from the cache.
-+                // With nowrap, wrap_width is always None, so the first
-+                // probe's result used to answer every later one; a probe at
++                // With nowrap, wrap_width is always None, so upstream lets the
++                // first probe's result answer every later one; a probe at
 +                // a tiny width shaped a bare ellipsis and that poisoned the
 +                // final layout. Fixed the same way on zed main after 0.2.2,
 +                // drop this when a release carries it.

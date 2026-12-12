@@ -71,7 +71,7 @@ pub(crate) enum Kept {
     Failed,
 }
 
-/// The copy's frame is done two paints on (`patches/gpui/e9-user-texture-copies.patch`).
+/// gpui finishes the frame that records a copy once two more paints have run.
 const COPY_LANDS: u64 = 2;
 
 fn kept_at(failed: bool, at: Option<u64>, paints: u64) -> Kept {

@@ -749,7 +749,7 @@ impl Library {
                     })
                     .await;
 
-                // Any other failure is no longer a lock, and it never stopped a launch before.
+                // Only a lock is retried. Any other failure lets the launch go on.
                 if !tidied.as_ref().is_err_and(store::is_busy) {
                     this.update(cx, |this, cx| {
                         this.locked = None;
@@ -3506,7 +3506,7 @@ fn briefly<T>(
 }
 
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock
-/// were always shrugged off here, and still are by the caller.
+/// are ignored by the caller.
 fn tidy_at_launch(
     conn: &mut Connection,
     accounts: &rox_core::settings::AccountsState,
@@ -3847,7 +3847,7 @@ mod tests {
             None
         );
 
-        // The synchronous reads every window made before.
+        // The synchronous reads, one per window.
         let library = Library::loaded_at(db);
         assert_eq!(counted.acoustic, library.acoustic_coverage(MODEL));
         assert_eq!(counted.gain, library.replaygain_breakdown());
@@ -3903,7 +3903,7 @@ mod tests {
                 .collect()
         };
 
-        // The synchronous reads the Stats window made before, one per field.
+        // The Stats window's fields read synchronously, one query each.
         let library = Library::loaded_at(db);
         let (since, until) = (ask.since, ask.until);
         assert_eq!(stats.week, library.listens_since(now - 7 * DAY));

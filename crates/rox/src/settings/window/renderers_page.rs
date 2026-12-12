@@ -43,37 +43,31 @@ impl SettingsWindow {
             .text_color(palette::text_muted())
             .child(rox_i18n::t!("settings-plugins-renderers-intro"));
 
+        // Only a system without the sandbox gets a line here. Each row's own note covers the rest.
         let support = rox_plugins::sandbox::support();
-        let lock = match support {
-            rox_plugins::sandbox::Support::Sandbox { .. } => icons::LOCK,
-            rox_plugins::sandbox::Support::Unavailable(_) => icons::LOCK_OPEN,
-        };
-        let sandbox = div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(
-                svg()
-                    .path(lock)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(palette::text_muted()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(plugins_page::sandbox_line(&support)),
-            );
+        let sandbox = plugins_page::sandbox_line(&support).map(|line| {
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(
+                    svg()
+                        .path(icons::LOCK_OPEN)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(palette::text_muted()),
+                )
+                .child(div().flex_1().min_w_0().child(line))
+        });
 
         let table = div()
             .flex()
             .flex_col()
-            .child(sandbox)
+            .children(sandbox)
             .children(rows)
             .when(empty, |d| {
                 d.child(
@@ -84,20 +78,15 @@ impl SettingsWindow {
                 )
             });
 
-        PageBody::new().section(Section::new(
-            q,
-            icons::MONITOR_PLAY,
-            rox_i18n::t!("settings-page-renderers"),
-            Some(controls.into_any_element()),
-            |rows| {
-                rows.keyed(
+        PageBody::new().section(Section::bare(q, |rows| {
+            rows.custom(&keywords, || controls.into_any_element())
+                .keyed(
                     PROGRAM_FOLDERS_KEY,
                     PROGRAM_FOLDERS_KEYWORDS,
                     ProgramFolders::field(&self.program_folders.renderers),
                 )
                 .custom(&keywords, || intro.into_any_element())
                 .custom(&keywords, || table.into_any_element())
-            },
-        ))
+        }))
     }
 }

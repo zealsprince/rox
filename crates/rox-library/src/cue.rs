@@ -208,7 +208,7 @@ pub enum SheetEncoding {
     ShiftJis,
     /// Windows-1252, read that way because nothing else fits. Always a guess: no byte proves it.
     Cp1252,
-    /// UTF-16 with its byte order mark. Read as Windows-1252 bytes, as before, and never written.
+    /// UTF-16 with its byte order mark. Read as Windows-1252 bytes, and never written.
     Utf16,
 }
 

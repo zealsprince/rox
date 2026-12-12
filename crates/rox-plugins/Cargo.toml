@@ -8,7 +8,7 @@ license.workspace = true
 # No doc examples in this crate, so rustdoc's test pass would only cost a build.
 doctest = false
 
-# The plugin host: manifest, folder hash, wire and subprocess (ADR 30). The
+# The plugin host: manifest, folder hash, wire and subprocess. The
 # one sibling is rox-package, the leaf that holds the archive rules, so the
 # host still tests on its own and the plugin wire versions apart from the
 # control socket's.

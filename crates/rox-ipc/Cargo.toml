@@ -19,7 +19,7 @@ async-channel = "2"
 # guard uses.
 dirs = "5"
 
-# The named-pipe half of ADR 22. Only Windows: the Unix side speaks std's
+# The control socket's named-pipe half. Only Windows: the Unix side speaks std's
 # own UnixStream and keeps the single-instance guard's bind discipline,
 # which pipes have no use for (they aren't filesystem objects and vanish
 # with the process). Sync API, so no runtime comes along. It also carries

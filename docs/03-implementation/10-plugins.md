@@ -242,7 +242,7 @@ The host sets `PYTHONDONTWRITEBYTECODE=1` for every plugin
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default, say the plugin answers `provider.lyrics`, `provider.metadata` or `provider.artist` for any track in the library. Each waits on its own switch on the Plugins page. See [`provider.lyrics`](#providerlyrics). |
 | `capabilities.panels` | Extra presets of core panel kinds, listed under the plugin in Add Panel. See [Panels](#panels). |
 | `capabilities.sandbox` | Runs the plugin in the sandbox, with `network` and `read` asks past it (`Access`, `rox-plugins/src/sandbox.rs`). See [The sandbox](#the-sandbox). |
-| `capabilities.unconfined` | Runs it with the user's permissions on purpose, and the card says so. Never beside `sandbox`. |
+| `capabilities.unconfined` | Runs it with the user's permissions, and the card says so. Never beside `sandbox`. |
 | `programs` | Programs the plugin runs, by name. The page reports each as found on PATH or missing. Outside the sandbox rox enforces nothing with it. A sandboxed plugin's listed programs are granted their installs, and nothing else outside the system's folders runs. |
 | `config_schema` | JSON Schema for the plugin's settings. |
 | `translations` | Its settings' and actions' text in other languages. See [Translations](#translations). |
@@ -934,7 +934,7 @@ Then rox sets its own, which win over anything above:
 
 A renderer gets its `ROX_*` variables on top ([the renderers doc](11-renderers.md#what-a-native-renderer-starts-with)).
 
-Left out on purpose: `SHELL` and `TERM`, which nothing a plugin does without a terminal
+Not passed: `SHELL` and `TERM`, which nothing a plugin does without a terminal
 needs. `PYTHONPATH` and `PYTHONHOME`, so a plugin runs the same on a developer's machine as
 on a user's. `DYLD_*`, which macOS strips from its own binaries anyway, `REQUESTS_CA_BUNDLE`
 and `CURL_CA_BUNDLE`, Mesa's debugging switches, the rest of `NIX_*` and `NIXPKGS_*`
@@ -1128,12 +1128,7 @@ change, and `rox --check` carries it as each row's `sends`.
 A record whose `sandbox` is empty was approved when a plugin that asked for nothing ran
 with the user's permissions. It still holds (`plugin_holds`, `renderers.rs`), as a
 renderer's from before its record does: the plugin runs sandboxed, which only takes
-access away. `sandboxed_since_approval` (`renderers.rs`) tells the row, which says so
-in an info banner until the next approval, and in a warning with what its author has to
-declare once it has stopped. The info banner has a Hide button, which sets the record's
-`sandbox_note_hidden` (`hide_sandbox_note`, `plugins.rs`); the warning shows whatever
-that says, and has no Hide. The next card's change list says it runs in the sandbox
-now.
+access away. The next card's change list says it runs in the sandbox now.
 
 The card's words for a plugin, past the renderer's ones it shares:
 
@@ -1150,7 +1145,6 @@ The card's words for a plugin, past the renderer's ones it shares:
 | Gap | Reaching computers it doesn't list: this system can't give it a network of its own |
 | Under the network ask | What it could send there: { $what }. / What it could send to any computer: { $what }. Each item as [What it could send](#what-it-could-send) lists them, joined by semicolons |
 | Change | Runs in the sandbox now. You switched it on when plugins ran with your permissions. |
-| Row, before the default | Runs in the sandbox now, with Hide while it runs |
 | Row marks | Sandboxed / Sandboxed, asks for { $what } / Unconfined / Not sandboxed on this system |
 | Row, refused | It tried to reach computers it isn't allowed to: { $target }: its manifest doesn't list it |
 

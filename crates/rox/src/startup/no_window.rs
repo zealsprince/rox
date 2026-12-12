@@ -63,7 +63,7 @@ pub fn check() -> Option<Missing> {
             })
         }
 
-        // gpui's own escape hatch runs windowless on purpose.
+        // ZED_HEADLESS is gpui's own switch for running without a window.
         "Headless" if var("ZED_HEADLESS").is_none() => Some(Missing::Display),
         _ => None,
     }

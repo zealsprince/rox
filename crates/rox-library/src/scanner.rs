@@ -407,7 +407,7 @@ fn collect_into(
             continue;
         }
 
-        // A symlink is judged by its target. One that dangles is kept as a name, as before,
+        // A symlink is judged by its target. One that dangles is kept as a name,
         // and the per-file read finds it gone.
         let kind = match entry.file_type() {
             Ok(ft) if !ft.is_symlink() => Some(ft),
@@ -1740,7 +1740,7 @@ mod tests {
         }
         std::fs::write(tmp.path().join("elsewhere/3.mp3"), b"not audio").unwrap();
 
-        // A linked file and a linked folder, both counted today.
+        // A linked file and a linked folder, both counted.
         std::os::unix::fs::symlink(dir.join("album/1.mp3"), dir.join("linked.mp3")).unwrap();
         std::os::unix::fs::symlink(tmp.path().join("elsewhere"), dir.join("linked")).unwrap();
 

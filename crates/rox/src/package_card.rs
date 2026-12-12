@@ -3,7 +3,7 @@
 //! apply, place and consent cards are all built from these, so they read as one design.
 //!
 //! A package's words and pictures reach a card only through [`AuthorsView`], which sets them on
-//! a surface of their own under rox's label, so they can't pass for rox's (ADR 35).
+//! a surface of their own under rox's label, so they can't pass for rox's.
 
 use gpui::{
     AnyElement, App, Div, FontWeight, Rgba, SharedString, Window, canvas, div, prelude::*, px,

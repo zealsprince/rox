@@ -293,7 +293,7 @@ pub fn local_today() -> String {
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct AppearanceBundle {
-    /// How opaque the app's surfaces read, 0 to 1 (ADR 10).
+    /// How opaque the app's surfaces read, 0 to 1.
     pub surface_opacity: f32,
     /// How strongly the backdrop shows behind the surfaces, 0 to 1.
     pub backdrop_strength: f32,
@@ -303,7 +303,7 @@ pub struct AppearanceBundle {
     pub frame: Frame,
     /// Whether the 1px seams between panels paint. Off still resizes.
     pub seams: bool,
-    /// Whether the playing track's art re-tints the palette (ADR 10).
+    /// Whether the playing track's art re-tints the palette.
     pub art_theming: bool,
     /// Keep song theming from swapping between light and dark.
     pub keep_theme: bool,
@@ -407,7 +407,7 @@ pub const BACKDROP_RENDERER_SCALES: [u32; 5] = [50, 75, 100, 150, 200];
 
 pub const BACKDROP_RENDERER_SCALE: u32 = 50;
 
-/// A renderer drawing the backdrop (ADR 37): one session per window that
+/// A renderer drawing the backdrop: one session per window that
 /// shows it, at the window's size times the render scale. Naming one
 /// switches nothing on: it runs only once its own switch and approval say
 /// so.

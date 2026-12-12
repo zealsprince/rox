@@ -759,18 +759,8 @@ pub(crate) struct Update {
 
 const NOTES_MAX: usize = 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Choice {
-    KeepBoth,
-    Replace,
-}
-
-pub(crate) fn install(
-    name: &str,
-    choice: Choice,
-    cx: &mut App,
-) -> Task<Result<Installed, Problem>> {
-    match start(name, choice, cx) {
+pub(crate) fn install(name: &str, cx: &mut App) -> Task<Result<Installed, Problem>> {
+    match start(name, cx) {
         Ok(answer) => cx.background_executor().spawn(async move {
             answer
                 .recv()
@@ -783,7 +773,6 @@ pub(crate) fn install(
 
 fn start(
     name: &str,
-    choice: Choice,
     cx: &mut App,
 ) -> Result<async_channel::Receiver<Result<Installed, Problem>>, Problem> {
     // The name may come from a link or a script: checked before it's looked up, logged or pathed.
@@ -816,7 +805,7 @@ fn start(
             .background_executor()
             .spawn({
                 let id = id.clone();
-                async move { fetch_and_store(kind, &id, choice, &progress) }
+                async move { fetch_and_store(kind, &id, &progress) }
             })
             .await;
 
@@ -856,7 +845,6 @@ fn incoming_dir() -> PathBuf {
 fn fetch_and_store(
     kind: Kind,
     id: &str,
-    choice: Choice,
     progress: &Progress,
 ) -> Result<(Installed, Stored), Problem> {
     let index = load().ok_or(Problem::NoIndex)?;
@@ -894,20 +882,7 @@ fn fetch_and_store(
     let earlier = installed()
         .into_iter()
         .find(|record| record.is(summary.kind, &summary.id) && from_here(record));
-    let into = match (goes_over(choice, summary.kind), &earlier) {
-        (true, Some(record)) => match replaceable(record, summary.kind) {
-            Ok(path) => Some(path),
-            Err(why) => {
-                log::warn!(
-                    "addons: {}: not replacing {:?}, keeping both: {why}",
-                    summary.key(),
-                    record.file
-                );
-                None
-            }
-        },
-        _ => None,
-    };
+    let into = written_over(&settings::data_dir(), summary, earlier.as_ref());
 
     let moved = earlier
         .as_ref()
@@ -954,8 +929,22 @@ fn update_of(summary: &Summary, into: &Path) -> Update {
     }
 }
 
-fn goes_over(choice: Choice, kind: Kind) -> bool {
-    choice == Choice::Replace || kind == Kind::Workspace
+/// A workspace update goes over the file it was installed as. A plugin or a renderer
+/// installs by its id, so it has no file to name here.
+fn written_over(data: &Path, summary: &Summary, earlier: Option<&Installed>) -> Option<PathBuf> {
+    let record = earlier.filter(|_| summary.kind == Kind::Workspace)?;
+
+    match replaceable_in(data, record) {
+        Ok(path) => Some(path),
+        Err(why) => {
+            log::warn!(
+                "addons: {}: not replacing {:?}, keeping both: {why}",
+                summary.key(),
+                record.file
+            );
+            None
+        }
+    }
 }
 
 fn store(
@@ -1014,20 +1003,8 @@ fn store(
 }
 
 /// `installed.json` is a file anyone can edit, so its path is checked like any outside path.
-fn replaceable(record: &Installed, kind: Kind) -> Result<PathBuf, String> {
-    replaceable_in(&settings::data_dir(), record, kind)
-}
-
-fn replaceable_in(data: &Path, record: &Installed, kind: Kind) -> Result<PathBuf, String> {
-    let (folder, ext) = match kind {
-        Kind::Workspace => ("workspaces", roxw::EXT),
-        Kind::Plugin | Kind::Renderer | Kind::Unknown => {
-            return Err("only a workspace's file is written over".into());
-        }
-    };
-    if record.kind != kind {
-        return Err("the record is for another kind of package".into());
-    }
+fn replaceable_in(data: &Path, record: &Installed) -> Result<PathBuf, String> {
+    let (folder, ext) = ("workspaces", roxw::EXT);
 
     let Some((dir, name)) = record.file.split_once('/') else {
         return Err(format!("the record's file isn't in {folder}/"));
@@ -1057,31 +1034,6 @@ fn replaceable_in(data: &Path, record: &Installed, kind: Kind) -> Result<PathBuf
     }
 
     Ok(path)
-}
-
-fn asks_in(data: &Path, summary: &Summary, installed: &[Installed]) -> bool {
-    if summary.kind == Kind::Workspace {
-        return false;
-    }
-
-    installed
-        .iter()
-        .find(|record| record.is(summary.kind, &summary.id))
-        .is_some_and(|record| {
-            record.sha256 != summary.latest.sha256
-                && replaceable_in(data, record, summary.kind).is_ok()
-        })
-}
-
-pub(crate) fn asking(updates: &[Summary]) -> HashSet<String> {
-    let installed = installed();
-    let data = settings::data_dir();
-
-    updates
-        .iter()
-        .filter(|summary| asks_in(&data, summary, &installed))
-        .map(Summary::key)
-        .collect()
 }
 
 fn relative(path: &Path) -> String {
@@ -1550,12 +1502,35 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_always_goes_over_its_earlier_file() {
-        for choice in [Choice::KeepBoth, Choice::Replace] {
-            assert!(goes_over(choice, Kind::Workspace), "{choice:?}");
-        }
-        assert!(goes_over(Choice::Replace, Kind::Plugin));
-        assert!(!goes_over(Choice::KeepBoth, Kind::Plugin));
+    fn a_workspace_update_goes_over_its_earlier_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = scratch(&tmp, "written-over");
+        std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
+
+        let look = record("look", Kind::Workspace, "workspaces/Look.roxw");
+        assert_eq!(
+            written_over(&data, &package("look", "workspace", NEW), Some(&look)),
+            Some(data.join("workspaces/Look.roxw"))
+        );
+        assert_eq!(
+            written_over(&data, &package("look", "workspace", NEW), None),
+            None
+        );
+
+        let gone = record("gone", Kind::Workspace, "workspaces/Gone.roxw");
+        assert_eq!(
+            written_over(&data, &package("gone", "workspace", NEW), Some(&gone)),
+            None,
+            "a record whose file is gone keeps both"
+        );
+
+        let hello = record("hello", Kind::Plugin, "plugins/hello.roxp");
+        assert_eq!(
+            written_over(&data, &package("hello", "plugin", NEW), Some(&hello)),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -1579,39 +1554,6 @@ mod tests {
                 ("workspaces/same.roxw".to_string(), false),
             ]
         );
-    }
-
-    #[test]
-    fn an_update_of_a_workspace_or_a_plugin_doesnt_ask() {
-        let tmp = tempfile::tempdir().unwrap();
-        let data = scratch(&tmp, "asks");
-        std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
-
-        let installed = [
-            record("look", Kind::Workspace, "workspaces/Look.roxw"),
-            record("hello", Kind::Plugin, "plugins/hello.roxp"),
-            record("bars", Kind::Renderer, "renderers/bars.roxr"),
-        ];
-
-        assert!(!asks_in(
-            &data,
-            &package("look", "workspace", NEW),
-            &installed
-        ));
-
-        assert!(!asks_in(
-            &data,
-            &package("hello", "plugin", NEW),
-            &installed
-        ));
-
-        assert!(!asks_in(
-            &data,
-            &package("bars", "renderer", NEW),
-            &installed
-        ));
-
-        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -1652,8 +1594,7 @@ mod tests {
         assert_eq!(
             replaceable_in(
                 &data,
-                &record("look", Kind::Workspace, "workspaces/Look.roxw"),
-                Kind::Workspace
+                &record("look", Kind::Workspace, "workspaces/Look.roxw")
             ),
             Ok(data.join("workspaces/Look.roxw"))
         );
@@ -1675,16 +1616,8 @@ mod tests {
         ];
         for file in refused {
             let record = record("look", Kind::Workspace, file);
-            assert!(
-                replaceable_in(&data, &record, Kind::Workspace).is_err(),
-                "{file}"
-            );
+            assert!(replaceable_in(&data, &record).is_err(), "{file}");
         }
-
-        let other = record("look", Kind::Plugin, "workspaces/Look.roxw");
-        assert!(replaceable_in(&data, &other, Kind::Workspace).is_err());
-        let hello = record("hello", Kind::Plugin, "plugins/hello.roxp");
-        assert!(replaceable_in(&data, &hello, Kind::Plugin).is_err());
 
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -1702,7 +1635,7 @@ mod tests {
         .unwrap();
 
         let record = record("look", Kind::Workspace, "workspaces/Look.roxw");
-        let refused = replaceable_in(&data, &record, Kind::Workspace).unwrap_err();
+        let refused = replaceable_in(&data, &record).unwrap_err();
         assert!(refused.contains("symlink"), "{refused}");
 
         let _ = std::fs::remove_dir_all(&data);

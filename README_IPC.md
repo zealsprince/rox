@@ -92,7 +92,7 @@ did without a second round trip.
 | `debug.canvas_clock`                                       | `{"seconds": n}` or `{"seconds": null}`       | debug builds only: null; holds every canvas's clock at that many seconds, its time routes and the time its shader items see, or lets it run; a Shader panel keeps its own clock |
 | `debug.entities`                                           |                                               | `{"total": n, "by_type": [[name, count], ..]}`, live gpui entity counts  |
 | `debug.frames`                                             | `{"ms": 100..20000?, "window": id?}`          | after the span: `{"window", "frames", "span_ms", "mean_ms", "worst_ms"}`, what that workspace window drew |
-| `debug.addons`                                             | `{"refresh": true}`, `{"install": "..", "replace"?: bool}`, `{"updates": true}`, `{"chip": true}` or `{"cancel": true}` | debug builds only: `{"packages": [..], "dropped": [..]}`, `{"id", "kind", "sha256", "file"}`, `{"updates": [{"id", "sha256", "asks"}]}`, `{"chip": n}` or `{"cancelled": id}` |
+| `debug.addons`                                             | `{"refresh": true}`, `{"install": ".."}`, `{"updates": true}`, `{"chip": true}` or `{"cancel": true}` | debug builds only: `{"packages": [..], "dropped": [..]}`, `{"id", "kind", "sha256", "file"}`, `{"updates": [{"id", "sha256"}]}`, `{"chip": n}` or `{"cancelled": id}` |
 | `debug.device_lost`                                        |                                               | debug builds only: `{"faulted": true}`; raises the output's device-lost flag, as an unplug does |
 | `debug.milkdrop`                                           | `{"op"?: "status"/"load"/"lock"/"rescan"/"next"/"prev"/"frame", "path"?, "on"?, "window": id?}` | debug builds only: the front workspace's Milkdrop panel state; `frame` answers `{"width", "height", "seq", "mime", "data_base64"}` |
 | `debug.reload_plays`                                       |                                               | debug builds only: null; the library rereads its play counts from the listens |
@@ -292,11 +292,11 @@ the file, then hands it to the same import or install that file takes from disk,
 answers the record it kept once the file is stored. It applies and switches on
 nothing: the apply confirm or the Plugins page follows in the front window, as it
 would for a double-click. An update of a workspace goes over the file the record names
-and keeps its name, with or without `"replace": true`. A record naming anything but a
-plain file in the workspaces folder keeps both instead, and the log says why. An id of
-a kind Add-ons doesn't list, `object/<id>` included, is refused. `updates` lists the packages on record whose
-index hash has moved, including one whose file was deleted by hand, with `asks` true
-where the window offers Replace and Keep Both. `chip` answers how many of those the
+and keeps its name. A record naming anything but a plain file in the workspaces folder,
+or one whose file is gone, keeps both instead, and the log says why. An id of a kind
+Add-ons doesn't list, `object/<id>` included, is refused. `updates` lists the id and
+index hash of each package on record whose hash has moved, including one whose file
+was deleted by hand. `chip` answers how many of those the
 menubar's updates chip shows (the ones not dismissed), and `cancel` stops the install
 in flight. A `refresh` lands the way the launch check's does: an open Add-ons window
 reloads and the chip follows the new index. A debug build started with

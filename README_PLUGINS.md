@@ -1321,9 +1321,10 @@ plugin only fills them.
 
 A plugin gets one process, started by the first call that needs it. Switching a plugin
 on syncs its kept collections, so it starts right away. The process runs in the
-plugin's folder with rox's environment (HOME and the rest), except PATH: that's the
-plugin's own `bin/` folder, then Program Folders, then rox's own PATH, joined the way
-the OS joins one (`:` on Linux and macOS, `;` on Windows). A program the Plugins page
+plugin's folder with a short list of rox's environment variables (HOME and the rest,
+never a token or key) and a PATH of its own: the plugin's own `bin/` folder, then
+Program Folders, then rox's own PATH, joined the way the OS joins one (`:` on Linux
+and macOS, `;` on Windows). A program the Plugins page
 found is the same file the plugin's own PATH resolves to. Changing Program Folders
 rescans every plugin's `programs` row; a plugin already running keeps its old PATH
 until it next restarts.

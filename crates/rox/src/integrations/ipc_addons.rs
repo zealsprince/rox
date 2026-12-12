@@ -26,12 +26,7 @@ pub fn request(request: Request, cx: &mut App) {
     }
 
     if let Some(id) = params.get("install").and_then(Value::as_str) {
-        let choice = match params.get("replace").and_then(Value::as_bool) {
-            Some(true) => crate::addons::Choice::Replace,
-            _ => crate::addons::Choice::KeepBoth,
-        };
-
-        let installing = crate::addons::install(id, choice, cx);
+        let installing = crate::addons::install(id, cx);
         cx.spawn(async move |_| {
             let answer = installing
                 .await
@@ -46,15 +41,12 @@ pub fn request(request: Request, cx: &mut App) {
     if params.get("updates").and_then(Value::as_bool) == Some(true) {
         cx.background_executor()
             .spawn(async move {
-                let pending = crate::addons::updates();
-                let asking = crate::addons::asking(&pending);
-                let updates: Vec<Value> = pending
+                let updates: Vec<Value> = crate::addons::updates()
                     .iter()
                     .map(|summary| {
                         json!({
                             "id": summary.id,
                             "sha256": summary.latest.sha256,
-                            "asks": asking.contains(&summary.id),
                         })
                     })
                     .collect();
@@ -75,6 +67,6 @@ pub fn request(request: Request, cx: &mut App) {
     }
 
     responder.respond(Err(RpcError::invalid_params(
-        "takes {\"refresh\": true}, {\"install\": \"<id>\", \"replace\": bool}, {\"updates\": true}, {\"chip\": true} or {\"cancel\": true}",
+        "takes {\"refresh\": true}, {\"install\": \"<id>\"}, {\"updates\": true}, {\"chip\": true} or {\"cancel\": true}",
     )));
 }

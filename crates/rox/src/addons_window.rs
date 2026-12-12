@@ -356,7 +356,6 @@ struct Listing {
     too_new: HashMap<String, String>,
     installed: HashSet<String>,
     updates: HashSet<String>,
-    asking: HashSet<String>,
     from_file: HashSet<String>,
     unavailable: Option<Unavailable>,
     hosts_unheld: bool,
@@ -420,7 +419,6 @@ fn listing(index: Index) -> Listing {
         .map(|entry| entry.key.clone())
         .collect();
     let updates = addons::updates();
-    listing.asking = addons::asking(&updates);
     listing.was = updates
         .iter()
         .filter(|summary| summary.tier.is_some())
@@ -1101,11 +1099,11 @@ impl AddonsWindow {
 
     // ── Install ──
 
-    fn install(&mut self, id: String, choice: addons::Choice, cx: &mut Context<Self>) {
+    fn install(&mut self, id: String, cx: &mut Context<Self>) {
         self.outcome = None;
         self.cancelled = None;
 
-        let installing = addons::install(&id, choice, cx);
+        let installing = addons::install(&id, cx);
         self.poll_install(cx);
         cx.notify();
 
@@ -1133,18 +1131,13 @@ impl AddonsWindow {
 
                     Err(reason) => {
                         let reason = why(&reason).to_string();
-                        let said = match choice {
-                            addons::Choice::Replace => {
-                                rox_i18n::t!("addons-replace-failed", reason = reason)
-                            }
-                            addons::Choice::KeepBoth => match &this.elsewhere {
-                                Some(host) => rox_i18n::t!(
-                                    "addons-install-failed-from",
-                                    host = host.as_str(),
-                                    reason = reason
-                                ),
-                                None => rox_i18n::t!("addons-install-failed", reason = reason),
-                            },
+                        let said = match &this.elsewhere {
+                            Some(host) => rox_i18n::t!(
+                                "addons-install-failed-from",
+                                host = host.as_str(),
+                                reason = reason
+                            ),
+                            None => rox_i18n::t!("addons-install-failed", reason = reason),
                         };
                         this.outcome = Some((id, Outcome::Failed(said)));
                     }
@@ -1745,7 +1738,6 @@ impl AddonsWindow {
         let listing = self.listing.as_ref();
         let installed = listing.is_some_and(|listing| listing.installed.contains(&entry.key));
         let update = listing.is_some_and(|listing| listing.updates.contains(&entry.key));
-        let asking = listing.is_some_and(|listing| listing.asking.contains(&entry.key));
         let running = addons::running(cx);
 
         match &running {
@@ -1797,50 +1789,6 @@ impl AddonsWindow {
                 column = column.child(div().flex().child(installed_mark()));
             }
 
-            _ if update && asking => {
-                let busy = running.is_some();
-                let button = |id: &'static str, icon: &'static str, label, choice| {
-                    let package = entry.key.clone();
-
-                    Button::new(id)
-                        .icon(Icon::default().path(icon))
-                        .label(label)
-                        .small()
-                        .outline()
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.install(package.clone(), choice, cx)
-                        }))
-                };
-
-                column = column
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(tokens::SPACE_XS)
-                            .child(button(
-                                "addons-replace",
-                                icons::REFRESH_CW,
-                                rox_i18n::t!("addons-replace"),
-                                addons::Choice::Replace,
-                            ))
-                            .child(button(
-                                "addons-keep-both",
-                                icons::COPY,
-                                rox_i18n::t!("addons-keep-both"),
-                                addons::Choice::KeepBoth,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette::text_muted())
-                            .child(rox_i18n::t!("addons-update-choice-workspace")),
-                    );
-                column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
-            }
-
             _ => {
                 let label = if update {
                     rox_i18n::t!("addons-update")
@@ -1858,9 +1806,9 @@ impl AddonsWindow {
                             .small()
                             .outline()
                             .disabled(running.is_some() || unbuilt.is_some())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.install(id.clone(), addons::Choice::KeepBoth, cx)
-                            })),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.install(id.clone(), cx)),
+                            ),
                     ),
                 );
                 column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
@@ -1963,9 +1911,9 @@ impl AddonsWindow {
                         .xsmall()
                         .outline()
                         .disabled(addons::running(cx).is_some() || unbuilt)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.install(package.clone(), addons::Choice::KeepBoth, cx)
-                        }))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.install(package.clone(), cx)),
+                        )
                         .into_any_element(),
                 )
             }

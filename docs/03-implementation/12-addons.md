@@ -106,7 +106,10 @@ A record in `installed.json` has the package's `id`, `kind`, `sha256` and `file`
 id together. A record without `origin` came from rox's own. An update is offered only
 by the origin a package came from: the index's `latest.sha256` for the kind and id
 differs from the record's, and the record's origin is the one in use (`updates_in`). A
-dismissed update is kept by its kind, id and sha256.
+dismissed update is kept by its kind, id and sha256. A workspace update goes over the
+file its record names and keeps its name (`written_over`). A record naming anything but
+a plain file in `workspaces/`, or one whose file is gone, keeps both instead, and the
+log says why.
 
 Uninstalling a plugin or a renderer in Settings drops its record once its file is in the
 system trash, so Add-ons offers Install again (`forget`). Removing a plugin that stays

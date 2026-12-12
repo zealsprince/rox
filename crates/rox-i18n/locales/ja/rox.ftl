@@ -2595,7 +2595,7 @@ console-window-title = rox - コンソール
 
 ## Signals window
 signals-about-toggle = シグナルについて
-signals-blurb-marked = メニューでこの印が付いたパネルは、たいていのパラメーターをシグナルに結び付けられます。パネルの設定でパラメーターを右クリックしてシグナルを選ぶか、その場で追加してください。
+signals-blurb-marked = メニューでこの印が付いたパネルはシグナルに結び付けられます。シェーダーのスロットはルートの一覧から、キャンバスの項目の位置、回転、拡大率、不透明度はインスペクターで値を右クリックしてシグナルを選びます。
 signals-blurb-shared = ここでの調整は共有されます。変更は、そのシグナルにつながるすべてのパネル・ウィンドウのパラメーターに届きます。
 signals-blurb-total = トータルは仕組みが違います。別のシグナルを時間で積み上げて 1 で折り返すので、音が大きいあいだ登り、静かなあいだは止まります。時計ではなく曲に合わせて進む位相がシェーダーに要るときに使ってください。
 signals-blurb-what = シグナルは、再生中の音を 0 から 1 のひとつの数字に変えます。ある周波数帯のエネルギー、ミックス全体のレベル、帯域内の打点ごとのパルスのいずれかです。応答で追従の速さを決め、しきい値で指定したレベル以下を黙らせます。
@@ -5205,7 +5205,7 @@ canvas-weight-heavy-targets-following = レンダーターゲット: { $megapixe
 catalog-window-title = カタログ
 menu-catalog = カタログ
 keymap-open-catalog = カタログ
-    .description = インストールできるワークスペース、プラグイン、オブジェクトを見る
+    .description = インストールできるワークスペース、レンダラー、プラグイン、オブジェクトを見る
 catalog-placeholder = 名前、作者、概要、タグで検索
 catalog-tab-workspaces = ワークスペース
 catalog-tab-plugins = プラグイン

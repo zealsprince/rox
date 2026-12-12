@@ -49,9 +49,11 @@ example plugin that talks to no service at all, and the host that runs them. It 
 publishes a plugin for a particular service, which keeps a layer between the project and
 any one service's terms. A user installs a plugin from a package file or from the
 catalog, sees it listed, and switches it on. Nothing runs before that. An author can work
-in a plain plugin folder instead of a package. Switching one on says plainly that the
-plugin runs as a program with the user's permissions, and shows what it declared. A plugin
-that changes on disk turns off until the user turns it on again.
+in a plain plugin folder instead of a package. On Linux a plugin runs in a sandbox. Where
+rox has no sandbox, as on macOS and Windows, or when its manifest asks to run unconfined,
+it runs as a program with the user's permissions. Switching one on says plainly which of
+these applies, and shows what it declared. A plugin that changes on disk turns off until
+the user turns it on again.
 
 Plugins are the vehicle rather than core code for a practical reason: the viable
 integration paths for these services are unofficial client libraries and downloaders
@@ -87,14 +89,15 @@ library's search box never waits on a plugin.
 ## Renderers
 
 A renderer is a program that draws the picture for a render target, a surface on a
-canvas or a Renderer panel of its own. rox sends it the music's signals and the input
-that reaches the surface, and shows the frames it sends back. A renderer can also ask for
-the signals it follows to be offered to the user's pool, for the theme's colours, and for
-the playing track's cover as a picture. Each is named on the card that switches it on. A
-renderer has a settings page and a switch of its own, apart from plugins, and Enable
-Plugins doesn't reach it. It can be switched on from where it's picked, through the same
-card. It never runs code inside rox and never touches audio. A layout holding a render
-target works only where its renderer is installed.
+canvas, for a Renderer panel of its own, or for the window's backdrop behind the panels.
+rox sends it the music's signals and the input that reaches the surface, and shows the
+frames it sends back. A renderer can also ask for the signals it follows to be offered to
+the user's pool, for the theme's colours, and for the playing track's cover as a picture.
+Each is named on the card that switches it on. A renderer has a settings page and a
+switch of its own, apart from plugins, and Enable Plugins doesn't reach it. It can be
+switched on from where it's picked, through the same card. It never runs code inside rox
+and never touches audio. A layout holding a render target works only where its renderer
+is installed.
 
 Sources aren't equal, and the product shows the difference:
 

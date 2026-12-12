@@ -2746,7 +2746,7 @@ console-window-title = rox - Console
 ## Signals window
 
 signals-about-toggle = About Signals
-signals-blurb-marked = Panels marked with this in the menus can have most of their parameters bound: right-click a parameter in the panel's settings and pick a signal, or add one from there.
+signals-blurb-marked = Panels marked with this in the menus can be bound to signals: a shader's slots through its Routes list, and a canvas item's position, rotation, scale and opacity by right-clicking the value in the inspector and picking a signal.
 signals-blurb-shared = What's tuned here is shared: a change applies to every parameter routed to that signal, in every panel and window.
 signals-blurb-total = A Total works differently: it adds another signal up over time and wraps at 1, so it climbs while the music is loud and stalls while it isn't. Use it when a shader needs a phase that moves with the song rather than with the clock.
 signals-blurb-what = A signal turns what's playing into one number between 0 and 1: the energy in a frequency band, the level of the whole mix, or a pulse on every hit inside a band. Response sets how fast it follows, Threshold silences it under a level you pick.
@@ -5511,7 +5511,7 @@ canvas-weight-heavy-targets-following = Render targets: { $megapixels } megapixe
 catalog-window-title = Catalog
 menu-catalog = Catalog
 keymap-open-catalog = Catalog
-    .description = Browse workspaces, plugins and objects to install
+    .description = Browse workspaces, renderers, plugins and objects to install
 catalog-placeholder = Search by name, author, summary or tag
 catalog-tab-workspaces = Workspaces
 catalog-tab-plugins = Plugins

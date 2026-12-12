@@ -2662,7 +2662,7 @@ console-window-title = rox - Konsole
 
 ## Signals window
 signals-about-toggle = Über Signale
-signals-blurb-marked = Panels, die in den Menüs damit markiert sind, lassen die meisten ihrer Parameter binden: Rechtsklick auf einen Parameter in den Panel-Einstellungen und ein Signal wählen, oder dort eines hinzufügen.
+signals-blurb-marked = Panels, die in den Menüs damit markiert sind, lassen sich an Signale binden: die Slots eines Shaders über seine Liste der Routen, und Position, Drehung, Skalierung und Deckkraft eines Leinwand-Elements per Rechtsklick auf den Wert im Inspektor und Wahl eines Signals.
 signals-blurb-shared = Was hier eingestellt wird, ist geteilt: eine Änderung gilt für jeden Parameter, der auf dieses Signal geroutet ist, in jedem Panel und jedem Fenster.
 signals-blurb-total = Eine Summe funktioniert anders: sie zählt ein anderes Signal über die Zeit zusammen und läuft bei 1 um, also klettert sie, solange die Musik laut ist, und steht still, solange sie es nicht ist. Nimm sie, wenn ein Shader eine Phase braucht, die sich mit dem Song bewegt statt mit der Uhr.
 signals-blurb-what = Ein Signal macht aus dem, was läuft, eine Zahl zwischen 0 und 1: die Energie in einem Frequenzband, den Pegel der ganzen Mischung, oder einen Impuls bei jedem Schlag in einem Band. Reaktion setzt, wie schnell es folgt, Schwellwert stellt es unter einem Pegel still, den du wählst.
@@ -5393,7 +5393,7 @@ canvas-weight-heavy-targets-following = Render-Ziele: { $megapixels } Megapixel,
 catalog-window-title = Katalog
 menu-catalog = Katalog
 keymap-open-catalog = Katalog
-    .description = Arbeitsflächen, Plugins und Objekte zum Installieren durchstöbern
+    .description = Arbeitsflächen, Renderer, Plugins und Objekte zum Installieren durchstöbern
 catalog-placeholder = Nach Name, Autor, Beschreibung oder Schlagwort suchen
 catalog-tab-workspaces = Arbeitsflächen
 catalog-tab-plugins = Plugins

@@ -2725,7 +2725,7 @@ console-window-title = rox - Console
 
 ## Signals window
 signals-about-toggle = À propos des signaux
-signals-blurb-marked = Les panneaux marqués de ceci dans les menus peuvent lier la plupart de leurs paramètres : fais un clic droit sur un paramètre dans les réglages du panneau et choisis un signal, ou ajoutes-en un depuis là.
+signals-blurb-marked = Les panneaux marqués de ceci dans les menus peuvent être liés à des signaux : les emplacements d'un shader depuis sa liste de Routes, et la position, la rotation, l'échelle et l'opacité d'un élément du canevas d'un clic droit sur la valeur dans l'inspecteur, en choisissant un signal.
 signals-blurb-shared = Ce qui se règle ici est partagé : un changement s'applique à chaque paramètre routé vers ce signal, dans chaque panneau et chaque fenêtre.
 signals-blurb-total = Un Total fonctionne autrement : il cumule un autre signal dans le temps et boucle à 1, donc il monte tant que la musique est forte et cale quand elle ne l'est pas. À utiliser quand un shader a besoin d'une phase qui suit le morceau plutôt que l'horloge.
 signals-blurb-what = Un signal transforme ce qui joue en un seul nombre entre 0 et 1 : l'énergie dans une bande de fréquences, le niveau du mixage entier, ou une impulsion à chaque frappe dans une bande. Réponse règle la vitesse à laquelle il suit, Seuil le fait taire sous un niveau que tu choisis.
@@ -5488,7 +5488,7 @@ canvas-weight-heavy-targets-following = Cibles de rendu : { $megapixels } mégap
 catalog-window-title = Catalogue
 menu-catalog = Catalogue
 keymap-open-catalog = Catalogue
-    .description = Parcourir les espaces de travail, plugins et objets à installer
+    .description = Parcourir les espaces de travail, moteurs de rendu, plugins et objets à installer
 catalog-placeholder = Chercher par nom, auteur, résumé ou étiquette
 catalog-tab-workspaces = Espaces de travail
 catalog-tab-plugins = Plugins

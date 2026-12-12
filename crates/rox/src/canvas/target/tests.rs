@@ -1237,6 +1237,7 @@ fn feed(pool: &str, signals: &str) -> Feed {
         palette: None,
         cover: None,
         tempo: None,
+        tags: None,
     }
 }
 
@@ -1248,6 +1249,7 @@ fn full_feed(palette: &str, cover: CoverAsk) -> Feed {
         palette: Some(format!("{palette}\n")),
         cover: Some(cover),
         tempo: None,
+        tags: None,
     }
 }
 
@@ -1556,6 +1558,7 @@ fn the_stand_in_holds_a_renderer_to_these_limits() {
     assert_eq!(stand_in("FLOOD_SPANS"), u64::from(LIMITS.flood_spans));
     assert_eq!(stand_in("REFUSED_RUN"), u64::from(LIMITS.refused_run));
     assert_eq!(stand_in("MOVE_GAP_MS"), MOVE_GAP.as_millis() as u64);
+    assert_eq!(stand_in("TAG_BYTES"), TAG_BYTES as u64);
 }
 
 #[test]
@@ -2160,6 +2163,297 @@ fn a_reading_follows_the_tempo_once_per_change() {
     assert_eq!(
         reading.feed().and_then(|feed| feed.tempo.clone()),
         Some(playing("/m/b.flac", Some(121.0)))
+    );
+}
+
+fn stored(title: &str) -> rox_library::track_row::StoredTrack {
+    rox_library::track_row::StoredTrack {
+        id: 41,
+        source: "local".into(),
+        path: "/home/someone/Music/Marrow Vale/03 lanterns.flac".into(),
+        title: title.into(),
+        artist: "Marrow Vale".into(),
+        album_artist: "Marrow Vale & Friends".into(),
+        album: "Low Tide Almanac".into(),
+        genre: "Ambient".into(),
+        year: 2019,
+        month: 4,
+        day: 0,
+        disc_no: 2,
+        track_no: 3,
+        duration_ms: 241_500,
+        comment: "ripped at home".into(),
+        composer: "A. Person".into(),
+        remote_url: "https://example.org/stream/41".into(),
+        rating: 5,
+        plays: 12,
+        ..Default::default()
+    }
+}
+
+fn tagged(path: &str, title: &str) -> Tags {
+    let key = TrackKey::from(PathBuf::from(path));
+    Tags::of(key, Some(&stored(title)), None)
+}
+
+fn tags_feed(tags: Tags) -> Feed {
+    Feed {
+        tags: Some(tags),
+        ..full_feed("{}", CoverAsk::default())
+    }
+}
+
+#[test]
+fn the_tags_line_holds_the_tags_and_nothing_that_finds_the_file() {
+    let line = tagged(
+        "/home/someone/Music/03 lanterns.flac",
+        "Lanterns Over Kettle Bay",
+    )
+    .line();
+    let read: serde_json::Value = serde_json::from_str(&line).unwrap();
+
+    assert_eq!(
+        read,
+        serde_json::json!({ "tags": {
+            "title": "Lanterns Over Kettle Bay",
+            "artist": "Marrow Vale",
+            "album": "Low Tide Almanac",
+            "album_artist": "Marrow Vale & Friends",
+            "genre": "Ambient",
+            "date": "2019-04",
+            "year": 2019,
+            "disc_no": 2,
+            "track_no": 3,
+            "duration_ms": 241_500,
+        }})
+    );
+    for kept in [
+        "home",
+        "someone",
+        "lanterns.flac",
+        "local",
+        "example.org",
+        "ripped",
+    ] {
+        assert!(!line.contains(kept), "{kept} in {line}");
+    }
+}
+
+#[test]
+fn nothing_playing_and_a_track_rox_knows_nothing_of_are_the_same_shape() {
+    assert_eq!(Tags::default().line(), "{\"tags\":{}}\n");
+
+    let unknown = Tags::of(
+        TrackKey::from(PathBuf::from("/m/an untagged file.flac")),
+        None,
+        None,
+    );
+    assert_eq!(
+        unknown.line(),
+        "{\"tags\":{}}\n",
+        "never the file's name in place of a title"
+    );
+
+    let bare = rox_library::track_row::StoredTrack {
+        title: "Only a Title".into(),
+        ..Default::default()
+    };
+    let only = Tags::of(
+        TrackKey::from(PathBuf::from("/m/a.flac")),
+        Some(&bare),
+        None,
+    );
+    assert_eq!(only.line(), "{\"tags\":{\"title\":\"Only a Title\"}}\n");
+}
+
+#[test]
+fn a_streams_live_title_reads_as_the_socket_reads_it() {
+    let station = rox_library::track_row::StoredTrack {
+        title: "Harbour Radio".into(),
+        genre: "Jazz".into(),
+        duration_ms: 1_000,
+        ..Default::default()
+    };
+    let live = rox_playback::IcyTitle {
+        artist: "Ola Brine".into(),
+        title: "Salt Hours".into(),
+    };
+    let tags = Tags::of(
+        TrackKey::from(PathBuf::from("https://example.org/live")),
+        Some(&station),
+        Some(&live),
+    );
+
+    let read: serde_json::Value = serde_json::from_str(&tags.line()).unwrap();
+    assert_eq!(
+        read,
+        serde_json::json!({ "tags": {
+            "title": "Salt Hours",
+            "artist": "Ola Brine",
+            "album": "Harbour Radio",
+            "genre": "Jazz",
+        }})
+    );
+}
+
+#[test]
+fn a_hostile_title_stays_one_line_of_data_and_is_cut_at_a_character() {
+    let hostile = "a\"},\"pause\":true}\n{\"pause\":true\r\u{0}\u{7}\u{1b}[2J\t\u{7f}end";
+    let line = tagged("/m/a.flac", hostile).line();
+
+    assert_eq!(line.matches('\n').count(), 1, "{line}");
+    assert!(line.ends_with('\n'));
+    let read: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let title = read["tags"]["title"].as_str().unwrap();
+    assert_eq!(title, "a\"},\"pause\":true} {\"pause\":true [2J end");
+    assert!(read.get("pause").is_none());
+    assert!(!title.chars().any(char::is_control), "{title:?}");
+
+    let long = "\u{1f30a}".repeat(1000);
+    let read: serde_json::Value = serde_json::from_str(&tagged("/m/a.flac", &long).line()).unwrap();
+    let title = read["tags"]["title"].as_str().unwrap();
+    assert!(title.len() <= TAG_BYTES, "{}", title.len());
+    assert!(title.ends_with("..."), "{title}");
+    assert!(
+        title
+            .trim_end_matches("...")
+            .chars()
+            .all(|c| c == '\u{1f30a}')
+    );
+}
+
+#[test]
+fn the_longest_tags_line_fits_in_four_kilobytes() {
+    let worst = "\"\\".repeat(TAG_BYTES);
+    let row = rox_library::track_row::StoredTrack {
+        title: worst.clone(),
+        artist: worst.clone(),
+        album: worst.clone(),
+        album_artist: worst.clone(),
+        genre: worst,
+        year: u16::MAX,
+        month: 12,
+        day: 31,
+        disc_no: u16::MAX,
+        track_no: u16::MAX,
+        duration_ms: u32::MAX,
+        ..Default::default()
+    };
+    let line = Tags::of(TrackKey::from(PathBuf::from("/m/a.flac")), Some(&row), None).line();
+
+    assert!(line.len() <= 4096, "{}", line.len());
+}
+
+#[test]
+fn the_tags_go_with_their_grant_alone() {
+    let rig = Rig::new(slow());
+    let fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+
+    let tags = tagged("/m/a.flac", "Lanterns Over Kettle Bay");
+    rig.source.feed(&tags_feed(tags.clone()));
+    rig.source.tags(&tagged("/m/b.flac", "Second Light"));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"signals":[],"time":0.0}"#));
+    settle();
+    assert!(fake.stdin.try_recv().is_err(), "no tags without the grant");
+    rig.finish();
+
+    let granted = Wants {
+        tags: true,
+        ..Wants::default()
+    };
+    let rig = Rig::granted(slow(), None, granted);
+    let fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+
+    rig.source.feed(&tags_feed(tags.clone()));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+    assert_eq!(
+        fake.told().as_deref(),
+        Some(tags.line().trim_end()),
+        "the session's start"
+    );
+    assert_eq!(fake.told().as_deref(), Some(r#"{"signals":[],"time":0.0}"#));
+    rig.finish();
+}
+
+#[test]
+fn the_tags_come_on_a_new_track_on_an_edit_and_wait_out_a_pause() {
+    let wants = Wants {
+        tags: true,
+        ..Wants::default()
+    };
+    let rig = Rig::granted(slow(), None, wants);
+    let fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+    let signals = r#"{"signals":[],"time":0.0}"#;
+
+    rig.source.feed(&tags_feed(Tags::default()));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+    assert_eq!(
+        fake.told().as_deref(),
+        Some(r#"{"tags":{}}"#),
+        "nothing plays at the start"
+    );
+    assert_eq!(fake.told().as_deref(), Some(signals));
+
+    let first = tagged("/m/a.flac", "Lanterns Over Kettle Bay");
+    rig.source.tags(&first);
+    assert_eq!(fake.told().as_deref(), Some(first.line().trim_end()));
+
+    rig.source.tags(&first);
+    rig.source.feed(&tags_feed(first.clone()));
+    assert_eq!(
+        fake.told().as_deref(),
+        Some(signals),
+        "the same track and tags aren't told twice"
+    );
+
+    let edited = tagged("/m/a.flac", "Lanterns Over Kettle Bay (Live)");
+    rig.source.tags(&edited);
+    assert_eq!(
+        fake.told().as_deref(),
+        Some(edited.line().trim_end()),
+        "its tags were rewritten"
+    );
+
+    let again = tagged("/m/b.flac", "Lanterns Over Kettle Bay (Live)");
+    rig.source.tags(&again);
+    assert_eq!(
+        fake.told().as_deref(),
+        Some(again.line().trim_end()),
+        "a new track with the same tags is told again"
+    );
+
+    rig.source.hold();
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
+    rig.source.tags(&Tags::default());
+    settle();
+    assert!(fake.stdin.try_recv().is_err(), "nothing while paused");
+
+    rig.source.take();
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
+    rig.source.feed(&tags_feed(Tags::default()));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"tags":{}}"#));
+    assert_eq!(fake.told().as_deref(), Some(signals));
+
+    rig.finish();
+}
+
+#[test]
+fn a_reading_follows_the_tags_once_per_change() {
+    let mut reading = Reading::default();
+    assert!(reading.follow_tags(&tagged("/m/a.flac", "One")));
+    assert!(!reading.follow_tags(&tagged("/m/a.flac", "One")));
+    assert!(reading.follow_tags(&tagged("/m/a.flac", "Two")));
+    assert!(reading.follow_tags(&Tags::default()));
+
+    let hub = SignalHub::unfed(Vec::new());
+    reading.read(&hub, true, || 0.0, "{}".into());
+    assert_eq!(
+        reading.feed().and_then(|feed| feed.tags.clone()),
+        Some(Tags::default())
     );
 }
 

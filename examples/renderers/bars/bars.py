@@ -2,7 +2,9 @@
 playing position, and a dot under the pointer. Its manifest asks for the
 palette, so the bars take the theme's accent once rox sends it, and the
 background takes the stage's colour when rox names one. It asks for the
-spectrum too, and draws a row of thin bars from it along the top.
+spectrum too, and draws a row of thin bars from it along the top. And it
+asks for the playing track's tags: the stripe takes a colour worked out from
+the title, so each track sweeps in a colour of its own.
 
 rox starts this program for a render target, lends it a block of shared
 memory and writes one JSON object per line to its stdin. The program draws
@@ -24,6 +26,7 @@ maps it. On Windows rox lends a section handle instead, named in `hello`, and
 differ, and the Windows path has never been run.
 """
 
+import colorsys
 import ctypes
 import json
 import mmap
@@ -33,6 +36,7 @@ import struct
 import sys
 import threading
 import time
+import zlib
 
 FPS = 30
 HEADER = 4096  # the first slot starts here
@@ -40,6 +44,7 @@ PAGE = 4096  # each slot's length is a whole number of these
 PIXELS = 64  # a frame's pixels start this far into its slot
 COLOURS = [(255, 179, 0), (0, 200, 170), (230, 70, 120), (110, 140, 255)]
 BACKGROUND = bytes((18, 18, 24, 255))
+WHITE = bytes((255, 255, 255, 255))
 TRACK = bytes((40, 40, 52, 255))
 SPECTRUM_BARS = 64  # each the louder of two of the spectrum's 128 log bins
 FALL = 0.85  # how much of a spectrum bar is left a frame later, if it drops
@@ -172,12 +177,21 @@ def hex_colour(text):
         return None
 
 
-def draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop):
+def title_colour(title):
+    """A bright colour of the title's own, the same each time it plays, or
+    white with no title."""
+    if not title:
+        return WHITE
+    hue = zlib.crc32(title.encode()) % 360 / 360
+    return bytes(round(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.6, 1.0)) + b"\xff"
+
+
+def draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop, marker):
     """One frame as bytes, top row first: four bytes a pixel, R G B A."""
     count = max(len(levels), 1)
     edges = [width * i // count for i in range(count + 1)]
     stripe = int(width * (position % 10.0) / 10.0)  # one sweep every 10 s played
-    sweep = bytes((255, 255, 255, 255)) if playing else TRACK  # grey once the music stops
+    sweep = marker if playing else TRACK  # grey once the music stops
     dot = height // 24
     strip = height // 4 if bands else 0  # the spectrum's row along the top
     thin = [width * i // SPECTRUM_BARS for i in range(SPECTRUM_BARS + 1)]
@@ -272,6 +286,7 @@ if __name__ == "__main__":
     backdrop = False  # hello's host; a missing or unknown one is a panel
     accent = None  # the theme's, once a palette line comes
     background = BACKGROUND  # the stage's, while a palette line names one
+    marker = WHITE  # the stripe's colour, from the title in the newest tags line
     bands = [0.0] * SPECTRUM_BARS if spectrum else None
     frame = 0
     due = time.monotonic()
@@ -301,6 +316,8 @@ if __name__ == "__main__":
                 accent = hex_colour(message["palette"].get("accent"))
                 stage = hex_colour(message["palette"].get("stage"))
                 background = bytes(stage + (255,)) if stage else BACKGROUND
+            elif "tags" in message:  # {} with nothing playing
+                marker = title_colour(message["tags"].get("title"))
             elif "pointer" in message:
                 event = message["pointer"]
                 if event["kind"] == "leave":  # off the surface, and any press ends
@@ -319,7 +336,7 @@ if __name__ == "__main__":
                     pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
                     bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
 
-            publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop))
+            publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop, marker))
             frame += 1
             due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up
 

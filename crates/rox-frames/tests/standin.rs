@@ -579,3 +579,72 @@ fn the_stand_in_tells_the_tempo_with_the_spectrum() {
     assert!(!alone.status.success());
     assert!(String::from_utf8_lossy(&alone.stderr).contains("needs --spectrum"));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_stand_in_tells_the_tags_and_an_old_renderer_goes_on() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    let Some(python) = python3() else {
+        eprintln!("skipped: no python3 on PATH to run the stand-in");
+        return;
+    };
+
+    let hostile = r#"{"title": "a\"},\"pause\":true}\n{\u0007x", "track_no": 3, "genre": ""}"#;
+    let at = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("standin-tags.txt");
+    let _ = std::fs::remove_file(&at);
+
+    Command::new(python)
+        .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
+        .args(["--seconds", "2", "--size", "16x16", "--tags", hostile])
+        .arg("--")
+        .args([python, "-c", LISTENER])
+        .arg(&at)
+        .output()
+        .expect("the stand-in starts");
+    let told: Vec<String> = std::fs::read_to_string(&at)
+        .expect("the listener wrote what it heard")
+        .lines()
+        .filter(|line| line.starts_with(r#"{"tags":"#))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        told,
+        [
+            r#"{"tags":{}}"#,
+            r#"{"tags":{"title":"a\"},\"pause\":true} { x","track_no":3}}"#,
+            r#"{"tags":{}}"#,
+        ],
+        "none before the music, the track's held to one line while it plays, none once it stops"
+    );
+
+    let old = Command::new(python)
+        .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
+        .args(["--seconds", "1", "--size", "48x32", "--tags", hostile, "--"])
+        .args([python, "-c", FIXED])
+        .output()
+        .expect("the stand-in starts");
+    let said = report(&old);
+    assert_eq!(said["refused"], "0", "{said:?}");
+    assert_eq!(said["protocol"], "[]", "{said:?}");
+    assert!(
+        old.status.success(),
+        "a renderer written before the line: {said:?}"
+    );
+
+    let refused = Command::new(python)
+        .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
+        .args([
+            "--tags",
+            r#"{"path": "/home/someone/a.flac"}"#,
+            "--",
+            "true",
+        ])
+        .output()
+        .expect("the stand-in starts");
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("rox never sends 'path'"));
+}

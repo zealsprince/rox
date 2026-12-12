@@ -1,3 +1,8 @@
+use rox_library::track_row::StoredTrack;
+use rox_library::year::Date;
+use rox_package::text::single_line;
+use rox_playback::IcyTitle;
+
 use super::*;
 
 // ── What a renderer is sent ──
@@ -10,6 +15,7 @@ pub(crate) struct Feed {
     pub(super) palette: Option<String>,
     pub(super) cover: Option<CoverAsk>,
     pub(super) tempo: Option<Tempo>,
+    pub(super) tags: Option<Tags>,
 }
 
 /// The path never leaves rox: the renderer gets pixels.
@@ -47,14 +53,19 @@ impl Tempo {
 
 static TEMPO_MEMO: Mutex<Option<(TrackKey, u64, Option<f32>)>> = Mutex::new(None);
 
-/// None between two tracks of one queue, so the last tempo holds through the gap.
-pub(crate) fn playing_tempo(state: &AppState, cx: &App) -> Option<Tempo> {
+/// None between two tracks of one queue, so the last line holds through the gap.
+fn playing_key(state: &AppState, cx: &App) -> Option<Option<TrackKey>> {
     let player = state.player.read(cx);
     let now = player.now_playing();
     if now.is_none() && player.is_active() && !player.queue_ended() {
         return None;
     }
-    let Some(track) = now.map(|now| now.key) else {
+
+    Some(now.map(|now| now.key))
+}
+
+pub(crate) fn playing_tempo(state: &AppState, cx: &App) -> Option<Tempo> {
+    let Some(track) = playing_key(state, cx)? else {
         return Some(Tempo::default());
     };
 
@@ -74,6 +85,122 @@ pub(crate) fn playing_tempo(state: &AppState, cx: &App) -> Option<Tempo> {
         track: Some(track),
         bpm,
     })
+}
+
+/// Text from a file's tags or a station's stream, bound for another program's parser.
+pub(super) const TAG_BYTES: usize = 256;
+
+/// The track goes no further than rox: it only makes a new track send the line again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Tags {
+    pub(super) track: Option<TrackKey>,
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    genre: String,
+    date: Option<String>,
+    year: u16,
+    disc_no: u16,
+    track_no: u16,
+    duration_ms: u32,
+}
+
+impl Tags {
+    /// On a stream the live title fills the title and the artist, and the station's name is
+    /// the album.
+    pub(super) fn of(track: TrackKey, row: Option<&StoredTrack>, live: Option<&IcyTitle>) -> Tags {
+        let none = StoredTrack::default();
+        let row = row.unwrap_or(&none);
+        let text = |text: &str| single_line(text, TAG_BYTES);
+        let date = Date {
+            year: row.year,
+            month: row.month,
+            day: row.day,
+        };
+
+        let mut tags = Tags {
+            track: Some(track),
+            title: text(&row.title),
+            artist: text(&row.artist),
+            album: text(&row.album),
+            album_artist: text(&row.album_artist),
+            genre: text(&row.genre),
+            date: date.iso(),
+            year: row.year,
+            disc_no: row.disc_no,
+            track_no: row.track_no,
+            duration_ms: row.duration_ms,
+        };
+
+        if let Some(live) = live {
+            tags.album = std::mem::take(&mut tags.title);
+            tags.title = text(&live.title);
+            tags.artist = text(&live.artist);
+            tags.duration_ms = 0;
+        }
+        tags
+    }
+
+    pub(super) fn line(&self) -> String {
+        let mut named = serde_json::Map::new();
+
+        let texts = [
+            ("title", &self.title),
+            ("artist", &self.artist),
+            ("album", &self.album),
+            ("album_artist", &self.album_artist),
+            ("genre", &self.genre),
+        ];
+        for (key, text) in texts.into_iter().filter(|(_, text)| !text.is_empty()) {
+            named.insert(key.into(), text.as_str().into());
+        }
+
+        if let Some(date) = &self.date {
+            named.insert("date".into(), date.as_str().into());
+        }
+
+        let numbers = [
+            ("year", u32::from(self.year)),
+            ("disc_no", u32::from(self.disc_no)),
+            ("track_no", u32::from(self.track_no)),
+            ("duration_ms", self.duration_ms),
+        ];
+        for (key, number) in numbers.into_iter().filter(|(_, number)| *number != 0) {
+            named.insert(key.into(), number.into());
+        }
+
+        format!("{}\n", serde_json::json!({ "tags": named }))
+    }
+}
+
+static TAGS_MEMO: Mutex<Option<(u64, Option<IcyTitle>, Tags)>> = Mutex::new(None);
+
+pub(crate) fn playing_tags(state: &AppState, cx: &App) -> Option<Tags> {
+    let Some(track) = playing_key(state, cx)? else {
+        return Some(Tags::default());
+    };
+
+    let live = state.player.read(cx).live_title();
+    let library = state.library.read(cx);
+    let revision = library.revision();
+
+    let mut memo = TAGS_MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, heard, tags)) = memo.as_ref()
+        && tags.track.as_ref() == Some(&track)
+        && *at == revision
+        && *heard == live
+    {
+        return Some(tags.clone());
+    }
+
+    let tags = Tags::of(
+        track.clone(),
+        library.stored_row(&track).as_ref(),
+        live.as_ref(),
+    );
+    *memo = Some((revision, live, tags.clone()));
+    Some(tags)
 }
 
 pub(crate) fn palette_line(colours: &Palette, art: Option<&Seed>, stage: Option<Rgba>) -> String {

@@ -140,6 +140,12 @@ impl RendererPanel {
             {
                 target.tempo(&tempo);
             }
+            if let Some(tags) = target::playing_tags(&this.state, cx)
+                && this.reading.follow_tags(&tags)
+                && let Some(target) = this.shown.as_ref().and_then(Shown::target)
+            {
+                target.tags(&tags);
+            }
 
             let player = player.read(cx);
             let running =
@@ -368,6 +374,12 @@ impl RendererPanel {
             && let Some(target) = self.shown.as_ref().and_then(Shown::target)
         {
             target.tempo(&tempo);
+        }
+        if let Some(tags) = target::playing_tags(&self.state, cx)
+            && self.reading.follow_tags(&tags)
+            && let Some(target) = self.shown.as_ref().and_then(Shown::target)
+        {
+            target.tags(&tags);
         }
 
         let art = palette::art_theming()

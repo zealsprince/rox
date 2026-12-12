@@ -1,7 +1,7 @@
 # Bars
 
 An example rox renderer, written to be copied. It draws one bar for each signal in the
-signal pool, a white stripe along the bottom that sweeps once every ten seconds of the
+signal pool, a stripe along the bottom that sweeps once every ten seconds of the
 playing position and turns grey when the music stops, and a dot under the pointer that
 turns solid while a button is held.
 It's one Python file on nothing beyond the standard library.
@@ -21,6 +21,12 @@ music's spectrum, and it draws 64 thin bars along the top from the spectrum's lo
 each the louder of two neighbouring bins, falling back slowly when the music drops. Take
 that line out and the row isn't drawn: rox lends no spectrum to a renderer that doesn't
 ask.
+
+It asks for the playing track's tags as well (`"tags": true`), so its card says it gets
+them, and the stripe along the bottom sweeps in a colour worked out from the title: each
+track has its own, the same every time it plays. With nothing playing, or a track with no
+title, the stripe is white. Take that line out and rox sends no tags, and the stripe stays
+white.
 
 It says `"resizes": true` too, so it reads the size to draw at from `hello` and from each
 `size` line, and draws its next frame at that size into the start of its slot. Take that

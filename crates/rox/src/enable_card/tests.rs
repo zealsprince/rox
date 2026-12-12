@@ -162,7 +162,7 @@ fn words(model: &Model) -> Vec<String> {
 
 fn everything() -> Value {
     json!({
-        "label": "Bars", "palette": true, "cover": true, "spectrum": true,
+        "label": "Bars", "palette": true, "cover": true, "spectrum": true, "tags": true,
         "signals": [
             { "kind": "band", "low": 30, "high": 120, "name": "Kick" },
             { "kind": "level" },
@@ -183,7 +183,7 @@ fn every_grant_is_a_row_of_its_own() {
     );
     let model = card(loaded, None, Some(tier)).model();
 
-    assert_eq!(grants.len(), 9, "{grants:?}");
+    assert_eq!(grants.len(), 10, "{grants:?}");
     for grant in &grants {
         let rows = match is_ask(*grant) {
             true => asks(&model),
@@ -197,7 +197,7 @@ fn every_grant_is_a_row_of_its_own() {
         );
     }
 
-    assert_eq!(access(&model).len(), 6);
+    assert_eq!(access(&model).len(), 7);
     assert!(access(&model).iter().all(|row| row.grant.is_some()));
     assert!(
         asks(&model)
@@ -480,7 +480,7 @@ fn outside_the_sandbox_the_asks_are_not_rows() {
 
     assert!(model.runs.asks.is_none());
     assert!(model.runs.gaps.is_none());
-    assert_eq!(access(&model).len(), 6, "{:?}", texts(access(&model)));
+    assert_eq!(access(&model).len(), 7, "{:?}", texts(access(&model)));
     assert_eq!(
         headings(&model),
         [rox_i18n::t!("settings-plugins-card-gets-loose")]
@@ -502,7 +502,7 @@ fn a_change_list_marks_what_is_new_removed_and_changed() {
         "signals": [{ "kind": "level" }],
     }));
     let now = renderer_with(json!({
-        "label": "Bars", "palette": true,
+        "label": "Bars", "palette": true, "tags": true,
         "signals": [{ "kind": "level" }, { "kind": "band", "low": 30, "high": 120 }],
         "access": { "network": true },
     }));
@@ -519,6 +519,7 @@ fn a_change_list_marks_what_is_new_removed_and_changed() {
         [
             (Some(Mark::Changed), grant_name(Grant::WantedSignals)),
             (Some(Mark::New), grant_name(Grant::Palette)),
+            (Some(Mark::New), grant_name(Grant::Tags)),
             (Some(Mark::New), grant_name(Grant::Network)),
             (Some(Mark::Removed), grant_name(Grant::Cover)),
         ]
@@ -784,6 +785,7 @@ fn a_renderers_sections_say_what_it_will_have_access_to() {
             "The colours of your theme",
             "The playing track's cover art",
             "The music's spectrum and the playing track's tempo",
+            "The playing track's tags",
         ]
     );
     let spectrum = access(&model)
@@ -795,6 +797,17 @@ fn a_renderers_sections_say_what_it_will_have_access_to() {
         Some(
             "How loud each frequency is, never the sound itself. The tempo comes from the \
                  track's tags or rox's own analysis."
+        )
+    );
+
+    let tags = access(&model)
+        .iter()
+        .find(|row| row.grant == Some(Grant::Tags))
+        .unwrap();
+    assert_eq!(
+        text(&tags.note),
+        Some(
+            "Title, artist, album, album artist, genre, date, track and disc numbers, and length."
         )
     );
 
@@ -1076,7 +1089,7 @@ fn a_renderer_with_the_network_could_send_what_rox_sends_it() {
         Some(
             "What it could send to any computer: what's in your library's folders; \
                  what's in your Pictures, Videos folders; the playing track's cover art; \
-                 the music's signals and playing position; \
+                 the playing track's tags; the music's signals and playing position; \
                  the music's spectrum and the playing track's tempo; \
                  your theme's colours; your pointer over its picture; \
                  the paths of its own folders, which can show your user name."
@@ -1224,7 +1237,7 @@ fn a_renderers_card_draws_every_grant_ask_and_gap(cx: &mut gpui::TestAppContext)
     let model = make().model();
     assert_eq!(asks(&model).len(), 3);
     assert_eq!(gaps(&model).len(), 2);
-    assert_eq!(access(&model).len(), 6);
+    assert_eq!(access(&model).len(), 7);
 
     draws_every_row(cx, make);
 }

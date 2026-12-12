@@ -97,6 +97,9 @@ pub struct RendererCap {
     /// Never samples or phase, which would be the audio itself.
     #[serde(default)]
     pub spectrum: bool,
+    /// Never the path, the key or any id: those locate a file or name an account.
+    #[serde(default)]
+    pub tags: bool,
     #[serde(default)]
     pub gpu: bool,
     #[serde(default)]
@@ -2108,6 +2111,28 @@ mod tests {
             r#""spectrum": 1"#,
             r#""spectrum": null"#,
             r#""spectrum": {}"#,
+        ] {
+            let err = renderer_asking(bad).unwrap_err();
+            assert!(err.contains("renderer.json"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_renderer_asks_for_the_playing_tracks_tags() {
+        let cap = renderer_asking(r#""tags": true"#).unwrap();
+        assert!(cap.tags && !cap.palette && !cap.cover && !cap.spectrum);
+
+        assert!(!renderer_asking(r#""tags": false"#).unwrap().tags);
+        assert!(
+            !renderer_asking(r#""cover": true"#).unwrap().tags,
+            "off unless asked"
+        );
+
+        for bad in [
+            r#""tags": "yes""#,
+            r#""tags": 1"#,
+            r#""tags": null"#,
+            r#""tags": ["title"]"#,
         ] {
             let err = renderer_asking(bad).unwrap_err();
             assert!(err.contains("renderer.json"), "{bad}: {err}");

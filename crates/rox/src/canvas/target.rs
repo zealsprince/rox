@@ -115,6 +115,7 @@ struct Wants {
     palette: bool,
     cover: bool,
     tempo: bool,
+    tags: bool,
     texture: bool,
     resizes: bool,
 }
@@ -210,6 +211,7 @@ impl Host for Renderer {
             cover: session.asks().cover,
             // The spectrum grant carries the tempo, and its card row says so.
             tempo: session.asks().spectrum,
+            tags: session.asks().tags,
             texture: session.asks().gpu,
             resizes: session.asks().resizes,
         };
@@ -733,6 +735,9 @@ impl Source {
             if let Some(tempo) = &feed.tempo {
                 out.name_tempo(tempo);
             }
+            if let Some(tags) = &feed.tags {
+                out.name_tags(tags);
+            }
             if let Some(line) = &feed.signals {
                 out.signals = Some(line.clone());
                 out.last_words = !feed.playing;
@@ -746,6 +751,10 @@ impl Source {
 
     fn tempo(&self, tempo: &Tempo) {
         self.send(|out| out.name_tempo(tempo));
+    }
+
+    fn tags(&self, tags: &Tags) {
+        self.send(|out| out.name_tags(tags));
     }
 
     fn point(&self, pointer: Pointer) {
@@ -1682,6 +1691,8 @@ struct Outbox {
     cover_due: bool,
     tempo: Option<Tempo>,
     tempo_due: bool,
+    tags: Option<Tags>,
+    tags_due: bool,
     signals: Option<String>,
     last_words: bool,
     pointer: VecDeque<Pointer>,
@@ -1717,6 +1728,13 @@ impl Outbox {
         }
     }
 
+    fn name_tags(&mut self, tags: &Tags) {
+        if self.tags.as_ref() != Some(tags) {
+            self.tags = Some(tags.clone());
+            self.tags_due = self.wants.tags;
+        }
+    }
+
     fn take_cover(&mut self) -> Option<CoverAsk> {
         if !(self.cover_due && self.wants.cover) {
             return None;
@@ -1749,6 +1767,7 @@ impl Outbox {
         self.palette_due = wants.palette && self.palette.is_some();
         self.cover_due = wants.cover && self.cover.is_some();
         self.tempo_due = wants.tempo && self.tempo.is_some();
+        self.tags_due = wants.tags && self.tags.is_some();
         self.signals = None;
         self.last_words = false;
         self.pointer.clear();
@@ -1800,6 +1819,14 @@ impl Outbox {
         {
             self.tempo_due = false;
             return Ok(tempo.line());
+        }
+
+        if self.tags_due
+            && self.wants.tags
+            && let Some(tags) = &self.tags
+        {
+            self.tags_due = false;
+            return Ok(tags.line());
         }
 
         let mut held = None;
@@ -2043,6 +2070,10 @@ impl Target {
 
     pub(crate) fn tempo(&self, tempo: &Tempo) {
         self.source.tempo(tempo);
+    }
+
+    pub(crate) fn tags(&self, tags: &Tags) {
+        self.source.tags(tags);
     }
 
     pub(crate) fn name(&self) -> Option<String> {

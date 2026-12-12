@@ -1160,6 +1160,7 @@ pub enum Grant {
     Palette,
     Cover,
     Spectrum,
+    Tags,
     /// TCP and UDP, never a unix socket.
     Network,
     Hosts,
@@ -1189,6 +1190,7 @@ fn renderer_grants(cap: &RendererCap) -> Vec<Grant> {
         (Grant::Palette, cap.palette),
         (Grant::Cover, cap.cover),
         (Grant::Spectrum, cap.spectrum),
+        (Grant::Tags, cap.tags),
         (Grant::Network, cap.access.network),
         (Grant::ReadLibrary, library),
         (Grant::ReadFolders, named),

@@ -297,10 +297,10 @@ struct Settings {
 }
 
 fn parse(line: &str) -> Line {
-    // The pool line holds signal names the user typed, which could spell
-    // any key. It's the only line with text from outside rox, and this
-    // example doesn't need it, so it's set aside before any search.
-    if line.starts_with("{\"pool\":") {
+    // The pool and tags lines hold text from outside rox: signal names the
+    // user typed and a track's tags. This example reads neither, so they're
+    // set aside before any search by key.
+    if line.starts_with("{\"pool\":") || line.starts_with("{\"tags\":") {
         return Line::Other;
     }
 

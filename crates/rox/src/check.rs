@@ -506,6 +506,7 @@ fn grant_key(grant: Grant) -> &'static str {
         Grant::Palette => "palette",
         Grant::Cover => "cover",
         Grant::Spectrum => "spectrum",
+        Grant::Tags => "tags",
         Grant::Network => "network",
         Grant::ReadLibrary => "read-library",
         Grant::ReadFolders => "read-folders",

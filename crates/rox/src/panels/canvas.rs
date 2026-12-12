@@ -524,6 +524,9 @@ impl CanvasPanel {
             if let Some(tempo) = target::playing_tempo(&this.state, cx) {
                 this.targets.follow_tempo(tempo);
             }
+            if let Some(tags) = target::playing_tags(&this.state, cx) {
+                this.targets.follow_tags(tags);
+            }
 
             let player = player.read(cx);
             let running = routes::playback_running(player.is_playing(), player.queue_ended());
@@ -1121,6 +1124,9 @@ impl CanvasPanel {
             }
             if let Some(tempo) = target::playing_tempo(&self.state, cx) {
                 self.targets.follow_tempo(tempo);
+            }
+            if let Some(tags) = target::playing_tags(&self.state, cx) {
+                self.targets.follow_tags(tags);
             }
 
             let art = palette::art_theming()

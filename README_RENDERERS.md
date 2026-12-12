@@ -90,6 +90,7 @@ The card is the one place rox asks. From the top:
   - your pointer while it's over its picture
   - your theme's colours, if it asks
   - the playing track's cover art, if it asks
+  - the playing track's tags (its title, artist, album and the rest), if it asks
   - the music's spectrum (how loud each frequency is, never the sound itself) and the
     playing track's tempo, if it asks
   - the signals it asks rox to make from the music, folded under a count
@@ -137,7 +138,8 @@ your system is, and why.
 
 [`examples/renderers`](examples/renderers/) has two to copy, and a test renderer.
 [`bars`](examples/renderers/bars/) is one Python file on the standard library: a bar for
-each signal, a row of thin bars from the spectrum, the theme's accent. Start there. It
+each signal, a row of thin bars from the spectrum, the theme's accent, and a stripe in a
+colour worked out from the playing track's title. Start there. It
 maps the shared memory with `mmap` on Linux and macOS and through `ctypes` on Windows,
 where it has never been run.
 [`plasma`](examples/renderers/plasma/) is a Rust program on rox's own `rox-frames` crate,
@@ -182,6 +184,19 @@ python3 examples/renderers/standin.py --palette --spectrum path/to/dots
 
 The stand-in grants everything the flags ask for and runs the renderer unconfined, so
 run it only on code you trust, and test the sandbox in rox itself.
+
+A renderer that asks for the playing track's tags, with `"tags": true` beside `label`,
+gets a `tags` line when it starts and each time the track or its tags change:
+
+```json
+{"tags":{"title":"Lanterns Over Kettle Bay","artist":"Marrow Vale","album":"Low Tide Almanac","year":2019,"track_no":3}}
+{"tags":{}}
+```
+
+A key the library has nothing for is left out, and `{}` means nothing is playing or rox
+has no tags for the track. The text comes from a file or a station, cut at 256 bytes and
+held to one line: draw it, and never build a command or a path from it. `--tags` makes the
+stand-in send them.
 
 While you work on a renderer in its folder, Developer mode on its row approves your saves
 until rox quits, as long as `renderer.json` stays as you approved it. Pack, beside it,
@@ -241,6 +256,7 @@ text of its own. The stand-in sends `en-CA` unless `--locale` names another tag.
 
 [docs/03-implementation/11-renderers.md](docs/03-implementation/11-renderers.md) holds
 the rest: every key the manifest takes, the shared memory's layout, each line rox sends
-and when, the size, the cover and spectrum mappings, the GPU texture a renderer can draw
-into on Linux and Windows, the limits that stop a misbehaving one, what the sandbox
-allows path by path, and the stand-in host's options.
+and when, the size, the cover and spectrum mappings, the playing track's tags and their
+limits, the GPU texture a renderer can draw into on Linux and Windows, the limits that
+stop a misbehaving one, what the sandbox allows path by path, and the stand-in host's
+options.

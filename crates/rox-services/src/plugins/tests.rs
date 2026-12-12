@@ -279,6 +279,10 @@ fn a_renderer_is_granted_what_its_manifest_asks_and_nothing_more() {
             vec![MusicSignals, Pointer],
         ),
         (
+            json!({ "label": "B", "tags": true }),
+            vec![MusicSignals, Pointer, Tags],
+        ),
+        (
             json!({ "label": "B", "signals": band, "palette": true, "cover": true, "spectrum": true }),
             vec![
                 MusicSignals,
@@ -446,6 +450,14 @@ fn a_renderer_that_asks_for_more_shows_it_on_the_card() {
         changes(&with_spectrum, &with_band).is_empty(),
         "asking for less"
     );
+
+    let tagged = doc(json!({ "label": "B", "signals": band, "cover": true, "tags": true }));
+    assert_eq!(changes(&with_band, &tagged), [Change::Grant(Grant::Tags)]);
+    assert_eq!(
+        since(&with_band, "a", &tagged, "b"),
+        Since::Declared(vec![Change::Grant(Grant::Tags)])
+    );
+    assert_eq!(dropped(&tagged, &with_band), [Grant::Tags]);
 
     let gpu = doc(json!({ "label": "B", "gpu": true }));
     assert!(changes(&bare, &gpu).is_empty());

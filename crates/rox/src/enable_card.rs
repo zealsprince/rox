@@ -633,6 +633,11 @@ impl EnableCard {
                 rox_i18n::t!("settings-plugins-card-gets-spectrum"),
                 t("settings-plugins-card-gets-spectrum-note"),
             ),
+            Grant::Tags => (
+                icons::TAG,
+                rox_i18n::t!("settings-plugins-card-gets-tags"),
+                t("settings-plugins-card-gets-tags-note"),
+            ),
             Grant::Network => (
                 icons::GLOBE,
                 rox_i18n::t!("settings-plugins-card-ask-network"),
@@ -911,6 +916,7 @@ pub(crate) enum Given {
     Tags,
     Artists,
     Cover,
+    PlayingTags,
     Signals,
     Spectrum,
     Palette,
@@ -983,6 +989,7 @@ pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
 
     for (grant, said) in [
         (Grant::Cover, Given::Cover),
+        (Grant::Tags, Given::PlayingTags),
         (Grant::MusicSignals, Given::Signals),
         (Grant::Spectrum, Given::Spectrum),
         (Grant::Palette, Given::Palette),
@@ -1025,6 +1032,7 @@ pub(crate) fn sends(given: &[Given], reach: Reach) -> SharedString {
             Given::Tags => rox_i18n::t!("settings-plugins-card-sends-tags"),
             Given::Artists => rox_i18n::t!("settings-plugins-card-sends-artists"),
             Given::Cover => rox_i18n::t!("settings-plugins-card-sends-cover"),
+            Given::PlayingTags => rox_i18n::t!("settings-plugins-card-sends-playing-tags"),
             Given::Signals => rox_i18n::t!("settings-plugins-card-sends-signals"),
             Given::Spectrum => rox_i18n::t!("settings-plugins-card-sends-spectrum"),
             Given::Palette => rox_i18n::t!("settings-plugins-card-sends-palette"),
@@ -1129,6 +1137,7 @@ fn grant_name(grant: Grant) -> SharedString {
         Grant::Palette => "settings-plugins-card-grant-palette",
         Grant::Cover => "settings-plugins-card-grant-cover",
         Grant::Spectrum => "settings-plugins-card-grant-spectrum",
+        Grant::Tags => "settings-plugins-card-grant-tags",
         Grant::Network => "settings-plugins-card-grant-network",
         Grant::ReadLibrary => "settings-plugins-card-grant-library",
         Grant::ReadFolders => "settings-plugins-card-grant-folders",

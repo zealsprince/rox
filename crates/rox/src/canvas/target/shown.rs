@@ -348,6 +348,7 @@ pub(crate) struct Reading {
     tail: bool,
     cover: CoverAsk,
     tempo: Option<Tempo>,
+    tags: Option<Tags>,
     playing: bool,
 }
 
@@ -378,6 +379,7 @@ impl Reading {
             palette: Some(palette),
             cover: Some(self.cover.clone()),
             tempo: self.tempo.clone(),
+            tags: self.tags.clone(),
         });
     }
 
@@ -404,6 +406,15 @@ impl Reading {
         }
 
         self.tempo = Some(tempo.clone());
+        true
+    }
+
+    pub(crate) fn follow_tags(&mut self, tags: &Tags) -> bool {
+        if self.tags.as_ref() == Some(tags) {
+            return false;
+        }
+
+        self.tags = Some(tags.clone());
         true
     }
 }
@@ -470,6 +481,20 @@ impl Targets {
             .filter_map(|shown| shown.target.as_ref())
         {
             target.tempo(&tempo);
+        }
+    }
+
+    pub(crate) fn follow_tags(&mut self, tags: Tags) {
+        if !self.reading.follow_tags(&tags) {
+            return;
+        }
+
+        for target in self
+            .shown
+            .values()
+            .filter_map(|shown| shown.target.as_ref())
+        {
+            target.tags(&tags);
         }
     }
 

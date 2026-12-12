@@ -18,8 +18,8 @@ the cover mapping (a generated test picture) and the spectrum mapping (a
 synthetic spectrum). It starts the renderer with those at fd 3 and up and the
 environment rox gives one, writes `hello` with --locale as its language, a
 pool line, signals lines about 60 a second from a scripted drive (a rest, a
-bass swell, then beats), palette, cover and, with --tempo, tempo lines, a
-pause and a resume, pointer events, and the music stopping,
+bass swell, then beats), palette, cover and, with --tempo and --tags,
+tempo and tags lines, a pause and a resume, pointer events, and the music stopping,
 then closes stdin. It reads the renderer's announces and copies slots the way
 rox does, and reports what rox would have made of them.
 
@@ -147,6 +147,7 @@ FLOOD_SPAN_MS = 1000  # LIMITS.flood_span
 FLOOD_SPANS = 2  # LIMITS.flood_spans in a row stop it
 REFUSED_RUN = 60  # LIMITS.refused_run refused frames in a row stop it
 MOVE_GAP_MS = 8  # MOVE_GAP: moves go at most this often
+TAG_BYTES = 256  # a tag's text is cut here
 
 STDERR_LINE = 4096  # a stderr line is cut here (STDERR_LINE, rox-plugins/src/process.rs)
 
@@ -216,6 +217,16 @@ PALETTE = {
 
 # A backdrop's stage is the window's floor, the stock look's bg_elevated.
 BACKDROP_STAGE = "#1c1c1c"
+
+# The keys a tags line can hold, and the made-up track --tags sends unless
+# it's given one.
+TAG_TEXTS = ["title", "artist", "album", "album_artist", "genre", "date"]
+TAG_NUMBERS = ["year", "disc_no", "track_no", "duration_ms"]
+TEST_TAGS = {
+    "title": "Lanterns Over Kettle Bay", "artist": "Marrow Vale",
+    "album": "Low Tide Almanac", "album_artist": "Marrow Vale", "genre": "Ambient",
+    "date": "2019-04", "year": 2019, "disc_no": 1, "track_no": 3, "duration_ms": 241500,
+}
 
 
 def page_up(n):
@@ -575,6 +586,36 @@ def misleads(c):
     """A control character, or a bidi mark, embedding, override or isolate
     (`misleads` in rox-plugins/src/manifest.rs)."""
     return unicodedata.category(c) == "Cc" or ord(c) in BIDI
+
+
+def single_line(text, max_bytes):
+    """Each control character and line break as a space, runs of spaces
+    closed up, cut at `max_bytes` on a character boundary."""
+    spaced = "".join(" " if unicodedata.category(c) == "Cc" or c in "\u2028\u2029" else c for c in text)
+    line = " ".join(word for word in spaced.split(" ") if word)
+    if len(line.encode()) <= max_bytes:
+        return line
+
+    dots = "..."[:min(max_bytes, 3)]
+    head = line.encode()[:max_bytes - len(dots)].decode("utf-8", "ignore")
+    return head.rstrip() + dots
+
+
+def held_tags(given):
+    """A tags line's object as rox would send it: text held to one line of
+    TAG_BYTES, and a key left out when it's empty or 0. Raises ValueError for
+    a key or a value rox never sends."""
+    held = {}
+    for key, value in given.items():
+        if key in TAG_TEXTS and isinstance(value, str):
+            value = single_line(value, TAG_BYTES)
+        elif key in TAG_NUMBERS and type(value) is int and 0 <= value < 2**32:
+            pass
+        else:
+            raise ValueError(f"rox never sends {key!r} as {value!r}")
+        if value:
+            held[key] = value
+    return held
 
 
 def rust_round(x):
@@ -1073,6 +1114,8 @@ def run(args):
     tempo = args.tempo if args.spectrum else False
     if tempo is not False:
         send({"tempo": None})
+    if args.tags is not None:
+        send({"tags": {}})
     flush()
 
     # The drive's clock starts once the renderer prints `ready`, for a test
@@ -1085,6 +1128,7 @@ def run(args):
     next_signals = next_frame = next_spectrum = started
     covered = False
     tempo_told = False
+    tags_told = False
     last_step = started
     running_time = 0.0
 
@@ -1127,6 +1171,10 @@ def run(args):
         if tempo is not False and playing != tempo_told and not paused:
             tempo_told = playing
             send({"tempo": tempo if playing else None})
+
+        if args.tags is not None and playing != tags_told and not paused:
+            tags_told = playing
+            send({"tags": args.tags if playing else {}})
 
         # A target's pause doesn't stop it: rox writes for every session.
         if spectrum and not playing:
@@ -1341,6 +1389,7 @@ def main():
     parser.add_argument("--spectrum", action="store_true", help="lend the spectrum mapping")
     parser.add_argument("--palette", action="store_true", help="send palette lines")
     parser.add_argument("--tempo", type=tempo_arg, default=False, help="send tempo lines with --spectrum, the playing track's beats a minute or `none` for a track rox has no tempo for")
+    parser.add_argument("--tags", nargs="?", const=json.dumps(TEST_TAGS), help="send tags lines: the playing track's while the music plays, a made-up one or this JSON object, and {} before and after")
     parser.add_argument("--host", choices=HOSTS, default="panel", help="where hello says the picture is shown: panel, target or backdrop (panel)")
     parser.add_argument("--locale", default="en-CA", help="the language hello says rox is shown in, a BCP 47 tag (en-CA)")
     parser.add_argument("--empty-pool", action="store_true", help="send an empty pool")
@@ -1353,6 +1402,14 @@ def main():
     args = parser.parse_args(argv)
     if args.tempo is not False and not args.spectrum:
         parser.error("--tempo rides the spectrum grant, so it needs --spectrum too")
+    if args.tags is not None:
+        try:
+            given = json.loads(args.tags)
+            if not isinstance(given, dict):
+                raise ValueError("it isn't a JSON object")
+            args.tags = held_tags(given)
+        except ValueError as e:
+            parser.error(f"--tags: {e}")
     args.command = command
     if command:
         if not target:

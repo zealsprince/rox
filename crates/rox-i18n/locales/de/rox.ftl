@@ -1153,7 +1153,7 @@ palette-role-gridline = Gitterlinie
 
 ## Settings: application
 settings-application-check-updates = Nach Updates suchen
-    .description = Einmal am Tag beim Start nach einer neueren Version von rox und von dem schauen, was aus dem Katalog installiert wurde; das Über-Fenster prüft so oder so sofort
+    .description = Einmal am Tag beim Start nach einer neueren Version von rox und von dem schauen, was aus den Add-ons installiert wurde; das Über-Fenster prüft so oder so sofort
 settings-application-prerelease-updates = Release Candidates einbeziehen
     .description = Auch Release Candidates anbieten, die Vorabversionen, die vor einem Release zum Testen erscheinen; ein Candidate-Build sieht den nächsten so oder so
 settings-application-download-updates = Updates herunterladen
@@ -2213,13 +2213,13 @@ workspace-apply-body = Das ersetzt das ganze Erscheinungsbild: Layouts, Palette,
 workspace-apply-imported-body = Sie ist in deinen Arbeitsflächen gespeichert. Sie jetzt anzuwenden ersetzt das ganze Erscheinungsbild: Layouts, Palette, Aussehen.
 workspace-apply-updated-versions = Version { $from } auf { $to }
 workspace-apply-updated-version = Jetzt Version { $to }
-workspace-apply-updated-body = Das Update ist über deine Kopie aus dem Katalog gespeichert. Es jetzt anzuwenden ersetzt den ganzen Look: Layouts, Palette, Erscheinungsbild. „Vorherigen Look wiederherstellen“ holt den zurück, den du jetzt hast.
+workspace-apply-updated-body = Das Update ist über deine Kopie aus den Add-ons gespeichert. Es jetzt anzuwenden ersetzt den ganzen Look: Layouts, Palette, Erscheinungsbild. „Vorherigen Look wiederherstellen“ holt den zurück, den du jetzt hast.
 workspace-applied-title = "{ $name }" angewendet
 workspace-restored-title = "{ $name }" wiederhergestellt
 workspace-applied-body = Der ersetzte Look bleibt bis zum nächsten Anwenden erhalten.
 workspace-restore-previous = Vorherigen Look wiederherstellen
 workspace-restore-earlier-failed = Dieses Layout ließ sich nicht wiederherstellen
-settings-workspace-from-catalog = Aus dem Katalog
+settings-workspace-from-catalog = Aus den Add-ons
 settings-workspace-update-available = Update verfügbar
 settings-workspace-previous = Das letzte Anwenden hat { $name } ersetzt. Er bleibt bis zum nächsten erhalten.
 settings-workspace-previous-unnamed = Das letzte Anwenden hat einen Look ohne Namen ersetzt. Er bleibt bis zum nächsten erhalten.
@@ -5390,9 +5390,9 @@ canvas-weight-heavy-targets-following = Render-Ziele: { $megapixels } Megapixel,
 
 ## Catalog
 
-catalog-window-title = Katalog
-menu-catalog = Katalog
-keymap-open-catalog = Katalog
+catalog-window-title = Add-ons
+menu-catalog = Add-ons
+keymap-open-catalog = Add-ons
     .description = Arbeitsflächen, Renderer, Plugins und Objekte zum Installieren durchstöbern
 catalog-placeholder = Nach Name, Autor, Beschreibung oder Schlagwort suchen
 catalog-tab-workspaces = Arbeitsflächen
@@ -5402,12 +5402,12 @@ catalog-tab-updates = Updates
 catalog-kind-workspace = Arbeitsfläche
 catalog-kind-plugin = Plugin
 catalog-kind-object = Objekt
-catalog-loading = Katalog wird geladen...
-catalog-unreachable = Der Katalog war nicht erreichbar
-catalog-saved-copy = Der Katalog war nicht erreichbar, das hier ist die zuletzt gespeicherte Kopie
+catalog-loading = Add-ons werden geladen...
+catalog-unreachable = Die Add-ons waren nicht erreichbar
+catalog-saved-copy = Die Add-ons waren nicht erreichbar, das hier ist die zuletzt gespeicherte Kopie
 catalog-retry = Erneut versuchen
 catalog-empty = Hier gibt es noch nichts
-catalog-none = Im Katalog passt nichts zu „{ $text }“
+catalog-none = In den Add-ons passt nichts zu „{ $text }“
 catalog-more = Die ersten { $shown } werden gezeigt. Eine Suche grenzt sie ein.
 catalog-pick = Wähle ein Paket, um es hier zu sehen
 catalog-by = von { $author }
@@ -5436,28 +5436,28 @@ catalog-tags = Schlagwörter
 catalog-needs = Braucht
 catalog-homepage = Website
 catalog-notes = In dieser Version
-catalog-link-unknown = Im Katalog gibt es kein Paket namens { $id }
+catalog-link-unknown = In den Add-ons gibt es kein Paket namens { $id }
 catalog-link-too-new = { $name } braucht ein neueres rox als dieses
-catalog-why-no-connection = keine Verbindung zum Katalogserver
-catalog-why-timed-out = der Katalogserver hat zu lange nicht geantwortet
-catalog-why-refused = der Katalogserver hat die Anfrage abgelehnt ({ $status })
-catalog-why-redirected = der Katalogserver hat umgeleitet, und rox folgt hier keiner Weiterleitung
-catalog-why-too-large = die Antwort des Katalogs ist größer, als rox annimmt
-catalog-why-wrong-size = der Download hat nicht die Größe, die der Katalog angibt
-catalog-why-wrong-checksum = der Download passt nicht zur Prüfsumme des Katalogs
+catalog-why-no-connection = keine Verbindung zum Add-on-Server
+catalog-why-timed-out = der Add-on-Server hat zu lange nicht geantwortet
+catalog-why-refused = der Add-on-Server hat die Anfrage abgelehnt ({ $status })
+catalog-why-redirected = der Add-on-Server hat umgeleitet, und rox folgt hier keiner Weiterleitung
+catalog-why-too-large = die Antwort des Add-on-Servers ist größer, als rox annimmt
+catalog-why-wrong-size = der Download hat nicht die Größe, die die Add-ons angeben
+catalog-why-wrong-checksum = der Download passt nicht zur Prüfsumme in den Add-ons
 catalog-why-cancelled = die Installation wurde abgebrochen
-catalog-why-unreadable = die Antwort des Katalogs lässt sich nicht lesen ({ $detail })
-catalog-why-no-index = der Katalog ist noch nicht geladen
-catalog-why-no-package = im Katalog gibt es kein Paket namens { $id }
+catalog-why-unreadable = die Antwort des Add-on-Servers lässt sich nicht lesen ({ $detail })
+catalog-why-no-index = die Add-ons sind noch nicht geladen
+catalog-why-no-package = in den Add-ons gibt es kein Paket namens { $id }
 catalog-why-too-new = es braucht rox v{ $version } oder neuer
 catalog-why-busy = eine andere Installation läuft noch
 catalog-why-not-package = der Download ist kein Paket, das rox lesen kann ({ $detail })
 catalog-why-interrupted = die Installation hat aufgehört, bevor sie fertig war
 catalog-updates-chip = { $count ->
-    [one] { $count } Katalog-Update
-   *[other] { $count } Katalog-Updates
+    [one] { $count } Add-on-Update
+   *[other] { $count } Add-on-Updates
 }
-catalog-updates-chip-tip = Neuere Versionen von dem, was aus dem Katalog installiert wurde
+catalog-updates-chip-tip = Neuere Versionen von dem, was aus den Add-ons installiert wurde
 
 canvas-look-hover = Beim Überfahren
 canvas-look-pressed = Beim Drücken
@@ -5560,7 +5560,7 @@ canvas-ease-ms = { $ms } ms
 
 catalog-tab-renderers = Renderer
 catalog-kind-renderer = Renderer
-catalog-elsewhere = Der Katalog unter { $host }, in den Einstellungen festgelegt
+catalog-elsewhere = Die Add-ons unter { $host }, in den Einstellungen festgelegt
 catalog-downloading-from = { $done } von { $total } von { $host }
 catalog-install-failed-from = Installation von { $host } fehlgeschlagen: { $reason }
 catalog-installed-from-file = Aus einer Datei installiert
@@ -5572,9 +5572,9 @@ catalog-tier-network-folders = In einer Sandbox, nutzt das Netzwerk und deine Or
 catalog-tier-unconfined = Läuft mit deinen Rechten
 catalog-tier-unknown = Sagt nicht, ob es in einer Sandbox läuft
 catalog-tier-here = Läuft hier mit deinen Rechten
-catalog-runs = Wie es läuft, laut diesem Katalog
+catalog-runs = Wie es läuft, laut diesem Add-on-Server
 catalog-runs-card = Seine eigene Karte sagt, was es auf diesem Computer bekommt, bevor du es einschaltest.
-catalog-runs-unknown = Der Katalog sagt nicht, ob es in der Sandbox läuft, deshalb listet rox es bei denen, die mit deinen Rechten laufen.
+catalog-runs-unknown = Die Add-ons sagen nicht, ob es in der Sandbox läuft, deshalb listet rox es bei denen, die mit deinen Rechten laufen.
 catalog-hosts = { $count ->
     [one] Der Host, den es nennt: { $hosts }
    *[other] Die { $count } Hosts, die es nennt: { $hosts }
@@ -5615,8 +5615,8 @@ need-missing = { $kind ->
    *[plugin] Das Plugin { $name } ist nicht installiert
 }
 need-unlisted = { $kind ->
-    [renderer] Der Renderer { $name } ist nicht installiert, und der Katalog führt ihn nicht
-   *[plugin] Das Plugin { $name } ist nicht installiert, und der Katalog führt es nicht
+    [renderer] Der Renderer { $name } ist nicht installiert, und die Add-ons führen ihn nicht
+   *[plugin] Das Plugin { $name } ist nicht installiert, und die Add-ons führen es nicht
 }
 need-unknown = { $kind ->
     [renderer] Der Renderer { $name } ist nicht installiert
@@ -5628,7 +5628,7 @@ need-broken = { $name } ({ $kind }) lässt sich nicht laden
 need-no-program = { $name } ({ $kind }) braucht ein Programm, das nicht gefunden wird
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Im Katalog suchen
+need-find = In den Add-ons suchen
 need-open-plugins = Plugin-Einstellungen öffnen
 canvas-target-needs = Gestoppt: { $need }
 canvas-target-last-words = { $reason }. Zuletzt ausgegeben: { $words }
@@ -5641,10 +5641,10 @@ settings-plugins-standing-restarting = Beendet, startet neu
 settings-plugins-renderer-last-words = Zuletzt ausgegeben
 settings-plugins-card-ask-programs = Die Programme, die er ausführt, außerhalb der Systemordner
 settings-plugins-card-programs-moved = Ein Programm, das er ausführt, liegt an einem anderen Pfad als beim letzten Einschalten.
-settings-application-section-catalog = Katalog
-settings-application-catalog-address = Katalogadresse
-    .description = Woher das Katalogfenster und seine Update-Prüfung lesen. Leer lassen für den eigenen Katalog von rox. Was du aus einem Katalog installiert hast, bekommt Updates nur von diesem
-settings-application-catalog-address-refused = Eine https-Adresse nur mit einem Host, etwa https://catalog.example.org
+settings-application-section-catalog = Add-ons
+settings-application-catalog-address = Add-on-Adresse
+    .description = Woher das Add-ons-Fenster und seine Update-Prüfung lesen. Leer lassen für die eigene Adresse von rox. Was du von einer Adresse installiert hast, bekommt Updates nur von dieser
+settings-application-catalog-address-refused = Eine https-Adresse nur mit einem Host, etwa https://addons.example.org
 track-info-scrobbles-need-account = Scrobble-Zahlen erscheinen, sobald unter Einstellungen > { $page } ein Last.fm-Konto verbunden ist
 track-info-scrobbles-need-lookups = Scrobble-Zahlen brauchen Last.fm, eingeschaltet unter Einstellungen > { $page }
 lastfm-pro-required-own = Last.fm lehnt deinen API-Schlüssel ab: Das Konto, dem ein Schlüssel gehört, braucht ein Last.fm-Pro-Abo. Scrobbeln funktioniert weiter. Lieblingslieder, der Import des Wiedergabeverlaufs, Künstlerinfos und Scrobble-Zahlen bleiben leer, bis dieses Konto Pro hat

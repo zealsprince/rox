@@ -241,7 +241,7 @@ why. The plugin can't change the field: its config is written only by the Plugin
 `"unconfined": true` under `capabilities` runs the plugin with your permissions, as every
 plugin ran before 2.0. The card's banner says it isn't sandboxed and can read and change
 your files, use the network and reach your desktop, and adds "Its manifest asks to run
-outside the sandbox." Its row reads Unconfined. A catalogue lists such a plugin only
+outside the sandbox." Its row reads Unconfined. Add-ons lists such a plugin only
 behind a filter, so most people never see it. It's for what the sandbox can't hold: a
 helper that needs the user's home, the keyring, the session bus or a device.
 
@@ -371,7 +371,7 @@ kind, the id, the card's author, version and licence, the previews it would show
 for a plugin or a renderer its sandbox tier, what it asks for and the enable card's words
 as text. It exits 1 with rox's reason when rox would refuse the file. `--since` words the
 card as someone who approved the older file sees it, with what changed at the top.
-`--previews <folder>` writes the pictures that passed into a new folder. A catalog's
+`--previews <folder>` writes the pictures that passed into a new folder. An add-ons site's
 build runs the same command on every file it lists.
 
 The card is worded for a system that holds the whole sandbox, with the programs your

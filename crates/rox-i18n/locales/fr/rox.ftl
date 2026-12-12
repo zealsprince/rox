@@ -1168,7 +1168,7 @@ palette-role-gridline = Ligne de repère
 
 ## Settings: application
 settings-application-check-updates = Rechercher les mises à jour
-    .description = Chercher une version plus récente de rox et de ce qui a été installé depuis le catalogue une fois par jour au démarrage ; la fenêtre À propos vérifie tout de suite dans les deux cas
+    .description = Chercher une version plus récente de rox et de ce qui a été installé depuis les modules complémentaires une fois par jour au démarrage ; la fenêtre À propos vérifie tout de suite dans les deux cas
 settings-application-prerelease-updates = Inclure les versions candidates
     .description = Proposer aussi les versions candidates, les avant-premières publiées avant une version pour la tester ; une build candidate voit la suivante dans tous les cas
 settings-application-download-updates = Télécharger les mises à jour
@@ -2257,13 +2257,13 @@ workspace-apply-body = Ceci remplace tout l'habillage : dispositions, palette, 
 workspace-apply-imported-body = Il est enregistré dans tes espaces de travail. L'appliquer maintenant remplace tout l'habillage : dispositions, palette, apparence.
 workspace-apply-updated-versions = Version { $from } à { $to }
 workspace-apply-updated-version = Désormais version { $to }
-workspace-apply-updated-body = La mise à jour est enregistrée par-dessus ta copie du Catalogue. L’appliquer maintenant remplace tout le look : dispositions, palette, apparence. Restaurer le look précédent ramène celui que tu as maintenant.
+workspace-apply-updated-body = La mise à jour est enregistrée par-dessus ta copie des Modules complémentaires. L’appliquer maintenant remplace tout le look : dispositions, palette, apparence. Restaurer le look précédent ramène celui que tu as maintenant.
 workspace-applied-title = « { $name } » appliqué
 workspace-restored-title = « { $name } » restauré
 workspace-applied-body = Le look remplacé est gardé jusqu’à la prochaine application.
 workspace-restore-previous = Restaurer le look précédent
 workspace-restore-earlier-failed = Impossible de restaurer cette disposition
-settings-workspace-from-catalog = Du Catalogue
+settings-workspace-from-catalog = Des Modules complémentaires
 settings-workspace-update-available = Mise à jour disponible
 settings-workspace-previous = La dernière application a remplacé { $name }. Il est gardé jusqu’à la prochaine.
 settings-workspace-previous-unnamed = La dernière application a remplacé un look sans nom. Il est gardé jusqu’à la prochaine.
@@ -5485,9 +5485,9 @@ canvas-weight-heavy-targets-following = Cibles de rendu : { $megapixels } mégap
 
 ## Catalog
 
-catalog-window-title = Catalogue
-menu-catalog = Catalogue
-keymap-open-catalog = Catalogue
+catalog-window-title = Modules complémentaires
+menu-catalog = Modules complémentaires
+keymap-open-catalog = Modules complémentaires
     .description = Parcourir les espaces de travail, moteurs de rendu, plugins et objets à installer
 catalog-placeholder = Chercher par nom, auteur, résumé ou étiquette
 catalog-tab-workspaces = Espaces de travail
@@ -5497,12 +5497,12 @@ catalog-tab-updates = Mises à jour
 catalog-kind-workspace = Espace de travail
 catalog-kind-plugin = Plugin
 catalog-kind-object = Objet
-catalog-loading = Chargement du catalogue...
-catalog-unreachable = Le catalogue est injoignable
-catalog-saved-copy = Le catalogue est injoignable, voici donc la copie enregistrée la dernière fois
+catalog-loading = Chargement des modules complémentaires...
+catalog-unreachable = Les modules complémentaires sont injoignables
+catalog-saved-copy = Les modules complémentaires sont injoignables, voici donc la copie enregistrée la dernière fois
 catalog-retry = Réessayer
 catalog-empty = Rien ici pour l'instant
-catalog-none = Rien dans le catalogue ne correspond à « { $text } »
+catalog-none = Rien dans les modules complémentaires ne correspond à « { $text } »
 catalog-more = Les { $shown } premiers sont affichés. Cherchez pour affiner.
 catalog-pick = Choisissez un paquet pour le voir ici
 catalog-by = par { $author }
@@ -5531,28 +5531,28 @@ catalog-tags = Étiquettes
 catalog-needs = Nécessite
 catalog-homepage = Site web
 catalog-notes = Dans cette version
-catalog-link-unknown = Le catalogue n'a aucun paquet nommé { $id }
+catalog-link-unknown = Les modules complémentaires n'ont aucun paquet nommé { $id }
 catalog-link-too-new = { $name } nécessite un rox plus récent que celui-ci
-catalog-why-no-connection = pas de connexion au serveur du catalogue
-catalog-why-timed-out = le serveur du catalogue a mis trop de temps à répondre
-catalog-why-refused = le serveur du catalogue a refusé la requête ({ $status })
-catalog-why-redirected = le serveur du catalogue a renvoyé une redirection, et rox n'en suit aucune ici
-catalog-why-too-large = la réponse du catalogue dépasse ce que rox accepte
-catalog-why-wrong-size = le téléchargement n'a pas la taille indiquée par le catalogue
-catalog-why-wrong-checksum = le téléchargement ne correspond pas à la somme de contrôle du catalogue
+catalog-why-no-connection = pas de connexion au serveur des modules complémentaires
+catalog-why-timed-out = le serveur des modules complémentaires a mis trop de temps à répondre
+catalog-why-refused = le serveur des modules complémentaires a refusé la requête ({ $status })
+catalog-why-redirected = le serveur des modules complémentaires a renvoyé une redirection, et rox n'en suit aucune ici
+catalog-why-too-large = la réponse du serveur des modules complémentaires dépasse ce que rox accepte
+catalog-why-wrong-size = le téléchargement n'a pas la taille indiquée par les modules complémentaires
+catalog-why-wrong-checksum = le téléchargement ne correspond pas à la somme de contrôle indiquée par les modules complémentaires
 catalog-why-cancelled = l'installation a été annulée
-catalog-why-unreadable = la réponse du catalogue est illisible ({ $detail })
-catalog-why-no-index = le catalogue n'est pas encore chargé
-catalog-why-no-package = le catalogue n'a aucun paquet nommé { $id }
+catalog-why-unreadable = la réponse du serveur des modules complémentaires est illisible ({ $detail })
+catalog-why-no-index = les modules complémentaires ne sont pas encore chargés
+catalog-why-no-package = les modules complémentaires n'ont aucun paquet nommé { $id }
 catalog-why-too-new = il faut rox v{ $version } ou plus récent
 catalog-why-busy = une autre installation est en cours
 catalog-why-not-package = le téléchargement n'est pas un paquet que rox sait lire ({ $detail })
 catalog-why-interrupted = l'installation s'est arrêtée avant la fin
 catalog-updates-chip = { $count ->
-    [one] { $count } mise à jour du catalogue
-   *[other] { $count } mises à jour du catalogue
+    [one] { $count } mise à jour des modules complémentaires
+   *[other] { $count } mises à jour des modules complémentaires
 }
-catalog-updates-chip-tip = Des versions plus récentes de ce qui a été installé depuis le catalogue
+catalog-updates-chip-tip = Des versions plus récentes de ce qui a été installé depuis les modules complémentaires
 
 canvas-look-hover = Au survol
 canvas-look-pressed = À l'appui
@@ -5655,7 +5655,7 @@ canvas-ease-ms = { $ms } ms
 
 catalog-tab-renderers = Moteurs de rendu
 catalog-kind-renderer = Moteur de rendu
-catalog-elsewhere = Le catalogue sur { $host }, choisi dans les réglages
+catalog-elsewhere = Les modules complémentaires sur { $host }, choisis dans les réglages
 catalog-downloading-from = { $done } sur { $total } depuis { $host }
 catalog-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
 catalog-installed-from-file = Installé depuis un fichier
@@ -5667,9 +5667,9 @@ catalog-tier-network-folders = Dans un bac à sable, utilise le réseau et vos d
 catalog-tier-unconfined = S'exécute avec vos droits
 catalog-tier-unknown = Ne dit pas s'il est dans un bac à sable
 catalog-tier-here = S'exécute ici avec vos droits
-catalog-runs = Comment il s'exécute, d'après ce catalogue
+catalog-runs = Comment il s'exécute, d'après ce serveur de modules complémentaires
 catalog-runs-card = Sa propre carte dit ce qu'il obtient sur cet ordinateur avant que vous l'activiez.
-catalog-runs-unknown = Le catalogue ne dit pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
+catalog-runs-unknown = Les modules complémentaires ne disent pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
 catalog-hosts = { $count ->
     [one] L'hôte qu'il nomme : { $hosts }
    *[other] Les { $count } hôtes qu'il nomme : { $hosts }
@@ -5710,8 +5710,8 @@ need-missing = { $kind ->
    *[plugin] Le plugin { $name } n'est pas installé
 }
 need-unlisted = { $kind ->
-    [renderer] Le moteur de rendu { $name } n'est pas installé, et le catalogue ne le propose pas
-   *[plugin] Le plugin { $name } n'est pas installé, et le catalogue ne le propose pas
+    [renderer] Le moteur de rendu { $name } n'est pas installé, et les modules complémentaires ne le proposent pas
+   *[plugin] Le plugin { $name } n'est pas installé, et les modules complémentaires ne le proposent pas
 }
 need-unknown = { $kind ->
     [renderer] Le moteur de rendu { $name } n'est pas installé
@@ -5723,7 +5723,7 @@ need-broken = { $name } ({ $kind }) ne se charge pas
 need-no-program = { $name } ({ $kind }) a besoin d'un programme introuvable
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Chercher dans le catalogue
+need-find = Chercher dans les modules complémentaires
 need-open-plugins = Ouvrir les réglages des plugins
 canvas-target-needs = Arrêté : { $need }
 canvas-target-last-words = { $reason }. Sa dernière sortie : { $words }
@@ -5736,10 +5736,10 @@ settings-plugins-standing-restarting = A quitté, redémarrage
 settings-plugins-renderer-last-words = Sa dernière sortie
 settings-plugins-card-ask-programs = Les programmes qu'il lance, hors des dossiers du système
 settings-plugins-card-programs-moved = Un programme qu'il lance se trouve à un autre chemin que lors de votre dernière activation.
-settings-application-section-catalog = Catalogue
-settings-application-catalog-address = Adresse du catalogue
-    .description = Là où la fenêtre du catalogue et sa recherche de mises à jour lisent. Laissez vide pour le catalogue de rox. Ce que vous avez installé depuis un catalogue n'est mis à jour que par celui-ci
-settings-application-catalog-address-refused = Une adresse https avec seulement un hôte, comme https://catalog.example.org
+settings-application-section-catalog = Modules complémentaires
+settings-application-catalog-address = Adresse des modules complémentaires
+    .description = Là où la fenêtre des modules complémentaires et sa recherche de mises à jour lisent. Laissez vide pour l'adresse de rox. Ce que vous avez installé depuis une adresse n'est mis à jour que par celle-ci
+settings-application-catalog-address-refused = Une adresse https avec seulement un hôte, comme https://addons.example.org
 track-info-scrobbles-need-account = Les compteurs de scrobbles apparaissent une fois un compte Last.fm connecté dans Réglages > { $page }
 track-info-scrobbles-need-lookups = Les compteurs de scrobbles demandent que Last.fm soit activé dans Réglages > { $page }
 lastfm-pro-required-own = Last.fm refuse votre clé d’API : le compte propriétaire d’une clé doit avoir un abonnement Last.fm Pro. Le scrobbling fonctionne toujours. Les titres aimés, l’import de l’historique d’écoute, les infos d’artiste et les compteurs de scrobbles restent vides tant que ce compte n’a pas Pro

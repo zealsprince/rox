@@ -294,17 +294,17 @@ nothing: the apply confirm, the Plugins page or an object's place follows in the
 window, as it would for a double-click, so an object with nothing to review is placed
 at once and one with something to review shows the place confirm. An update of an
 object is offered the same way, as a new copy. With `"replace": true`, an update of a
-workspace or an object does what the catalog window's Replace does: the new file goes
+workspace or an object does what the Add-ons window's Replace does: the new file goes
 over the one the record names and keeps its name. A record naming anything but a plain
 file in that kind's folder keeps both instead, and the log says why. Without it, an
 update keeps both, as Keep Both does. `updates` lists the packages on record whose
 index hash has moved, including one whose file was deleted by hand, with `asks` true
 where the window offers Replace and Keep Both. `chip` answers how many of those the
 menubar's updates chip shows (the ones not dismissed), and `cancel` stops the install
-in flight. A `refresh` lands the way the launch check's does: an open catalog window
+in flight. A `refresh` lands the way the launch check's does: an open Add-ons window
 reloads and the chip follows the new index. A debug build started with
-`ROX_CATALOG_ORIGIN=http://127.0.0.1:<port>` reads the catalog from a local static
-server instead of the compiled-in `https://catalogue.rox.music`.
+`ROX_CATALOG_ORIGIN=http://127.0.0.1:<port>` reads Add-ons from a local static
+server instead of the compiled-in `https://addons.rox.music`.
 
 `subscribe` enrols the connection in pushed frames. They arrive on the same
 connection as `event.track`, `event.playback`, and `event.queue` objects with a

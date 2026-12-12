@@ -1188,7 +1188,7 @@ palette-role-gridline = Gridline
 ## Settings: application
 
 settings-application-check-updates = Check for Updates
-    .description = Once a day when rox starts, look for a newer rox and for newer versions of what you installed from the catalog; the About window checks now either way
+    .description = Once a day when rox starts, look for a newer rox and for newer versions of what you installed from Add-ons; the About window checks now either way
 settings-application-prerelease-updates = Include Release Candidates
     .description = Offer release candidates, the previews published ahead of a release for testing; a candidate build always sees the next one either way
 settings-application-download-updates = Download Updates
@@ -2284,13 +2284,13 @@ workspace-apply-body = This replaces the whole look: layouts, palette, appearanc
 workspace-apply-imported-body = It's saved to your workspaces. Applying it now replaces the whole look: layouts, palette, appearance.
 workspace-apply-updated-versions = Version { $from } to { $to }
 workspace-apply-updated-version = Now version { $to }
-workspace-apply-updated-body = The update is saved over your copy from the Catalog. Applying it now replaces the whole look: layouts, palette, appearance. Restore Previous Look brings back the one you have now.
+workspace-apply-updated-body = The update is saved over your copy from Add-ons. Applying it now replaces the whole look: layouts, palette, appearance. Restore Previous Look brings back the one you have now.
 workspace-applied-title = Applied "{ $name }"
 workspace-restored-title = Restored "{ $name }"
 workspace-applied-body = The look it replaced is kept until the next apply.
 workspace-restore-previous = Restore Previous Look
 workspace-restore-earlier-failed = Couldn't restore that layout
-settings-workspace-from-catalog = From the Catalog
+settings-workspace-from-catalog = From Add-ons
 settings-workspace-update-available = Update Available
 settings-workspace-previous = The last apply replaced { $name }. It's kept until the next one.
 settings-workspace-previous-unnamed = The last apply replaced an unnamed look. It's kept until the next one.
@@ -5508,9 +5508,9 @@ canvas-weight-heavy-targets-following = Render targets: { $megapixels } megapixe
 
 ## Catalog
 
-catalog-window-title = Catalog
-menu-catalog = Catalog
-keymap-open-catalog = Catalog
+catalog-window-title = Add-ons
+menu-catalog = Add-ons
+keymap-open-catalog = Add-ons
     .description = Browse workspaces, renderers, plugins and objects to install
 catalog-placeholder = Search by name, author, summary or tag
 catalog-tab-workspaces = Workspaces
@@ -5520,12 +5520,12 @@ catalog-tab-updates = Updates
 catalog-kind-workspace = Workspace
 catalog-kind-plugin = Plugin
 catalog-kind-object = Object
-catalog-loading = Loading the catalog...
-catalog-unreachable = Couldn't reach the catalog
-catalog-saved-copy = Couldn't reach the catalog, so this is the copy saved last time
+catalog-loading = Loading add-ons...
+catalog-unreachable = Couldn't reach Add-ons
+catalog-saved-copy = Couldn't reach Add-ons, so this is the copy saved last time
 catalog-retry = Retry
 catalog-empty = Nothing here yet
-catalog-none = Nothing in the catalog matches "{ $text }"
+catalog-none = Nothing in Add-ons matches "{ $text }"
 catalog-more = Showing the first { $shown }. Search to narrow it down.
 catalog-pick = Pick a package to see it here
 catalog-by = by { $author }
@@ -5554,28 +5554,28 @@ catalog-tags = Tags
 catalog-needs = Needs
 catalog-homepage = Homepage
 catalog-notes = In this version
-catalog-link-unknown = The catalog has no package called { $id }
+catalog-link-unknown = There's no package called { $id } in Add-ons
 catalog-link-too-new = { $name } needs a newer rox than this one
-catalog-why-no-connection = no connection to the catalog server
-catalog-why-timed-out = the catalog server took too long to answer
-catalog-why-refused = the catalog server refused the request ({ $status })
-catalog-why-redirected = the catalog server sent a redirect, and rox doesn't follow one here
-catalog-why-too-large = the catalog's answer is larger than rox accepts
-catalog-why-wrong-size = the download wasn't the size the catalog lists
-catalog-why-wrong-checksum = the download didn't match the catalog's checksum
+catalog-why-no-connection = no connection to the Add-ons server
+catalog-why-timed-out = the Add-ons server took too long to answer
+catalog-why-refused = the Add-ons server refused the request ({ $status })
+catalog-why-redirected = the Add-ons server sent a redirect, and rox doesn't follow one here
+catalog-why-too-large = the answer from Add-ons is larger than rox accepts
+catalog-why-wrong-size = the download wasn't the size Add-ons lists
+catalog-why-wrong-checksum = the download didn't match the checksum Add-ons lists
 catalog-why-cancelled = the install was cancelled
-catalog-why-unreadable = the catalog's answer doesn't read ({ $detail })
-catalog-why-no-index = the catalog hasn't loaded yet
-catalog-why-no-package = the catalog has no package called { $id }
+catalog-why-unreadable = the answer from Add-ons doesn't read ({ $detail })
+catalog-why-no-index = Add-ons hasn't loaded yet
+catalog-why-no-package = there's no package called { $id } in Add-ons
 catalog-why-too-new = it needs rox v{ $version } or newer
 catalog-why-busy = another install is still running
 catalog-why-not-package = the download isn't a package rox can read ({ $detail })
 catalog-why-interrupted = the install stopped before it finished
 catalog-updates-chip = { $count ->
-    [one] { $count } Catalog Update
-   *[other] { $count } Catalog Updates
+    [one] { $count } Add-on Update
+   *[other] { $count } Add-on Updates
 }
-catalog-updates-chip-tip = Newer versions of what you installed from the catalog
+catalog-updates-chip-tip = Newer versions of what you installed from Add-ons
 
 ## Hover and pressed looks on canvas click items, time routes and route curves.
 
@@ -5680,7 +5680,7 @@ canvas-ease-ms = { $ms } ms
 
 catalog-tab-renderers = Renderers
 catalog-kind-renderer = Renderer
-catalog-elsewhere = The catalog at { $host }, set in Settings
+catalog-elsewhere = Add-ons at { $host }, set in Settings
 catalog-downloading-from = { $done } of { $total } from { $host }
 catalog-install-failed-from = Couldn't install from { $host }: { $reason }
 catalog-installed-from-file = Installed from a file
@@ -5692,9 +5692,9 @@ catalog-tier-network-folders = Sandboxed, uses the network and your folders
 catalog-tier-unconfined = Runs with your permissions
 catalog-tier-unknown = Doesn't say whether it's sandboxed
 catalog-tier-here = Runs with your permissions here
-catalog-runs = How it runs, as this catalog lists it
+catalog-runs = How it runs, as this Add-ons server lists it
 catalog-runs-card = Its own card says what it gets on this computer before you switch it on.
-catalog-runs-unknown = The catalog doesn't say whether it runs in the sandbox, so rox lists it with the ones that run with your permissions.
+catalog-runs-unknown = Add-ons doesn't say whether it runs in the sandbox, so rox lists it with the ones that run with your permissions.
 catalog-hosts = { $count ->
     [one] The host it names: { $hosts }
    *[other] The { $count } hosts it names: { $hosts }
@@ -5735,8 +5735,8 @@ need-missing = { $kind ->
    *[plugin] The plugin { $name } isn't installed
 }
 need-unlisted = { $kind ->
-    [renderer] The renderer { $name } isn't installed, and the catalog doesn't list it
-   *[plugin] The plugin { $name } isn't installed, and the catalog doesn't list it
+    [renderer] The renderer { $name } isn't installed, and Add-ons doesn't list it
+   *[plugin] The plugin { $name } isn't installed, and Add-ons doesn't list it
 }
 need-unknown = { $kind ->
     [renderer] The renderer { $name } isn't installed
@@ -5748,7 +5748,7 @@ need-broken = { $name } ({ $kind }) doesn't load
 need-no-program = { $name } ({ $kind }) needs a program that isn't found
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Find in Catalog
+need-find = Find in Add-ons
 need-open-plugins = Open Plugins Settings
 canvas-target-needs = Stopped: { $need }
 canvas-target-last-words = { $reason }. It last wrote: { $words }
@@ -5761,10 +5761,10 @@ settings-plugins-standing-restarting = Quit, starting again
 settings-plugins-renderer-last-words = It last wrote
 settings-plugins-card-ask-programs = The programs it runs, outside the system's folders
 settings-plugins-card-programs-moved = A program it runs is at another path than when you last switched it on.
-settings-application-section-catalog = Catalog
-settings-application-catalog-address = Catalog Address
-    .description = Where the Catalog window and its update check read from. Leave it empty for rox's own catalog. What you installed from one catalog only gets updates from that one
-settings-application-catalog-address-refused = An https address with only a host, like https://catalog.example.org
+settings-application-section-catalog = Add-ons
+settings-application-catalog-address = Add-ons Address
+    .description = Where the Add-ons window and its update check read from. Leave it empty for rox's own address. What you installed from one address only gets updates from that one
+settings-application-catalog-address-refused = An https address with only a host, like https://addons.example.org
 track-info-scrobbles-need-account = Scrobble counts show once a Last.fm account is connected under Settings > { $page }
 track-info-scrobbles-need-lookups = Scrobble counts need Last.fm switched on under Settings > { $page }
 lastfm-pro-required-own = Last.fm is refusing your API key: the account that owns a key needs a Last.fm Pro subscription. Scrobbling still works. Loved tracks, the play history import, artist info and scrobble counts stay empty until that account has Pro

@@ -1186,7 +1186,7 @@ palette-role-gridline = Линия сетки
 
 ## Settings: application
 settings-application-check-updates = Проверять обновления
-    .description = Раз в день при запуске rox искать более новый выпуск rox и новые версии того, что установлено из каталога; окно «О программе» проверяет прямо сейчас в любом случае
+    .description = Раз в день при запуске rox искать более новый выпуск rox и новые версии того, что установлено из дополнений; окно «О программе» проверяет прямо сейчас в любом случае
 settings-application-prerelease-updates = Предлагать кандидаты в выпуски
     .description = Предлагать и кандидаты в выпуски, предварительные сборки, которые выходят перед выпуском для проверки; сборка-кандидат видит следующую в любом случае
 settings-application-download-updates = Скачивать обновления
@@ -2258,13 +2258,13 @@ workspace-apply-body = Это заменит весь внешний вид: м�
 workspace-apply-imported-body = Оно сохранено в ваши рабочие пространства. Применение прямо сейчас заменит весь внешний вид: макеты, палитру, оформление.
 workspace-apply-updated-versions = Версия { $from } → { $to }
 workspace-apply-updated-version = Теперь версия { $to }
-workspace-apply-updated-body = Обновление сохранено поверх вашей копии из каталога. Если применить его сейчас, оно заменит весь вид: раскладки, палитру, оформление. «Вернуть прежний вид» вернёт тот, что у вас сейчас.
+workspace-apply-updated-body = Обновление сохранено поверх вашей копии из дополнений. Если применить его сейчас, оно заменит весь вид: раскладки, палитру, оформление. «Вернуть прежний вид» вернёт тот, что у вас сейчас.
 workspace-applied-title = Применено «{ $name }»
 workspace-restored-title = Возвращено «{ $name }»
 workspace-applied-body = Заменённый вид хранится до следующего применения.
 workspace-restore-previous = Вернуть прежний вид
 workspace-restore-earlier-failed = Не удалось вернуть этот макет
-settings-workspace-from-catalog = Из каталога
+settings-workspace-from-catalog = Из дополнений
 settings-workspace-update-available = Есть обновление
 settings-workspace-previous = Последнее применение заменило «{ $name }». Он хранится до следующего.
 settings-workspace-previous-unnamed = Последнее применение заменило вид без названия. Он хранится до следующего.
@@ -5476,9 +5476,9 @@ canvas-weight-heavy-targets-following = Цели рендера: { $megapixels }
 
 ## Catalog
 
-catalog-window-title = Каталог
-menu-catalog = Каталог
-keymap-open-catalog = Каталог
+catalog-window-title = Дополнения
+menu-catalog = Дополнения
+keymap-open-catalog = Дополнения
     .description = Рабочие пространства, рендереры, плагины и объекты для установки
 catalog-placeholder = Поиск по названию, автору, описанию или тегу
 catalog-tab-workspaces = Рабочие пространства
@@ -5488,12 +5488,12 @@ catalog-tab-updates = Обновления
 catalog-kind-workspace = Рабочее пространство
 catalog-kind-plugin = Плагин
 catalog-kind-object = Объект
-catalog-loading = Загрузка каталога...
-catalog-unreachable = Не удалось связаться с каталогом
-catalog-saved-copy = Не удалось связаться с каталогом, поэтому это копия, сохранённая в прошлый раз
+catalog-loading = Загрузка дополнений...
+catalog-unreachable = Не удалось связаться с сервером дополнений
+catalog-saved-copy = Не удалось связаться с сервером дополнений, поэтому это копия, сохранённая в прошлый раз
 catalog-retry = Повторить
 catalog-empty = Здесь пока ничего нет
-catalog-none = В каталоге ничего не найдено по запросу «{ $text }»
+catalog-none = В дополнениях ничего не найдено по запросу «{ $text }»
 catalog-more = Показаны первые { $shown }. Уточните поиск.
 catalog-pick = Выберите пакет, чтобы увидеть его здесь
 catalog-by = автор { $author }
@@ -5522,30 +5522,30 @@ catalog-tags = Теги
 catalog-needs = Требует
 catalog-homepage = Сайт
 catalog-notes = В этой версии
-catalog-link-unknown = В каталоге нет пакета { $id }
+catalog-link-unknown = В дополнениях нет пакета { $id }
 catalog-link-too-new = Для { $name } нужна более новая версия rox
-catalog-why-no-connection = нет соединения с сервером каталога
-catalog-why-timed-out = сервер каталога слишком долго не отвечал
-catalog-why-refused = сервер каталога отклонил запрос ({ $status })
-catalog-why-redirected = сервер каталога прислал перенаправление, а rox здесь перенаправлениям не следует
-catalog-why-too-large = ответ каталога больше, чем принимает rox
-catalog-why-wrong-size = размер загрузки не совпадает с указанным в каталоге
-catalog-why-wrong-checksum = загрузка не совпадает с контрольной суммой из каталога
+catalog-why-no-connection = нет соединения с сервером дополнений
+catalog-why-timed-out = сервер дополнений слишком долго не отвечал
+catalog-why-refused = сервер дополнений отклонил запрос ({ $status })
+catalog-why-redirected = сервер дополнений прислал перенаправление, а rox здесь перенаправлениям не следует
+catalog-why-too-large = ответ сервера дополнений больше, чем принимает rox
+catalog-why-wrong-size = размер загрузки не совпадает с указанным в дополнениях
+catalog-why-wrong-checksum = загрузка не совпадает с контрольной суммой из дополнений
 catalog-why-cancelled = установка отменена
-catalog-why-unreadable = ответ каталога не читается ({ $detail })
-catalog-why-no-index = каталог ещё не загружен
-catalog-why-no-package = в каталоге нет пакета { $id }
+catalog-why-unreadable = ответ сервера дополнений не читается ({ $detail })
+catalog-why-no-index = дополнения ещё не загружены
+catalog-why-no-package = в дополнениях нет пакета { $id }
 catalog-why-too-new = нужен rox v{ $version } или новее
 catalog-why-busy = ещё идёт другая установка
 catalog-why-not-package = загрузка не является пакетом, который rox может прочитать ({ $detail })
 catalog-why-interrupted = установка остановилась, не завершившись
 catalog-updates-chip = { $count ->
-    [one] { $count } обновление каталога
-    [few] { $count } обновления каталога
-    [many] { $count } обновлений каталога
-   *[other] { $count } обновления каталога
+    [one] { $count } обновление дополнений
+    [few] { $count } обновления дополнений
+    [many] { $count } обновлений дополнений
+   *[other] { $count } обновления дополнений
 }
-catalog-updates-chip-tip = Новые версии того, что установлено из каталога
+catalog-updates-chip-tip = Новые версии того, что установлено из дополнений
 
 canvas-look-hover = При наведении
 canvas-look-pressed = При нажатии
@@ -5649,7 +5649,7 @@ canvas-ease-ms = { $ms } мс
 
 catalog-tab-renderers = Рендереры
 catalog-kind-renderer = Рендерер
-catalog-elsewhere = Каталог на { $host }, задан в настройках
+catalog-elsewhere = Дополнения на { $host }, заданы в настройках
 catalog-downloading-from = { $done } из { $total } с { $host }
 catalog-install-failed-from = Не удалось установить с { $host }: { $reason }
 catalog-installed-from-file = Установлено из файла
@@ -5661,9 +5661,9 @@ catalog-tier-network-folders = В песочнице, пользуется се�
 catalog-tier-unconfined = Работает с вашими правами
 catalog-tier-unknown = Не сообщает, в песочнице ли он
 catalog-tier-here = Здесь работает с вашими правами
-catalog-runs = Как он работает, по данным этого каталога
+catalog-runs = Как он работает, по данным этого сервера дополнений
 catalog-runs-card = Его собственная карточка скажет, что он получит на этом компьютере, прежде чем вы его включите.
-catalog-runs-unknown = Каталог не сообщает, работает ли он в песочнице, поэтому rox показывает его вместе с теми, что работают с вашими правами.
+catalog-runs-unknown = Дополнения не сообщают, работает ли он в песочнице, поэтому rox показывает его вместе с теми, что работают с вашими правами.
 catalog-hosts = { $count ->
     [one] Он называет { $count } хост: { $hosts }
     [few] Он называет { $count } хоста: { $hosts }
@@ -5714,8 +5714,8 @@ need-missing = { $kind ->
    *[plugin] Плагин { $name } не установлен
 }
 need-unlisted = { $kind ->
-    [renderer] Рендерер { $name } не установлен, и в каталоге его нет
-   *[plugin] Плагин { $name } не установлен, и в каталоге его нет
+    [renderer] Рендерер { $name } не установлен, и в дополнениях его нет
+   *[plugin] Плагин { $name } не установлен, и в дополнениях его нет
 }
 need-unknown = { $kind ->
     [renderer] Рендерер { $name } не установлен
@@ -5727,7 +5727,7 @@ need-broken = { $name } ({ $kind }) не загружается
 need-no-program = { $name } ({ $kind }) нужна программа, которая не найдена
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Найти в каталоге
+need-find = Найти в дополнениях
 need-open-plugins = Открыть настройки плагинов
 canvas-target-needs = Остановлен: { $need }
 canvas-target-last-words = { $reason }. Последний вывод: { $words }
@@ -5742,10 +5742,10 @@ settings-plugins-standing-restarting = Завершился, запускает�
 settings-plugins-renderer-last-words = Последний вывод
 settings-plugins-card-ask-programs = Программы, которые он запускает, вне системных папок
 settings-plugins-card-programs-moved = Программа, которую он запускает, находится по другому пути, чем при последнем включении.
-settings-application-section-catalog = Каталог
-settings-application-catalog-address = Адрес каталога
-    .description = Откуда читают окно каталога и его проверка обновлений. Оставьте пустым для собственного каталога rox. Установленное из одного каталога получает обновления только из него
-settings-application-catalog-address-refused = Адрес https только с хостом, например https://catalog.example.org
+settings-application-section-catalog = Дополнения
+settings-application-catalog-address = Адрес дополнений
+    .description = Откуда читают окно дополнений и его проверка обновлений. Оставьте пустым для собственного адреса rox. Установленное с одного адреса получает обновления только с него
+settings-application-catalog-address-refused = Адрес https только с хостом, например https://addons.example.org
 track-info-scrobbles-need-account = Счётчики скробблов появятся, когда в «Настройки > { $page }» будет подключён аккаунт Last.fm
 track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»
 lastfm-pro-required-own = Last.fm отклоняет ваш API-ключ: аккаунту, которому принадлежит ключ, нужна подписка Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока у этого аккаунта нет Pro

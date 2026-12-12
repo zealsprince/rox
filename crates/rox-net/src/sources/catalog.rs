@@ -79,7 +79,7 @@ impl Origin {
 
     pub fn resolve(&self, path: &str) -> Result<String, String> {
         if !plain_path(path) {
-            return Err("the catalog named a path that isn't a plain relative one".into());
+            return Err("Add-ons named a path that isn't a plain relative one".into());
         }
 
         Ok(format!("{}/v1/{path}", self.0))
@@ -422,10 +422,10 @@ struct RawRecord {
 
 pub fn parse_index(text: &str) -> Result<Index, String> {
     let raw: RawIndex =
-        serde_json::from_str(text).map_err(|e| format!("the catalog index doesn't read: {e}"))?;
+        serde_json::from_str(text).map_err(|e| format!("the add-ons index doesn't read: {e}"))?;
     if raw.version != INDEX_VERSION {
         return Err(format!(
-            "the catalog index is version {}, not {INDEX_VERSION}",
+            "the add-ons index is version {}, not {INDEX_VERSION}",
             raw.version
         ));
     }
@@ -798,7 +798,7 @@ fn read_capped(response: ureq::Response, cap: u64) -> Result<(String, Vec<u8>), 
 
 fn text((_, bytes): (String, Vec<u8>)) -> Result<String, Failure> {
     String::from_utf8(bytes)
-        .map_err(|_| Failure::Unreadable("the catalog's answer isn't UTF-8".into()))
+        .map_err(|_| Failure::Unreadable("the answer from Add-ons isn't UTF-8".into()))
 }
 
 fn resolved(origin: &Origin, path: &str) -> Result<String, Failure> {
@@ -815,7 +815,7 @@ pub fn fetch_index(origin: &Origin) -> Result<Index, Failure> {
 
 pub fn fetch_record(origin: &Origin, kind: Kind, id: &str) -> Result<Record, Failure> {
     let Some(key) = kind.key().filter(|_| is_slug(id)) else {
-        return Err(Failure::Other("that isn't a catalog id".into()));
+        return Err(Failure::Other("that isn't an add-on id".into()));
     };
 
     let url = resolved(origin, &record_path(key, id))?;

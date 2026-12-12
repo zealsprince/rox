@@ -1133,7 +1133,7 @@ palette-role-gridline = 目盛り線
 
 ## Settings: application
 settings-application-check-updates = 更新を確認
-    .description = rox の起動時に一日一度、rox の新しいリリースと、カタログから入れたものの新しいバージョンを探す。バージョン情報のウィンドウはどちらにせよその場で確認する
+    .description = rox の起動時に一日一度、rox の新しいリリースと、アドオンから入れたものの新しいバージョンを探す。バージョン情報のウィンドウはどちらにせよその場で確認する
 settings-application-prerelease-updates = リリース候補も含める
     .description = リリース前にテスト用として公開されるリリース候補も候補に入れる。候補版のビルドはどちらにせよ次の候補を見つける
 settings-application-download-updates = 更新をダウンロード
@@ -2168,13 +2168,13 @@ workspace-apply-body = 見た目がまるごと置き換わります。レイア
 workspace-apply-imported-body = ワークスペースに保存されました。今これを適用すると、見た目がまるごと置き換わります。レイアウト、パレット、外観。
 workspace-apply-updated-versions = バージョン { $from } から { $to } へ
 workspace-apply-updated-version = バージョン { $to } になりました
-workspace-apply-updated-body = 更新はカタログから入れたコピーに上書き保存されました。今適用すると、レイアウト、パレット、外観を含む見た目全体が置き換わります。「前の見た目に戻す」で今の見た目に戻せます。
+workspace-apply-updated-body = 更新はアドオンから入れたコピーに上書き保存されました。今適用すると、レイアウト、パレット、外観を含む見た目全体が置き換わります。「前の見た目に戻す」で今の見た目に戻せます。
 workspace-applied-title = "{ $name }" を適用しました
 workspace-restored-title = "{ $name }" に戻しました
 workspace-applied-body = 置き換えた見た目は次に適用するまで残ります。
 workspace-restore-previous = 前の見た目に戻す
 workspace-restore-earlier-failed = そのレイアウトに戻せませんでした
-settings-workspace-from-catalog = カタログから
+settings-workspace-from-catalog = アドオンから
 settings-workspace-update-available = 更新あり
 settings-workspace-previous = 前回の適用で { $name } を置き換えました。次の適用まで残ります。
 settings-workspace-previous-unnamed = 前回の適用で名前のない見た目を置き換えました。次の適用まで残ります。
@@ -5202,9 +5202,9 @@ canvas-weight-heavy-targets-following = レンダーターゲット: { $megapixe
 
 ## Catalog
 
-catalog-window-title = カタログ
-menu-catalog = カタログ
-keymap-open-catalog = カタログ
+catalog-window-title = アドオン
+menu-catalog = アドオン
+keymap-open-catalog = アドオン
     .description = インストールできるワークスペース、レンダラー、プラグイン、オブジェクトを見る
 catalog-placeholder = 名前、作者、概要、タグで検索
 catalog-tab-workspaces = ワークスペース
@@ -5214,12 +5214,12 @@ catalog-tab-updates = 更新
 catalog-kind-workspace = ワークスペース
 catalog-kind-plugin = プラグイン
 catalog-kind-object = オブジェクト
-catalog-loading = カタログを読み込み中...
-catalog-unreachable = カタログに接続できませんでした
-catalog-saved-copy = カタログに接続できなかったため、前回保存したコピーを表示しています
+catalog-loading = アドオンを読み込み中...
+catalog-unreachable = アドオンに接続できませんでした
+catalog-saved-copy = アドオンに接続できなかったため、前回保存したコピーを表示しています
 catalog-retry = 再試行
 catalog-empty = まだ何もありません
-catalog-none = カタログに「{ $text }」に一致するものはありません
+catalog-none = アドオンに「{ $text }」に一致するものはありません
 catalog-more = 最初の { $shown } 件を表示しています。検索で絞り込めます。
 catalog-pick = パッケージを選ぶとここに表示されます
 catalog-by = 作者 { $author }
@@ -5248,27 +5248,27 @@ catalog-tags = タグ
 catalog-needs = 必要なもの
 catalog-homepage = ホームページ
 catalog-notes = このバージョンの内容
-catalog-link-unknown = カタログに { $id } というパッケージはありません
+catalog-link-unknown = アドオンに { $id } というパッケージはありません
 catalog-link-too-new = { $name } にはこれより新しい rox が必要です
-catalog-why-no-connection = カタログのサーバーに接続できません
-catalog-why-timed-out = カタログのサーバーの応答が遅すぎました
-catalog-why-refused = カタログのサーバーがリクエストを拒否しました ({ $status })
-catalog-why-redirected = カタログのサーバーがリダイレクトを返しましたが、rox はここではリダイレクトに従いません
-catalog-why-too-large = カタログの応答が rox の受け付けるサイズを超えています
-catalog-why-wrong-size = ダウンロードのサイズがカタログの示すサイズと違います
-catalog-why-wrong-checksum = ダウンロードがカタログのチェックサムと一致しません
+catalog-why-no-connection = アドオンのサーバーに接続できません
+catalog-why-timed-out = アドオンのサーバーの応答が遅すぎました
+catalog-why-refused = アドオンのサーバーがリクエストを拒否しました ({ $status })
+catalog-why-redirected = アドオンのサーバーがリダイレクトを返しましたが、rox はここではリダイレクトに従いません
+catalog-why-too-large = アドオンのサーバーの応答が rox の受け付けるサイズを超えています
+catalog-why-wrong-size = ダウンロードのサイズがアドオンの示すサイズと違います
+catalog-why-wrong-checksum = ダウンロードがアドオンに載っているチェックサムと一致しません
 catalog-why-cancelled = インストールはキャンセルされました
-catalog-why-unreadable = カタログの応答を読み取れません ({ $detail })
-catalog-why-no-index = カタログがまだ読み込まれていません
-catalog-why-no-package = カタログに { $id } というパッケージはありません
+catalog-why-unreadable = アドオンのサーバーの応答を読み取れません ({ $detail })
+catalog-why-no-index = アドオンがまだ読み込まれていません
+catalog-why-no-package = アドオンに { $id } というパッケージはありません
 catalog-why-too-new = rox v{ $version } 以降が必要です
 catalog-why-busy = 別のインストールがまだ実行中です
 catalog-why-not-package = ダウンロードは rox が読めるパッケージではありません ({ $detail })
 catalog-why-interrupted = インストールは完了する前に止まりました
 catalog-updates-chip = { $count ->
-   *[other] カタログの更新 { $count } 件
+   *[other] アドオンの更新 { $count } 件
 }
-catalog-updates-chip-tip = カタログから入れたものの新しいバージョン
+catalog-updates-chip-tip = アドオンから入れたものの新しいバージョン
 
 canvas-look-hover = ポインターを重ねたとき
 canvas-look-pressed = 押したとき
@@ -5368,7 +5368,7 @@ canvas-ease-ms = { $ms } ミリ秒
 
 catalog-tab-renderers = レンダラー
 catalog-kind-renderer = レンダラー
-catalog-elsewhere = { $host } のカタログ (設定で指定)
+catalog-elsewhere = { $host } のアドオン (設定で指定)
 catalog-downloading-from = { $host } から { $total } 中 { $done }
 catalog-install-failed-from = { $host } からインストールできませんでした: { $reason }
 catalog-installed-from-file = ファイルからインストール済み
@@ -5380,9 +5380,9 @@ catalog-tier-network-folders = サンドボックス内、ネットワークと�
 catalog-tier-unconfined = あなたの権限で動く
 catalog-tier-unknown = サンドボックス内かどうか書かれていません
 catalog-tier-here = ここではあなたの権限で動く
-catalog-runs = このカタログに載っている動き方
+catalog-runs = このアドオンのサーバーに載っている動き方
 catalog-runs-card = このコンピューターで何を受け取るかは、オンにする前にそのもの自身のカードに出ます。
-catalog-runs-unknown = カタログにはサンドボックスで動くかどうか書かれていないため、rox はあなたの権限で動くものと一緒に並べています。
+catalog-runs-unknown = アドオンにはサンドボックスで動くかどうか書かれていないため、rox はあなたの権限で動くものと一緒に並べています。
 catalog-hosts = { $count ->
    *[other] 名前を挙げているホスト { $count } 件: { $hosts }
 }
@@ -5418,8 +5418,8 @@ need-missing = { $kind ->
    *[plugin] プラグイン { $name } はインストールされていません
 }
 need-unlisted = { $kind ->
-    [renderer] レンダラー { $name } はインストールされておらず、カタログにも載っていません
-   *[plugin] プラグイン { $name } はインストールされておらず、カタログにも載っていません
+    [renderer] レンダラー { $name } はインストールされておらず、アドオンにも載っていません
+   *[plugin] プラグイン { $name } はインストールされておらず、アドオンにも載っていません
 }
 need-unknown = { $kind ->
     [renderer] レンダラー { $name } はインストールされていません
@@ -5431,7 +5431,7 @@ need-broken = { $name } ({ $kind }) を読み込めません
 need-no-program = { $name } ({ $kind }) に必要なプログラムが見つかりません
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = カタログで探す
+need-find = アドオンで探す
 need-open-plugins = プラグインの設定を開く
 canvas-target-needs = 停止: { $need }
 canvas-target-last-words = { $reason }。最後の出力: { $words }
@@ -5443,10 +5443,10 @@ settings-plugins-standing-restarting = 終了したため、再起動してい�
 settings-plugins-renderer-last-words = 最後の出力
 settings-plugins-card-ask-programs = システムのフォルダー外にある、実行するプログラム
 settings-plugins-card-programs-moved = 実行するプログラムが、前回オンにしたときとは別のパスにあります。
-settings-application-section-catalog = カタログ
-settings-application-catalog-address = カタログのアドレス
-    .description = カタログのウィンドウと更新の確認が読み込む場所です。空にすると rox 自身のカタログを使います。あるカタログからインストールしたものは、そのカタログからのみ更新されます
-settings-application-catalog-address-refused = https://catalog.example.org のような、ホストだけの https アドレス
+settings-application-section-catalog = アドオン
+settings-application-catalog-address = アドオンのアドレス
+    .description = アドオンのウィンドウと更新の確認が読み込む場所です。空にすると rox 自身のアドレスを使います。あるアドレスからインストールしたものは、そのアドレスからのみ更新されます
+settings-application-catalog-address-refused = https://addons.example.org のような、ホストだけの https アドレス
 track-info-scrobbles-need-account = Scrobble 数は、設定 > { $page } で Last.fm アカウントを接続すると表示されます
 track-info-scrobbles-need-lookups = Scrobble 数には、設定 > { $page } で Last.fm をオンにする必要があります
 lastfm-pro-required-own = Last.fm があなたの API キーを拒否しています。キーを所有するアカウントには Last.fm Pro のサブスクリプションが必要です。Scrobble は引き続き動作します。そのアカウントが Pro になるまで、Love したトラック、再生履歴のインポート、アーティスト情報、Scrobble 数は空のままです

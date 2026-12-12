@@ -22,7 +22,7 @@ usage: rox --check <file> [--since <older file>] [--previews <dir>]
 --check reads a .roxp, .roxr, .roxw or .roxo the way rox's own import does and
 prints what it found as JSON. --since words the consent card as an update
 from the older file. --previews writes the pictures that passed into a new
-folder. --check-catalog reads <site dir>/v1/ with rox's catalog parser.
+folder. --check-catalog reads <site dir>/v1/ with rox's Add-ons parser.
 Exit 0 passes, 1 is refused, 2 is a usage error.";
 
 const FULL_ABI: u32 = 6;
@@ -916,7 +916,7 @@ fn check_published(root: &Path, file: &str, bytes: u64, sha256: &str) -> Result<
     let (found, hash) = measure(&root.join(file))?;
     if found != bytes {
         return Err(format!(
-            "{file} is {found} bytes, and the catalog says {bytes}"
+            "{file} is {found} bytes, and Add-ons lists {bytes}"
         ));
     }
     if hash != sha256 {

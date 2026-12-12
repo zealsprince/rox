@@ -317,7 +317,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             need.words,
-            "The renderer gone isn't installed, and the catalog doesn't list it"
+            "The renderer gone isn't installed, and Add-ons doesn't list it"
         );
         assert_eq!(need.act, None);
 

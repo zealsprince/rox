@@ -1133,7 +1133,7 @@ palette-role-gridline = 网格线
 
 ## Settings: application
 settings-application-check-updates = 检查更新
-    .description = rox 启动时每天查一次有没有新版本的 rox，以及从目录安装的内容有没有新版本；不管开不开，“关于”窗口都会当场检查
+    .description = rox 启动时每天查一次有没有新版本的 rox，以及从附加组件安装的内容有没有新版本；不管开不开，“关于”窗口都会当场检查
 settings-application-prerelease-updates = 包含候选版本
     .description = 也提供候选版本，也就是正式发布前放出来供测试的预览版；候选版本的构建不管开不开都会看到下一个
 settings-application-download-updates = 下载更新
@@ -2168,13 +2168,13 @@ workspace-apply-body = 这会替换整套外观：布局、调色板、外观设
 workspace-apply-imported-body = 它已经保存到你的工作区里。现在应用会替换整套外观：布局、调色板、外观设置。
 workspace-apply-updated-versions = 版本 { $from } 更新为 { $to }
 workspace-apply-updated-version = 现为版本 { $to }
-workspace-apply-updated-body = 更新已保存到你从目录安装的副本上。现在应用会替换整个外观：布局、调色板、外观设置。“恢复之前的外观”可以找回你现在的外观。
+workspace-apply-updated-body = 更新已保存到你从附加组件安装的副本上。现在应用会替换整个外观：布局、调色板、外观设置。“恢复之前的外观”可以找回你现在的外观。
 workspace-applied-title = 已应用“{ $name }”
 workspace-restored-title = 已恢复“{ $name }”
 workspace-applied-body = 被替换的外观会保留到下一次应用。
 workspace-restore-previous = 恢复之前的外观
 workspace-restore-earlier-failed = 无法恢复该布局
-settings-workspace-from-catalog = 来自目录
+settings-workspace-from-catalog = 来自附加组件
 settings-workspace-update-available = 有更新
 settings-workspace-previous = 上一次应用替换了“{ $name }”。它会保留到下一次应用。
 settings-workspace-previous-unnamed = 上一次应用替换了一个未命名的外观。它会保留到下一次应用。
@@ -5201,9 +5201,9 @@ canvas-weight-heavy-targets-following = 渲染目标：{ $megapixels } 百万像
 
 ## Catalog
 
-catalog-window-title = 目录
-menu-catalog = 目录
-keymap-open-catalog = 目录
+catalog-window-title = 附加组件
+menu-catalog = 附加组件
+keymap-open-catalog = 附加组件
     .description = 浏览可安装的工作区、渲染器、插件和对象
 catalog-placeholder = 按名称、作者、简介或标签搜索
 catalog-tab-workspaces = 工作区
@@ -5213,12 +5213,12 @@ catalog-tab-updates = 更新
 catalog-kind-workspace = 工作区
 catalog-kind-plugin = 插件
 catalog-kind-object = 对象
-catalog-loading = 正在加载目录…
-catalog-unreachable = 连不上目录
-catalog-saved-copy = 连不上目录，所以这是上次保存的副本
+catalog-loading = 正在加载附加组件…
+catalog-unreachable = 连不上附加组件
+catalog-saved-copy = 连不上附加组件，所以这是上次保存的副本
 catalog-retry = 重试
 catalog-empty = 这里还什么都没有
-catalog-none = 目录中没有与“{ $text }”匹配的内容
+catalog-none = 附加组件中没有与“{ $text }”匹配的内容
 catalog-more = 只显示前 { $shown } 个。搜索可以缩小范围。
 catalog-pick = 选择一个包，在这里查看
 catalog-by = 作者 { $author }
@@ -5247,27 +5247,27 @@ catalog-tags = 标签
 catalog-needs = 需要
 catalog-homepage = 主页
 catalog-notes = 此版本内容
-catalog-link-unknown = 目录中没有名为 { $id } 的包
+catalog-link-unknown = 附加组件中没有名为 { $id } 的包
 catalog-link-too-new = { $name } 需要比这个更新的 rox
-catalog-why-no-connection = 连不上目录服务器
-catalog-why-timed-out = 目录服务器响应超时
-catalog-why-refused = 目录服务器拒绝了请求（{ $status }）
-catalog-why-redirected = 目录服务器返回了重定向，rox 在这里不跟随重定向
-catalog-why-too-large = 目录的响应超出了 rox 接受的大小
-catalog-why-wrong-size = 下载文件的大小和目录写明的不符
-catalog-why-wrong-checksum = 下载文件和目录的校验和不符
+catalog-why-no-connection = 连不上附加组件服务器
+catalog-why-timed-out = 附加组件服务器响应超时
+catalog-why-refused = 附加组件服务器拒绝了请求（{ $status }）
+catalog-why-redirected = 附加组件服务器返回了重定向，rox 在这里不跟随重定向
+catalog-why-too-large = 附加组件服务器的响应超出了 rox 接受的大小
+catalog-why-wrong-size = 下载文件的大小和附加组件写明的不符
+catalog-why-wrong-checksum = 下载文件和附加组件写明的校验和不符
 catalog-why-cancelled = 安装已取消
-catalog-why-unreadable = 读不懂目录的响应（{ $detail }）
-catalog-why-no-index = 目录还没有加载
-catalog-why-no-package = 目录中没有名为 { $id } 的包
+catalog-why-unreadable = 读不懂附加组件服务器的响应（{ $detail }）
+catalog-why-no-index = 附加组件还没有加载
+catalog-why-no-package = 附加组件中没有名为 { $id } 的包
 catalog-why-too-new = 需要 rox v{ $version } 或更新的版本
 catalog-why-busy = 另一个安装还在进行
 catalog-why-not-package = 下载的文件不是 rox 能读的包（{ $detail }）
 catalog-why-interrupted = 安装没完成就停止了
 catalog-updates-chip = { $count ->
-   *[other] { $count } 个目录更新
+   *[other] { $count } 个附加组件更新
 }
-catalog-updates-chip-tip = 从目录安装的内容有了新版本
+catalog-updates-chip-tip = 从附加组件安装的内容有了新版本
 
 canvas-look-hover = 指针悬停时
 canvas-look-pressed = 按下时
@@ -5367,7 +5367,7 @@ canvas-ease-ms = { $ms } 毫秒
 
 catalog-tab-renderers = 渲染器
 catalog-kind-renderer = 渲染器
-catalog-elsewhere = { $host } 上的目录，在设置中指定
+catalog-elsewhere = { $host } 上的附加组件，在设置中指定
 catalog-downloading-from = 从 { $host } 下载 { $done } / { $total }
 catalog-install-failed-from = 无法从 { $host } 安装：{ $reason }
 catalog-installed-from-file = 已从文件安装
@@ -5379,9 +5379,9 @@ catalog-tier-network-folders = 在沙盒中，使用网络和你的文件夹
 catalog-tier-unconfined = 以你的权限运行
 catalog-tier-unknown = 没说明是否在沙盒中
 catalog-tier-here = 在这里以你的权限运行
-catalog-runs = 这个目录所列的运行方式
+catalog-runs = 这个附加组件服务器所列的运行方式
 catalog-runs-card = 在你打开它之前，它自己的卡片会说明它在这台电脑上能得到什么。
-catalog-runs-unknown = 目录没有说明它是否在沙盒中运行，所以 rox 把它和以你的权限运行的放在一起。
+catalog-runs-unknown = 附加组件没有说明它是否在沙盒中运行，所以 rox 把它和以你的权限运行的放在一起。
 catalog-hosts = { $count ->
    *[other] 它列出的 { $count } 个主机：{ $hosts }
 }
@@ -5417,8 +5417,8 @@ need-missing = { $kind ->
    *[plugin] 插件 { $name } 未安装
 }
 need-unlisted = { $kind ->
-    [renderer] 渲染器 { $name } 未安装，目录中也没有它
-   *[plugin] 插件 { $name } 未安装，目录中也没有它
+    [renderer] 渲染器 { $name } 未安装，附加组件中也没有它
+   *[plugin] 插件 { $name } 未安装，附加组件中也没有它
 }
 need-unknown = { $kind ->
     [renderer] 渲染器 { $name } 未安装
@@ -5430,7 +5430,7 @@ need-broken = { $name }（{ $kind }）无法加载
 need-no-program = { $name }（{ $kind }）需要的程序找不到
 need-ready = { $name }（{ $kind }）
 need-ready-bare = { $id }
-need-find = 在目录中查找
+need-find = 在附加组件中查找
 need-open-plugins = 打开插件设置
 canvas-target-needs = 已停止：{ $need }
 canvas-target-last-words = { $reason }。最后输出：{ $words }
@@ -5442,10 +5442,10 @@ settings-plugins-standing-restarting = 已退出，正在重新启动
 settings-plugins-renderer-last-words = 最后输出
 settings-plugins-card-ask-programs = 它运行的、位于系统文件夹之外的程序
 settings-plugins-card-programs-moved = 它运行的某个程序所在路径与你上次打开它时不同。
-settings-application-section-catalog = 目录
-settings-application-catalog-address = 目录地址
-    .description = 目录窗口及其更新检查读取的位置。留空则使用 rox 自己的目录。从某个目录安装的内容只会从该目录获取更新
-settings-application-catalog-address-refused = 只含主机的 https 地址，例如 https://catalog.example.org
+settings-application-section-catalog = 附加组件
+settings-application-catalog-address = 附加组件地址
+    .description = 附加组件窗口及其更新检查读取的位置。留空则使用 rox 自己的地址。从某个地址安装的内容只会从该地址获取更新
+settings-application-catalog-address-refused = 只含主机的 https 地址，例如 https://addons.example.org
 track-info-scrobbles-need-account = 在“设置 > { $page }”中连接 Last.fm 账号后才会显示 Scrobble 数
 track-info-scrobbles-need-lookups = Scrobble 数需要在“设置 > { $page }”中开启 Last.fm
 lastfm-pro-required-own = Last.fm 拒绝了你的 API 密钥：拥有密钥的账号需要订阅 Last.fm Pro。Scrobble 仍然可用。在该账号订阅 Pro 之前，喜爱的曲目、播放历史导入、艺术家信息和 Scrobble 数都会是空的

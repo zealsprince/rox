@@ -1191,7 +1191,7 @@ palette-role-gridline = Лінія сітки
 
 ## Settings: application
 settings-application-check-updates = Перевіряти оновлення
-    .description = Раз на день при запуску rox шукати новіший випуск rox і новіші версії того, що встановлено з каталогу; вікно Про програму перевіряє зараз у будь-якому разі
+    .description = Раз на день при запуску rox шукати новіший випуск rox і новіші версії того, що встановлено з додатків; вікно Про програму перевіряє зараз у будь-якому разі
 settings-application-prerelease-updates = Пропонувати кандидати у випуски
     .description = Пропонувати й кандидати у випуски, попередні збірки, що виходять перед випуском для перевірки; збірка-кандидат бачить наступну у будь-якому разі
 settings-application-download-updates = Завантажувати оновлення
@@ -2268,13 +2268,13 @@ workspace-apply-body = Це замінить увесь вигляд: розкл
 workspace-apply-imported-body = Його збережено до ваших робочих просторів. Застосування зараз замінить увесь вигляд: розкладки, палітру, оформлення.
 workspace-apply-updated-versions = Версія { $from } → { $to }
 workspace-apply-updated-version = Тепер версія { $to }
-workspace-apply-updated-body = Оновлення збережено поверх вашої копії з каталогу. Якщо застосувати його зараз, воно замінить увесь вигляд: розкладки, палітру, оформлення. «Повернути попередній вигляд» поверне той, що у вас зараз.
+workspace-apply-updated-body = Оновлення збережено поверх вашої копії з додатків. Якщо застосувати його зараз, воно замінить увесь вигляд: розкладки, палітру, оформлення. «Повернути попередній вигляд» поверне той, що у вас зараз.
 workspace-applied-title = Застосовано «{ $name }»
 workspace-restored-title = Повернуто «{ $name }»
 workspace-applied-body = Замінений вигляд зберігається до наступного застосування.
 workspace-restore-previous = Повернути попередній вигляд
 workspace-restore-earlier-failed = Не вдалося повернути цю розкладку
-settings-workspace-from-catalog = З каталогу
+settings-workspace-from-catalog = З додатків
 settings-workspace-update-available = Є оновлення
 settings-workspace-previous = Останнє застосування замінило «{ $name }». Він зберігається до наступного.
 settings-workspace-previous-unnamed = Останнє застосування замінило вигляд без назви. Він зберігається до наступного.
@@ -5498,9 +5498,9 @@ canvas-weight-heavy-targets-following = Цілі рендеру: { $megapixels }
 
 ## Catalog
 
-catalog-window-title = Каталог
-menu-catalog = Каталог
-keymap-open-catalog = Каталог
+catalog-window-title = Додатки
+menu-catalog = Додатки
+keymap-open-catalog = Додатки
     .description = Робочі простори, рендерери, плагіни й об'єкти для встановлення
 catalog-placeholder = Пошук за назвою, автором, описом або тегом
 catalog-tab-workspaces = Робочі простори
@@ -5510,12 +5510,12 @@ catalog-tab-updates = Оновлення
 catalog-kind-workspace = Робочий простір
 catalog-kind-plugin = Плагін
 catalog-kind-object = Об'єкт
-catalog-loading = Завантажуємо каталог...
-catalog-unreachable = Не вдалося дістатися каталогу
-catalog-saved-copy = Не вдалося дістатися каталогу, тож це копія, збережена минулого разу
+catalog-loading = Завантажуємо додатки...
+catalog-unreachable = Не вдалося дістатися сервера додатків
+catalog-saved-copy = Не вдалося дістатися сервера додатків, тож це копія, збережена минулого разу
 catalog-retry = Повторити
 catalog-empty = Тут поки нічого немає
-catalog-none = У каталозі нічого не знайдено за запитом «{ $text }»
+catalog-none = У додатках нічого не знайдено за запитом «{ $text }»
 catalog-more = Показано перші { $shown }. Уточніть пошук.
 catalog-pick = Виберіть пакет, щоб побачити його тут
 catalog-by = від { $author }
@@ -5544,30 +5544,30 @@ catalog-tags = Теги
 catalog-needs = Потребує
 catalog-homepage = Сайт
 catalog-notes = У цій версії
-catalog-link-unknown = У каталозі немає пакета { $id }
+catalog-link-unknown = У додатках немає пакета { $id }
 catalog-link-too-new = Для { $name } потрібна новіша версія rox
-catalog-why-no-connection = немає з'єднання з сервером каталогу
-catalog-why-timed-out = сервер каталогу надто довго не відповідав
-catalog-why-refused = сервер каталогу відхилив запит ({ $status })
-catalog-why-redirected = сервер каталогу надіслав переспрямування, а rox тут переспрямувань не виконує
-catalog-why-too-large = відповідь каталогу більша, ніж приймає rox
-catalog-why-wrong-size = розмір завантаженого не збігається з указаним у каталозі
-catalog-why-wrong-checksum = завантажене не збігається з контрольною сумою з каталогу
+catalog-why-no-connection = немає з'єднання з сервером додатків
+catalog-why-timed-out = сервер додатків надто довго не відповідав
+catalog-why-refused = сервер додатків відхилив запит ({ $status })
+catalog-why-redirected = сервер додатків надіслав переспрямування, а rox тут переспрямувань не виконує
+catalog-why-too-large = відповідь сервера додатків більша, ніж приймає rox
+catalog-why-wrong-size = розмір завантаженого не збігається з указаним у додатках
+catalog-why-wrong-checksum = завантажене не збігається з контрольною сумою з додатків
 catalog-why-cancelled = встановлення скасовано
-catalog-why-unreadable = відповідь каталогу не читається ({ $detail })
-catalog-why-no-index = каталог ще не завантажено
-catalog-why-no-package = у каталозі немає пакета { $id }
+catalog-why-unreadable = відповідь сервера додатків не читається ({ $detail })
+catalog-why-no-index = додатки ще не завантажено
+catalog-why-no-package = у додатках немає пакета { $id }
 catalog-why-too-new = потрібен rox v{ $version } або новіший
 catalog-why-busy = ще триває інше встановлення
 catalog-why-not-package = завантажене не є пакетом, який rox може прочитати ({ $detail })
 catalog-why-interrupted = встановлення зупинилося, не завершившись
 catalog-updates-chip = { $count ->
-    [one] { $count } оновлення каталогу
-    [few] { $count } оновлення каталогу
-    [many] { $count } оновлень каталогу
-   *[other] { $count } оновлення каталогу
+    [one] { $count } оновлення додатків
+    [few] { $count } оновлення додатків
+    [many] { $count } оновлень додатків
+   *[other] { $count } оновлення додатків
 }
-catalog-updates-chip-tip = Новіші версії того, що встановлено з каталогу
+catalog-updates-chip-tip = Новіші версії того, що встановлено з додатків
 
 canvas-look-hover = При наведенні
 canvas-look-pressed = При натисканні
@@ -5671,7 +5671,7 @@ canvas-ease-ms = { $ms } мс
 
 catalog-tab-renderers = Рендерери
 catalog-kind-renderer = Рендерер
-catalog-elsewhere = Каталог на { $host }, заданий у налаштуваннях
+catalog-elsewhere = Додатки на { $host }, задані в налаштуваннях
 catalog-downloading-from = { $done } з { $total } з { $host }
 catalog-install-failed-from = Не вдалося встановити з { $host }: { $reason }
 catalog-installed-from-file = Встановлено з файлу
@@ -5683,9 +5683,9 @@ catalog-tier-network-folders = У пісочниці, користується �
 catalog-tier-unconfined = Працює з вашими правами
 catalog-tier-unknown = Не повідомляє, чи він у пісочниці
 catalog-tier-here = Тут працює з вашими правами
-catalog-runs = Як він працює, за цим каталогом
+catalog-runs = Як він працює, за цим сервером додатків
 catalog-runs-card = Його власна картка скаже, що він отримає на цьому комп'ютері, перш ніж ви його ввімкнете.
-catalog-runs-unknown = Каталог не повідомляє, чи працює він у пісочниці, тому rox показує його разом із тими, що працюють з вашими правами.
+catalog-runs-unknown = Додатки не повідомляють, чи працює він у пісочниці, тому rox показує його разом із тими, що працюють з вашими правами.
 catalog-hosts = { $count ->
     [one] Він називає { $count } хост: { $hosts }
     [few] Він називає { $count } хости: { $hosts }
@@ -5736,8 +5736,8 @@ need-missing = { $kind ->
    *[plugin] Плагін { $name } не встановлено
 }
 need-unlisted = { $kind ->
-    [renderer] Рендерер { $name } не встановлено, і в каталозі його немає
-   *[plugin] Плагін { $name } не встановлено, і в каталозі його немає
+    [renderer] Рендерер { $name } не встановлено, і в додатках його немає
+   *[plugin] Плагін { $name } не встановлено, і в додатках його немає
 }
 need-unknown = { $kind ->
     [renderer] Рендерер { $name } не встановлено
@@ -5749,7 +5749,7 @@ need-broken = { $name } ({ $kind }) не завантажується
 need-no-program = { $name } ({ $kind }) потрібна програма, якої не знайдено
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Знайти в каталозі
+need-find = Знайти в додатках
 need-open-plugins = Відкрити налаштування плагінів
 canvas-target-needs = Зупинено: { $need }
 canvas-target-last-words = { $reason }. Останній вивід: { $words }
@@ -5764,10 +5764,10 @@ settings-plugins-standing-restarting = Завершився, запускаєт�
 settings-plugins-renderer-last-words = Останній вивід
 settings-plugins-card-ask-programs = Програми, які він запускає, поза системними теками
 settings-plugins-card-programs-moved = Програма, яку він запускає, лежить за іншим шляхом, ніж коли ви востаннє його вмикали.
-settings-application-section-catalog = Каталог
-settings-application-catalog-address = Адреса каталогу
-    .description = Звідки читають вікно каталогу та його перевірка оновлень. Залиште порожнім для власного каталогу rox. Встановлене з одного каталогу отримує оновлення лише з нього
-settings-application-catalog-address-refused = Адреса https лише з хостом, наприклад https://catalog.example.org
+settings-application-section-catalog = Додатки
+settings-application-catalog-address = Адреса додатків
+    .description = Звідки читають вікно додатків та його перевірка оновлень. Залиште порожнім для власної адреси rox. Встановлене з однієї адреси отримує оновлення лише з неї
+settings-application-catalog-address-refused = Адреса https лише з хостом, наприклад https://addons.example.org
 track-info-scrobbles-need-account = Лічильники скроблів з’являться, коли в «Налаштування > { $page }» буде під’єднано обліковий запис Last.fm
 track-info-scrobbles-need-lookups = Лічильникам скроблів потрібен Last.fm, увімкнений у «Налаштування > { $page }»
 lastfm-pro-required-own = Last.fm відхиляє ваш API-ключ: обліковому запису, якому належить ключ, потрібна підписка Last.fm Pro. Скроблінг і далі працює. Улюблені треки, імпорт історії прослуховувань, відомості про виконавців і лічильники скроблів лишаються порожніми, доки цей обліковий запис не має Pro

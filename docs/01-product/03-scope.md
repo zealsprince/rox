@@ -47,8 +47,8 @@ collection.
 The community builds plugins. rox publishes the contract a plugin is written against, an
 example plugin that talks to no service at all, and the host that runs them. It never
 publishes a plugin for a particular service, which keeps a layer between the project and
-any one service's terms. A user installs a plugin from a package file or from the
-catalog, sees it listed, and switches it on. Nothing runs before that. An author can work
+any one service's terms. A user installs a plugin from a package file or from
+Add-ons, sees it listed, and switches it on. Nothing runs before that. An author can work
 in a plain plugin folder instead of a package. On Linux a plugin runs in a sandbox. Where
 rox has no sandbox, as on macOS and Windows, or when its manifest asks to run unconfined,
 it runs as a program with the user's permissions. Switching one on says plainly which of
@@ -148,7 +148,7 @@ Product owns these requirements. The structure behind them is the architect's ca
   works fully offline: playback, browse, search, and tag editing never depend on the
   network. Enriching that library over the network (Last.fm scrobbling, tag lookup,
   lyrics) is fine and wanted. Streaming sources are plugins and purely additive; the
-  offline core doesn't grow dependencies on them. The catalog of shared workspaces,
+  offline core doesn't grow dependencies on them. The Add-ons listing of shared workspaces,
   plugins and objects is the same: with no network it shows its last saved copy or
   nothing, and whatever was installed from it keeps working.
 - **Don't paint sources into a corner.** Streaming isn't core, but two things are cheap

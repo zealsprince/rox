@@ -44,7 +44,9 @@ impl std::fmt::Display for Failure {
                 "the server redirected ({status}), and rox follows no redirect here"
             ),
 
-            Failure::OverCap(cap) => write!(f, "the catalog's answer is over its {cap} byte cap"),
+            Failure::OverCap(cap) => {
+                write!(f, "the answer from Add-ons is over its {cap} byte cap")
+            }
 
             Failure::SizeOffered { claimed, expected } => write!(
                 f,

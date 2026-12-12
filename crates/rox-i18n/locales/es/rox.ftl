@@ -1167,7 +1167,7 @@ palette-role-gridline = Línea de rejilla
 
 ## Settings: application
 settings-application-check-updates = Buscar actualizaciones
-    .description = Busca una versión más nueva de rox y de lo instalado desde el catálogo una vez al día cuando arranca rox; la ventana Acerca de comprueba al momento de todas formas
+    .description = Busca una versión más nueva de rox y de lo instalado desde los complementos una vez al día cuando arranca rox; la ventana Acerca de comprueba al momento de todas formas
 settings-application-prerelease-updates = Incluir versiones candidatas
     .description = Ofrecer también las versiones candidatas, los adelantos publicados antes de una versión para probarla; una compilación candidata ve la siguiente de todas formas
 settings-application-download-updates = Descargar actualizaciones
@@ -2245,13 +2245,13 @@ workspace-apply-body = Esto reemplaza el aspecto entero: disposiciones, paleta, 
 workspace-apply-imported-body = Está guardado en tus espacios de trabajo. Aplicarlo ahora reemplaza el aspecto entero: disposiciones, paleta, apariencia.
 workspace-apply-updated-versions = Versión { $from } a { $to }
 workspace-apply-updated-version = Ahora versión { $to }
-workspace-apply-updated-body = La actualización se guardó sobre tu copia del Catálogo. Aplicarla ahora reemplaza todo el aspecto: diseños, paleta, apariencia. Restaurar aspecto anterior recupera el que tienes ahora.
+workspace-apply-updated-body = La actualización se guardó sobre tu copia de los Complementos. Aplicarla ahora reemplaza todo el aspecto: diseños, paleta, apariencia. Restaurar aspecto anterior recupera el que tienes ahora.
 workspace-applied-title = "{ $name }" aplicado
 workspace-restored-title = "{ $name }" restaurado
 workspace-applied-body = El aspecto que reemplazó se guarda hasta la próxima aplicación.
 workspace-restore-previous = Restaurar aspecto anterior
 workspace-restore-earlier-failed = No se pudo restaurar esa disposición
-settings-workspace-from-catalog = Del Catálogo
+settings-workspace-from-catalog = De los Complementos
 settings-workspace-update-available = Actualización disponible
 settings-workspace-previous = La última aplicación reemplazó { $name }. Se guarda hasta la próxima.
 settings-workspace-previous-unnamed = La última aplicación reemplazó un aspecto sin nombre. Se guarda hasta la próxima.
@@ -5489,9 +5489,9 @@ canvas-weight-heavy-targets-following = Destinos de render: { $megapixels } mega
 
 ## Catalog
 
-catalog-window-title = Catálogo
-menu-catalog = Catálogo
-keymap-open-catalog = Catálogo
+catalog-window-title = Complementos
+menu-catalog = Complementos
+keymap-open-catalog = Complementos
     .description = Explora espacios de trabajo, renderizadores, plugins y objetos para instalar
 catalog-placeholder = Buscar por nombre, autor, resumen o etiqueta
 catalog-tab-workspaces = Espacios de trabajo
@@ -5501,12 +5501,12 @@ catalog-tab-updates = Actualizaciones
 catalog-kind-workspace = Espacio de trabajo
 catalog-kind-plugin = Plugin
 catalog-kind-object = Objeto
-catalog-loading = Cargando el catálogo...
-catalog-unreachable = No se pudo llegar al catálogo
-catalog-saved-copy = No se pudo llegar al catálogo, así que esta es la copia guardada la última vez
+catalog-loading = Cargando los complementos...
+catalog-unreachable = No se pudo llegar a los complementos
+catalog-saved-copy = No se pudo llegar a los complementos, así que esta es la copia guardada la última vez
 catalog-retry = Reintentar
 catalog-empty = Aún no hay nada aquí
-catalog-none = Nada en el catálogo coincide con "{ $text }"
+catalog-none = Nada en los complementos coincide con "{ $text }"
 catalog-more = Se muestran los primeros { $shown }. Busca para acotarlos.
 catalog-pick = Elige un paquete para verlo aquí
 catalog-by = de { $author }
@@ -5535,28 +5535,28 @@ catalog-tags = Etiquetas
 catalog-needs = Necesita
 catalog-homepage = Sitio web
 catalog-notes = En esta versión
-catalog-link-unknown = El catálogo no tiene ningún paquete llamado { $id }
+catalog-link-unknown = Los complementos no tienen ningún paquete llamado { $id }
 catalog-link-too-new = { $name } necesita un rox más nuevo que este
-catalog-why-no-connection = no hay conexión con el servidor del catálogo
-catalog-why-timed-out = el servidor del catálogo tardó demasiado en responder
-catalog-why-refused = el servidor del catálogo rechazó la solicitud ({ $status })
-catalog-why-redirected = el servidor del catálogo envió una redirección, y rox no sigue ninguna aquí
-catalog-why-too-large = la respuesta del catálogo es más grande de lo que rox acepta
-catalog-why-wrong-size = la descarga no tiene el tamaño que indica el catálogo
-catalog-why-wrong-checksum = la descarga no coincide con la suma de comprobación del catálogo
+catalog-why-no-connection = no hay conexión con el servidor de complementos
+catalog-why-timed-out = el servidor de complementos tardó demasiado en responder
+catalog-why-refused = el servidor de complementos rechazó la solicitud ({ $status })
+catalog-why-redirected = el servidor de complementos envió una redirección, y rox no sigue ninguna aquí
+catalog-why-too-large = la respuesta del servidor de complementos es más grande de lo que rox acepta
+catalog-why-wrong-size = la descarga no tiene el tamaño que indican los complementos
+catalog-why-wrong-checksum = la descarga no coincide con la suma de comprobación que indican los complementos
 catalog-why-cancelled = se canceló la instalación
-catalog-why-unreadable = la respuesta del catálogo no se puede leer ({ $detail })
-catalog-why-no-index = el catálogo aún no se ha cargado
-catalog-why-no-package = el catálogo no tiene ningún paquete llamado { $id }
+catalog-why-unreadable = la respuesta del servidor de complementos no se puede leer ({ $detail })
+catalog-why-no-index = los complementos aún no se han cargado
+catalog-why-no-package = los complementos no tienen ningún paquete llamado { $id }
 catalog-why-too-new = necesita rox v{ $version } o posterior
 catalog-why-busy = otra instalación sigue en curso
 catalog-why-not-package = la descarga no es un paquete que rox pueda leer ({ $detail })
 catalog-why-interrupted = la instalación se detuvo antes de terminar
 catalog-updates-chip = { $count ->
-    [one] { $count } actualización del catálogo
-   *[other] { $count } actualizaciones del catálogo
+    [one] { $count } actualización de complementos
+   *[other] { $count } actualizaciones de complementos
 }
-catalog-updates-chip-tip = Versiones más nuevas de lo instalado desde el catálogo
+catalog-updates-chip-tip = Versiones más nuevas de lo instalado desde los complementos
 
 canvas-look-hover = Al pasar el puntero
 canvas-look-pressed = Al pulsar
@@ -5659,7 +5659,7 @@ canvas-ease-ms = { $ms } ms
 
 catalog-tab-renderers = Renderizadores
 catalog-kind-renderer = Renderizador
-catalog-elsewhere = El catálogo en { $host }, elegido en Ajustes
+catalog-elsewhere = Los complementos en { $host }, elegidos en Ajustes
 catalog-downloading-from = { $done } de { $total } desde { $host }
 catalog-install-failed-from = No se pudo instalar desde { $host }: { $reason }
 catalog-installed-from-file = Instalado desde un archivo
@@ -5671,9 +5671,9 @@ catalog-tier-network-folders = Aislado, usa la red y tus carpetas
 catalog-tier-unconfined = Se ejecuta con tus permisos
 catalog-tier-unknown = No dice si está aislado
 catalog-tier-here = Aquí se ejecuta con tus permisos
-catalog-runs = Cómo se ejecuta, según este catálogo
+catalog-runs = Cómo se ejecuta, según este servidor de complementos
 catalog-runs-card = Su propia tarjeta dice lo que obtiene en este equipo antes de que lo actives.
-catalog-runs-unknown = El catálogo no dice si se ejecuta en el entorno aislado, así que rox lo muestra con los que se ejecutan con tus permisos.
+catalog-runs-unknown = Los complementos no dicen si se ejecuta en el entorno aislado, así que rox lo muestra con los que se ejecutan con tus permisos.
 catalog-hosts = { $count ->
     [one] El host que nombra: { $hosts }
    *[other] Los { $count } hosts que nombra: { $hosts }
@@ -5714,8 +5714,8 @@ need-missing = { $kind ->
    *[plugin] El plugin { $name } no está instalado
 }
 need-unlisted = { $kind ->
-    [renderer] El renderizador { $name } no está instalado y el catálogo no lo incluye
-   *[plugin] El plugin { $name } no está instalado y el catálogo no lo incluye
+    [renderer] El renderizador { $name } no está instalado y los complementos no lo incluyen
+   *[plugin] El plugin { $name } no está instalado y los complementos no lo incluyen
 }
 need-unknown = { $kind ->
     [renderer] El renderizador { $name } no está instalado
@@ -5727,7 +5727,7 @@ need-broken = { $name } ({ $kind }) no se carga
 need-no-program = { $name } ({ $kind }) necesita un programa que no se encuentra
 need-ready = { $name } ({ $kind })
 need-ready-bare = { $id }
-need-find = Buscar en el catálogo
+need-find = Buscar en los complementos
 need-open-plugins = Abrir ajustes de plugins
 canvas-target-needs = Detenido: { $need }
 canvas-target-last-words = { $reason }. Lo último que escribió: { $words }
@@ -5740,10 +5740,10 @@ settings-plugins-standing-restarting = Se cerró, arrancando de nuevo
 settings-plugins-renderer-last-words = Lo último que escribió
 settings-plugins-card-ask-programs = Los programas que ejecuta, fuera de las carpetas del sistema
 settings-plugins-card-programs-moved = Un programa que ejecuta está en otra ruta que cuando lo activaste por última vez.
-settings-application-section-catalog = Catálogo
-settings-application-catalog-address = Dirección del catálogo
-    .description = De dónde leen la ventana del catálogo y su búsqueda de actualizaciones. Déjalo vacío para el catálogo propio de rox. Lo que instalaste desde un catálogo solo recibe actualizaciones de ese
-settings-application-catalog-address-refused = Una dirección https con solo un host, como https://catalog.example.org
+settings-application-section-catalog = Complementos
+settings-application-catalog-address = Dirección de los complementos
+    .description = De dónde leen la ventana de complementos y su búsqueda de actualizaciones. Déjalo vacío para la dirección propia de rox. Lo que instalaste desde una dirección solo recibe actualizaciones de esa
+settings-application-catalog-address-refused = Una dirección https con solo un host, como https://addons.example.org
 track-info-scrobbles-need-account = Los recuentos de scrobbles aparecen al conectar una cuenta de Last.fm en Ajustes > { $page }
 track-info-scrobbles-need-lookups = Los recuentos de scrobbles necesitan Last.fm activado en Ajustes > { $page }
 lastfm-pro-required-own = Last.fm rechaza tu clave de API: la cuenta propietaria de una clave necesita una suscripción a Last.fm Pro. El scrobbling sigue funcionando. Las pistas favoritas, la importación del historial de reproducción, la información de artistas y los recuentos de scrobbles quedan vacíos hasta que esa cuenta tenga Pro

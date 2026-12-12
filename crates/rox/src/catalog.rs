@@ -22,7 +22,7 @@ use rox_services::plugins as host;
 
 use crate::startup::updates::CURRENT;
 
-pub(crate) const ORIGIN: &str = "https://catalogue.rox.music";
+pub(crate) const ORIGIN: &str = "https://addons.rox.music";
 
 const INDEX_FILE: &str = "index.json";
 const INSTALLED_FILE: &str = "installed.json";
@@ -46,8 +46,8 @@ impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Problem::Net(failure) => write!(f, "{failure}"),
-            Problem::NoIndex => write!(f, "there's no catalog index yet"),
-            Problem::NoSuchPackage(id) => write!(f, "the catalog has no package {id}"),
+            Problem::NoIndex => write!(f, "there's no add-ons index yet"),
+            Problem::NoSuchPackage(id) => write!(f, "there's no package {id} in Add-ons"),
             Problem::TooNew { need, have } => {
                 write!(
                     f,
@@ -122,7 +122,7 @@ fn origin_for(address: &str) -> Result<Origin, Problem> {
     }
 
     Origin::user(address)
-        .map_err(|_| Problem::Other("the catalog address in Settings isn't one rox can use".into()))
+        .map_err(|_| Problem::Other("the Add-ons address in Settings isn't one rox can use".into()))
 }
 
 fn origin_key(origin: &Origin) -> String {
@@ -789,7 +789,7 @@ fn start(
 ) -> Result<async_channel::Receiver<Result<Installed, Problem>>, Problem> {
     // The name may come from a link or a script: checked before it's looked up, logged or pathed.
     let Some((kind, id)) = wire::parse_name(name) else {
-        return Err(Problem::Other("that isn't a catalog id".into()));
+        return Err(Problem::Other("that isn't an add-on id".into()));
     };
     let name = wire::name(kind, id);
 

@@ -204,7 +204,7 @@ that says who made it and what it is.
 | `.roxr` | A renderer | Pack on the Renderers page in Developer mode | The program, its `renderer.json` manifest saying what it asks for, and screenshots | Programs it expects to find installed, by name |
 
 A workspace or an object never carries a program. When one needs a plugin or a renderer,
-it names it, and rox says what's missing and offers to find it in the Catalog. That
+it names it, and rox says what's missing and offers to find it in Add-ons. That
 package is installed and switched on by itself, through its own card.
 
 Opening a file never applies, places or runs anything. A workspace joins your saved
@@ -232,17 +232,17 @@ to them. rox can't sandbox on macOS and Windows, and there the card says the pro
 run with your permissions. The guides have the details for
 [plugins](README_PLUGINS.md#the-sandbox) and [renderers](README_RENDERERS.md#the-sandbox).
 
-## Catalog
+## Add-ons
 
-Application > Catalog browses workspaces, renderers, plugins and objects that were
-reviewed before they were listed. Install downloads one, checks it against the size and checksum the
-catalog states, and hands it to the same path a file opened from disk takes, with the
+Application > Add-ons browses workspaces, renderers, plugins and objects that were
+reviewed before they were listed. Install downloads one, checks it against the size and checksum that
+Add-ons states, and hands it to the same path a file opened from disk takes, with the
 same confirm. Nothing applies, places or switches on until you say so. An install button
-on a web page is a `rox://install/<kind>/<id>` link, which opens the catalog on that package and
-leaves pressing Install to you. Settings > Application > Catalog Address points rox at
-another catalog; left empty, it reads rox's own.
+on a web page is a `rox://install/<kind>/<id>` link, which opens Add-ons on that package and
+leaves pressing Install to you. Settings > Application > Add-ons Address points rox at
+another address; left empty, it reads rox's own.
 
-The same listing is on the web at [catalogue.rox.music](https://catalogue.rox.music), where
+The same listing is on the web at [addons.rox.music](https://addons.rox.music), where
 each package has an install link.
 
 ## Development

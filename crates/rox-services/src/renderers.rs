@@ -877,7 +877,7 @@ fn cover_hello(_process: &Process, fd: u32) -> serde_json::Value {
     json!({ "fd": fd, "width": COVER_SIDE, "height": COVER_SIDE })
 }
 
-/// Never compiled: no Windows target builds here.
+/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn cover_hello(process: &Process, _fd: u32) -> serde_json::Value {
     let handle = process.handles().get(1).copied().unwrap_or(0);
@@ -902,7 +902,7 @@ fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
     })
 }
 
-/// Never compiled: no Windows target builds here.
+/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
     let at = (fd - FIRST_FD) as usize;

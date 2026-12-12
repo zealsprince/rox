@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 use rox_frames::{cover, header, slot, spectrum};
@@ -132,6 +133,7 @@ fn the_stand_ins_layout_is_the_crates() {
     }
 }
 
+#[cfg(unix)]
 fn python3() -> Option<&'static str> {
     Command::new("python3")
         .arg("--version")

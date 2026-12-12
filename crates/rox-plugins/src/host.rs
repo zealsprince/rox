@@ -346,8 +346,12 @@ impl Host {
 
         let command = manifest::entry_for(&config.manifest, &config.dir)?;
         let began = Instant::now();
-        let (mut process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
+        let (process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
         let spawned = began.elapsed();
+
+        // Only the proxy changes the process, and only Linux has one.
+        #[cfg(target_os = "linux")]
+        let mut process = process;
 
         #[cfg(target_os = "linux")]
         let proxy = match self.serve_proxy(&id, &mut process) {

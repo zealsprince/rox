@@ -926,7 +926,7 @@ The handle a renderer gets can only read:
 - On macOS the design opens the shared memory object a second time by its name,
   read-only, before unlinking it, and lends that fd. Never compiled or run.
 - On Windows the section's copy is duplicated with map read alone
-  (`COVER_CHILD_ACCESS`, `rox-frames/src/map/windows.rs`). Never compiled or run.
+  (`COVER_CHILD_ACCESS`, `rox-frames/src/map/windows.rs`). Type-checked, never run.
 
 ## The spectrum
 
@@ -1153,8 +1153,9 @@ so the next renderer to start never reads old music as playing.
 The handle a renderer gets can only read, on the cover's terms: a `memfd` named
 `rox-spectrum` with `F_SEAL_FUTURE_WRITE` on Linux 5.1 and later, a second read-only open
 of the shm object on macOS, and a section duplicated with map read alone on Windows
-(`create_readable`, `rox-frames/src/map/unix.rs` and `windows.rs`). The macOS and Windows
-halves have never been compiled or run. On a Linux before 5.1 a renderer could write the
+(`create_readable`, `rox-frames/src/map/unix.rs` and `windows.rs`). The Windows half
+type-checks and has never run, and the macOS half has never been compiled or run. On a
+Linux before 5.1 a renderer could write the
 numbers every other renderer reads. rox never reads them back.
 
 ## The wire
@@ -1930,7 +1931,9 @@ spectrum is a third `memfd`, future-write sealed, lent after all of those with i
 number in `ROX_SPECTRUM_FD`. On macOS
 and Windows gpui answers unsupported, rox never asks the canvas for one, and every target
 draws through the slots. That code compiles on both by `cfg`, and no macOS or Windows
-build of it has been made.
+build of it has been made. The Windows side of `rox-frames`, `rox-plugins` and
+`rox-services` type-checks for `x86_64-pc-windows-gnu`, tests included. The `rox` crate's
+own Windows code hasn't been checked, and nothing of it has run on Windows.
 
 On macOS the design is the same fd 3 handoff, with the block a POSIX shared memory
 object under a random name that's unlinked as soon as it's open. macOS has no seals.

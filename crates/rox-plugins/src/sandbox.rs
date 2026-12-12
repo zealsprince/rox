@@ -1743,6 +1743,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_picked_folder_is_granted_unless_a_step_to_it_leads_into_roxs_data() {
         use std::os::unix::fs::symlink;

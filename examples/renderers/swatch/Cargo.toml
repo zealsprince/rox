@@ -1,0 +1,25 @@
+[package]
+name = "swatch"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Its own workspace, so rox's build never compiles it and its lockfile stays
+# its own.
+[workspace]
+
+[dependencies]
+# The renderer's side of the frame mapping, its fallback. rox's own build
+# leaves `writer` off.
+rox-frames = { path = "../../../crates/rox-frames", features = ["writer"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+]

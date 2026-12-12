@@ -2,13 +2,14 @@
 
 How a renderer is built and how to write one: the package, the process rox starts for a
 render target, the shared memory its frames arrive through, the GPU texture it can draw
-into instead on Linux, the lines it reads and writes, and the rules that stop it. This
+into instead on Linux and Windows, the lines it reads and writes, and the rules that stop it. This
 makes [ADR 37](../02-architecture/decisions/37-adr-render-targets.md) concrete, with its
 amendments of 2026-11-16 (renderers are listed apart from plugins), 2026-11-23 (shared
 memory is rox's own channel), 2026-11-25 (a GPU texture, Linux first), 2026-11-26 (a
 page and a switch of their own, the Renderer panel, and a size that follows the box with
 settings of the renderer's own), 2026-11-27 (a renderer as the backdrop, and told
-where its picture is shown) and 2026-11-29 (a file and a manifest name of its own). A
+where its picture is shown), 2026-11-29 (a file and a manifest name of its own) and
+2026-12-12 (the GPU texture on Windows). A
 renderer runs in the sandbox of
 [ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md) on Linux. Underneath, a renderer is the package of
 [ADR 30](../02-architecture/decisions/30-adr-plugins.md) under its renderer amendment,
@@ -21,7 +22,8 @@ frame is a stranger's bytes under
 plugin host in [components](../02-architecture/02-components.md#plugin-host). Two
 examples are there to copy: [`examples/renderers/bars`](../../examples/renderers/bars/)
 in Python's standard library, and [`examples/renderers/plasma`](../../examples/renderers/plasma/)
-in Rust on rox's own `rox-frames`.
+in Rust on rox's own `rox-frames`. A third, [`examples/renderers/swatch`](../../examples/renderers/swatch/),
+is a test renderer for the GPU texture on Windows.
 
 Version-sensitive: rox starts a renderer with `ROX_RENDER_API=1`, and `hello` says 1
 (`API`, `rox-services/src/renderers.rs`). The shared memory is layout version 1 behind
@@ -38,7 +40,9 @@ written for x86_64 and aarch64. What [A GPU renderer](#a-gpu-renderer) and
 `patches/blade-graphics/a0-shared-textures.patch`, through gpui's
 `Window::register_external_texture` (`patches/gpui/e5-external-user-textures.patch`),
 and the copy rox keeps of its frame across a resize through `Window::copy_user_texture`
-(`patches/gpui/e9-user-texture-copies.patch`).
+(`patches/gpui/e9-user-texture-copies.patch`). On Windows both come from gpui's Direct3D 11
+window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crate 0.61
+(0.61.3).
 
 ## Trying the examples
 
@@ -74,7 +78,8 @@ and the copy rox keeps of its frame across a resize through `Window::copy_user_t
    from the spectrum.
 
 The Python example needs Python 3.7 or later and a Unix that lends it fd 3, so it exits
-on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder.
+on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
+texture on Windows ([On Windows](#on-windows)).
 
 ## The package
 
@@ -1586,7 +1591,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | A wanted signal's name | 32 characters | `WANTED_NAME_MAX` |
 | The cover | 256 by 256 pixels | `SIZE`, `rox-frames/src/cover.rs` |
 | The spectrum | 128 log bins and 512 linear bins, at most 62.5 writes a second | `LOG_BINS`, `LINEAR_BINS`, `RATE`, `rox-frames/src/spectrum.rs` |
-| The GPU texture | One per target, at its mapping's size; Linux only; the canvas's wait to make it is 2 s, then the session runs on slots | `LIMITS.texture_wait`, `target.rs` |
+| The GPU texture | One per target, at its mapping's size; Linux and Windows; the canvas's wait to make it is 2 s, then the session runs on slots | `LIMITS.texture_wait`, `target.rs` |
 | A resize on the texture | Told three of rox's frames after it settles; the copy of the last frame shows for at most 1 s | `COPY_LANDS`, `texture.rs`; `HOLD_MAX`, `target.rs` |
 | `t` from a session lent no texture | Counts as a refused frame: 60 in a row stop the renderer | `show_texture`, `target.rs` |
 
@@ -1929,11 +1934,12 @@ On Linux the block is a sealed `memfd`, lent as fd 3 with `ROX_FRAMES_FD=3`, and
 with `ROX_COVER_FD=4`. The GPU texture is lent on Linux alone, after the cover. The
 spectrum is a third `memfd`, future-write sealed, lent after all of those with its
 number in `ROX_SPECTRUM_FD`. On macOS
-and Windows gpui answers unsupported, rox never asks the canvas for one, and every target
-draws through the slots. That code compiles on both by `cfg`, and no macOS or Windows
-build of it has been made. The Windows side of `rox-frames`, `rox-plugins` and
-`rox-services` type-checks for `x86_64-pc-windows-gnu`, tests included. The `rox` crate's
-own Windows code hasn't been checked, and nothing of it has run on Windows.
+gpui answers unsupported for the texture, rox never asks the canvas for one, and every
+target draws through the slots. That code compiles there by `cfg`, and no macOS build of
+it has been made. The Windows side of `rox-frames`, `rox-plugins` and
+`rox-services` type-checks for `x86_64-pc-windows-gnu`, tests included, and so does gpui's
+with the texture. The `rox` crate type-checks for it too, tests included, with projectM built
+by mingw-w64's gcc through cmake. Nothing of it has run on Windows.
 
 On macOS the design is the same fd 3 handoff, with the block a POSIX shared memory
 object under a random name that's unlinked as soon as it's open. macOS has no seals.
@@ -1949,7 +1955,11 @@ renderer's stdin is blocking there, so the lines go through a writer thread that
 up to 16 before rox counts the pipe as full (`WRITER_LINES`, `target.rs`). The
 renderer starts with no console window and inside a job object, as a plugin does. The
 cover is a second section, duplicated with map read alone, and its value is `hello`'s
-`cover.handle`. The spectrum is a third, duplicated the same way, at `spectrum.handle`.
+`cover.handle`. The GPU texture is a Direct3D 11 texture's NT handle, duplicated with
+read and write, at `texture.handle` ([On Windows](#on-windows)). The spectrum is a third
+section, duplicated the same way as the cover, at `spectrum.handle`. They're duplicated
+in that order, the frames, the cover, the texture and the spectrum, each only when it's
+lent (`in_order` and `places`, `renderers.rs`).
 Python's `mmap` maps a file or a named mapping and has no way to take a section handle,
 so the Python example logs that and exits on Windows. The Rust example takes the handle
 from `hello`.
@@ -1958,7 +1968,7 @@ from `hello`.
 
 Both examples fill their slot from the CPU. A renderer that draws on the GPU reads each
 frame back into the slot, and the contract above leaves it a few things to get right. On
-Linux it can skip the readback and draw into a texture rox lends it
+Linux and Windows it can skip the readback and draw into a texture rox lends it
 ([A GPU texture](#a-gpu-texture)), and it still needs the slots for the times it can't.
 
 ### Reading a frame back
@@ -2104,8 +2114,9 @@ lent too, so the slots are there whenever the texture isn't.
 A session is lent the texture when all of these hold:
 
 - the approved manifest says `"gpu": true`;
-- rox runs on Linux, where gpui's Vulkan windows can make one (everywhere else it answers
-  unsupported, and so does a device that can't share the image as an opaque fd);
+- rox runs on Linux, where gpui's Vulkan windows can make one, or on Windows, where its
+  Direct3D 11 window can ([On Windows](#on-windows)). On macOS it answers unsupported, and
+  so does a device that can't share the image;
 - the canvas made it within 2 s of the session's start. Only a paint of the target can
   make it, since a texture belongs to a window, so a window that isn't drawn starts the
   session on slots. A texture made later goes to the next session.
@@ -2312,7 +2323,7 @@ ever samples the image.
 
 Draw into the slots and announce `f`, as described above, whenever:
 
-- `hello` has no `texture`: not Linux, the manifest doesn't say `gpu`, the window couldn't
+- `hello` has no `texture`: macOS, the manifest doesn't say `gpu`, the window couldn't
   make one, or the canvas didn't paint in time;
 - the UUIDs differ;
 - the image's requirements don't match `allocation_size` and `memory_type`, or the import
@@ -2354,7 +2365,8 @@ renderer.
 | Switching the renderer off, a changed package, the fifth exit | The session ends and the target gives its texture back. The next session gets a new one |
 | Deleting the item, closing the canvas, applying a workspace, quitting | Released with the item |
 | Paused, hidden, or a window not drawn | Kept, and not painted. The renderer gets `pause` as with slots |
-| A lost GPU device | rox stops every renderer and restarts itself. Its fds close at the exec |
+| A lost GPU device, on Linux | rox stops every renderer and restarts itself. Its fds close at the exec |
+| A lost GPU device, on Windows | gpui replaces the device in place and the texture is gone with the old one, so rox lets it go and starts the renderer again with a new one, as for a move ([On Windows](#on-windows)) |
 
 Each release frees rox's image (`release_user_texture`) and closes rox's fd. The memory
 itself goes once the renderer's import goes too, when it exits. The image holds nothing
@@ -2362,6 +2374,113 @@ defined until a renderer writes it, so a target shows nothing on this path until
 `t`, and nothing again after a move until the new texture's first `t`. On RADV a texture
 announced without ever being written showed as transparent, which is the driver's doing
 and not a promise.
+
+### On Windows
+
+None of this has run on Windows. It type-checks for `x86_64-pc-windows-gnu`, and it's
+written from Microsoft's documentation and the Vulkan specification, not from a frame
+seen on screen.
+
+On Windows the texture is a Direct3D 11 texture rox makes in the window that shows the
+target, shared by NT handle (`register_external_texture` in `directx_renderer.rs`,
+`patches/gpui/f8-windows-external-textures.patch`). It's created with
+`D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE` and no keyed mutex,
+exported once through `IDXGIResource1::CreateSharedHandle` with no name and no
+inheritance, and duplicated into the renderer at spawn with
+`DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE`, the rights it was made with
+(`lent_texture`, `rox-services/src/renderers.rs`; `lend`, `rox-plugins/src/process.rs`).
+The handle is the renderer's alone: it isn't a session-wide value another process can
+open by number, as a legacy shared handle is. There's no `ROX_TEXTURE_FD`. NT handles
+need Windows 8 or later.
+
+The texture is typeless, which lets rox sample it through an sRGB view and a renderer
+store into it through a plain one, as on Linux. Direct3D 11.1 shares a typeless texture
+with unordered access only where the driver reports `ExtendedResourceSharing`
+(`D3D11_FEATURE_DATA_D3D11_OPTIONS`), so rox makes one only there. Elsewhere the session
+gets no `texture` and draws into the slots.
+
+`hello`'s `texture` on Windows:
+
+| Key | Direct3D 11 | Value |
+|---|---|---|
+| `handle` | The NT handle, for `OpenSharedResource1` | its value in the renderer |
+| `width`, `height` | `D3D11_TEXTURE2D_DESC::Width`, `Height` | as on Linux |
+| `handle_type` | | `"d3d11-texture"`, Vulkan's `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT` |
+| `format` | `D3D11_TEXTURE2D_DESC::Format` | 27, `DXGI_FORMAT_R8G8B8A8_TYPELESS` |
+| `view_formats` | The formats its views may take | 29 and 28: `DXGI_FORMAT_R8G8B8A8_UNORM_SRGB`, then `DXGI_FORMAT_R8G8B8A8_UNORM` |
+| `bind_flags` | `D3D11_TEXTURE2D_DESC::BindFlags` | 168: `SHADER_RESOURCE`, `RENDER_TARGET` and `UNORDERED_ACCESS` |
+| `misc_flags` | `D3D11_TEXTURE2D_DESC::MiscFlags` | 2050: `SHARED` and `SHARED_NTHANDLE` |
+| `adapter_luid` | `DXGI_ADAPTER_DESC1::AdapterLuid` | 16 lowercase hex digits: the LUID's 8 bytes as they lie in memory, low part first, which are the bytes of Vulkan's `VkPhysicalDeviceIDProperties::deviceLUID` |
+
+The rest is fixed: one mip, one array element, one sample, `D3D11_USAGE_DEFAULT`, no CPU
+access. For example:
+
+```json
+{"texture":{"handle":1234,"width":1920,"height":1080,"handle_type":"d3d11-texture","format":27,"view_formats":[29,28],"bind_flags":168,"misc_flags":2050,"adapter_luid":"1032547601000000"}}
+```
+
+A texture opens only on the adapter that made it. Compare `adapter_luid` with each
+adapter's, and when none matches, draw into the slots.
+
+- **Direct3D 11.** Make the device on the adapter whose `AdapterLuid` matches
+  (`IDXGIFactory1::EnumAdapters1`, `GetDesc1`), then `ID3D11Device1::OpenSharedResource1`
+  with the handle for an `ID3D11Texture2D`. Render through an `R8G8B8A8_UNORM_SRGB` render
+  target view and let the hardware apply the sRGB curve, or store through an
+  `R8G8B8A8_UNORM` unordered access view with the curve applied in the shader. The swatch
+  example does the first.
+- **Vulkan.** Choose the physical device whose `deviceLUID` matches, with `deviceLUIDValid`
+  set (`vkGetPhysicalDeviceProperties2`, Vulkan 1.1). The device needs
+  `VK_KHR_external_memory_win32`. Make the image `VK_FORMAT_R8G8B8A8_UNORM` with
+  `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` and `VK_FORMAT_R8G8B8A8_SRGB` in its view format list,
+  chaining `VkExternalMemoryImageCreateInfo` with the D3D11 texture handle type. Ask
+  `vkGetPhysicalDeviceImageFormatProperties2` first whether that handle type imports for
+  that image and whether it has to be a dedicated allocation, then
+  `vkGetMemoryWin32HandlePropertiesKHR` for its memory types, and allocate chaining
+  `VkImportMemoryWin32HandleInfoKHR`. The specification says `allocationSize` is ignored
+  for this handle type and the size comes from the OS. Whether a driver takes a typeless
+  Direct3D texture into that image is the driver's to answer, and no driver has been
+  asked.
+- **OpenGL.** `GL_EXT_memory_object_win32` imports it with `glImportMemoryWin32HandleEXT`
+  and `GL_HANDLE_TYPE_D3D11_IMAGE_EXT`, or `WGL_NV_DX_interop2` wraps a Direct3D 11 device
+  of the renderer's own that opened it as above. OpenGL draws with its origin at the
+  bottom, so a picture drawn there lands upside down in a texture rox reads top row first,
+  and the renderer flips it.
+- A runtime that offers only WebGPU can't import it, as on Linux.
+
+Each frame is the Linux one without the ownership barriers: draw, wait until your own GPU
+work on it has finished, then announce `t <n>`, or `t <n> <width> <height>` for a renderer
+that resizes. `Flush` alone isn't the wait, since it sends the work and returns. An event
+query (`D3D11_QUERY_EVENT`, polled with `GetData` until it's done) or a fence of your own
+is. There's no keyed mutex to take: the texture has none. A Vulkan importer does the
+acquire and release of [Each frame](#each-frame) from and to `VK_QUEUE_FAMILY_EXTERNAL`.
+Which layout a driver expects a Direct3D texture in at that handover hasn't been tried,
+and `GENERAL` is the guess.
+
+Nothing in Microsoft's documentation says when a write finished on one device becomes
+visible to another device's later read without a keyed mutex or a shared fence. Chromium
+ships these two flags with no keyed mutex, but only where Direct3D 11 shared fences are
+supported (`D3DSharedFence::IsSupported` in `d3d_image_backing_factory.cc`), and a
+shared fence is a wait the other process controls. rox can't take that route. It relies on the renderer's work having finished before `t`, the
+rule Linux already rests on. If a driver needed more, the symptom would be stale or torn
+pixels in that target, never a stall in rox.
+
+The resize copy holds on Windows too. rox copies the frame on show with
+`CopySubresourceRegion` on its own device and waits up to 100 ms on its own event query
+for that copy (`copy_user_texture`, the f8 patch), so the copy has run before rox writes
+the `size` line.
+
+A lost device differs from Linux. gpui on Windows replaces a lost Direct3D device in place
+rather than restarting rox, and the texture went with the old device, so the window
+reports it lost (`Window::external_texture_lost`). rox lets it go and starts the
+renderer again with a new one, which the log shows as `the GPU device was lost` then
+`moved window, starting again`. The renderer's own device was most likely lost with it:
+on `DXGI_ERROR_DEVICE_REMOVED`, fall back to the slots or exit.
+
+[`examples/renderers/swatch`](../../examples/renderers/swatch/) is a test renderer for
+this. It opens the texture with Direct3D 11 on the matching adapter, clears it to one
+colour that turns through the hues a frame at a time, waits on an event query and
+announces `t`. Where it can't open the texture it fills the slots with the same colour,
+and its log line says which it's doing.
 
 ## Debugging
 

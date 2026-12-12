@@ -199,6 +199,13 @@ impl Texture {
             .is_some_and(|external| external.window != window.window_handle())
     }
 
+    /// Only Windows replaces a lost device in place; Linux restarts rox instead (gpui patch c5).
+    pub(crate) fn external_lost(&self, window: &Window) -> bool {
+        self.external.as_ref().is_some_and(|external| {
+            external.window == window.window_handle() && window.external_texture_lost(external.id)
+        })
+    }
+
     pub(crate) fn release_external(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(external) = self.external.take() {
             free(external.window, external.id, window, cx);
@@ -441,6 +448,13 @@ impl Render for TextureView {
             if let Some(lender) = &lender
                 && texture.external_elsewhere(window)
             {
+                texture.release_external(window, cx);
+                lender.lost();
+            }
+            if let Some(lender) = &lender
+                && texture.external_lost(window)
+            {
+                log::warn!("canvas: the GPU device was lost, and a target's texture with it");
                 texture.release_external(window, cx);
                 lender.lost();
             }

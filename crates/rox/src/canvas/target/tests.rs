@@ -366,6 +366,7 @@ struct Build {
     stored: serde_json::Value,
 }
 
+#[cfg(not(windows))]
 fn texture(width: u32, height: u32) -> gpui::ExternalTexture {
     gpui::ExternalTexture {
         #[cfg(unix)]
@@ -382,6 +383,23 @@ fn texture(width: u32, height: u32) -> gpui::ExternalTexture {
         layout: 1,
         device_uuid: [1; 16],
         driver_uuid: [2; 16],
+    }
+}
+
+#[cfg(windows)]
+fn texture(width: u32, height: u32) -> gpui::ExternalTexture {
+    gpui::ExternalTexture {
+        handle: std::fs::File::open(std::env::current_exe().unwrap())
+            .unwrap()
+            .into(),
+        access: 0x8000_0001,
+        width,
+        height,
+        format: 27,
+        view_formats: vec![29, 28],
+        bind_flags: 0xa8,
+        misc_flags: 0x802,
+        adapter_luid: [1; 8],
     }
 }
 

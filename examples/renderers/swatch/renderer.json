@@ -1,0 +1,27 @@
+{
+  "id": "swatch",
+  "name": "Swatch",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": {
+    "native": {
+      "linux-x86_64": "swatch",
+      "linux-aarch64": "swatch",
+      "macos-x86_64": "swatch",
+      "macos-aarch64": "swatch",
+      "windows-x86_64": "swatch.exe"
+    }
+  },
+  "meta": {
+    "author": "rox",
+    "description": "A test renderer for the GPU texture. It fills its target with one colour that turns through the hues, drawn in the texture rox lends where it can import it and in the shared memory slots where it can't.",
+    "website": "https://github.com/zealsprince/rox",
+    "license": "AGPL-3.0-only"
+  },
+  "capabilities": {
+    "renderer": {
+      "label": "Swatch",
+      "gpu": true
+    }
+  }
+}

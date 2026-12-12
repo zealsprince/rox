@@ -133,11 +133,14 @@ your system is, and why.
 
 ## Writing your first renderer
 
-[`examples/renderers`](examples/renderers/) has two to copy.
+[`examples/renderers`](examples/renderers/) has two to copy, and a test renderer.
 [`bars`](examples/renderers/bars/) is one Python file on the standard library: a bar for
 each signal, a row of thin bars from the spectrum, the theme's accent. Start there.
 [`plasma`](examples/renderers/plasma/) is a Rust program on rox's own `rox-frames` crate,
-with settings a target lets the user change. Each one's README says how to try it.
+with settings a target lets the user change. [`swatch`](examples/renderers/swatch/) fills
+its target with one colour that turns through the hues, drawn into the GPU texture rox
+lends on Windows and into the slots everywhere else. It's there to try the texture on
+Windows, where it has never run. Each one's README says how to try it.
 
 The smallest manifest that loads, as `renderer.json` in a folder named for its `id` in
 the renderers folder:
@@ -219,7 +222,7 @@ Pack checks every picture and says which one it refused and why. The pictures ar
 of the folder hash, so changing one asks for approval again like any other file.
 
 The stand-in can make one for you: `--dump 80 --dump-dir .` writes frame 80 as a PPM,
-which any image tool turns into a PNG. Both examples carry a picture made that way.
+which any image tool turns into a PNG. Bars and plasma carry a picture made that way.
 
 ## Translating a renderer's text
 
@@ -264,5 +267,5 @@ text of its own. The stand-in sends `en-CA` unless `--locale` names another tag.
 [docs/03-implementation/11-renderers.md](docs/03-implementation/11-renderers.md) holds
 the rest: every key the manifest takes, the shared memory's layout, each line rox sends
 and when, the size, the cover and spectrum mappings, the GPU texture a renderer can draw
-into on Linux, the limits that stop a misbehaving one, what the sandbox allows path by
+into on Linux and Windows (never run on Windows), the limits that stop a misbehaving one, what the sandbox allows path by
 path, and the stand-in host's options.

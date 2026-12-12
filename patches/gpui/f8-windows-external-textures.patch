@@ -1,0 +1,575 @@
+Windows external user textures: the render target's GPU texture on Direct3D 11.
+
+The Windows half of e5 and e9 for render targets (ADR 37's amendment of
+2026-12-12). Type-checked for x86_64-pc-windows-gnu and never run on
+Windows.
+
+`ExternalTexture` takes a second form under `cfg(target_os = "windows")`:
+an `OwnedHandle`, the access it was made with, the size, the DXGI format
+and view formats, the bind and misc flags, and the adapter's LUID in
+Vulkan's `deviceLUID` byte order. The Vulkan form above it is untouched
+and now `cfg(not(target_os = "windows"))`, so Linux reads exactly what it
+read before.
+
+The Windows window forwards `register_external_texture` and
+`copy_user_texture` to the DirectX renderer, and `Window` opens both to
+Windows. The texture is `R8G8B8A8_TYPELESS`, sampled through an
+`R8G8B8A8_UNORM_SRGB` view, bound for shader resource, render target and
+unordered access, created with `D3D11_RESOURCE_MISC_SHARED |
+D3D11_RESOURCE_MISC_SHARED_NTHANDLE` and no keyed mutex, and exported once
+through `IDXGIResource1::CreateSharedHandle` with no name and no
+inheritance, read and write. Direct3D 11.1 shares typeless textures and
+unordered access only where `ExtendedResourceSharing` is reported, so
+registration checks that first and answers `Err` without it. Microsoft's
+`CreateSharedHandle` page names the keyed mutex as required and its flag
+reference as recommended; Chromium ships `SHARED | SHARED_NTHANDLE`
+without one, and `OpenSharedResource1` asks only for `SHARED_NTHANDLE`.
+A keyed mutex is a lock the other process can hold, which ADR 37 rules
+out. Nothing is waited on at registration: Direct3D 11 has no layouts to
+hand over.
+
+The copy runs on the spot with `CopySubresourceRegion`, typeless to sRGB
+being one format family, then waits up to 100 ms on an event query of
+this device's own, so the caller's count of two paints holds with room to
+spare.
+
+Device loss: gpui on Windows replaces a lost device in place and rebuilds
+user textures from their pixels. An external texture has none and the
+other process holds the old memory, so the rebuild drops it and records
+its id, and `Window::external_texture_lost(id)` (a `PlatformWindow`
+method, false everywhere else) tells the caller to release it and
+register another. Release frees an external texture as it does a dynamic
+one.
+
+Not a backport. A gpui bump carries this forward with c6, e5 and e9.
+
+diff -ruN -x .rox-stamp -x target a/src/platform/windows/directx_renderer.rs b/src/platform/windows/directx_renderer.rs
+--- a/src/platform/windows/directx_renderer.rs	2026-12-11 23:56:52.423748272 -0600
++++ b/src/platform/windows/directx_renderer.rs	2026-12-12 00:47:04.402405762 -0600
+@@ -1796,6 +1796,9 @@
+     width: u32,
+     height: u32,
+     dynamic: bool,
++    // rox patch: drawn by another process through a shared handle, so never
++    // uploaded to and never rebuilt after a device loss.
++    external: bool,
+     pixels: Vec<u8>,
+ }
+ 
+@@ -1870,6 +1873,9 @@
+     primitives: HashMap<u32, PrimitiveProgram>,
+     chains: HashMap<u32, ShaderChain>,
+     textures: HashMap<u32, UserTexture>,
++    // rox patch: external textures that went with a lost device. The other
++    // process holds the old memory, so there's nothing to rebuild them from.
++    lost_external: std::collections::HashSet<u32>,
+     regions: HashMap<u64, RegionInstance>,
+ 
+     post: Option<PostProgram>,
+@@ -1921,6 +1927,7 @@
+             primitives: HashMap::default(),
+             chains: HashMap::default(),
+             textures: HashMap::default(),
++            lost_external: std::collections::HashSet::default(),
+             regions: HashMap::default(),
+             post: None,
+             post_signals: [0.0; 16],
+@@ -1966,7 +1973,12 @@
+                 fresh.chains.insert(id, chain);
+             }
+         }
++        fresh.lost_external = std::mem::take(&mut self.lost_external);
+         for (id, texture) in self.textures.drain() {
++            if texture.external {
++                fresh.lost_external.insert(id);
++                continue;
++            }
+             if let Some(rebuilt) = create_user_texture(
+                 device,
+                 texture.width,
+@@ -2067,10 +2079,32 @@
+         width,
+         height,
+         dynamic,
++        external: false,
+         pixels: rgba8.to_vec(),
+     })
+ }
+ 
++/// rox patch: how long `copy_user_texture` waits for its own copy. A copy
++/// that takes longer still lands, just after the caller was told it had.
++const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
++
++/// rox patch: the shared texture's shape, the same usages the Linux image
++/// has. A typeless texture is what lets it carry both the sRGB view this
++/// window samples and the plain one a compute shader stores through, and
++/// Direct3D 11.1 shares typeless textures and unordered access only where
++/// the driver reports `ExtendedResourceSharing`.
++const EXTERNAL_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_TYPELESS;
++const EXTERNAL_VIEW_FORMATS: [DXGI_FORMAT; 2] =
++    [DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM];
++const EXTERNAL_BIND: D3D11_BIND_FLAG = D3D11_BIND_FLAG(
++    D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_UNORDERED_ACCESS.0,
++);
++// No keyed mutex: ADR 37 has this window wait on nothing the other process
++// holds. NT handles need Windows 8 or later.
++const EXTERNAL_MISC: D3D11_RESOURCE_MISC_FLAG =
++    D3D11_RESOURCE_MISC_FLAG(D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0);
++const EXTERNAL_ACCESS: u32 = DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0;
++
+ /// A pass target's size at its scale, never smaller than one pixel.
+ fn scaled_size(size: u32, scale: f32) -> u32 {
+     ((size as f32 * scale).round() as u32).max(1)
+@@ -2329,17 +2363,238 @@
+         texture.pixels.extend_from_slice(&rgba8);
+     }
+ 
++    /// rox patch: a texture another process draws into, shared by NT handle.
++    /// Sampled through an sRGB view like a dynamic texture, so
++    /// `paint_texture_quad` draws it as it is, and never uploaded to. Nothing
++    /// is waited on: Direct3D 11 has no layouts to hand over, and the handle
++    /// is the only way in, so no other process can open it before this
++    /// returns. Type-checked for Windows and never run there.
++    pub(crate) fn register_external_texture(
++        &mut self,
++        id: u32,
++        width: u32,
++        height: u32,
++    ) -> std::result::Result<crate::ExternalTexture, String> {
++        if !self.shaders.supported {
++            return Err("unsupported".to_string());
++        }
++        if self.shaders.textures.contains_key(&id) {
++            return Err(format!("user texture {id} is taken"));
++        }
++
++        let device = &self.devices.device;
++        let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS::default();
++        // SAFETY: the pointer and size describe `options`, which outlives the call.
++        unsafe {
++            device.CheckFeatureSupport(
++                D3D11_FEATURE_D3D11_OPTIONS,
++                &mut options as *mut _ as _,
++                std::mem::size_of::<D3D11_FEATURE_DATA_D3D11_OPTIONS>() as u32,
++            )
++        }
++        .map_err(|e| format!("Direct3D 11 options: {e}"))?;
++        if !options.ExtendedResourceSharing.as_bool() {
++            return Err(
++                "the driver can't share a typeless texture (no extended resource sharing)"
++                    .to_string(),
++            );
++        }
++
++        let desc = D3D11_TEXTURE2D_DESC {
++            Width: width,
++            Height: height,
++            MipLevels: 1,
++            ArraySize: 1,
++            Format: EXTERNAL_FORMAT,
++            SampleDesc: DXGI_SAMPLE_DESC {
++                Count: 1,
++                Quality: 0,
++            },
++            Usage: D3D11_USAGE_DEFAULT,
++            BindFlags: EXTERNAL_BIND.0 as u32,
++            CPUAccessFlags: 0,
++            MiscFlags: EXTERNAL_MISC.0 as u32,
++        };
++        // SAFETY: `desc` is a complete description and `texture` is written by the call.
++        let texture = unsafe {
++            let mut texture = None;
++            device
++                .CreateTexture2D(&desc, None, Some(&mut texture))
++                .map_err(|e| {
++                    format!("Direct3D 11 would not make a {width}x{height} shared texture: {e}")
++                })?;
++            texture.ok_or("Direct3D 11 made no shared texture")?
++        };
++
++        let view_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
++            Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
++            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
++            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
++                Texture2D: D3D11_TEX2D_SRV {
++                    MostDetailedMip: 0,
++                    MipLevels: 1,
++                },
++            },
++        };
++        // SAFETY: the view describes the texture just made, and `view` is written by the call.
++        let srv = unsafe {
++            let mut view = None;
++            device
++                .CreateShaderResourceView(&texture, Some(&view_desc), Some(&mut view))
++                .map_err(|e| format!("the shared texture's sRGB view: {e}"))?;
++            [view]
++        };
++
++        let resource: IDXGIResource1 = texture
++            .cast()
++            .map_err(|e| format!("the shared texture has no IDXGIResource1: {e}"))?;
++        // SAFETY: no security attributes and no name, so the handle is neither
++        // inheritable nor reachable by name. It's ours to close.
++        let handle = unsafe {
++            let raw = resource
++                .CreateSharedHandle(None, EXTERNAL_ACCESS, windows::core::PCWSTR::null())
++                .map_err(|e| format!("the shared texture's handle: {e}"))?;
++            <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(raw.0)
++        };
++
++        // SAFETY: GetDesc1 fills a plain struct.
++        let luid = unsafe { self.devices.adapter.GetDesc1() }
++            .map_err(|e| format!("the adapter's LUID: {e}"))?
++            .AdapterLuid;
++        let mut adapter_luid = [0u8; 8];
++        adapter_luid[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
++        adapter_luid[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
++
++        self.shaders.textures.insert(
++            id,
++            UserTexture {
++                texture,
++                srv,
++                width,
++                height,
++                dynamic: false,
++                external: true,
++                pixels: Vec::new(),
++            },
++        );
++
++        Ok(crate::ExternalTexture {
++            handle,
++            access: EXTERNAL_ACCESS,
++            width,
++            height,
++            format: EXTERNAL_FORMAT.0 as u32,
++            view_formats: EXTERNAL_VIEW_FORMATS
++                .iter()
++                .map(|format| format.0 as u32)
++                .collect(),
++            bind_flags: EXTERNAL_BIND.0 as u32,
++            misc_flags: EXTERNAL_MISC.0 as u32,
++            adapter_luid,
++        })
++    }
++
++    /// rox patch: copies the top-left `width` by `height` of `from` into the
++    /// top-left of `to`, now, and waits for this device to have run it, so
++    /// the caller can tell the other process to draw over `from`. The wait is
++    /// on this window's own copy. The typeless shared texture and an sRGB
++    /// dynamic one are one format family, which a copy allows.
++    pub(crate) fn copy_user_texture(&mut self, from: u32, to: u32, width: u32, height: u32) {
++        if !self.shaders.supported {
++            return;
++        }
++        let (Some(source), Some(target)) = (
++            self.shaders.textures.get(&from),
++            self.shaders.textures.get(&to),
++        ) else {
++            return;
++        };
++
++        let corner = D3D11_BOX {
++            left: 0,
++            top: 0,
++            front: 0,
++            right: width,
++            bottom: height,
++            back: 1,
++        };
++        let context = &self.devices.device_context;
++        // SAFETY: both textures are live on this device and `Window` checked
++        // that the corner fits both.
++        unsafe {
++            context.CopySubresourceRegion(
++                &target.texture,
++                0,
++                0,
++                0,
++                0,
++                &source.texture,
++                0,
++                Some(&corner),
++            );
++        }
++
++        let query_desc = D3D11_QUERY_DESC {
++            Query: D3D11_QUERY_EVENT,
++            MiscFlags: 0,
++        };
++        // SAFETY: `query` is written by the call.
++        let query = unsafe {
++            let mut query = None;
++            if self
++                .devices
++                .device
++                .CreateQuery(&query_desc, Some(&mut query))
++                .log_err()
++                .is_none()
++            {
++                return;
++            }
++            query
++        };
++        let Some(query) = query else {
++            return;
++        };
++
++        // SAFETY: the query is live, and GetData writes one BOOL into `done`.
++        unsafe {
++            context.End(&query);
++            context.Flush();
++
++            let until = std::time::Instant::now() + COPY_WAIT;
++            loop {
++                let mut done = windows::core::BOOL(0);
++                let asked = context.GetData(
++                    &query,
++                    Some(&mut done as *mut _ as _),
++                    std::mem::size_of::<windows::core::BOOL>() as u32,
++                    0,
++                );
++                if asked.is_err() || done.as_bool() || std::time::Instant::now() >= until {
++                    break;
++                }
++                std::thread::yield_now();
++            }
++        }
++    }
++
++    /// rox patch: see `PlatformWindow::external_texture_lost`.
++    pub(crate) fn external_texture_lost(&self, id: u32) -> bool {
++        self.shaders.lost_external.contains(&id)
++    }
++
+     /// Frees a dynamic texture. Dropping the entry drops the last references
+     /// to the texture and its view, and D3D11 keeps a resource alive until the
+     /// commands referencing it have retired, so there's no fence to wait on
+     /// the way blade needs one. A chain still binding the id reads an unbound
+     /// SRV, which samples transparent black.
+     pub(crate) fn release_user_texture(&mut self, id: u32) {
++        self.shaders.lost_external.remove(&id);
+         if self
+             .shaders
+             .textures
+             .get(&id)
+-            .is_some_and(|texture| texture.dynamic)
++            .is_some_and(|texture| texture.dynamic || texture.external)
+         {
+             self.shaders.textures.remove(&id);
+         }
+diff -ruN -x .rox-stamp -x target a/src/platform/windows/window.rs b/src/platform/windows/window.rs
+--- a/src/platform/windows/window.rs	2026-12-11 23:56:52.438877817 -0600
++++ b/src/platform/windows/window.rs	2026-12-12 00:34:36.311058770 -0600
+@@ -1131,6 +1131,33 @@
+             .update_user_texture(id, rgba8);
+     }
+ 
++    // rox patch: the Windows half of the render target's GPU texture (ADR 37).
++    // Type-checked for Windows and never run there.
++    fn register_external_texture(
++        &self,
++        id: u32,
++        width: u32,
++        height: u32,
++    ) -> std::result::Result<crate::ExternalTexture, String> {
++        self.0
++            .state
++            .borrow_mut()
++            .renderer
++            .register_external_texture(id, width, height)
++    }
++
++    fn copy_user_texture(&self, from: u32, to: u32, width: u32, height: u32) {
++        self.0
++            .state
++            .borrow_mut()
++            .renderer
++            .copy_user_texture(from, to, width, height);
++    }
++
++    fn external_texture_lost(&self, id: u32) -> bool {
++        self.0.state.borrow().renderer.external_texture_lost(id)
++    }
++
+     fn release_user_texture(&self, id: u32) {
+         self.0.state.borrow_mut().renderer.release_user_texture(id);
+     }
+diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs	2026-12-11 23:56:52.441434675 -0600
++++ b/src/platform.rs	2026-12-12 00:34:05.427608195 -0600
+@@ -511,6 +511,7 @@
+ /// first write. The window samples it through an sRGB view whenever it paints
+ /// and never waits on the other process, so finish the GPU work on a frame
+ /// before saying it's there.
++#[cfg(not(target_os = "windows"))]
+ #[derive(Debug)]
+ pub struct ExternalTexture {
+     /// The memory. Close-on-exec, so lending it to a child means placing a
+@@ -543,6 +544,43 @@
+     pub driver_uuid: [u8; 16],
+ }
+ 
++/// rox patch: the Windows form of the texture above, over Direct3D 11. A 2D
++/// texture with one mip, one layer and one sample, `D3D11_USAGE_DEFAULT`,
++/// created with `D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE`
++/// and no keyed mutex, exported once through `IDXGIResource1::CreateSharedHandle`
++/// with no name and no inheritance. Open it with
++/// `ID3D11Device1::OpenSharedResource1`, or import it in Vulkan as
++/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT`, on the adapter whose
++/// LUID matches.
++///
++/// The window samples it through an sRGB view whenever it paints and never
++/// waits on the other process, so finish the GPU work on a frame before
++/// saying it's there. Type-checked for Windows and never run there.
++#[cfg(target_os = "windows")]
++#[derive(Debug)]
++pub struct ExternalTexture {
++    /// The NT handle. Lending it means duplicating it into the child with
++    /// `access`, which is what it was made with.
++    pub handle: std::os::windows::io::OwnedHandle,
++    /// `DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE`.
++    pub access: u32,
++    /// The texture's width in pixels.
++    pub width: u32,
++    /// The texture's height in pixels.
++    pub height: u32,
++    /// `DXGI_FORMAT` of the texture, `DXGI_FORMAT_R8G8B8A8_TYPELESS`.
++    pub format: u32,
++    /// The `DXGI_FORMAT`s its views may take, sRGB first.
++    pub view_formats: Vec<u32>,
++    /// `D3D11_BIND_FLAG`s.
++    pub bind_flags: u32,
++    /// `D3D11_RESOURCE_MISC_FLAG`s.
++    pub misc_flags: u32,
++    /// `DXGI_ADAPTER_DESC1::AdapterLuid` as it lies in memory, low part
++    /// first, which is the byte order of Vulkan's `deviceLUID`.
++    pub adapter_luid: [u8; 8],
++}
++
+ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn bounds(&self) -> Bounds<Pixels>;
+     fn is_maximized(&self) -> bool;
+@@ -687,7 +725,8 @@
+     }
+     fn update_user_texture(&self, _id: u32, _rgba8: std::sync::Arc<Vec<u8>>) {}
+     /// rox patch: a texture another process draws into, see
+-    /// [`ExternalTexture`]. Only the Linux Vulkan windows can make one.
++    /// [`ExternalTexture`]. Only the Linux Vulkan windows and the Windows
++    /// Direct3D 11 window can make one.
+     fn register_external_texture(
+         &self,
+         _id: u32,
+@@ -699,6 +738,11 @@
+     /// rox patch: copies one texture's top-left corner into another's on the
+     /// next frame, see `Window::copy_user_texture`.
+     fn copy_user_texture(&self, _from: u32, _to: u32, _width: u32, _height: u32) {}
++    /// rox patch: whether an external texture died with a device this window
++    /// has since replaced. Only Windows recovers a lost device in place.
++    fn external_texture_lost(&self, _id: u32) -> bool {
++        false
++    }
+     fn release_user_texture(&self, _id: u32) {}
+     fn set_post_shader(&self, _chain: Option<&[ChainPassDesc]>) {}
+     fn set_post_signals(&self, _signals: [f32; 16], _meta: [f32; 8], _mouse: [f32; 4]) {}
+diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2026-12-11 23:56:52.442500027 -0600
++++ b/src/window.rs	2026-12-12 00:34:25.274080674 -0600
+@@ -3854,9 +3854,11 @@
+     /// paints, and never waits on, or shares a fence, semaphore or lock with,
+     /// the process drawing it.
+     ///
+-    /// Linux and FreeBSD on Vulkan only. Everywhere else, and on a device
+-    /// that can't share this image as an opaque fd, this is an `Err`, and the
+-    /// caller falls back to uploading frames.
++    /// Linux and FreeBSD on Vulkan, and Windows on Direct3D 11, where the
++    /// memory is an NT handle instead (see the Windows form of
++    /// [`crate::ExternalTexture`]). Everywhere else, and on a device that
++    /// can't share this image, this is an `Err`, and the caller falls back to
++    /// uploading frames.
+     ///
+     /// rox patch: the GPU frame path for render targets (ADR 37).
+     pub fn register_external_texture(
+@@ -3864,7 +3866,7 @@
+         width: u32,
+         height: u32,
+     ) -> std::result::Result<(UserTextureId, crate::ExternalTexture), String> {
+-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+         {
+             if !self.platform_window.user_shaders_supported() {
+                 return Err("unsupported".to_string());
+@@ -3882,7 +3884,7 @@
+                 }
+             }
+         }
+-        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")))]
+         {
+             let _ = (width, height);
+             Err("unsupported".to_string())
+@@ -3898,7 +3900,9 @@
+     /// next frame has been drawn.
+     ///
+     /// Both ids have to be dynamic textures of this window, at least that
+-    /// size, and `to` can't be external. Linux and FreeBSD only.
++    /// size, and `to` can't be external. Linux, FreeBSD and Windows. On
++    /// Windows the copy is made on the spot and waited for, so it has run by
++    /// the time this returns.
+     ///
+     /// rox patch: holding a render target's last frame while it resizes
+     /// (ADR 37).
+@@ -3909,7 +3913,7 @@
+         width: u32,
+         height: u32,
+     ) -> std::result::Result<(), String> {
+-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+         {
+             if !self.platform_window.user_shaders_supported() {
+                 return Err("unsupported".to_string());
+@@ -3919,13 +3923,23 @@
+                 .copy_user_texture(from.0, to.0, width, height);
+             Ok(())
+         }
+-        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")))]
+         {
+             let _ = (from, to, width, height);
+             Err("unsupported".to_string())
+         }
+     }
+ 
++    /// Whether an external texture went with a GPU device this window has
++    /// since replaced. Its id draws nothing from then on: release it, and
++    /// register another for the other process to open. Only Windows
++    /// recovers a lost device in place, so elsewhere this is always false.
++    ///
++    /// rox patch: a render target's GPU texture after a device loss (ADR 37).
++    pub fn external_texture_lost(&self, id: UserTextureId) -> bool {
++        self.platform_window.external_texture_lost(id.0)
++    }
++
+     /// Replaces a dynamic texture's pixels.
+     ///
+     /// `rgba8` is `width * height * 4` bytes for the size the texture was made
+@@ -7181,7 +7195,7 @@
+     /// rox patch: a dynamic id another process draws into. Released like the
+     /// rest, refused by `check_update`.
+     #[cfg_attr(
+-        not(any(target_os = "linux", target_os = "freebsd")),
++        not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")),
+         allow(dead_code)
+     )]
+     fn register_external(
+@@ -7198,7 +7212,7 @@
+     /// `from` can be copied into dynamic id `to`: both this window's, both at
+     /// least that size, and `to` not drawn by another process.
+     #[cfg_attr(
+-        not(any(target_os = "linux", target_os = "freebsd")),
++        not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")),
+         allow(dead_code)
+     )]
+     fn check_copy(

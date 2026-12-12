@@ -158,9 +158,12 @@ struct Renderer {
 
 impl Host for Renderer {
     fn wants_texture(&self) -> bool {
-        // gpui makes external textures on Linux and FreeBSD only. The start re-checks the manifest.
-        cfg!(any(target_os = "linux", target_os = "freebsd"))
-            && renderers::asks(&self.id).is_some_and(|asks| asks.gpu)
+        // gpui makes external textures on Linux, FreeBSD and Windows. The start re-checks the manifest.
+        cfg!(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "windows"
+        )) && renderers::asks(&self.id).is_some_and(|asks| asks.gpu)
     }
 
     fn resizes(&self) -> bool {

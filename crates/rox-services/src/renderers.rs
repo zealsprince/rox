@@ -697,10 +697,7 @@ fn launch(
     // import the texture draws into.
     let texture_fd = texture.and_then(lent_texture);
     let fds = places(cover.is_some(), texture_fd.is_some(), spectrum.is_some());
-    let mut lent = vec![handle];
-    lent.extend(cover);
-    lent.extend(texture_fd);
-    lent.extend(spectrum);
+    let lent = in_order(handle, cover, texture_fd, spectrum);
 
     #[cfg(unix)]
     {
@@ -738,7 +735,14 @@ fn launch(
         hello["cover"] = cover_hello(&process, fd);
     }
     if let (Some(texture), Some(fd)) = (texture, fds.texture) {
-        hello["texture"] = texture_hello(texture, fd);
+        #[cfg(not(windows))]
+        {
+            hello["texture"] = texture_hello(texture, fd);
+        }
+        #[cfg(windows)]
+        {
+            hello["texture"] = texture_hello(texture, lent_value(&process, fd));
+        }
     }
     if let Some(fd) = fds.spectrum {
         hello["spectrum"] = spectrum_hello(&process, fd);
@@ -854,6 +858,16 @@ struct Places {
 
 const FIRST_FD: u32 = 3;
 
+/// The handles in the order `places` numbers them. On Windows a handle's
+/// place less `FIRST_FD` is its index among the process's lent handles.
+fn in_order<T>(frames: T, cover: Option<T>, texture: Option<T>, spectrum: Option<T>) -> Vec<T> {
+    let mut lent = vec![frames];
+    lent.extend(cover);
+    lent.extend(texture);
+    lent.extend(spectrum);
+    lent
+}
+
 fn places(cover: bool, texture: bool, spectrum: bool) -> Places {
     let cover = cover.then_some(FIRST_FD + 1);
     let texture = texture.then_some(FIRST_FD + 1 + u32::from(cover.is_some()));
@@ -879,8 +893,8 @@ fn cover_hello(_process: &Process, fd: u32) -> serde_json::Value {
 
 /// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
-fn cover_hello(process: &Process, _fd: u32) -> serde_json::Value {
-    let handle = process.handles().get(1).copied().unwrap_or(0);
+fn cover_hello(process: &Process, fd: u32) -> serde_json::Value {
+    let handle = lent_value(process, fd);
     json!({ "handle": handle, "width": COVER_SIDE, "height": COVER_SIDE })
 }
 
@@ -905,8 +919,7 @@ fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
 /// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
 fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
-    let at = (fd - FIRST_FD) as usize;
-    let handle = process.handles().get(at).copied().unwrap_or(0);
+    let handle = lent_value(process, fd);
     json!({
         "handle": handle,
         "bytes": SPECTRUM_BYTES,
@@ -923,12 +936,26 @@ fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
     Some(texture.fd.as_fd())
 }
 
-/// gpui makes no external texture off Linux, so there's never one to lend.
+/// The renderer gets the rights the handle was made with, nothing past them.
+/// Type-checks for the Windows target. Never run on Windows.
 #[cfg(windows)]
-fn lent_texture(_texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
-    None
+fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
+    use std::os::windows::io::AsHandle;
+
+    Some(Lent {
+        handle: texture.handle.as_handle(),
+        access: texture.access,
+    })
 }
 
+/// A handle's value in the renderer, by the place `places` gave it.
+#[cfg(windows)]
+fn lent_value(process: &Process, place: u32) -> u64 {
+    let at = (place - FIRST_FD) as usize;
+    process.handles().get(at).copied().unwrap_or(0)
+}
+
+#[cfg(not(windows))]
 fn texture_hello(texture: &gpui::ExternalTexture, fd: u32) -> serde_json::Value {
     json!({
         "fd": fd,
@@ -948,7 +975,25 @@ fn texture_hello(texture: &gpui::ExternalTexture, fd: u32) -> serde_json::Value 
     })
 }
 
-fn hex(bytes: &[u8; 16]) -> String {
+/// What an importer repeats: the texture's description as raw Direct3D 11
+/// numbers, and the adapter to open it on. Type-checks for the Windows
+/// target. Never run on Windows.
+#[cfg(windows)]
+fn texture_hello(texture: &gpui::ExternalTexture, handle: u64) -> serde_json::Value {
+    json!({
+        "handle": handle,
+        "width": texture.width,
+        "height": texture.height,
+        "handle_type": "d3d11-texture",
+        "format": texture.format,
+        "view_formats": texture.view_formats,
+        "bind_flags": texture.bind_flags,
+        "misc_flags": texture.misc_flags,
+        "adapter_luid": hex(&texture.adapter_luid),
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -1915,6 +1960,38 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_texture_in_hello_says_what_a_direct3d_importer_needs() {
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let texture = gpui::ExternalTexture {
+            handle: file.into(),
+            access: 0x8000_0001,
+            width: 1920,
+            height: 1080,
+            format: 27,
+            view_formats: vec![29, 28],
+            bind_flags: 0xa8,
+            misc_flags: 0x802,
+            adapter_luid: [0x10, 0x32, 0x54, 0x76, 1, 0, 0, 0],
+        };
+
+        assert_eq!(
+            texture_hello(&texture, 0x1a4),
+            json!({
+                "handle": 420,
+                "width": 1920,
+                "height": 1080,
+                "handle_type": "d3d11-texture",
+                "format": 27,
+                "view_formats": [29, 28],
+                "bind_flags": 168,
+                "misc_flags": 2050,
+                "adapter_luid": "1032547601000000",
+            })
+        );
+    }
+
     #[test]
     fn the_handles_land_in_a_fixed_order() {
         let at = |cover, texture, spectrum| {
@@ -1931,6 +2008,29 @@ mod tests {
         assert_eq!(at(true, false, true), (3, Some(4), None, Some(5)));
         assert_eq!(at(false, true, true), (3, None, Some(4), Some(5)));
         assert_eq!(at(true, true, true), (3, Some(4), Some(5), Some(6)));
+    }
+
+    // Windows names each handle by its index in the lent list, which only
+    // holds while `in_order` and `places` agree.
+    #[test]
+    fn every_place_indexes_its_own_handle() {
+        for bits in 0..8u8 {
+            let (cover, texture, spectrum) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            let places = places(cover, texture, spectrum);
+            let lent = in_order(
+                "frames",
+                cover.then_some("cover"),
+                texture.then_some("texture"),
+                spectrum.then_some("spectrum"),
+            );
+            let at = |place: u32| lent[(place - FIRST_FD) as usize];
+
+            assert_eq!(at(places.frames), "frames");
+            assert_eq!(places.cover.map(at), cover.then_some("cover"));
+            assert_eq!(places.texture.map(at), texture.then_some("texture"));
+            assert_eq!(places.spectrum.map(at), spectrum.then_some("spectrum"));
+            assert_eq!(lent.len(), 1 + bits.count_ones() as usize);
+        }
     }
 
     #[cfg(unix)]

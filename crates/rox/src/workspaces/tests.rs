@@ -267,6 +267,95 @@ fn every_shipped_bundle_has_both_previews() {
     }
 }
 
+fn panel_names(node: &serde_json::Value, out: &mut Vec<String>) {
+    if let Some(name) = node.get("panel_name").and_then(|name| name.as_str()) {
+        out.push(name.to_string());
+    }
+
+    for child in node
+        .get("children")
+        .and_then(|kids| kids.as_array())
+        .into_iter()
+        .flatten()
+    {
+        panel_names(child, out);
+    }
+}
+
+#[test]
+fn every_shipped_layout_restores_from_panels_this_build_has() {
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+
+        for layout in &bundle.layouts {
+            let dump: rox_dock::DockAreaState = serde_json::from_value(layout.dump.clone())
+                .unwrap_or_else(|err| panic!("{stem}/{}: {err}", layout.name));
+            assert_eq!(
+                dump.version,
+                Some(crate::workspace::LAYOUT_VERSION),
+                "{stem}/{}",
+                layout.name
+            );
+            assert!(
+                matches!(dump.center.info, rox_dock::PanelInfo::Stack { .. }),
+                "{stem}/{}: the root isn't a stack",
+                layout.name
+            );
+
+            let mut names = Vec::new();
+            panel_names(&layout.dump["center"], &mut names);
+            for name in names {
+                let known = matches!(name.as_str(), "StackPanel" | "TabPanel")
+                    || crate::panel_catalog::def_for(&name).is_some();
+                assert!(known, "{stem}/{}: no {name} panel", layout.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_shipped_default_carries_cinema_beside_its_roles() {
+    let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
+
+    let names: Vec<&str> = bundle.layouts.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Default", "Default Mini", "Cinema"]);
+    assert_eq!(bundle.primary_layout.as_deref(), Some("Default"));
+    assert_eq!(bundle.mini_layout.as_deref(), Some("Default Mini"));
+
+    // A layout with no size swaps the dock and leaves the window where it is.
+    let cinema = &bundle.layouts[2];
+    assert!(cinema.size.is_none());
+}
+
+#[test]
+fn the_shipped_cinema_plays_milkdrop_and_needs_no_plugin() {
+    let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
+    let cinema = bundle
+        .layouts
+        .iter()
+        .find(|l| l.name == "Cinema")
+        .expect("Cinema ships");
+
+    let mut names = Vec::new();
+    panel_names(&cinema.dump["center"], &mut names);
+    let renderer = crate::panels::renderer::PANEL_NAME;
+    assert_eq!(names.iter().filter(|n| *n == "milkdrop").count(), 1);
+    assert!(!names.iter().any(|n| n == renderer));
+    assert!(required(&bundle).is_empty(), "{:?}", required(&bundle));
+
+    fn milkdrop(node: &serde_json::Value) -> Option<&serde_json::Value> {
+        if node.get("panel_name").and_then(|name| name.as_str()) == Some("milkdrop") {
+            return Some(&node["info"]["panel"]);
+        }
+
+        node.get("children")?.as_array()?.iter().find_map(milkdrop)
+    }
+    let info = milkdrop(&cinema.dump["center"]).expect("a milkdrop panel");
+    let read: Result<rox_panels::milkdrop::MilkdropConfig, _> =
+        serde_json::from_value(info.clone());
+    assert!(read.is_ok(), "{info}");
+}
+
 fn staged() -> (WorkspaceBundle, serde_json::Value) {
     let bundle: WorkspaceBundle =
         serde_json::from_str(include_str!("../../tests/fixtures/staged-canvas.json")).unwrap();

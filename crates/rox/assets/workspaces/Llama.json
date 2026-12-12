@@ -342,7 +342,7 @@
                       ],
                       "sort_key": null,
                       "sort_desc": false,
-                      "scroll_row": 115,
+                      "scroll_row": 0,
                       "follow_playing": true,
                       "resume_playing": false,
                       "smooth_follow": true,

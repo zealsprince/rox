@@ -503,7 +503,7 @@
                           ],
                           "sort_key": null,
                           "sort_desc": false,
-                          "scroll_row": 163,
+                          "scroll_row": 0,
                           "follow_playing": true,
                           "resume_playing": false,
                           "smooth_follow": true,
@@ -1085,6 +1085,680 @@
       "size": {
         "width": 650.0,
         "height": 160.0
+      }
+    },
+    {
+      "name": "Cinema",
+      "dump": {
+        "version": 1,
+        "center": {
+          "panel_name": "StackPanel",
+          "children": [
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "menu",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 24.0,
+                          "max_height": 24.0,
+                          "align": "left"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "cover art",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 24.0,
+                          "max_height": 24.0,
+                          "source": "playing",
+                          "art": "front",
+                          "align": "left",
+                          "fit": "letterbox",
+                          "spin": false,
+                          "spin_rpm": 10.0,
+                          "spin_ramp": 2.0,
+                          "disc_style": "off"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "track info",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "anchor": true,
+                          "max_height": 24.0,
+                          "align": "left",
+                          "marquee": "scroll",
+                          "marquee_speed": 30.0,
+                          "marquee_delay": 2.0,
+                          "swap": false,
+                          "swap_secs": 4.0,
+                          "output_tint": false,
+                          "items": [
+                            "trackno",
+                            "title",
+                            "duration",
+                            "artist",
+                            "album",
+                            "spacer",
+                            "output"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "volume",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "align": "left",
+                          "stretch": false,
+                          "percent_db": false,
+                          "items": [
+                            "icon",
+                            "slider",
+                            "percent"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "stats widget",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 124.0,
+                          "max_height": 24.0,
+                          "range": "week",
+                          "show_count": true,
+                          "show_change": true,
+                          "open_on_click": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "eq widget",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 40.0,
+                          "max_height": 24.0,
+                          "click": "open",
+                          "readout": "icon",
+                          "badge": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "queue widget",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 64.0,
+                          "max_height": 24.0,
+                          "open_on_click": true,
+                          "always_modal": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "StackPanel",
+                  "children": [
+                    {
+                      "panel_name": "TabPanel",
+                      "children": [
+                        {
+                          "panel_name": "playback",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "locked": true,
+                              "max_width": 300.0,
+                              "max_height": 24.0,
+                              "min_width": 300.0,
+                              "align": "right",
+                              "play_highlight": "square",
+                              "items": [
+                                "prev",
+                                "seekback",
+                                "play",
+                                "seekforward",
+                                "next",
+                                "stop",
+                                "repeat",
+                                "shuffle",
+                                "random"
+                              ],
+                              "random_mode": "random"
+                            }
+                          }
+                        }
+                      ],
+                      "info": {
+                        "tabs": {
+                          "active_index": 0
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "stack": {
+                      "sizes": [
+                        300.0
+                      ],
+                      "axis": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "window controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 128.0,
+                          "max_height": 24.0,
+                          "min_width": 128.0,
+                          "style": "icons",
+                          "items": [
+                            "mini",
+                            "minimize",
+                            "maximize",
+                            "close"
+                          ],
+                          "pin_mini_only": false,
+                          "align": "right"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    48.0,
+                    40.0,
+                    1554.5,
+                    287.5,
+                    107.0,
+                    40.0,
+                    55.0,
+                    300.0,
+                    128.0
+                  ],
+                  "axis": 0
+                }
+              }
+            },
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "StackPanel",
+                  "children": [
+                    {
+                      "panel_name": "StackPanel",
+                      "children": [
+                        {
+                          "panel_name": "StackPanel",
+                          "children": [
+                            {
+                              "panel_name": "TabPanel",
+                              "children": [
+                                {
+                                  "panel_name": "drawer",
+                                  "children": [
+                                    {
+                                      "panel_name": "milkdrop",
+                                      "children": [],
+                                      "info": {
+                                        "panel": {
+                                          "flip_horizontal": false,
+                                          "flip_vertical": false,
+                                          "preset_locked": false,
+                                          "duration_secs": 30.0,
+                                          "beat_sensitivity": 1.0,
+                                          "hard_cuts": true,
+                                          "fps": 60,
+                                          "scale": 1.0,
+                                          "show_preset_name": true,
+                                          "name_always": false,
+                                          "show_controls": true,
+                                          "fade": false,
+                                          "fade_secs": 1.0,
+                                          "run_focused": false,
+                                          "tint_strength": 0.35,
+                                          "favorites_only": false,
+                                          "color": "theme"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "panel_name": "group",
+                                      "children": [
+                                        {
+                                          "panel_name": "filter",
+                                          "children": [],
+                                          "info": {
+                                            "panel": {
+                                              "columns": [
+                                                "artist",
+                                                "album"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "panel_name": "library",
+                                          "children": [],
+                                          "info": {
+                                            "panel": {
+                                              "query": "",
+                                              "search": false,
+                                              "query_source": "global",
+                                              "row_height": 26.0,
+                                              "head_height": 26.0,
+                                              "row_spacing": 0.0,
+                                              "head_text": 14.0,
+                                              "headers": "expanded",
+                                              "group_by": "album",
+                                              "group_search_results": true,
+                                              "column_layout": [
+                                                {
+                                                  "key": "track",
+                                                  "width": 44.0
+                                                },
+                                                {
+                                                  "key": "title",
+                                                  "width": 420.0
+                                                },
+                                                {
+                                                  "key": "artist",
+                                                  "width": 220.0
+                                                },
+                                                {
+                                                  "key": "album",
+                                                  "width": 220.0
+                                                },
+                                                {
+                                                  "key": "bitrate",
+                                                  "width": 64.0
+                                                },
+                                                {
+                                                  "key": "duration",
+                                                  "width": 64.0
+                                                },
+                                                {
+                                                  "key": "rating",
+                                                  "width": 110.0
+                                                }
+                                              ],
+                                              "sort_key": null,
+                                              "sort_desc": false,
+                                              "scroll_row": 0,
+                                              "follow_playing": false,
+                                              "resume_playing": false,
+                                              "smooth_follow": false,
+                                              "art_rounding": 0.0,
+                                              "art_side": "left",
+                                              "art_margin": 0.0,
+                                              "header_gap_above": 0.0,
+                                              "header_gap_below": 0.0,
+                                              "header_art": true,
+                                              "portrait_circle": true,
+                                              "genre_face": "tinted",
+                                              "header_flush": false,
+                                              "header_compact": [
+                                                "artist",
+                                                "album",
+                                                "spacer",
+                                                "year"
+                                              ],
+                                              "header_lines": [
+                                                [
+                                                  "artist",
+                                                  "spacer",
+                                                  "year"
+                                                ],
+                                                [
+                                                  "album",
+                                                  "spacer",
+                                                  "genre",
+                                                  "quality",
+                                                  "tracks",
+                                                  "time"
+                                                ],
+                                                []
+                                              ],
+                                              "compact_plays": false,
+                                              "stripes": true,
+                                              "row_borders": true,
+                                              "column_headers": true,
+                                              "sort_on_click": false
+                                            }
+                                          }
+                                        }
+                                      ],
+                                      "info": {
+                                        "panel": {
+                                          "stacked": false,
+                                          "ratio": 0.32597655,
+                                          "dividers": [
+                                            0.32597655
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "info": {
+                                    "panel": {
+                                      "edge": "bottom",
+                                      "reveal": 1.0,
+                                      "dim": 0.0,
+                                      "open_on": "hover",
+                                      "scope": "main",
+                                      "hide_handle": false
+                                    }
+                                  }
+                                }
+                              ],
+                              "info": {
+                                "tabs": {
+                                  "active_index": 0
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "stack": {
+                              "sizes": [
+                                728.0
+                              ],
+                              "axis": 0
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "TabPanel",
+                          "children": [
+                            {
+                              "panel_name": "seek",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "max_height": 24.0,
+                                  "show_total": false,
+                                  "precise": false,
+                                  "scrobble_marker": true,
+                                  "bookmarks": true,
+                                  "thickness": 4.0,
+                                  "rounding": 8.0,
+                                  "playhead": true,
+                                  "playhead_width": 2.0,
+                                  "playhead_full": true,
+                                  "playhead_max": 16.0,
+                                  "live_lead_in": "dashed",
+                                  "live_dash_len": 2.0,
+                                  "live_sweep": true,
+                                  "items": [
+                                    "elapsed",
+                                    "strip",
+                                    "ending"
+                                  ]
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "tabs": {
+                              "active_index": 0
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "StackPanel",
+                          "children": [
+                            {
+                              "panel_name": "TabPanel",
+                              "children": [
+                                {
+                                  "panel_name": "spectrum",
+                                  "children": [],
+                                  "info": {
+                                    "panel": {
+                                      "style": "bars",
+                                      "orientation": "bottom",
+                                      "symmetry": "none",
+                                      "freq_lo": 30.0,
+                                      "freq_hi": 16000.0,
+                                      "bar_width": 3.0,
+                                      "bar_gap": 2.0,
+                                      "block_height": 3.0,
+                                      "block_gap": 1.0,
+                                      "fft_size": 16384,
+                                      "split": true,
+                                      "split_hz": 100.2374,
+                                      "fft_size_hi": 4096,
+                                      "gradient": "theme",
+                                      "gradient_lo": "#33aacc",
+                                      "gradient_hi": "#cc5588",
+                                      "gradient_curve": 4.0,
+                                      "outline": false,
+                                      "outline_width": 1.0,
+                                      "caps": true,
+                                      "freeze": true,
+                                      "cap_gravity": 0.05,
+                                      "labels": "pitch"
+                                    }
+                                  }
+                                }
+                              ],
+                              "info": {
+                                "tabs": {
+                                  "active_index": 0
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "stack": {
+                              "sizes": [
+                                1388.5
+                              ],
+                              "axis": 0
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "StackPanel",
+                          "children": [
+                            {
+                              "panel_name": "TabPanel",
+                              "children": [
+                                {
+                                  "panel_name": "waveform",
+                                  "children": [],
+                                  "info": {
+                                    "panel": {
+                                      "theme": {
+                                        "colors": {
+                                          "highlight": "border_light"
+                                        }
+                                      },
+                                      "bar_width": 3.0,
+                                      "bar_gap": 2.0,
+                                      "outline": false,
+                                      "loudness": true,
+                                      "shade_played": false,
+                                      "split_bars": true,
+                                      "played_bars": "accent",
+                                      "unplayed_bars": "text_faint",
+                                      "gradient": "off",
+                                      "gradient_lo": "#22aa44",
+                                      "gradient_hi": "#dd3322",
+                                      "split_channels": false,
+                                      "scrobble_marker": false,
+                                      "bookmarks": true,
+                                      "live_secs": 8.0,
+                                      "live": "motion",
+                                      "live_motion": "0.5 * sin(6.28 * x - 1.2 * t) + 0.25 * sin(12.6 * x + 0.7 * t)"
+                                    }
+                                  }
+                                }
+                              ],
+                              "info": {
+                                "tabs": {
+                                  "active_index": 0
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "stack": {
+                              "sizes": [
+                                1375.5
+                              ],
+                              "axis": 0
+                            }
+                          }
+                        }
+                      ],
+                      "info": {
+                        "stack": {
+                          "sizes": [
+                            1109.0,
+                            40.0,
+                            111.0,
+                            130.0
+                          ],
+                          "axis": 1
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "stack": {
+                      "sizes": [
+                        200.0
+                      ],
+                      "axis": 1
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    2190.0
+                  ],
+                  "axis": 0
+                }
+              }
+            }
+          ],
+          "info": {
+            "stack": {
+              "sizes": [
+                40.0,
+                1043.0
+              ],
+              "axis": 1
+            }
+          }
+        }
       }
     }
   ],

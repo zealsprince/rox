@@ -150,3 +150,16 @@ Trade: five files can disagree by one edit after a crash, and a file that fails 
 outright still resets to its defaults rather than falling back to a stale copy elsewhere.
 Both are accepted for the same reason: everything disposable is rebuildable, and the two
 files that aren't are the two that almost never get written.
+
+**Amended 2026-12-12: a shipped workspace can carry more layouts than its two roles.**
+Andrew's call. The shipped Default holds a third layout, Cinema, beside Default and
+Default Mini: his arrangement with a Milkdrop panel in its middle. It names no plugin, so
+it opens the same on every install. It carries no `size`, so applying it swaps the panels
+and leaves the window as it is, where the two role layouts resize it.
+
+The live look is a copy of the bundle taken when it was applied, and nothing merges a
+shipped bundle's later layouts into it. A new shipped layout reaches a data folder when
+that workspace is applied: from the welcome window on a first run, or from Settings >
+Workspace afterwards. Applying again replaces the look's layouts and drops their working
+copies, so a layout someone saved into their Default goes with it, and the previous look
+stays one restore away.

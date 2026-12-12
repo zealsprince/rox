@@ -134,13 +134,7 @@ fn drain(cx: &mut App) {
 /// Asks for the rating of every row the plugin has in the library, so a change made elsewhere
 /// shows. Returns whether any row moved.
 pub(crate) fn refresh(host: &Host, db_path: &Path, source: &str) -> bool {
-    let declared = host
-        .manifest()
-        .capabilities
-        .source
-        .as_ref()
-        .is_some_and(|cap| cap.ratings);
-    if !declared {
+    if !crate::plugins::rates(host) {
         return false;
     }
 
@@ -184,7 +178,7 @@ pub(crate) fn refresh(host: &Host, db_path: &Path, source: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -192,7 +186,7 @@ mod tests {
 
     use super::*;
 
-    fn echo(tmp: &tempfile::TempDir, config: serde_json::Value) -> Option<Host> {
+    pub(crate) fn echo(tmp: &tempfile::TempDir, config: serde_json::Value) -> Option<Host> {
         let dir =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rox-plugins/tests/fixtures/echo");
         let manifest = manifest::load(&dir, Kind::Plugin).expect("the fixture's manifest loads");
@@ -203,6 +197,32 @@ mod tests {
         }
 
         let mut config = HostConfig::new(dir, manifest, config, tmp.path().join("data"));
+        config.backoff = [Duration::ZERO; 4];
+        config.timeouts.listing = Duration::from_millis(1500);
+
+        Some(Host::new(config))
+    }
+
+    /// The fixture with `ratings` declared, copied so the shared one stays as it is.
+    fn rating_echo(tmp: &tempfile::TempDir) -> Option<Host> {
+        let from =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rox-plugins/tests/fixtures/echo");
+        let dir = tmp.path().join("echo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(from.join("echo.py"), dir.join("echo.py")).unwrap();
+
+        let mut declared: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(from.join("plugin.json")).unwrap()).unwrap();
+        declared["capabilities"]["source"]["ratings"] = json!(true);
+        std::fs::write(dir.join("plugin.json"), declared.to_string()).unwrap();
+
+        let manifest = manifest::load(&dir, Kind::Plugin).expect("the copy's manifest loads");
+        if let Err(e) = manifest::entry_for(&manifest, &dir) {
+            eprintln!("skipping the echo fixture tests: {e}");
+            return None;
+        }
+
+        let mut config = HostConfig::new(dir, manifest, json!({}), tmp.path().join("data"));
         config.backoff = [Duration::ZERO; 4];
         config.timeouts.listing = Duration::from_millis(1500);
 
@@ -275,6 +295,44 @@ mod tests {
         let err = send(&slow, &keys(&["t1"]), 60).unwrap_err();
         assert!(err.contains("no answer within"), "{err}");
         slow.stop("test over");
+    }
+
+    #[test]
+    fn a_refresh_says_whether_a_rating_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(host) = rating_echo(&tmp) else {
+            return;
+        };
+
+        let db_path = tmp.path().join("library.db");
+        let mut conn = store::open(&db_path).unwrap();
+        store::init_schema(&conn).unwrap();
+        let rows: Vec<members::PluginTrack> = ["t1", "t2"]
+            .into_iter()
+            .map(|key| members::PluginTrack {
+                key: key.into(),
+                title: key.into(),
+                ..Default::default()
+            })
+            .collect();
+        members::pick(&mut conn, "plugin:echo", &rows).unwrap();
+
+        assert!(
+            !refresh(&host, &db_path, "plugin:echo"),
+            "both unrated on both sides"
+        );
+
+        send(&host, &keys(&["t1"]), 60).unwrap();
+        assert!(
+            refresh(&host, &db_path, "plugin:echo"),
+            "t1 was rated on the service"
+        );
+        assert!(
+            !refresh(&host, &db_path, "plugin:echo"),
+            "a second ask moves nothing"
+        );
+
+        host.stop("test over");
     }
 
     #[test]

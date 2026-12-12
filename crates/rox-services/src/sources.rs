@@ -453,6 +453,18 @@ pub fn follow_plays(scrobbler: &Entity<Scrobbler>, cx: &mut App) {
 }
 
 fn report_play(source: &str, song_id: Option<&str>, played_at: Option<u64>, cx: &mut App) {
+    if Origin::of(source) == Origin::Plugin {
+        let play = match played_at {
+            Some(started) => crate::plugin_plays::Play::Counted { started },
+            None => crate::plugin_plays::Play::Started,
+        };
+        if let Some(key) = song_id {
+            crate::plugin_plays::report(source, key, play, cx);
+        }
+
+        return;
+    }
+
     let Some(server) = reporter(&accounts_state(), source) else {
         return;
     };
@@ -1270,7 +1282,7 @@ pub fn full_cover(source: &str, key: &str) -> Option<Vec<u8>> {
 
     let found = match Origin::of(source) {
         Origin::Subsonic => subsonic_cover(&accounts, source, key, FULL_COVER_SIZE),
-        Origin::Plugin => crate::plugins::cover(source, key),
+        Origin::Plugin => crate::plugins::cover(source, key, FULL_COVER_SIZE),
         Origin::Local | Origin::Radio | Origin::Unknown => None,
     };
 
@@ -1291,7 +1303,7 @@ fn plugin_thumb(thumbs: &Mutex<Connection>, source: &str, key: &str) -> Option<V
         return Some(stored);
     }
 
-    let bytes = crate::plugins::cover(source, key)?;
+    let bytes = crate::plugins::cover(source, key, COVER_SIZE)?;
     let thumbs = thumbs.lock().ok()?;
 
     rox_library::thumbs::store_square(&thumbs, &bytes, &thumb)

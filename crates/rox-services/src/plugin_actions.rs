@@ -56,12 +56,23 @@ pub fn note(source: &str, flags: &HashMap<String, Vec<String>>) {
         return;
     }
 
-    if let Ok(mut flagged) = FLAGGED.lock() {
-        let found = flagged.entry(source.to_string()).or_default();
-        found
-            .flags
-            .extend(flags.iter().map(|(item, now)| (item.clone(), now.clone())));
+    let Ok(mut flagged) = FLAGGED.lock() else {
+        return;
+    };
+
+    let found = flagged.entry(source.to_string()).or_default();
+    let moved = flags
+        .iter()
+        .any(|(item, now)| found.flags.get(item) != Some(now));
+    if !moved {
+        return;
     }
+
+    found
+        .flags
+        .extend(flags.iter().map(|(item, now)| (item.clone(), now.clone())));
+    drop(flagged);
+
     bump_flags();
 }
 

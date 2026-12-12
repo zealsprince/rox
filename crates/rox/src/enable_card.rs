@@ -757,6 +757,13 @@ impl EnableCard {
                     Some(t("settings-plugins-card-adds-ratings-note")),
                 ));
             }
+            if source.plays {
+                rows.push(Row::new(
+                    icons::ACTIVITY,
+                    t("settings-plugins-card-adds-plays"),
+                    Some(t("settings-plugins-card-adds-plays-note")),
+                ));
+            }
             if !source.actions.is_empty() {
                 let labels: Vec<String> = source
                     .actions

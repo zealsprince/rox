@@ -11,6 +11,7 @@ so each test sets its own:
   crash_on       a method that makes it exit without answering
   refuse         a method that answers an error, "read only"
   rate_null      answer source.rate with null instead of the ratings kept
+  cover_size     answer source.cover only when it asks for this size
   hello_crash    exit during hello instead
   echo.hello     a method answering the params hello carried
   loop_file      a file the endless "live" key plays over and over; also
@@ -177,7 +178,12 @@ def handle(rid, method, params):
         with ratings_lock:
             return {"ratings": {key: ratings.get(key, 0) for key in params["items"]}}
 
+    if method in ("source.playing", "source.played"):
+        return None
+
     if method == "source.cover":
+        if "cover_size" in config and params.get("size") != config["cover_size"]:
+            return None
         return {"mime": "image/png", "data": base64.b64encode(b"not really a png").decode("ascii")}
 
     raise KeyError(f"method not found: {method}")

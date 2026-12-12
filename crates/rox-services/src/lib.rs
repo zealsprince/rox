@@ -22,6 +22,7 @@ pub mod plugin_actions;
 pub mod plugin_criteria;
 pub mod plugin_favourites;
 pub mod plugin_library;
+pub mod plugin_plays;
 pub mod plugin_ratings;
 pub mod plugins;
 pub mod portraits;

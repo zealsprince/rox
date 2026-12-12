@@ -238,7 +238,7 @@ The host sets `PYTHONDONTWRITEBYTECODE=1` for every plugin
 | `api` | The plugin API version it targets. Must be in `SUPPORTED_API`. |
 | `entry` | Exactly one of `script` or `native`. |
 | `meta` | `author`, `description`, `website`, `license`, `version`, all optional. The card shows the author and description. |
-| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `lyrics` says it answers `source.lyrics`, which rox asks only once the user switches Lyrics on for it. `favourites` names the actions a heart runs; see [Favourites](#favourites). `ratings` says the service holds its tracks' ratings; see [Ratings](#ratings). |
+| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `lyrics` says it answers `source.lyrics`, which rox asks only once the user switches Lyrics on for it. `favourites` names the actions a heart runs; see [Favourites](#favourites). `ratings` says the service holds its tracks' ratings; see [Ratings](#ratings). `plays` says it's told what rox plays; see [Plays](#plays). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default, say the plugin answers `provider.lyrics`, `provider.metadata` or `provider.artist` for any track in the library. Each waits on its own switch on the Plugins page. See [`provider.lyrics`](#providerlyrics). |
 | `capabilities.panels` | Extra presets of core panel kinds, listed under the plugin in Add Panel. See [Panels](#panels). |
 | `capabilities.sandbox` | Runs the plugin in the sandbox, with `network` and `read` asks past it (`Access`, `rox-plugins/src/sandbox.rs`). See [The sandbox](#the-sandbox). |
@@ -548,7 +548,8 @@ ones they changed, into one per-source map (`note`, `report` and `known_flags`,
 the newest flags the session saw for it. `refresh_flags` (`rox-services/src/plugins.rs`)
 asks `source.flags` for every row the source has (`members::keys`), 500 at a time, at
 the end of `sync_now`, which runs once per plugin at launch, and after a newly kept
-collection syncs. It asks only a plugin with a `when` on some action. Playing a track can change
+collection syncs. It asks only a plugin with a `when` on some action or a `favourites`
+declaration (`asks_flags_of`). Playing a track can change
 its row too, like a copy the plugin keeps as it plays, so the engine's `Reader` asks for
 that one track's flags when a read reaches its last byte and again ten seconds after the
 stream closes, and reports the answer so an open listing merges it.
@@ -723,13 +724,18 @@ the answer.
 ### `source.cover`
 
 ```json
-> {"jsonrpc":"2.0","id":10,"method":"source.cover","params":{"key":"tone:A4"}}
+> {"jsonrpc":"2.0","id":10,"method":"source.cover","params":{"key":"tone:A4","size":512}}
 < {"jsonrpc":"2.0","id":10,"result":null}
 ```
 
-`{mime, data}` with the image base64, or `null` for no cover. Answer with the largest
-size the service has that fits under `MAX_FRAME` once encoded: rox cuts its own
-thumbnails for list rows, and the cover panel draws this answer as it is. Asked off the
+`{mime, data}` with the image base64, or `null` for no cover. `size` is the longest edge
+rox asks for, in pixels: 512 for a row's thumbnail, which rox cuts to a 256 px square,
+and 1280 for the cover panel, which draws the answer as it is. They're the sizes rox asks
+a music server for (`COVER_SIZE` and `FULL_COVER_SIZE` in `rox-services/src/sources.rs`).
+A plugin answers the service's size nearest to it, or its largest that fits under
+`MAX_FRAME` once encoded when the service has one size. A plugin that reads only `key`
+still works. `size` goes out ungated, like `hello`'s `locale`: `features` tells a plugin
+what rox reads and can't vouch for what a plugin's parser accepts. Asked off the
 UI thread, for rows with no stored thumbnail and for the track a cover panel is showing
 (`cover`, `rox-services/src/plugins.rs`; `full_cover`,
 `rox-services/src/sources.rs`).
@@ -1333,8 +1339,18 @@ What moved is queued per source, 20 keys a call (`BATCH`), since a plugin may ma
 request per track inside the listing timeout. One call is in flight at a time, so an
 unfavourite straight after a favourite can't overtake it. Each is a `source.action` like a
 menu's: its flags are reported, its message is dropped, and a job is watched to its end
-and lists in the Tasks window. A failure is logged and leaves the heart half. Switching
-off drops what's queued.
+and lists in the Tasks window. A failure is logged and leaves the heart half.
+
+Every change is owed until its call answers without error (`Owed`,
+`rox-services/src/plugin_favourites.rs`): by source, each key with the side it goes to, so
+a later opposite change replaces it and an answer pays only the side it sent. A change for
+a plugin that isn't running is owed and not queued, since its declaration can't be read
+until it runs. A running plugin that doesn't declare favourites is skipped. The set is kept
+in `plugin-favourites-owed.json` in the data folder, written on each change and removed
+when empty, so a heart given with the plugin down or rox about to quit still goes out.
+`resend` queues what a source is owed once its host's first sync ends, and drops it when
+the plugin turns out not to declare favourites. Switching off drops what's queued and
+what's owed.
 
 `MarkCache` (`rox-panel-api/src/marks.rs`) holds `Marks::remote` from
 `plugin_favourites::remote`: None unless the switch is on, the plugin is running and
@@ -1371,6 +1387,16 @@ for every row the source has, 500 at a time, beside `refresh_flags`: at the end 
 syncs. `members::set_ratings` writes only rows that exist and moved, and a move reloads
 the projection. A collection that answers `unchanged` still gets its ratings this way.
 
+Both asks run again when a workspace window becomes active (`refresh_on_focus`, called
+from the window activation observer in `rox/src/workspace.rs`), for each running plugin
+that asks for flags or declares `ratings`. `Asked` in `plugins.rs` keeps, per source, when
+it was last asked and how many syncs or refreshes are asking it. A focus refresh claims a
+source only when nothing is asking it and its last ask is `FOCUS_REFRESH_GAP` (five
+minutes) old, and a sync's ask counts toward the gap. The refresh reloads the projection
+only when `plugin_ratings::refresh` moved a row, and `plugin_actions::note` bumps the flag
+generation only when an item's flags differ from what the session holds, so a focus that
+finds nothing new redraws nothing.
+
 The rating controls (the rating column, the playback strip and the track info) all
 call `Library::rate` (`rox-services/src/catalog.rs`). It writes the new rating to the
 linked group, then `sent_to_plugins` picks the rows whose source declares `ratings` and
@@ -1386,6 +1412,29 @@ failed tag write shows.
 
 A switched-off plugin has no host, so a rating given to one of its rows where it still
 shows, like the queue, stays in rox until the plugin's next refresh replaces it.
+
+## Plays
+
+A source that declares `plays` is told about its tracks as they play, by the scrobbler's
+own events. `follow_plays` (`rox-services/src/sources.rs`) subscribes to `Started` and
+`Crossed`, and `report_play` sends a plugin row to `plugin_plays::report`
+(`rox-services/src/plugin_plays.rs`) and a music server's row to that server. `Started`
+becomes `source.playing {key}` and `Crossed` becomes `source.played {key, started}`, with
+the Unix time the watch stamped when audio first moved.
+
+The scrobbler emits both only while scrobbling is on and the track passes `may_scrobble`,
+which for a plugin row is the manifest's `scrobble` and the record's Scrobble Plays. So
+`plays` rides that switch and has none of its own, and `report` checks only that the
+running manifest declares `plays`. `Started` needs the track in the library for its tags,
+so a row rox can't resolve gets `source.played` alone.
+
+The rules are the music server's. Each call runs on the background executor with the
+listing timeout, its answer is dropped, and a failure is a `warn` in the log. Nothing is
+shown per track. Nothing is queued or retried either: a plugin that's down or a call
+that fails loses that play on the service, the way a server that's offline does, while
+rox's own listen is recorded all the same. A retry after a timeout would also count a
+play twice on a service that did take it, since the request carries no id to tell them
+apart.
 
 ## Panels
 
@@ -1522,6 +1571,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Favourites switch | Sync Favourites: A heart on a plugin's track also favourites it on the plugin's service, for plugins that offer it. Hearts from before you switch this on stay where they are and show half filled until you click them |
 | Card, favourites | Can favourite its tracks on its service once you switch on Sync Favourites. |
 | Card, ratings | Ratings on its service: Its tracks show the rating its service holds, and a rating you give one is saved there. |
+| Card, plays | Plays on its service: It's told when one of its tracks starts and when it counts as a play, while Scrobble Plays is on for it. |
 | Under a switched-on plugin | Scrobble Plays, Lyrics, Tag Lookup, Artist Info, Synced Collections, Sync Now, The last sync failed |
 | Lyrics switch, by what the manifest declares | `source.lyrics`: Ask this plugin for its tracks' lyrics before the lyrics providers. Offered because the plugin answers them / `providers.lyrics`: Include this plugin's sheets when rox looks up lyrics for any track. Offered because the plugin answers them / both: Ask this plugin first for its own tracks, and include its sheets when rox looks up lyrics for any other. Offered because the plugin answers them |
 | Tag Lookup switch | Include this plugin's matches when you look up a track's tags. Offered because the plugin answers them |
@@ -1631,6 +1681,7 @@ approval, browse, search, sync, pick, covers, the opener and the pre-open), with
 `sources.rs` (`live_ids`, hiding and departing rows), `lastfm.rs` (the scrobble gate),
 `plugin_favourites.rs` (Sync Favourites and the half heart),
 `plugin_ratings.rs` (`source.rate`, its rollback and the ratings refresh),
+`plugin_plays.rs` (`source.playing` and `source.played`),
 `plugin_criteria.rs` (parsing and holding results to search criteria),
 `unknown_resolver.rs` (filling queued Unknown rows),
 `lyrics.rs` (`PluginLyrics`, the lyrics gate), `enrichment.rs` (the lyrics and tag

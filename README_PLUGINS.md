@@ -421,7 +421,7 @@ machine's PATH doesn't load there, so check on a machine that has it.
 | `api`                 | The plugin API version it targets: `1`.                                                                          |
 | `entry`               | Exactly one of `script` or `native`.                                                                             |
 | `meta`                | `author`, `description`, `website`, `license`, `version`, all optional. The card shows the author and description. |
-| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). `ratings: true` says the service holds its tracks' ratings, see [Ratings](#ratings). |
+| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). `ratings: true` says the service holds its tracks' ratings, see [Ratings](#ratings). `plays: true` says it wants to hear what rox plays, see [Plays](#plays). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default. `true` says the plugin answers [`provider.lyrics`](#providerlyrics), [`provider.metadata`](#providermetadata) or [`provider.artist`](#providerartist) for any track in the library, not just its own. A plugin can declare providers and no source. |
 | `capabilities.panels` | Extra panels listed under the plugin in Add Panel. Optional. See [Panels](#panels).                              |
 | `capabilities.sandbox` | What the plugin asks for past the sandbox: `network` (a list of hosts, or `true`) and `read`. Optional: a plugin runs sandboxed either way. See [The sandbox](#the-sandbox). |
@@ -622,7 +622,9 @@ rolls to `rox.log.1` at 2 MiB. The plugin never sends requests to rox.
 | `source.open`    | `key`                             | a stream id and what rox needs to read it        |
 | `source.read`    | `stream`, `offset`, `len`         | `{data}`, base64                                 |
 | `source.close`   | `stream`                          | null                                             |
-| `source.cover`   | `key`                             | `{mime, data}` with the image base64, or null    |
+| `source.cover`   | `key`, `size`                     | `{mime, data}` with the image base64, or null    |
+| `source.playing` | `key`                             | null                                             |
+| `source.played`  | `key`, `started`                  | null                                             |
 | `source.radio`   | `seed`, `cursor`, `count`         | a batch of tracks and where the next starts      |
 | `source.link`    | `item`                            | `{url}` for its web page, or null                |
 | `source.lyrics`  | `key`                             | `{text, synced}` for the track's sheet, or null  |
@@ -917,12 +919,16 @@ Sent when rox drops the stream. Nothing waits on the answer.
 ### source.cover
 
 ```
-→ {"jsonrpc":"2.0","id":10,"method":"source.cover","params":{"key":"tone:A4"}}
+→ {"jsonrpc":"2.0","id":10,"method":"source.cover","params":{"key":"tone:A4","size":512}}
 ← {"jsonrpc":"2.0","id":10,"result":null}
 ```
 
 `{"mime": "..", "data": ".."}` with the image base64, or null for no cover. rox asks
-only for tracks with no stored cover.
+only for tracks with no stored cover. `size` is the longest edge rox wants in pixels: 512
+for a list row's thumbnail and 1280 for the cover panel. Send the service's size nearest
+to it. A service with one size sends that, and a plugin that doesn't read `size` keeps
+working. A host from before `size` doesn't send it. A host can send params a plugin
+doesn't know, so read only the ones you need.
 
 ### source.radio
 
@@ -1108,8 +1114,9 @@ row has none. rox offers an action with a `when` if any picked row can take it, 
 whose flags it doesn't know can take any. Sync ignores `flags`, since they go stale.
 
 A library row holds only its tags, so rox asks for its flags with `source.flags`, once the
-plugin is up and again after each sync, up to 500 keys a call. rox only asks a plugin
-that gives some action a `when`. An item left out of the answer stays unknown, and a
+plugin is up, after each sync and when rox's window comes back to the front, at most once
+every five minutes, up to 500 keys a call. rox only asks a plugin
+that gives some action a `when` or declares `favourites`. An item left out of the answer stays unknown, and a
 plugin that doesn't answer the call leaves every library row offering every action:
 
 ```
@@ -1205,7 +1212,9 @@ Both names have to be actions offered on `track`, and they have to differ, or th
 is refused. With Sync Favourites switched on in rox's Plugins page, a heart given or
 taken on one of the plugin's tracks calls `source.action` with the matching id, the same
 call the menu item makes. rox sends at most 20 keys a call and one call at a time. The
-answer's message isn't shown, so the flags it carries are what counts.
+answer's message isn't shown, so the flags it carries are what counts. A change the
+plugin hasn't answered, because it wasn't running or the call failed, is kept and sent
+again once the plugin starts, in this session or the next.
 
 rox reads the service's side from the `favourite` flag, so answer `source.flags` and
 report `favourite` in the action's `flags`. A heart whose two sides disagree draws half
@@ -1249,7 +1258,8 @@ error or a call that times out puts back the rating the track had before, and ro
 status line shows the error's message.
 
 rox asks for the rating of every track the plugin has in the library with
-`source.ratings`, after each sync and when the plugin starts, up to 500 keys a call. That
+`source.ratings`, after each sync, when the plugin starts and when rox's window comes
+back to the front, at most once every five minutes, up to 500 keys a call. That
 is how a rating changed in the service's own app reaches rox. An item left out of the
 answer keeps its rating, so answer every item you know, 0 included:
 
@@ -1260,6 +1270,22 @@ answer keeps its rating, so answer every item you know, 0 included:
 
 The service's rating replaces the one rox holds for the track. A plugin on a shared
 server answers for the user it signs in as.
+
+### Plays
+
+A plugin that declares `"plays": true` hears about its tracks as they play: `source.playing`
+when one starts, and `source.played` once it counts as a play, with `started` as the Unix
+time in seconds it began. A play counts at the same threshold rox's scrobblers use.
+
+```
+→ {"jsonrpc":"2.0","id":23,"method":"source.playing","params":{"key":"t1"}}
+→ {"jsonrpc":"2.0","id":24,"method":"source.played","params":{"key":"t1","started":1765500000}}
+```
+
+Both go out only while rox's scrobbling is on and Scrobble Plays is on for the plugin, so
+`plays` needs `"scrobble": true` to do anything. rox ignores the answer. A failure or a
+timeout is logged and the play isn't sent again, and playback never waits on either call.
+A track rox can't find in the library gets `source.played` and no `source.playing`.
 
 ### shutdown
 

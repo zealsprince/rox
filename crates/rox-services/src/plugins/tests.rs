@@ -643,6 +643,81 @@ fn declaring_ratings_shows_as_a_new_capability() {
 }
 
 #[test]
+fn declaring_plays_shows_as_a_new_capability() {
+    let before = manifest(
+        json!({ "source": { "label": "T", "scrobble": true } }),
+        json!([]),
+        "t.py",
+    );
+    let after = manifest(
+        json!({ "source": { "label": "T", "scrobble": true, "plays": true } }),
+        json!([]),
+        "t.py",
+    );
+
+    assert_eq!(
+        changes(&before, &after),
+        vec![Change::CapabilityAdded("plays".into())]
+    );
+}
+
+#[test]
+fn a_cover_asks_for_its_size_and_a_plugin_that_ignores_it_still_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(ignores) = crate::plugin_ratings::tests::echo(&tmp, json!({})) else {
+        return;
+    };
+    assert!(cover_from(&ignores, "t1", 512).is_some());
+    ignores.stop("test over");
+
+    let sized = crate::plugin_ratings::tests::echo(&tmp, json!({ "cover_size": 1280 })).unwrap();
+    assert!(cover_from(&sized, "t1", 1280).is_some());
+    assert!(cover_from(&sized, "t1", 512).is_none());
+    sized.stop("test over");
+}
+
+#[test]
+fn a_focus_refresh_waits_out_the_gap_and_anything_asking() {
+    let start = Instant::now();
+    let mut asked = Asked::default();
+
+    assert!(asked.claim("plugin:a", start), "never asked");
+    assert!(!asked.claim("plugin:a", start), "a refresh is in flight");
+
+    asked.release("plugin:a", start);
+    assert!(!asked.claim("plugin:a", start + FOCUS_REFRESH_GAP / 2));
+    assert!(asked.claim("plugin:a", start + FOCUS_REFRESH_GAP));
+    asked.release("plugin:a", start + FOCUS_REFRESH_GAP);
+
+    asked.hold("plugin:b");
+    assert!(!asked.claim("plugin:b", start), "a sync is asking");
+    asked.release("plugin:b", start);
+    assert!(
+        !asked.claim("plugin:b", start + FOCUS_REFRESH_GAP / 2),
+        "a sync's ask counts toward the gap"
+    );
+}
+
+#[test]
+fn favourites_or_a_when_has_library_rows_asked_for_their_flags() {
+    let cap = |source: Value| -> SourceCap { serde_json::from_value(source).unwrap() };
+    let add = json!({ "id": "add", "label": "Add", "on": ["track"] });
+    let drop = json!({ "id": "drop", "label": "Drop", "on": ["track"] });
+
+    assert!(!asks_flags_of(&cap(
+        json!({ "label": "T", "actions": [add.clone()] })
+    )));
+    assert!(asks_flags_of(&cap(json!({
+        "label": "T", "actions": [add.clone(), drop],
+        "favourites": { "add": "add", "remove": "drop" }
+    }))));
+    assert!(asks_flags_of(&cap(json!({
+        "label": "T",
+        "actions": [{ "id": "add", "label": "Add", "on": ["track"], "when": "!favourite" }]
+    }))));
+}
+
+#[test]
 fn a_reapproval_claims_only_what_it_compared() {
     let mut approved = manifest(json!({ "source": { "label": "T" } }), json!([]), "t.py");
     approved["version"] = json!("1.0.0");

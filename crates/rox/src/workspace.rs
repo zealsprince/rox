@@ -854,9 +854,10 @@ impl Workspace {
         });
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
 
-        let _window_activated = cx.observe_window_activation(window, |_, window, cx| {
+        let _window_activated = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 note_activated(window.window_handle(), cx);
+                rox_services::plugins::refresh_on_focus(&this.state.library, cx);
 
                 crate::integrations::motion::reread(cx);
             }

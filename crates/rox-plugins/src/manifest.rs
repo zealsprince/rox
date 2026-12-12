@@ -208,6 +208,8 @@ pub struct SourceCap {
     pub favourites: Option<FavouritesDecl>,
     #[serde(default)]
     pub ratings: bool,
+    #[serde(default)]
+    pub plays: bool,
 }
 
 /// Each waits on its own switch on the Plugins page; the declaration alone reaches no user.
@@ -1256,6 +1258,7 @@ mod tests {
                 actions: Vec::new(),
                 favourites: None,
                 ratings: false,
+                plays: false,
             })
         );
     }
@@ -1359,6 +1362,16 @@ mod tests {
 
         let left_out = parse(&script_manifest("")).unwrap();
         assert!(!left_out.capabilities.source.unwrap().ratings);
+    }
+
+    #[test]
+    fn plays_is_a_switch_on_the_source() {
+        let declared = script_manifest("")
+            .replace(r#""scrobble": false"#, r#""scrobble": true, "plays": true"#);
+        assert!(parse(&declared).unwrap().capabilities.source.unwrap().plays);
+
+        let left_out = parse(&script_manifest("")).unwrap();
+        assert!(!left_out.capabilities.source.unwrap().plays);
     }
 
     #[test]

@@ -182,6 +182,73 @@ static AFTER_APPLY: OnceLock<fn(&mut App)> = OnceLock::new();
 
 static LIVE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// The least time between two asks for a plugin's flags and ratings when rox's window
+/// comes back to the front.
+pub const FOCUS_REFRESH_GAP: Duration = Duration::from_secs(5 * 60);
+
+static ASKED: LazyLock<Mutex<Asked>> = LazyLock::new(Default::default);
+
+#[derive(Default)]
+struct Asked {
+    last: HashMap<String, Instant>,
+    busy: HashMap<String, usize>,
+}
+
+impl Asked {
+    /// Holds the source for a focus refresh, unless something is asking it or it was asked
+    /// within the gap.
+    fn claim(&mut self, source: &str, now: Instant) -> bool {
+        let busy = self.busy.get(source).is_some_and(|count| *count > 0);
+        let recent = self
+            .last
+            .get(source)
+            .is_some_and(|last| now.saturating_duration_since(*last) < FOCUS_REFRESH_GAP);
+        if busy || recent {
+            return false;
+        }
+
+        self.hold(source);
+        true
+    }
+
+    fn hold(&mut self, source: &str) {
+        *self.busy.entry(source.to_string()).or_default() += 1;
+    }
+
+    fn release(&mut self, source: &str, now: Instant) {
+        if let Some(count) = self.busy.get_mut(source) {
+            *count = count.saturating_sub(1);
+        }
+        self.last.insert(source.to_string(), now);
+    }
+}
+
+/// Marks a sync or refresh asking a plugin, so a focus refresh waits its turn.
+struct Asking(String);
+
+impl Asking {
+    fn hold(source: &str) -> Asking {
+        if let Ok(mut asked) = ASKED.lock() {
+            asked.hold(source);
+        }
+
+        Asking(source.to_string())
+    }
+
+    fn claim(source: &str, now: Instant) -> Option<Asking> {
+        let claimed = ASKED.lock().ok()?.claim(source, now);
+        claimed.then(|| Asking(source.to_string()))
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        if let Ok(mut asked) = ASKED.lock() {
+            asked.release(&self.0, Instant::now());
+        }
+    }
+}
+
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 static FIRST_APPLY: Gate = Gate::new();
@@ -443,10 +510,13 @@ pub fn apply(cx: &mut App) {
 
     for source in fresh {
         let sync = sync_now(library.clone(), &source, cx);
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             if let Err(e) = sync.await {
                 log::warn!("{source}: the first sync failed: {e}");
             }
+
+            cx.update(|cx| crate::plugin_favourites::resend(&source, cx))
+                .ok();
         })
         .detach();
     }
@@ -1529,7 +1599,11 @@ fn asks_flags(host: &Host) -> bool {
         .capabilities
         .source
         .as_ref()
-        .is_some_and(|cap| cap.actions.iter().any(|action| !action.when.is_empty()))
+        .is_some_and(asks_flags_of)
+}
+
+fn asks_flags_of(cap: &SourceCap) -> bool {
+    cap.favourites.is_some() || cap.actions.iter().any(|action| !action.when.is_empty())
 }
 
 static OPENED_WARM: AtomicU64 = AtomicU64::new(0);
@@ -2663,6 +2737,47 @@ pub fn icon(source: &str) -> Option<gpui::SharedString> {
     Some(rox_design::assets::plugin_icon(id, &folder.hash, bytes))
 }
 
+/// Asks each running plugin for its rows' flags and ratings again. The projection reloads
+/// only when a rating moved.
+pub fn refresh_on_focus(library: &Entity<Library>, cx: &mut App) {
+    if !allowed() {
+        return;
+    }
+
+    let asks: Vec<(String, Host)> = match HOSTS.read() {
+        Ok(table) => table
+            .iter()
+            .filter(|(_, running)| asks_flags(&running.host) || rates(&running.host))
+            .map(|(source, running)| (source.clone(), running.host.clone()))
+            .collect(),
+        Err(_) => return,
+    };
+
+    let now = Instant::now();
+    for (source, host) in asks {
+        let Some(asking) = Asking::claim(&source, now) else {
+            continue;
+        };
+
+        write_if(library.clone(), cx, move |db_path| {
+            let _asking = asking;
+            refresh_flags(&host, &db_path, &source);
+            let moved = crate::plugin_ratings::refresh(&host, &db_path, &source);
+
+            (Ok(()), moved)
+        })
+        .detach();
+    }
+}
+
+pub(crate) fn rates(host: &Host) -> bool {
+    host.manifest()
+        .capabilities
+        .source
+        .as_ref()
+        .is_some_and(|cap| cap.ratings)
+}
+
 fn refresh_flags(host: &Host, db_path: &Path, source: &str) {
     if !asks_flags(host) {
         return;
@@ -2873,8 +2988,10 @@ pub fn set_synced(
     bump();
 
     let source = source.to_string();
+    let asking = Asking::hold(&source);
     write(library, cx, move |db_path| match host {
         Some(host) => {
+            let _asking = asking;
             let synced = sync_collection(&host, &db_path, &source, &collection);
             refresh_flags(&host, &db_path, &source);
             crate::plugin_ratings::refresh(&host, &db_path, &source);
@@ -2929,7 +3046,9 @@ pub fn sync_now(
     let source = source.to_string();
     let collections = synced_of(&source);
 
+    let asking = Asking::hold(&source);
     write_if(library, cx, move |db_path| {
+        let _asking = asking;
         if let Err(e) = host.ensure() {
             return (Err(e), false);
         }
@@ -2994,13 +3113,19 @@ pub fn unsave(
     })
 }
 
-pub fn cover(source: &str, key: &str) -> Option<Vec<u8>> {
+/// `size` is the longest edge rox asks for, in pixels. A plugin may answer any size.
+pub fn cover(source: &str, key: &str, size: u32) -> Option<Vec<u8>> {
     await_first_apply(source);
 
     let host = host_for(source).ok()?;
+    cover_from(&host, key, size)
+}
+
+pub(crate) fn cover_from(host: &Host, key: &str, size: u32) -> Option<Vec<u8>> {
+    let params = json!({ "key": key, "size": size });
     let answer = host
-        .call("source.cover", json!({ "key": key }), host.timeouts().cover)
-        .inspect_err(|e| log::debug!("{source}: cover for {key}: {e}"))
+        .call("source.cover", params, host.timeouts().cover)
+        .inspect_err(|e| log::debug!("{}: cover for {key}: {e}", host.manifest().id))
         .ok()?;
 
     if answer.is_null() {

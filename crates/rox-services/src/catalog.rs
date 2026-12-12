@@ -13,7 +13,7 @@ use rox_library::exclude::Exclusions;
 use rox_library::links;
 use rox_library::listens;
 use rox_library::locator::Locator;
-use rox_library::order::Index;
+use rox_library::order::{Cut, Index, Units};
 use rox_library::playlist_undo::{self, Change};
 use rox_library::playlists;
 use rox_library::projection::{self, Builder, Patch, Projection, RowView};
@@ -785,15 +785,23 @@ impl Library {
         self.order.clone()
     }
 
-    /// The albums and artists of the canonical order. Built on the first call after the
-    /// order or the projection changes: about one pass over the library's rows.
+    /// The cuts of the canonical order, replaced whenever the order or the projection is.
     pub fn index(&self) -> Option<Arc<Index>> {
-        let projection = self.projection.as_ref()?;
+        self.projection.as_ref()?;
         let index = self
             .index
-            .get_or_init(|| Arc::new(Index::build(projection, self.order.clone())));
+            .get_or_init(|| Arc::new(Index::new(self.order.clone())));
 
         Some(index.clone())
+    }
+
+    /// The units `cut` makes of the library. The first call for a cut builds them, about
+    /// one pass over the library's rows, plus a sort of them for any cut but albums and
+    /// album artists.
+    pub fn units(&self, cut: Cut) -> Option<Arc<Units>> {
+        let projection = self.projection.as_ref()?;
+
+        Some(self.index()?.units(projection, cut).clone())
     }
 
     pub fn projection_gen(&self) -> u64 {
@@ -1819,13 +1827,6 @@ impl Library {
         self.conn
             .as_ref()
             .and_then(|conn| listens::track_summary(conn, id, since).ok().flatten())
-    }
-
-    pub fn last_played(&self) -> HashMap<i64, i64> {
-        self.conn
-            .as_ref()
-            .and_then(|conn| listens::last_played(conn).ok())
-            .unwrap_or_default()
     }
 
     pub fn most_played(&self, limit: usize) -> Vec<listens::TrackPlays> {
@@ -3442,6 +3443,7 @@ fn load_projection(
         .unwrap_or(4);
     let mut projection =
         Projection::load_parallel(db_path, shards, rox_core::settings::fold_case())?;
+    projection.nameless_last = rox_core::settings::nameless_last();
 
     crate::sources::publish_labels(accounts);
     projection.hide_sources(crate::sources::hidden_sources(accounts));
@@ -3920,6 +3922,7 @@ mod tests {
         keys_from, listen_stats, read_failed, reason, resolve_m3u_entry, watch_sync,
     };
     use rox_library::exclude::Exclusions;
+    use rox_library::order::Cut;
     use rox_library::rusqlite;
     use rox_library::{playlists, store};
 
@@ -4056,11 +4059,6 @@ mod tests {
             tracks(&stats.recents),
             tracks(&library.recent_listens(since, until, 50))
         );
-
-        // The grid's last-played labels read the same map the Library handed out.
-        let last_played = listens::last_played(&conn).unwrap();
-        assert!(!last_played.is_empty());
-        assert_eq!(last_played, library.last_played());
     }
 
     const SCAN: Phase = Phase::Scanning {
@@ -4071,8 +4069,6 @@ mod tests {
 
     #[test]
     fn the_index_is_cut_once_and_again_after_the_projection_changes() {
-        use rox_library::order::Kind;
-
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("library.db");
         let conn = store::open(&db).unwrap();
@@ -4092,9 +4088,13 @@ mod tests {
 
         let mut library = Library::loaded_at(db);
         let index = library.index().unwrap();
-        assert_eq!(index.len(Kind::Album), 2);
-        assert_eq!(index.len(Kind::Artist), 1);
+        assert_eq!(library.units(Cut::Album).unwrap().len(), 2);
+        assert_eq!(library.units(Cut::Artist).unwrap().len(), 1);
         assert!(std::sync::Arc::ptr_eq(&index, &library.index().unwrap()));
+        assert!(std::sync::Arc::ptr_eq(
+            &library.units(Cut::Album).unwrap(),
+            &library.units(Cut::Album).unwrap()
+        ));
 
         let settings = rox_core::settings::Settings::default();
         let (projection, order, row_by_id) =

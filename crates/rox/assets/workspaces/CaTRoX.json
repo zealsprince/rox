@@ -361,6 +361,7 @@
                               ],
                               "sort_key": null,
                               "sort_desc": false,
+                              "sort_button": false,
                               "follow_playing": true,
                               "resume_playing": false,
                               "smooth_follow": true,

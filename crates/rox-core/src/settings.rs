@@ -153,6 +153,7 @@ pub struct Settings {
     #[serde(default)]
     pub link_recordings: bool,
     pub fold_case: bool,
+    pub nameless_last: bool,
     pub split_genre_compounds: bool,
     pub break_hard_links: bool,
     pub show_readings: bool,
@@ -1550,6 +1551,7 @@ impl Default for Settings {
             watch_library: true,
             link_recordings: false,
             fold_case: false,
+            nameless_last: false,
             split_genre_compounds: true,
             break_hard_links: false,
             show_readings: true,

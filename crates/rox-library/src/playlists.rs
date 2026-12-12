@@ -227,7 +227,10 @@ impl SmartDef {
                 query: &self.query,
                 filter: &self.filter,
                 similar: None,
-                sort: self.sort,
+                tracks: &self
+                    .sort
+                    .map(|(key, descending)| crate::order::Order::by(key, descending))
+                    .unwrap_or_default(),
                 grouping: None,
             },
         );

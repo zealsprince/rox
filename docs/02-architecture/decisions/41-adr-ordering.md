@@ -1,6 +1,7 @@
 # ADR 41: One order model, held per panel, changed through one control
 
-**Status:** Decided 2026-12-12
+**Status:** Decided 2026-12-12; where a missing name sorts and the control's switch set
+by its amendment of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -78,3 +79,29 @@ ascending puts its empty values last where they were first. An album's plays, da
 rating count all of its tracks, so a search that narrows an album to two tracks leaves
 the album where the whole album sorts. A build without this model reads a config written
 here as base order.
+
+**Amended 2026-12-12: a missing name sorts first, and the control has a switch.** Andrew's call
+on two points of this record: "Can that be configurable? I'd prefer first because that's
+where it was. I'd also suggest we disable the headers in Default. That should be
+configurable too. Metro can keep them."
+
+An artist or an album with no name comes first in the canonical order, and a library
+setting, `nameless_last`, puts it last. It is one setting for the library because every
+panel shares the canonical order and the index cut from it. It covers three cases: tracks
+with no album artist come before every named artist, an artist's tracks with no album
+come before that artist's albums, and tracks with neither come before everything. A list
+of genres, composers or years in its own name order places its nameless entry by the
+same setting. This corrects the sentence that has the collation put a nameless artist or
+album after the named ones, and the Trade paragraph's sentence that moves tracks with no
+album artist to the bottom. An order by any other key still puts a missing value last in
+both directions.
+
+The control's button can be hidden per panel, which corrects the bullet "On everywhere."
+A panel's config holds `sort_button`, on unless the config turns it off, and the panel's
+menu and its customize page switch it the way they switch the search box. The Default
+workspace ships with it off in the three panels that sort, and Metro ships with it on. A
+panel with the button hidden still sorts: the keymap command opens the list at the
+panel's top right corner, the customize page has the same list in its Sorting section,
+and a table's column headers write the order. This corrects the Trade paragraph too: the
+header row is drawn for a panel that shows the button. The Alternatives paragraph lists
+"A switch on each panel that hides the control" as declined, and it is built.

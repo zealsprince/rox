@@ -236,6 +236,19 @@ pub static FOLD_CASE: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static NAMELESS_LAST: Toggle<Settings> = Toggle {
+    name: "nameless_last",
+    label: "settings-library-nameless-last",
+    search: &["unknown", "untitled", "blank", "sort", "order"],
+    shape: (),
+    get: |s| s.nameless_last,
+    put: |s, on| s.nameless_last = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 pub static SPLIT_GENRE_COMPOUNDS: Toggle<Settings> = Toggle {
     name: "split_genre_compounds",
     label: "settings-library-split-genres",
@@ -371,6 +384,7 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
     &FOLD_CASE,
+    &NAMELESS_LAST,
     &SHOW_READINGS,
     &LEADING_ZERO,
     &SPLIT_GENRE_COMPOUNDS,

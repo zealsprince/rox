@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use gpui::{
@@ -17,13 +18,12 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::order::{Kind, Order};
+use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SortKey};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
-use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
-use rox_panel_api::order::{OrderControl, Ordered};
-use rox_panel_kit::config::{default_true, is_zero};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -138,6 +138,9 @@ pub struct GridConfig {
     )]
     pub order: Order,
 
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sort_button: bool,
+
     #[serde(default)]
     pub letters: bool,
 
@@ -207,6 +210,7 @@ impl Default for GridConfig {
             query_source: QuerySource::default(),
             vertical: true,
             order: Order::default(),
+            sort_button: true,
             letters: false,
             letters_compact: false,
             letters_side: LetterSide::default(),
@@ -323,7 +327,6 @@ struct MetadataField {
     key: &'static str,
     get: fn(&GridConfig) -> bool,
     set: fn(&mut GridConfig, bool),
-    is_last_played: bool,
 }
 
 const METADATA_FIELDS: &[MetadataField] = &[
@@ -331,43 +334,36 @@ const METADATA_FIELDS: &[MetadataField] = &[
         key: "head-piece-artist",
         get: |c| c.label_artist,
         set: |c, v| c.label_artist = v,
-        is_last_played: false,
     },
     MetadataField {
         key: "head-piece-genre",
         get: |c| c.label_genre,
         set: |c, v| c.label_genre = v,
-        is_last_played: false,
     },
     MetadataField {
         key: "head-piece-year",
         get: |c| c.label_year,
         set: |c, v| c.label_year = v,
-        is_last_played: false,
     },
     MetadataField {
         key: "smart-playlist-sort-added",
         get: |c| c.label_added,
         set: |c, v| c.label_added = v,
-        is_last_played: false,
     },
     MetadataField {
         key: "metadata-field-last-played",
         get: |c| c.label_last_played,
         set: |c, v| c.label_last_played = v,
-        is_last_played: true,
     },
     MetadataField {
         key: "head-piece-time",
         get: |c| c.label_duration,
         set: |c, v| c.label_duration = v,
-        is_last_played: false,
     },
     MetadataField {
         key: "head-piece-tracks",
         get: |c| c.label_tracks,
         set: |c, v| c.label_tracks = v,
-        is_last_played: false,
     },
 ];
 
@@ -380,11 +376,8 @@ struct Cell {
     dim: Option<f32>,
 }
 
-/// A scan, not a binary search on `start`: any order but base moves the tiles.
 fn cell_at(cells: &[Cell], view_ix: usize) -> Option<usize> {
-    cells
-        .iter()
-        .position(|cell| (cell.start..cell.start + cell.len as usize).contains(&view_ix))
+    grid_core::cell_holding(cells, view_ix, |cell| (cell.start, cell.len))
 }
 
 #[derive(Default)]
@@ -414,8 +407,6 @@ pub struct GridPanel {
     search: Entity<SearchBox>,
     order_control: Entity<OrderControl>,
     focus: FocusHandle,
-    last_played: Option<HashMap<i64, i64>>,
-    last_played_read: LibraryRead,
     wait: Entity<LibraryWait>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
@@ -439,11 +430,6 @@ impl GridPanel {
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| match event {
                 LibraryEvent::Updated => {
-                    if this.config.labels && this.config.label_last_played {
-                        this.warm_last_played(cx);
-                    } else {
-                        this.last_played = None;
-                    }
                     let was = this.core.playing_ix;
                     this.rebuild(cx);
 
@@ -452,15 +438,11 @@ impl GridPanel {
                     }
                 }
                 LibraryEvent::Played if this.config.labels && this.config.label_last_played => {
-                    this.warm_last_played(cx);
                     cx.notify();
                 }
 
                 LibraryEvent::PlaysReloaded => {
-                    if this.config.labels && this.config.label_last_played {
-                        this.warm_last_played(cx);
-                    }
-                    if this.orders_by_listens() {
+                    if by_listens(&this.config.order) {
                         this.resort_keeping_picks(cx);
                     }
                     cx.notify();
@@ -503,7 +485,8 @@ impl GridPanel {
                 })
                 .ok();
         });
-        let order_control = cx.new(|cx| OrderControl::new(Kind::Album, state.library.clone(), cx));
+        let order_control = cx
+            .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
         let mut this = GridPanel {
             state,
             config,
@@ -513,8 +496,6 @@ impl GridPanel {
             search,
             order_control,
             focus,
-            last_played: None,
-            last_played_read: LibraryRead::default(),
             wait,
             _library_changed,
             _thumbs_changed,
@@ -525,9 +506,6 @@ impl GridPanel {
             _player_changed,
             _type_ahead_blur,
         };
-        if this.config.labels && this.config.label_last_played {
-            this.warm_last_played(cx);
-        }
         this.rebuild(cx);
 
         this.sync_playing(cx);
@@ -611,19 +589,10 @@ impl GridPanel {
         let library = self.state.library.read(cx);
 
         self.view = Arc::new(Vec::new());
-        if let (Some(projection), Some(index)) = (library.projection(), library.index()) {
-            let mask = projection.filter_mask(&filter);
-            let hit = if query.is_empty() {
-                mask
-            } else {
-                let mut hit = vec![false; projection.len()];
-                for row in projection.search(&query) {
-                    hit[row as usize] = mask.as_ref().is_none_or(|mask| mask[row as usize]);
-                }
-                Some(hit)
-            };
-
-            let (view, runs) = index.cut(Kind::Album, hit.as_deref());
+        if let (Some(projection), Some(albums)) = (library.projection(), library.units(Cut::Album))
+        {
+            let hit = grid_core::hits(projection, &query, &filter);
+            let (view, runs) = albums.cut_rows(hit.as_deref());
             self.view = view;
             self.cells = runs
                 .into_iter()
@@ -670,56 +639,26 @@ impl GridPanel {
             return;
         }
         let library = self.state.library.read(cx);
-        let (Some(projection), Some(index)) = (library.projection(), library.index()) else {
+        let (Some(projection), Some(albums)) = (library.projection(), library.units(Cut::Album))
+        else {
             return;
         };
 
-        index.sort_by(
-            projection,
-            Kind::Album,
-            &self.config.order,
-            &mut self.cells,
-            |cell| cell.unit,
-        );
+        albums.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
+            cell.unit
+        });
     }
 
-    /// The rail follows the order's leading key when that key is a name, in the order the
-    /// tiles run. Albums with no name under it come after the last letter and get none.
     fn fill_letters(&mut self, cx: &App) {
-        self.core.letters.clear();
+        self.core.letters = match self.state.library.read(cx).projection() {
+            Some(projection) => grid_core::album_letters(
+                projection,
+                &self.config.order,
+                self.cells.iter().map(|cell| self.view[cell.start]),
+            ),
 
-        let Some(projection) = self.state.library.read(cx).projection() else {
-            return;
+            None => Vec::new(),
         };
-        let (column, table) = match self.config.order.leading(Kind::Album).map(|sort| sort.key) {
-            Some(SortKey::AlbumArtist) => (&projection.album_artist, &projection.album_artists),
-
-            Some(SortKey::Album) => (&projection.album, &projection.albums),
-
-            _ => return,
-        };
-
-        for (ix, cell) in self.cells.iter().enumerate() {
-            let row = self.view[cell.start] as usize;
-            let name = table.sort_key(column[row] as usize);
-            if name.is_empty() {
-                continue;
-            }
-
-            let letter = panel::letter_initial(name);
-            if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                self.core.letters.push((SharedString::from(letter), ix));
-            }
-        }
-    }
-
-    /// Whether the order uses a play count or a listen's time.
-    fn orders_by_listens(&self) -> bool {
-        self.config
-            .order
-            .sorts()
-            .iter()
-            .any(|sort| matches!(sort.key, SortKey::Plays | SortKey::LastPlayed))
     }
 
     fn resort_keeping_picks(&mut self, cx: &mut Context<Self>) {
@@ -1046,20 +985,6 @@ impl GridPanel {
         self.config.caption_height() * self.core.caption_scale
     }
 
-    /// Every listen in the history, about 14 ms for 100,000 of them. The labels keep the map
-    /// they have until the new one lands.
-    fn warm_last_played(&mut self, cx: &mut Context<Self>) {
-        let library = self.state.library.clone();
-        self.last_played_read.read(
-            &library,
-            "grid last played",
-            cx,
-            |this| &mut this.last_played_read,
-            rox_library::listens::last_played,
-            |this, last_played, _| this.last_played = Some(last_played),
-        );
-    }
-
     fn wall(&self) -> WallLayout {
         WallLayout {
             cross: self.core.cross,
@@ -1265,14 +1190,11 @@ impl GridPanel {
                 };
 
                 let last_played = if self.config.label_last_played {
-                    self.last_played.as_ref().and_then(|lp| {
-                        rows.iter()
-                            .filter_map(|&r| {
-                                let id = projection.db_id.get(r as usize).copied()?;
-                                lp.get(&id).copied()
-                            })
-                            .max()
-                    })
+                    rows.iter()
+                        .map(|&r| projection.last_played[r as usize].load(Ordering::Relaxed))
+                        .max()
+                        .filter(|&at| at > 0)
+                        .map(i64::from)
                 } else {
                     None
                 };
@@ -1468,8 +1390,8 @@ impl Focusable for GridPanel {
 }
 
 impl Ordered for GridPanel {
-    fn order(&self) -> &Order {
-        &self.config.order
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
     }
 
     fn order_control(&self) -> &Entity<OrderControl> {
@@ -1486,6 +1408,16 @@ impl Ordered for GridPanel {
         self.core.restore = None;
         self.rebuild(cx);
         panel::refresh_tab_panel(&self.core.tab_panel, cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        self.core.refresh_title_bar(cx);
+        cx.notify();
     }
 }
 
@@ -1543,7 +1475,7 @@ impl Panel for GridPanel {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let order = self.order_button(window, cx);
-        grid_core::header_suffix(self.config.search, &self.search, Some(order), cx)
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1677,11 +1609,6 @@ impl Panel for GridPanel {
             |this: &Self| this.config.labels,
             |this, cx| {
                 this.config.labels = !this.config.labels;
-                if this.config.labels && this.config.label_last_played {
-                    this.warm_last_played(cx);
-                } else {
-                    this.last_played = None;
-                }
                 cx.notify();
             },
             &cx.entity(),
@@ -1700,13 +1627,6 @@ impl Panel for GridPanel {
                         move |this, cx| {
                             let new_val = !(field.get)(&this.config);
                             (field.set)(&mut this.config, new_val);
-                            if field.is_last_played {
-                                if this.config.labels && new_val {
-                                    this.warm_last_played(cx);
-                                } else {
-                                    this.last_played = None;
-                                }
-                            }
                             cx.notify();
                         },
                         &panel,
@@ -1735,6 +1655,7 @@ impl Panel for GridPanel {
             window,
             cx,
         );
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
@@ -1847,9 +1768,11 @@ impl GridPanel {
         }
 
         let own_header = panel::draws_own_header(&self.core.tab_panel, cx.entity_id(), cx);
-        let order = own_header.then(|| self.order_button(window, cx));
+        let order = own_header.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
 
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -1884,7 +1807,8 @@ impl GridPanel {
                 &self.search,
                 order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
 
         let phase = self.state.library.read(cx).phase();
         let searching =

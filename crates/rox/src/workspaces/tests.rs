@@ -2522,25 +2522,6 @@ mod playback {
     }
 }
 
-fn album_grids(node: &mut serde_json::Value, visit: &mut dyn FnMut(&mut serde_json::Value)) {
-    match node {
-        serde_json::Value::Object(map) => {
-            if map.get("panel_name").and_then(|name| name.as_str()) == Some("album grid") {
-                visit(&mut map["info"]["panel"]);
-            }
-            map.values_mut().for_each(|value| album_grids(value, visit));
-        }
-
-        serde_json::Value::Array(values) => {
-            values
-                .iter_mut()
-                .for_each(|value| album_grids(value, visit));
-        }
-
-        _ => {}
-    }
-}
-
 /// Every key of `saved` that `written` holds has the same value there, the named sort
 /// aside, and what `written` leaves out is a default: reading it back writes it again.
 fn kept(saved: &serde_json::Value, written: &serde_json::Value) {
@@ -2562,7 +2543,7 @@ fn a_shipped_album_grid_opens_in_base_order_with_its_config_kept() {
     for (stem, bytes) in assets::shipped_workspaces() {
         let mut bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 
-        album_grids(&mut bundle, &mut |saved| {
+        panels_named(&mut bundle, "album grid", &mut |saved| {
             let config: GridConfig =
                 serde_json::from_value(saved.clone()).unwrap_or_else(|err| panic!("{stem}: {err}"));
             assert!(config.order.is_base(), "{stem}");
@@ -2589,7 +2570,7 @@ fn an_archive_holding_a_named_grid_sort_opens_with_that_order() {
         .unwrap();
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let mut configs = Vec::new();
-    album_grids(&mut saved, &mut |config| {
+    panels_named(&mut saved, "album grid", &mut |config| {
         config["sort"] = "added".into();
         configs.push(config.clone());
     });
@@ -2603,7 +2584,9 @@ fn an_archive_holding_a_named_grid_sort_opens_with_that_order() {
 
     let mut opened = serde_json::to_value(roxw::read_bundle(&archive).unwrap()).unwrap();
     let mut read = Vec::new();
-    album_grids(&mut opened, &mut |config| read.push(config.clone()));
+    panels_named(&mut opened, "album grid", &mut |config| {
+        read.push(config.clone())
+    });
     assert_eq!(read, configs, "the archive hands the config back as saved");
 
     for saved in read {
@@ -2616,5 +2599,252 @@ fn an_archive_holding_a_named_grid_sort_opens_with_that_order() {
 
         let again: GridConfig = serde_json::from_value(written).unwrap();
         assert_eq!(again.order, config.order);
+    }
+}
+
+/// Every panel named `name` under `node`, as its saved config.
+fn panels_named(
+    node: &mut serde_json::Value,
+    name: &str,
+    visit: &mut dyn FnMut(&mut serde_json::Value),
+) {
+    match node {
+        serde_json::Value::Object(map) => {
+            if map.get("panel_name").and_then(|held| held.as_str()) == Some(name) {
+                visit(&mut map["info"]["panel"]);
+            }
+            map.values_mut()
+                .for_each(|value| panels_named(value, name, visit));
+        }
+
+        serde_json::Value::Array(values) => {
+            values
+                .iter_mut()
+                .for_each(|value| panels_named(value, name, visit));
+        }
+
+        _ => {}
+    }
+}
+
+/// Whether two saved values are the same, a number being the same within what an `f32`
+/// keeps of it: a config holds its fractions as `f32` and a file as written decimals.
+fn alike(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => match (a.as_f64(), b.as_f64()) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-6 * a.abs().max(1.),
+
+            _ => a == b,
+        },
+
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| alike(a, b))
+        }
+
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| alike(a, b)))
+        }
+
+        _ => a == b,
+    }
+}
+
+/// What the library table writes for `saved`, and a check that the written config reads
+/// back as itself.
+fn library_written(saved: &serde_json::Value, stem: &str) -> serde_json::Value {
+    use rox_panels::library::LibraryConfig;
+
+    let config: LibraryConfig =
+        serde_json::from_value(saved.clone()).unwrap_or_else(|err| panic!("{stem}: {err}"));
+    let written = serde_json::to_value(config.folded()).unwrap();
+
+    let again: LibraryConfig = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(again.folded()).unwrap(),
+        written,
+        "{stem}"
+    );
+
+    written
+}
+
+#[test]
+fn every_shipped_library_table_opens_unsorted_under_its_saved_headings() {
+    let mut seen = Vec::new();
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let mut bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+        panels_named(&mut bundle, "library", &mut |saved| {
+            let written = library_written(saved, &stem);
+
+            assert!(
+                written.get("orders").is_none(),
+                "{stem}: a shipped table sorts by nothing"
+            );
+            assert!(written.get("similar").is_none(), "{stem}");
+
+            for (key, value) in saved.as_object().unwrap() {
+                match written.get(key) {
+                    Some(wrote) => assert!(alike(wrote, value), "{stem}: {key} reads {wrote}"),
+
+                    None => assert!(
+                        matches!(key.as_str(), "sort_key" | "sort_desc"),
+                        "{stem}: {key} is written back"
+                    ),
+                }
+            }
+            assert_eq!(saved["sort_key"], serde_json::Value::Null, "{stem}");
+
+            seen.push(stem.clone());
+        });
+    }
+    seen.sort();
+
+    assert_eq!(
+        seen,
+        [
+            "CaTRoX", "Critters", "Default", "Default", "Diffuse", "Foobar", "Llama", "Metro",
+            "Metro", "Metro", "Phosphor"
+        ]
+    );
+}
+
+#[test]
+fn the_sort_button_shows_in_the_shipped_panels_that_have_a_row_for_it() {
+    let mut shown = Vec::new();
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let mut bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+        for name in [
+            "album grid",
+            "art view",
+            "artist grid",
+            "genre grid",
+            "library",
+        ] {
+            panels_named(&mut bundle, name, &mut |saved| {
+                let on = match name {
+                    "album grid" => {
+                        serde_json::from_value::<rox_panels::grid::GridConfig>(saved.clone())
+                            .unwrap()
+                            .sort_button
+                    }
+
+                    "art view" => {
+                        serde_json::from_value::<rox_panels::art::ArtConfig>(saved.clone())
+                            .unwrap()
+                            .sort_button
+                    }
+
+                    "artist grid" => {
+                        serde_json::from_value::<rox_panels::artist_grid::ArtistGridConfig>(
+                            saved.clone(),
+                        )
+                        .unwrap()
+                        .sort_button
+                    }
+
+                    "genre grid" => {
+                        serde_json::from_value::<rox_panels::genre_grid::GenreGridConfig>(
+                            saved.clone(),
+                        )
+                        .unwrap()
+                        .sort_button
+                    }
+
+                    _ => {
+                        serde_json::from_value::<rox_panels::library::LibraryConfig>(saved.clone())
+                            .unwrap()
+                            .sort_button
+                    }
+                };
+
+                shown.push((stem.clone(), name, on));
+            });
+        }
+    }
+    shown.sort();
+
+    let expected = [
+        ("CaTRoX", "library", false),
+        ("Critters", "art view", false),
+        ("Critters", "library", false),
+        ("Default", "album grid", false),
+        ("Default", "art view", false),
+        ("Default", "library", false),
+        ("Default", "library", false),
+        ("Diffuse", "library", true),
+        ("Foobar", "library", false),
+        ("Llama", "library", true),
+        ("Metro", "album grid", true),
+        ("Metro", "artist grid", true),
+        ("Metro", "genre grid", true),
+        ("Metro", "library", true),
+        ("Metro", "library", true),
+        ("Metro", "library", true),
+        ("Phosphor", "library", false),
+    ];
+    let shown: Vec<(&str, &str, bool)> = shown
+        .iter()
+        .map(|(stem, name, on)| (stem.as_str(), *name, *on))
+        .collect();
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn an_archive_holding_a_column_sort_opens_with_the_order_it_folds_to() {
+    let (_, bytes) = assets::shipped_workspaces()
+        .into_iter()
+        .find(|(stem, _)| stem == "Default")
+        .unwrap();
+
+    // Under album headings a sort by year keeps each album whole, and one by title
+    // scatters them.
+    for (column, descending, headers, orders) in [
+        (
+            "year",
+            true,
+            "expanded",
+            serde_json::json!({"album": [{"key": "Year", "descending": true}]}),
+        ),
+        (
+            "title",
+            false,
+            "off",
+            serde_json::json!({"track": [{"key": "Title"}]}),
+        ),
+    ] {
+        let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let mut configs = Vec::new();
+        panels_named(&mut saved, "library", &mut |config| {
+            config["sort_key"] = column.into();
+            config["sort_desc"] = descending.into();
+            configs.push(config.clone());
+        });
+        assert_eq!(configs.len(), 2);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "table-sort");
+        let archive = dir.join("Saved.roxw");
+        let bundle: WorkspaceBundle = serde_json::from_value(saved).unwrap();
+        roxw::write(&archive, &bundle, &dir).unwrap();
+
+        let mut opened = serde_json::to_value(roxw::read_bundle(&archive).unwrap()).unwrap();
+        let mut read = Vec::new();
+        panels_named(&mut opened, "library", &mut |config| {
+            read.push(config.clone())
+        });
+        assert_eq!(read, configs, "the archive hands the config back as saved");
+
+        let written = library_written(&read[0], column);
+        assert_eq!(written["headers"], headers, "{column}");
+        assert_eq!(written["orders"], orders, "{column}");
+        assert_eq!(written["group_by"], "album", "{column}");
+        assert!(written.get("sort_key").is_none(), "{column}");
+        assert!(written.get("sort_desc").is_none(), "{column}");
     }
 }

@@ -1,11 +1,13 @@
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering as Atomic;
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::projection::{Projection, SortKey};
+use crate::sort::natural_cmp;
 use crate::year::Date;
 
 /// What a list holds: tracks, or tracks gathered into albums, artists, genres, years or
@@ -117,6 +119,20 @@ impl Order {
         Self(std::iter::once(leading.flipped()).chain(rest).collect())
     }
 
+    /// Base order, when this is the kind's first choice running ascending. Itself otherwise.
+    pub fn settled(self, kind: Kind) -> Self {
+        let base = choices(kind).first().is_some_and(|choice| {
+            choice.keys.len() == self.0.len()
+                && choice
+                    .keys
+                    .iter()
+                    .zip(&self.0)
+                    .all(|(key, sort)| *key == sort.key && !sort.descending)
+        });
+
+        if base { Self::default() } else { self }
+    }
+
     /// Which of `kind`'s choices these keys are, whatever their directions.
     pub fn choice(&self, kind: Kind) -> Option<usize> {
         let list = choices(kind);
@@ -160,6 +176,7 @@ const ALBUM_CHOICES: &[Choice] = &[
 
 const ARTIST_CHOICES: &[Choice] = &[
     choice(&[SortKey::AlbumArtist]),
+    choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
@@ -168,16 +185,70 @@ const ARTIST_CHOICES: &[Choice] = &[
     choice(&[SortKey::Duration]),
 ];
 
-/// The orders a list of `kind` offers, the first being its base order. Albums and artists
-/// have them.
+const GENRE_CHOICES: &[Choice] = &[
+    choice(&[SortKey::Genre]),
+    choice(&[SortKey::Added]),
+    choice(&[SortKey::LastPlayed]),
+    choice(&[SortKey::Plays]),
+    choice(&[SortKey::Albums]),
+    choice(&[SortKey::Tracks]),
+    choice(&[SortKey::Duration]),
+];
+
+const YEAR_CHOICES: &[Choice] = &[
+    choice(&[SortKey::Year]),
+    choice(&[SortKey::Added]),
+    choice(&[SortKey::LastPlayed]),
+    choice(&[SortKey::Plays]),
+    choice(&[SortKey::Albums]),
+    choice(&[SortKey::Tracks]),
+    choice(&[SortKey::Duration]),
+];
+
+const COMPOSER_CHOICES: &[Choice] = &[
+    choice(&[SortKey::Composer]),
+    choice(&[SortKey::Added]),
+    choice(&[SortKey::LastPlayed]),
+    choice(&[SortKey::Plays]),
+    choice(&[SortKey::Albums]),
+    choice(&[SortKey::Tracks]),
+    choice(&[SortKey::Duration]),
+];
+
+const TRACK_CHOICES: &[Choice] = &[
+    choice(&[SortKey::AlbumArtist]),
+    choice(&[SortKey::Title]),
+    choice(&[SortKey::Album]),
+    choice(&[SortKey::Year]),
+    choice(&[SortKey::Added]),
+    choice(&[SortKey::LastPlayed]),
+    choice(&[SortKey::Plays]),
+    choice(&[SortKey::Rating]),
+    choice(&[SortKey::Duration]),
+];
+
+/// The orders a list of `kind` offers, the first being its base order.
 pub fn choices(kind: Kind) -> &'static [Choice] {
     match kind {
+        Kind::Track => TRACK_CHOICES,
+
         Kind::Album => ALBUM_CHOICES,
 
         Kind::Artist => ARTIST_CHOICES,
 
-        Kind::Track | Kind::Genre | Kind::Year | Kind::Composer => &[],
+        Kind::Genre => GENRE_CHOICES,
+
+        Kind::Year => YEAR_CHOICES,
+
+        Kind::Composer => COMPOSER_CHOICES,
     }
+}
+
+/// Whether units of `kind` have a value under `key`, so a list of them can be sorted by it.
+pub fn offers(kind: Kind, key: SortKey) -> bool {
+    choices(kind)
+        .iter()
+        .any(|choice| choice.keys.contains(&key))
 }
 
 /// Whether picking `key` starts with its largest value: the newest, the most played, the
@@ -249,10 +320,89 @@ pub struct Run {
     pub len: u32,
 }
 
-/// The albums or the artists of one canonical order. Unit `n` is the `n`th in base order,
-/// so comparing two unit numbers compares their places in it.
+/// A way tracks gather into units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cut {
+    /// Tracks sharing an album artist and an album name.
+    Album,
+    /// Tracks sharing an album artist.
+    Artist,
+    /// Tracks sharing their own artist.
+    TrackArtist,
+    /// Tracks sharing a genre tag, taken whole.
+    Genre,
+    /// One unit for each genre a tag names. A track tagged with several is in several.
+    GenreTerm,
+    Year,
+    /// One unit for each composer a tag names. A track with several is in several.
+    Composer,
+}
+
+impl Cut {
+    const COUNT: usize = 7;
+
+    pub fn kind(self) -> Kind {
+        match self {
+            Cut::Album => Kind::Album,
+
+            Cut::Artist | Cut::TrackArtist => Kind::Artist,
+
+            Cut::Genre | Cut::GenreTerm => Kind::Genre,
+
+            Cut::Year => Kind::Year,
+
+            Cut::Composer => Kind::Composer,
+        }
+    }
+
+    /// The cut that headings of `kind` make over a list of tracks.
+    pub fn of(kind: Kind) -> Option<Self> {
+        match kind {
+            Kind::Track => None,
+
+            Kind::Album => Some(Cut::Album),
+
+            Kind::Artist => Some(Cut::Artist),
+
+            Kind::Genre => Some(Cut::Genre),
+
+            Kind::Year => Some(Cut::Year),
+
+            Kind::Composer => Some(Cut::Composer),
+        }
+    }
+
+    /// Whether a track can be in more than one unit.
+    pub fn repeats(self) -> bool {
+        matches!(self, Cut::GenreTerm | Cut::Composer)
+    }
+}
+
+/// Where a unit with no name, or a year with no number, falls among the others.
+fn placed(rank: Option<u64>, nameless_last: bool) -> u64 {
+    match rank {
+        Some(rank) => rank + 1,
+
+        None if nameless_last => u64::MAX,
+
+        None => 0,
+    }
+}
+
+/// The units of one cut, with what each adds up to: its earliest release date, its latest
+/// arrival, its length, its counts. Unit `n` is the `n`th in base order, so comparing two
+/// unit numbers compares their places in it.
 pub struct Units {
+    cut: Cut,
+    /// Every unit's rows, one unit after another, each unit's in canonical order.
+    rows: Arc<Vec<u32>>,
     start: Vec<u32>,
+    key: Vec<u64>,
+    /// Which units have no name of their own. An album's two names are ranked apart, so
+    /// none is marked.
+    nameless: Vec<bool>,
+    /// The names of a `GenreTerm` cut, by key.
+    terms: Vec<String>,
     albums: Vec<u32>,
     date: Vec<u64>,
     added: Vec<i64>,
@@ -260,47 +410,156 @@ pub struct Units {
 }
 
 impl Units {
-    fn new() -> Self {
-        Self {
-            start: vec![0],
+    fn build(p: &Projection, order: &Arc<Vec<u32>>, cut: Cut) -> Self {
+        let last = p.nameless_last;
+        let rank = |rank: u32| placed((rank != NO_RANK).then_some(rank as u64), last);
+
+        let mut terms = Vec::new();
+        let (rows, start, key, nameless) = match cut {
+            Cut::Album => {
+                let (start, key) = runs(order, |row| {
+                    (p.album_artist[row] as u64) << 32 | p.album[row] as u64
+                });
+                let nameless = vec![false; key.len()];
+
+                (order.clone(), start, key, nameless)
+            }
+
+            Cut::Artist => {
+                let artists = p.album_artist_ranks();
+                let (start, key) = runs(order, |row| p.album_artist[row] as u64);
+                let nameless = key
+                    .iter()
+                    .map(|&key| artists[key as usize] == NO_RANK)
+                    .collect();
+
+                (order.clone(), start, key, nameless)
+            }
+
+            Cut::TrackArtist => {
+                let ranks = p.artist_ranks();
+
+                gathered(
+                    order,
+                    |row, out| out.push(p.artist[row] as u64),
+                    |key| rank(ranks[key as usize]),
+                    last,
+                )
+            }
+
+            Cut::Genre => {
+                let ranks = p.genre_ranks();
+
+                gathered(
+                    order,
+                    |row, out| out.push(p.genre[row] as u64),
+                    |key| rank(ranks[key as usize]),
+                    last,
+                )
+            }
+
+            Cut::Year => gathered(
+                order,
+                |row, out| out.push(p.year[row] as u64),
+                |year| placed((year > 0).then_some(year), last),
+                last,
+            ),
+
+            Cut::Composer => {
+                let names = p.composer_names();
+
+                gathered(
+                    order,
+                    |row, out| {
+                        let held = &names.of[p.composer_sym(row) as usize];
+                        out.extend(held.iter().map(|&at| at as u64));
+                    },
+                    |at| placed((!names.names[at as usize].is_empty()).then_some(at), last),
+                    last,
+                )
+            }
+
+            Cut::GenreTerm => {
+                let held = GenreTerms::of(p, order);
+                let gathered = gathered(
+                    order,
+                    |row, out| {
+                        let ids = &held.of[p.genre[row] as usize];
+                        out.extend(ids.iter().map(|&id| id as u64));
+                    },
+                    |id| placed(held.rank[id as usize], last),
+                    last,
+                );
+                terms = held.names;
+
+                gathered
+            }
+        };
+
+        let mut units = Self {
+            cut,
+            rows,
+            start,
+            key,
+            nameless,
+            terms,
             albums: Vec::new(),
             date: Vec::new(),
             added: Vec::new(),
             length_ms: Vec::new(),
-        }
+        };
+        units.tally(p);
+
+        units
+    }
+
+    fn tally(&mut self, p: &Projection) {
+        let sums: Vec<(u32, u64, i64, u64)> = (0..self.len() as u32)
+            .into_par_iter()
+            .map(|unit| {
+                let mut albums = 0;
+                let mut date = UNKNOWN;
+                let mut added = 0;
+                let mut length_ms = 0;
+                let mut last = None;
+
+                for &row in self.rows(unit) {
+                    let row = row as usize;
+                    let album = (p.album_artist[row], p.album[row]);
+                    if last != Some(album) {
+                        albums += 1;
+                        last = Some(album);
+                    }
+
+                    date = date.min(pack_date(p.year[row], p.month[row], p.day[row]));
+                    added = added.max(p.added[row]);
+                    length_ms += p.duration_ms[row] as u64;
+                }
+
+                (albums, date, added, length_ms)
+            })
+            .collect();
+
+        self.albums = sums.iter().map(|sum| sum.0).collect();
+        self.date = sums.iter().map(|sum| sum.1).collect();
+        self.added = sums.iter().map(|sum| sum.2).collect();
+        self.length_ms = sums.iter().map(|sum| sum.3).collect();
+    }
+
+    pub fn cut(&self) -> Cut {
+        self.cut
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.cut.kind()
     }
 
     pub fn len(&self) -> usize {
-        self.date.len()
+        self.key.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.date.is_empty()
-    }
-
-    fn open(&mut self, at: usize) {
-        if !self.is_empty() {
-            self.start.push(at as u32);
-        }
-
-        self.albums.push(0);
-        self.date.push(UNKNOWN);
-        self.added.push(0);
-        self.length_ms.push(0);
-    }
-
-    fn take(&mut self, p: &Projection, row: usize) {
-        let unit = self.date.len() - 1;
-
-        self.date[unit] = self.date[unit].min(pack_date(p.year[row], p.month[row], p.day[row]));
-        self.added[unit] = self.added[unit].max(p.added[row]);
-        self.length_ms[unit] += p.duration_ms[row] as u64;
-    }
-
-    fn finish(&mut self, end: usize) {
-        if !self.is_empty() {
-            self.start.push(end as u32);
-        }
+        self.key.is_empty()
     }
 
     fn range(&self, unit: u32) -> std::ops::Range<usize> {
@@ -309,103 +568,51 @@ impl Units {
         self.start[unit] as usize..self.start[unit + 1] as usize
     }
 
-    fn heap_bytes(&self) -> usize {
-        self.start.capacity() * 4
-            + self.albums.capacity() * 4
-            + self.date.capacity() * 8
-            + self.added.capacity() * 8
-            + self.length_ms.capacity() * 8
+    /// A unit's rows, in canonical order.
+    pub fn rows(&self, unit: u32) -> &[u32] {
+        &self.rows[self.range(unit)]
     }
-}
 
-/// The albums and artists of a library, cut from its canonical order, with what each one
-/// adds up to: its earliest release date, its latest arrival, its length, its counts. An
-/// album is a run of rows sharing an album artist and an album name, an artist a run
-/// sharing the album artist.
-pub struct Index {
-    order: Arc<Vec<u32>>,
-    albums: Units,
-    artists: Units,
-}
+    /// What its tracks share: the two symbols of an album packed together, an artist or
+    /// genre symbol, a year, or the place of a name among the cut's own names.
+    pub fn key(&self, unit: u32) -> u64 {
+        self.key[unit as usize]
+    }
 
-impl Index {
-    /// `order` has to be `p`'s canonical order: the cut relies on an album's rows being
-    /// adjacent in it.
-    pub fn build(p: &Projection, order: Arc<Vec<u32>>) -> Self {
-        let mut albums = Units::new();
-        let mut artists = Units::new();
-        let mut last: Option<(u32, u32)> = None;
+    pub fn albums(&self, unit: u32) -> u32 {
+        self.albums[unit as usize]
+    }
 
-        for (at, &row) in order.iter().enumerate() {
-            let row = row as usize;
-            let key = (p.album_artist[row], p.album[row]);
-            let new_album = last != Some(key);
+    /// The unit's own name, an album's being the album's. Empty for a unit with none and
+    /// for a year.
+    pub fn name<'a>(&'a self, p: &'a Projection, unit: u32) -> &'a str {
+        let key = self.key(unit);
 
-            if last.is_none_or(|(artist, _)| artist != key.0) {
-                artists.open(at);
-            }
+        match self.cut {
+            Cut::Album => &p.albums.strings[key as u32 as usize],
 
-            if new_album {
-                albums.open(at);
-                *artists.albums.last_mut().unwrap() += 1;
-            }
+            Cut::Artist => &p.album_artists.strings[key as usize],
 
-            albums.take(p, row);
-            artists.take(p, row);
-            last = Some(key);
-        }
+            Cut::TrackArtist => &p.artists.strings[key as usize],
 
-        albums.finish(order.len());
-        artists.finish(order.len());
+            Cut::Genre => &p.genres.strings[key as usize],
 
-        Self {
-            order,
-            albums,
-            artists,
+            Cut::GenreTerm => &self.terms[key as usize],
+
+            Cut::Composer => &p.composer_names().names[key as usize],
+
+            Cut::Year => "",
         }
     }
 
-    /// The canonical order the units were cut from.
-    pub fn order(&self) -> &Arc<Vec<u32>> {
-        &self.order
-    }
-
-    /// The units of `kind`. Tracks aren't units, and genres, years and composers have none
-    /// here.
-    pub fn units(&self, kind: Kind) -> Option<&Units> {
-        match kind {
-            Kind::Album => Some(&self.albums),
-
-            Kind::Artist => Some(&self.artists),
-
-            Kind::Track | Kind::Genre | Kind::Year | Kind::Composer => None,
-        }
-    }
-
-    pub fn len(&self, kind: Kind) -> usize {
-        self.units(kind).map_or(0, Units::len)
-    }
-
-    /// A unit's rows, in base order.
-    pub fn rows(&self, kind: Kind, unit: u32) -> &[u32] {
-        match self.units(kind) {
-            Some(units) => &self.order[units.range(unit)],
-
-            None => &[],
-        }
-    }
-
-    /// The rows `hit` marks, in base order, and the run of them each unit has. Every row
-    /// is taken when there's no `hit`, and the row list is then the canonical order itself.
-    pub fn cut(&self, kind: Kind, hit: Option<&[bool]>) -> (Arc<Vec<u32>>, Vec<Run>) {
-        let Some(units) = self.units(kind) else {
-            return (Arc::new(Vec::new()), Vec::new());
-        };
-
+    /// The rows `hit` marks, unit after unit in base order, and the run of them each unit
+    /// has. Every row is taken when there's no `hit`, and the row list is then the cut's
+    /// own, which for albums and artists is the canonical order itself.
+    pub fn cut_rows(&self, hit: Option<&[bool]>) -> (Arc<Vec<u32>>, Vec<Run>) {
         let Some(hit) = hit else {
-            let runs = (0..units.len() as u32)
+            let runs = (0..self.len() as u32)
                 .map(|unit| {
-                    let range = units.range(unit);
+                    let range = self.range(unit);
 
                     Run {
                         unit,
@@ -415,19 +622,24 @@ impl Index {
                 })
                 .collect();
 
-            return (self.order.clone(), runs);
+            return (self.rows.clone(), runs);
         };
 
+        self.cut_where(|_, row| hit[row as usize])
+    }
+
+    /// The rows `take` keeps of each unit, laid out as `cut_rows` lays them.
+    pub fn cut_where(&self, take: impl Fn(u32, u32) -> bool) -> (Arc<Vec<u32>>, Vec<Run>) {
         let mut rows = Vec::new();
         let mut runs = Vec::new();
 
-        for unit in 0..units.len() as u32 {
+        for unit in 0..self.len() as u32 {
             let start = rows.len();
             rows.extend(
-                self.order[units.range(unit)]
+                self.rows(unit)
                     .iter()
                     .copied()
-                    .filter(|&row| hit[row as usize]),
+                    .filter(|&row| take(unit, row)),
             );
 
             if rows.len() > start {
@@ -442,12 +654,11 @@ impl Index {
         (Arc::new(rows), runs)
     }
 
-    /// Sorts whatever names a unit of `kind` by `order`. A sort on a key the kind has no
-    /// value for is skipped.
+    /// Sorts whatever names a unit by `order`. A sort on a key the cut has no value for is
+    /// skipped.
     pub fn sort_by<T: Send>(
         &self,
         p: &Projection,
-        kind: Kind,
         order: &Order,
         items: &mut [T],
         unit: impl Fn(&T) -> u32 + Sync,
@@ -455,7 +666,7 @@ impl Index {
         let levels: Vec<(Vec<u64>, bool)> = order
             .sorts()
             .iter()
-            .filter_map(|sort| Some((self.column(p, kind, sort.key)?, sort.descending)))
+            .filter_map(|sort| Some((self.column(p, sort.key)?, sort.descending)))
             .collect();
 
         items.par_sort_unstable_by(|a, b| {
@@ -472,11 +683,10 @@ impl Index {
         });
     }
 
-    /// The first `count` different values the library's units of `kind` have under
-    /// `sort`, in its order. Units with no value are left out, and two times on the same
-    /// day count as one value.
-    pub fn examples(&self, p: &Projection, kind: Kind, sort: Sort, count: usize) -> Vec<Value> {
-        let Some(column) = self.column(p, kind, sort.key) else {
+    /// The first `count` different values the units have under `sort`, in its order. Units
+    /// with no value are left out, and two times on the same day count as one value.
+    pub fn examples(&self, p: &Projection, sort: Sort, count: usize) -> Vec<Value> {
+        let Some(column) = self.column(p, sort.key) else {
             return Vec::new();
         };
         let grain = match sort.key {
@@ -502,52 +712,62 @@ impl Index {
                 break;
             };
 
-            out.push(self.value(p, kind, sort.key, unit as u32, column[unit]));
+            out.push(self.value(p, sort.key, unit as u32, column[unit]));
             shown = Some(coarse(unit));
         }
 
         out
     }
 
-    /// What every unit of `kind` has under `key`, by unit number: `UNKNOWN`, or a number
-    /// that orders the way the key does. `None` when the kind has no such key.
+    /// What every unit has under `key`, by unit number: `UNKNOWN`, or a number that orders
+    /// the way the key does. `None` when the cut has no such key.
     ///
     /// A unit's date is its earliest track's, its arrival its latest track's, and its
     /// last play its latest. Plays, length and the counts are sums. Its rating is the mean
     /// of its rated tracks.
-    fn column(&self, p: &Projection, kind: Kind, key: SortKey) -> Option<Vec<u64>> {
-        let units = self.units(kind)?;
+    pub fn column(&self, p: &Projection, key: SortKey) -> Option<Vec<u64>> {
+        let column = match (self.cut, key) {
+            (Cut::Album, SortKey::AlbumArtist) => {
+                self.ranked(p.album_artist_ranks(), |key| (key >> 32) as usize)
+            }
 
-        let column = match key {
-            SortKey::AlbumArtist => self.names(units, p.album_artist_ranks(), &p.album_artist),
+            (Cut::Album, SortKey::Album) => self.ranked(p.album_ranks(), |key| key as u32 as usize),
 
-            SortKey::Album if kind == Kind::Album => self.names(units, p.album_ranks(), &p.album),
+            (Cut::Artist | Cut::TrackArtist, SortKey::AlbumArtist | SortKey::Artist)
+            | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
+            | (Cut::Year, SortKey::Year)
+            | (Cut::Composer, SortKey::Composer) => self
+                .nameless
+                .iter()
+                .enumerate()
+                .map(|(unit, &nameless)| if nameless { UNKNOWN } else { unit as u64 })
+                .collect(),
 
-            SortKey::Year => units.date.clone(),
+            (_, SortKey::Year) => self.date.clone(),
 
-            SortKey::Added => units
+            (_, SortKey::Added) => self
                 .added
                 .iter()
                 .map(|&at| if at > 0 { at as u64 } else { UNKNOWN })
                 .collect(),
 
-            SortKey::Duration => units.length_ms.clone(),
+            (_, SortKey::Duration) => self.length_ms.clone(),
 
-            SortKey::Tracks => (0..units.len() as u32)
-                .map(|unit| units.range(unit).len() as u64)
+            (_, SortKey::Tracks) => (0..self.len() as u32)
+                .map(|unit| self.range(unit).len() as u64)
                 .collect(),
 
-            SortKey::Albums if kind == Kind::Artist => {
-                units.albums.iter().map(|&n| n as u64).collect()
+            (cut, SortKey::Albums) if cut != Cut::Album => {
+                self.albums.iter().map(|&n| n as u64).collect()
             }
 
-            SortKey::Plays => self.fold(units, |rows| {
+            (_, SortKey::Plays) => self.fold(|rows| {
                 rows.iter()
                     .map(|&row| p.plays[row as usize].load(Atomic::Relaxed) as u64)
                     .sum()
             }),
 
-            SortKey::LastPlayed => self.fold(units, |rows| {
+            (_, SortKey::LastPlayed) => self.fold(|rows| {
                 let latest = rows
                     .iter()
                     .map(|&row| p.last_played[row as usize].load(Atomic::Relaxed))
@@ -557,7 +777,7 @@ impl Index {
                 if latest == 0 { UNKNOWN } else { latest as u64 }
             }),
 
-            SortKey::Rating => self.fold(units, |rows| {
+            (_, SortKey::Rating) => self.fold(|rows| {
                 let (sum, rated) = rows
                     .iter()
                     .map(|&row| p.rating[row as usize].load(Atomic::Relaxed) as u64)
@@ -573,51 +793,251 @@ impl Index {
         Some(column)
     }
 
-    fn names(&self, units: &Units, rank: &[u32], column: &[u32]) -> Vec<u64> {
-        (0..units.len())
-            .map(|unit| {
-                let row = self.order[units.start[unit] as usize] as usize;
+    fn ranked(&self, rank: &[u32], symbol: impl Fn(u64) -> usize) -> Vec<u64> {
+        self.key
+            .iter()
+            .map(|&key| match rank[symbol(key)] {
+                NO_RANK => UNKNOWN,
 
-                match rank[column[row] as usize] {
-                    NO_RANK => UNKNOWN,
-
-                    rank => rank as u64,
-                }
+                rank => rank as u64,
             })
             .collect()
     }
 
-    fn fold(&self, units: &Units, value: impl Fn(&[u32]) -> u64 + Sync) -> Vec<u64> {
-        (0..units.len() as u32)
+    fn fold(&self, value: impl Fn(&[u32]) -> u64 + Sync) -> Vec<u64> {
+        (0..self.len() as u32)
             .into_par_iter()
-            .map(|unit| value(&self.order[units.range(unit)]))
+            .map(|unit| value(self.rows(unit)))
             .collect()
     }
 
-    fn value(&self, p: &Projection, kind: Kind, key: SortKey, unit: u32, raw: u64) -> Value {
-        let first = self.rows(kind, unit).first().copied().unwrap_or(0) as usize;
-
-        match key {
-            SortKey::AlbumArtist => {
-                Value::Name(p.album_artists.strings[p.album_artist[first] as usize].clone())
+    fn value(&self, p: &Projection, key: SortKey, unit: u32, raw: u64) -> Value {
+        match (self.cut, key) {
+            (Cut::Album, SortKey::AlbumArtist) => {
+                Value::Name(p.album_artists.strings[(self.key(unit) >> 32) as usize].clone())
             }
 
-            SortKey::Album => Value::Name(p.albums.strings[p.album[first] as usize].clone()),
+            (Cut::Year, SortKey::Year) => Value::Date(Date {
+                year: self.key(unit) as u16,
+                month: 0,
+                day: 0,
+            }),
 
-            SortKey::Year => Value::Date(unpack_date(raw)),
+            (_, SortKey::Year) => Value::Date(unpack_date(raw)),
 
-            SortKey::Added | SortKey::LastPlayed => Value::Time(raw as i64),
+            (
+                _,
+                SortKey::AlbumArtist
+                | SortKey::Artist
+                | SortKey::Album
+                | SortKey::Genre
+                | SortKey::Composer,
+            ) => Value::Name(self.name(p, unit).to_string()),
 
-            SortKey::Duration => Value::Milliseconds(raw),
+            (_, SortKey::Added | SortKey::LastPlayed) => Value::Time(raw as i64),
 
-            SortKey::Rating => Value::Rating((raw as f32 / RATING_SCALE as f32).round() as u8),
+            (_, SortKey::Duration) => Value::Milliseconds(raw),
+
+            (_, SortKey::Rating) => Value::Rating((raw as f32 / RATING_SCALE as f32).round() as u8),
 
             _ => Value::Count(raw),
         }
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.albums.heap_bytes() + self.artists.heap_bytes()
+        // Albums and artists share the canonical order's rows.
+        let rows = match self.cut {
+            Cut::Album | Cut::Artist => 0,
+
+            _ => self.rows.capacity() * 4,
+        };
+
+        rows + self.start.capacity() * 4
+            + self.key.capacity() * 8
+            + self.nameless.capacity()
+            + self
+                .terms
+                .iter()
+                .map(|term| term.capacity() + 24)
+                .sum::<usize>()
+            + self.albums.capacity() * 4
+            + self.date.capacity() * 8
+            + self.added.capacity() * 8
+            + self.length_ms.capacity() * 8
+    }
+}
+
+/// Where each run of rows sharing a key starts in `order`, with one more entry for the
+/// end, and each run's key.
+fn runs(order: &[u32], key: impl Fn(usize) -> u64) -> (Vec<u32>, Vec<u64>) {
+    let mut start = vec![0];
+    let mut keys = Vec::new();
+
+    for (at, &row) in order.iter().enumerate() {
+        let key = key(row as usize);
+
+        if keys.last() != Some(&key) {
+            if !keys.is_empty() {
+                start.push(at as u32);
+            }
+            keys.push(key);
+        }
+    }
+
+    if !keys.is_empty() {
+        start.push(order.len() as u32);
+    }
+
+    (start, keys)
+}
+
+type Gathered = (Arc<Vec<u32>>, Vec<u32>, Vec<u64>, Vec<bool>);
+
+/// Gathers the rows of `order` under every key `keys` gives each, the keys coming in the
+/// order `place` puts them. A stable sort keeps a key's rows in the order they came.
+fn gathered(
+    order: &[u32],
+    keys: impl Fn(usize, &mut Vec<u64>),
+    place: impl Fn(u64) -> u64,
+    nameless_last: bool,
+) -> Gathered {
+    let mut pairs: Vec<(u64, u64, u32)> = Vec::with_capacity(order.len());
+    let mut held = Vec::new();
+
+    for &row in order {
+        held.clear();
+        keys(row as usize, &mut held);
+        pairs.extend(held.iter().map(|&key| (place(key), key, row)));
+    }
+    pairs.par_sort_by_key(|&(place, key, _)| (place, key));
+
+    let no_name = placed(None, nameless_last);
+    let mut rows = Vec::with_capacity(pairs.len());
+    let mut start = vec![0];
+    let mut unit_keys = Vec::new();
+    let mut nameless = Vec::new();
+
+    for (at, &(place, key, row)) in pairs.iter().enumerate() {
+        if unit_keys.last() != Some(&key) {
+            if !unit_keys.is_empty() {
+                start.push(at as u32);
+            }
+            unit_keys.push(key);
+            nameless.push(place == no_name);
+        }
+        rows.push(row);
+    }
+
+    if !unit_keys.is_empty() {
+        start.push(pairs.len() as u32);
+    }
+
+    (Arc::new(rows), start, unit_keys, nameless)
+}
+
+/// The single genres inside every genre tag.
+struct GenreTerms {
+    /// Each genre once, spelled as the first track in the order spells it.
+    names: Vec<String>,
+    /// Each name's place among the names, `None` for the empty one.
+    rank: Vec<Option<u64>>,
+    /// Per genre symbol, the names it holds. A tag naming none holds the empty name.
+    of: Vec<Vec<u32>>,
+}
+
+impl GenreTerms {
+    fn of(p: &Projection, order: &[u32]) -> Self {
+        let spelled = |part: &str| {
+            if p.fold {
+                part.to_lowercase()
+            } else {
+                part.to_string()
+            }
+        };
+
+        let mut ids: HashMap<String, u32> = HashMap::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut of: Vec<Option<Vec<u32>>> = vec![None; p.genres.strings.len()];
+
+        for &row in order {
+            let sym = p.genre[row as usize] as usize;
+            if of[sym].is_some() {
+                continue;
+            }
+
+            let mut parts: Vec<String> = crate::genre::split(&p.genres.strings[sym])
+                .map(crate::genre::resolve)
+                .collect();
+            parts.sort_unstable_by_key(|part| spelled(part));
+            parts.dedup_by_key(|part| spelled(part));
+            if parts.is_empty() {
+                parts.push(String::new());
+            }
+
+            let held = parts
+                .into_iter()
+                .map(|part| {
+                    *ids.entry(spelled(&part)).or_insert_with(|| {
+                        names.push(part);
+                        names.len() as u32 - 1
+                    })
+                })
+                .collect();
+            of[sym] = Some(held);
+        }
+
+        let folded: Vec<String> = names.iter().map(|name| crate::fold::fold(name)).collect();
+        let mut by_name: Vec<usize> = (0..names.len())
+            .filter(|&id| !names[id].is_empty())
+            .collect();
+        by_name.sort_by(|&a, &b| {
+            natural_cmp(&folded[a], &folded[b]).then_with(|| names[a].cmp(&names[b]))
+        });
+
+        let mut rank = vec![None; names.len()];
+        for (at, &id) in by_name.iter().enumerate() {
+            rank[id] = Some(at as u64);
+        }
+
+        Self {
+            names,
+            rank,
+            of: of.into_iter().map(Option::unwrap_or_default).collect(),
+        }
+    }
+}
+
+/// Every cut of one canonical order, each made the first time it's asked for.
+pub struct Index {
+    order: Arc<Vec<u32>>,
+    cuts: [OnceLock<Arc<Units>>; Cut::COUNT],
+}
+
+impl Index {
+    /// `order` has to be the canonical order of the projection every `units` call is given:
+    /// the album and artist cuts rely on a unit's rows being adjacent in it.
+    pub fn new(order: Arc<Vec<u32>>) -> Self {
+        Self {
+            order,
+            cuts: Default::default(),
+        }
+    }
+
+    /// The canonical order the units are cut from.
+    pub fn order(&self) -> &Arc<Vec<u32>> {
+        &self.order
+    }
+
+    pub fn units(&self, p: &Projection, cut: Cut) -> &Arc<Units> {
+        self.cuts[cut as usize].get_or_init(|| Arc::new(Units::build(p, &self.order, cut)))
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        self.cuts
+            .iter()
+            .filter_map(OnceLock::get)
+            .map(|units| units.heap_bytes())
+            .sum()
     }
 }
 
@@ -708,33 +1128,40 @@ mod tests {
         listens::append(conn, &listen).unwrap();
     }
 
+    /// Loaded with the nameless after the named, which the unit numbers below count on.
     fn indexed(conn: &rusqlite::Connection) -> (Projection, Index) {
-        let p = Projection::load_serial(conn, true).unwrap();
-        let index = Index::build(&p, Arc::new(p.sort_canonical()));
+        indexed_placing(conn, true)
+    }
+
+    fn indexed_placing(conn: &rusqlite::Connection, nameless_last: bool) -> (Projection, Index) {
+        let mut p = Projection::load_serial(conn, true).unwrap();
+        p.nameless_last = nameless_last;
+        let index = Index::new(Arc::new(p.sort_canonical()));
 
         (p, index)
     }
 
-    fn names(p: &Projection, index: &Index, kind: Kind, units: &[u32]) -> Vec<String> {
+    fn names(p: &Projection, index: &Index, cut: Cut, units: &[u32]) -> Vec<String> {
+        let held = index.units(p, cut);
+
         units
             .iter()
-            .map(|&unit| {
-                let row = index.rows(kind, unit)[0] as usize;
-
-                match kind {
-                    Kind::Artist => p.album_artists.strings[p.album_artist[row] as usize].clone(),
-
-                    _ => p.albums.strings[p.album[row] as usize].clone(),
-                }
-            })
+            .map(|&unit| held.name(p, unit).to_string())
             .collect()
     }
 
-    fn sorted(p: &Projection, index: &Index, kind: Kind, order: &Order) -> Vec<String> {
-        let mut units: Vec<u32> = (0..index.len(kind) as u32).collect();
-        index.sort_by(p, kind, order, &mut units, |&unit| unit);
+    fn base(p: &Projection, index: &Index, cut: Cut) -> Vec<String> {
+        let units: Vec<u32> = (0..index.units(p, cut).len() as u32).collect();
 
-        names(p, index, kind, &units)
+        names(p, index, cut, &units)
+    }
+
+    fn sorted(p: &Projection, index: &Index, cut: Cut, order: &Order) -> Vec<String> {
+        let held = index.units(p, cut);
+        let mut units: Vec<u32> = (0..held.len() as u32).collect();
+        held.sort_by(p, order, &mut units, |&unit| unit);
+
+        names(p, index, cut, &units)
     }
 
     fn shelf() -> Vec<Song> {
@@ -769,33 +1196,40 @@ mod tests {
         let conn = library(&shelf());
         let (p, index) = indexed(&conn);
 
-        let albums: Vec<u32> = (0..index.len(Kind::Album) as u32).collect();
         assert_eq!(
-            names(&p, &index, Kind::Album, &albums),
+            base(&p, &index, Cut::Album),
             ["Only", "Undated", "First", "Second", "Nameless"],
             "by artist then album, the artist with no name last"
         );
 
-        let artists: Vec<u32> = (0..index.len(Kind::Artist) as u32).collect();
-        assert_eq!(
-            names(&p, &index, Kind::Artist, &artists),
-            ["Alpha", "Beta", ""]
-        );
+        assert_eq!(base(&p, &index, Cut::Artist), ["Alpha", "Beta", ""]);
 
         assert_eq!(
-            index.column(&p, Kind::Artist, SortKey::Albums).unwrap(),
+            index
+                .units(&p, Cut::Artist)
+                .column(&p, SortKey::Albums)
+                .unwrap(),
             [2, 2, 1]
         );
         assert_eq!(
-            index.column(&p, Kind::Artist, SortKey::Tracks).unwrap(),
+            index
+                .units(&p, Cut::Artist)
+                .column(&p, SortKey::Tracks)
+                .unwrap(),
             [2, 3, 1]
         );
         assert_eq!(
-            index.column(&p, Kind::Album, SortKey::Tracks).unwrap(),
+            index
+                .units(&p, Cut::Album)
+                .column(&p, SortKey::Tracks)
+                .unwrap(),
             [1, 1, 1, 2, 1]
         );
-        assert_eq!(index.column(&p, Kind::Album, SortKey::Albums), None);
-        assert_eq!(index.rows(Kind::Album, 3).len(), 2);
+        assert_eq!(
+            index.units(&p, Cut::Album).column(&p, SortKey::Albums),
+            None
+        );
+        assert_eq!(index.units(&p, Cut::Album).rows(3).len(), 2);
     }
 
     #[test]
@@ -804,12 +1238,12 @@ mod tests {
         let (p, index) = indexed(&conn);
 
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::by(SortKey::Year, false)),
+            sorted(&p, &index, Cut::Album, &Order::by(SortKey::Year, false)),
             ["Second", "First", "Only", "Undated", "Nameless"],
             "an album dates from its earliest track, month and day included"
         );
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::by(SortKey::Year, true)),
+            sorted(&p, &index, Cut::Album, &Order::by(SortKey::Year, true)),
             ["Only", "First", "Second", "Undated", "Nameless"],
         );
 
@@ -817,7 +1251,7 @@ mod tests {
             sorted(
                 &p,
                 &index,
-                Kind::Album,
+                Cut::Album,
                 &Order::by(SortKey::AlbumArtist, true)
             ),
             ["First", "Second", "Only", "Undated", "Nameless"],
@@ -825,12 +1259,12 @@ mod tests {
         );
 
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::by(SortKey::Rating, true)),
+            sorted(&p, &index, Cut::Album, &Order::by(SortKey::Rating, true)),
             ["First", "Second", "Only", "Undated", "Nameless"],
             "the mean of the rated tracks, so Second's unrated track doesn't halve its 80"
         );
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::by(SortKey::Rating, false))[..3],
+            sorted(&p, &index, Cut::Album, &Order::by(SortKey::Rating, false))[..3],
             ["Only", "Second", "First"],
         );
     }
@@ -859,16 +1293,16 @@ mod tests {
         let by_release = Order::of(&choices(Kind::Album)[1]);
 
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &by_release),
+            sorted(&p, &index, Cut::Album, &by_release),
             ["Able", "Zed", "Early", "Late"],
         );
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &by_release.flipped(Kind::Album)),
+            sorted(&p, &index, Cut::Album, &by_release.flipped(Kind::Album)),
             ["Early", "Late", "Able", "Zed"],
             "only the leading sort turns round"
         );
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::default()),
+            sorted(&p, &index, Cut::Album, &Order::default()),
             ["Able", "Zed", "Early", "Late"],
             "the empty order is base order"
         );
@@ -885,21 +1319,21 @@ mod tests {
         let (p, index) = indexed(&conn);
 
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::by(SortKey::Plays, true))[..2],
+            sorted(&p, &index, Cut::Album, &Order::by(SortKey::Plays, true))[..2],
             ["Only", "Second"],
         );
         assert_eq!(
             sorted(
                 &p,
                 &index,
-                Kind::Album,
+                Cut::Album,
                 &Order::by(SortKey::LastPlayed, true)
             ),
             ["Second", "Only", "Undated", "First", "Nameless"],
             "the unplayed keep base order after the played"
         );
         assert_eq!(
-            sorted(&p, &index, Kind::Artist, &Order::by(SortKey::Plays, false)),
+            sorted(&p, &index, Cut::Artist, &Order::by(SortKey::Plays, false)),
             ["", "Beta", "Alpha"],
             "no plays is a count of zero, which is a value"
         );
@@ -915,12 +1349,16 @@ mod tests {
         let sort = |key, descending| Sort { key, descending };
 
         assert_eq!(
-            index.examples(&p, Kind::Album, sort(SortKey::AlbumArtist, false), 3),
+            index
+                .units(&p, Cut::Album)
+                .examples(&p, sort(SortKey::AlbumArtist, false), 3),
             [Value::Name("Alpha".into()), Value::Name("Beta".into())],
             "five albums, two named artists"
         );
         assert_eq!(
-            index.examples(&p, Kind::Album, sort(SortKey::Year, true), 2),
+            index
+                .units(&p, Cut::Album)
+                .examples(&p, sort(SortKey::Year, true), 2),
             [
                 Value::Date(Date {
                     year: 2010,
@@ -935,21 +1373,30 @@ mod tests {
             ],
         );
         assert_eq!(
-            index.examples(&p, Kind::Album, sort(SortKey::LastPlayed, true), 3),
+            index
+                .units(&p, Cut::Album)
+                .examples(&p, sort(SortKey::LastPlayed, true), 3),
             [Value::Time(86_400 * 12), Value::Time(86_400 * 10 + 500)],
             "two listens on one day show once"
         );
         assert_eq!(
-            index.examples(&p, Kind::Album, sort(SortKey::Rating, true), 1),
+            index
+                .units(&p, Cut::Album)
+                .examples(&p, sort(SortKey::Rating, true), 1),
             [Value::Rating(100)],
         );
         assert_eq!(
-            index.examples(&p, Kind::Artist, sort(SortKey::Duration, true), 1),
+            index
+                .units(&p, Cut::Artist)
+                .examples(&p, sort(SortKey::Duration, true), 1),
             [Value::Milliseconds(320_000)],
         );
         assert_eq!(
-            index.examples(&p, Kind::Track, sort(SortKey::Title, false), 3),
-            []
+            index
+                .units(&p, Cut::Album)
+                .examples(&p, sort(SortKey::Title, false), 3),
+            [],
+            "an album has no title"
         );
     }
 
@@ -958,7 +1405,7 @@ mod tests {
         let conn = library(&shelf());
         let (p, index) = indexed(&conn);
 
-        let (rows, runs) = index.cut(Kind::Album, None);
+        let (rows, runs) = index.units(&p, Cut::Album).cut_rows(None);
         assert!(Arc::ptr_eq(&rows, index.order()));
         assert_eq!(runs.len(), 5);
         assert_eq!(
@@ -973,7 +1420,7 @@ mod tests {
         let hit: Vec<bool> = (0..p.len())
             .map(|row| p.track_no[row] == 2 || row == 3)
             .collect();
-        let (rows, runs) = index.cut(Kind::Album, Some(&hit));
+        let (rows, runs) = index.units(&p, Cut::Album).cut_rows(Some(&hit));
         assert_eq!(*rows, [3, 1]);
         assert_eq!(
             runs,
@@ -1037,7 +1484,7 @@ mod tests {
         let (p, index) = indexed(&conn);
 
         assert_eq!(
-            sorted(&p, &index, Kind::Album, &Order::default()),
+            sorted(&p, &index, Cut::Album, &Order::default()),
             ["Vol. 1", "Vol. 2", "Vol. 10"],
         );
         assert_eq!(p.sort_view(&[0, 1, 2], SortKey::Album, true), [0, 1, 2]);
@@ -1085,9 +1532,14 @@ mod tests {
             base.flipped(Kind::Album),
             Order::by(SortKey::AlbumArtist, true)
         );
-        assert_eq!(base.leading(Kind::Track), None);
-
-        for kind in [Kind::Album, Kind::Artist] {
+        for kind in [
+            Kind::Track,
+            Kind::Album,
+            Kind::Artist,
+            Kind::Genre,
+            Kind::Year,
+            Kind::Composer,
+        ] {
             for (at, choice) in choices(kind).iter().enumerate() {
                 let order = Order::of(choice);
 
@@ -1101,5 +1553,250 @@ mod tests {
         }
 
         assert_eq!(Order::by(SortKey::Bpm, false).choice(Kind::Album), None);
+    }
+
+    #[test]
+    fn the_first_choice_running_ascending_settles_to_base_order() {
+        let by_artist = Order::by(SortKey::AlbumArtist, false);
+
+        assert!(by_artist.clone().settled(Kind::Album).is_base());
+        assert!(by_artist.clone().settled(Kind::Track).is_base());
+        assert_eq!(
+            by_artist.flipped(Kind::Album).settled(Kind::Album),
+            Order::by(SortKey::AlbumArtist, true)
+        );
+        assert_eq!(
+            Order::by(SortKey::Year, false).settled(Kind::Album),
+            Order::by(SortKey::Year, false)
+        );
+        assert!(
+            Order::by(SortKey::Year, false)
+                .settled(Kind::Year)
+                .is_base()
+        );
+    }
+
+    #[test]
+    fn a_kind_offers_the_keys_its_choices_hold() {
+        assert!(offers(Kind::Album, SortKey::Year));
+        assert!(offers(Kind::Album, SortKey::Rating));
+        assert!(!offers(Kind::Album, SortKey::Title));
+        assert!(!offers(Kind::Artist, SortKey::Rating));
+        assert!(offers(Kind::Genre, SortKey::Genre));
+        assert!(!offers(Kind::Year, SortKey::Bpm));
+    }
+
+    #[test]
+    fn the_nameless_come_first_unless_the_projection_puts_them_last() {
+        let songs = [
+            song("Beta", "Second", 1),
+            song("Beta", "", 1),
+            song("", "Stray", 1),
+            song("", "", 1),
+            song("Alpha", "Only", 1),
+        ];
+        let conn = library(&songs);
+
+        let (p, index) = indexed_placing(&conn, false);
+        assert_eq!(
+            base(&p, &index, Cut::Album),
+            ["", "Stray", "Only", "", "Second"],
+            "no artist before every artist, and an artist's loose tracks before their albums"
+        );
+        assert_eq!(base(&p, &index, Cut::Artist), ["", "Alpha", "Beta"]);
+        assert_eq!(**index.order(), [3, 2, 4, 1, 0]);
+
+        let (p, index) = indexed_placing(&conn, true);
+        assert_eq!(
+            base(&p, &index, Cut::Album),
+            ["Only", "Second", "", "Stray", ""]
+        );
+        assert_eq!(base(&p, &index, Cut::Artist), ["Alpha", "Beta", ""]);
+
+        for last in [false, true] {
+            let (p, index) = indexed_placing(&conn, last);
+
+            assert_eq!(
+                sorted(
+                    &p,
+                    &index,
+                    Cut::Artist,
+                    &Order::by(SortKey::AlbumArtist, false)
+                ),
+                ["Alpha", "Beta", ""],
+                "an order that names the key puts no name last, wherever base order has it"
+            );
+            assert_eq!(
+                sorted(
+                    &p,
+                    &index,
+                    Cut::Artist,
+                    &Order::by(SortKey::AlbumArtist, true)
+                ),
+                ["Beta", "Alpha", ""],
+            );
+        }
+    }
+
+    fn tagged(genre: &str, composer: &str, year: u16, no: u16) -> TrackRow {
+        TrackRow {
+            remote_url: String::new(),
+            remote_live: false,
+            title_sort: String::new(),
+            artist_sort: String::new(),
+            album_artist_sort: String::new(),
+            album_sort: String::new(),
+            sub: 0,
+            cue: None,
+            path: format!("/m/{no}.flac"),
+            title: format!("Track {no}"),
+            artist: format!("Player {}", no % 2),
+            album_artist: "Band".into(),
+            album: "Album".into(),
+            genre: genre.into(),
+            comment: String::new(),
+            composer: composer.into(),
+            recording_id: String::new(),
+            isrc: String::new(),
+            month: 0,
+            day: 0,
+            year,
+            disc_no: 1,
+            track_no: no,
+            duration_ms: 1000 * no as u32,
+            codec: String::new(),
+            bitrate_kbps: 0,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            rating: 0,
+            replay_gain: Default::default(),
+            bpm: None,
+            size: 0,
+            mtime: 0,
+        }
+    }
+
+    fn tagged_library() -> rusqlite::Connection {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[
+                tagged("Rock; Shoegaze", "Bach; Abel", 1990, 1),
+                tagged("Ambient", "", 0, 2),
+                tagged("", "Bach", 1985, 3),
+                tagged("shoegaze", "Abel", 1990, 4),
+            ],
+        )
+        .unwrap();
+
+        conn
+    }
+
+    #[test]
+    fn a_track_is_in_a_unit_for_each_genre_and_each_composer_it_names() {
+        let conn = tagged_library();
+        let (p, index) = indexed_placing(&conn, false);
+
+        let terms = index.units(&p, Cut::GenreTerm);
+        assert_eq!(
+            base(&p, &index, Cut::GenreTerm),
+            ["", "Ambient", "Rock", "Shoegaze"],
+            "one spelling a genre, the first the order meets"
+        );
+        assert_eq!(terms.rows(3), [0, 3]);
+        assert_eq!(terms.rows(2), [0]);
+        assert_eq!(
+            terms.column(&p, SortKey::Tracks).unwrap(),
+            [1, 1, 1, 2],
+            "the track tagged with two genres counts in both"
+        );
+        assert_eq!(terms.column(&p, SortKey::Duration).unwrap()[3], 5000);
+        assert_eq!(
+            sorted(
+                &p,
+                &index,
+                Cut::GenreTerm,
+                &Order::by(SortKey::Tracks, true)
+            ),
+            ["Shoegaze", "", "Ambient", "Rock"],
+        );
+        assert_eq!(
+            sorted(&p, &index, Cut::GenreTerm, &Order::by(SortKey::Genre, true)),
+            ["Shoegaze", "Rock", "Ambient", ""],
+        );
+
+        assert_eq!(
+            base(&p, &index, Cut::Genre),
+            ["", "Ambient", "Rock; Shoegaze", "shoegaze"],
+            "the tag taken whole"
+        );
+
+        let composers = index.units(&p, Cut::Composer);
+        assert_eq!(base(&p, &index, Cut::Composer), ["", "Abel", "Bach"]);
+        assert_eq!(composers.rows(1), [0, 3]);
+        assert_eq!(composers.rows(2), [0, 2]);
+        assert_eq!(
+            sorted(
+                &p,
+                &index,
+                Cut::Composer,
+                &Order::by(SortKey::Duration, true)
+            ),
+            ["Abel", "Bach", ""],
+            "a unit adds up every track under it, shared or not: 5 s, 4 s and 2 s"
+        );
+
+        let (p, index) = indexed_placing(&conn, true);
+        assert_eq!(
+            base(&p, &index, Cut::GenreTerm),
+            ["Ambient", "Rock", "Shoegaze", ""]
+        );
+        assert_eq!(base(&p, &index, Cut::Composer), ["Abel", "Bach", ""]);
+    }
+
+    #[test]
+    fn years_and_track_artists_are_units_of_their_own() {
+        let conn = tagged_library();
+        let (p, index) = indexed_placing(&conn, false);
+
+        let years = index.units(&p, Cut::Year);
+        let keys: Vec<u64> = (0..years.len() as u32)
+            .map(|unit| years.key(unit))
+            .collect();
+        assert_eq!(keys, [0, 1985, 1990], "the undated first");
+        assert_eq!(years.rows(2), [0, 3]);
+
+        let mut units: Vec<u32> = (0..years.len() as u32).collect();
+        years.sort_by(&p, &Order::by(SortKey::Year, true), &mut units, |&unit| {
+            unit
+        });
+        assert_eq!(units, [2, 1, 0], "and last under an order by year");
+
+        assert_eq!(
+            years.examples(
+                &p,
+                Sort {
+                    key: SortKey::Year,
+                    descending: true
+                },
+                1
+            ),
+            [Value::Date(Date {
+                year: 1990,
+                month: 0,
+                day: 0
+            })],
+        );
+
+        let (p, index) = indexed_placing(&conn, true);
+        let years = index.units(&p, Cut::Year);
+        assert_eq!(years.key(0), 1985);
+        assert_eq!(years.key(2), 0);
+
+        let artists = index.units(&p, Cut::TrackArtist);
+        assert_eq!(base(&p, &index, Cut::TrackArtist), ["Player 0", "Player 1"]);
+        assert_eq!(artists.rows(0), [1, 3]);
+        assert_eq!(artists.albums(0), 1);
     }
 }

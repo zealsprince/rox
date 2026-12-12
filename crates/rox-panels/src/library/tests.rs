@@ -92,11 +92,15 @@ fn the_shuffle_seed_samples_the_whole_order() {
     assert_eq!(shuffle_seed(4, Some(9), 100).len(), 4);
 }
 
+fn units(projection: &Arc<Projection>, cut: Cut) -> Arc<Units> {
+    let index = rox_library::order::Index::new(Arc::new(projection.sort_canonical()));
+
+    index.units(projection, cut).clone()
+}
+
 fn view_directly(inputs: &ViewInputs) -> View {
-    let key = |projection: &Projection, row: u32| -> u64 {
-        let i = row as usize;
-        (projection.album_artist[i] as u64) << 32 | projection.album[i] as u64
-    };
+    let base = Order::default();
+
     view::view_with_order(
         &inputs.projection,
         inputs.order.clone(),
@@ -104,28 +108,37 @@ fn view_directly(inputs: &ViewInputs) -> View {
             query: &inputs.query,
             filter: &inputs.filter,
             similar: None,
-            sort: inputs.sort,
-            grouping: inputs
-                .head_rows
-                .filter(|_| inputs.query.is_empty() || inputs.group_search_results)
-                .map(|head_rows| Grouping {
-                    head_rows,
-                    pre_sort: if inputs.query.is_empty() {
-                        None
-                    } else {
-                        Some(GroupBy::Album.search_sort())
-                    },
-                    key: &key,
-                    discs: true,
-                    solo_heads: false,
-                    collapse: None,
-                    items: None,
-                }),
+            tracks: &base,
+            grouping: inputs.groups.as_ref().map(|groups| Grouping {
+                units: &groups.units,
+                order: &base,
+                head_rows: groups.head_rows,
+                collapse: None,
+            }),
         },
     )
 }
 
 fn inputs(projection: &Arc<Projection>, query: &str, head_rows: Option<u8>) -> ViewInputs {
+    inputs_for(projection, query, head_rows, Kind::Album, true)
+}
+
+/// The inputs of a pass over a table gathered by `kind` in headings of `head_rows` rows,
+/// `grouped_search` being the table's setting for a search's hits.
+fn inputs_for(
+    projection: &Arc<Projection>,
+    query: &str,
+    head_rows: Option<u8>,
+    kind: Kind,
+    grouped_search: bool,
+) -> ViewInputs {
+    let group = shown_grouping(
+        head_rows.map(|_| kind),
+        !query.is_empty(),
+        grouped_search,
+        false,
+    );
+
     ViewInputs {
         projection: projection.clone(),
         projection_gen: 0,
@@ -133,12 +146,18 @@ fn inputs(projection: &Arc<Projection>, query: &str, head_rows: Option<u8>) -> V
         query: query.to_string(),
         filter: FilterSet::default(),
         similar: None,
-        sort: None,
-        group_by: GroupBy::Album,
-        group_search_results: true,
-        head_rows,
-        collapse: CollapseState::default(),
+        tracks: Order::default(),
+        groups: group.zip(head_rows).map(|(kind, head_rows)| Groups {
+            units: units(projection, Cut::of(kind).expect("a kind with groups")),
+            order: Order::default(),
+            head_rows,
+            collapse: CollapseState::default(),
+        }),
     }
+}
+
+fn collapse(inputs: &mut ViewInputs) -> &mut CollapseState {
+    &mut inputs.groups.as_mut().expect("a grouped pass").collapse
 }
 
 #[test]
@@ -148,16 +167,14 @@ fn search_grouping_setting_controls_headers() {
         track("/m/a2.flac", "A", "One", 2),
         track("/m/b1.flac", "B", "Two", 1),
     ]);
-    let mut grouped = inputs(&p, "a1", Some(1));
-    grouped.group_search_results = true;
+    let grouped = inputs_for(&p, "a1", Some(1), Kind::Album, true);
     let View { rows, groups, .. } = compute_rows(&grouped);
     assert_eq!(groups.len(), 1);
     assert_eq!(rows.len(), 2);
     assert!(matches!(rows[0], Row::Head(0, 0)));
     assert!(matches!(rows[1], Row::Track(_)));
 
-    let mut flat = inputs(&p, "a1", Some(1));
-    flat.group_search_results = false;
+    let flat = inputs_for(&p, "a1", Some(1), Kind::Album, false);
     let View { rows, groups, .. } = compute_rows(&flat);
     assert!(groups.is_empty());
     assert_eq!(rows.len(), 1);
@@ -197,9 +214,7 @@ fn a_collapsed_album_still_plays_through_the_order() {
         track("/m/c1.flac", "C", "Three", 1),
     ]);
     let mut folded = inputs(&p, "", Some(1));
-    folded
-        .collapse
-        .flip(view::GroupName::Album("A".into(), "One".into()));
+    collapse(&mut folded).flip(view::GroupName::Album("A".into(), "One".into()));
     let view = compute_rows(&folded);
 
     assert!(view.collapsible);
@@ -234,7 +249,7 @@ fn a_search_opens_the_collapsed_groups() {
         track("/m/a2.flac", "A", "One", 2),
     ]);
     let mut searched = inputs(&p, "a1", Some(1));
-    searched.collapse.all = true;
+    collapse(&mut searched).all = true;
     let view = compute_rows(&searched);
     assert!(!view.collapsible);
     assert!(view.groups.iter().all(|g| !g.collapsed));
@@ -274,11 +289,9 @@ fn the_background_pass_computes_the_same_view() {
         ("b", Some(2u8), true),
         ("b", Some(2u8), false),
     ] {
-        let mut direct_inputs = inputs(&p, query, head_rows);
-        direct_inputs.group_search_results = group_search_results;
+        let direct_inputs = inputs_for(&p, query, head_rows, Kind::Album, group_search_results);
         let direct = view_directly(&direct_inputs);
-        let mut sent = inputs(&p, query, head_rows);
-        sent.group_search_results = group_search_results;
+        let sent = inputs_for(&p, query, head_rows, Kind::Album, group_search_results);
         let off_thread = std::thread::spawn(move || compute_rows(&sent))
             .join()
             .expect("the pass");
@@ -318,24 +331,11 @@ fn composed(path: &str, title: &str, composer: &str, track_no: u16) -> TrackRow 
     }
 }
 
-const NAMES: [&str; 4] = ["", "Alpha", "Beta", "Gamma"];
-
-/// A track under each of its composers, keyed by place in [`NAMES`], standing in for the
-/// Composer grouping.
+/// A track under each of its composers.
 fn by_composer(projection: &Arc<Projection>, collapse: Option<&view::CollapseKeys>) -> View {
-    let items = |projection: &Projection, row: u32, out: &mut Vec<u64>| {
-        let s = projection.composer(row as usize);
-        out.extend(
-            rox_library::projection::composer_items(s)
-                .filter_map(|item| NAMES.iter().position(|name| *name == item))
-                .map(|at| at as u64),
-        );
-        if out.is_empty() {
-            out.push(0);
-        }
-    };
-    let unused = |_: &Projection, _: u32| 0;
+    let units = units(projection, Cut::Composer);
     let filter = FilterSet::default();
+    let base = Order::default();
 
     view::view_with_order(
         projection,
@@ -344,18 +344,25 @@ fn by_composer(projection: &Arc<Projection>, collapse: Option<&view::CollapseKey
             query: "",
             filter: &filter,
             similar: None,
-            sort: None,
+            tracks: &base,
             grouping: Some(Grouping {
+                units: &units,
+                order: &base,
                 head_rows: 1,
-                pre_sort: None,
-                key: &unused,
-                discs: false,
-                solo_heads: true,
                 collapse,
-                items: Some(&items),
             }),
         },
     )
+}
+
+/// The key the group of the composer `name` has.
+fn composer_key(projection: &Projection, name: &str) -> u64 {
+    projection
+        .composer_names()
+        .names
+        .iter()
+        .position(|held| held == name)
+        .unwrap_or_else(|| panic!("no composer {name:?}")) as u64
 }
 
 fn id_of(projection: &Projection, title: &str) -> i64 {
@@ -377,15 +384,16 @@ fn composers() -> Vec<TrackRow> {
 fn one_picked_copy_stays_the_only_one_when_another_group_folds() {
     let p = projection(&composers());
     let hymn = id_of(&p, "Hymn");
+    let (alpha, beta) = (composer_key(&p, "Alpha"), composer_key(&p, "Beta"));
     let before = by_composer(&p, None);
-    let under_beta = placed_index(&before.rows, &before.groups, &p.db_id, hymn, 2).unwrap();
-    let under_alpha = placed_index(&before.rows, &before.groups, &p.db_id, hymn, 1).unwrap();
+    let under_beta = placed_index(&before.rows, &before.groups, &p.db_id, hymn, beta).unwrap();
+    let under_alpha = placed_index(&before.rows, &before.groups, &p.db_id, hymn, alpha).unwrap();
     assert_ne!(under_beta, under_alpha);
-    assert_eq!(key_at(&before.rows, &before.groups, under_beta), Some(2));
+    assert_eq!(key_at(&before.rows, &before.groups, under_beta), Some(beta));
 
     let folded = view::CollapseKeys {
         all: false,
-        except: HashSet::from([0]),
+        except: HashSet::from([composer_key(&p, "")]),
     };
     let after = by_composer(&p, Some(&folded));
     let (picked, landed) = placed_picks(
@@ -394,10 +402,10 @@ fn one_picked_copy_stays_the_only_one_when_another_group_folds() {
         &after.order,
         &p.db_id,
         &HashSet::from([hymn]),
-        &HashSet::from([(hymn, 2)]),
+        &HashSet::from([(hymn, beta)]),
     );
 
-    let now_under_beta = placed_index(&after.rows, &after.groups, &p.db_id, hymn, 2).unwrap();
+    let now_under_beta = placed_index(&after.rows, &after.groups, &p.db_id, hymn, beta).unwrap();
     assert_eq!(
         picked,
         HashSet::from([now_under_beta]),
@@ -410,6 +418,7 @@ fn one_picked_copy_stays_the_only_one_when_another_group_folds() {
 fn a_track_a_tag_edit_moves_out_of_its_group_falls_back_to_its_first_place() {
     let p = projection(&composers());
     let hymn = id_of(&p, "Hymn");
+    let beta = composer_key(&p, "Beta");
 
     let mut edited = composers();
     edited[0].composer = "Gamma".into();
@@ -423,14 +432,14 @@ fn a_track_a_tag_edit_moves_out_of_its_group_falls_back_to_its_first_place() {
         &after.order,
         &p.db_id,
         &HashSet::from([hymn]),
-        &HashSet::from([(hymn, 2)]),
+        &HashSet::from([(hymn, beta)]),
     );
 
     let picked: Vec<usize> = picked.into_iter().collect();
     assert_eq!(picked.len(), 1);
     assert_eq!(
         key_at(&after.rows, &after.groups, picked[0]),
-        Some(3),
+        Some(composer_key(&p, "Gamma")),
         "now under Gamma"
     );
 }
@@ -460,17 +469,14 @@ fn row_keys_agree_with_key_at_on_every_track_row() {
 }
 
 fn under_composer(projection: &Arc<Projection>, query: &str) -> ViewInputs {
-    ViewInputs {
-        group_by: GroupBy::Composer,
-        ..inputs(projection, query, Some(1))
-    }
+    inputs_for(projection, query, Some(1), Kind::Composer, true)
 }
 
 fn group_names(projection: &Projection, view: &View) -> Vec<String> {
     view.groups
         .iter()
         .map(
-            |group| match GroupKind::Composer.group_name(projection, group) {
+            |group| match view::group_name(Kind::Composer, projection, group.key) {
                 GroupName::Name(name) => name,
                 GroupName::Album(..) => unreachable!(),
             },
@@ -531,37 +537,74 @@ fn a_composer_pick_in_the_filter_leaves_only_that_name() {
 }
 
 #[test]
-fn a_column_sort_under_composer_keeps_each_name_one_run() {
+fn the_tracks_order_under_composer_sorts_inside_each_name() {
     let mut rows = composers();
     rows.push(composed("/m/4.flac", "Etude", "Alpha", 4));
     let p = projection(&rows);
     let mut sorted = under_composer(&p, "");
-    sorted.sort = Some((rox_library::projection::SortKey::Title, false));
+    sorted.tracks = Order::by(rox_library::projection::SortKey::Title, false);
 
     let view = compute_rows(&sorted);
 
-    // Song sits alone under Unknown, and a lone track under a foreign sort shows bare.
-    assert_eq!(group_names(&p, &view), ["Alpha", "Beta"]);
+    assert_eq!(group_names(&p, &view), ["", "Alpha", "Beta"]);
+    assert!(view.collapsible, "a sort leaves the headings their folds");
+    assert_eq!(group_titles(&p, &view, 0), ["Song"]);
+    assert_eq!(group_titles(&p, &view, 1), ["Etude", "Hymn"]);
+    assert_eq!(group_titles(&p, &view, 2), ["Aria", "Hymn"]);
+}
+
+#[test]
+fn the_groups_order_moves_whole_albums_and_keeps_their_tracks_in_place() {
+    let dated = |path: &str, artist: &str, album: &str, track_no: u16, year: u16| TrackRow {
+        year,
+        ..track(path, artist, album, track_no)
+    };
+    let p = projection(&[
+        dated("/m/a1.flac", "A", "One", 1, 1990),
+        dated("/m/a2.flac", "A", "One", 2, 1990),
+        dated("/m/b1.flac", "B", "Two", 1, 2010),
+        dated("/m/b2.flac", "B", "Two", 2, 2010),
+        dated("/m/c1.flac", "C", "Three", 1, 2000),
+    ]);
+    let mut newest = inputs(&p, "", Some(1));
+    newest.groups.as_mut().unwrap().order = Order::by(rox_library::projection::SortKey::Year, true);
+
+    let view = compute_rows(&newest);
+
+    let albums: Vec<String> = view
+        .groups
+        .iter()
+        .map(|group| p.resolve(group.first).album.to_string())
+        .collect();
+    assert_eq!(albums, ["Two", "Three", "One"]);
+    assert!(view.collapsible);
     assert_eq!(
         group_titles(&p, &view, 0),
-        ["Etude", "Hymn"],
-        "the sort holds inside"
+        ["/m/b1.flac", "/m/b2.flac"],
+        "an album's tracks stay in their own order"
     );
-    assert_eq!(group_titles(&p, &view, 1), ["Aria", "Hymn"]);
+    assert_eq!(
+        view.rows
+            .iter()
+            .filter(|row| matches!(row, Row::Head(..)))
+            .count(),
+        3,
+        "every album has its heading"
+    );
 }
 
 #[test]
 fn a_folded_composer_is_saved_and_found_by_name() {
     let p = projection(&composers());
     let mut folded = under_composer(&p, "");
-    folded.collapse.flip(GroupName::Name("Beta".into()));
+    collapse(&mut folded).flip(GroupName::Name("Beta".into()));
 
     let view = compute_rows(&folded);
 
     let collapsed: Vec<bool> = view.groups.iter().map(|g| g.collapsed).collect();
     assert_eq!(collapsed, [false, false, true]);
     assert_eq!(
-        GroupKind::Composer.group_name(&p, &view.groups[2]),
+        view::group_name(Kind::Composer, &p, view.groups[2].key),
         GroupName::Name("Beta".into())
     );
 }

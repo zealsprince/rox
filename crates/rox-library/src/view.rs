@@ -6,7 +6,8 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::projection::{FilterSet, Projection, SortKey, SymTable};
+use crate::order::{Cut, Kind, Order, Run, Units};
+use crate::projection::{FilterField, FilterSet, Projection, QueryField, SymTable, TermMode};
 
 const PAR_CHUNK: usize = 64 * 1024;
 
@@ -40,148 +41,13 @@ impl Group {
     }
 }
 
+/// Headings over a list of tracks: the units they gather into, and the order of those.
 #[derive(Clone, Copy)]
 pub struct Grouping<'a> {
+    pub units: &'a Units,
+    pub order: &'a Order,
     pub head_rows: u8,
-    pub pre_sort: Option<SortKey>,
-    pub key: &'a dyn Fn(&Projection, u32) -> u64,
-    pub discs: bool,
-    pub solo_heads: bool,
     pub collapse: Option<&'a CollapseKeys>,
-    /// Places a track in several groups: it pushes one key per group, and the keys order the
-    /// groups. A track that pushes none drops out. None keeps one place per track, under `key`.
-    pub items: Option<&'a ItemKeys>,
-}
-
-pub type ItemKeys = dyn Fn(&Projection, u32, &mut Vec<u64>);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum GroupKind {
-    Album,
-    Artist,
-    Genre,
-    Year,
-    /// A track sits under each of its composers.
-    Composer,
-}
-
-impl GroupKind {
-    pub fn key(self, projection: &Projection, row: u32) -> u64 {
-        let i = row as usize;
-        match self {
-            GroupKind::Album => {
-                (projection.album_artist[i] as u64) << 32 | projection.album[i] as u64
-            }
-            GroupKind::Artist => projection.album_artist[i] as u64,
-            GroupKind::Genre => projection.genre[i] as u64,
-            GroupKind::Year => projection.year[i] as u64,
-            GroupKind::Composer => {
-                let names = projection.composer_names();
-                let held = &names.of[projection.composer_sym(i) as usize];
-                held.iter().copied().min().unwrap_or(0) as u64
-            }
-        }
-    }
-
-    pub fn sorted_by(self, key: SortKey) -> bool {
-        let by_artist = matches!(
-            key,
-            SortKey::Artist | SortKey::ArtistSort | SortKey::AlbumArtist | SortKey::AlbumArtistSort
-        );
-
-        match self {
-            GroupKind::Album => by_artist || matches!(key, SortKey::Album | SortKey::AlbumSort),
-            GroupKind::Artist => by_artist,
-            GroupKind::Genre => key == SortKey::Genre,
-            GroupKind::Year => key == SortKey::Year,
-            GroupKind::Composer => key == SortKey::Composer,
-        }
-    }
-
-    pub fn name(self, projection: &Projection, row: u32) -> GroupName {
-        let i = row as usize;
-        let sym = |table: &SymTable, sym: u32| table.strings[sym as usize].clone();
-        match self {
-            GroupKind::Album => GroupName::Album(
-                sym(&projection.album_artists, projection.album_artist[i]),
-                sym(&projection.albums, projection.album[i]),
-            ),
-            GroupKind::Artist => {
-                GroupName::Name(sym(&projection.album_artists, projection.album_artist[i]))
-            }
-            GroupKind::Genre => GroupName::Name(sym(&projection.genres, projection.genre[i])),
-            GroupKind::Year => GroupName::Name(projection.year[i].to_string()),
-            GroupKind::Composer => {
-                let names = &projection.composer_names().names;
-                GroupName::Name(names[self.key(projection, row) as usize].clone())
-            }
-        }
-    }
-
-    /// The name of a group as built, which for a track in several groups depends on which
-    /// group it is.
-    pub fn group_name(self, projection: &Projection, group: &Group) -> GroupName {
-        match self {
-            GroupKind::Composer => {
-                let names = &projection.composer_names().names;
-                GroupName::Name(names.get(group.key as usize).cloned().unwrap_or_default())
-            }
-            _ => self.name(projection, group.first),
-        }
-    }
-
-    /// The keys that place a track in several groups, for the kinds that do. Under a composer
-    /// pin or a Composer pick in the filter, a track only sits under the names that match.
-    pub fn items(self, query: &str, filter: &FilterSet) -> Option<Box<ItemKeys>> {
-        if self != GroupKind::Composer {
-            return None;
-        }
-
-        let pins: Vec<String> = crate::projection::parse_query(query)
-            .into_iter()
-            .filter(|term| {
-                term.field == Some(crate::projection::QueryField::Composer)
-                    && term.mode == crate::projection::TermMode::Match
-            })
-            .map(|term| term.needle)
-            .collect();
-        let picks: Vec<String> = filter
-            .fields
-            .iter()
-            .filter(|(field, _)| *field == crate::projection::FilterField::Composer)
-            .flat_map(|(_, values)| values.iter().cloned())
-            .collect();
-
-        Some(Box::new(
-            move |projection: &Projection, row: u32, out: &mut Vec<u64>| {
-                let names = projection.composer_names();
-                let held = &names.of[projection.composer_sym(row as usize) as usize];
-                let wanted = |name: &str| {
-                    let pinned = pins.is_empty() || {
-                        let folded = crate::fold::fold(name);
-                        pins.iter().any(|pin| folded.contains(pin.as_str()))
-                    };
-                    let picked = picks.is_empty()
-                        || picks
-                            .iter()
-                            .any(|pick| crate::value_eq(name, pick, projection.fold));
-                    pinned && picked
-                };
-
-                out.extend(
-                    held.iter()
-                        .filter(|&&at| wanted(&names.names[at as usize]))
-                        .map(|&at| at as u64),
-                );
-
-                // A pin can match across the "; " that joins two names, and then no single name
-                // holds it. The track still matched, so it keeps every place.
-                if out.is_empty() {
-                    out.extend(held.iter().map(|&at| at as u64));
-                }
-            },
-        ))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -189,6 +55,73 @@ impl GroupKind {
 pub enum GroupName {
     Album(String, String),
     Name(String),
+}
+
+/// What a heading of `kind` is called, from the key its group has.
+pub fn group_name(kind: Kind, projection: &Projection, key: u64) -> GroupName {
+    let named = |table: &SymTable, sym: u64| table.strings[sym as usize].clone();
+
+    match kind {
+        Kind::Album => GroupName::Album(
+            named(&projection.album_artists, key >> 32),
+            named(&projection.albums, key as u32 as u64),
+        ),
+
+        Kind::Artist => GroupName::Name(named(&projection.album_artists, key)),
+
+        Kind::Genre => GroupName::Name(named(&projection.genres, key)),
+
+        Kind::Year => GroupName::Name(key.to_string()),
+
+        Kind::Composer => {
+            let names = &projection.composer_names().names;
+
+            GroupName::Name(names.get(key as usize).cloned().unwrap_or_default())
+        }
+
+        Kind::Track => GroupName::Name(String::new()),
+    }
+}
+
+/// Which composers a search or a filter singles out, as a test on a composer's place among
+/// the names. `None` when neither names one.
+fn composer_picks(projection: &Projection, query: &str, filter: &FilterSet) -> Option<Vec<bool>> {
+    let pins: Vec<String> = crate::projection::parse_query(query)
+        .into_iter()
+        .filter(|term| term.field == Some(QueryField::Composer) && term.mode == TermMode::Match)
+        .map(|term| term.needle)
+        .collect();
+    let picks: Vec<&String> = filter
+        .fields
+        .iter()
+        .filter(|(field, _)| *field == FilterField::Composer)
+        .flat_map(|(_, values)| values.iter())
+        .collect();
+    if pins.is_empty() && picks.is_empty() {
+        return None;
+    }
+
+    let wanted = |name: &String| {
+        let pinned = pins.is_empty() || {
+            let folded = crate::fold::fold(name);
+            pins.iter().any(|pin| folded.contains(pin.as_str()))
+        };
+        let picked = picks.is_empty()
+            || picks
+                .iter()
+                .any(|pick| crate::value_eq(name, pick, projection.fold));
+
+        pinned && picked
+    };
+
+    Some(
+        projection
+            .composer_names()
+            .names
+            .iter()
+            .map(wanted)
+            .collect(),
+    )
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -214,7 +147,7 @@ impl CollapseState {
         }
     }
 
-    pub fn keys(&self, kind: GroupKind, projection: &Projection) -> CollapseKeys {
+    pub fn keys(&self, kind: Kind, projection: &Projection) -> CollapseKeys {
         let fold = projection.fold;
         let norm = |s: &str| {
             if fold {
@@ -225,7 +158,9 @@ impl CollapseState {
         };
         let mut except = HashSet::new();
         match kind {
-            GroupKind::Album => {
+            Kind::Track => {}
+
+            Kind::Album => {
                 let pairs: Vec<(String, String)> = self
                     .except
                     .iter()
@@ -255,7 +190,8 @@ impl CollapseState {
                     }
                 }
             }
-            GroupKind::Artist | GroupKind::Genre => {
+
+            Kind::Artist | Kind::Genre => {
                 let names: Vec<String> = self
                     .except
                     .iter()
@@ -265,19 +201,21 @@ impl CollapseState {
                     })
                     .collect();
                 let table = match kind {
-                    GroupKind::Artist => &projection.album_artists,
+                    Kind::Artist => &projection.album_artists,
                     _ => &projection.genres,
                 };
                 let found = symbols(table, fold, names.iter().map(String::as_str));
                 except.extend(found.values().flatten().map(|&sym| sym as u64));
             }
-            GroupKind::Year => {
+
+            Kind::Year => {
                 except.extend(self.except.iter().filter_map(|name| match name {
                     GroupName::Name(year) => year.parse::<u16>().ok().map(u64::from),
                     GroupName::Album(..) => None,
                 }));
             }
-            GroupKind::Composer => {
+
+            Kind::Composer => {
                 let saved: HashSet<String> = self
                     .except
                     .iter()
@@ -339,7 +277,8 @@ pub struct ViewSpec<'a> {
     pub query: &'a str,
     pub filter: &'a FilterSet,
     pub similar: Option<(&'a HashMap<i64, f32>, bool)>,
-    pub sort: Option<(SortKey, bool)>,
+    /// The order of the tracks: of the whole list, or under a grouping of each group's own.
+    pub tracks: &'a Order,
     pub grouping: Option<Grouping<'a>>,
 }
 
@@ -348,7 +287,7 @@ pub struct View {
     pub groups: Vec<Group>,
     pub order: Arc<Vec<u32>>,
     pub collapsible: bool,
-    /// Some track sits in more than one group, so `order` and the rows hold it more than once.
+    /// Some track is in more than one group, so `order` and the rows hold it more than once.
     pub repeats: bool,
 }
 
@@ -362,13 +301,19 @@ pub fn view_for(
 }
 
 pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &ViewSpec) -> View {
+    let mask = projection.filter_mask(spec.filter);
+
+    if let (Some(grouping), None) = (&spec.grouping, spec.similar) {
+        return grouped(projection, &order, spec, grouping, mask);
+    }
+
     let base = if spec.query.is_empty() {
         order
     } else {
         Arc::new(projection.search(spec.query))
     };
 
-    let base = match projection.filter_mask(spec.filter) {
+    let base = match mask {
         Some(mask) => Arc::new(
             base.par_iter()
                 .with_min_len(PAR_CHUNK)
@@ -401,38 +346,13 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
         });
         return flat(Arc::new(rows));
     }
-    match spec.sort {
-        Some((key, desc)) => {
-            let sorted = Arc::new(projection.sort_view(&base, key, desc));
-            match &spec.grouping {
-                Some(grouping) => {
-                    let solo_heads = grouping.solo_heads || !spec.query.is_empty();
-                    let grouping = Grouping {
-                        collapse: None,
-                        ..*grouping
-                    };
-                    lay_out(sorted, projection, &grouping, solo_heads, false)
-                }
-                _ => flat(sorted),
-            }
-        }
-        None => match &spec.grouping {
-            Some(grouping) => {
-                let base = match grouping.pre_sort {
-                    Some(key) => Arc::new(projection.sort_view(&base, key, false)),
-                    None => base,
-                };
 
-                let collapsible = spec.query.is_empty();
-                let grouping = Grouping {
-                    collapse: grouping.collapse.filter(|_| collapsible),
-                    ..*grouping
-                };
-                lay_out(base, projection, &grouping, true, collapsible)
-            }
-            _ => flat(base),
-        },
+    // A search with no order of its own lists its hits the way the search returned them.
+    if spec.tracks.is_base() {
+        return flat(base);
     }
+
+    flat(Arc::new(projection.order_rows(&base, spec.tracks)))
 }
 
 fn flat(order: Arc<Vec<u32>>) -> View {
@@ -452,103 +372,114 @@ fn flat(order: Arc<Vec<u32>>) -> View {
     }
 }
 
-fn lay_out(
-    order: Arc<Vec<u32>>,
+/// Every group whole and under its heading: the groups in the grouping's order, each one's
+/// tracks in the track order.
+fn grouped(
     projection: &Projection,
+    order: &[u32],
+    spec: &ViewSpec,
     grouping: &Grouping,
-    solo_heads: bool,
-    collapsible: bool,
+    mask: Option<Vec<bool>>,
 ) -> View {
-    let (order, keys, repeats) = match grouping.items {
-        Some(items) => {
-            let (order, keys, repeats) = spread(&order, projection, items);
-            (Arc::new(order), Some(keys), repeats)
+    let units = grouping.units;
+
+    let hit: Option<Vec<bool>> = if spec.query.is_empty() {
+        mask
+    } else {
+        let mut hit = vec![false; projection.len()];
+        for row in projection.search(spec.query) {
+            hit[row as usize] = mask.as_ref().is_none_or(|mask| mask[row as usize]);
         }
-        None => (order, None, false),
+        Some(hit)
+    };
+    let taken = |row: u32| hit.as_ref().is_none_or(|hit| hit[row as usize]);
+
+    // Under a search or a filter that singles composers out, a track shows under those
+    // alone. A pin can match across the "; " joining two names, and then no single name
+    // holds it: that track matched all the same, so it keeps every place.
+    let picks = (units.cut() == Cut::Composer)
+        .then(|| composer_picks(projection, spec.query, spec.filter))
+        .flatten();
+
+    let (rows, mut runs) = match &picks {
+        Some(picks) => {
+            let names = projection.composer_names();
+            let held = |row: u32| &names.of[projection.composer_sym(row as usize) as usize];
+
+            units.cut_where(|unit, row| {
+                taken(row)
+                    && (picks[units.key(unit) as usize]
+                        || !held(row).iter().any(|&at| picks[at as usize]))
+            })
+        }
+
+        None => units.cut_rows(hit.as_deref()),
     };
 
-    let (rows, groups) =
-        group_rows_keyed(&order, keys.as_deref(), projection, grouping, solo_heads);
+    let repeats =
+        units.cut().repeats() && rows.len() > order.iter().filter(|&&row| taken(row)).count();
+
+    let rows = if grouping.order.is_base() && spec.tracks.is_base() {
+        rows
+    } else {
+        units.sort_by(projection, grouping.order, &mut runs, |run| run.unit);
+
+        let compare = (!spec.tracks.is_base()).then(|| projection.row_order(spec.tracks));
+        let mut laid = Vec::with_capacity(rows.len());
+        for run in &mut runs {
+            let start = laid.len();
+            laid.extend_from_slice(&rows[run.start..run.start + run.len as usize]);
+
+            if let Some(compare) = &compare {
+                let own = &mut laid[start..];
+                if own.len() > PAR_CHUNK {
+                    own.par_sort_unstable_by(|&a, &b| compare(a, b));
+                } else {
+                    own.sort_unstable_by(|&a, &b| compare(a, b));
+                }
+            }
+            run.start = start;
+        }
+
+        Arc::new(laid)
+    };
+
+    let collapsible = spec.query.is_empty();
+    let collapse = grouping.collapse.filter(|_| collapsible);
+    let (laid, groups) = lay_out(projection, &rows, &runs, grouping, collapse);
+
     View {
-        rows: Arc::new(rows),
+        rows: Arc::new(laid),
         groups,
-        order,
+        order: rows,
         collapsible,
         repeats,
     }
 }
 
-/// Lays each track out once per key, then sorts by key so every group is one run. The sort is
-/// stable, so inside a group the tracks keep the order they came in.
-pub fn spread(
-    order: &[u32],
+fn lay_out(
     projection: &Projection,
-    items: &ItemKeys,
-) -> (Vec<u32>, Vec<u64>, bool) {
-    let mut pairs: Vec<(u64, u32)> = Vec::with_capacity(order.len());
-    let mut keys = Vec::new();
-    let mut repeats = false;
-    for &row in order {
-        keys.clear();
-        items(projection, row, &mut keys);
-        repeats |= keys.len() > 1;
-        pairs.extend(keys.iter().map(|&key| (key, row)));
-    }
-
-    pairs.par_sort_by_key(|&(key, _)| key);
-    let (keys, order) = pairs.into_iter().unzip();
-    (order, keys, repeats)
-}
-
-pub fn group_rows(
     order: &[u32],
-    projection: &Projection,
+    runs: &[Run],
     grouping: &Grouping,
-    solo_heads: bool,
+    collapse: Option<&CollapseKeys>,
 ) -> (Vec<Row>, Vec<Group>) {
-    group_rows_keyed(order, None, projection, grouping, solo_heads)
-}
-
-/// `keys`, when given, holds each position's group key, for an order where a track repeats.
-fn group_rows_keyed(
-    order: &[u32],
-    keys: Option<&[u64]>,
-    projection: &Projection,
-    grouping: &Grouping,
-    solo_heads: bool,
-) -> (Vec<Row>, Vec<Group>) {
+    let units = grouping.units;
+    let discs = units.cut() == Cut::Album;
     let mut rows = Vec::with_capacity(order.len() + order.len() / 8);
-    let mut groups: Vec<Group> = Vec::new();
-    let key = |at: usize| -> u64 {
-        match keys {
-            Some(keys) => keys[at],
-            None => (grouping.key)(projection, order[at]),
-        }
-    };
-    let mut i = 0;
-    while i < order.len() {
-        let mut j = i + 1;
-        while j < order.len() && key(j) == key(i) {
-            j += 1;
-        }
-        let members = i..j;
-        let run = &order[i..j];
-        i = j;
+    let mut groups: Vec<Group> = Vec::with_capacity(runs.len());
 
-        if run.len() == 1 && !solo_heads {
-            rows.push(Row::Track(run[0]));
-            continue;
-        }
+    for at in runs {
+        let members = at.start..at.start + at.len as usize;
+        let run = &order[members.clone()];
+        let key = units.key(at.unit);
+        let collapsed = collapse.is_some_and(|collapse| collapse.collapsed(key));
 
         let g = groups.len() as u32;
-        let run_key = key(members.start);
-        let collapsed = grouping
-            .collapse
-            .is_some_and(|collapse| collapse.collapsed(run_key));
         groups.push(Group {
             first: run[0],
             tracks: 0,
-            key: run_key,
+            key,
             collapsed,
             members,
             total_ms: 0,
@@ -562,9 +493,10 @@ fn group_rows_keyed(
         for line in 0..grouping.head_rows {
             rows.push(Row::Head(g, line));
         }
+
         let disc = |row: u32| projection.disc_no[row as usize];
         let multi_disc = !collapsed
-            && grouping.discs
+            && discs
             && run.iter().any(|&row| disc(row) != disc(run[0]))
             && run.windows(2).all(|pair| disc(pair[0]) <= disc(pair[1]));
         let mut last_disc = None;
@@ -599,12 +531,15 @@ fn group_rows_keyed(
             }
         }
     }
+
     (rows, groups)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::order::Index;
+    use crate::projection::SortKey;
     use crate::{TrackRow, store};
 
     #[allow(clippy::too_many_arguments)]
@@ -680,32 +615,96 @@ mod tests {
         Projection::load_serial(&conn, false).unwrap()
     }
 
-    fn by_album(projection: &Projection, row: u32) -> u64 {
-        let i = row as usize;
-        (projection.album_artist[i] as u64) << 32 | projection.album[i] as u64
+    /// A projection with its canonical order and the cuts of it.
+    struct Shelf {
+        p: Projection,
+        index: Index,
+        base: Order,
+        nothing: FilterSet,
     }
 
-    fn grouping(head_rows: u8) -> Grouping<'static> {
-        Grouping {
-            head_rows,
-            pre_sort: None,
-            key: &by_album,
-            discs: true,
-            solo_heads: false,
-            collapse: None,
-            items: None,
+    impl Shelf {
+        fn of(p: Projection) -> Self {
+            let index = Index::new(Arc::new(p.sort_canonical()));
+
+            Self {
+                p,
+                index,
+                base: Order::default(),
+                nothing: FilterSet::default(),
+            }
+        }
+
+        fn order(&self) -> Arc<Vec<u32>> {
+            self.index.order().clone()
+        }
+
+        fn grouping(&self, kind: Kind, head_rows: u8) -> Grouping<'_> {
+            Grouping {
+                units: self.index.units(&self.p, Cut::of(kind).unwrap()),
+                order: &self.base,
+                head_rows,
+                collapse: None,
+            }
+        }
+
+        fn spec<'a>(&'a self, grouping: Option<Grouping<'a>>) -> ViewSpec<'a> {
+            ViewSpec {
+                query: "",
+                filter: &self.nothing,
+                similar: None,
+                tracks: &self.base,
+                grouping,
+            }
+        }
+
+        fn view(&self, spec: &ViewSpec) -> View {
+            view_with_order(&self.p, self.order(), spec)
+        }
+
+        fn albums(&self, head_rows: u8) -> View {
+            self.view(&self.spec(Some(self.grouping(Kind::Album, head_rows))))
+        }
+
+        fn titles(&self, rows: &[u32]) -> Vec<String> {
+            rows.iter()
+                .map(|&row| self.p.resolve(row).title.to_string())
+                .collect()
+        }
+
+        /// Each group's name with the titles under it.
+        fn laid(&self, kind: Kind, view: &View) -> Vec<(String, Vec<String>)> {
+            view.groups
+                .iter()
+                .map(|group| {
+                    let name = match group_name(kind, &self.p, group.key) {
+                        GroupName::Album(_, album) => album,
+
+                        GroupName::Name(name) => name,
+                    };
+
+                    (name, self.titles(&view.order[group.members.clone()]))
+                })
+                .collect()
         }
     }
 
+    fn named(laid: &[(String, Vec<String>)]) -> Vec<(&str, Vec<&str>)> {
+        laid.iter()
+            .map(|(name, titles)| (name.as_str(), titles.iter().map(String::as_str).collect()))
+            .collect()
+    }
+
     #[test]
-    fn a_header_block_opens_every_run_and_the_stats_collapse() {
-        let p = projection(&[
+    fn a_header_block_opens_every_group_and_the_stats_add_up() {
+        let shelf = Shelf::of(projection(&[
             track("/m/a1.flac", "A", "One", 1, 1, 1000, "flac", 900, 44100, 16),
             track("/m/a2.flac", "A", "One", 1, 2, 2000, "flac", 700, 44100, 16),
             track("/m/b1.mp3", "B", "Two", 0, 1, 3000, "mp3", 320, 48000, 0),
-        ]);
-        let order = p.sort_canonical();
-        let (rows, groups) = group_rows(&order, &p, &grouping(2), true);
+        ]));
+        let p = &shelf.p;
+        let view = shelf.albums(2);
+        let (rows, groups) = (&view.rows, &view.groups);
 
         assert_eq!(groups.len(), 2);
         assert_eq!(
@@ -723,701 +722,74 @@ mod tests {
             .expect("the A group");
         assert_eq!(a.tracks, 2);
         assert_eq!(a.total_ms, 3000);
-        assert_eq!(a.codec_name(&p), Some("flac"));
+        assert_eq!(a.codec_name(p), Some("flac"));
         assert_eq!((a.min_kbps, a.max_kbps), (700, 900));
         assert_eq!(a.bit_depth, Some(16));
         assert_eq!(a.sample_rate_hz, Some(44100));
     }
 
     #[test]
-    fn a_mixed_run_drops_the_shape_it_cannot_name() {
-        let p = projection(&[
+    fn a_mixed_group_drops_the_shape_it_cannot_name() {
+        let shelf = Shelf::of(projection(&[
             track("/m/1.flac", "A", "One", 1, 1, 0, "flac", 900, 44100, 16),
             track("/m/2.mp3", "A", "One", 1, 2, 0, "mp3", 320, 48000, 24),
-        ]);
-        let order = p.sort_canonical();
-        let (_, groups) = group_rows(&order, &p, &grouping(1), true);
+        ]));
+        let groups = shelf.albums(1).groups;
+
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].codec_name(&p), None);
+        assert_eq!(groups[0].codec_name(&shelf.p), None);
         assert_eq!(groups[0].bit_depth, None);
         assert_eq!(groups[0].sample_rate_hz, None);
     }
 
     #[test]
     fn an_unread_shape_agrees_with_itself() {
-        let p = projection(&[
+        let shelf = Shelf::of(projection(&[
             track("/m/1.mp3", "A", "One", 0, 1, 0, "mp3", 320, 0, 0),
             track("/m/2.mp3", "A", "One", 0, 2, 0, "mp3", 320, 0, 0),
-        ]);
-        let order = p.sort_canonical();
-        let (_, groups) = group_rows(&order, &p, &grouping(1), true);
+        ]));
+        let groups = shelf.albums(1).groups;
+
         assert_eq!(groups[0].bit_depth, Some(0));
         assert_eq!(groups[0].sample_rate_hz, Some(0));
     }
 
-    #[test]
-    fn a_multi_disc_run_gets_a_divider_over_each_numbered_disc() {
-        let p = projection(&[
-            track("/m/1.flac", "A", "One", 1, 1, 0, "flac", 900, 44100, 16),
-            track("/m/2.flac", "A", "One", 2, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = p.sort_canonical();
-        let (rows, _) = group_rows(&order, &p, &grouping(1), true);
-        let discs: Vec<u16> = rows
+    fn discs(view: &View) -> Vec<u16> {
+        view.rows
             .iter()
             .filter_map(|r| match r {
                 Row::Disc(d) => Some(*d),
                 _ => None,
             })
-            .collect();
-        assert_eq!(discs, vec![1, 2]);
+            .collect()
+    }
 
-        let flat = projection(&[
-            track("/m/1.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/2.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = flat.sort_canonical();
-        let (rows, _) = group_rows(&order, &flat, &grouping(1), true);
-        assert!(!rows.iter().any(|r| matches!(r, Row::Disc(_))));
-
-        let p = projection(&[
+    #[test]
+    fn a_multi_disc_album_gets_a_divider_over_each_numbered_disc() {
+        let shelf = Shelf::of(projection(&[
             track("/m/1.flac", "A", "One", 1, 1, 0, "flac", 900, 44100, 16),
             track("/m/2.flac", "A", "One", 2, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order: Vec<u32> = p.sort_canonical().into_iter().rev().collect();
-        let (rows, _) = group_rows(&order, &p, &grouping(1), true);
-        assert!(!rows.iter().any(|r| matches!(r, Row::Disc(_))));
-    }
+        ]));
+        assert_eq!(discs(&shelf.albums(1)), [1, 2]);
 
-    #[test]
-    fn a_sorted_view_heads_its_runs_and_leaves_loners_bare() {
-        let p = projection(&[
-            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/b.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
-            track("/m/c.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/d.flac", "B", "Two", 0, 2, 0, "flac", 900, 44100, 16),
-            track("/m/e.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let sorted = ViewSpec {
-            query: "",
-            filter: &filter,
-            similar: None,
-            sort: Some((SortKey::Title, false)),
-            grouping: Some(grouping(1)),
-        };
-        let (rows, groups) = view_for(&p, order, &sorted);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(
-            groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
-            vec![2, 2]
+        let by_artist = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Artist, 1))));
+        assert!(discs(&by_artist).is_empty(), "only an album has discs");
+
+        let backwards = Order::by(SortKey::Title, true);
+        let view = shelf.view(&ViewSpec {
+            tracks: &backwards,
+            ..shelf.spec(Some(shelf.grouping(Kind::Album, 1)))
+        });
+        assert!(
+            discs(&view).is_empty(),
+            "a track order that runs the discs out of turn leaves them unmarked"
         );
-        assert_eq!(rows.len(), 7);
-        match rows.last() {
-            Some(&Row::Track(r)) => assert_eq!(p.resolve(r).title, "/m/e.flac"),
-            other => panic!("expected the bare loner last, got {other:?}"),
-        }
-    }
 
-    #[test]
-    fn a_sort_on_the_groups_own_field_heads_its_loners() {
-        let p = projection(&[
-            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/b.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
-            track("/m/c.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/d.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let by_artist = |projection: &Projection, row: u32| GroupKind::Artist.key(projection, row);
-        let sort = SortKey::Artist;
-        assert!(GroupKind::Artist.sorted_by(sort));
-        let spec = ViewSpec {
-            query: "",
-            filter: &filter,
-            similar: None,
-            sort: Some((sort, false)),
-            grouping: Some(Grouping {
-                key: &by_artist,
-                solo_heads: GroupKind::Artist.sorted_by(sort),
-                ..grouping(1)
-            }),
-        };
-
-        let (rows, groups) = view_for(&p, order, &spec);
-        assert_eq!(
-            groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
-            vec![2, 1, 1]
-        );
-        assert_eq!(rows.len(), 7);
-        assert!(matches!(rows[3], Row::Head(1, 0)));
-        assert!(matches!(rows[5], Row::Head(2, 0)));
-
-        assert!(!GroupKind::Artist.sorted_by(SortKey::Title));
-        assert!(!GroupKind::Album.sorted_by(SortKey::Year));
-        assert!(GroupKind::Album.sorted_by(SortKey::AlbumSort));
-        assert!(GroupKind::Year.sorted_by(SortKey::Year));
-        assert!(!GroupKind::Genre.sorted_by(SortKey::Artist));
-    }
-
-    #[test]
-    fn a_searched_view_groups_only_when_requested() {
-        let p = projection(&[
-            track("/m/one.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/two.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let grouped = ViewSpec {
-            query: "",
-            filter: &filter,
-            similar: None,
-            sort: None,
-            grouping: Some(grouping(1)),
-        };
-        let (rows, groups) = view_for(&p, order.clone(), &grouped);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(rows.len(), 4);
-
-        let searched = ViewSpec {
-            query: "one",
-            filter: &filter,
-            similar: None,
-            sort: None,
-            grouping: Some(grouping(1)),
-        };
-        let (rows, groups) = view_for(&p, order.clone(), &searched);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(rows.len(), 2);
-        assert!(matches!(rows[0], Row::Head(0, 0)));
-        assert!(matches!(rows[1], Row::Track(_)));
-
-        let flat = ViewSpec {
-            grouping: None,
-            ..searched
-        };
-        let (rows, groups) = view_for(&p, order, &flat);
-        assert!(groups.is_empty());
-        assert_eq!(rows.len(), 1);
-    }
-
-    #[test]
-    fn a_sorted_search_keeps_a_singleton_header() {
-        let p = projection(&[
-            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let spec = ViewSpec {
-            query: "a.flac",
-            filter: &filter,
-            similar: None,
-            sort: Some((SortKey::Title, false)),
-            grouping: Some(grouping(1)),
-        };
-        let (rows, groups) = view_for(&p, order, &spec);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(rows.len(), 2);
-        assert!(matches!(rows[0], Row::Head(0, 0)));
-        assert!(matches!(rows[1], Row::Track(_)));
-    }
-
-    #[test]
-    fn unscored_tracks_sink_under_the_similarity_sort() {
-        let p = projection(&[
+        let unnumbered = Shelf::of(projection(&[
             track("/m/1.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/2.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/3.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let scores: HashMap<i64, f32> =
-            [(p.db_id[0], 0.2), (p.db_id[2], 0.9)].into_iter().collect();
-        let spec = ViewSpec {
-            query: "",
-            filter: &filter,
-            similar: Some((&scores, true)),
-            sort: Some((SortKey::Title, false)),
-            grouping: Some(grouping(1)),
-        };
-        let (rows, groups) = view_for(&p, order, &spec);
-        assert!(groups.is_empty());
-        let ids: Vec<i64> = rows
-            .iter()
-            .map(|r| match r {
-                Row::Track(row) => p.db_id[*row as usize],
-                other => panic!("expected a track row, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(ids, vec![p.db_id[2], p.db_id[0], p.db_id[1]]);
-    }
-
-    #[test]
-    fn a_collapsed_run_keeps_its_header_and_drops_its_rows() {
-        let p = projection(&[
-            track("/m/a1.flac", "A", "One", 1, 1, 1000, "flac", 900, 44100, 16),
-            track("/m/a2.flac", "A", "One", 2, 1, 2000, "flac", 700, 44100, 16),
-            track("/m/b1.flac", "B", "Two", 0, 1, 3000, "flac", 900, 44100, 16),
-        ]);
-        let order = p.sort_canonical();
-        let mut state = CollapseState::default();
-        state.flip(GroupName::Album("A".into(), "One".into()));
-        let keys = state.keys(GroupKind::Album, &p);
-        let spec = Grouping {
-            collapse: Some(&keys),
-            ..grouping(2)
-        };
-        let (rows, groups) = group_rows(&order, &p, &spec, true);
-
-        let b = order[2];
-        assert_eq!(
-            rows,
-            vec![
-                Row::Head(0, 0),
-                Row::Head(0, 1),
-                Row::Head(1, 0),
-                Row::Head(1, 1),
-                Row::Track(b),
-            ],
-            "the folded album keeps its block and loses its discs and tracks"
-        );
-
-        assert!(groups[0].collapsed);
-        assert_eq!(groups[0].members, 0..2);
-        assert_eq!(groups[0].tracks, 2);
-        assert_eq!(groups[0].total_ms, 3000);
-        assert_eq!((groups[0].min_kbps, groups[0].max_kbps), (700, 900));
-
-        assert!(!groups[1].collapsed);
-        assert_eq!(groups[1].members, 2..3);
-        assert_eq!(&order[groups[1].members.clone()], &[b]);
-    }
-
-    #[test]
-    fn collapse_all_folds_everything_but_the_exceptions() {
-        let p = projection(&[
-            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = p.sort_canonical();
-        let mut state = CollapseState {
-            all: true,
-            except: Vec::new(),
-        };
-        state.flip(GroupName::Album("B".into(), "Two".into()));
-        let keys = state.keys(GroupKind::Album, &p);
-        let spec = Grouping {
-            collapse: Some(&keys),
-            ..grouping(1)
-        };
-        let (rows, groups) = group_rows(&order, &p, &spec, true);
-
-        assert_eq!(
-            rows,
-            vec![Row::Head(0, 0), Row::Head(1, 0), Row::Track(order[1])]
-        );
-        assert!(groups[0].collapsed);
-        assert!(!groups[1].collapsed);
-
-        state.flip(GroupName::Album("B".into(), "Two".into()));
-        assert!(state.except.is_empty());
-        assert!(!state.is_default());
-    }
-
-    #[test]
-    fn saved_names_map_back_onto_this_builds_keys() {
-        let mut a = track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16);
-        a.genre = "Jazz".into();
-        a.year = 1999;
-        a.composer = "Bach".into();
-        let mut b = track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16);
-        b.genre = "Rock".into();
-        b.year = 2001;
-        b.composer = "Telemann".into();
-        let p = projection(&[a, b]);
-        assert!(GroupKind::Composer.sorted_by(SortKey::Composer));
-
-        for kind in [
-            GroupKind::Album,
-            GroupKind::Artist,
-            GroupKind::Genre,
-            GroupKind::Year,
-            GroupKind::Composer,
-        ] {
-            for row in 0..p.len() as u32 {
-                let mut state = CollapseState::default();
-                state.flip(kind.name(&p, row));
-                let keys = state.keys(kind, &p);
-                assert_eq!(
-                    keys.except,
-                    HashSet::from([kind.key(&p, row)]),
-                    "{kind:?} row {row}"
-                );
-            }
-        }
-
-        let state = CollapseState {
-            all: false,
-            except: vec![
-                GroupName::Album("A".into(), "Gone".into()),
-                GroupName::Album("A".into(), "One".into()),
-                GroupName::Name("Gone".into()),
-            ],
-        };
-        let one = (0..p.len() as u32)
-            .find(|&r| p.resolve(r).album == "One")
-            .unwrap();
-        assert_eq!(
-            state.keys(GroupKind::Album, &p).except,
-            HashSet::from([GroupKind::Album.key(&p, one)])
-        );
-        assert!(state.keys(GroupKind::Artist, &p).except.is_empty());
-        assert!(state.keys(GroupKind::Year, &p).except.is_empty());
-    }
-
-    #[test]
-    fn a_folding_projection_matches_names_case_blind() {
-        let air = track(
-            "/m/a.flac",
-            "Air",
-            "Moon Safari",
-            0,
-            1,
-            0,
-            "flac",
-            900,
-            44100,
-            16,
-        );
-        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        store::init_schema(&conn).unwrap();
-        store::insert_batch(&mut conn, &[air]).unwrap();
-        let p = Projection::load_serial(&conn, true).unwrap();
-
-        let state = CollapseState {
-            all: false,
-            except: vec![GroupName::Album("AIR".into(), "moon safari".into())],
-        };
-        assert_eq!(
-            state.keys(GroupKind::Album, &p).except,
-            HashSet::from([GroupKind::Album.key(&p, 0)])
-        );
-    }
-
-    #[test]
-    fn group_names_save_as_plain_json() {
-        let state = CollapseState {
-            all: false,
-            except: vec![
-                GroupName::Album("A".into(), "One".into()),
-                GroupName::Name("Jazz".into()),
-            ],
-        };
-        let json = serde_json::to_value(&state).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "all": false, "except": [["A", "One"], "Jazz"] })
-        );
-        let back: CollapseState = serde_json::from_value(json).unwrap();
-        assert_eq!(back, state);
-        let empty: CollapseState = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert!(empty.is_default());
-    }
-
-    #[test]
-    fn only_the_canonical_order_collapses() {
-        let p = projection(&[
-            track("/m/a1.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
-            track("/m/a2.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
-            track("/m/b1.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
-        ]);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let keys = CollapseKeys {
-            all: true,
-            except: HashSet::new(),
-        };
-        let spec = |query: &'static str, sort: Option<(SortKey, bool)>| ViewSpec {
-            query,
-            filter: &filter,
-            similar: None,
-            sort,
-            grouping: Some(Grouping {
-                collapse: Some(&keys),
-                ..grouping(1)
-            }),
-        };
-
-        let view = view_with_order(&p, order.clone(), &spec("", None));
-        assert!(view.collapsible);
-        assert_eq!(view.rows.len(), 2, "two folded headers");
-        assert_eq!(view.order.len(), 3, "the order keeps every track");
-        assert!(view.groups.iter().all(|g| g.collapsed));
-
-        for (query, sort) in [("a", None), ("", Some((SortKey::Title, false)))] {
-            let view = view_with_order(&p, order.clone(), &spec(query, sort));
-            assert!(!view.collapsible, "{query:?} {sort:?}");
-            assert!(view.groups.iter().all(|g| !g.collapsed));
-            assert_eq!(
-                view.rows
-                    .iter()
-                    .filter(|r| matches!(r, Row::Track(_)))
-                    .count(),
-                view.order.len()
-            );
-        }
-    }
-
-    #[test]
-    fn a_station_never_reaches_the_track_list() {
-        let p = projection_with_a_station(&[
-            track("/m/a1.flac", "A", "One", 1, 1, 1000, "flac", 900, 44100, 16),
-            track("/m/a2.flac", "A", "One", 1, 2, 2000, "flac", 700, 44100, 16),
-        ]);
-        assert_eq!(p.len(), 3, "the station is in the projection");
-
-        let empty = FilterSet::default();
-        let spec = |query: &'static str| ViewSpec {
-            query,
-            filter: &empty,
-            similar: None,
-            sort: None,
-            grouping: None,
-        };
-        let order = Arc::new(p.sort_canonical());
-        let (rows, _) = view_for(&p, order.clone(), &spec(""));
-        assert_eq!(rows.len(), 2);
-
-        let (rows, groups) = view_for(
-            &p,
-            order,
-            &ViewSpec {
-                grouping: Some(grouping(1)),
-                ..spec("")
-            },
-        );
-        assert_eq!(groups.len(), 1, "one album, no Unknown beside it");
-        assert_eq!(
-            rows.iter().filter(|r| matches!(r, Row::Track(_))).count(),
-            2
-        );
-
-        let (rows, _) = view_for(&p, Arc::new(p.sort_canonical()), &spec("noise"));
-        assert!(rows.is_empty());
-    }
-
-    /// faed239d's view building, copied verbatim, so the four one-place groupings can be held
-    /// to it byte for byte.
-    mod before {
-        use std::sync::Arc;
-
-        use rayon::prelude::*;
-
-        use crate::projection::Projection;
-        use crate::view::{Group, Grouping, PAR_CHUNK, Row, ViewSpec};
-
-        #[derive(Debug)]
-        pub(super) struct Before {
-            pub rows: Arc<Vec<Row>>,
-            pub groups: Vec<Group>,
-            pub order: Arc<Vec<u32>>,
-            pub collapsible: bool,
-        }
-
-        pub(super) fn view_with_order(
-            projection: &Projection,
-            order: Arc<Vec<u32>>,
-            spec: &ViewSpec,
-        ) -> Before {
-            let base = if spec.query.is_empty() {
-                order
-            } else {
-                Arc::new(projection.search(spec.query))
-            };
-
-            let base = match projection.filter_mask(spec.filter) {
-                Some(mask) => Arc::new(
-                    base.par_iter()
-                        .with_min_len(PAR_CHUNK)
-                        .copied()
-                        .filter(|&row| mask[row as usize])
-                        .collect(),
-                ),
-                None => base,
-            };
-
-            if let Some((scores, desc)) = spec.similar {
-                let mut rows: Vec<u32> = base.iter().copied().collect();
-                rows.sort_by(|a, b| {
-                    let (a, b) = (
-                        scores.get(&projection.db_id[*a as usize]),
-                        scores.get(&projection.db_id[*b as usize]),
-                    );
-                    match (a, b) {
-                        (Some(a), Some(b)) => {
-                            if desc {
-                                b.total_cmp(a)
-                            } else {
-                                a.total_cmp(b)
-                            }
-                        }
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => std::cmp::Ordering::Equal,
-                    }
-                });
-                return flat(Arc::new(rows));
-            }
-            match spec.sort {
-                Some((key, desc)) => {
-                    let sorted = Arc::new(projection.sort_view(&base, key, desc));
-                    match &spec.grouping {
-                        Some(grouping) => {
-                            let solo_heads = grouping.solo_heads || !spec.query.is_empty();
-                            let grouping = Grouping {
-                                collapse: None,
-                                ..*grouping
-                            };
-                            let (rows, groups) =
-                                group_rows(&sorted, projection, &grouping, solo_heads);
-                            Before {
-                                rows: Arc::new(rows),
-                                groups,
-                                order: sorted,
-                                collapsible: false,
-                            }
-                        }
-                        _ => flat(sorted),
-                    }
-                }
-                None => match &spec.grouping {
-                    Some(grouping) => {
-                        let base = match grouping.pre_sort {
-                            Some(key) => Arc::new(projection.sort_view(&base, key, false)),
-                            None => base,
-                        };
-
-                        let collapsible = spec.query.is_empty();
-                        let grouping = Grouping {
-                            collapse: grouping.collapse.filter(|_| collapsible),
-                            ..*grouping
-                        };
-                        let (rows, groups) = group_rows(&base, projection, &grouping, true);
-                        Before {
-                            rows: Arc::new(rows),
-                            groups,
-                            order: base,
-                            collapsible,
-                        }
-                    }
-                    _ => flat(base),
-                },
-            }
-        }
-
-        fn flat(order: Arc<Vec<u32>>) -> Before {
-            Before {
-                rows: Arc::new(
-                    order
-                        .par_iter()
-                        .with_min_len(PAR_CHUNK)
-                        .copied()
-                        .map(Row::Track)
-                        .collect(),
-                ),
-                groups: Vec::new(),
-                order,
-                collapsible: false,
-            }
-        }
-
-        fn group_rows(
-            order: &[u32],
-            projection: &Projection,
-            grouping: &Grouping,
-            solo_heads: bool,
-        ) -> (Vec<Row>, Vec<Group>) {
-            let mut rows = Vec::with_capacity(order.len() + order.len() / 8);
-            let mut groups: Vec<Group> = Vec::new();
-            let key = |row: u32| -> u64 { (grouping.key)(projection, row) };
-            let mut i = 0;
-            while i < order.len() {
-                let mut j = i + 1;
-                while j < order.len() && key(order[j]) == key(order[i]) {
-                    j += 1;
-                }
-                let members = i..j;
-                let run = &order[i..j];
-                i = j;
-
-                if run.len() == 1 && !solo_heads {
-                    rows.push(Row::Track(run[0]));
-                    continue;
-                }
-
-                let g = groups.len() as u32;
-                let run_key = key(run[0]);
-                let collapsed = grouping
-                    .collapse
-                    .is_some_and(|collapse| collapse.collapsed(run_key));
-                groups.push(Group {
-                    first: run[0],
-                    tracks: 0,
-                    key: run_key,
-                    collapsed,
-                    members,
-                    total_ms: 0,
-                    codec: Some(projection.codec[run[0] as usize]),
-                    min_kbps: 0,
-                    max_kbps: 0,
-                    bit_depth: Some(projection.bit_depth[run[0] as usize]),
-                    sample_rate_hz: Some(projection.sample_rate_hz[run[0] as usize]),
-                    art: None,
-                });
-                for line in 0..grouping.head_rows {
-                    rows.push(Row::Head(g, line));
-                }
-                let disc = |row: u32| projection.disc_no[row as usize];
-                let multi_disc = !collapsed
-                    && grouping.discs
-                    && run.iter().any(|&row| disc(row) != disc(run[0]))
-                    && run.windows(2).all(|pair| disc(pair[0]) <= disc(pair[1]));
-                let mut last_disc = None;
-                for &row in run {
-                    if multi_disc && disc(row) > 0 && last_disc != Some(disc(row)) {
-                        rows.push(Row::Disc(disc(row)));
-                        last_disc = Some(disc(row));
-                    }
-                    let group = groups.last_mut().unwrap();
-                    group.tracks += 1;
-                    group.total_ms += projection.duration_ms[row as usize] as u64;
-                    if group.codec != Some(projection.codec[row as usize]) {
-                        group.codec = None;
-                    }
-                    if group.bit_depth != Some(projection.bit_depth[row as usize]) {
-                        group.bit_depth = None;
-                    }
-                    if group.sample_rate_hz != Some(projection.sample_rate_hz[row as usize]) {
-                        group.sample_rate_hz = None;
-                    }
-                    let kbps = projection.bitrate_kbps[row as usize];
-                    if kbps > 0 {
-                        group.min_kbps = if group.min_kbps == 0 {
-                            kbps
-                        } else {
-                            group.min_kbps.min(kbps)
-                        };
-                        group.max_kbps = group.max_kbps.max(kbps);
-                    }
-                    if !collapsed {
-                        rows.push(Row::Track(row));
-                    }
-                }
-            }
-            (rows, groups)
-        }
+            track("/m/2.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
+        ]));
+        assert!(discs(&unnumbered.albums(1)).is_empty());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1489,150 +861,138 @@ mod tests {
     }
 
     #[test]
-    fn the_four_one_place_groupings_lay_out_as_they_did_before_items() {
-        let p = mixed();
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let cases: [(&str, Option<(SortKey, bool)>); 5] = [
-            ("", None),
-            ("one", None),
-            ("", Some((SortKey::Title, true))),
-            ("", Some((SortKey::Artist, false))),
-            ("o", Some((SortKey::Year, false))),
-        ];
+    fn a_track_order_sorts_inside_each_group_and_leaves_the_groups_whole() {
+        let shelf = Shelf::of(mixed());
+        let by_title = Order::by(SortKey::Title, false);
+        let view = shelf.view(&ViewSpec {
+            tracks: &by_title,
+            ..shelf.spec(Some(shelf.grouping(Kind::Album, 1)))
+        });
 
-        for kind in [
-            GroupKind::Album,
-            GroupKind::Artist,
-            GroupKind::Genre,
-            GroupKind::Year,
-        ] {
-            let key = move |projection: &Projection, row: u32| kind.key(projection, row);
-            let mut state = CollapseState {
-                all: true,
-                except: Vec::new(),
-            };
-            state.flip(kind.name(&p, order[0]));
-            let collapse = state.keys(kind, &p);
-
-            for folded in [None, Some(&collapse)] {
-                for (query, sort) in cases {
-                    let pre_sort = match (kind, query.is_empty()) {
-                        (GroupKind::Genre, _) => Some(SortKey::Genre),
-                        (GroupKind::Year, _) => Some(SortKey::Year),
-                        (_, true) => None,
-                        (_, false) => Some(SortKey::AlbumArtist),
-                    };
-                    let spec = ViewSpec {
-                        query,
-                        filter: &filter,
-                        similar: None,
-                        sort,
-                        grouping: Some(Grouping {
-                            head_rows: 2,
-                            pre_sort,
-                            key: &key,
-                            discs: kind == GroupKind::Album,
-                            solo_heads: sort.is_some_and(|(sort, _)| kind.sorted_by(sort)),
-                            collapse: folded,
-                            items: None,
-                        }),
-                    };
-
-                    let now = view_with_order(&p, order.clone(), &spec);
-                    let then = before::view_with_order(&p, order.clone(), &spec);
-                    let case = format!("{kind:?} {query:?} {sort:?} folded {}", folded.is_some());
-                    assert!(!now.repeats, "{case}");
-                    assert_eq!(now.rows, then.rows, "{case}");
-                    assert_eq!(now.order, then.order, "{case}");
-                    assert_eq!(now.collapsible, then.collapsible, "{case}");
-                    assert_eq!(
-                        format!("{:?}", now.groups),
-                        format!("{:?}", then.groups),
-                        "{case}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Splits the composer the way the scanner joins it and keys each name by its place in
-    /// `names`, standing in for the real item table.
-    fn by_composer<'n>(names: &'n [&'n str]) -> impl Fn(&Projection, u32, &mut Vec<u64>) + 'n {
-        move |projection: &Projection, row: u32, out: &mut Vec<u64>| {
-            let s = projection.composer(row as usize);
-            out.extend(
-                crate::projection::composer_items(s)
-                    .filter_map(|item| names.iter().position(|name| *name == item))
-                    .map(|at| at as u64),
-            );
-            if out.is_empty() {
-                out.push(0);
-            }
-        }
-    }
-
-    const NAMES: [&str; 4] = ["", "Alpha", "Beta", "Gamma"];
-
-    fn spread_spec<'a>(
-        filter: &'a FilterSet,
-        key: &'a dyn Fn(&Projection, u32) -> u64,
-        items: &'a ItemKeys,
-        sort: Option<(SortKey, bool)>,
-    ) -> ViewSpec<'a> {
-        ViewSpec {
-            query: "",
-            filter,
-            similar: None,
-            sort,
-            grouping: Some(Grouping {
-                head_rows: 1,
-                pre_sort: None,
-                key,
-                discs: false,
-                solo_heads: true,
-                collapse: None,
-                items: Some(items),
-            }),
-        }
-    }
-
-    fn titles(p: &Projection, rows: &[u32]) -> Vec<String> {
-        rows.iter()
-            .map(|&row| p.resolve(row).title.to_string())
-            .collect()
+        assert_eq!(
+            named(&shelf.laid(Kind::Album, &view)),
+            [
+                ("One", vec!["Aria", "Hymn"]),
+                ("Two", vec!["Etude", "Song"]),
+                ("Three", vec!["Ode"]),
+            ],
+        );
+        assert_eq!(
+            view.rows
+                .iter()
+                .filter(|r| matches!(r, Row::Head(..)))
+                .count(),
+            3,
+            "one heading an album, a lone track's included"
+        );
+        assert!(view.collapsible);
     }
 
     #[test]
-    fn a_track_with_two_composers_sits_in_both_groups() {
-        let p = mixed();
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let items = by_composer(&NAMES);
-        let unused = |_: &Projection, _: u32| 0;
+    fn a_group_order_moves_whole_groups() {
+        let shelf = Shelf::of(mixed());
+        let newest = Order::by(SortKey::Year, true);
+        let view = shelf.view(&shelf.spec(Some(Grouping {
+            order: &newest,
+            ..shelf.grouping(Kind::Album, 1)
+        })));
 
-        let view = view_with_order(&p, order, &spread_spec(&filter, &unused, &items, None));
+        assert_eq!(
+            named(&shelf.laid(Kind::Album, &view)),
+            [
+                ("Two", vec!["Song", "Etude"]),
+                ("One", vec!["Hymn", "Aria"]),
+                ("Three", vec!["Ode"]),
+            ],
+            "newest first, the undated album last, each album's tracks in their own order"
+        );
+        assert_eq!(view.groups[1].members, 2..4);
+
+        let by_title = Order::by(SortKey::Title, true);
+        let both = shelf.view(&ViewSpec {
+            tracks: &by_title,
+            ..shelf.spec(Some(Grouping {
+                order: &newest,
+                ..shelf.grouping(Kind::Album, 1)
+            }))
+        });
+        assert_eq!(
+            named(&shelf.laid(Kind::Album, &both)),
+            [
+                ("Two", vec!["Song", "Etude"]),
+                ("One", vec!["Hymn", "Aria"]),
+                ("Three", vec!["Ode"]),
+            ],
+        );
+
+        let fewest = Order::by(SortKey::Tracks, false);
+        let by_genre = shelf.view(&shelf.spec(Some(Grouping {
+            order: &fewest,
+            ..shelf.grouping(Kind::Genre, 1)
+        })));
+        assert_eq!(
+            named(&shelf.laid(Kind::Genre, &by_genre)),
+            [
+                ("", vec!["Song"]),
+                ("Pop", vec!["Etude"]),
+                ("Rock", vec!["Aria"]),
+                ("Rock; Pop", vec!["Hymn", "Ode"]),
+            ],
+            "the one-track genres keep base order among themselves"
+        );
+    }
+
+    #[test]
+    fn groups_come_in_base_order_with_the_nameless_first() {
+        let shelf = Shelf::of(mixed());
+
+        let genres = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Genre, 1))));
+        assert_eq!(
+            named(&shelf.laid(Kind::Genre, &genres)),
+            [
+                ("", vec!["Song"]),
+                ("Pop", vec!["Etude"]),
+                ("Rock", vec!["Aria"]),
+                ("Rock; Pop", vec!["Hymn", "Ode"]),
+            ],
+        );
+
+        let years = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Year, 1))));
+        assert_eq!(
+            named(&shelf.laid(Kind::Year, &years)),
+            [
+                ("0", vec!["Ode"]),
+                ("1990", vec!["Hymn", "Aria"]),
+                ("2001", vec!["Song", "Etude"]),
+            ],
+        );
+
+        let artists = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Artist, 1))));
+        assert_eq!(
+            named(&shelf.laid(Kind::Artist, &artists)),
+            [
+                ("Ann", vec!["Hymn", "Aria"]),
+                ("Bo", vec!["Song", "Etude"]),
+                ("Cy", vec!["Ode"]),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_track_with_two_composers_is_in_both_groups() {
+        let shelf = Shelf::of(mixed());
+        let view = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Composer, 1))));
 
         assert!(view.repeats);
         assert_eq!(
-            view.groups.iter().map(|g| g.key).collect::<Vec<_>>(),
-            [0, 1, 2, 3],
-            "Unknown first, then the names in order"
-        );
-        let members: Vec<Vec<String>> = view
-            .groups
-            .iter()
-            .map(|g| titles(&p, &view.order[g.members.clone()]))
-            .collect();
-        assert_eq!(
-            members,
+            named(&shelf.laid(Kind::Composer, &view)),
             [
-                vec!["Song"],
-                vec!["Hymn", "Etude", "Ode"],
-                vec!["Hymn", "Aria"],
-                vec!["Etude"],
+                ("", vec!["Song"]),
+                ("Alpha", vec!["Hymn", "Etude", "Ode"]),
+                ("Beta", vec!["Hymn", "Aria"]),
+                ("Gamma", vec!["Etude"]),
             ],
-            "each group keeps the library order"
+            "no composer first, then the names in order, each group in library order"
         );
         assert_eq!(
             view.groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
@@ -1649,47 +1009,408 @@ mod tests {
             .filter(|r| matches!(r, Row::Track(_)))
             .count();
         assert_eq!(shown, 7, "five tracks, two of them twice");
+
+        let by_title = Order::by(SortKey::Title, true);
+        let most = Order::by(SortKey::Tracks, true);
+        let sorted = shelf.view(&ViewSpec {
+            tracks: &by_title,
+            ..shelf.spec(Some(Grouping {
+                order: &most,
+                ..shelf.grouping(Kind::Composer, 1)
+            }))
+        });
+        assert_eq!(
+            named(&shelf.laid(Kind::Composer, &sorted)),
+            [
+                ("Alpha", vec!["Ode", "Hymn", "Etude"]),
+                ("Beta", vec!["Hymn", "Aria"]),
+                ("", vec!["Song"]),
+                ("Gamma", vec!["Etude"]),
+            ],
+            "a composer counts every track under the name, shared or not"
+        );
+
+        let albums = shelf.albums(1);
+        assert!(!albums.repeats);
     }
 
     #[test]
-    fn a_column_sort_keeps_each_group_one_run() {
-        let p = mixed();
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
-        let items = by_composer(&NAMES);
-        let unused = |_: &Projection, _: u32| 0;
-        let sort = Some((SortKey::Title, true));
-
-        let view = view_with_order(&p, order, &spread_spec(&filter, &unused, &items, sort));
+    fn a_composer_search_shows_a_track_under_the_names_it_matched() {
+        let shelf = Shelf::of(mixed());
+        let pinned = shelf.view(&ViewSpec {
+            query: "composer:alpha",
+            ..shelf.spec(Some(shelf.grouping(Kind::Composer, 1)))
+        });
 
         assert_eq!(
-            view.groups.iter().map(|g| g.key).collect::<Vec<_>>(),
-            [0, 1, 2, 3],
-            "no name splits into two runs"
+            named(&shelf.laid(Kind::Composer, &pinned)),
+            [("Alpha", vec!["Hymn", "Etude", "Ode"])],
         );
-        let alpha = &view.groups[1];
+        assert!(!pinned.repeats);
+        assert!(!pinned.collapsible);
+
+        let across = shelf.view(&ViewSpec {
+            query: "composer:\"alpha; beta\"",
+            ..shelf.spec(Some(shelf.grouping(Kind::Composer, 1)))
+        });
         assert_eq!(
-            titles(&p, &view.order[alpha.members.clone()]),
-            ["Ode", "Hymn", "Etude"],
-            "inside a group the column sort holds"
+            named(&shelf.laid(Kind::Composer, &across)),
+            [("Alpha", vec!["Hymn"]), ("Beta", vec!["Hymn"])],
+            "a match across the join is in no single name, so the track keeps both places"
         );
     }
 
     #[test]
-    fn spread_drops_a_track_that_names_no_group() {
-        let p = mixed();
-        let order = p.sort_canonical();
-        let only_beta = |projection: &Projection, row: u32, out: &mut Vec<u64>| {
-            if projection.composer(row as usize).contains("Beta") {
-                out.push(2);
-            }
+    fn a_searched_view_groups_only_when_requested() {
+        let shelf = Shelf::of(projection(&[
+            track("/m/one.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/two.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+        ]));
+        let grouped = shelf.albums(1);
+        assert_eq!(grouped.groups.len(), 2);
+        assert_eq!(grouped.rows.len(), 4);
+
+        let searched = ViewSpec {
+            query: "one",
+            ..shelf.spec(Some(shelf.grouping(Kind::Album, 1)))
+        };
+        let view = shelf.view(&searched);
+        assert_eq!(view.groups.len(), 1);
+        assert_eq!(view.rows.len(), 2);
+        assert!(matches!(view.rows[0], Row::Head(0, 0)));
+        assert!(matches!(view.rows[1], Row::Track(_)));
+
+        let flat = ViewSpec {
+            grouping: None,
+            ..searched
+        };
+        let view = shelf.view(&flat);
+        assert!(view.groups.is_empty());
+        assert_eq!(view.rows.len(), 1);
+    }
+
+    #[test]
+    fn a_flat_list_runs_in_the_track_order() {
+        let shelf = Shelf::of(mixed());
+        let flat = |tracks: &Order, query: &'static str| {
+            let view = shelf.view(&ViewSpec {
+                query,
+                tracks,
+                ..shelf.spec(None)
+            });
+            assert!(view.groups.is_empty());
+            assert!(!view.collapsible);
+
+            shelf.titles(&view.order)
         };
 
-        let (rows, keys, repeats) = spread(&order, &p, &only_beta);
+        assert_eq!(
+            flat(&Order::default(), ""),
+            ["Hymn", "Aria", "Song", "Etude", "Ode"]
+        );
+        assert_eq!(
+            flat(&Order::by(SortKey::Title, false), ""),
+            ["Aria", "Etude", "Hymn", "Ode", "Song"]
+        );
+        assert_eq!(
+            flat(&Order::by(SortKey::Year, true), ""),
+            ["Song", "Etude", "Hymn", "Aria", "Ode"],
+            "the undated track last"
+        );
+        assert_eq!(
+            flat(&Order::by(SortKey::Title, true), "genre:pop"),
+            ["Ode", "Hymn", "Etude"]
+        );
+    }
 
-        assert_eq!(titles(&p, &rows), ["Hymn", "Aria"]);
-        assert_eq!(keys, [2, 2]);
-        assert!(!repeats);
+    #[test]
+    fn unscored_tracks_sink_under_the_similarity_sort() {
+        let shelf = Shelf::of(projection(&[
+            track("/m/1.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/2.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/3.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
+        ]));
+        let p = &shelf.p;
+        let scores: HashMap<i64, f32> =
+            [(p.db_id[0], 0.2), (p.db_id[2], 0.9)].into_iter().collect();
+        let by_title = Order::by(SortKey::Title, false);
+        let view = shelf.view(&ViewSpec {
+            similar: Some((&scores, true)),
+            tracks: &by_title,
+            ..shelf.spec(Some(shelf.grouping(Kind::Album, 1)))
+        });
+
+        assert!(view.groups.is_empty());
+        let ids: Vec<i64> = view
+            .rows
+            .iter()
+            .map(|r| match r {
+                Row::Track(row) => p.db_id[*row as usize],
+                other => panic!("expected a track row, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, vec![p.db_id[2], p.db_id[0], p.db_id[1]]);
+    }
+
+    #[test]
+    fn a_collapsed_group_keeps_its_header_and_drops_its_rows() {
+        let shelf = Shelf::of(projection(&[
+            track("/m/a1.flac", "A", "One", 1, 1, 1000, "flac", 900, 44100, 16),
+            track("/m/a2.flac", "A", "One", 2, 1, 2000, "flac", 700, 44100, 16),
+            track("/m/b1.flac", "B", "Two", 0, 1, 3000, "flac", 900, 44100, 16),
+        ]));
+        let mut state = CollapseState::default();
+        state.flip(GroupName::Album("A".into(), "One".into()));
+        let keys = state.keys(Kind::Album, &shelf.p);
+        let view = shelf.view(&shelf.spec(Some(Grouping {
+            collapse: Some(&keys),
+            ..shelf.grouping(Kind::Album, 2)
+        })));
+        let (rows, groups, order) = (&view.rows, &view.groups, &view.order);
+
+        let b = order[2];
+        assert_eq!(
+            **rows,
+            vec![
+                Row::Head(0, 0),
+                Row::Head(0, 1),
+                Row::Head(1, 0),
+                Row::Head(1, 1),
+                Row::Track(b),
+            ],
+            "the folded album keeps its block and loses its discs and tracks"
+        );
+
+        assert!(groups[0].collapsed);
+        assert_eq!(groups[0].members, 0..2);
+        assert_eq!(groups[0].tracks, 2);
+        assert_eq!(groups[0].total_ms, 3000);
+        assert_eq!((groups[0].min_kbps, groups[0].max_kbps), (700, 900));
+
+        assert!(!groups[1].collapsed);
+        assert_eq!(groups[1].members, 2..3);
+        assert_eq!(&order[groups[1].members.clone()], &[b]);
+    }
+
+    #[test]
+    fn collapse_all_folds_everything_but_the_exceptions() {
+        let shelf = Shelf::of(projection(&[
+            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+        ]));
+        let mut state = CollapseState {
+            all: true,
+            except: Vec::new(),
+        };
+        state.flip(GroupName::Album("B".into(), "Two".into()));
+        let keys = state.keys(Kind::Album, &shelf.p);
+        let view = shelf.view(&shelf.spec(Some(Grouping {
+            collapse: Some(&keys),
+            ..shelf.grouping(Kind::Album, 1)
+        })));
+
+        assert_eq!(
+            *view.rows,
+            vec![Row::Head(0, 0), Row::Head(1, 0), Row::Track(view.order[1])]
+        );
+        assert!(view.groups[0].collapsed);
+        assert!(!view.groups[1].collapsed);
+
+        state.flip(GroupName::Album("B".into(), "Two".into()));
+        assert!(state.except.is_empty());
+        assert!(!state.is_default());
+    }
+
+    #[test]
+    fn groups_fold_under_any_order_and_never_under_a_search() {
+        let shelf = Shelf::of(projection(&[
+            track("/m/a1.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/a2.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
+            track("/m/b1.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+        ]));
+        let keys = CollapseKeys {
+            all: true,
+            except: HashSet::new(),
+        };
+        let by_title = Order::by(SortKey::Title, true);
+        let most = Order::by(SortKey::Tracks, false);
+
+        for (tracks, groups) in [
+            (&shelf.base, &shelf.base),
+            (&by_title, &shelf.base),
+            (&shelf.base, &most),
+            (&by_title, &most),
+        ] {
+            let view = shelf.view(&ViewSpec {
+                tracks,
+                ..shelf.spec(Some(Grouping {
+                    order: groups,
+                    collapse: Some(&keys),
+                    ..shelf.grouping(Kind::Album, 1)
+                }))
+            });
+
+            assert!(view.collapsible);
+            assert_eq!(view.rows.len(), 2, "two folded headers");
+            assert_eq!(view.order.len(), 3, "the order keeps every track");
+            assert!(view.groups.iter().all(|g| g.collapsed));
+        }
+
+        let view = shelf.view(&ViewSpec {
+            query: "a",
+            ..shelf.spec(Some(Grouping {
+                collapse: Some(&keys),
+                ..shelf.grouping(Kind::Album, 1)
+            }))
+        });
+        assert!(!view.collapsible);
+        assert!(view.groups.iter().all(|g| !g.collapsed));
+        assert_eq!(
+            view.rows
+                .iter()
+                .filter(|r| matches!(r, Row::Track(_)))
+                .count(),
+            view.order.len()
+        );
+    }
+
+    #[test]
+    fn saved_names_map_back_onto_this_builds_keys() {
+        let mut a = track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16);
+        a.genre = "Jazz".into();
+        a.year = 1999;
+        a.composer = "Bach".into();
+        let mut b = track("/m/b.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16);
+        b.genre = "Rock".into();
+        b.year = 2001;
+        b.composer = "Telemann".into();
+        let shelf = Shelf::of(projection(&[a, b]));
+        let p = &shelf.p;
+
+        for kind in [
+            Kind::Album,
+            Kind::Artist,
+            Kind::Genre,
+            Kind::Year,
+            Kind::Composer,
+        ] {
+            let units = shelf.index.units(p, Cut::of(kind).unwrap());
+
+            for unit in 0..units.len() as u32 {
+                let mut state = CollapseState::default();
+                state.flip(group_name(kind, p, units.key(unit)));
+
+                assert_eq!(
+                    state.keys(kind, p).except,
+                    HashSet::from([units.key(unit)]),
+                    "{kind:?} unit {unit}"
+                );
+            }
+        }
+
+        let state = CollapseState {
+            all: false,
+            except: vec![
+                GroupName::Album("A".into(), "Gone".into()),
+                GroupName::Album("A".into(), "One".into()),
+                GroupName::Name("Gone".into()),
+            ],
+        };
+        let albums = shelf.index.units(p, Cut::Album);
+        let one = (0..albums.len() as u32)
+            .find(|&unit| albums.name(p, unit) == "One")
+            .unwrap();
+        assert_eq!(
+            state.keys(Kind::Album, p).except,
+            HashSet::from([albums.key(one)])
+        );
+        assert!(state.keys(Kind::Artist, p).except.is_empty());
+        assert!(state.keys(Kind::Year, p).except.is_empty());
+        assert!(state.keys(Kind::Track, p).except.is_empty());
+    }
+
+    #[test]
+    fn a_folding_projection_matches_names_case_blind() {
+        let air = track(
+            "/m/air.flac",
+            "Air",
+            "Moon Safari",
+            0,
+            1,
+            0,
+            "flac",
+            900,
+            44100,
+            16,
+        );
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &[air]).unwrap();
+        let p = Projection::load_serial(&conn, true).unwrap();
+        let index = Index::new(Arc::new(p.sort_canonical()));
+
+        let state = CollapseState {
+            all: false,
+            except: vec![GroupName::Album("AIR".into(), "moon safari".into())],
+        };
+        assert_eq!(
+            state.keys(Kind::Album, &p).except,
+            HashSet::from([index.units(&p, Cut::Album).key(0)])
+        );
+    }
+
+    #[test]
+    fn group_names_save_as_plain_json() {
+        let state = CollapseState {
+            all: false,
+            except: vec![
+                GroupName::Album("A".into(), "One".into()),
+                GroupName::Name("Jazz".into()),
+            ],
+        };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "all": false, "except": [["A", "One"], "Jazz"] })
+        );
+        let back: CollapseState = serde_json::from_value(json).unwrap();
+        assert_eq!(back, state);
+        let empty: CollapseState = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(empty.is_default());
+    }
+
+    #[test]
+    fn a_station_never_reaches_the_track_list() {
+        let shelf = Shelf::of(projection_with_a_station(&[
+            track("/m/a1.flac", "A", "One", 1, 1, 1000, "flac", 900, 44100, 16),
+            track("/m/a2.flac", "A", "One", 1, 2, 2000, "flac", 700, 44100, 16),
+        ]));
+        assert_eq!(shelf.p.len(), 3, "the station is in the projection");
+
+        let view = shelf.view(&shelf.spec(None));
+        assert_eq!(view.rows.len(), 2);
+
+        let view = shelf.albums(1);
+        assert_eq!(view.groups.len(), 1, "one album, no Unknown beside it");
+        assert_eq!(
+            view.rows
+                .iter()
+                .filter(|r| matches!(r, Row::Track(_)))
+                .count(),
+            2
+        );
+
+        let view = shelf.view(&ViewSpec {
+            query: "noise",
+            ..shelf.spec(None)
+        });
+        assert!(view.rows.is_empty());
+
+        let view = shelf.view(&ViewSpec {
+            query: "noise",
+            ..shelf.spec(Some(shelf.grouping(Kind::Album, 1)))
+        });
+        assert!(view.rows.is_empty());
     }
 
     /// Run with `--release -- --ignored --nocapture`. One track in four has two composers.
@@ -1716,56 +1437,25 @@ mod tests {
                 )
             })
             .collect();
-        let p = projection(&rows);
-        let order = Arc::new(p.sort_canonical());
-        let filter = FilterSet::default();
+        let shelf = Shelf::of(projection(&rows));
 
-        let started = std::time::Instant::now();
-        let names = p.composer_names();
-        let table_ms = started.elapsed().as_secs_f64() * 1e3;
-        println!(
-            "item table: {} names, {} composer strings, {:.1} ms to build, {} KiB",
-            names.names.len(),
-            names.of.len(),
-            table_ms,
-            names.heap_bytes() / 1024
-        );
-
-        let median = |kind: GroupKind, pre_sort: Option<SortKey>| -> (f64, usize) {
-            let key = move |projection: &Projection, row: u32| kind.key(projection, row);
-            let items = kind.items("", &filter);
-            let spec = ViewSpec {
-                query: "",
-                filter: &filter,
-                similar: None,
-                sort: None,
-                grouping: Some(Grouping {
-                    head_rows: 2,
-                    pre_sort,
-                    key: &key,
-                    discs: false,
-                    solo_heads: false,
-                    collapse: None,
-                    items: items.as_deref(),
-                }),
-            };
-
+        let median = |kind: Kind| -> (f64, usize) {
+            let spec = shelf.spec(Some(shelf.grouping(kind, 1)));
             let mut times = Vec::new();
-            let mut rows = 0;
-            for _ in 0..21 {
+            let mut laid = 0;
+            for _ in 0..15 {
                 let started = std::time::Instant::now();
-                let view = view_with_order(&p, order.clone(), &spec);
-                times.push(started.elapsed().as_secs_f64() * 1e3);
-                rows = view.rows.len();
+                let view = shelf.view(&spec);
+                times.push(started.elapsed().as_secs_f64() * 1000.);
+                laid = view.rows.len();
             }
             times.sort_by(f64::total_cmp);
-            (times[times.len() / 2], rows)
+            (times[times.len() / 2], laid)
         };
 
-        let (genre, genre_rows) = median(GroupKind::Genre, Some(SortKey::Genre));
-        let (composer, composer_rows) = median(GroupKind::Composer, None);
-        println!("genre:    {genre:.2} ms median of 21, {genre_rows} rows");
-        println!("composer: {composer:.2} ms median of 21, {composer_rows} rows");
-        println!("composer / genre: {:.2}x", composer / genre);
+        let (genre, genre_rows) = median(Kind::Genre);
+        let (composer, composer_rows) = median(Kind::Composer);
+        println!("genre    {genre:.2} ms, {genre_rows} rows");
+        println!("composer {composer:.2} ms, {composer_rows} rows");
     }
 }

@@ -22,6 +22,14 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_nameless_last(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.nameless_last = on;
+        declared::NAMELESS_LAST.set(on, cx);
+        self.library
+            .update(cx, |library, cx| library.reload_projection(cx));
+        cx.notify();
+    }
+
     fn set_split_genre_compounds(&mut self, on: bool, cx: &mut Context<Self>) {
         self.split_genre_compounds = on;
         declared::SPLIT_GENRE_COMPOUNDS.set(on, cx);
@@ -428,6 +436,11 @@ impl SettingsWindow {
                             "same song",
                         ],
                         panel::toggle(link_on, Self::set_link_recordings, cx),
+                    )
+                    .keyed(
+                        "settings-library-nameless-last",
+                        &["unknown", "untitled", "blank", "sort", "order"],
+                        panel::toggle(self.nameless_last, Self::set_nameless_last, cx),
                     )
                     .toggle(&declared::SHOW_READINGS, cx)
                     .toggle(&declared::LEADING_ZERO, cx)

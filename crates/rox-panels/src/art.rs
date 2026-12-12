@@ -17,10 +17,12 @@ use image::Frame;
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
+use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
-use rox_panel_kit::config::{default_true, is_zero};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, default_dim};
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +101,12 @@ pub struct ArtConfig {
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
+
+    #[serde(default, skip_serializing_if = "Order::is_base")]
+    pub order: Order,
+
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sort_button: bool,
     #[serde(default)]
     pub vertical: bool,
 
@@ -200,6 +208,8 @@ impl Default for ArtConfig {
             query: String::new(),
             search: false,
             query_source: QuerySource::default(),
+            order: Order::default(),
+            sort_button: true,
             vertical: false,
             fill: false,
             follow_playing: false,
@@ -295,6 +305,7 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtConfig)> {
 }
 
 struct Cell {
+    unit: u32,
     start: usize,
     len: u32,
     art: Option<Option<PathBuf>>,
@@ -400,6 +411,7 @@ pub struct ArtPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     wait: Entity<LibraryWait>,
+    order_control: Entity<OrderControl>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
@@ -421,7 +433,9 @@ impl ArtPanel {
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
-                if !matches!(event, LibraryEvent::Updated) {
+                let reordered =
+                    matches!(event, LibraryEvent::PlaysReloaded) && by_listens(&this.config.order);
+                if !matches!(event, LibraryEvent::Updated) && !reordered {
                     return;
                 }
                 let was = this.playing_ix;
@@ -471,6 +485,8 @@ impl ArtPanel {
                 })
                 .ok();
         });
+        let order_control = cx
+            .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
         let mut this = ArtPanel {
             state,
             config,
@@ -513,6 +529,7 @@ impl ArtPanel {
             focus,
             tab_panel: None,
             wait,
+            order_control,
             _library_changed,
             _thumbs_changed,
             _search_events,
@@ -557,11 +574,7 @@ impl ArtPanel {
             .view
             .iter()
             .position(|&row| projection.db_id[row as usize] == id)?;
-        Some(
-            self.cells
-                .partition_point(|cell| cell.start <= view_ix)
-                .saturating_sub(1),
-        )
+        grid_core::cell_holding(&self.cells, view_ix, |cell| (cell.start, cell.len))
     }
 
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
@@ -769,82 +782,48 @@ impl ArtPanel {
         cx.notify();
     }
 
-    /// Iterating the hits instead would split an album's scattered rows into duplicate covers.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.dimming.clear();
         self.selected.clear();
+        self.letters.clear();
 
         self.centered = None;
         self.hovered = None;
-        self.view = {
-            let query = self.effective_query(cx);
-            let filter = self.effective_filter(cx);
-            let library = self.state.library.read(cx);
-            match library.projection() {
-                Some(projection) => {
-                    let mask = projection.filter_mask(&filter);
-                    if query.is_empty() && mask.is_none() {
-                        library.order()
-                    } else {
-                        let mut hit = vec![query.is_empty(); projection.len()];
-                        if !query.is_empty() {
-                            for row in projection.search(&query) {
-                                hit[row as usize] = true;
-                            }
-                        }
-                        if let Some(mask) = mask {
-                            for (hit, ok) in hit.iter_mut().zip(&mask) {
-                                *hit = *hit && *ok;
-                            }
-                        }
-                        Arc::new(
-                            library
-                                .order()
-                                .iter()
-                                .copied()
-                                .filter(|&row| hit[row as usize])
-                                .collect(),
-                        )
-                    }
-                }
-                None => Arc::new(Vec::new()),
-            }
-        };
-        let has_projection = self.state.library.read(cx).projection().is_some();
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            let mut last = None;
-            for (i, &row) in self.view.iter().enumerate() {
-                let key = (
-                    projection.album_artist[row as usize],
-                    projection.album[row as usize],
-                );
-                if last != Some(key) {
-                    self.cells.push(Cell {
-                        start: i,
-                        len: 0,
-                        art: None,
-                        dim: None,
-                    });
-                    last = Some(key);
-                }
-                self.cells.last_mut().unwrap().len += 1;
-            }
-        }
-        self.letters.clear();
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            for (ix, cell) in self.cells.iter().enumerate() {
-                let row = self.view[cell.start] as usize;
+        self.view = Arc::new(Vec::new());
 
-                let name = projection
-                    .album_artists
-                    .sort_key(projection.album_artist[row] as usize);
-                let letter = panel::letter_initial(name);
-                if self.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                    self.letters.push((SharedString::from(letter), ix));
-                }
-            }
+        let query = self.effective_query(cx);
+        let filter = self.effective_filter(cx);
+        let library = self.state.library.read(cx);
+        let has_projection = library.projection().is_some();
+
+        if let (Some(projection), Some(albums)) = (library.projection(), library.units(Cut::Album))
+        {
+            let hit = grid_core::hits(projection, &query, &filter);
+            let (view, runs) = albums.cut_rows(hit.as_deref());
+
+            self.view = view;
+            self.cells = runs
+                .into_iter()
+                .map(|run| Cell {
+                    unit: run.unit,
+                    start: run.start,
+                    len: run.len,
+                    art: None,
+                    dim: None,
+                })
+                .collect();
+
+            albums.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
+                cell.unit
+            });
+            self.letters = grid_core::album_letters(
+                projection,
+                &self.config.order,
+                self.cells.iter().map(|cell| self.view[cell.start]),
+            );
         }
+
         // Only clamp once the projection is loaded, or a cold start pins the restored center to 0.
         if has_projection {
             let max = self.max_index();
@@ -986,6 +965,36 @@ impl ArtPanel {
     }
 }
 
+impl Ordered for ArtPanel {
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        self.rebuild(cx);
+        self.refresh_title_bar(cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        self.refresh_title_bar(cx);
+        cx.notify();
+    }
+}
+
 impl QueryFilter for ArtPanel {
     fn query_fields(&self) -> QueryFields<'_> {
         QueryFields {
@@ -1044,10 +1053,11 @@ impl Panel for ArtPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1190,6 +1200,7 @@ impl Panel for ArtPanel {
             window,
             cx,
         );
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu =
             panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
         let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
@@ -1300,7 +1311,12 @@ impl ArtPanel {
             window.request_animation_frame();
         }
 
+        let own_header = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
+        let order = own_header.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
+
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -1316,18 +1332,24 @@ impl ArtPanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                this.refresh_title_bar(cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
         let phase = self.state.library.read(cx).phase();
         let searching =
             !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();
@@ -1689,6 +1711,8 @@ mod tests {
             assert_eq!(back.recede, config.recede, "{key}");
             assert_eq!(back.letters, config.letters, "{key}");
             assert!(back.label == config.label, "{key}");
+            assert_eq!(back.order, config.order, "{key}");
+            assert_eq!(back.sort_button, config.sort_button, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
     }

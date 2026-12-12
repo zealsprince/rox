@@ -102,10 +102,10 @@ impl Projection {
     pub(crate) fn album_ranks(&self) -> &[u32] {
         self.album_ranks.get_or_init(|| Self::ranks(&self.albums))
     }
-    fn artist_ranks(&self) -> &[u32] {
+    pub(crate) fn artist_ranks(&self) -> &[u32] {
         self.artist_ranks.get_or_init(|| Self::ranks(&self.artists))
     }
-    fn genre_ranks(&self) -> &[u32] {
+    pub(crate) fn genre_ranks(&self) -> &[u32] {
         self.genre_ranks.get_or_init(|| Self::ranks(&self.genres))
     }
     fn codec_ranks(&self) -> &[u32] {
@@ -159,29 +159,41 @@ impl Projection {
             .get_or_init(|| Self::sort_only_ranks(&self.albums))
     }
 
-    pub fn sort_canonical(&self) -> Vec<u32> {
+    /// Where a rank falls among the names of a base order. A symbol with no name goes
+    /// before every name, or after them all when `nameless_last` is set.
+    pub(crate) fn place(&self, rank: u32) -> u32 {
+        if self.nameless_last {
+            rank
+        } else {
+            rank.wrapping_add(1)
+        }
+    }
+
+    /// A row's key in the canonical order: its album artist's place, its album's, its disc
+    /// and its track number.
+    pub(super) fn canonical(&self) -> impl Fn(usize) -> (u32, u32, u16, u16) + Sync + '_ {
         let a_rank = self.album_artist_ranks();
         let b_rank = self.album_ranks();
-        let mut idx = self.browse_rows();
-        idx.par_sort_unstable_by_key(|&i| {
-            let i = i as usize;
+
+        move |i| {
             (
-                a_rank[self.album_artist[i] as usize],
-                b_rank[self.album[i] as usize],
+                self.place(a_rank[self.album_artist[i] as usize]),
+                self.place(b_rank[self.album[i] as usize]),
                 self.disc_no[i],
                 self.track_no[i],
             )
-        });
+        }
+    }
+
+    pub fn sort_canonical(&self) -> Vec<u32> {
+        let key = self.canonical();
+        let mut idx = self.browse_rows();
+        idx.par_sort_unstable_by_key(|&i| key(i as usize));
         idx
     }
 
     pub fn canonical_key(&self, row: usize) -> (u32, u32, u16, u16) {
-        (
-            self.album_artist_ranks()[self.album_artist[row] as usize],
-            self.album_ranks()[self.album[row] as usize],
-            self.disc_no[row],
-            self.track_no[row],
-        )
+        self.canonical()(row)
     }
 
     pub fn sort_title(&self) -> Vec<u32> {
@@ -198,21 +210,7 @@ impl Projection {
 
     /// The live rows of `view` sorted by `order`, rows it leaves tied in canonical order.
     pub fn order_rows(&self, view: &[u32], order: &Order) -> Vec<u32> {
-        let levels: Vec<(Level<'_>, bool)> = order
-            .sorts()
-            .iter()
-            .map(|sort| (self.level(sort.key), sort.descending))
-            .collect();
-        let a_rank = self.album_artist_ranks();
-        let b_rank = self.album_ranks();
-        let canonical = |i: usize| {
-            (
-                a_rank[self.album_artist[i] as usize],
-                b_rank[self.album[i] as usize],
-                self.disc_no[i],
-                self.track_no[i],
-            )
-        };
+        let compare = self.row_order(order);
 
         let mut idx: Vec<u32> = if self.dead_rows == 0 {
             view.to_vec()
@@ -222,7 +220,20 @@ impl Projection {
                 .filter(|&row| !self.dead[row as usize])
                 .collect()
         };
-        idx.par_sort_unstable_by(|&a, &b| {
+        idx.par_sort_unstable_by(|&a, &b| compare(a, b));
+        idx
+    }
+
+    /// Compares two rows by `order`, a tie falling to their canonical places.
+    pub fn row_order<'a>(&'a self, order: &Order) -> impl Fn(u32, u32) -> Ordering + Sync + 'a {
+        let levels: Vec<(Level<'a>, bool)> = order
+            .sorts()
+            .iter()
+            .map(|sort| (self.level(sort.key), sort.descending))
+            .collect();
+        let canonical = self.canonical();
+
+        move |a, b| {
             let (a, b) = (a as usize, b as usize);
 
             for (level, descending) in &levels {
@@ -233,8 +244,7 @@ impl Projection {
             }
 
             canonical(a).cmp(&canonical(b))
-        });
-        idx
+        }
     }
 
     fn level(&self, key: SortKey) -> Level<'_> {

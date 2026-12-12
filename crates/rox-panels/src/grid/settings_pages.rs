@@ -48,7 +48,7 @@ impl PanelSettings for GridPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let dim_playing = self.config.dim_playing;
@@ -75,6 +75,8 @@ impl PanelSettings for GridPanel {
                 )
             },
         );
+
+        let sorting = rox_panel_api::order::section(self, q, window, cx);
 
         let tracking = Section::new(
             q,
@@ -177,7 +179,7 @@ impl PanelSettings for GridPanel {
             },
         );
 
-        vec![search, tracking, dimming]
+        vec![search, sorting, tracking, dimming]
     }
 
     fn appearance_section(
@@ -203,11 +205,6 @@ impl PanelSettings for GridPanel {
                         self.config.labels,
                         |this: &mut Self, on, cx| {
                             this.config.labels = on;
-                            if this.config.labels && this.config.label_last_played {
-                                this.warm_last_played(cx);
-                            } else {
-                                this.last_played = None;
-                            }
                             cx.notify();
                         },
                         cx,
@@ -293,13 +290,6 @@ impl PanelSettings for GridPanel {
                                 on,
                                 move |this: &mut Self, on, cx| {
                                     (field.set)(&mut this.config, on);
-                                    if field.is_last_played {
-                                        if this.config.labels && on {
-                                            this.warm_last_played(cx);
-                                        } else {
-                                            this.last_played = None;
-                                        }
-                                    }
                                     cx.notify();
                                 },
                                 cx,

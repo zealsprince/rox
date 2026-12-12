@@ -26,6 +26,10 @@ pub use query::*;
 
 pub struct Projection {
     pub fold: bool,
+    /// Puts an artist or an album with no name after the named ones in the canonical order
+    /// and in every list of units cut from it. Unset, they come first. The canonical order
+    /// is sorted with this flag, so a change to it takes a fresh sort.
+    pub nameless_last: bool,
     pub db_id: Vec<i64>,
     pub title: Arena,
     pub title_lower: Arena,
@@ -538,6 +542,7 @@ impl Projection {
             .collect();
         Projection {
             fold,
+            nameless_last: false,
             db_id: out.db_id,
             title: out.title,
             title_lower: out.title_lower,
@@ -857,17 +862,8 @@ impl Projection {
     }
 
     pub fn patch_order(&self, order: &[u32], patch: &Patch) -> Vec<u32> {
-        let a_rank = self.album_artist_ranks();
-        let b_rank = self.album_ranks();
-        let key = |row: u32| {
-            let i = row as usize;
-            (
-                a_rank[self.album_artist[i] as usize],
-                b_rank[self.album[i] as usize],
-                self.disc_no[i],
-                self.track_no[i],
-            )
-        };
+        let canonical = self.canonical();
+        let key = |row: u32| canonical(row as usize);
 
         let position_of = |row: u32| -> Option<usize> {
             let here = key(row);

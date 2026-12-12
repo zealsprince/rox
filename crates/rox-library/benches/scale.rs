@@ -6,9 +6,19 @@ use std::time::Instant;
 use std::collections::HashMap;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use rox_library::order::{Index, Kind, Order, Sort, choices};
+use rox_library::order::{Cut, Index, Kind, Order, Sort, choices};
 use rox_library::projection::{self, FilterField, FilterSet, Patch, Projection, SortKey};
 use rox_library::store;
+
+const CUTS: [Cut; 7] = [
+    Cut::Album,
+    Cut::Artist,
+    Cut::TrackArtist,
+    Cut::Genre,
+    Cut::GenreTerm,
+    Cut::Year,
+    Cut::Composer,
+];
 
 fn bench_db() -> Option<PathBuf> {
     let Some(path) = std::env::var_os("ROX_BENCH_DB") else {
@@ -260,33 +270,43 @@ fn benches(c: &mut Criterion) {
     group.finish();
 
     let order = Arc::new(order);
-    let index = Index::build(&projection, order.clone());
+    let index = Index::new(order.clone());
     eprintln!(
         "scale: {} albums and {} artists indexed in {:.3} MB",
-        index.len(Kind::Album),
-        index.len(Kind::Artist),
+        index.units(&projection, Cut::Album).len(),
+        index.units(&projection, Cut::Artist).len(),
         index.heap_bytes() as f64 / 1e6,
     );
 
     let mut group = c.benchmark_group("units");
     group.sample_size(10);
-    group.bench_function("index_build", |b| {
-        b.iter(|| black_box(Index::build(&projection, order.clone())))
-    });
+    for cut in CUTS {
+        let name = format!("build_{cut:?}").to_lowercase();
+
+        group.bench_function(&name, |b| {
+            b.iter(|| {
+                let fresh = Index::new(order.clone());
+                black_box(fresh.units(&projection, cut).len())
+            })
+        });
+    }
     group.bench_function("cut_albums_by_genre", |b| {
-        b.iter(|| black_box(index.cut(Kind::Album, Some(black_box(&mask)))))
+        let albums = index.units(&projection, Cut::Album);
+        b.iter(|| black_box(albums.cut_rows(Some(black_box(&mask)))))
     });
 
-    for kind in [Kind::Album, Kind::Artist] {
-        for choice in choices(kind) {
+    for cut in CUTS {
+        let units = index.units(&projection, cut);
+
+        for choice in choices(cut.kind()) {
             let by = Order::of(choice);
-            let name = format!("sort_{kind:?}_by_{:?}", choice.keys).to_lowercase();
+            let name = format!("sort_{cut:?}_by_{:?}", choice.keys).to_lowercase();
 
             group.bench_function(&name, |b| {
                 b.iter(|| {
-                    let mut units: Vec<u32> = (0..index.len(kind) as u32).collect();
-                    index.sort_by(&projection, kind, &by, &mut units, |&unit| unit);
-                    black_box(units)
+                    let mut list: Vec<u32> = (0..units.len() as u32).collect();
+                    units.sort_by(&projection, &by, &mut list, |&unit| unit);
+                    black_box(list)
                 })
             });
         }
@@ -299,7 +319,11 @@ fn benches(c: &mut Criterion) {
                 let Some(sort) = by.leading(Kind::Album) else {
                     continue;
                 };
-                black_box(index.examples(&projection, Kind::Album, sort, 3));
+                black_box(
+                    index
+                        .units(&projection, Cut::Album)
+                        .examples(&projection, sort, 3),
+                );
             }
         })
     });

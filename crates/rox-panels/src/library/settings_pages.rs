@@ -26,7 +26,7 @@ impl panel::PanelSettings for LibraryPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let search = Section::new(
@@ -98,8 +98,8 @@ impl panel::PanelSettings for LibraryPanel {
             },
         );
 
-        let sort = Section::bare(q, |rows| {
-            rows.keyed(
+        let sorting = rox_panel_api::order::titled(q, |rows| {
+            rox_panel_api::order::page_rows(rows, self, window, cx).keyed(
                 "library-sort-on-click",
                 &["sort", "column", "header", "click"],
                 panel::toggle(
@@ -110,7 +110,7 @@ impl panel::PanelSettings for LibraryPanel {
             )
         });
 
-        vec![search, group_results, tracking, sort]
+        vec![search, group_results, sorting, tracking]
     }
 
     fn page_body(

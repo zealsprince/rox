@@ -207,18 +207,31 @@ single-digit milliseconds at 10M.
 Sorts never compare strings when a symbol exists: `ranks` precomputes each table's rank
 per symbol (sort the symbols once on their sort names, digits read as numbers, and
 invert to a rank array), so the canonical artist, album, track-number order sorts ten
-million rows on a `(u32, u32, u16)` key, 250 ms at 10M. A symbol with no name ranks
-after every name. An `Order` sorts rows on each of its keys in turn and compares the
+million rows on a `(u32, u32, u16)` key, 250 ms at 10M. A symbol with no name has the
+highest rank, and the canonical order places it through `Projection::place`: before
+every name, or after them all where the library's `nameless_last` setting is on. An
+artist's tracks with no album come before or after that artist's albums by the same
+setting. An `Order` sorts rows on each of its keys in turn and compares the
 canonical key where they tie. Title has no symbols and compares arena strings. A
 release date is one integer packed from year, month and day. A value a row doesn't have
 sorts last in both directions. All sorts are parallel unstable sorts producing a fresh
 index vector.
 
-Albums and artists are cut from the canonical order into `order::Index`, which the
-catalog builds on first use after the projection or the order changes. It holds each
-unit's span of rows, earliest date, latest arrival, length and album count. A sort of
-units compares one number per unit and key. Plays, the latest listen and ratings are
-added up from the projection's atomics at each sort.
+Units are cut from the canonical order into `order::Index`, which the catalog builds on
+first use after the projection or the order changes. A `Cut` names the gathering:
+albums, album artists, track artists, whole genre tags, single genres, years or
+composers. Each cut is made the first time a panel asks for it and holds each unit's
+rows, earliest date, latest arrival, length and album count. A single genre or a
+composer can hold a track that another unit holds too, and a unit's figures count every
+track under it. A list of units in name order has its nameless one first, or last where
+`nameless_last` is on. A sort of units compares one number per unit and key. Plays, the latest listen and
+ratings are added up from the projection's atomics at each sort.
+
+A list of tracks under headings is built from a cut (`view::Grouping`). The groups run
+in their own order, each one whole under its heading, and each group's tracks run in the
+tracks' order. A search or a filter narrows the tracks a group shows, and the group
+stays where the whole unit sorts. Headings fold while no search is typed. A sort by
+likeness to the playing track lists the tracks flat.
 
 ## The scan pipeline
 

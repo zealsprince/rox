@@ -1634,6 +1634,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::settings::shader_confirm::bindings(),
         crate::console_window::bindings(),
         rox_panel_api::panel_settings::bindings(),
+        rox_panel_api::order::bindings(),
     ]
     .into_iter()
     .flatten()

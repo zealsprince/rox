@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,10 +17,12 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::projection::{FilterField, FilterSet};
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_library::order::{Cut, Kind, Order};
+use rox_library::projection::{FilterField, FilterSet, SortKey};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
-use rox_panel_kit::config::{default_true, is_zero};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::motif;
 use rox_panel_kit::wall::{TILE_DIM_MAX, TILE_LABEL_H, WallLayout, default_dim, default_gap};
 use serde::{Deserialize, Serialize};
@@ -73,6 +75,12 @@ pub struct GenreGridConfig {
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
+
+    #[serde(default, skip_serializing_if = "Order::is_base")]
+    pub order: Order,
+
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sort_button: bool,
     #[serde(default = "default_true")]
     pub vertical: bool,
     #[serde(default)]
@@ -136,6 +144,8 @@ impl Default for GenreGridConfig {
             query: String::new(),
             search: false,
             query_source: QuerySource::default(),
+            order: Order::default(),
+            sort_button: true,
             vertical: true,
             letters: false,
             letters_compact: false,
@@ -233,9 +243,11 @@ pub fn builtin_presets() -> Vec<(&'static str, GenreGridConfig)> {
 }
 
 struct Cell {
+    unit: u32,
     name: String,
     lower: String,
-    rows: Vec<u32>,
+    start: usize,
+    len: u32,
     albums: u32,
     art: Option<Vec<PathBuf>>,
     dim: Option<f32>,
@@ -245,8 +257,10 @@ pub struct GenreGridPanel {
     state: AppState,
     config: GenreGridConfig,
     core: GridCore,
+    view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
     search: Entity<SearchBox>,
+    order_control: Entity<OrderControl>,
     focus: FocusHandle,
     wait: Entity<LibraryWait>,
     _library_changed: Subscription,
@@ -270,7 +284,9 @@ impl GenreGridPanel {
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
-                if !matches!(event, LibraryEvent::Updated) {
+                let reordered =
+                    matches!(event, LibraryEvent::PlaysReloaded) && by_listens(&this.config.order);
+                if !matches!(event, LibraryEvent::Updated) && !reordered {
                     return;
                 }
                 let was = this.core.playing_ix;
@@ -315,12 +331,17 @@ impl GenreGridPanel {
                 })
                 .ok();
         });
+        let order_control = cx.new(|cx| {
+            OrderControl::new(Kind::Genre, Some(Cut::GenreTerm), state.library.clone(), cx)
+        });
         let mut this = GenreGridPanel {
             state,
             config,
             core: GridCore::new(cx.entity_id(), restore, selection_ids),
+            view: Arc::new(Vec::new()),
             cells: Vec::new(),
             search,
+            order_control,
             focus,
             wait,
             _library_changed,
@@ -354,10 +375,14 @@ impl GenreGridPanel {
         let id = library.id_for_key(key)?;
         let projection = library.projection()?;
         self.cells.iter().position(|cell| {
-            cell.rows
+            self.rows(cell)
                 .iter()
                 .any(|&row| projection.db_id[row as usize] == id)
         })
+    }
+
+    fn rows(&self, cell: &Cell) -> &[u32] {
+        &self.view[cell.start..cell.start + cell.len as usize]
     }
 
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
@@ -412,110 +437,58 @@ impl GenreGridPanel {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.core.selected.clear();
+        self.core.letters.clear();
+        self.view = Arc::new(Vec::new());
+
         let query = self.effective_query(cx);
         let filter = self.browse_filter(cx);
         let library = self.state.library.read(cx);
-        if let Some(projection) = library.projection() {
-            let fold = projection.fold;
-            let view: Arc<Vec<u32>> = {
-                let mask = projection.filter_mask(&filter);
-                if query.is_empty() && mask.is_none() {
-                    library.order()
-                } else {
-                    let mut hit = vec![query.is_empty(); projection.len()];
-                    if !query.is_empty() {
-                        for row in projection.search(&query) {
-                            hit[row as usize] = true;
-                        }
-                    }
-                    if let Some(mask) = mask {
-                        for (hit, ok) in hit.iter_mut().zip(&mask) {
-                            *hit = *hit && *ok;
-                        }
-                    }
-                    Arc::new(
-                        library
-                            .order()
-                            .iter()
-                            .copied()
-                            .filter(|&row| hit[row as usize])
-                            .collect(),
-                    )
-                }
-            };
 
-            let mut cell_of: HashMap<String, usize> = HashMap::new();
-            let mut cells: Vec<Cell> = Vec::new();
-            let mut last_album: Vec<Option<u32>> = Vec::new();
-            let mut sym_cells: Vec<Option<Vec<usize>>> =
-                vec![None; projection.genres.strings.len()];
-            for &row in view.iter() {
-                let sym = projection.genre[row as usize] as usize;
-                if sym_cells[sym].is_none() {
-                    let value = &projection.genres.strings[sym];
+        if let (Some(projection), Some(genres)) =
+            (library.projection(), library.units(Cut::GenreTerm))
+        {
+            let hit = grid_core::hits(projection, &query, &filter);
+            let (view, runs) = genres.cut_rows(hit.as_deref());
 
-                    let mut parts: Vec<String> = rox_library::genre::split(value)
-                        .map(rox_library::genre::resolve)
-                        .collect();
-                    if fold {
-                        parts.sort_unstable_by_key(|p| p.to_lowercase());
-                        parts.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
-                    } else {
-                        parts.sort_unstable();
-                        parts.dedup();
-                    }
-                    if parts.is_empty() {
-                        parts.push(String::new());
-                    }
-                    let ixs = parts
-                        .into_iter()
-                        .map(|part| {
-                            let key = if fold {
-                                part.to_lowercase()
-                            } else {
-                                part.clone()
-                            };
-                            *cell_of.entry(key).or_insert_with(|| {
-                                cells.push(Cell {
-                                    lower: part.to_lowercase(),
-                                    name: part,
-                                    rows: Vec::new(),
-                                    albums: 0,
-                                    art: None,
-                                    dim: None,
-                                });
-                                last_album.push(None);
-                                cells.len() - 1
-                            })
-                        })
-                        .collect();
-                    sym_cells[sym] = Some(ixs);
-                }
-                let album = projection.album[row as usize];
-                for &ix in sym_cells[sym].as_ref().expect("filled above") {
-                    let cell = &mut cells[ix];
-                    cell.rows.push(row);
+            self.cells = runs
+                .into_iter()
+                .map(|run| {
+                    let name = genres.name(projection, run.unit);
+                    let shown = &view[run.start..run.start + run.len as usize];
 
-                    if last_album[ix] != Some(album) {
-                        cell.albums += 1;
-                        last_album[ix] = Some(album);
+                    Cell {
+                        unit: run.unit,
+                        lower: name.to_lowercase(),
+                        name: name.to_string(),
+                        start: run.start,
+                        len: run.len,
+                        albums: grid_core::albums_among(projection, shown),
+                        art: None,
+                        dim: None,
                     }
-                }
+                })
+                .collect();
+            self.view = view;
+
+            genres.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
+                cell.unit
+            });
+
+            // The rail follows the names in the order the tiles run, so only an order led
+            // by the name has one.
+            let by_name = self
+                .config
+                .order
+                .leading(Kind::Genre)
+                .is_some_and(|sort| sort.key == SortKey::Genre);
+            for (ix, cell) in self.cells.iter().enumerate().filter(|_| by_name) {
+                grid_core::push_letter(&mut self.core.letters, &cell.lower, ix);
             }
-            cells.sort_by(|a, b| a.lower.cmp(&b.lower).then_with(|| a.name.cmp(&b.name)));
-            self.cells = cells;
         }
+
         self.core.anchor = self.core.anchor.filter(|&ix| ix < self.cells.len());
         self.core.cursor = self.core.cursor.filter(|&ix| ix < self.cells.len());
         self.core.hovered = self.core.hovered.filter(|&ix| ix < self.cells.len());
-
-        self.core.letters.clear();
-        for (ix, cell) in self.cells.iter().enumerate() {
-            let letter = panel::letter_initial(&cell.lower);
-            if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                self.core.letters.push((SharedString::from(letter), ix));
-            }
-        }
         self.sync_picks(cx);
         self.core.playing_ix = self.playing_cell(cx);
         cx.notify();
@@ -607,7 +580,7 @@ impl GenreGridPanel {
         let Some(projection) = library.projection() else {
             return Vec::new();
         };
-        cell.rows
+        self.rows(cell)
             .iter()
             .take(QUEUE_CAP)
             .map(|&row| projection.db_id[row as usize])
@@ -627,7 +600,7 @@ impl GenreGridPanel {
                 .map(|(cell, projection)| {
                     let mut seen = HashSet::new();
                     let mut ids = Vec::new();
-                    for &row in &cell.rows {
+                    for &row in self.rows(cell) {
                         if projection.resolve(row).album.is_empty() {
                             continue;
                         }
@@ -1194,7 +1167,7 @@ impl GenreGridPanel {
             rox_i18n::t!(
                 "genre-grid-tally",
                 albums = cell.albums as u64,
-                tracks = cell.rows.len() as u64
+                tracks = cell.len as u64
             )
             .to_string()
         } else {
@@ -1325,6 +1298,38 @@ impl Focusable for GenreGridPanel {
     }
 }
 
+impl Ordered for GenreGridPanel {
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        self.core.glide_to = None;
+        self.core.restore = None;
+        self.rebuild(cx);
+        self.core.refresh_title_bar(cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        self.core.refresh_title_bar(cx);
+        cx.notify();
+    }
+}
+
 impl QueryFilter for GenreGridPanel {
     fn query_fields(&self) -> QueryFields<'_> {
         QueryFields {
@@ -1375,10 +1380,11 @@ impl Panel for GenreGridPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1549,6 +1555,7 @@ impl Panel for GenreGridPanel {
             window,
             cx,
         );
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
@@ -1658,7 +1665,12 @@ impl GenreGridPanel {
             }
         }
 
+        let own_header = panel::draws_own_header(&self.core.tab_panel, cx.entity_id(), cx);
+        let order = own_header.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
+
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -1677,18 +1689,24 @@ impl GenreGridPanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                this.core.refresh_title_bar(cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.core.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
         let phase = self.state.library.read(cx).phase();
         let searching = !self.effective_query(cx).is_empty() || !self.browse_filter(cx).is_empty();
         let face = library_wait::face(phase, !self.cells.is_empty(), searching);
@@ -2000,6 +2018,8 @@ mod tests {
             assert_eq!(back.pick_filters, config.pick_filters, "{key}");
             assert!(back.label_align == config.label_align, "{key}");
             assert!(back.face == config.face, "{key}");
+            assert_eq!(back.order, config.order, "{key}");
+            assert_eq!(back.sort_button, config.sort_button, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
     }

@@ -22,7 +22,7 @@ impl PanelSettings for ArtPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let dim_playing = self.config.dim_playing;
@@ -67,6 +67,8 @@ impl PanelSettings for ArtPanel {
                 )
             },
         );
+
+        let sorting = rox_panel_api::order::section(self, q, window, cx);
 
         let tracking = Section::new(
             q,
@@ -166,7 +168,7 @@ impl PanelSettings for ArtPanel {
             },
         );
 
-        vec![layout, search, tracking, dimming]
+        vec![layout, search, sorting, tracking, dimming]
     }
 
     fn appearance_section(

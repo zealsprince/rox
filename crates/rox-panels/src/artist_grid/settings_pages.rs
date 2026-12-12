@@ -48,7 +48,7 @@ impl PanelSettings for ArtistGridPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let dim_playing = self.config.dim_playing;
@@ -129,6 +129,8 @@ impl PanelSettings for ArtistGridPanel {
                 )
             },
         );
+
+        let sorting = rox_panel_api::order::section(self, q, window, cx);
 
         let tracking = Section::new(
             q,
@@ -231,7 +233,7 @@ impl PanelSettings for ArtistGridPanel {
             },
         );
 
-        vec![grouping, picking, search, tracking, dimming]
+        vec![grouping, picking, search, sorting, tracking, dimming]
     }
 
     fn appearance_section(

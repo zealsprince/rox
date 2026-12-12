@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use gpui::{SharedString, px};
 use gpui_component::table::{Column, ColumnSort};
+use rox_library::order::{Kind, Order, offers};
 use rox_library::projection::SortKey;
-use rox_library::view::{CollapseState, GroupKind};
-use rox_panel_kit::config::default_true;
+use rox_library::view::CollapseState;
+use rox_panel_kit::config::{default_true, is_true};
 use serde::{Deserialize, Serialize};
 
 use crate::group_head::{self, ArtSide, HeadPiece, Headers, TileFace};
@@ -323,43 +324,175 @@ pub enum Density {
     Comfortable,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GroupBy {
-    #[default]
-    Album,
-    Artist,
-    Genre,
-    Year,
-    Composer,
+fn default_group() -> Kind {
+    Kind::Album
 }
 
-impl GroupBy {
-    pub fn kind(self) -> GroupKind {
-        match self {
-            GroupBy::Album => GroupKind::Album,
-            GroupBy::Artist => GroupKind::Artist,
-            GroupBy::Genre => GroupKind::Genre,
-            GroupBy::Year => GroupKind::Year,
-            GroupBy::Composer => GroupKind::Composer,
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+/// What the table's headings gather by: `group_by` with the headings on. A list of tracks
+/// has no groups of tracks, so that kind gathers nothing.
+pub fn grouping(headers: Headers, group_by: Kind) -> Option<Kind> {
+    (headers != Headers::Off && group_by != Kind::Track).then_some(group_by)
+}
+
+/// What the list shows its tracks gathered by. A search's hits lose their headings where
+/// the table lists them flat, and so does a list sorted by likeness to the playing track.
+pub fn shown_grouping(
+    group: Option<Kind>,
+    searching: bool,
+    grouped_search: bool,
+    by_likeness: bool,
+) -> Option<Kind> {
+    group.filter(|_| !by_likeness && (!searching || grouped_search))
+}
+
+/// The key a group has for one of its tracks' keys. A group has one artist, its album
+/// artist, and one name to sort by, so a track's artist and the sort tags stand for those.
+fn group_key(key: SortKey) -> SortKey {
+    match key {
+        SortKey::Artist | SortKey::ArtistSort | SortKey::AlbumArtistSort => SortKey::AlbumArtist,
+
+        SortKey::AlbumSort => SortKey::Album,
+
+        other => other,
+    }
+}
+
+/// Which order a click on a column's header writes, and the key it writes there: the
+/// groups' when the list is in groups that can be sorted by the column, the tracks'
+/// otherwise. Under headings the tracks' order sorts each group's own tracks.
+pub fn click_target(group: Option<Kind>, key: SortKey) -> (Kind, SortKey) {
+    match group {
+        Some(kind) if offers(kind, group_key(key)) => (kind, group_key(key)),
+
+        _ => (Kind::Track, key),
+    }
+}
+
+/// The arrow a column's header shows: the direction of the order a click on it writes,
+/// while that order leads with the column's key. A sort by likeness to the playing track
+/// is the one sort the list runs then, so only that column shows one.
+pub fn column_sort(
+    column: &str,
+    group: Option<Kind>,
+    orders: &BTreeMap<Kind, Order>,
+    similar: Option<bool>,
+) -> ColumnSort {
+    let arrow = |descending: bool| {
+        if descending {
+            ColumnSort::Descending
+        } else {
+            ColumnSort::Ascending
         }
+    };
+
+    if let Some(descending) = similar {
+        return if column == "similar" {
+            arrow(descending)
+        } else {
+            ColumnSort::Default
+        };
     }
 
-    /// Composer needs none: its groups come out of the item keys in order.
-    pub fn sort(self) -> Option<SortKey> {
-        match self {
-            GroupBy::Album | GroupBy::Artist | GroupBy::Composer => None,
-            GroupBy::Genre => Some(SortKey::Genre),
-            GroupBy::Year => Some(SortKey::Year),
-        }
-    }
+    let Some(key) = sort_key(column) else {
+        return ColumnSort::Default;
+    };
+    let (kind, key) = click_target(group, key);
 
-    pub fn search_sort(self) -> SortKey {
-        match self {
-            GroupBy::Album | GroupBy::Artist | GroupBy::Composer => SortKey::AlbumArtist,
-            GroupBy::Genre => SortKey::Genre,
-            GroupBy::Year => SortKey::Year,
-        }
+    match orders.get(&kind).and_then(|order| order.sorts().first()) {
+        Some(sort) if sort.key == key => arrow(sort.descending),
+
+        _ => ColumnSort::Default,
+    }
+}
+
+/// The group key that sorting tracks by `key` keeps every group of `kind` whole under:
+/// one each track of a group has the same value for.
+fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
+    let own = group_key(key);
+
+    let whole = match kind {
+        Kind::Album => matches!(
+            own,
+            SortKey::AlbumArtist | SortKey::Album | SortKey::Year | SortKey::Added
+        ),
+
+        Kind::Artist => own == SortKey::AlbumArtist,
+
+        Kind::Genre => own == SortKey::Genre,
+
+        Kind::Year => own == SortKey::Year,
+
+        Kind::Composer => own == SortKey::Composer,
+
+        Kind::Track => false,
+    };
+
+    whole.then_some(own)
+}
+
+/// How the table sorts and gathers.
+pub struct Sorting {
+    pub headers: Headers,
+    pub orders: BTreeMap<Kind, Order>,
+    /// The sort by likeness to the playing track, when it's on: `true` with the most alike
+    /// first.
+    pub similar: Option<bool>,
+}
+
+/// Reads a config's sorting. A config that names one column in `sort_key` and a direction
+/// in `sort_desc` sorted every track by that column, and drew a heading only where tracks
+/// of one group came out side by side. Where the column keeps each group whole it becomes
+/// the groups' order. Any other column scatters the groups, so it becomes the tracks'
+/// order in a list with its headings off.
+pub fn fold_sorting(config: &LibraryConfig) -> Sorting {
+    let mut sorting = Sorting {
+        headers: config.headers,
+        orders: config.orders.clone(),
+        similar: config.similar,
+    };
+    let Some(column) = config.sort_key.as_deref() else {
+        return sorting;
+    };
+
+    if column == "similar" {
+        sorting.similar = Some(config.sort_desc);
+        return sorting;
+    }
+    let Some(key) = sort_key(column) else {
+        return sorting;
+    };
+
+    let whole = grouping(config.headers, config.group_by)
+        .and_then(|kind| Some((kind, whole_group_key(kind, key)?)));
+    let (kind, key) = whole.unwrap_or_else(|| {
+        sorting.headers = Headers::Off;
+
+        (Kind::Track, key)
+    });
+    sorting
+        .orders
+        .entry(kind)
+        .or_insert_with(|| Order::by(key, config.sort_desc));
+
+    sorting
+}
+
+impl LibraryConfig {
+    /// The config as the table writes it: [`fold_sorting`]'s reading in its own fields, and
+    /// no `sort_key` or `sort_desc`.
+    pub fn folded(mut self) -> Self {
+        let sorting = fold_sorting(&self);
+
+        self.headers = sorting.headers;
+        self.orders = sorting.orders;
+        self.similar = sorting.similar;
+        self.sort_key = None;
+        self.sort_desc = false;
+        self
     }
 }
 
@@ -416,22 +549,35 @@ pub struct LibraryConfig {
     pub density: Option<Density>,
     #[serde(default)]
     pub headers: Headers,
-    #[serde(default)]
-    pub group_by: GroupBy,
+    #[serde(default = "default_group")]
+    pub group_by: Kind,
 
     #[serde(default = "default_true")]
     pub group_search_results: bool,
 
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub collapsed: BTreeMap<GroupBy, CollapseState>,
+    pub collapsed: BTreeMap<Kind, CollapseState>,
     /// Not named `columns`: that key held index-keyed widths, which must drop quietly.
     #[serde(default)]
     pub column_layout: Vec<ColumnSpec>,
 
-    #[serde(default)]
+    /// The order of the tracks, and of the groups under each grouping.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orders: BTreeMap<Kind, Order>,
+
+    /// Set while the list is sorted by likeness to the playing track: `true` with the most
+    /// alike first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similar: Option<bool>,
+
+    /// Read through [`fold_sorting`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub sort_desc: bool,
+
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sort_button: bool,
 
     #[serde(default)]
     pub scroll_row: usize,
@@ -514,12 +660,15 @@ impl Default for LibraryConfig {
             head_text: HEAD_TEXT_DEFAULT,
             density: None,
             headers: Headers::default(),
-            group_by: GroupBy::default(),
+            group_by: default_group(),
             group_search_results: true,
             collapsed: BTreeMap::new(),
             column_layout: Vec::new(),
+            orders: BTreeMap::new(),
+            similar: None,
             sort_key: None,
             sort_desc: false,
+            sort_button: true,
             scroll_row: 0,
             follow_playing: false,
             resume_playing: false,
@@ -591,7 +740,7 @@ pub fn builtin_presets() -> Vec<(&'static str, LibraryConfig)> {
                 column_layout: preset_layout(&[
                     "title", "artist", "bpm", "genre", "duration", "rating", "plays",
                 ]),
-                sort_key: Some("bpm".to_string()),
+                orders: BTreeMap::from([(Kind::Track, Order::by(SortKey::Bpm, false))]),
                 follow_playing: true,
                 smooth_follow: true,
                 ..LibraryConfig::default()
@@ -673,11 +822,8 @@ pub fn fold_head_lines(config: &LibraryConfig) -> (Vec<HeadPiece>, Vec<Vec<HeadP
     (compact, lines)
 }
 
-pub fn track_columns(
-    layout: &[ColumnSpec],
-    sort: &Option<(SharedString, bool)>,
-    labels: &HashMap<String, String>,
-) -> Vec<Column> {
+/// The columns of a layout, none with an arrow: [`mark_sorts`] gives them theirs.
+pub fn track_columns(layout: &[ColumnSpec], labels: &HashMap<String, String>) -> Vec<Column> {
     let specs = if layout.is_empty() {
         default_layout()
     } else {
@@ -687,23 +833,13 @@ pub fn track_columns(
         .iter()
         .filter_map(|spec| {
             let def = column_def(&spec.key)?;
-            let state = match sort {
-                Some((k, desc)) if k.as_ref() == def.key => {
-                    if *desc {
-                        ColumnSort::Descending
-                    } else {
-                        ColumnSort::Ascending
-                    }
-                }
-                _ => ColumnSort::Default,
-            };
             let label: SharedString = match labels.get(def.key) {
                 Some(label) => label.clone().into(),
                 None => def.label.into(),
             };
             let column = Column::new(def.key, label).width(px(spec.width));
             let column = if sortable(def.key) {
-                column.sort(state)
+                column.sort(ColumnSort::Default)
             } else {
                 column
             };
@@ -716,17 +852,13 @@ pub fn track_columns(
         .collect()
 }
 
-/// Show-only columns stay stateless, or a cover header with a sort state sorts by nothing.
-pub fn mirror_sort(columns: &mut [Column], col_ix: usize, sort: ColumnSort) {
-    for (ix, column) in columns.iter_mut().enumerate() {
-        if !sortable(column.key.as_ref()) {
-            continue;
+/// Gives every column that sorts the arrow `arrow` returns for its key. Show-only columns
+/// stay stateless, or a cover header with a sort state sorts by nothing.
+pub fn mark_sorts(columns: &mut [Column], arrow: impl Fn(&str) -> ColumnSort) {
+    for column in columns.iter_mut() {
+        if sortable(column.key.as_ref()) {
+            column.sort = Some(arrow(column.key.as_ref()));
         }
-        column.sort = Some(if ix == col_ix {
-            sort
-        } else {
-            ColumnSort::Default
-        });
     }
 }
 
@@ -748,13 +880,23 @@ pub fn sort_key(key: &str) -> Option<SortKey> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ColumnSort, ColumnSpec, HEAD_HEIGHT_MAX, HEAD_LINE_SLOTS, HashMap, HeadPiece,
-        LibraryConfig, ROW_HEIGHT_MIN, SharedString, fold_head_lines, label_overrides, mirror_sort,
-        reword, track_columns,
+        BTreeMap, ColumnSort, ColumnSpec, HEAD_HEIGHT_MAX, HEAD_LINE_SLOTS, HashMap, HeadPiece,
+        Headers, Kind, LibraryConfig, Order, ROW_HEIGHT_MIN, SortKey, click_target, column_sort,
+        fold_head_lines, fold_sorting, label_overrides, mark_sorts, reword, track_columns,
     };
     use crate::panel::{DividerStyle, GapLength, letter_initial};
     use crate::settings::ui as settings_ui;
     use rox_library::projection::SymTable;
+
+    fn orders(kind: Kind, key: SortKey, descending: bool) -> BTreeMap<Kind, Order> {
+        BTreeMap::from([(kind, Order::by(key, descending))])
+    }
+
+    fn folded(json: &str) -> super::Sorting {
+        let config: LibraryConfig = serde_json::from_str(json).unwrap();
+
+        fold_sorting(&config)
+    }
 
     #[test]
     fn a_language_switch_rewords_headers_without_moving_them() {
@@ -767,8 +909,10 @@ mod tests {
             })
             .collect();
         rox_i18n::pin_thread_locale("en-CA");
-        let sort = Some((SharedString::from("title"), true));
-        let mut columns = track_columns(&layout, &sort, &HashMap::new());
+        let sorted = orders(Kind::Track, SortKey::Title, true);
+        let mut columns = track_columns(&layout, &HashMap::new());
+        mark_sorts(&mut columns, |key| column_sort(key, None, &sorted, None));
+        assert!(columns[0].sort == Some(ColumnSort::Descending));
         let english: Vec<String> = columns.iter().map(|c| c.name.to_string()).collect();
         let order: Vec<String> = columns.iter().map(|c| c.key.to_string()).collect();
         let sorts: Vec<Option<ColumnSort>> = columns.iter().map(|c| c.sort).collect();
@@ -828,7 +972,7 @@ mod tests {
             },
         ];
         let labels = label_overrides(&layout);
-        let mut columns = track_columns(&layout, &None, &labels);
+        let mut columns = track_columns(&layout, &labels);
         let names = |columns: &[super::Column]| -> Vec<String> {
             columns.iter().map(|c| c.name.to_string()).collect()
         };
@@ -864,13 +1008,7 @@ mod tests {
                 label: None,
             })
             .collect();
-        let mut columns = track_columns(&layout, &None, &HashMap::new());
-        let ix = |columns: &[super::Column], key: &str| {
-            columns
-                .iter()
-                .position(|c| c.key.as_ref() == key)
-                .unwrap_or_else(|| panic!("{key} should be built"))
-        };
+        let mut columns = track_columns(&layout, &HashMap::new());
         let of = |columns: &[super::Column], key: &str| {
             columns
                 .iter()
@@ -879,8 +1017,9 @@ mod tests {
                 .sort
         };
 
-        let similar = ix(&columns, "similar");
-        mirror_sort(&mut columns, similar, ColumnSort::Descending);
+        mark_sorts(&mut columns, |key| {
+            column_sort(key, None, &BTreeMap::new(), Some(true))
+        });
         assert!(of(&columns, "similar") == Some(ColumnSort::Descending));
         assert!(of(&columns, "title") == Some(ColumnSort::Default));
         assert!(
@@ -889,8 +1028,8 @@ mod tests {
         );
         assert!(of(&columns, "favourite").is_none(), "and the heart toggles");
 
-        let title = ix(&columns, "title");
-        mirror_sort(&mut columns, title, ColumnSort::Ascending);
+        let by_title = orders(Kind::Track, SortKey::Title, false);
+        mark_sorts(&mut columns, |key| column_sort(key, None, &by_title, None));
         assert!(of(&columns, "title") == Some(ColumnSort::Ascending));
         assert!(of(&columns, "similar") == Some(ColumnSort::Default));
         assert!(of(&columns, "cover").is_none());
@@ -907,8 +1046,18 @@ mod tests {
                 label: None,
             })
             .collect();
-        let sort = Some((SharedString::from("similar"), true));
-        let columns = track_columns(&layout, &sort, &HashMap::new());
+        let sorting = folded(r#"{"sort_key": "similar", "sort_desc": true}"#);
+        assert_eq!(sorting.similar, Some(true));
+        assert!(sorting.orders.is_empty());
+        assert!(
+            sorting.headers == Headers::Expanded,
+            "the headings stay on for when the sort ends"
+        );
+
+        let mut columns = track_columns(&layout, &HashMap::new());
+        mark_sorts(&mut columns, |key| {
+            column_sort(key, Some(Kind::Album), &sorting.orders, sorting.similar)
+        });
         let of = |key: &str| {
             columns
                 .iter()
@@ -947,11 +1096,11 @@ mod tests {
             r#"{"collapsed": {"album": {"except": [["A", "One"]]}, "genre": {"all": true}}}"#,
         )
         .unwrap();
-        let album = &saved.collapsed[&super::GroupBy::Album];
+        let album = &saved.collapsed[&Kind::Album];
         assert!(!album.all);
         let one = rox_library::view::GroupName::Album("A".into(), "One".into());
         assert_eq!(album.except, vec![one]);
-        assert!(saved.collapsed[&super::GroupBy::Genre].all);
+        assert!(saved.collapsed[&Kind::Genre].all);
 
         let again: LibraryConfig =
             serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
@@ -964,19 +1113,232 @@ mod tests {
             r#"{"group_by": "composer", "collapsed": {"composer": {"except": ["Bach"]}}}"#,
         )
         .unwrap();
-        assert!(saved.group_by == super::GroupBy::Composer);
+        assert!(saved.group_by == Kind::Composer);
         let bach = rox_library::view::GroupName::Name("Bach".into());
-        assert_eq!(
-            saved.collapsed[&super::GroupBy::Composer].except,
-            vec![bach]
-        );
+        assert_eq!(saved.collapsed[&Kind::Composer].except, vec![bach]);
 
         let json = serde_json::to_value(&saved).unwrap();
         assert_eq!(json["group_by"], "composer");
         assert_eq!(json["collapsed"]["composer"]["except"][0], "Bach");
         let again: LibraryConfig = serde_json::from_value(json).unwrap();
-        assert!(again.group_by == super::GroupBy::Composer);
+        assert!(again.group_by == Kind::Composer);
         assert!(again.collapsed == saved.collapsed);
+    }
+
+    #[test]
+    fn a_config_with_no_sort_reads_as_base_order_under_its_headings() {
+        for (json, headers) in [
+            ("{}", Headers::Expanded),
+            (
+                r#"{"headers": "compact", "group_by": "album", "sort_key": null, "sort_desc": false}"#,
+                Headers::Compact,
+            ),
+            (r#"{"headers": "off"}"#, Headers::Off),
+        ] {
+            let sorting = folded(json);
+
+            assert!(sorting.headers == headers, "{json}");
+            assert!(sorting.orders.is_empty(), "{json}");
+            assert_eq!(sorting.similar, None, "{json}");
+        }
+    }
+
+    #[test]
+    fn a_saved_column_sort_with_the_headings_off_is_the_tracks_order() {
+        let sorting = folded(r#"{"headers": "off", "sort_key": "bpm", "sort_desc": true}"#);
+
+        assert!(sorting.headers == Headers::Off);
+        assert_eq!(sorting.orders, orders(Kind::Track, SortKey::Bpm, true));
+    }
+
+    #[test]
+    fn a_saved_column_sort_that_keeps_groups_whole_is_the_groups_order() {
+        for (group, column, kind, key) in [
+            ("album", "artist", Kind::Album, SortKey::AlbumArtist),
+            (
+                "album",
+                "album_artist_sort",
+                Kind::Album,
+                SortKey::AlbumArtist,
+            ),
+            ("album", "album", Kind::Album, SortKey::Album),
+            ("album", "album_sort", Kind::Album, SortKey::Album),
+            ("album", "year", Kind::Album, SortKey::Year),
+            ("album", "added", Kind::Album, SortKey::Added),
+            ("artist", "artist_sort", Kind::Artist, SortKey::AlbumArtist),
+            ("genre", "genre", Kind::Genre, SortKey::Genre),
+            ("year", "year", Kind::Year, SortKey::Year),
+            ("composer", "composer", Kind::Composer, SortKey::Composer),
+        ] {
+            let json = format!(
+                r#"{{"headers": "compact", "group_by": "{group}", "sort_key": "{column}", "sort_desc": true}}"#
+            );
+            let sorting = folded(&json);
+
+            assert!(sorting.headers == Headers::Compact, "{json}");
+            assert_eq!(sorting.orders, orders(kind, key, true), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_saved_column_sort_that_scatters_the_groups_turns_the_headings_off() {
+        for (group, column, key) in [
+            ("album", "title", SortKey::Title),
+            ("album", "plays", SortKey::Plays),
+            ("artist", "album", SortKey::Album),
+            ("artist", "year", SortKey::Year),
+            ("genre", "artist", SortKey::Artist),
+            ("year", "added", SortKey::Added),
+            ("composer", "title", SortKey::Title),
+        ] {
+            let json = format!(
+                r#"{{"headers": "expanded", "group_by": "{group}", "sort_key": "{column}"}}"#
+            );
+            let sorting = folded(&json);
+
+            assert!(sorting.headers == Headers::Off, "{json}");
+            assert_eq!(sorting.orders, orders(Kind::Track, key, false), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_saved_sort_on_a_column_that_sorts_nothing_is_dropped() {
+        for column in ["cover", "favourite", "no_such_column"] {
+            let json = format!(r#"{{"sort_key": "{column}", "sort_desc": true}}"#);
+            let sorting = folded(&json);
+
+            assert!(sorting.headers == Headers::Expanded, "{column}");
+            assert!(sorting.orders.is_empty(), "{column}");
+            assert_eq!(sorting.similar, None, "{column}");
+        }
+    }
+
+    #[test]
+    fn a_written_config_reads_back_the_same_and_names_no_column() {
+        let config = LibraryConfig {
+            headers: Headers::Compact,
+            group_by: Kind::Artist,
+            orders: BTreeMap::from([
+                (Kind::Artist, Order::by(SortKey::Plays, true)),
+                (Kind::Track, Order::by(SortKey::Title, false)),
+            ]),
+            similar: Some(false),
+            sort_button: false,
+            ..LibraryConfig::default()
+        };
+        let json = serde_json::to_value(&config).unwrap();
+        assert!(json.get("sort_key").is_none());
+        assert!(json.get("sort_desc").is_none());
+        assert_eq!(json["sort_button"], false);
+        assert_eq!(json["group_by"], "artist");
+
+        let back: LibraryConfig = serde_json::from_value(json.clone()).unwrap();
+        assert!(back.group_by == Kind::Artist);
+        assert!(!back.sort_button);
+        let sorting = fold_sorting(&back);
+        assert!(sorting.headers == Headers::Compact);
+        assert_eq!(sorting.orders, config.orders);
+        assert_eq!(sorting.similar, Some(false));
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+
+        let stock = serde_json::to_value(LibraryConfig::default()).unwrap();
+        for key in ["orders", "similar", "sort_key", "sort_desc", "sort_button"] {
+            assert!(stock.get(key).is_none(), "{key} is written only when set");
+        }
+    }
+
+    #[test]
+    fn a_folded_config_writes_its_orders_and_folds_to_itself() {
+        let saved: LibraryConfig = serde_json::from_str(
+            r#"{"headers": "compact", "group_by": "album", "sort_key": "year", "sort_desc": true}"#,
+        )
+        .unwrap();
+
+        let written = serde_json::to_value(saved.folded()).unwrap();
+        assert!(written.get("sort_key").is_none());
+        assert!(written.get("sort_desc").is_none());
+        assert_eq!(written["headers"], "compact");
+        assert_eq!(
+            written["orders"],
+            serde_json::json!({"album": [{"key": "Year", "descending": true}]})
+        );
+
+        let again: LibraryConfig = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(serde_json::to_value(again.folded()).unwrap(), written);
+    }
+
+    #[test]
+    fn a_search_listed_flat_and_a_sort_by_likeness_show_no_groups() {
+        let album = Some(Kind::Album);
+
+        assert_eq!(super::shown_grouping(album, false, false, false), album);
+        assert_eq!(super::shown_grouping(album, true, true, false), album);
+        assert_eq!(super::shown_grouping(album, true, false, false), None);
+        assert_eq!(super::shown_grouping(album, false, true, true), None);
+        assert_eq!(super::shown_grouping(None, false, true, false), None);
+
+        assert_eq!(
+            super::grouping(Headers::Compact, Kind::Genre),
+            Some(Kind::Genre)
+        );
+        assert_eq!(super::grouping(Headers::Off, Kind::Genre), None);
+        assert_eq!(
+            super::grouping(Headers::Expanded, Kind::Track),
+            None,
+            "tracks gather into no groups of tracks"
+        );
+    }
+
+    #[test]
+    fn a_header_click_orders_the_groups_where_they_have_the_columns_key() {
+        let album = Some(Kind::Album);
+
+        assert_eq!(
+            click_target(album, SortKey::Artist),
+            (Kind::Album, SortKey::AlbumArtist)
+        );
+        assert_eq!(
+            click_target(album, SortKey::AlbumSort),
+            (Kind::Album, SortKey::Album)
+        );
+        assert_eq!(
+            click_target(album, SortKey::Plays),
+            (Kind::Album, SortKey::Plays)
+        );
+        assert_eq!(
+            click_target(album, SortKey::Title),
+            (Kind::Track, SortKey::Title)
+        );
+        assert_eq!(
+            click_target(Some(Kind::Genre), SortKey::Artist),
+            (Kind::Track, SortKey::Artist),
+            "a genre has no artist, so the tracks sort by their own"
+        );
+        assert_eq!(
+            click_target(None, SortKey::Artist),
+            (Kind::Track, SortKey::Artist)
+        );
+    }
+
+    #[test]
+    fn a_column_shows_the_arrow_of_the_order_its_click_writes() {
+        rox_i18n::pin_thread_locale("en-CA");
+        let album = Some(Kind::Album);
+        let mut sorted = orders(Kind::Album, SortKey::Year, true);
+        sorted.insert(Kind::Track, Order::by(SortKey::Title, false));
+
+        assert!(column_sort("year", album, &sorted, None) == ColumnSort::Descending);
+        assert!(column_sort("title", album, &sorted, None) == ColumnSort::Ascending);
+        assert!(column_sort("artist", album, &sorted, None) == ColumnSort::Default);
+        assert!(
+            column_sort("year", None, &sorted, None) == ColumnSort::Default,
+            "with the headings off the albums' order sorts nothing"
+        );
+        assert!(
+            column_sort("year", album, &sorted, Some(true)) == ColumnSort::Default,
+            "a sort by likeness is the only one running"
+        );
+        assert!(column_sort("year", album, &BTreeMap::new(), None) == ColumnSort::Default);
     }
 
     #[test]
@@ -1155,7 +1517,7 @@ mod tests {
         ));
 
         let keys = |layout: &[ColumnSpec]| -> Vec<String> {
-            super::track_columns(layout, &None, &HashMap::new())
+            super::track_columns(layout, &HashMap::new())
                 .iter()
                 .map(|column| column.key.to_string())
                 .collect()
@@ -1214,7 +1576,7 @@ mod tests {
             assert_eq!(back.head_text, config.head_text, "{key}");
             assert!(back.headers == config.headers, "{key}");
             assert!(back.group_by == config.group_by, "{key}");
-            assert_eq!(back.sort_key, config.sort_key, "{key}");
+            assert_eq!(back.orders, config.orders, "{key}");
             assert_eq!(back.follow_playing, config.follow_playing, "{key}");
             assert_eq!(back.smooth_follow, config.smooth_follow, "{key}");
             assert_eq!(back.art_rounding, config.art_rounding, "{key}");

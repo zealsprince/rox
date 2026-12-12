@@ -8,6 +8,8 @@ use gpui::{
 use gpui_component::VirtualListScrollHandle;
 use rox_dock::TabPanel;
 use rox_library::cue::TrackKey;
+use rox_library::order::{Kind, Order};
+use rox_library::projection::{FilterSet, Projection, SortKey};
 
 use crate::design::{palette, tokens};
 use crate::panel::{self, AppState, FlickState, ResumeIdle, ScrubState};
@@ -320,6 +322,92 @@ pub(crate) fn rail_frame(rail: Div, horizontal: bool, start: bool) -> Div {
             .border_color(palette::border())
             .child(rail)
     }
+}
+
+/// Which cell holds the row at `view_ix`, `run` giving a cell's start in the view and its
+/// length. A scan, not a binary search on the starts: any order but base moves the tiles.
+pub(crate) fn cell_holding<T>(
+    cells: &[T],
+    view_ix: usize,
+    run: impl Fn(&T) -> (usize, u32),
+) -> Option<usize> {
+    cells.iter().position(|cell| {
+        let (start, len) = run(cell);
+
+        (start..start + len as usize).contains(&view_ix)
+    })
+}
+
+/// How many albums `rows` hold, counting each stretch of one album once.
+pub(crate) fn albums_among(projection: &Projection, rows: &[u32]) -> u32 {
+    let mut albums = 0;
+    let mut last = None;
+
+    for &row in rows {
+        let album = projection.album[row as usize];
+        if last != Some(album) {
+            albums += 1;
+            last = Some(album);
+        }
+    }
+
+    albums
+}
+
+/// Adds the tile at `ix` to a rail's letters by its sort name. A tile with no name opens
+/// the rail under "#" when it comes first, and anywhere else falls under the letter
+/// before it.
+pub(crate) fn push_letter(letters: &mut Vec<(SharedString, usize)>, name: &str, ix: usize) {
+    if name.is_empty() && !letters.is_empty() {
+        return;
+    }
+
+    let letter = panel::letter_initial(name);
+    if letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
+        letters.push((SharedString::from(letter), ix));
+    }
+}
+
+/// The rail over a wall of albums in `order`, `first_rows` being each tile's first row in
+/// the order the tiles run. Only an order led by a name has a rail.
+pub(crate) fn album_letters(
+    projection: &Projection,
+    order: &Order,
+    first_rows: impl Iterator<Item = u32>,
+) -> Vec<(SharedString, usize)> {
+    let (column, table) = match order.leading(Kind::Album).map(|sort| sort.key) {
+        Some(SortKey::AlbumArtist) => (&projection.album_artist, &projection.album_artists),
+
+        Some(SortKey::Album) => (&projection.album, &projection.albums),
+
+        _ => return Vec::new(),
+    };
+
+    let mut letters = Vec::new();
+    for (ix, row) in first_rows.enumerate() {
+        push_letter(
+            &mut letters,
+            table.sort_key(column[row as usize] as usize),
+            ix,
+        );
+    }
+
+    letters
+}
+
+/// Which rows a search and a filter leave, by row number. `None` when they leave them all.
+pub(crate) fn hits(projection: &Projection, query: &str, filter: &FilterSet) -> Option<Vec<bool>> {
+    let mask = projection.filter_mask(filter);
+    if query.is_empty() {
+        return mask;
+    }
+
+    let mut hit = vec![false; projection.len()];
+    for row in projection.search(query) {
+        hit[row as usize] = mask.as_ref().is_none_or(|mask| mask[row as usize]);
+    }
+
+    Some(hit)
 }
 
 /// A panel's search box for the tab strip. Where the strip doesn't carry the panel, `search_row`

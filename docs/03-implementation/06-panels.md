@@ -283,6 +283,24 @@ A key binds to a layout the same way, by hand in the keymap file:
 no argument, so it neither shows nor checks clashes for these, and its Reset All clears
 them with the rest.
 
+A panel that sorts implements `Ordered` (`crates/rox-panel-api/src/order.rs`) and owns an
+`OrderControl`. Its config holds an `Order`, written when it isn't base order, and
+`sort_button`, written when it's off. The button is in the tab strip beside the search
+box when the strip carries the panel, and in the panel's own header row otherwise. With
+the button off, the keymap command opens the list at the panel's top right corner. The
+customize window's Behavior page has the same list in its Sorting section
+(`order::section`). One control serves both places, and its list opens in the one it was opened
+from.
+
+The library table keeps an order per kind in `orders` and sorts the one its list shows:
+the groups' order under headings, the tracks' with the headings off. The headings gather
+by `group_by` unless `headers` is `off`. A click on a column header writes the groups'
+order when the groups have a value under the column's key, and the tracks' order
+otherwise, which under headings sorts each group's own tracks (`columns::click_target`).
+A config that holds `sort_key` and `sort_desc` is read by `fold_sorting`: a column that
+keeps each group whole becomes that kind's order, and any other column becomes the
+tracks' order with the headings off.
+
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
 `padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a

@@ -17,10 +17,12 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
-use rox_panel_kit::config::{default_true, is_zero};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, TILE_LABEL_H, WallLayout, default_dim, default_gap};
 use serde::{Deserialize, Serialize};
 
@@ -84,10 +86,17 @@ impl ArtistGroup {
         }
     }
 
-    fn source(self, projection: &Projection) -> (&[u32], &SymTable) {
+    fn names(self, projection: &Projection) -> &SymTable {
         match self {
-            ArtistGroup::AlbumArtist => (&projection.album_artist, &projection.album_artists),
-            ArtistGroup::Artist => (&projection.artist, &projection.artists),
+            ArtistGroup::AlbumArtist => &projection.album_artists,
+            ArtistGroup::Artist => &projection.artists,
+        }
+    }
+
+    fn cut(self) -> Cut {
+        match self {
+            ArtistGroup::AlbumArtist => Cut::Artist,
+            ArtistGroup::Artist => Cut::TrackArtist,
         }
     }
 }
@@ -105,6 +114,12 @@ pub struct ArtistGridConfig {
     pub query_source: QuerySource,
     #[serde(default)]
     pub group: ArtistGroup,
+
+    #[serde(default, skip_serializing_if = "Order::is_base")]
+    pub order: Order,
+
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sort_button: bool,
     #[serde(default = "default_true")]
     pub vertical: bool,
     #[serde(default)]
@@ -163,6 +178,8 @@ impl Default for ArtistGridConfig {
             search: false,
             query_source: QuerySource::default(),
             group: ArtistGroup::default(),
+            order: Order::default(),
+            sort_button: true,
             vertical: true,
             letters: false,
             letters_compact: false,
@@ -258,6 +275,7 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtistGridConfig)> {
 }
 
 struct Cell {
+    unit: u32,
     sym: u32,
     start: usize,
     len: u32,
@@ -275,6 +293,7 @@ pub struct ArtistGridPanel {
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
     search: Entity<SearchBox>,
+    order_control: Entity<OrderControl>,
     face_fading: bool,
     focus: FocusHandle,
     wait: Entity<LibraryWait>,
@@ -300,7 +319,9 @@ impl ArtistGridPanel {
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
-                if !matches!(event, LibraryEvent::Updated) {
+                let reordered =
+                    matches!(event, LibraryEvent::PlaysReloaded) && by_listens(&this.config.order);
+                if !matches!(event, LibraryEvent::Updated) && !reordered {
                     return;
                 }
                 let was = this.core.playing_ix;
@@ -348,6 +369,10 @@ impl ArtistGridPanel {
                 })
                 .ok();
         });
+        let order_control = cx.new(|cx| {
+            let cut = config.group.cut();
+            OrderControl::new(Kind::Artist, Some(cut), state.library.clone(), cx)
+        });
         let mut this = ArtistGridPanel {
             state,
             config,
@@ -355,6 +380,7 @@ impl ArtistGridPanel {
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
             search,
+            order_control,
             face_fading: false,
             focus,
             wait,
@@ -394,11 +420,7 @@ impl ArtistGridPanel {
             .view
             .iter()
             .position(|&row| projection.db_id[row as usize] == id)?;
-        Some(
-            self.cells
-                .partition_point(|cell| cell.start <= view_ix)
-                .saturating_sub(1),
-        )
+        grid_core::cell_holding(&self.cells, view_ix, |cell| (cell.start, cell.len))
     }
 
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
@@ -457,95 +479,70 @@ impl ArtistGridPanel {
         }
         self.drop_artist_filter(cx);
         self.config.group = group;
+
+        let order = self.config.order.clone();
+        self.order_control.update(cx, |control, cx| {
+            control.relist(Kind::Artist, Some(group.cut()), &order, cx)
+        });
         self.rebuild(cx);
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.core.selected.clear();
-        self.view = {
-            let query = self.effective_query(cx);
-            let filter = self.browse_filter(cx);
-            let library = self.state.library.read(cx);
-            match library.projection() {
-                Some(projection) => {
-                    let mask = projection.filter_mask(&filter);
-                    let rows = if query.is_empty() && mask.is_none() {
-                        library.order()
-                    } else {
-                        let mut hit = vec![query.is_empty(); projection.len()];
-                        if !query.is_empty() {
-                            for row in projection.search(&query) {
-                                hit[row as usize] = true;
-                            }
-                        }
-                        if let Some(mask) = mask {
-                            for (hit, ok) in hit.iter_mut().zip(&mask) {
-                                *hit = *hit && *ok;
-                            }
-                        }
-                        Arc::new(
-                            library
-                                .order()
-                                .iter()
-                                .copied()
-                                .filter(|&row| hit[row as usize])
-                                .collect(),
-                        )
-                    };
-                    match self.config.group {
-                        ArtistGroup::AlbumArtist => rows,
-                        ArtistGroup::Artist => {
-                            Arc::new(projection.sort_view(&rows, SortKey::Artist, false))
-                        }
-                    }
-                }
-                None => Arc::new(Vec::new()),
-            }
-        };
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            let (column, _) = self.config.group.source(projection);
-            let mut last_album = None;
-            for (i, &row) in self.view.iter().enumerate() {
-                let sym = column[row as usize];
-                let album = projection.album[row as usize];
-                if self.cells.last().map(|cell| cell.sym) != Some(sym) {
-                    self.cells.push(Cell {
-                        sym,
-                        start: i,
-                        len: 0,
-                        albums: 0,
+        self.core.letters.clear();
+        self.view = Arc::new(Vec::new());
+
+        let query = self.effective_query(cx);
+        let filter = self.browse_filter(cx);
+        let library = self.state.library.read(cx);
+        let cut = self.config.group.cut();
+
+        if let (Some(projection), Some(artists)) = (library.projection(), library.units(cut)) {
+            let hit = grid_core::hits(projection, &query, &filter);
+            let (view, runs) = artists.cut_rows(hit.as_deref());
+
+            self.cells = runs
+                .into_iter()
+                .map(|run| {
+                    let shown = &view[run.start..run.start + run.len as usize];
+
+                    Cell {
+                        unit: run.unit,
+                        sym: artists.key(run.unit) as u32,
+                        start: run.start,
+                        len: run.len,
+                        albums: grid_core::albums_among(projection, shown),
                         art: None,
                         dim: None,
                         face: None,
                         faced: false,
-                    });
-                    last_album = None;
-                }
-                let cell = self.cells.last_mut().unwrap();
-                cell.len += 1;
+                    }
+                })
+                .collect();
+            self.view = view;
 
-                if last_album != Some(album) {
-                    cell.albums += 1;
-                    last_album = Some(album);
-                }
+            artists.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
+                cell.unit
+            });
+
+            // The rail follows the names in the order the tiles run, so only an order led
+            // by the name has one.
+            let by_name = self
+                .config
+                .order
+                .leading(Kind::Artist)
+                .is_some_and(|sort| sort.key == SortKey::AlbumArtist);
+            let table = self.config.group.names(projection);
+            for (ix, cell) in self.cells.iter().enumerate().filter(|_| by_name) {
+                let name = table.sort_key(cell.sym as usize);
+                grid_core::push_letter(&mut self.core.letters, name, ix);
             }
         }
 
         self.core.anchor = self.core.anchor.filter(|&ix| ix < self.cells.len());
         self.core.cursor = self.core.cursor.filter(|&ix| ix < self.cells.len());
         self.core.hovered = self.core.hovered.filter(|&ix| ix < self.cells.len());
-        self.core.letters.clear();
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            let (_, table) = self.config.group.source(projection);
-            for (ix, cell) in self.cells.iter().enumerate() {
-                let name = table.sort_key(cell.sym as usize);
-                let letter = panel::letter_initial(name);
-                if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                    self.core.letters.push((SharedString::from(letter), ix));
-                }
-            }
-        }
         self.sync_picks(cx);
         self.core.playing_ix = self.playing_cell(cx);
         cx.notify();
@@ -591,7 +588,7 @@ impl ArtistGridPanel {
         let Some(projection) = library.projection() else {
             return;
         };
-        let (_, table) = self.config.group.source(projection);
+        let table = self.config.group.names(projection);
         self.core.selected = self
             .cells
             .iter()
@@ -634,7 +631,7 @@ impl ArtistGridPanel {
         let library = self.state.library.read(cx);
         match library.projection() {
             Some(projection) => {
-                self.config.group.source(projection).1.strings[cell.sym as usize].clone()
+                self.config.group.names(projection).strings[cell.sym as usize].clone()
             }
             None => String::new(),
         }
@@ -839,7 +836,7 @@ impl ArtistGridPanel {
         let hit = {
             let library = self.state.library.read(cx);
             library.projection().and_then(|projection| {
-                let (_, table) = self.config.group.source(projection);
+                let table = self.config.group.names(projection);
                 (0..len).map(|off| (start + off) % len).find(|&ix| {
                     self.cells.get(ix).is_some_and(|cell| {
                         panel::type_ahead_hit(&table.lower[cell.sym as usize], &needle)
@@ -868,7 +865,7 @@ impl ArtistGridPanel {
         let hit = {
             let library = self.state.library.read(cx);
             library.projection().and_then(|projection| {
-                let (_, table) = self.config.group.source(projection);
+                let table = self.config.group.names(projection);
                 panel::type_ahead_scan(len, anchor, back).find(|&ix| {
                     self.cells.get(ix).is_some_and(|cell| {
                         panel::type_ahead_hit(&table.lower[cell.sym as usize], &needle)
@@ -1110,8 +1107,7 @@ impl ArtistGridPanel {
                 .map(|projection| {
                     self.config
                         .group
-                        .source(projection)
-                        .1
+                        .names(projection)
                         .sort_name(cell.sym as usize)
                         .to_string()
                 })
@@ -1261,6 +1257,38 @@ impl Focusable for ArtistGridPanel {
     }
 }
 
+impl Ordered for ArtistGridPanel {
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        self.core.glide_to = None;
+        self.core.restore = None;
+        self.rebuild(cx);
+        self.core.refresh_title_bar(cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        self.core.refresh_title_bar(cx);
+        cx.notify();
+    }
+}
+
 impl QueryFilter for ArtistGridPanel {
     fn query_fields(&self) -> QueryFields<'_> {
         QueryFields {
@@ -1311,10 +1339,11 @@ impl Panel for ArtistGridPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1489,6 +1518,7 @@ impl Panel for ArtistGridPanel {
             window,
             cx,
         );
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
@@ -1609,7 +1639,12 @@ impl ArtistGridPanel {
             }
         }
 
+        let own_header = panel::draws_own_header(&self.core.tab_panel, cx.entity_id(), cx);
+        let order = own_header.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
+
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -1628,18 +1663,24 @@ impl ArtistGridPanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                this.core.refresh_title_bar(cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.core.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
 
         let phase = self.state.library.read(cx).phase();
         let searching = !self.effective_query(cx).is_empty() || !self.browse_filter(cx).is_empty();
@@ -1880,6 +1921,8 @@ mod tests {
             assert_eq!(back.pick_filters, config.pick_filters, "{key}");
             assert!(back.label_align == config.label_align, "{key}");
             assert!(back.group == config.group, "{key}");
+            assert_eq!(back.order, config.order, "{key}");
+            assert_eq!(back.sort_button, config.sort_button, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
     }

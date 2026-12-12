@@ -16,18 +16,18 @@ use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, LibraryWait};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 
 use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
 use rox_core::{QUEUE_CAP, SHUFFLE_SEED};
 use rox_library::cue::{Origin, TrackKey};
+use rox_library::order::{Cut, Kind, Order, Units};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
-use rox_library::view::{
-    self, CollapseState, Group, GroupKind, GroupName, Grouping, Row, View, ViewSpec,
-};
+use rox_library::view::{self, CollapseState, Group, GroupName, Grouping, Row, View, ViewSpec};
 use rox_services::backdrop::WindowBackdrop;
 
 use crate::assets::icons;
@@ -89,38 +89,34 @@ struct ViewInputs {
     query: String,
     filter: rox_library::projection::FilterSet,
     similar: Option<(Arc<HashMap<i64, f32>>, bool)>,
-    sort: Option<(rox_library::projection::SortKey, bool)>,
-    group_by: GroupBy,
-    group_search_results: bool,
-    head_rows: Option<u8>,
+    tracks: Order,
+    groups: Option<Groups>,
+}
+
+/// The headings of a pass: the units the tracks gather into, the order of those, and how
+/// many rows a heading takes.
+struct Groups {
+    units: Arc<Units>,
+    order: Order,
+    head_rows: u8,
     collapse: CollapseState,
 }
 
 fn compute_rows(inputs: &ViewInputs) -> View {
-    let group_by = inputs.group_by;
-    let kind = group_by.kind();
-    let key = move |projection: &Projection, row: u32| -> u64 { kind.key(projection, row) };
+    let collapse = inputs.groups.as_ref().and_then(|groups| {
+        (!groups.collapse.is_default()).then(|| {
+            groups
+                .collapse
+                .keys(groups.units.kind(), &inputs.projection)
+        })
+    });
+    let grouping = inputs.groups.as_ref().map(|groups| Grouping {
+        units: &groups.units,
+        order: &groups.order,
+        head_rows: groups.head_rows,
+        collapse: collapse.as_ref(),
+    });
 
-    let collapse =
-        (!inputs.collapse.is_default()).then(|| inputs.collapse.keys(kind, &inputs.projection));
-    let items = kind.items(&inputs.query, &inputs.filter);
-    let grouping = inputs
-        .head_rows
-        .filter(|_| inputs.query.is_empty() || inputs.group_search_results)
-        .map(|head_rows| Grouping {
-            head_rows,
-            // Search returns projection order, so without this pre-sort an album splits into headers.
-            pre_sort: if inputs.query.is_empty() {
-                group_by.sort()
-            } else {
-                Some(group_by.search_sort())
-            },
-            key: &key,
-            discs: group_by == GroupBy::Album,
-            solo_heads: inputs.sort.is_some_and(|(sort, _)| kind.sorted_by(sort)),
-            collapse: collapse.as_ref(),
-            items: items.as_deref(),
-        });
     view::view_with_order(
         &inputs.projection,
         inputs.order.clone(),
@@ -128,7 +124,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
             query: &inputs.query,
             filter: &inputs.filter,
             similar: inputs.similar.as_ref().map(|(map, desc)| (&**map, *desc)),
-            sort: inputs.sort,
+            tracks: &inputs.tracks,
             grouping,
         },
     )
@@ -404,10 +400,17 @@ struct TrackTable {
     order: Arc<Vec<u32>>,
     collapsible: bool,
     repeats: bool,
-    collapsed: BTreeMap<GroupBy, CollapseState>,
+    collapsed: BTreeMap<Kind, CollapseState>,
     headers: Headers,
-    group_by: GroupBy,
+    group_by: Kind,
     group_search_results: bool,
+    /// The order of the tracks, and of the groups under each grouping.
+    orders: BTreeMap<Kind, Order>,
+    /// The sort by likeness to the playing track, when it's on: `true` with the most alike
+    /// first.
+    similar_desc: Option<bool>,
+    /// Whether the list shows a search's hits.
+    searching: bool,
     row_height: f32,
     row_spacing: f32,
     head_height: f32,
@@ -430,7 +433,6 @@ struct TrackTable {
     labels: HashMap<String, String>,
     sort_on_click: bool,
     columns_locale: &'static str,
-    sort: Option<(SharedString, bool)>,
     playing_id: Option<i64>,
     playing_row: Option<usize>,
     playing_hidden: Option<u32>,
@@ -465,12 +467,6 @@ impl TrackTable {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        columns::mirror_sort(&mut self.columns, col_ix, sort);
-        self.sort = match sort {
-            ColumnSort::Ascending => Some((self.columns[col_ix].key.clone(), false)),
-            ColumnSort::Descending => Some((self.columns[col_ix].key.clone(), true)),
-            ColumnSort::Default => None,
-        };
         let (query, filter) = self
             .panel
             .upgrade()
@@ -479,6 +475,11 @@ impl TrackTable {
                 (panel.effective_query(cx), panel.effective_filter(cx))
             })
             .unwrap_or_default();
+        self.searching = !query.is_empty();
+
+        let column = self.columns[col_ix].key.clone();
+        self.click_sort(&column, sort);
+
         self.view_gen += 1;
         let generation = self.view_gen;
         let Some(inputs) = self.view_inputs(&query, &filter, cx) else {
@@ -487,6 +488,10 @@ impl TrackTable {
         let projection_gen = inputs.projection_gen;
         let panel = self.panel.clone();
         cx.spawn(async move |table, cx| {
+            // The table widget gives the clicked header its arrow and clears every other.
+            // Two orders can show an arrow each, so the headers are redrawn from the columns.
+            table.update(cx, |table, cx| table.refresh(cx)).ok();
+
             let view = cx
                 .background_executor()
                 .spawn(async move { compute_rows(&inputs) })
@@ -505,6 +510,113 @@ impl TrackTable {
         })
         .detach();
         cx.notify();
+    }
+
+    /// What the headings gather by, with the headings on.
+    fn group(&self) -> Option<Kind> {
+        columns::grouping(self.headers, self.group_by)
+    }
+
+    /// What the list is gathered by as it shows.
+    fn shown_group(&self) -> Option<Kind> {
+        columns::shown_grouping(
+            self.group(),
+            self.searching,
+            self.group_search_results,
+            self.similar_desc.is_some(),
+        )
+    }
+
+    /// The kind whose orders the sort list holds: the groups' while the list shows groups,
+    /// the tracks' otherwise.
+    fn listed(&self) -> Kind {
+        self.shown_group().unwrap_or(Kind::Track)
+    }
+
+    fn order_of(&self, kind: Kind) -> Order {
+        self.orders.get(&kind).cloned().unwrap_or_default()
+    }
+
+    /// Keeps `order` for `kind`. Base order keeps nothing.
+    fn set_order(&mut self, kind: Kind, order: Order) {
+        if order.is_base() {
+            self.orders.remove(&kind);
+        } else {
+            self.orders.insert(kind, order);
+        }
+        self.similar_desc = None;
+        self.mark_sorts();
+    }
+
+    /// A click on a column's header, `sort` being the state the click turns the column to.
+    fn click_sort(&mut self, column: &str, sort: ColumnSort) {
+        let descending = match sort {
+            ColumnSort::Ascending => Some(false),
+
+            ColumnSort::Descending => Some(true),
+
+            ColumnSort::Default => None,
+        };
+
+        if column == "similar" {
+            self.similar_desc = descending;
+            self.mark_sorts();
+            return;
+        }
+        let Some(key) = sort_key(column) else {
+            return;
+        };
+
+        // The sort by likeness ends first: with it on the list shows no groups, and the
+        // click is on the list it leaves behind.
+        self.similar_desc = None;
+        let (kind, key) = columns::click_target(self.shown_group(), key);
+        let order = descending.map_or_else(Order::default, |descending| Order::by(key, descending));
+        self.set_order(kind, order);
+    }
+
+    /// Drops the sort a column's arrow stands for, when it shows one and no other column
+    /// shows the same.
+    fn forget_sort(&mut self, column: &str) -> bool {
+        if self.column_sort(column) == ColumnSort::Default {
+            return false;
+        }
+
+        let group = self.shown_group();
+        let target = |column: &str| sort_key(column).map(|key| columns::click_target(group, key));
+        let own = target(column);
+        let shared = own.is_some()
+            && self
+                .columns
+                .iter()
+                .any(|other| other.key.as_ref() != column && target(&other.key) == own);
+        if shared {
+            return false;
+        }
+
+        self.click_sort(column, ColumnSort::Default);
+        true
+    }
+
+    fn column_sort(&self, column: &str) -> ColumnSort {
+        columns::column_sort(column, self.shown_group(), &self.orders, self.similar_desc)
+    }
+
+    fn mark_sorts(&mut self) {
+        let group = self.shown_group();
+        let (orders, similar) = (&self.orders, self.similar_desc);
+
+        columns::mark_sorts(&mut self.columns, |column| {
+            columns::column_sort(column, group, orders, similar)
+        });
+    }
+
+    /// Whether any order the list runs reads a play count or a listen's time.
+    fn sorts_by_listens(&self) -> bool {
+        let tracks = self.orders.get(&Kind::Track);
+        let groups = self.shown_group().and_then(|kind| self.orders.get(&kind));
+
+        self.similar_desc.is_none() && tracks.into_iter().chain(groups).any(by_listens)
     }
 
     fn reword_columns(&mut self) {
@@ -944,7 +1056,7 @@ impl TrackTable {
     }
 
     fn circled(&self) -> bool {
-        self.group_by == GroupBy::Artist && self.portrait_circle
+        self.group_by == Kind::Artist && self.portrait_circle
     }
 
     fn tile_rounding(&self) -> f32 {
@@ -979,7 +1091,7 @@ impl TrackTable {
         lift: gpui::Pixels,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
-        if self.group_by == GroupBy::Genre {
+        if self.group_by == Kind::Genre {
             let paths = if self.genre_face.is_card() {
                 Vec::new()
             } else {
@@ -1012,7 +1124,7 @@ impl TrackTable {
                 self.art_margin_px(),
             );
         }
-        if self.group_by == GroupBy::Composer {
+        if self.group_by == Kind::Composer {
             let thumbs: Vec<Thumb> = self
                 .group_art_paths(g, cx)
                 .iter()
@@ -1057,7 +1169,7 @@ impl TrackTable {
     }
 
     fn group_portrait(&mut self, g: u32, cx: &mut Context<TableState<Self>>) -> Option<Thumb> {
-        if self.group_by != GroupBy::Artist {
+        if self.group_by != Kind::Artist {
             return None;
         }
         let name = {
@@ -1092,14 +1204,14 @@ impl TrackTable {
                 .map(|(group, projection)| {
                     let v = projection.resolve(group.first);
                     match self.group_by {
-                        GroupBy::Album if !v.untagged() => {
+                        Kind::Album if !v.untagged() => {
                             vec![projection.db_id[group.first as usize]]
                         }
-                        GroupBy::Artist if !v.album_artist.is_empty() => {
+                        Kind::Artist if !v.album_artist.is_empty() => {
                             vec![projection.db_id[group.first as usize]]
                         }
-                        GroupBy::Genre if !v.genre.is_empty() => self.mosaic_ids(g, projection),
-                        GroupBy::Composer => self.mosaic_ids(g, projection),
+                        Kind::Genre if !v.genre.is_empty() => self.mosaic_ids(g, projection),
+                        Kind::Composer => self.mosaic_ids(g, projection),
                         _ => Vec::new(),
                     }
                 })
@@ -1141,8 +1253,8 @@ impl TrackTable {
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
         let expanded = self.headers == Headers::Expanded;
-        let by_album = self.group_by == GroupBy::Album;
-        let with_art = self.group_by != GroupBy::Year;
+        let by_album = self.group_by == Kind::Album;
+        let with_art = self.group_by != Kind::Year;
         let has_tile = expanded && with_art && self.header_art;
         let lines = self.head_lines.len().max(1);
         let first = line == 0;
@@ -1163,36 +1275,40 @@ impl TrackTable {
             (Some(group), Some(projection)) => {
                 let v = projection.resolve(group.first);
                 let name = match self.group_by {
-                    GroupBy::Album | GroupBy::Artist => {
+                    Kind::Album | Kind::Artist => {
                         if v.album_artist.is_empty() {
                             v.artist.to_string()
                         } else {
                             v.album_artist.to_string()
                         }
                     }
-                    GroupBy::Genre => v.genre.to_string(),
-                    GroupBy::Year => {
+                    Kind::Genre => v.genre.to_string(),
+                    Kind::Year => {
                         if v.year == 0 {
                             String::new()
                         } else {
                             v.year.to_string()
                         }
                     }
-                    GroupBy::Composer => match GroupKind::Composer.group_name(projection, group) {
-                        GroupName::Name(name) => name,
-                        GroupName::Album(..) => String::new(),
-                    },
+                    Kind::Composer => {
+                        match view::group_name(Kind::Composer, projection, group.key) {
+                            GroupName::Name(name) => name,
+
+                            GroupName::Album(..) => String::new(),
+                        }
+                    }
+                    Kind::Track => String::new(),
                 };
 
                 let name_reading = match self.group_by {
-                    GroupBy::Album | GroupBy::Artist => {
+                    Kind::Album | Kind::Artist => {
                         if v.album_artist.is_empty() {
                             v.artist_sort
                         } else {
                             v.album_artist_sort
                         }
                     }
-                    GroupBy::Genre | GroupBy::Year | GroupBy::Composer => "",
+                    Kind::Genre | Kind::Year | Kind::Composer | Kind::Track => "",
                 };
                 group_head::GroupHead {
                     name: SharedString::from(name),
@@ -1536,23 +1652,22 @@ impl TrackTable {
             order: library.order(),
             query: query.to_string(),
             filter: filter.clone(),
-            similar: self
-                .sort
-                .as_ref()
-                .and_then(|(key, desc)| (key.as_ref() == "similar").then_some(*desc))
-                .map(|desc| (self.similar.clone(), desc)),
-            sort: self
-                .sort
-                .as_ref()
-                .and_then(|(key, desc)| sort_key(key).map(|key| (key, *desc))),
-            group_by: self.group_by,
-            group_search_results: self.group_search_results,
-            head_rows: (self.headers != Headers::Off).then(|| self.head_rows()),
-            collapse: self
-                .collapsed
-                .get(&self.group_by)
-                .cloned()
-                .unwrap_or_default(),
+            similar: self.similar_desc.map(|desc| (self.similar.clone(), desc)),
+            tracks: self.order_of(Kind::Track),
+            groups: columns::shown_grouping(
+                self.group(),
+                !query.is_empty(),
+                self.group_search_results,
+                self.similar_desc.is_some(),
+            )
+            .and_then(|kind| {
+                Some(Groups {
+                    units: library.units(Cut::of(kind)?)?,
+                    order: self.order_of(kind),
+                    head_rows: self.head_rows(),
+                    collapse: self.collapsed.get(&kind).cloned().unwrap_or_default(),
+                })
+            }),
         })
     }
 
@@ -1801,7 +1916,7 @@ impl TableDelegate for TrackTable {
         let ids = self.ids_of(&self.selected_rows(), cx);
         let panel = self.panel.clone();
         let label = if album.is_some() {
-            if self.group_by == GroupBy::Album {
+            if self.group_by == Kind::Album {
                 rox_i18n::t!("library-play-album").to_string()
             } else {
                 rox_i18n::t!("library-play-group").to_string()
@@ -2145,8 +2260,12 @@ pub struct LibraryPanel {
     row_spacing_scrub: ScrubState,
     head_text_scrub: ScrubState,
     headers: Headers,
-    group_by: GroupBy,
+    /// The style the headings take when a grouping turns them on.
+    head_style: Headers,
+    group_by: Kind,
     group_search_results: bool,
+    sort_button: bool,
+    order_control: Entity<OrderControl>,
     columns_shown: HashSet<String>,
     similar_watch: (String, bool),
     art_rounding: f32,
@@ -2203,13 +2322,7 @@ impl LibraryPanel {
                 }
 
                 if matches!(event, LibraryEvent::PlaysReloaded) {
-                    let sorted_on_plays = this
-                        .table
-                        .read(cx)
-                        .delegate()
-                        .sort
-                        .as_ref()
-                        .is_some_and(|(key, _)| key == "plays");
+                    let sorted_on_plays = this.table.read(cx).delegate().sorts_by_listens();
                     if sorted_on_plays {
                         this.refresh_view(cx);
                     } else {
@@ -2239,12 +2352,14 @@ impl LibraryPanel {
         let header_gap_above = fold_margin(config.header_gap_above, HEAD_GAP_MAX);
         let header_gap_below = fold_margin(config.header_gap_below, HEAD_GAP_MAX);
 
-        let sort = config
-            .sort_key
-            .filter(|key| columns::sortable(key))
-            .map(|key| (SharedString::from(key), config.sort_desc));
+        let head_style = match config.headers {
+            Headers::Off => Headers::default(),
+
+            style => style,
+        };
+        let config = config.folded();
         let labels = columns::label_overrides(&config.column_layout);
-        let delegate = TrackTable {
+        let mut delegate = TrackTable {
             state: state.clone(),
             panel: cx.weak_entity(),
             view: Arc::new(Vec::new()),
@@ -2256,6 +2371,9 @@ impl LibraryPanel {
             headers: config.headers,
             group_by: config.group_by,
             group_search_results: config.group_search_results,
+            orders: config.orders,
+            similar_desc: config.similar,
+            searching: false,
             row_height,
             row_spacing: fold_margin(config.row_spacing, ROW_SPACING_MAX),
             head_height,
@@ -2274,11 +2392,10 @@ impl LibraryPanel {
             selected: HashSet::new(),
             anchor: None,
             cursor: None,
-            columns: track_columns(&config.column_layout, &sort, &labels),
+            columns: track_columns(&config.column_layout, &labels),
             labels,
             sort_on_click: config.sort_on_click,
             columns_locale: rox_i18n::locale(),
-            sort,
             playing_id: None,
             playing_row: None,
             playing_hidden: None,
@@ -2301,6 +2418,11 @@ impl LibraryPanel {
             drag_set: None,
             wait: cx.new(|_| LibraryWait::new(state.library.clone())),
         };
+        delegate.mark_sorts();
+
+        let listed = delegate.listed();
+        let order_control =
+            cx.new(|cx| OrderControl::new(listed, Cut::of(listed), state.library.clone(), cx));
 
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
@@ -2384,8 +2506,11 @@ impl LibraryPanel {
             row_spacing_scrub: ScrubState::default(),
             head_text_scrub: ScrubState::default(),
             headers: config.headers,
+            head_style,
             group_by: config.group_by,
             group_search_results: config.group_search_results,
+            sort_button: config.sort_button,
+            order_control,
             columns_shown: HashSet::new(),
             similar_watch: (
                 crate::settings::acoustic_source().id().to_string(),
@@ -2529,13 +2654,7 @@ impl LibraryPanel {
                     cx.notify();
                 });
 
-                let sorted_by_similarity = this
-                    .table
-                    .read(cx)
-                    .delegate()
-                    .sort
-                    .as_ref()
-                    .is_some_and(|(key, _)| key.as_ref() == "similar");
+                let sorted_by_similarity = this.table.read(cx).delegate().similar_desc.is_some();
                 if sorted_by_similarity {
                     this.refresh_view(cx);
                 }
@@ -2852,8 +2971,8 @@ impl LibraryPanel {
                 return false;
             };
 
-            let name = delegate.group_by.kind().group_name(projection, group);
             let group_by = delegate.group_by;
+            let name = view::group_name(group_by, projection, group.key);
             let collapsed = &mut table.delegate_mut().collapsed;
             let state = collapsed.entry(group_by).or_default();
             state.flip(name);
@@ -2916,7 +3035,17 @@ impl LibraryPanel {
     fn schedule_view(&mut self, debounce: bool, keep: bool, cx: &mut Context<Self>) {
         let query = self.effective_query(cx);
         let filter = self.effective_filter(cx);
-        let generation = self.table.update(cx, |table, _| {
+        let searching = !query.is_empty();
+        let generation = self.table.update(cx, |table, cx| {
+            // A search can take the list out of its groups, which moves the arrows to the
+            // columns the tracks' order has.
+            if table.delegate().searching != searching {
+                let delegate = table.delegate_mut();
+                delegate.searching = searching;
+                delegate.mark_sorts();
+                table.refresh(cx);
+            }
+
             let delegate = table.delegate_mut();
             delegate.view_gen += 1;
             delegate.view_gen
@@ -2992,6 +3121,7 @@ impl LibraryPanel {
             self.folds = folds;
             cx.notify();
         }
+        self.sync_order_control(cx);
 
         if let Some(row) = self.restore_scroll
             && len > 0
@@ -3158,8 +3288,10 @@ impl LibraryPanel {
     }
 
     fn config(&self, cx: &App) -> LibraryConfig {
-        let sort = self.table.read(cx).delegate().sort.clone();
-        let collapsed = self.table.read(cx).delegate().collapsed.clone();
+        let delegate = self.table.read(cx).delegate();
+        let orders = delegate.orders.clone();
+        let similar = delegate.similar_desc;
+        let collapsed = delegate.collapsed.clone();
         LibraryConfig {
             chrome: self.chrome.clone(),
             query: self.query.clone(),
@@ -3175,8 +3307,11 @@ impl LibraryPanel {
             group_search_results: self.group_search_results,
             collapsed,
             column_layout: self.column_specs(cx),
-            sort_key: sort.as_ref().map(|(key, _)| key.to_string()),
-            sort_desc: sort.is_some_and(|(_, desc)| desc),
+            orders,
+            similar,
+            sort_key: None,
+            sort_desc: false,
+            sort_button: self.sort_button,
             scroll_row: self.scroll_row(cx),
             follow_playing: self.follow_playing,
             resume_playing: self.resume_playing,
@@ -3263,14 +3398,8 @@ impl LibraryPanel {
                 if delegate.columns.len() > 1 {
                     delegate.columns.remove(ix);
 
-                    if delegate
-                        .sort
-                        .as_ref()
-                        .is_some_and(|(k, _)| k.as_ref() == key)
-                    {
-                        delegate.sort = None;
-                        sort_cleared = true;
-                    }
+                    // A sort with no header left to show it or to end it goes with the column.
+                    sort_cleared = delegate.forget_sort(key);
                 }
             } else {
                 let label: SharedString = match delegate.labels.get(def.key) {
@@ -3289,6 +3418,7 @@ impl LibraryPanel {
                 } else {
                     column
                 });
+                delegate.mark_sorts();
             }
             table.refresh(cx);
         });
@@ -3437,11 +3567,11 @@ impl LibraryPanel {
     }
 
     fn reset_columns(&mut self, cx: &mut Context<Self>) {
-        let sort = self.table.read(cx).delegate().sort.clone();
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
 
-            delegate.columns = track_columns(&[], &sort, &delegate.labels);
+            delegate.columns = track_columns(&[], &delegate.labels);
+            delegate.mark_sorts();
             table.refresh(cx);
         });
         self.columns_shown = self.shown_columns(cx);
@@ -3615,7 +3745,12 @@ impl LibraryPanel {
         self.search.update(cx, |search, cx| search.element(cx))
     }
 
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn toolbar(
+        &self,
+        order: Option<AnyElement>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         div()
             .flex_none()
             .h(px(36.))
@@ -3638,6 +3773,10 @@ impl LibraryPanel {
                         .child(error),
                 )
             })
+            .when(order.is_some() && !self.show_search, |d| {
+                d.child(div().flex_1())
+            })
+            .children(order)
     }
 
     fn track_list(&self) -> impl IntoElement + use<> {
@@ -3746,12 +3885,18 @@ impl LibraryPanel {
             return;
         }
         self.headers = headers;
+        if headers != Headers::Off {
+            self.head_style = headers;
+        }
         let lines = effective_head_lines(headers, &self.header_compact, &self.header_lines);
-        self.table.update(cx, |table, _| {
+        self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             delegate.headers = headers;
             delegate.head_lines = lines;
+            delegate.mark_sorts();
+            table.refresh(cx);
         });
+        self.sync_order_control(cx);
         self.refresh_view(cx);
         cx.notify();
         self.refresh_title_bar(cx);
@@ -3792,14 +3937,36 @@ impl LibraryPanel {
         cx.notify();
     }
 
-    fn set_group_by(&mut self, group_by: GroupBy, cx: &mut Context<Self>) {
+    fn set_group_by(&mut self, group_by: Kind, cx: &mut Context<Self>) {
         if self.group_by == group_by {
             return;
         }
         self.group_by = group_by;
-        self.table
-            .update(cx, |table, _| table.delegate_mut().group_by = group_by);
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            delegate.group_by = group_by;
+            delegate.mark_sorts();
+            table.refresh(cx);
+        });
+        self.sync_order_control(cx);
         self.refresh_view(cx);
+        cx.notify();
+        self.refresh_title_bar(cx);
+    }
+
+    /// Has the sort list hold the orders of what the list shows: its groups', or its
+    /// tracks' when it shows none.
+    fn sync_order_control(&mut self, cx: &mut Context<Self>) {
+        let delegate = self.table.read(cx).delegate();
+        let listed = delegate.listed();
+        if self.order_control.read(cx).kind() == listed {
+            return;
+        }
+
+        let order = delegate.order_of(listed);
+        self.order_control.update(cx, |control, cx| {
+            control.relist(listed, Cut::of(listed), &order, cx);
+        });
         cx.notify();
         self.refresh_title_bar(cx);
     }
@@ -3809,9 +3976,13 @@ impl LibraryPanel {
             return;
         }
         self.group_search_results = on;
-        self.table.update(cx, |table, _| {
-            table.delegate_mut().group_search_results = on;
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            delegate.group_search_results = on;
+            delegate.mark_sorts();
+            table.refresh(cx);
         });
+        self.sync_order_control(cx);
         self.refresh_view(cx);
         cx.notify();
     }
@@ -3840,11 +4011,11 @@ impl LibraryPanel {
                     &["album", "artist", "genre", "year", "composer"],
                     panel::choices_shared(
                         &[
-                            (rox_i18n::t!("head-piece-album"), GroupBy::Album),
-                            (rox_i18n::t!("head-piece-artist"), GroupBy::Artist),
-                            (rox_i18n::t!("head-piece-genre"), GroupBy::Genre),
-                            (rox_i18n::t!("head-piece-year"), GroupBy::Year),
-                            (rox_i18n::t!("tags-field-composer"), GroupBy::Composer),
+                            (rox_i18n::t!("head-piece-album"), Kind::Album),
+                            (rox_i18n::t!("head-piece-artist"), Kind::Artist),
+                            (rox_i18n::t!("head-piece-genre"), Kind::Genre),
+                            (rox_i18n::t!("head-piece-year"), Kind::Year),
+                            (rox_i18n::t!("tags-field-composer"), Kind::Composer),
                         ],
                         self.group_by,
                         |this: &mut Self, group_by, cx| this.set_group_by(group_by, cx),
@@ -3949,7 +4120,8 @@ impl Panel for LibraryPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.show_search && self.error.is_none() {
+        let order = self.order_button(window, cx);
+        if !self.show_search && self.error.is_none() && order.is_none() {
             return None;
         }
         Some(
@@ -3970,7 +4142,8 @@ impl Panel for LibraryPanel {
                             .text_color(palette::text_muted())
                             .child(error),
                     )
-                }),
+                })
+                .children(order),
         )
     }
 
@@ -4136,11 +4309,11 @@ impl Panel for LibraryPanel {
                 panel::follow_panel(&panel, cx);
                 let mut submenu = submenu.check_side(Side::Right);
                 for (group_by, name) in [
-                    (GroupBy::Album, rox_i18n::t!("head-piece-album")),
-                    (GroupBy::Artist, rox_i18n::t!("head-piece-artist")),
-                    (GroupBy::Genre, rox_i18n::t!("head-piece-genre")),
-                    (GroupBy::Year, rox_i18n::t!("head-piece-year")),
-                    (GroupBy::Composer, rox_i18n::t!("tags-field-composer")),
+                    (Kind::Album, rox_i18n::t!("head-piece-album")),
+                    (Kind::Artist, rox_i18n::t!("head-piece-artist")),
+                    (Kind::Genre, rox_i18n::t!("head-piece-genre")),
+                    (Kind::Year, rox_i18n::t!("head-piece-year")),
+                    (Kind::Composer, rox_i18n::t!("tags-field-composer")),
                 ] {
                     submenu = submenu.item(panel::check_row(
                         name,
@@ -4200,6 +4373,7 @@ impl Panel for LibraryPanel {
             cx,
         );
 
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu =
             panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
         let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
@@ -4302,9 +4476,12 @@ impl LibraryPanel {
         };
 
         let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
+        let order = headerless.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
         // The dock lays the panel out as a cached absolute root, where flex_1 has no flex parent.
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(palette::bg_panel())
@@ -4319,6 +4496,10 @@ impl LibraryPanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                this.refresh_title_bar(cx);
+            }))
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.on_panel_key(event, window, cx)),
             )
@@ -4333,12 +4514,78 @@ impl LibraryPanel {
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
             )
             .when(
-                headerless && (self.show_search || self.error.is_some()),
-                |d| d.child(self.toolbar(window, cx)),
+                headerless && (self.show_search || self.error.is_some() || order.is_some()),
+                |d| d.child(self.toolbar(order, window, cx)),
             )
             .child(div().flex_1().min_h_0().relative().child(body).children(
                 panel::type_ahead_overlay(&self.type_ahead_display(), self.type_ahead_at),
             ))
+            .children(order_anchor)
+    }
+}
+
+impl Ordered for LibraryPanel {
+    fn order(&self, cx: &App) -> Order {
+        let delegate = self.table.read(cx).delegate();
+
+        delegate.order_of(delegate.listed())
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            // Picking an order ends a sort by likeness, and the list goes back into its
+            // groups. The order is theirs then.
+            delegate.similar_desc = None;
+            let listed = delegate.listed();
+            delegate.set_order(listed, order);
+            table.refresh(cx);
+        });
+        self.sync_order_control(cx);
+        self.refresh_view(cx);
+        cx.notify();
+        self.refresh_title_bar(cx);
+        self.request_layout_save(cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.sort_button = on;
+        cx.notify();
+        self.refresh_title_bar(cx);
+        self.request_layout_save(cx);
+    }
+
+    fn grouping(&self, _: &App) -> Option<Option<Kind>> {
+        Some(columns::grouping(self.headers, self.group_by))
+    }
+
+    fn set_grouping(&mut self, group: Option<Kind>, cx: &mut Context<Self>) {
+        match group {
+            Some(kind) => {
+                self.set_group_by(kind, cx);
+
+                if self.headers == Headers::Off {
+                    self.set_headers(self.head_style, cx);
+                }
+            }
+
+            None => self.set_headers(Headers::Off, cx),
+        }
+        self.request_layout_save(cx);
+    }
+
+    fn sort_outside(&self, cx: &App) -> Option<(SharedString, bool)> {
+        let descending = self.table.read(cx).delegate().similar_desc?;
+
+        Some((rox_i18n::t!("columns-similar"), descending))
     }
 }
 

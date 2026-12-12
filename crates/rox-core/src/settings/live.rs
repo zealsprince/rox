@@ -250,6 +250,10 @@ pub fn fold_case() -> bool {
     declared::FOLD_CASE.now()
 }
 
+pub fn nameless_last() -> bool {
+    declared::NAMELESS_LAST.now()
+}
+
 pub fn show_readings() -> bool {
     declared::SHOW_READINGS.now()
 }

@@ -48,7 +48,7 @@ impl PanelSettings for GenreGridPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let picking = Section::new(
@@ -97,6 +97,8 @@ impl PanelSettings for GenreGridPanel {
                 )
             },
         );
+
+        let sorting = rox_panel_api::order::section(self, q, window, cx);
 
         let tracking = Section::new(
             q,
@@ -202,7 +204,7 @@ impl PanelSettings for GenreGridPanel {
             },
         );
 
-        vec![picking, search, tracking, dimming]
+        vec![picking, search, sorting, tracking, dimming]
     }
 
     fn appearance_section(

@@ -77,8 +77,8 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    edits it) in the theme's accent, so a pool with nothing in it draws one empty bar. Along the top it draws 64 thin bars
    from the spectrum.
 
-The Python example needs Python 3.7 or later and a Unix that lends it fd 3, so it exits
-on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
+The Python example needs Python 3.7 or later. On Windows it maps the section handle in
+`hello` through `ctypes`, and that path has never been run (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
 texture on Windows ([On Windows](#on-windows)).
 
 ## The package
@@ -259,7 +259,11 @@ entry runs `<interpreter> <path>`, with the script's full path as the one argume
 the interpreter's own. For `"interpreter": "python3"` rox tries `python3`, then `python`,
 with the `py -3` launcher ahead of both on Windows, and takes the first that answers
 `--version` with "Python 3" inside 5 seconds (`aliases` and `speaks_python3`,
-`manifest.rs`). The user needs a Python 3 on PATH, or in a folder listed under Program
+`manifest.rs`). The launcher is never what runs the renderer: it starts Python as a
+child of its own, which the handles rox lends wouldn't reach, so rox asks it for
+`sys.executable` and starts that Python, probed the same way (`usable`, `manifest.rs`).
+A launcher that names nothing usable is passed over like any candidate that fails the
+probe, and with none left the package fails as having no interpreter. The user needs a Python 3 on PATH, or in a folder listed under Program
 Folders, which the Plugins page and the Renderers page both show. Where that interpreter
 may live under the sandbox is in [The interpreter](#the-interpreter). A native entry maps
 `<os>-<arch>` to a file in the package:
@@ -317,7 +321,10 @@ to Program Folders rescans, and Start Again looks again (`missing_programs`,
 On Windows the launcher would be `bin/run-runtime.cmd`, found through `PATHEXT`, ending
 in `runtime run --some-flag %*`. Rust's standard library starts a `.cmd` through
 `cmd.exe`. That's read from the lookup and the standard library's documentation, and
-hasn't been run.
+hasn't been run. rox lends the frame, cover and spectrum handles to `cmd.exe` alone,
+not inheritable (`lend`, `rox-plugins/src/process.rs`), so the runtime the `.cmd` starts
+as its child wouldn't get them: on Windows a renderer's runtime has to be the program
+rox starts.
 
 A `.roxr` keeps a file's executable bit, as a `.roxp` does. Pack stores each file's Unix
 mode in the archive
@@ -1098,7 +1105,8 @@ which rox's own build never turns on, and `SpectrumReader::open(handle)` checks 
 and header first. The layout is public there as constants: `rows::LOG`, `LOG_BINS`,
 `LINEAR_BIN_HZ` and the rest.
 
-In Python, with the fd from `ROX_SPECTRUM_FD`:
+In Python, with the fd from `ROX_SPECTRUM_FD` (on Windows, map `spectrum.handle` from
+`hello` read-only instead, as `lent` in the bars example does):
 
 ```python
 import mmap, os, struct
@@ -1559,9 +1567,9 @@ can also write `t`, a space, the frame number and `\n`, for a frame it drew in t
 whole texture, or `t <n> <width> <height>\n` for one it drew in the texture's top-left
 `width` by `height`. A renderer that resizes has to name the size: rox can't read one off
 GPU memory, and the rest of the texture holds whatever was drawn there before. A line is
-at most 64 bytes, newline included, and `\r\n` is refused (`ANNOUNCE_MAX`,
-`parse_announce`, `parse_texture_announce` and `parse_sized_texture_announce`,
-`rox-frames/src/lib.rs`).
+at most 64 bytes, its ending included. The ending is `\n`, or the `\r\n` a text-mode
+stdout writes on Windows (`body`, `ANNOUNCE_MAX`, `parse_announce`,
+`parse_texture_announce` and `parse_sized_texture_announce`, `rox-frames/src/lib.rs`).
 Any other line, or a longer one, is dropped without a log line, and still counts toward
 the flood rule below, as `t` lines do. Of the lines waiting when rox reads, only the
 newest announce is acted on, `f` or `t` (`read`, `target.rs`).
@@ -1578,7 +1586,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | The ceiling | The largest display's pixels times the scale, at most 3840 by 2160 | `ceiling`, `target.rs` |
 | A resize | Told once the box's size has held 250 ms | `SETTLE`, `target.rs` |
 | Settings | 32, each enum with 1 to 32 choices; a key of 32 bytes, a title or label of 48 characters, a choice value of 64 bytes | `MAX_SETTINGS`, `MAX_CHOICES`, `KEY_MAX`, `TEXT_MAX`, `VALUE_MAX`, `renderer_settings.rs` |
-| An announce line | 64 bytes, newline included | `ANNOUNCE_MAX`, `lib.rs` |
+| An announce line | 64 bytes, its ending included | `ANNOUNCE_MAX`, `lib.rs` |
 | stdout lines | More than 500 in a second, two seconds in a row, stops the renderer | `LIMITS` and `Rate`, `target.rs` |
 | Refused frames | 60 in a row stop the renderer | `LIMITS.refused_run` |
 | An untaken frame | 500 ms, then the renderer is paused | `LIMITS.idle` |
@@ -1961,8 +1969,12 @@ section, duplicated the same way as the cover, at `spectrum.handle`. They're dup
 in that order, the frames, the cover, the texture and the spectrum, each only when it's
 lent (`in_order` and `places`, `renderers.rs`).
 Python's `mmap` maps a file or a named mapping and has no way to take a section handle,
-so the Python example logs that and exits on Windows. The Rust example takes the handle
-from `hello`.
+so the Python example calls `MapViewOfFile` through `ctypes` for each handle in `hello`
+and writes through a `memoryview` over the view (`map_section`, `bars.py`). It has never
+been run on Windows. The Rust example takes the handle from `hello` too. An announce may end
+`\r\n`, which is what a text-mode stdout writes on Windows ([The renderer to
+rox](#the-renderer-to-rox)). The Python example writes bytes anyway, so its lines are the
+same on every platform.
 
 ## A GPU renderer
 

@@ -731,6 +731,9 @@ pub fn entry_for(manifest: &Manifest, dir: &Path) -> Result<Command, LoadError> 
 
 type Probe<'a> = &'a dyn Fn(&Path, &[&str]) -> bool;
 
+/// Asks a launcher which interpreter it would run.
+type Locate<'a> = &'a dyn Fn(&Path, &[&str]) -> Option<PathBuf>;
+
 fn entry_with(
     manifest: &Manifest,
     dir: &Path,
@@ -741,7 +744,7 @@ fn entry_with(
     match &manifest.entry {
         Entry::Script(script) => {
             let file = inside(dir, &script.path, Part::Entry)?;
-            let (program, args) = interpreter(&script.interpreter, dir, path_var, probe)
+            let (program, args) = interpreter(&script.interpreter, dir, path_var, probe, &located)
                 .ok_or_else(|| LoadError::NoInterpreter {
                     interpreter: script.interpreter.clone(),
                 })?;
@@ -865,7 +868,7 @@ fn aliases(name: &str) -> Vec<(&str, &'static [&'static str])> {
         "python3" => {
             let mut tries: Vec<(&str, &'static [&'static str])> = Vec::new();
             if cfg!(windows) {
-                tries.push(("py", &["-3"]));
+                tries.push((LAUNCHER, &["-3"]));
             }
             tries.extend([("python3", &[] as &[&str]), ("python", &[])]);
 
@@ -886,35 +889,125 @@ pub fn program_found(program: &str, plugin_dir: &Path) -> bool {
     find_program(program, Some(plugin_dir)).is_some()
 }
 
+/// The Windows `py` launcher runs Python as a child of its own. A handle rox duplicates into the
+/// launcher never reaches that child, so rox asks the launcher which Python it would run and
+/// starts that one instead, for plugins and renderers alike.
+const LAUNCHER: &str = "py";
+
 fn interpreter(
     name: &str,
     dir: &Path,
     path_var: &OsStr,
     probe: Probe,
+    locate: Locate,
 ) -> Option<(PathBuf, Vec<&'static str>)> {
     let checked = name == "python3";
 
     aliases(name).into_iter().find_map(|(program, args)| {
         let found = on_path(program, path_var)?;
+        let launcher = cfg!(windows) && program == LAUNCHER;
 
-        // A probe runs before anyone has approved the package, so one it ships is never run here.
-        let own = found.starts_with(dir);
-        let usable = !checked || own || probe(&found, args);
-
-        usable.then(|| (found, args.to_vec()))
+        usable(found, args, dir, checked, launcher, probe, locate)
     })
 }
 
+/// A probe runs before anyone has approved the package, so one it ships is never run here: not a
+/// candidate in its folder, and not a launcher there either, since asking one runs it.
+fn usable(
+    found: PathBuf,
+    args: &'static [&'static str],
+    dir: &Path,
+    checked: bool,
+    launcher: bool,
+    probe: Probe,
+    locate: Locate,
+) -> Option<(PathBuf, Vec<&'static str>)> {
+    let own = |path: &Path| path.starts_with(dir);
+
+    if launcher {
+        if own(&found) {
+            return None;
+        }
+
+        // The Python it names is held to the same rule, then probed as itself. Its path came
+        // from outside, so the rule also looks past any `..` or link in it.
+        let python = locate(&found, args)?;
+        let resolved_own = match (python.canonicalize(), dir.canonicalize()) {
+            (Ok(python), Ok(dir)) => python.starts_with(dir),
+            _ => false,
+        };
+        if own(&python) || resolved_own || !probe(&python, &[]) {
+            return None;
+        }
+
+        return Some((python, Vec::new()));
+    }
+
+    let usable = !checked || own(&found) || probe(&found, args);
+    usable.then(|| (found, args.to_vec()))
+}
+
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A path's worth of what the launcher prints, and more than any path Windows allows.
+const LOCATE_CAP: u64 = 128 * 1024;
 
 type Candidate = (PathBuf, Vec<String>);
 
 static PROBED: OnceLock<Mutex<HashMap<Candidate, bool>>> = OnceLock::new();
 
+static LOCATED: OnceLock<Mutex<HashMap<Candidate, Option<PathBuf>>>> = OnceLock::new();
+
 pub fn forget_probes() {
     if let Some(cache) = PROBED.get() {
         cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
+    if let Some(cache) = LOCATED.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+fn located(launcher: &Path, args: &[&str]) -> Option<PathBuf> {
+    let key: Candidate = (
+        launcher.to_path_buf(),
+        args.iter().map(|arg| arg.to_string()).collect(),
+    );
+    let cache = LOCATED.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(known) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return known.clone();
+    }
+
+    let answer = launched_python(launcher, args, PROBE_TIMEOUT);
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, answer.clone());
+
+    answer
+}
+
+/// The interpreter a launcher would run, as it names it on stdout.
+fn launched_python(launcher: &Path, args: &[&str], within: Duration) -> Option<PathBuf> {
+    let asked = [
+        args,
+        &["-c", "import sys; sys.stdout.write(sys.executable)"][..],
+    ]
+    .concat();
+    let (out, _) = ask(launcher, &asked, within, LOCATE_CAP)?;
+
+    named_file(&out)
+}
+
+/// A path another program printed, taken only as an absolute path to a file that's there.
+fn named_file(said: &str) -> Option<PathBuf> {
+    let said = said.strip_suffix('\n').unwrap_or(said);
+    let said = said.strip_suffix('\r').unwrap_or(said);
+    if said.is_empty() || said.chars().any(char::is_control) {
+        return None;
+    }
+
+    let path = PathBuf::from(said);
+    (path.is_absolute() && path.is_file()).then_some(path)
 }
 
 fn probed(program: &Path, args: &[&str]) -> bool {
@@ -937,6 +1030,15 @@ fn probed(program: &Path, args: &[&str]) -> bool {
 }
 
 fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
+    let asked = [args, &["--version"][..]].concat();
+    let says = |text: &str| text.trim_start().starts_with("Python 3");
+
+    ask(program, &asked, within, u64::MAX).is_some_and(|(out, err)| says(&out) || says(&err))
+}
+
+/// What a program printed on stdout and stderr, each read to `cap` bytes, when it exits cleanly
+/// within `within`. It runs with nothing on stdin and, on Windows, no console window.
+fn ask(program: &Path, args: &[&str], within: Duration, cap: u64) -> Option<(String, String)> {
     let deadline = Instant::now() + within;
 
     let mut command = Command::new(program);
@@ -944,7 +1046,6 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     crate::env::prepare(&mut command, None);
     command
         .args(args)
-        .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -956,20 +1057,20 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     }
 
     let Ok(mut child) = command.spawn() else {
-        return false;
+        return None;
     };
 
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return false;
+        return None;
     };
     let (sent, output) = mpsc::channel();
     std::thread::spawn(move || {
         let mut out = String::new();
         let mut err = String::new();
-        let _ = stdout.read_to_string(&mut out);
-        let _ = stderr.read_to_string(&mut err);
+        let _ = stdout.take(cap).read_to_string(&mut out);
+        let _ = stderr.take(cap).read_to_string(&mut err);
         let _ = sent.send((out, err));
     });
 
@@ -977,7 +1078,7 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     let Ok((out, err)) = output.recv_timeout(remaining) else {
         let _ = child.kill();
         let _ = child.wait();
-        return false;
+        return None;
     };
 
     let status = loop {
@@ -992,11 +1093,10 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     let Some(status) = status else {
         let _ = child.kill();
         let _ = child.wait();
-        return false;
+        return None;
     };
 
-    let says = |text: &str| text.trim_start().starts_with("Python 3");
-    status.success() && (says(&out) || says(&err))
+    status.success().then_some((out, err))
 }
 
 fn on_path(program: &str, path_var: &OsStr) -> Option<PathBuf> {
@@ -1641,6 +1741,214 @@ mod tests {
 
         forget_probes();
         assert!(probed(&python, &[]));
+    }
+
+    const NONE: [&str; 0] = [];
+
+    #[test]
+    fn a_launcher_hands_over_to_the_python_it_names() {
+        let scratch = Scratch::new("launcher");
+        let package = scratch.0.join("package");
+        let launcher = scratch.file("bin/py");
+        let python = scratch.file("python312/python");
+
+        let probed = std::cell::RefCell::new(Vec::new());
+        let probe = |program: &Path, args: &[&str]| {
+            probed
+                .borrow_mut()
+                .push((program.to_path_buf(), args.len()));
+            true
+        };
+        let named = python.clone();
+        let locate = move |_: &Path, args: &[&str]| {
+            assert_eq!(args, ["-3"]);
+            Some(named.clone())
+        };
+
+        let got = usable(launcher, &["-3"], &package, true, true, &probe, &locate);
+        assert_eq!(
+            got,
+            Some((python.clone(), Vec::new())),
+            "no launcher arguments"
+        );
+        assert_eq!(
+            *probed.borrow(),
+            [(python, 0)],
+            "the named Python is probed itself"
+        );
+    }
+
+    #[test]
+    fn a_launcher_that_names_nothing_usable_passes_to_the_next_alias() {
+        let scratch = Scratch::new("launcher-refused");
+        let package = scratch.0.join("package");
+        let launcher = scratch.file("bin/py");
+        let python = scratch.file("python312/python");
+        let shipped = scratch.file("package/bin/python");
+
+        let yes = |_: &Path, _: &[&str]| true;
+        let no = |_: &Path, _: &[&str]| false;
+        let nothing = |_: &Path, _: &[&str]| None;
+        assert_eq!(
+            usable(
+                launcher.clone(),
+                &["-3"],
+                &package,
+                true,
+                true,
+                &yes,
+                &nothing
+            ),
+            None,
+            "nothing named"
+        );
+
+        let named = python.clone();
+        let names = move |_: &Path, _: &[&str]| Some(named.clone());
+        assert_eq!(
+            usable(launcher.clone(), &["-3"], &package, true, true, &no, &names),
+            None,
+            "named but not a Python 3"
+        );
+
+        // The package's own Python is never run to probe it, even when the launcher names it.
+        let asked = std::cell::Cell::new(false);
+        let watched = |_: &Path, _: &[&str]| {
+            asked.set(true);
+            true
+        };
+        let around = scratch.0.join("python312/../package/bin/python");
+        assert!(
+            !around.starts_with(&package),
+            "only resolving finds it inside"
+        );
+        for named in [shipped, around] {
+            let names_shipped = move |_: &Path, _: &[&str]| Some(named.clone());
+            assert_eq!(
+                usable(
+                    launcher.clone(),
+                    &["-3"],
+                    &package,
+                    true,
+                    true,
+                    &watched,
+                    &names_shipped
+                ),
+                None
+            );
+        }
+        assert!(!asked.get());
+    }
+
+    #[test]
+    fn a_launcher_the_package_ships_is_never_asked() {
+        let scratch = Scratch::new("launcher-own");
+        let package = scratch.0.join("package");
+        let launcher = scratch.file("package/bin/py");
+
+        let refuse = |_: &Path, _: &[&str]| -> bool { panic!("never probed") };
+        let never = |_: &Path, _: &[&str]| -> Option<PathBuf> { panic!("never asked") };
+        assert_eq!(
+            usable(launcher, &["-3"], &package, true, true, &refuse, &never),
+            None
+        );
+    }
+
+    #[test]
+    fn anything_but_the_launcher_is_taken_as_before() {
+        let scratch = Scratch::new("not-launcher");
+        let package = scratch.0.join("package");
+        let python = scratch.file("bin/python3");
+
+        let never =
+            |_: &Path, _: &[&str]| -> Option<PathBuf> { panic!("only a launcher is asked") };
+        let yes = |_: &Path, _: &[&str]| true;
+        let no = |_: &Path, _: &[&str]| false;
+        assert_eq!(
+            usable(python.clone(), &NONE, &package, true, false, &yes, &never),
+            Some((python.clone(), Vec::new()))
+        );
+        assert_eq!(
+            usable(python.clone(), &NONE, &package, true, false, &no, &never),
+            None
+        );
+        assert_eq!(
+            usable(python.clone(), &NONE, &package, false, false, &no, &never),
+            Some((python, Vec::new())),
+            "an unchecked name isn't probed"
+        );
+    }
+
+    #[test]
+    fn a_printed_path_counts_only_as_an_absolute_path_to_a_file() {
+        let scratch = Scratch::new("named-file");
+        let python = scratch.file("python312/python");
+        let text = python.to_str().unwrap();
+
+        assert_eq!(named_file(text), Some(python.clone()));
+        assert_eq!(named_file(&format!("{text}\n")), Some(python.clone()));
+        assert_eq!(named_file(&format!("{text}\r\n")), Some(python.clone()));
+
+        for bad in [
+            String::new(),
+            "python312/python".into(),
+            scratch.0.join("python312").to_str().unwrap().into(),
+            scratch.0.join("missing").to_str().unwrap().into(),
+            format!("{text}\n{text}"),
+            format!("{text}\0"),
+        ] {
+            assert_eq!(named_file(&bad), None, "{bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launcher_is_asked_for_its_python_and_held_to_the_cap() {
+        let scratch = Scratch::runnable("launched");
+        let python = scratch.file("python312/python");
+        let text = python.to_str().unwrap();
+
+        let honest = script(
+            &scratch,
+            "honest/py",
+            &format!(r#"[ "$1 $2" = "-3 -c" ] && printf '%s' '{text}'"#),
+        );
+        let failing = script(
+            &scratch,
+            "failing/py",
+            &format!("printf '%s' '{text}'; exit 1"),
+        );
+        let relative = script(&scratch, "relative/py", "printf 'python312/python'");
+        let flood = script(
+            &scratch,
+            "flood/py",
+            "head -c 300000 /dev/zero | tr '\\0' 'x'",
+        );
+        let hangs = script(&scratch, "hangs/py", "exec sleep 10");
+
+        let within = Duration::from_secs(5);
+        assert_eq!(launched_python(&honest, &["-3"], within), Some(python));
+        assert_eq!(
+            launched_python(&failing, &["-3"], within),
+            None,
+            "a failed run"
+        );
+        assert_eq!(launched_python(&relative, &["-3"], within), None);
+        assert_eq!(
+            launched_python(&flood, &["-3"], within),
+            None,
+            "past the cap"
+        );
+
+        let began = Instant::now();
+        assert_eq!(
+            launched_python(&hangs, &["-3"], Duration::from_millis(200)),
+            None
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "killed at the deadline"
+        );
     }
 
     fn with_panels(panels: &str) -> String {

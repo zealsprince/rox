@@ -4,10 +4,10 @@ palette, so the bars take the theme's accent once rox sends it, and the
 background takes the stage's colour when rox names one. It asks for the
 spectrum too, and draws a row of thin bars from it along the top.
 
-rox starts this program for a render target, hands it a block of shared
-memory as fd 3 and writes one JSON object per line to its stdin. The program
-draws RGBA pixels into one of the block's two slots and prints `f <frame>
-<slot>` on stdout when a frame is whole. The full contract is in
+rox starts this program for a render target, lends it a block of shared
+memory and writes one JSON object per line to its stdin. The program draws
+RGBA pixels into one of the block's two slots and prints `f <frame> <slot>`
+on stdout when a frame is whole. The full contract is in
 docs/03-implementation/11-renderers.md.
 
 `hello` says where the picture is shown. As the backdrop it sits behind the
@@ -18,20 +18,25 @@ size and says what size to draw at: in `hello`, then in a `size` line each
 time the box it fills settles at another. Each frame is drawn at the newest
 size, packed into the start of its slot, and the slot's size words say it.
 
-The fd handoff is Unix only. On Windows rox hands over a section handle
-instead, which Python's mmap can't map, so this example exits there.
+On Linux and macOS the block is fd 3, named in the environment, and mmap
+maps it. On Windows rox lends a section handle instead, named in `hello`, and
+`map_section` maps it through ctypes. That and `clock_ns` are all that
+differ, and the Windows path has never been run.
 """
 
+import ctypes
 import json
 import mmap
 import os
-import select
+import queue
 import struct
 import sys
+import threading
 import time
 
 FPS = 30
 HEADER = 4096  # the first slot starts here
+PAGE = 4096  # each slot's length is a whole number of these
 PIXELS = 64  # a frame's pixels start this far into its slot
 COLOURS = [(255, 179, 0), (0, 200, 170), (230, 70, 120), (110, 140, 255)]
 BACKGROUND = bytes((18, 18, 24, 255))
@@ -39,40 +44,110 @@ TRACK = bytes((40, 40, 52, 255))
 SPECTRUM_BARS = 64  # each the louder of two of the spectrum's 128 log bins
 FALL = 0.85  # how much of a spectrum bar is left a frame later, if it drops
 
+# MapViewOfFile's access. rox lends the block with map read and map write and
+# the spectrum with map read alone, and asking for more than that fails.
+FILE_MAP_WRITE = 0x0002  # a view to read and write
+FILE_MAP_READ = 0x0004  # a view to read
+
 
 def fail(why):
     print(f"bars: {why}", file=sys.stderr)  # stderr goes to rox's log
     sys.exit(1)
 
 
-if "ROX_FRAMES_FD" not in os.environ:
-    fail("no ROX_FRAMES_FD: this example maps fd 3 and runs on Linux and macOS only")
+def block_bytes(width, height):
+    """The block's length at that size: the header, then two slots, each the
+    pixels and the 64 bytes before them, rounded up to a page."""
+    slot = -(-(PIXELS + width * height * 4) // PAGE) * PAGE
+    return HEADER + 2 * slot
 
-# The block's size. The size to draw at comes in hello, and can be smaller.
-frames_width = int(os.environ["ROX_FRAMES_WIDTH"])
-frames_height = int(os.environ["ROX_FRAMES_HEIGHT"])
-width, height = frames_width, frames_height
 
-# rox made the block and sized it. Length 0 maps all of it, read and write.
-mem = mmap.mmap(int(os.environ["ROX_FRAMES_FD"]), 0)
+def lent(hello, frames_width, frames_height):
+    """The frame block, and the spectrum or None, as buffers that slice,
+    pack and unpack the same on every platform."""
+    if sys.platform == "win32":
+        frames = map_section(hello.get("handle"), FILE_MAP_WRITE, block_bytes(frames_width, frames_height))
+        spectrum = None
+        if "spectrum" in hello:
+            spectrum = map_section(hello["spectrum"].get("handle"), FILE_MAP_READ, hello["spectrum"]["bytes"])
+        return frames, spectrum
 
-# The header says what rox made. Trust nothing that doesn't match.
-magic, version, w, h, stride, slots, slot_bytes = struct.unpack_from("<4sIIIIIQ", mem, 0)
-if (magic, version, w, h, stride, slots) != (b"RXF1", 1, frames_width, frames_height, frames_width * 4, 2):
-    fail("the mapping's header isn't the one this example knows")
-if len(mem) != HEADER + 2 * slot_bytes:
-    fail("the mapping isn't the size its header says")
+    if "ROX_FRAMES_FD" not in os.environ:
+        fail("no ROX_FRAMES_FD: rox lends the block as an fd on Linux and macOS")
 
-# The spectrum, lent only when the approved manifest asks for it. rox writes
-# it and this end can only read it.
-spectrum = None
-if "ROX_SPECTRUM_FD" in os.environ:
-    spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
-    magic, version = struct.unpack_from("<4sI", spectrum, 0)
-    (log_bins,) = struct.unpack_from("<I", spectrum, 36)
-    (log_at,) = struct.unpack_from("<I", spectrum, 64)
-    if magic != b"RXS1" or version < 1 or log_bins != 2 * SPECTRUM_BARS:
-        fail("the spectrum's header isn't the one this example knows")
+    # rox made the block and sized it. Length 0 maps all of it, read and write.
+    frames = mmap.mmap(int(os.environ["ROX_FRAMES_FD"]), 0)
+
+    # The spectrum, lent only when the approved manifest asks for it. rox
+    # writes it and this end can only read it.
+    spectrum = None
+    if "ROX_SPECTRUM_FD" in os.environ:
+        spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
+    return frames, spectrum
+
+
+def map_section(handle, access, length):
+    """A view of a section rox duplicated into this process. Windows only."""
+    if not handle:
+        fail("hello names no handle to map")
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    map_view = kernel32.MapViewOfFile
+    # HANDLE, DWORD, DWORD, DWORD, SIZE_T, returning a pointer. Left to
+    # ctypes' default of int, a 64-bit address would come back cut in half.
+    map_view.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+    map_view.restype = ctypes.c_void_p
+
+    address = map_view(handle, access, 0, 0, length)
+    if not address:
+        fail(f"MapViewOfFile of handle {handle} for {length} bytes failed: GetLastError {ctypes.get_last_error()}")
+    return memory_at(address, length)
+
+
+def memory_at(address, length):
+    """`length` bytes at `address` as a memoryview, which slices, packs and
+    has a length the way an mmap does."""
+    # ctypes calls its bytes "<B", and a memoryview takes slice assignment
+    # only as plain "B".
+    return memoryview((ctypes.c_ubyte * length).from_address(address)).cast("B")
+
+
+def clock_ns():
+    """The clock rox reads in `stamp_ns`: CLOCK_MONOTONIC on Unix, and on
+    Windows, which has no CLOCK_MONOTONIC, the system clock since the epoch."""
+    if sys.platform == "win32":
+        return time.time_ns()
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+def read_lines():
+    """A queue that rox's lines arrive on, then None once stdin closes. A
+    thread reads them, since select can't wait on a pipe on Windows and a
+    queue waits with a timeout everywhere."""
+    lines = queue.Queue()
+
+    def read():
+        for line in sys.stdin.buffer:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    return lines
+
+
+def waiting(lines, wait):
+    """Every line that came in, once the first does or `wait` seconds pass.
+    A wait of None waits as long as it takes."""
+    try:
+        got = [lines.get(timeout=wait)]
+    except queue.Empty:
+        return []
+
+    while True:
+        try:
+            got.append(lines.get_nowait())
+        except queue.Empty:
+            return got
 
 
 def read_spectrum():
@@ -152,38 +227,61 @@ def publish(n, pixels):
     # Odd first: rox throws away any copy it makes from here on.
     struct.pack_into("<Q", mem, base, 2 * n + 1)
     mem[base + PIXELS : base + PIXELS + len(pixels)] = pixels
-    stamp = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-    struct.pack_into("<QII", mem, base + 8, stamp, width, height)
+    struct.pack_into("<QII", mem, base + 8, clock_ns(), width, height)
     # Even last: the slot holds one whole frame again.
     struct.pack_into("<Q", mem, base, 2 * n + 2)
 
-    sys.stdout.write(f"f {n} {slot}\n")
-    sys.stdout.flush()
+    # Bytes, so the line is the same everywhere. Windows' text stdout writes
+    # "\n" as "\r\n", which rox takes too.
+    sys.stdout.buffer.write(b"f %d %d\n" % (n, slot))
+    sys.stdout.buffer.flush()
 
 
-levels, position, playing = [], 0.0, False
-pointer, pressed, paused = None, False, False
-backdrop = False  # hello's host; a missing or unknown one is a panel
-accent = None  # the theme's, once a palette line comes
-background = BACKGROUND  # the stage's, while a palette line names one
-bands = [0.0] * SPECTRUM_BARS if spectrum else None
-pending = b""
-frame = 0
-due = time.monotonic()
+if __name__ == "__main__":
+    lines = read_lines()
 
-while True:
-    # Wait for a line or the next frame, whichever comes first. Paused, only
-    # a line can wake it. select says stdin has bytes, so os.read never blocks.
-    wait = None if paused else max(due - time.monotonic(), 0.0)
-    if select.select([0], [], [], wait)[0]:
-        chunk = os.read(0, 65536)
-        if not chunk:
-            sys.exit(0)  # stdin closed: rox wants this renderer gone
+    # hello is always the first line. On Windows it names what rox lent.
+    first = lines.get()
+    if first is None:
+        sys.exit(0)
+    hello = json.loads(first)
 
-        # A line can be longer than one read, so keep the tail for next time.
-        pending += chunk
-        *lines, pending = pending.split(b"\n")
-        for line in lines:
+    # The block's size. The size to draw at comes in hello, and can be smaller.
+    frames_width = int(os.environ["ROX_FRAMES_WIDTH"])
+    frames_height = int(os.environ["ROX_FRAMES_HEIGHT"])
+    width, height = frames_width, frames_height
+
+    mem, spectrum = lent(hello, frames_width, frames_height)
+
+    # The header says what rox made. Trust nothing that doesn't match.
+    magic, version, w, h, stride, slots, slot_bytes = struct.unpack_from("<4sIIIIIQ", mem, 0)
+    if (magic, version, w, h, stride, slots) != (b"RXF1", 1, frames_width, frames_height, frames_width * 4, 2):
+        fail("the mapping's header isn't the one this example knows")
+    if len(mem) != HEADER + 2 * slot_bytes:
+        fail("the mapping isn't the size its header says")
+
+    if spectrum:
+        magic, version = struct.unpack_from("<4sI", spectrum, 0)
+        (log_bins,) = struct.unpack_from("<I", spectrum, 36)
+        (log_at,) = struct.unpack_from("<I", spectrum, 64)
+        if magic != b"RXS1" or version < 1 or log_bins != 2 * SPECTRUM_BARS:
+            fail("the spectrum's header isn't the one this example knows")
+
+    levels, position, playing = [], 0.0, False
+    pointer, pressed, paused = None, False, False
+    backdrop = False  # hello's host; a missing or unknown one is a panel
+    accent = None  # the theme's, once a palette line comes
+    background = BACKGROUND  # the stage's, while a palette line names one
+    bands = [0.0] * SPECTRUM_BARS if spectrum else None
+    frame = 0
+    due = time.monotonic()
+
+    received = [first]  # hello goes through the loop like any other line
+    while True:
+        for line in received:
+            if line is None:
+                sys.exit(0)  # stdin closed: rox wants this renderer gone
+
             message = json.loads(line)
             if "hello" in message or "size" in message:
                 # The size to draw at, never past the block.
@@ -212,17 +310,20 @@ while True:
                     pressed = {"down": True, "up": False}.get(event["kind"], pressed)
             # a line this doesn't know is skipped
 
-    now = time.monotonic()
-    if paused or now < due:
-        continue
+        now = time.monotonic()
+        if not paused and now >= due:
+            if spectrum:
+                row = read_spectrum()
+                if row:
+                    # Raw each write, so the bars fall back slowly on their own.
+                    pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
+                    bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
 
-    if spectrum:
-        row = read_spectrum()
-        if row:
-            # Raw each write, so the bars fall back slowly on their own.
-            pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
-            bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
+            publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop))
+            frame += 1
+            due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up
 
-    publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop))
-    frame += 1
-    due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up
+        # Wait for a line or the next frame, whichever comes first. Paused,
+        # only a line can wake it.
+        wait = None if paused else max(due - time.monotonic(), 0.0)
+        received = waiting(lines, wait)

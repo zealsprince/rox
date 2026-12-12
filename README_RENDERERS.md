@@ -135,7 +135,9 @@ your system is, and why.
 
 [`examples/renderers`](examples/renderers/) has two to copy, and a test renderer.
 [`bars`](examples/renderers/bars/) is one Python file on the standard library: a bar for
-each signal, a row of thin bars from the spectrum, the theme's accent. Start there.
+each signal, a row of thin bars from the spectrum, the theme's accent. Start there. It
+maps the shared memory with `mmap` on Linux and macOS and through `ctypes` on Windows,
+where it has never been run.
 [`plasma`](examples/renderers/plasma/) is a Rust program on rox's own `rox-frames` crate,
 with settings a target lets the user change. [`swatch`](examples/renderers/swatch/) fills
 its target with one colour that turns through the hues, drawn into the GPU texture rox

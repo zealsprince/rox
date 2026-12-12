@@ -42,9 +42,10 @@ A canvas takes it too: with Window > Design Mode on, right-click the empty stage
 press the plus in the canvas inspector's header, and pick Add Render Target > Bars.
 
 Python 3.7 or later has to be on PATH as `python3` or `python`, or as `py` on Windows.
-The example runs on Linux and macOS. On Windows rox hands a renderer a section handle
-rather than a file descriptor, and Python's `mmap` can't map one, so it logs that and
-exits.
+On Linux and macOS rox lends the shared memory as a file descriptor and `mmap` maps it.
+On Windows rox lends a section handle, named in `hello`, and `map_section` maps it
+through `ctypes`. That and the clock a frame is stamped with are all that differ, and
+the Windows path has never been run.
 
 ## Making it yours
 

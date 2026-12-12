@@ -434,7 +434,8 @@ On Windows, `python3` tries `py -3`, then `python3`, then `python`. Elsewhere it
 `python3`, then `python`.
 rox runs each candidate with `--version` and keeps it only if it prints a Python 3
 line within a few seconds, which skips the Microsoft Store's placeholder and rules
-out a `python` that's actually Python 2. `node` tries `node` with no version check.
+out a `python` that's actually Python 2. The `py` launcher is asked which Python it
+would run, and rox starts that Python directly, checked the same way. `node` tries `node` with no version check.
 Any other name is looked up as written, with Windows' executable extensions tried
 after the bare name. The path has to be a plain relative path to a file in the
 folder.

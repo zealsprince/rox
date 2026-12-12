@@ -868,10 +868,12 @@ def parse_announce(line):
     """`f <n> <slot>`, `t <n>` or `t <n> <w> <h>` as rox reads them
     (`parse_announce`, `parse_texture_announce` and
     `parse_sized_texture_announce` in lib.rs): at most ANNOUNCE_MAX bytes with
-    the newline, digits and nothing else."""
+    the ending, digits and nothing else. The ending is `\\n`, or the `\\r\\n` a
+    text-mode stdout writes on Windows (`body`)."""
     if len(line) > ANNOUNCE_MAX:
         return None
     body = line[:-1] if line.endswith(b"\n") else line
+    body = body[:-1] if body.endswith(b"\r") else body
     parts = body.split(b" ")
     digits = lambda b: b != b"" and all(48 <= c <= 57 for c in b)
     if len(parts) == 3 and parts[0] == b"f" and digits(parts[1]) and parts[2] in (b"0", b"1"):
@@ -992,7 +994,7 @@ def run(args):
                 announced.put(parsed)
             else:
                 report.other_lines += 1
-                if line == b"ready\n":
+                if line in (b"ready\n", b"ready\r\n"):
                     ready.set()
 
     def read_stderr():
@@ -1000,8 +1002,9 @@ def run(args):
             text = line[:STDERR_LINE].decode("utf-8", "replace").rstrip("\n")
             print(f"renderer: {text}", file=sys.stderr)
 
-    threading.Thread(target=read_stdout, daemon=True).start()
-    threading.Thread(target=read_stderr, daemon=True).start()
+    readers = [threading.Thread(target=read, daemon=True) for read in (read_stdout, read_stderr)]
+    for reader in readers:
+        reader.start()
 
     stdin = process.stdin.fileno()
     os.set_blocking(stdin, False)
@@ -1206,6 +1209,13 @@ def run(args):
             pass
         process.wait()
     report.exit = process.returncode
+
+    # Each reader ends at its pipe's end, and only then is the pipe closed: one
+    # still reading, under a child that outlived the renderer, keeps it.
+    for reader, pipe in zip(readers, (process.stdout, process.stderr)):
+        reader.join(timeout=1)
+        if not reader.is_alive():
+            pipe.close()
     return report, time.monotonic() - started, running_time
 
 

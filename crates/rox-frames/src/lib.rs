@@ -61,12 +61,18 @@ impl std::error::Error for Error {
     }
 }
 
-pub fn parse_announce(line: &[u8]) -> Option<(u64, u32)> {
+/// A renderer's line without its ending: `\n`, or the `\r\n` a text-mode stdout writes on Windows.
+fn body(line: &[u8]) -> Option<&[u8]> {
     if line.len() > ANNOUNCE_MAX {
         return None;
     }
 
     let line = line.strip_suffix(b"\n").unwrap_or(line);
+    Some(line.strip_suffix(b"\r").unwrap_or(line))
+}
+
+pub fn parse_announce(line: &[u8]) -> Option<(u64, u32)> {
+    let line = body(line)?;
     let rest = line.strip_prefix(b"f ")?;
     let space = rest.iter().position(|&b| b == b' ')?;
     let (frame, slot) = (&rest[..space], &rest[space + 1..]);
@@ -83,20 +89,12 @@ pub fn parse_announce(line: &[u8]) -> Option<(u64, u32)> {
 
 /// rox reads nothing from it but the word: the frame number is the renderer's.
 pub fn parse_texture_announce(line: &[u8]) -> Option<u64> {
-    if line.len() > ANNOUNCE_MAX {
-        return None;
-    }
-
-    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    let line = body(line)?;
     frame_number(line.strip_prefix(b"t ")?)
 }
 
 pub fn parse_sized_texture_announce(line: &[u8]) -> Option<(u64, u32, u32)> {
-    if line.len() > ANNOUNCE_MAX {
-        return None;
-    }
-
-    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    let line = body(line)?;
     let mut words = line.strip_prefix(b"t ")?.split(|&b| b == b' ');
     let frame = frame_number(words.next()?)?;
     let width = u32::try_from(frame_number(words.next()?)?).ok()?;
@@ -179,7 +177,6 @@ mod tests {
             b"f 12  0",
             b"f  12 0",
             b"f 18446744073709551616 0",
-            b"f 12 0\r\n",
             b"g 12 0",
             b"f 12",
             b"",
@@ -216,7 +213,6 @@ mod tests {
             b"t 12 ",
             b"t 1x",
             b"t 18446744073709551616",
-            b"t 12\r\n",
             b"T 12",
             b"t",
             b"t ",
@@ -254,7 +250,6 @@ mod tests {
             b"t 12 1600  896",
             b"t 12 +1600 896",
             b"t 12 4294967296 896",
-            b"t 12 1600 896\r\n",
             b"f 12 1600 896",
             b"t 12 1600 896 ",
         ] {
@@ -269,5 +264,24 @@ mod tests {
         let sized = b"t 12 1600 896\n";
         assert_eq!(parse_texture_announce(sized), None);
         assert_eq!(parse_announce(sized), None);
+    }
+
+    #[test]
+    fn a_line_may_end_with_a_carriage_return_before_its_newline() {
+        assert_eq!(parse_announce(b"f 12 1\r\n"), Some((12, 1)));
+        assert_eq!(parse_texture_announce(b"t 7\r\n"), Some(7));
+        assert_eq!(
+            parse_sized_texture_announce(b"t 7 640 360\r\n"),
+            Some((7, 640, 360))
+        );
+
+        for inside in [
+            &b"f\r12 1\n"[..],
+            b"f 12\r 1\n",
+            b"f 12 1\r\r\n",
+            b"f 12 1\n\r",
+        ] {
+            assert_eq!(parse_announce(inside), None, "{inside:?}");
+        }
     }
 }

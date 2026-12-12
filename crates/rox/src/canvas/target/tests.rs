@@ -819,6 +819,24 @@ fn the_newest_announce_wins() {
 }
 
 #[test]
+fn an_announce_ended_crlf_is_taken() {
+    let rig = Rig::new(slow());
+    let mut fake = rig.session();
+
+    // What a text-mode stdout on Windows writes for "f 0 1\n".
+    fake.writer.frame(0, pattern(1));
+    fake.writer.frame(1, pattern(2));
+    fake.announce("f 0 1\r\n");
+
+    until("a frame", || rig.peek().is_some());
+
+    let frame = rig.peek().unwrap();
+    assert!(frame.rgba8.iter().all(|&b| b == 2), "slot 1's pixels");
+
+    rig.finish();
+}
+
+#[test]
 fn no_copy_is_made_until_the_last_is_taken() {
     let rig = Rig::new(slow());
     let mut fake = rig.session();

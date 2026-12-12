@@ -1187,6 +1187,20 @@ mod tests {
     }
 
     #[test]
+    fn a_line_ended_crlf_still_answers() {
+        // JSON takes a `\r` as whitespace, so the one a text-mode stdout on Windows leaves before
+        // the `\n` reads as nothing.
+        let inbound = parse_line(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":1}\r");
+        assert_eq!(
+            inbound,
+            Inbound::Answer {
+                id: 3,
+                result: Ok(Value::from(1))
+            }
+        );
+    }
+
+    #[test]
     fn neither_result_nor_error_is_the_plugins_error() {
         let inbound = parse_line(br#"{"jsonrpc":"2.0","id":3}"#);
         assert!(matches!(

@@ -195,7 +195,6 @@ enum Tab {
     Workspaces,
     Renderers,
     Plugins,
-    Objects,
     Updates,
 }
 
@@ -205,7 +204,6 @@ impl Tab {
             Kind::Workspace => Some(Tab::Workspaces),
             Kind::Renderer => Some(Tab::Renderers),
             Kind::Plugin => Some(Tab::Plugins),
-            Kind::Object => Some(Tab::Objects),
             Kind::Unknown => None,
         }
     }
@@ -215,14 +213,13 @@ impl Tab {
             Tab::Workspaces => rox_i18n::t!("addons-tab-workspaces"),
             Tab::Renderers => rox_i18n::t!("addons-tab-renderers"),
             Tab::Plugins => rox_i18n::t!("addons-tab-plugins"),
-            Tab::Objects => rox_i18n::t!("addons-tab-objects"),
             Tab::Updates => rox_i18n::t!("addons-tab-updates"),
         }
     }
 }
 
 fn tabs(updates: usize) -> Vec<Tab> {
-    let mut tabs = vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins, Tab::Objects];
+    let mut tabs = vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins];
     if updates > 0 {
         tabs.push(Tab::Updates);
     }
@@ -589,7 +586,7 @@ fn kind_icon(kind: Kind) -> &'static str {
         Kind::Workspace => icons::APP_WINDOW,
         Kind::Renderer => icons::MONITOR_PLAY,
         Kind::Plugin => icons::PLUG,
-        Kind::Object | Kind::Unknown => icons::LAYERS,
+        Kind::Unknown => icons::LAYERS,
     }
 }
 
@@ -598,7 +595,8 @@ pub(crate) fn kind_label(kind: Kind) -> SharedString {
         Kind::Workspace => rox_i18n::t!("addons-kind-workspace"),
         Kind::Renderer => rox_i18n::t!("addons-kind-renderer"),
         Kind::Plugin => rox_i18n::t!("addons-kind-plugin"),
-        Kind::Object | Kind::Unknown => rox_i18n::t!("addons-kind-object"),
+        // The index drops a kind this build doesn't know, so no listed entry has one.
+        Kind::Unknown => SharedString::default(),
     }
 }
 
@@ -617,7 +615,6 @@ enum Card {
 enum Outcome {
     Failed(SharedString),
     Quiet,
-    ObjectUpdated,
 }
 
 // ── The window ──
@@ -1108,14 +1105,6 @@ impl AddonsWindow {
         self.outcome = None;
         self.cancelled = None;
 
-        let object_update = self
-            .entry(&id)
-            .is_some_and(|entry| entry.kind == Kind::Object)
-            && self
-                .listing
-                .as_ref()
-                .is_some_and(|listing| listing.updates.contains(&id));
-
         let installing = addons::install(&id, choice, cx);
         self.poll_install(cx);
         cx.notify();
@@ -1135,8 +1124,8 @@ impl AddonsWindow {
                         }
                         this.keep_tab(cx);
 
-                        if let Some(said) = settled(object_update, quiet) {
-                            this.outcome = Some((id, said));
+                        if quiet {
+                            this.outcome = Some((id, Outcome::Quiet));
                         }
                     }
 
@@ -1824,11 +1813,6 @@ impl AddonsWindow {
                         }))
                 };
 
-                let explained = match entry.kind {
-                    Kind::Object => rox_i18n::t!("addons-update-choice-object"),
-                    _ => rox_i18n::t!("addons-update-choice-workspace"),
-                };
-
                 column = column
                     .child(
                         div()
@@ -1852,7 +1836,7 @@ impl AddonsWindow {
                         div()
                             .text_xs()
                             .text_color(palette::text_muted())
-                            .child(explained),
+                            .child(rox_i18n::t!("addons-update-choice-workspace")),
                     );
                 column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
             }
@@ -1932,12 +1916,6 @@ impl AddonsWindow {
                     .text_xs()
                     .text_color(palette::text_muted())
                     .child(rox_i18n::t!("addons-installed-quiet")),
-            ),
-            Some((key, Outcome::ObjectUpdated)) if *key == entry.key => column.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("addons-object-updated")),
             ),
             _ => column,
         }
@@ -2142,16 +2120,6 @@ impl AddonsWindow {
                             .child(value),
                     )
             }))
-    }
-}
-
-fn settled(object_update: bool, quiet: bool) -> Option<Outcome> {
-    if quiet {
-        Some(Outcome::Quiet)
-    } else if object_update {
-        Some(Outcome::ObjectUpdated)
-    } else {
-        None
     }
 }
 

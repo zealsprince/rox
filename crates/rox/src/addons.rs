@@ -12,7 +12,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use rox_core::settings::{self, WorkspaceBundle, roxo, roxw};
+use rox_core::settings::{self, WorkspaceBundle, roxw};
 use rox_net::download::{self, Failure, Progress};
 use rox_net::sources::addons::{self as wire, Index, Kind, Origin, Record, Summary};
 use rox_panel_api::panel;
@@ -748,7 +748,6 @@ pub(crate) fn cancel(cx: &mut App) {
 enum Stored {
     Workspace(Box<WorkspaceBundle>, Option<Update>),
     Plugin(String, rox_plugins::Kind),
-    Object(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1010,20 +1009,6 @@ fn store(
             ))
         }
 
-        Kind::Object => {
-            if let Some(into) = into {
-                let name = crate::objects::replace(file, into)?;
-                log::info!("addons: replaced {}", into.display());
-
-                return Ok((Stored::Object(name), into.to_path_buf()));
-            }
-
-            let name = crate::objects::install(file)?;
-            let path = roxo::objects_dir().join(format!("{name}.{}", roxo::EXT));
-
-            Ok((Stored::Object(name), path))
-        }
-
         Kind::Unknown => Err("that kind of package doesn't install".into()),
     }
 }
@@ -1036,9 +1021,8 @@ fn replaceable(record: &Installed, kind: Kind) -> Result<PathBuf, String> {
 fn replaceable_in(data: &Path, record: &Installed, kind: Kind) -> Result<PathBuf, String> {
     let (folder, ext) = match kind {
         Kind::Workspace => ("workspaces", roxw::EXT),
-        Kind::Object => ("objects", roxo::EXT),
         Kind::Plugin | Kind::Renderer | Kind::Unknown => {
-            return Err("only a workspace or an object asks".into());
+            return Err("only a workspace's file is written over".into());
         }
     };
     if record.kind != kind {
@@ -1136,25 +1120,6 @@ fn offer(stored: Stored, cx: &mut App) {
                     rox_i18n::t!("settings-plugins-installed", name = name),
                 )
                 .show(window, cx);
-            });
-        }
-
-        Stored::Object(name) => {
-            crate::workspace::with_front_workspace(cx, move |ws, window, cx| {
-                window.activate_window();
-                match crate::objects::canvas_for(ws, cx) {
-                    // Outside this update: placing reaches into the workspace, and gpui panics.
-                    Some(canvas) => window.defer(cx, move |window, cx| {
-                        canvas.update(cx, |canvas, cx| {
-                            crate::objects::offer(canvas, &name, window, cx)
-                        })
-                    }),
-                    None => Toast::new(
-                        panel::Tone::Info,
-                        rox_i18n::t!("canvas-object-needs-canvas", name = name.as_str()),
-                    )
-                    .show(window, cx),
-                }
             });
         }
     }
@@ -1589,16 +1554,15 @@ mod tests {
         for choice in [Choice::KeepBoth, Choice::Replace] {
             assert!(goes_over(choice, Kind::Workspace), "{choice:?}");
         }
-        assert!(goes_over(Choice::Replace, Kind::Object));
-        assert!(!goes_over(Choice::KeepBoth, Kind::Object));
+        assert!(goes_over(Choice::Replace, Kind::Plugin));
         assert!(!goes_over(Choice::KeepBoth, Kind::Plugin));
     }
 
     #[test]
     fn the_page_marks_each_installed_workspace_and_its_pending_update() {
         let index = index(&[("moved", NEW, "1.0.0"), ("same", OLD, "1.0.0")]);
-        let lamp = record("lamp", Kind::Object, "objects/Lamp.roxo");
-        let installed = [installed("moved", OLD), installed("same", OLD), lamp];
+        let hello = record("hello", Kind::Plugin, "plugins/hello.roxp");
+        let installed = [installed("moved", OLD), installed("same", OLD), hello];
 
         assert_eq!(
             marks_in(&installed, Some(&index), CURRENT, ""),
@@ -1618,20 +1582,16 @@ mod tests {
     }
 
     #[test]
-    fn an_update_of_an_object_asks_and_a_workspace_or_a_plugin_doesnt() {
+    fn an_update_of_a_workspace_or_a_plugin_doesnt_ask() {
         let tmp = tempfile::tempdir().unwrap();
         let data = scratch(&tmp, "asks");
         std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
-        std::fs::write(data.join("objects/Lamp.roxo"), b"saved").unwrap();
 
         let installed = [
             record("look", Kind::Workspace, "workspaces/Look.roxw"),
-            record("lamp", Kind::Object, "objects/Lamp.roxo"),
             record("hello", Kind::Plugin, "plugins/hello.roxp"),
-            record("gone", Kind::Workspace, "workspaces/Gone.roxw"),
+            record("bars", Kind::Renderer, "renderers/bars.roxr"),
         ];
-
-        assert!(asks_in(&data, &package("lamp", "object", NEW), &installed));
 
         assert!(!asks_in(
             &data,
@@ -1645,13 +1605,39 @@ mod tests {
             &installed
         ));
 
-        let gone = record("gone", Kind::Object, "objects/Gone.roxo");
-        let installed = [installed.as_slice(), &[gone]].concat();
-        assert!(!asks_in(&data, &package("lamp", "object", OLD), &installed));
-        assert!(!asks_in(&data, &package("new", "object", NEW), &installed));
-        assert!(!asks_in(&data, &package("gone", "object", NEW), &installed));
+        assert!(!asks_in(
+            &data,
+            &package("bars", "renderer", NEW),
+            &installed
+        ));
 
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_object_on_record_from_before_still_lets_the_record_load() {
+        let text = format!(
+            r#"{{"checked_at": 7, "installed": [
+                {{"id": "lamp", "kind": "object", "sha256": "{OLD}", "file": "objects/Lamp.roxo"}},
+                {{"id": "look", "kind": "workspace", "sha256": "{OLD}", "file": "workspaces/look.roxw"}}
+            ], "dismissed": [{{"id": "lamp", "kind": "object", "sha256": "{NEW}"}}]}}"#
+        );
+        let mut installs: Installs = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(installs.installed.len(), 2);
+        assert_eq!(installs.installed[0].kind, Kind::Unknown);
+        assert_eq!(installs.installed[1], installed("look", OLD));
+
+        let index = index(&[("lamp", NEW, "1.0.0"), ("look", NEW, "1.0.0")]);
+        assert_eq!(
+            ids(&updates_in(&index, &installs.installed, CURRENT, "")),
+            vec!["look"]
+        );
+        assert_eq!(
+            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            vec![offered("look", NEW)]
+        );
+        assert!(installs.dismissed.is_empty());
     }
 
     #[test]
@@ -1670,14 +1656,6 @@ mod tests {
                 Kind::Workspace
             ),
             Ok(data.join("workspaces/Look.roxw"))
-        );
-        assert_eq!(
-            replaceable_in(
-                &data,
-                &record("lamp", Kind::Object, "objects/Lamp.roxo"),
-                Kind::Object
-            ),
-            Ok(data.join("objects/Lamp.roxo"))
         );
 
         let outside = data.join("settings.json").display().to_string();
@@ -1703,8 +1681,8 @@ mod tests {
             );
         }
 
-        let lamp = record("lamp", Kind::Workspace, "objects/Lamp.roxo");
-        assert!(replaceable_in(&data, &lamp, Kind::Object).is_err());
+        let other = record("look", Kind::Plugin, "workspaces/Look.roxw");
+        assert!(replaceable_in(&data, &other, Kind::Workspace).is_err());
         let hello = record("hello", Kind::Plugin, "plugins/hello.roxp");
         assert!(replaceable_in(&data, &hello, Kind::Plugin).is_err());
 

@@ -290,14 +290,11 @@ index and answers its packages, with a reason for every entry it refused under
 `dropped`. `install` takes a package id from the cached index, downloads and verifies
 the file, then hands it to the same import or install that file takes from disk, and
 answers the record it kept once the file is stored. It applies and switches on
-nothing: the apply confirm, the Plugins page or an object's place follows in the front
-window, as it would for a double-click, so an object with nothing to review is placed
-at once and one with something to review shows the place confirm. An update of an
-object is offered the same way, as a new copy. With `"replace": true`, an update of a
-workspace or an object does what the Add-ons window's Replace does: the new file goes
-over the one the record names and keeps its name. A record naming anything but a plain
-file in that kind's folder keeps both instead, and the log says why. Without it, an
-update keeps both, as Keep Both does. `updates` lists the packages on record whose
+nothing: the apply confirm or the Plugins page follows in the front window, as it
+would for a double-click. An update of a workspace goes over the file the record names
+and keeps its name, with or without `"replace": true`. A record naming anything but a
+plain file in the workspaces folder keeps both instead, and the log says why. An id of
+a kind Add-ons doesn't list, `object/<id>` included, is refused. `updates` lists the packages on record whose
 index hash has moved, including one whose file was deleted by hand, with `asks` true
 where the window offers Replace and Keep Both. `chip` answers how many of those the
 menubar's updates chip shows (the ones not dismissed), and `cancel` stops the install

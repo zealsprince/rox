@@ -1,15 +1,5 @@
 use super::*;
 
-#[test]
-fn an_object_update_says_it_was_offered_like_an_install() {
-    assert!(matches!(settled(true, false), Some(Outcome::ObjectUpdated)));
-
-    assert!(settled(false, false).is_none());
-
-    assert!(matches!(settled(true, true), Some(Outcome::Quiet)));
-    assert!(matches!(settled(false, true), Some(Outcome::Quiet)));
-}
-
 fn summary(id: &str, kind: &str, fields: serde_json::Value) -> Summary {
     let mut value = serde_json::json!({
         "id": id,
@@ -60,17 +50,14 @@ fn search_matches_name_author_summary_and_tags() {
 #[test]
 fn the_updates_tab_hides_when_there_are_none() {
     assert!(!tabs(0).contains(&Tab::Updates));
-    assert_eq!(
-        tabs(0),
-        vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins, Tab::Objects]
-    );
+    assert_eq!(tabs(0), vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins]);
     assert_eq!(tabs(2).last(), Some(&Tab::Updates));
 
-    let lamp = entry(&summary("lamp", "object", serde_json::json!({})));
-    let updates: HashSet<String> = ["object/lamp".to_string()].into();
-    assert!(in_tab(&lamp, Tab::Updates, &updates));
-    assert!(in_tab(&lamp, Tab::Objects, &updates));
-    assert!(!in_tab(&lamp, Tab::Updates, &HashSet::new()));
+    let tones = entry(&summary("tones", "plugin", serde_json::json!({})));
+    let updates: HashSet<String> = ["plugin/tones".to_string()].into();
+    assert!(in_tab(&tones, Tab::Updates, &updates));
+    assert!(in_tab(&tones, Tab::Plugins, &updates));
+    assert!(!in_tab(&tones, Tab::Updates, &HashSet::new()));
 }
 
 fn named(link: &str) -> Option<String> {
@@ -90,10 +77,6 @@ fn a_link_opens_on_its_kind_and_id() {
     assert_eq!(
         named("rox://install/renderer/zealsprince-aero").as_deref(),
         Some("renderer/zealsprince-aero")
-    );
-    assert_eq!(
-        named("rox://install/object/lamp").as_deref(),
-        Some("object/lamp")
     );
 }
 
@@ -160,6 +143,7 @@ fn a_link_with_a_bad_kind_or_id_is_dropped() {
         "rox://install/renderer/über",
         "rox://install/theme/aurora",
         "rox://install/unknown/aurora",
+        "rox://install/object/lamp",
         "rox://install/Renderer/aurora",
         &format!("rox://install/renderer/{}", "a".repeat(65)),
     ] {

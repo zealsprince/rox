@@ -24,7 +24,7 @@ depths and move with the music. One canvas can be the whole window.
 reference shots should be reproducible, and a theme should be something a person can
 share, not a config only its author understands. A whole look travels as one file with
 its images and fonts inside, and one piece of a canvas can travel on its own. Add-ons
-lists what other people shared, and installing from it shows what a thing holds before
+lists the workspaces, renderers and plugins other people shared, and installing from it shows what a thing holds before
 anything applies.
 
 **You tag like Foobar taught you.** Select a run of tracks, batch-edit fields, fix a

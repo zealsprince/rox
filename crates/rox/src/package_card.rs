@@ -621,7 +621,7 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
 fn place_head(card: &crate::objects::PlaceCard) -> Head {
     Head {
         icon: icons::LAYERS,
-        kind: crate::addons_window::kind_label(rox_net::sources::addons::Kind::Object),
+        kind: rox_i18n::t!("addons-kind-object"),
         name: card.title.clone().into(),
         byline: card.byline.clone(),
         purpose: None,

@@ -55,7 +55,7 @@ directory and places nothing." `roxctl object install` and the socket's
 dropped on a canvas, or installed or updated from Add-ons ([ADR
 36](36-adr-addons.md)) is stored and then offered to the canvas that last had focus. An
 offer with nothing to review places at once, as [ADR 35](35-adr-package-security.md)'s
-amendment records.
+amendment records. Add-ons no longer lists objects, by ADR 36's amendment of 2026-12-11.
 
 **Amended 2026-11-27: screenshots.** An object's card is a workspace's, so it names
 pictures the way [ADR 31](31-adr-workspace-archives.md)'s amendment of the same date

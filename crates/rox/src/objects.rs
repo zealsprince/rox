@@ -61,18 +61,6 @@ pub(crate) fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-pub(crate) fn replace(archive: &Path, into: &Path) -> Result<String, String> {
-    roxo::read_bundle(archive)?;
-
-    let name = into
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("{} has no name", into.display()))?;
-    copy_in(archive, into)?;
-
-    Ok(name)
-}
-
 fn copy_in(archive: &Path, to: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", to.display());
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
@@ -1379,49 +1367,6 @@ mod tests {
 
         assert!(path_in(&dir, "../escape").is_err());
         assert!(path_in(&dir, ".hidden").is_err());
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_replace_keeps_the_name_and_a_failed_read_leaves_the_old_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp
-            .path()
-            .join(format!("rox-objects-replace-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let dir = root.join("objects");
-
-        let lamp = |name: &str, path: &Path| {
-            let bundle = ObjectBundle {
-                name: name.to_string(),
-                item: group("lamp", json!([])),
-                ..ObjectBundle::default()
-            };
-            roxo::write(path, &bundle, &[]).unwrap();
-        };
-
-        lamp("Add-ons Lamp", &root.join("first.roxo"));
-        assert_eq!(
-            install_in(&dir, &root.join("first.roxo")).unwrap(),
-            "Add-ons Lamp"
-        );
-        let stored = dir.join("Add-ons Lamp.roxo");
-
-        lamp("Brighter Lamp", &root.join("second.roxo"));
-        assert_eq!(
-            replace(&root.join("second.roxo"), &stored).unwrap(),
-            "Add-ons Lamp"
-        );
-        assert_eq!(roxo::read_bundle(&stored).unwrap().name, "Brighter Lamp");
-        assert_eq!(all_in(&dir).len(), 1);
-
-        let before = std::fs::read(&stored).unwrap();
-        std::fs::write(root.join("junk.roxo"), b"not a zip").unwrap();
-        assert!(replace(&root.join("junk.roxo"), &stored).is_err());
-        assert_eq!(std::fs::read(&stored).unwrap(), before);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

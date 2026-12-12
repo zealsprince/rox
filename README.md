@@ -234,7 +234,7 @@ run with your permissions. The guides have the details for
 
 ## Add-ons
 
-Application > Add-ons browses workspaces, renderers, plugins and objects that were
+Application > Add-ons browses workspaces, renderers and plugins that were
 reviewed before they were listed. Install downloads one, checks it against the size and checksum that
 Add-ons states, and hands it to the same path a file opened from disk takes, with the
 same confirm. Nothing applies, places or switches on until you say so. An install button

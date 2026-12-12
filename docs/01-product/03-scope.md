@@ -149,7 +149,7 @@ Product owns these requirements. The structure behind them is the architect's ca
   network. Enriching that library over the network (Last.fm scrobbling, tag lookup,
   lyrics) is fine and wanted. Streaming sources are plugins and purely additive; the
   offline core doesn't grow dependencies on them. The Add-ons listing of shared workspaces,
-  plugins and objects is the same: with no network it shows its last saved copy or
+  renderers and plugins is the same: with no network it shows its last saved copy or
   nothing, and whatever was installed from it keeps working.
 - **Don't paint sources into a corner.** Streaming isn't core, but two things are cheap
   in the initial design and brutal to retrofit. Track identity is source-qualified, with

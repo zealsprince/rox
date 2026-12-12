@@ -34,8 +34,8 @@ with a line in the log (`parse_index`).
 }
 ```
 
-`kind` is `workspace`, `renderer`, `plugin` or `object`, and an entry of any other kind
-is dropped. An id is unique within its kind, so two entries may share an `id` when their
+`kind` is `workspace`, `renderer` or `plugin`, and an entry of any other kind, `object`
+included, is dropped. An id is unique within its kind, so two entries may share an `id` when their
 `kind` differs: the pair is the key, written `<kind>/<id>` (`name` and `parse_name`), and
 a second entry with the same pair is dropped. The kind decides the tab an entry lists under and the extension its file has
 to carry, and the download is stored under that extension (`Kind::ext`,
@@ -46,7 +46,6 @@ to carry, and the download is stored under that extension (`Kind::ext`,
 | `workspace` | `.roxw` | `workspace.json` |
 | `renderer` | `.roxr` | `renderer.json`, declaring `capabilities.renderer` |
 | `plugin` | `.roxp` | `plugin.json`, declaring no renderer |
-| `object` | `.roxo` | `object.json` |
 
 An entry whose file has another extension is dropped with a line naming the one its kind
 ships as (`check_summary`). A download that holds the other kind's package is refused at
@@ -56,8 +55,8 @@ in the user's language (`store`, `rox/src/addons.rs`; `why`,
 `rox/src/addons_window.rs`). A renderer and a plugin both have to hold a manifest whose
 `id` is the entry's.
 
-`requires` lists what a workspace or an object uses, each as `<kind>/<id>`, and an entry
-naming anything else is dropped. A package's record is `packages/<kind>/<id>.json`
+`requires` lists what a package uses, each as `<kind>/<id>` of a kind Add-ons lists, and an
+entry naming anything else is dropped. A package's record is `packages/<kind>/<id>.json`
 (`record_path`), and holds the `id` alone.
 
 The fields that say where a package comes from, how it runs and where it has builds are
@@ -88,7 +87,7 @@ those lines land in `dropped` too.
 | `platforms` | `<os>-<arch>` keys, as `platform()` makes them | An empty list, so no build here |
 
 A renderer or a plugin with no `sandbox` is `Tier::Unknown` and lists with the unconfined
-ones. A workspace and an object have no tier.
+ones. A workspace has no tier.
 
 ## Where it's kept
 
@@ -127,8 +126,8 @@ what it gets on this computer before you switch it on."
 
 An entry that runs code is held back on its tab when its tier isn't sandboxed, when it's
 `Unknown`, or when this system can't sandbox at all (`support`), since there everything
-runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspaces,
-objects and the Updates tab hold nothing back.
+runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspaces and
+the Updates tab hold nothing back.
 
 | Where | What it does |
 |---|---|

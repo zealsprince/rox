@@ -171,20 +171,18 @@ pub enum Kind {
     Workspace,
     Renderer,
     Plugin,
-    Object,
     #[serde(other)]
     Unknown,
 }
 
 impl Kind {
-    const KNOWN: [Kind; 4] = [Kind::Workspace, Kind::Renderer, Kind::Plugin, Kind::Object];
+    const KNOWN: [Kind; 3] = [Kind::Workspace, Kind::Renderer, Kind::Plugin];
 
     pub fn key(self) -> Option<&'static str> {
         match self {
             Kind::Workspace => Some("workspace"),
             Kind::Renderer => Some("renderer"),
             Kind::Plugin => Some("plugin"),
-            Kind::Object => Some("object"),
             Kind::Unknown => None,
         }
     }
@@ -193,19 +191,18 @@ impl Kind {
         match self {
             Kind::Plugin => Some(rox_package::kind::Kind::Plugin),
             Kind::Renderer => Some(rox_package::kind::Kind::Renderer),
-            Kind::Workspace | Kind::Object | Kind::Unknown => None,
+            Kind::Workspace | Kind::Unknown => None,
         }
     }
 
     pub fn ext(self) -> Option<&'static str> {
-        use rox_core::settings::{roxo, roxw};
+        use rox_core::settings::roxw;
         use rox_package::kind::Kind as Package;
 
         match self {
             Kind::Workspace => Some(roxw::EXT),
             Kind::Renderer => Some(Package::Renderer.ext()),
             Kind::Plugin => Some(Package::Plugin.ext()),
-            Kind::Object => Some(roxo::EXT),
             Kind::Unknown => None,
         }
     }
@@ -890,11 +887,10 @@ mod tests {
             full,
             entry("tones", "plugin", "files/tones-1.roxp"),
             entry("bars", "renderer", "files/bars-1.roxr"),
-            entry("lamp", "object", "files/lamp.roxo"),
         ]))
         .unwrap();
 
-        assert_eq!(ids(&read), vec!["aurora", "tones", "bars", "lamp"]);
+        assert_eq!(ids(&read), vec!["aurora", "tones", "bars"]);
         assert_eq!(read.get(Kind::Renderer, "bars").unwrap().id, "bars");
         assert!(read.get(Kind::Plugin, "bars").is_none());
         assert!(read.dropped.is_empty(), "{:?}", read.dropped);
@@ -918,17 +914,34 @@ mod tests {
             entry("aurora", "workspace", "files/aurora.roxw"),
             entry("strange", "theme-pack", "files/strange.zip"),
             missing,
-            entry("lamp", "object", "files/lamp.roxo"),
-            entry("lamp", "object", "files/lamp-again.roxo"),
+            entry("bars", "renderer", "files/bars.roxr"),
+            entry("bars", "renderer", "files/bars-again.roxr"),
         ]))
         .unwrap();
 
-        assert_eq!(ids(&read), vec!["aurora", "lamp"]);
+        assert_eq!(ids(&read), vec!["aurora", "bars"]);
         assert_eq!(read.dropped.len(), 3, "{:?}", read.dropped);
         assert_eq!(
-            read.get(Kind::Object, "lamp").unwrap().latest.file,
-            "files/lamp.roxo"
+            read.get(Kind::Renderer, "bars").unwrap().latest.file,
+            "files/bars.roxr"
         );
+    }
+
+    #[test]
+    fn an_object_is_a_kind_addons_doesnt_list() {
+        let read = parse_index(&index(vec![
+            entry("aurora", "workspace", "files/aurora.roxw"),
+            entry("lamp", "object", "files/lamp.roxo"),
+            entry("tones", "plugin", "files/tones.roxp"),
+        ]))
+        .unwrap();
+
+        assert_eq!(ids(&read), vec!["aurora", "tones"]);
+        assert_eq!(
+            read.dropped,
+            ["entry 1: lamp is a kind this build doesn't know"]
+        );
+        assert_eq!(parse_name("object/lamp"), None);
     }
 
     #[test]
@@ -1021,7 +1034,7 @@ mod tests {
 
     #[test]
     fn an_absolute_file_url_costs_that_entry() {
-        let mut preview = entry("pic", "object", "files/pic.roxo");
+        let mut preview = entry("pic", "workspace", "files/pic.roxw");
         preview["preview"] = "https://elsewhere.example/p.webp".into();
 
         let read = parse_index(&index(vec![

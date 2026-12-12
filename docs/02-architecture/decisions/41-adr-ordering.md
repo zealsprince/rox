@@ -1,7 +1,7 @@
 # ADR 41: One order model, held per panel, changed through one control
 
-**Status:** Decided 2026-12-12; where a missing name sorts and the control's switch set
-by its amendment of the same date
+**Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, and the
+list's labels and preview set by its amendments of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -105,3 +105,31 @@ panel's top right corner, the customize page has the same list in its Sorting se
 and a table's column headers write the order. This corrects the Trade paragraph too: the
 header row is drawn for a panel that shows the button. The Alternatives paragraph lists
 "A switch on each panel that hides the control" as declined, and it is built.
+
+**Amended 2026-12-12: the list names its blocks, and the values moved to a preview.**
+Andrew's notes on the list in use: "The group by isn't clearly explained." "Also we
+should 100% make Album Artist one of the default options to quickly sort by." "And it
+flows to a separate row. We should maybe also make it that the examples are more easily
+visible, maybe on hover it shows a larger thing that we can use for reference instead of
+cramming it in the row. Would also be nice to have a button for "more" which opens the
+panel settings to that thing."
+
+Each block of the list has a label over it. The row of groupings a table has is under
+Group By. The orders are under Sort Groups By while the table shows groups, Sort Tracks
+By while it shows none, and Sort By in a panel with no groupings. The row of groupings
+stays on one line and the list is as wide as that row needs.
+
+The order he asked for was the albums' first, under the name "Artist". The album artist
+goes by "Album Artist" in every list: the albums' first two orders, the first order of a
+grid of album artists, and the grouping that gathers by it. "Artist" alone is a track's
+own artist, which is what a grid of track artists sorts by.
+
+This corrects "each with the first few values the user's own library has under it" in
+the paragraph on the control. A row is the order's name and, on the order in use, its
+arrow. A preview beside the list shows the first things of the library under the row the
+pointer or the keyboard is on, each with its name and what it has under the order's
+keys, as many as the list is tall. It reads the one order it shows. A window too narrow
+for both opens the list alone.
+
+The entry at the foot of the list, Sorting Settings, opens the panel's customize window
+on its Behavior page at the Sorting section. The list on that page has no entry.

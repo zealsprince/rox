@@ -6,7 +6,7 @@ use std::time::Instant;
 use std::collections::HashMap;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use rox_library::order::{Cut, Index, Kind, Order, Sort, choices};
+use rox_library::order::{Cut, Index, Kind, Order, Sort, choices, head_rows};
 use rox_library::projection::{self, FilterField, FilterSet, Patch, Projection, SortKey};
 use rox_library::store;
 
@@ -312,21 +312,29 @@ fn benches(c: &mut Criterion) {
         }
     }
 
-    group.bench_function("examples_for_every_album_choice", |b| {
-        b.iter(|| {
-            for choice in choices(Kind::Album) {
-                let by = Order::of(choice);
-                let Some(sort) = by.leading(Kind::Album) else {
-                    continue;
-                };
+    for choice in choices(Kind::Album) {
+        let by = Order::of(choice);
+        let name = format!("head_album_by_{:?}", choice.keys).to_lowercase();
+
+        group.bench_function(&name, |b| {
+            b.iter(|| {
                 black_box(
                     index
                         .units(&projection, Cut::Album)
-                        .examples(&projection, sort, 3),
-                );
-            }
-        })
-    });
+                        .head(&projection, &by, 8),
+                )
+            })
+        });
+    }
+
+    for choice in choices(Kind::Track) {
+        let by = Order::of(choice);
+        let name = format!("head_track_by_{:?}", choice.keys).to_lowercase();
+
+        group.bench_function(&name, |b| {
+            b.iter(|| black_box(head_rows(&projection, index.order(), &by, 8)))
+        });
+    }
     group.finish();
 }
 

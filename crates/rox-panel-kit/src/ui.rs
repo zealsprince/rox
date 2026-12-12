@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, Global, Interactivity, KeyDownEvent,
-    MouseButton, Pixels, ScrollHandle, SharedString, Stateful, StyleRefinement, Window, div,
-    prelude::*, px, svg,
+    MouseButton, Pixels, ScrollAnchor, ScrollHandle, SharedString, Stateful, StyleRefinement,
+    Window, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -420,6 +420,7 @@ impl PageBody {
 pub struct Section {
     body: Option<AnyElement>,
     hits: usize,
+    name: Option<&'static str>,
 }
 
 impl Section {
@@ -442,6 +443,7 @@ impl Section {
                 section_with_icon(Some(icon), label, trailing, rows.body).into_any_element(),
             ),
             hits: rows.hits,
+            name: None,
         }
     }
 
@@ -454,6 +456,7 @@ impl Section {
         Self {
             body: Some(rows.body.into_any_element()),
             hits: rows.hits,
+            name: None,
         }
     }
 
@@ -461,7 +464,32 @@ impl Section {
         Self {
             body: None,
             hits: 0,
+            name: None,
         }
+    }
+
+    /// Gives the section a name a window can be asked to open at.
+    pub fn named(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    pub fn name(&self) -> Option<&'static str> {
+        self.name
+    }
+
+    /// Has `anchor` follow where the section is drawn, so the page can scroll to it.
+    pub fn anchored(mut self, anchor: ScrollAnchor) -> Self {
+        let id = self.name.unwrap_or("section");
+
+        self.body = self.body.map(|body| {
+            div()
+                .id(id)
+                .anchor_scroll(Some(anchor))
+                .child(body)
+                .into_any_element()
+        });
+        self
     }
 }
 

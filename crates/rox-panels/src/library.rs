@@ -18,7 +18,7 @@ use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, LibraryWait};
-use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_api::order::{GROUPS, OrderControl, Ordered, by_listens, group_label};
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 
@@ -4010,13 +4010,11 @@ impl LibraryPanel {
                     "library-group-by",
                     &["album", "artist", "genre", "year", "composer"],
                     panel::choices_shared(
-                        &[
-                            (rox_i18n::t!("head-piece-album"), Kind::Album),
-                            (rox_i18n::t!("head-piece-artist"), Kind::Artist),
-                            (rox_i18n::t!("head-piece-genre"), Kind::Genre),
-                            (rox_i18n::t!("head-piece-year"), Kind::Year),
-                            (rox_i18n::t!("tags-field-composer"), Kind::Composer),
-                        ],
+                        &GROUPS
+                            .into_iter()
+                            .flatten()
+                            .map(|kind| (group_label(Some(kind)), kind))
+                            .collect::<Vec<_>>(),
                         self.group_by,
                         |this: &mut Self, group_by, cx| this.set_group_by(group_by, cx),
                         cx,
@@ -4308,15 +4306,9 @@ impl Panel for LibraryPanel {
             let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
                 panel::follow_panel(&panel, cx);
                 let mut submenu = submenu.check_side(Side::Right);
-                for (group_by, name) in [
-                    (Kind::Album, rox_i18n::t!("head-piece-album")),
-                    (Kind::Artist, rox_i18n::t!("head-piece-artist")),
-                    (Kind::Genre, rox_i18n::t!("head-piece-genre")),
-                    (Kind::Year, rox_i18n::t!("head-piece-year")),
-                    (Kind::Composer, rox_i18n::t!("tags-field-composer")),
-                ] {
+                for group_by in GROUPS.into_iter().flatten() {
                     submenu = submenu.item(panel::check_row(
-                        name,
+                        group_label(Some(group_by)),
                         None,
                         move |this: &Self| this.group_by == group_by,
                         move |this, cx| this.set_group_by(group_by, cx),

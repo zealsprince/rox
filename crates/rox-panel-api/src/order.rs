@@ -1,22 +1,25 @@
 use gpui::{
     AnyElement, App, Context, Corner, Entity, FocusHandle, KeyBinding, KeyDownEvent, MouseButton,
-    Pixels, SharedString, Window, actions, div, prelude::*, px, svg,
+    Pixels, SharedString, Window, actions, div, prelude::*, px, relative, svg,
 };
 use gpui_component::Selectable;
 use gpui_component::menu::PopupMenu;
 use gpui_component::popover::Popover;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_library::order::{Cut, Kind, Order, Sort, Value, choices};
+use rox_library::order::{Cut, Kind, Order, Sort, Value, choices, head_rows};
 use rox_library::projection::SortKey;
 use rox_panel_kit::ui::{Query, Rows, Section, menu_button};
 use rox_services::catalog::Library;
 
-use crate::panel;
+use crate::panel::{self, PanelSettings};
+use crate::panel_settings;
 
 actions!(order_list, [NextBlock]);
 
 const LIST_CONTEXT: &str = "OrderList";
+
+const SECTION: &str = "sorting";
 
 /// The window's root binds Tab to move focus, and a binding runs before any key listener.
 /// These are in the list's own context, which is deeper than the root's and wins.
@@ -28,10 +31,16 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 const ROW_H: Pixels = px(22.);
-const LIST_W: Pixels = px(300.);
 
-/// How many values of the library show beside each order.
-const EXAMPLES: usize = 3;
+const LIST_MIN_W: Pixels = px(220.);
+const PREVIEW_W: Pixels = px(280.);
+
+/// The room the list is taken to need when deciding whether the preview fits beside it in
+/// the window.
+const LIST_ROOM: Pixels = px(340.);
+
+/// The fewest of the library's things the preview shows.
+const PREVIEW_ROWS: usize = 8;
 
 /// What a list of tracks can gather under headings, the first being no headings.
 pub const GROUPS: [Option<Kind>; 6] = [
@@ -62,7 +71,7 @@ impl Site {
 }
 
 /// A panel that sorts what it lists.
-pub trait Ordered: Sized + 'static {
+pub trait Ordered: PanelSettings {
     /// The order of what the control lists: of the groups in a panel that has its headings
     /// on, of the items in any other.
     fn order(&self, cx: &App) -> Order;
@@ -155,6 +164,7 @@ pub fn titled(q: &Query, build: impl FnOnce(Rows) -> Rows) -> Section {
         None,
         build,
     )
+    .named(SECTION)
 }
 
 /// The two rows every sorting section has: the order, picked from the same list the
@@ -220,12 +230,13 @@ impl Press {
     }
 }
 
-/// The two blocks of an open list: the row of groupings, in a panel that has one, and the
-/// orders under it.
+/// The blocks of an open list: the row of groupings, in a panel that has one, the orders
+/// under it, and the entry at the foot that opens the panel's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
     Groups,
     Orders,
+    Foot,
 }
 
 /// What a press or a click on the open list asks of the panel.
@@ -233,6 +244,7 @@ pub enum Block {
 pub enum Picked {
     Order(Order),
     Group(Option<Kind>),
+    Settings,
 }
 
 /// The open list: which kind's orders it holds and where the keyboard is.
@@ -242,6 +254,7 @@ pub struct Picker {
     cursor: usize,
     /// The keyboard's place on the row of groupings, in a list that has the row.
     group: Option<usize>,
+    foot: bool,
     block: Block,
 }
 
@@ -253,8 +266,14 @@ impl Picker {
             kind,
             cursor: order.choice(kind).unwrap_or(0),
             group: group.map(|group| GROUPS.iter().position(|g| *g == group).unwrap_or(0)),
+            foot: false,
             block: Block::Orders,
         }
+    }
+
+    pub fn footed(mut self) -> Self {
+        self.foot = true;
+        self
     }
 
     pub fn cursor(&self) -> usize {
@@ -263,6 +282,14 @@ impl Picker {
 
     pub fn block(&self) -> Block {
         self.block
+    }
+
+    /// How many lines the list has under the label of its orders, the row of groupings
+    /// counting two with its own label. The preview beside the list fills as many.
+    pub fn lines(&self) -> usize {
+        let groups = if self.group.is_some() { 2 } else { 0 };
+
+        choices(self.kind).len() + groups + usize::from(self.foot)
     }
 
     /// The keyboard's place on the row of groupings while it's on that row.
@@ -282,6 +309,8 @@ impl Picker {
             Block::Groups => self.press_group(press),
 
             Block::Orders => self.press_order(press, order),
+
+            Block::Foot => self.press_foot(press),
         }
     }
 
@@ -309,6 +338,11 @@ impl Picker {
     }
 
     fn press_order(&mut self, press: Press, order: &Order) -> Option<Picked> {
+        if press == Press::Next && self.foot {
+            self.block = Block::Foot;
+            return None;
+        }
+
         if press == Press::Next || (press == Press::Up && self.cursor == 0) {
             if self.group.is_some() {
                 self.block = Block::Groups;
@@ -320,6 +354,8 @@ impl Picker {
 
         match press {
             Press::Up => self.cursor = self.cursor.saturating_sub(1),
+
+            Press::Down if self.cursor == last && self.foot => self.block = Block::Foot,
 
             Press::Down => self.cursor = (self.cursor + 1).min(last),
 
@@ -337,8 +373,59 @@ impl Picker {
         None
     }
 
+    fn press_foot(&mut self, press: Press) -> Option<Picked> {
+        match press {
+            Press::Up => self.block = Block::Orders,
+
+            Press::Next if self.group.is_some() => self.block = Block::Groups,
+
+            Press::Next => self.block = Block::Orders,
+
+            Press::Apply => return Some(Picked::Settings),
+
+            _ => {}
+        }
+
+        None
+    }
+
     fn flipped(&self, order: &Order) -> Order {
         order.flipped(self.kind).settled(self.kind)
+    }
+
+    /// The order the row under the cursor stands for, with every sort spelled out: `order`
+    /// on the row it is, and on any other row the order a pick would give.
+    pub fn pointed(&self, order: &Order) -> Order {
+        let on_it = order.choice(self.kind) == Some(self.cursor);
+
+        let pointed = match choices(self.kind).get(self.cursor) {
+            Some(choice) if !on_it => Order::of(choice),
+
+            _ => order.clone(),
+        };
+
+        pointed.spelled(self.kind)
+    }
+
+    /// Puts the keyboard on the order row the pointer is over. Whether that moved it.
+    pub fn point_row(&mut self, row: usize) -> bool {
+        if row >= choices(self.kind).len() || (self.block, self.cursor) == (Block::Orders, row) {
+            return false;
+        }
+
+        self.cursor = row;
+        self.block = Block::Orders;
+        true
+    }
+
+    /// Puts the keyboard on the settings entry the pointer is over. Whether that moved it.
+    pub fn point_foot(&mut self) -> bool {
+        if !self.foot || self.block == Block::Foot {
+            return false;
+        }
+
+        self.block = Block::Foot;
+        true
     }
 
     /// Picking a row takes its order. Picking the row `order` already is turns it round.
@@ -371,13 +458,19 @@ pub struct OrderControl {
     focus: FocusHandle,
     picker: Picker,
     open: Option<Site>,
-    examples: Vec<Vec<SharedString>>,
+    preview: Vec<PreviewRow>,
     return_to: Option<FocusHandle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreviewRow {
+    name: SharedString,
+    values: Vec<SharedString>,
 }
 
 impl OrderControl {
     /// A control listing the orders of `kind`. `cut` is how the panel gathers what it
-    /// lists, which the values shown beside each order come from. A list of tracks has none.
+    /// lists, which the preview reads the library by. A list of tracks has none.
     pub fn new(
         kind: Kind,
         cut: Option<Cut>,
@@ -391,7 +484,7 @@ impl OrderControl {
             focus: cx.focus_handle(),
             picker: Picker::new(kind, &Order::default(), None),
             open: None,
-            examples: Vec::new(),
+            preview: Vec::new(),
             return_to: None,
         }
     }
@@ -436,8 +529,15 @@ impl OrderControl {
         group: Option<Option<Kind>>,
         cx: &mut Context<Self>,
     ) {
+        let picker = Picker::new(self.kind, order, group);
+
         self.open = Some(site);
-        self.picker = Picker::new(self.kind, order, group);
+        self.picker = match site {
+            Site::Panel => picker.footed(),
+
+            // The page's own list is in the window the entry would open.
+            Site::Page => picker,
+        };
         self.refresh(order, cx);
     }
 
@@ -449,42 +549,68 @@ impl OrderControl {
         }
     }
 
-    fn refresh(&mut self, order: &Order, cx: &mut Context<Self>) {
-        self.examples = match self.cut {
-            Some(cut) => examples(cut, order, self.library.read(cx)),
+    /// Closes the list without handing focus back, for an entry that opens a window.
+    fn dismiss(&mut self) {
+        self.open = None;
+        self.return_to = None;
+    }
 
-            None => Vec::new(),
-        };
+    fn press(&mut self, press: Press, order: &Order, cx: &mut Context<Self>) -> Option<Picked> {
+        let picked = self.picker.press(press, order);
+        if picked.is_none() {
+            self.refresh(order, cx);
+        }
+
+        picked
+    }
+
+    fn point_row(&mut self, row: usize, order: &Order, cx: &mut Context<Self>) -> bool {
+        let moved = self.picker.point_row(row);
+        if moved {
+            self.refresh(order, cx);
+        }
+
+        moved
+    }
+
+    fn refresh(&mut self, order: &Order, cx: &mut Context<Self>) {
+        let pointed = self.picker.pointed(order);
+        let count = self.picker.lines().max(PREVIEW_ROWS);
+
+        self.preview = preview(self.cut, &pointed, count, self.library.read(cx));
     }
 }
 
-/// Each order of the cut's kind with the first values the library has under it. The row
-/// `order` is runs in `order`'s direction, every other in the one a pick would give it.
-fn examples(cut: Cut, order: &Order, library: &Library) -> Vec<Vec<SharedString>> {
-    let (Some(projection), Some(units)) = (library.projection(), library.units(cut)) else {
+/// The first `count` things of the library under `order`: units of `cut`, or tracks with
+/// none.
+fn preview(cut: Option<Cut>, order: &Order, count: usize, library: &Library) -> Vec<PreviewRow> {
+    let Some(projection) = library.projection() else {
         return Vec::new();
     };
-    let kind = cut.kind();
-    let picked = order.choice(kind);
 
-    choices(kind)
-        .iter()
-        .enumerate()
-        .map(|(row, choice)| {
-            let sort = if picked == Some(row) {
-                order.leading(kind)
-            } else {
-                Order::of(choice).leading(kind)
-            };
-            let Some(sort) = sort else {
-                return Vec::new();
-            };
+    let shown = match cut {
+        Some(cut) => match library.units(cut) {
+            Some(units) => units.head(projection, order, count),
 
-            units
-                .examples(projection, sort, EXAMPLES)
+            None => Vec::new(),
+        },
+
+        None => head_rows(projection, &library.order(), order, count),
+    };
+
+    shown
+        .into_iter()
+        .map(|shown| PreviewRow {
+            name: match &shown.name {
+                Some(name) => value_text(name),
+
+                None => rox_i18n::t!("head-unknown"),
+            },
+            values: shown
+                .values
                 .iter()
-                .map(value_text)
-                .collect()
+                .map(|value| value.as_ref().map(value_text).unwrap_or_default())
+                .collect(),
         })
         .collect()
 }
@@ -509,13 +635,17 @@ pub fn value_text(value: &Value) -> SharedString {
     }
 }
 
-/// What a key is called in a list of `kind`. A track has an artist of its own beside its
-/// album's, so only there do the two go by different names. A year's own key is the year.
-pub fn key_label(kind: Kind, key: SortKey) -> SharedString {
+/// What a key is called in a list of `kind` gathered by `cut`. The album artist goes by
+/// that name wherever it's the one meant, and "Artist" alone is a track's own. A list of
+/// track artists sorts by the name each of them has, which is the track's. A year's own key
+/// is the year.
+pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
     match key {
-        SortKey::AlbumArtist if kind == Kind::Track => rox_i18n::t!("filter-field-album-artist"),
+        SortKey::AlbumArtist if cut == Some(Cut::TrackArtist) => rox_i18n::t!("order-key-artist"),
 
-        SortKey::AlbumArtist | SortKey::Artist => rox_i18n::t!("order-key-artist"),
+        SortKey::AlbumArtist => rox_i18n::t!("filter-field-album-artist"),
+
+        SortKey::Artist => rox_i18n::t!("order-key-artist"),
 
         SortKey::Album => rox_i18n::t!("order-key-album"),
 
@@ -571,14 +701,15 @@ pub fn key_label(kind: Kind, key: SortKey) -> SharedString {
     }
 }
 
-/// What a grouping is called on the row of them.
+/// What a grouping is called wherever one is picked. Headings by artist gather by the
+/// album's.
 pub fn group_label(group: Option<Kind>) -> SharedString {
     match group {
         None | Some(Kind::Track) => rox_i18n::t!("headers-off"),
 
         Some(Kind::Album) => rox_i18n::t!("head-piece-album"),
 
-        Some(Kind::Artist) => rox_i18n::t!("head-piece-artist"),
+        Some(Kind::Artist) => rox_i18n::t!("filter-field-album-artist"),
 
         Some(Kind::Genre) => rox_i18n::t!("head-piece-genre"),
 
@@ -588,8 +719,12 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
     }
 }
 
-fn keys_label(kind: Kind, keys: impl IntoIterator<Item = SortKey>) -> SharedString {
-    let mut labels = keys.into_iter().map(|key| key_label(kind, key));
+fn keys_label(
+    kind: Kind,
+    cut: Option<Cut>,
+    keys: impl IntoIterator<Item = SortKey>,
+) -> SharedString {
+    let mut labels = keys.into_iter().map(|key| key_label(kind, cut, key));
     let Some(first) = labels.next() else {
         return SharedString::default();
     };
@@ -605,11 +740,23 @@ fn keys_label(kind: Kind, keys: impl IntoIterator<Item = SortKey>) -> SharedStri
 
 /// What the button calls `order`: its keys, the leading one first. Base order goes by the
 /// keys of the kind's first choice.
-pub fn order_label(kind: Kind, order: &Order) -> SharedString {
+pub fn order_label(kind: Kind, cut: Option<Cut>, order: &Order) -> SharedString {
     match order.choice(kind) {
-        Some(row) => keys_label(kind, choices(kind)[row].keys.iter().copied()),
+        Some(row) => keys_label(kind, cut, choices(kind)[row].keys.iter().copied()),
 
-        None => keys_label(kind, order.sorts().iter().map(|sort| sort.key)),
+        None => keys_label(kind, cut, order.sorts().iter().map(|sort| sort.key)),
+    }
+}
+
+/// What the block of orders is headed by. A panel with a row of groupings sorts its groups
+/// while it shows any, and its tracks while it shows none.
+fn orders_label(kind: Kind, grouped: bool) -> SharedString {
+    match (grouped, kind) {
+        (false, _) => rox_i18n::t!("order-sort-by"),
+
+        (true, Kind::Track) => rox_i18n::t!("order-sort-tracks-by"),
+
+        (true, _) => rox_i18n::t!("order-sort-groups-by"),
     }
 }
 
@@ -661,6 +808,7 @@ fn list<P: Ordered>(
 
     let state = control.read(cx);
     let kind = state.kind;
+    let cut = state.cut;
     let focus = state.focus.clone();
     let open = state.open == Some(site);
     let leading = order.leading(kind);
@@ -677,6 +825,14 @@ fn list<P: Ordered>(
                 Some(Picked::Group(group)) => {
                     host.update(cx, |panel, cx| panel.set_grouping(group, cx))
                         .ok();
+                }
+
+                Some(Picked::Settings) => {
+                    control.update(cx, |control, _| control.dismiss());
+
+                    if let Some(panel) = host.upgrade() {
+                        cx.defer(move |cx| panel_settings::open_section(panel, SECTION, cx));
+                    }
                 }
 
                 None => {}
@@ -708,7 +864,7 @@ fn list<P: Ordered>(
         let (label, icon) = match &outside {
             Some((name, descending)) => (name.clone(), arrow_for(*descending)),
 
-            None => (order_label(kind, &order), arrow(leading)),
+            None => (order_label(kind, cut, &order), arrow(leading)),
         };
 
         popover.trigger(menu_button("order-trigger", label, icon))
@@ -718,12 +874,17 @@ fn list<P: Ordered>(
     let outside = outside.is_some();
 
     popover
-        .content(move |_, _, cx| {
+        .content(move |_, window, cx| {
             let state = control.read(cx);
             let cursor = state.picker.cursor();
-            let on_orders = state.picker.block() == Block::Orders;
+            let block = state.picker.block();
             let group_cursor = state.picker.group_cursor();
             let picked = order.choice(kind).filter(|_| !outside);
+
+            let fits = window.viewport_size().width >= LIST_ROOM + PREVIEW_W;
+            let preview = Some(state.preview.clone())
+                .filter(|rows| fits && !rows.is_empty())
+                .map(preview_pane);
 
             let groups = group.map(|current| {
                 let segments = GROUPS.iter().enumerate().map(|(at, &choice)| {
@@ -743,20 +904,17 @@ fn list<P: Ordered>(
                 });
 
                 div()
-                    .w_full()
                     .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(2.))
+                    .flex_col()
                     .pb(tokens::SPACE_XS)
                     .mb(tokens::SPACE_XS)
                     .border_b_1()
                     .border_color(palette::border_light())
-                    .children(segments)
+                    .child(block_label(rox_i18n::t!("library-group-by")))
+                    .child(div().flex().flex_row().gap(px(2.)).children(segments))
             });
 
             let rows = choices(kind).iter().enumerate().map(|(row, choice)| {
-                let examples = state.examples.get(row).cloned().unwrap_or_default();
                 let direction = (picked == Some(row)).then(|| arrow(leading));
                 let pick = {
                     let control = control.clone();
@@ -768,24 +926,64 @@ fn list<P: Ordered>(
                         apply(next.map(Picked::Order), cx);
                     }
                 };
+                let point = {
+                    let control = control.clone();
+                    let order = order.clone();
+                    move |cx: &mut App| {
+                        if control.update(cx, |control, cx| control.point_row(row, &order, cx)) {
+                            cx.notify(view);
+                        }
+                    }
+                };
 
                 list_row(
-                    keys_label(kind, choice.keys.iter().copied()),
-                    examples,
+                    keys_label(kind, cut, choice.keys.iter().copied()),
                     direction,
-                    on_orders && row == cursor,
+                    block == Block::Orders && row == cursor,
                 )
+                .on_mouse_move(move |_, _, cx| point(cx))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     window.prevent_default();
                     pick(cx);
                 })
             });
 
-            div()
-                .w(LIST_W)
+            let foot = (site == Site::Panel).then(|| {
+                let point = control.clone();
+                let apply = apply.clone();
+
+                div()
+                    .mt(tokens::SPACE_XS)
+                    .pt(tokens::SPACE_XS)
+                    .border_t_1()
+                    .border_color(palette::border_light())
+                    .child(
+                        foot_row(rox_i18n::t!("order-settings"), block == Block::Foot)
+                            .on_mouse_move(move |_, _, cx| {
+                                if point.update(cx, |control, _| control.picker.point_foot()) {
+                                    cx.notify(view);
+                                }
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                apply(Some(Picked::Settings), cx);
+                            }),
+                    )
+            });
+
+            let list = div()
+                .min_w(LIST_MIN_W)
                 .p(tokens::SPACE_XS)
                 .flex()
                 .flex_col()
+                .children(groups)
+                .child(block_label(orders_label(kind, group.is_some())))
+                .children(rows)
+                .children(foot);
+
+            div()
+                .flex()
+                .flex_row()
                 .bg(palette::bg_menu_opaque())
                 .rounded(tokens::RADIUS)
                 .border_1()
@@ -802,7 +1000,7 @@ fn list<P: Ordered>(
                     let apply = apply.clone();
                     move |_: &NextBlock, _, cx| {
                         let picked = control
-                            .update(cx, |control, _| control.picker.press(Press::Next, &order));
+                            .update(cx, |control, cx| control.press(Press::Next, &order, cx));
                         apply(picked, cx);
                     }
                 })
@@ -820,14 +1018,25 @@ fn list<P: Ordered>(
 
                         cx.stop_propagation();
                         let picked =
-                            control.update(cx, |control, _| control.picker.press(press, &order));
+                            control.update(cx, |control, cx| control.press(press, &order, cx));
                         apply(picked, cx);
                     }
                 })
-                .children(groups)
-                .children(rows)
+                .children(preview)
+                .child(list)
         })
         .into_any_element()
+}
+
+fn block_label(label: SharedString) -> gpui::Div {
+    div()
+        .h(ROW_H)
+        .flex()
+        .items_center()
+        .px(tokens::SPACE_SM)
+        .whitespace_nowrap()
+        .text_color(palette::text_muted())
+        .child(label)
 }
 
 fn segment(label: SharedString, current: bool, cursor: bool) -> gpui::Div {
@@ -836,7 +1045,7 @@ fn segment(label: SharedString, current: bool, cursor: bool) -> gpui::Div {
         .h(ROW_H)
         .flex()
         .items_center()
-        .px(tokens::SPACE_SM)
+        .px(px(6.))
         .rounded(tokens::RADIUS)
         .cursor_pointer()
         .whitespace_nowrap()
@@ -850,14 +1059,10 @@ fn segment(label: SharedString, current: bool, cursor: bool) -> gpui::Div {
         .child(label)
 }
 
-fn list_row(
-    label: SharedString,
-    examples: Vec<SharedString>,
-    direction: Option<&'static str>,
-    cursor: bool,
-) -> gpui::Div {
+/// The pointer puts the cursor on the row it's over, so the cursor's fill is the only one a
+/// row takes and the preview is always of the filled row.
+fn list_row(label: SharedString, direction: Option<&'static str>, cursor: bool) -> gpui::Div {
     div()
-        .w_full()
         .h(ROW_H)
         .flex()
         .flex_row()
@@ -867,25 +1072,7 @@ fn list_row(
         .rounded(tokens::RADIUS)
         .cursor_pointer()
         .when(cursor, |d| d.bg(palette::bg_menu_hover()))
-        .hover(|d| d.bg(palette::bg_menu_hover()))
-        .child(div().flex_none().whitespace_nowrap().child(label))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .justify_end()
-                .gap(tokens::SPACE_SM)
-                .text_color(palette::text_muted())
-                // Each value gives up room and ends in an ellipsis, so a row of long names
-                // is cut at the end of each name and none loses its start.
-                .children(
-                    examples
-                        .into_iter()
-                        .map(|value| div().flex_shrink().min_w_0().truncate().child(value)),
-                ),
-        )
+        .child(div().flex_1().whitespace_nowrap().child(label))
         .child(
             div()
                 .flex_none()
@@ -894,6 +1081,62 @@ fn list_row(
                     d.child(svg().path(path).size(px(12.)).text_color(palette::accent()))
                 }),
         )
+}
+
+fn foot_row(label: SharedString, cursor: bool) -> gpui::Div {
+    div()
+        .h(ROW_H)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .px(tokens::SPACE_SM)
+        .rounded(tokens::RADIUS)
+        .cursor_pointer()
+        .when(cursor, |d| d.bg(palette::bg_menu_hover()))
+        .child(
+            svg()
+                .path(icons::SETTINGS)
+                .size(px(12.))
+                .flex_none()
+                .text_color(palette::text_muted()),
+        )
+        .child(div().flex_1().whitespace_nowrap().child(label))
+}
+
+fn preview_pane(rows: Vec<PreviewRow>) -> gpui::Div {
+    let lines = rows.into_iter().map(|row| {
+        let values = row.values.into_iter().map(|value| {
+            div()
+                .flex_shrink()
+                .min_w_0()
+                .max_w(relative(0.4))
+                .truncate()
+                .text_color(palette::text_muted())
+                .child(value)
+        });
+
+        div()
+            .h(ROW_H)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .px(tokens::SPACE_SM)
+            .child(div().flex_1().min_w_0().truncate().child(row.name))
+            .children(values)
+    });
+
+    div()
+        .w(PREVIEW_W)
+        .flex_none()
+        .p(tokens::SPACE_XS)
+        .flex()
+        .flex_col()
+        .border_r_1()
+        .border_color(palette::border_light())
+        .child(block_label(rox_i18n::t!("order-first-in-list")))
+        .children(lines)
 }
 
 #[cfg(test)]
@@ -1088,37 +1331,39 @@ mod tests {
         assert_eq!(Press::from_key("a"), None);
     }
 
+    fn label(kind: Kind, order: &Order) -> SharedString {
+        order_label(kind, Cut::of(kind), order)
+    }
+
     #[test]
     fn an_order_is_called_by_its_keys() {
         let by_release = Order::of(&choices(Kind::Album)[1]);
 
-        assert_eq!(order_label(Kind::Album, &Order::default()), "Artist");
+        assert_eq!(label(Kind::Album, &Order::default()), "Album Artist");
         assert_eq!(
-            order_label(Kind::Album, &by_release),
-            "Artist, then Release date"
+            label(Kind::Album, &by_release),
+            "Album Artist, then Release date"
         );
-        assert_eq!(
-            order_label(Kind::Album, &by(SortKey::Added, false)),
-            "Date added"
-        );
-        assert_eq!(
-            order_label(Kind::Artist, &by(SortKey::Albums, true)),
-            "Albums"
-        );
-        assert_eq!(order_label(Kind::Album, &by(SortKey::Bpm, false)), "BPM");
-        assert_eq!(order_label(Kind::Genre, &Order::default()), "Genre");
-        assert_eq!(order_label(Kind::Year, &Order::default()), "Year");
-        assert_eq!(order_label(Kind::Composer, &Order::default()), "Composer");
+        assert_eq!(label(Kind::Album, &by(SortKey::Added, false)), "Date added");
+        assert_eq!(label(Kind::Artist, &by(SortKey::Albums, true)), "Albums");
+        assert_eq!(label(Kind::Album, &by(SortKey::Bpm, false)), "BPM");
+        assert_eq!(label(Kind::Genre, &Order::default()), "Genre");
+        assert_eq!(label(Kind::Year, &Order::default()), "Year");
+        assert_eq!(label(Kind::Composer, &Order::default()), "Composer");
     }
 
     #[test]
-    fn a_track_tells_its_own_artist_from_its_albums() {
-        assert_eq!(order_label(Kind::Track, &Order::default()), "Album Artist");
+    fn the_album_artist_goes_by_that_name_and_a_tracks_own_by_artist() {
+        assert_eq!(label(Kind::Track, &Order::default()), "Album Artist");
+        assert_eq!(label(Kind::Track, &by(SortKey::Artist, false)), "Artist");
+        assert_eq!(label(Kind::Track, &by(SortKey::Title, true)), "Title");
+
+        assert_eq!(label(Kind::Artist, &Order::default()), "Album Artist");
         assert_eq!(
-            order_label(Kind::Track, &by(SortKey::Artist, false)),
-            "Artist"
+            order_label(Kind::Artist, Some(Cut::TrackArtist), &Order::default()),
+            "Artist",
+            "a list of track artists sorts by the track's"
         );
-        assert_eq!(order_label(Kind::Track, &by(SortKey::Title, true)), "Title");
     }
 
     #[test]
@@ -1127,7 +1372,97 @@ mod tests {
 
         assert_eq!(
             names,
-            ["Off", "Album", "Artist", "Genre", "Year", "Composer"]
+            ["Off", "Album", "Album Artist", "Genre", "Year", "Composer"]
+        );
+    }
+
+    #[test]
+    fn the_orders_are_headed_by_what_they_sort() {
+        assert_eq!(orders_label(Kind::Album, false), "Sort By");
+        assert_eq!(orders_label(Kind::Album, true), "Sort Groups By");
+        assert_eq!(orders_label(Kind::Track, true), "Sort Tracks By");
+    }
+
+    #[test]
+    fn the_settings_entry_is_under_the_last_order() {
+        let order = Order::default();
+        let last = choices(Kind::Album).len() - 1;
+
+        let mut bare = Picker::new(Kind::Album, &order, None);
+        bare.press(Press::Last, &order);
+        bare.press(Press::Down, &order);
+        assert_eq!(bare.block(), Block::Orders, "a list with no entry stops");
+
+        let mut picker = Picker::new(Kind::Album, &order, None).footed();
+        picker.press(Press::Last, &order);
+        assert_eq!(picker.press(Press::Down, &order), None);
+        assert_eq!(picker.block(), Block::Foot);
+        assert_eq!(picker.press(Press::Apply, &order), Some(Picked::Settings));
+
+        assert_eq!(picker.press(Press::Up, &order), None);
+        assert_eq!((picker.block(), picker.cursor()), (Block::Orders, last));
+    }
+
+    #[test]
+    fn tab_goes_round_every_block_the_list_has() {
+        let order = Order::default();
+        let mut picker = Picker::new(Kind::Track, &order, Some(None)).footed();
+
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            picker.press(Press::Next, &order);
+            seen.push(picker.block());
+        }
+        assert_eq!(seen, [Block::Foot, Block::Groups, Block::Orders]);
+
+        let mut plain = Picker::new(Kind::Album, &order, None).footed();
+        plain.press(Press::Next, &order);
+        plain.press(Press::Next, &order);
+        assert_eq!(plain.block(), Block::Orders);
+    }
+
+    #[test]
+    fn the_pointer_takes_the_cursor_to_the_row_it_is_over() {
+        let order = Order::default();
+        let mut picker = Picker::new(Kind::Album, &order, None).footed();
+
+        assert!(picker.point_row(3));
+        assert_eq!(picker.cursor(), 3);
+        assert!(!picker.point_row(3), "already there");
+        assert!(!picker.point_row(99));
+
+        assert!(picker.point_foot());
+        assert!(!picker.point_foot());
+        assert!(picker.point_row(3), "back from the entry to the same row");
+        assert_eq!(picker.block(), Block::Orders);
+
+        let mut bare = Picker::new(Kind::Album, &order, None);
+        assert!(!bare.point_foot());
+    }
+
+    #[test]
+    fn the_cursor_row_stands_for_the_order_a_pick_would_give() {
+        let newest = by(SortKey::Added, false);
+        let mut picker = Picker::new(Kind::Album, &newest, None);
+
+        assert_eq!(
+            picker.pointed(&newest),
+            newest,
+            "the row in use, as it runs"
+        );
+
+        picker.point_row(6);
+        assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
+
+        picker.point_row(0);
+        assert_eq!(
+            picker.pointed(&newest),
+            by(SortKey::AlbumArtist, false),
+            "base order with its sort spelled out"
+        );
+        assert_eq!(
+            Picker::new(Kind::Album, &Order::default(), None).pointed(&Order::default()),
+            by(SortKey::AlbumArtist, false)
         );
     }
 

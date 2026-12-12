@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::projection::{Projection, SortKey};
+use crate::projection::{Projection, RowView, SortKey};
 use crate::sort::natural_cmp;
 use crate::year::Date;
 
@@ -107,6 +107,24 @@ impl Order {
                 descending: false,
             })
         })
+    }
+
+    /// The sorts this order runs, base order being the keys of `kind`'s first choice, all
+    /// ascending.
+    pub fn spelled(&self, kind: Kind) -> Self {
+        if !self.is_base() {
+            return self.clone();
+        }
+
+        let keys = choices(kind).first().map(|choice| choice.keys);
+
+        keys.into_iter()
+            .flatten()
+            .map(|&key| Sort {
+                key,
+                descending: false,
+            })
+            .collect()
     }
 
     /// The same order with its leading sort turned round.
@@ -312,6 +330,14 @@ pub enum Value {
     Rating(u8),
 }
 
+/// One of the first things under an order: its name, and what it has under each of the
+/// order's keys that isn't its name. A thing with no name or no value has `None` there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub name: Option<Value>,
+    pub values: Vec<Option<Value>>,
+}
+
 /// One unit's share of a cut: which unit, and where its rows are in the cut's row list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -375,6 +401,92 @@ impl Cut {
     /// Whether a track can be in more than one unit.
     pub fn repeats(self) -> bool {
         matches!(self, Cut::GenreTerm | Cut::Composer)
+    }
+}
+
+/// The sorts of an order a cut has values for, each with every unit's number under it.
+struct Levels(Vec<(Sort, Vec<u64>)>);
+
+impl Levels {
+    /// A tie on every sort falls to the unit numbers, which run in base order.
+    fn compare(&self, a: u32, b: u32) -> Ordering {
+        for (sort, column) in &self.0 {
+            let ord = compare(column[a as usize], column[b as usize], sort.descending);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+
+        a.cmp(&b)
+    }
+}
+
+/// The first `count` of `rows` under `order`, as a list of tracks shows them: each by its
+/// title, with what it has under the order's other keys.
+pub fn head_rows(p: &Projection, rows: &[u32], order: &Order, count: usize) -> Vec<Shown> {
+    let compare = p.row_order(order);
+    let mut rows: Vec<u32> = rows
+        .iter()
+        .copied()
+        .filter(|&row| !p.is_dead(row))
+        .collect();
+
+    if count < rows.len() {
+        rows.select_nth_unstable_by(count, |&a, &b| compare(a, b));
+        rows.truncate(count);
+    }
+    rows.sort_unstable_by(|&a, &b| compare(a, b));
+
+    rows.into_iter()
+        .map(|row| {
+            let view = p.resolve(row);
+            let last_played = p.last_played[row as usize].load(Atomic::Relaxed);
+
+            Shown {
+                name: named(view.title),
+                values: order
+                    .sorts()
+                    .iter()
+                    .filter(|sort| sort.key != SortKey::Title)
+                    .map(|sort| row_value(&view, last_played, sort.key))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn named(name: &str) -> Option<Value> {
+    (!name.is_empty()).then(|| Value::Name(name.to_string()))
+}
+
+/// A track's value under one of the keys a list of tracks offers.
+fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value> {
+    match key {
+        SortKey::AlbumArtist => named(view.album_artist),
+
+        SortKey::Artist => named(view.artist),
+
+        SortKey::Album => named(view.album),
+
+        SortKey::Year => (view.year > 0).then_some(Value::Date(Date {
+            year: view.year,
+            month: view.month,
+            day: view.day,
+        })),
+
+        SortKey::Added => (view.added > 0).then_some(Value::Time(view.added)),
+
+        SortKey::LastPlayed => (last_played > 0).then_some(Value::Time(last_played as i64)),
+
+        SortKey::Plays => Some(Value::Count(view.plays as u64)),
+
+        SortKey::Rating => (view.rating > 0).then_some(Value::Rating(view.rating)),
+
+        SortKey::Duration => {
+            (view.duration_ms > 0).then_some(Value::Milliseconds(view.duration_ms as u64))
+        }
+
+        _ => None,
     }
 }
 
@@ -663,60 +775,84 @@ impl Units {
         items: &mut [T],
         unit: impl Fn(&T) -> u32 + Sync,
     ) {
-        let levels: Vec<(Vec<u64>, bool)> = order
-            .sorts()
-            .iter()
-            .filter_map(|sort| Some((self.column(p, sort.key)?, sort.descending)))
-            .collect();
+        let levels = self.levels(p, order);
 
-        items.par_sort_unstable_by(|a, b| {
-            let (a, b) = (unit(a), unit(b));
-
-            for (column, descending) in &levels {
-                let ord = compare(column[a as usize], column[b as usize], *descending);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-
-            a.cmp(&b)
-        });
+        items.par_sort_unstable_by(|a, b| levels.compare(unit(a), unit(b)));
     }
 
-    /// The first `count` different values the units have under `sort`, in its order. Units
-    /// with no value are left out, and two times on the same day count as one value.
-    pub fn examples(&self, p: &Projection, sort: Sort, count: usize) -> Vec<Value> {
-        let Some(column) = self.column(p, sort.key) else {
-            return Vec::new();
-        };
-        let grain = match sort.key {
-            SortKey::Added | SortKey::LastPlayed => SECONDS_PER_DAY,
+    fn levels(&self, p: &Projection, order: &Order) -> Levels {
+        Levels(
+            order
+                .sorts()
+                .iter()
+                .filter_map(|&sort| Some((sort, self.column(p, sort.key)?)))
+                .collect(),
+        )
+    }
 
-            _ => 1,
-        };
-        let coarse = |unit: usize| column[unit] / grain;
+    /// The first `count` units under `order`, as a list shows them. A sort on a key the
+    /// cut has no value for is skipped, as it is when the units are sorted.
+    pub fn head(&self, p: &Projection, order: &Order, count: usize) -> Vec<Shown> {
+        let levels = self.levels(p, order);
+        let mut units: Vec<u32> = (0..self.len() as u32).collect();
 
-        let mut out = Vec::new();
-        let mut shown: Option<u64> = None;
+        // Picking the first few out is linear, where sorting every unit to read them off
+        // is not.
+        if count < units.len() {
+            units.select_nth_unstable_by(count, |&a, &b| levels.compare(a, b));
+            units.truncate(count);
+        }
+        units.sort_unstable_by(|&a, &b| levels.compare(a, b));
 
-        while out.len() < count {
-            let next = (0..column.len())
-                .filter(|&unit| column[unit] != UNKNOWN)
-                .filter(|&unit| {
-                    shown.is_none_or(|shown| {
-                        compare(shown, coarse(unit), sort.descending) == Ordering::Less
+        units
+            .into_iter()
+            .map(|unit| Shown {
+                name: self.shown_name(p, unit),
+                values: levels
+                    .0
+                    .iter()
+                    .filter(|(sort, _)| !self.names_by(sort.key))
+                    .map(|(sort, column)| {
+                        let raw = column[unit as usize];
+
+                        (raw != UNKNOWN).then(|| self.value(p, sort.key, unit, raw))
                     })
-                })
-                .min_by(|&a, &b| compare(column[a], column[b], sort.descending));
-            let Some(unit) = next else {
-                break;
-            };
+                    .collect(),
+            })
+            .collect()
+    }
 
-            out.push(self.value(p, sort.key, unit as u32, column[unit]));
-            shown = Some(coarse(unit));
+    /// Whether a unit's value under `key` is its own name.
+    fn names_by(&self, key: SortKey) -> bool {
+        matches!(
+            (self.cut, key),
+            (Cut::Album, SortKey::Album)
+                | (
+                    Cut::Artist | Cut::TrackArtist,
+                    SortKey::AlbumArtist | SortKey::Artist
+                )
+                | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
+                | (Cut::Year, SortKey::Year)
+                | (Cut::Composer, SortKey::Composer)
+        )
+    }
+
+    fn shown_name(&self, p: &Projection, unit: u32) -> Option<Value> {
+        if self.nameless[unit as usize] {
+            return None;
         }
 
-        out
+        match self.cut {
+            Cut::Year => Some(Value::Date(Date {
+                year: self.key(unit) as u16,
+                month: 0,
+                day: 0,
+            })),
+
+            _ => Some(self.name(p, unit))
+                .filter(|name| !name.is_empty())
+                .map(|name| Value::Name(name.to_string())),
+        }
     }
 
     /// What every unit has under `key`, by unit number: `UNKNOWN`, or a number that orders
@@ -1045,8 +1181,6 @@ impl Index {
 /// thousandth of a point apart still sort apart.
 const RATING_SCALE: u64 = 1000;
 
-const SECONDS_PER_DAY: u64 = 86_400;
-
 /// The rank of a symbol with no name.
 pub const NO_RANK: u32 = u32::MAX;
 
@@ -1339,65 +1473,153 @@ mod tests {
         );
     }
 
+    fn named(text: &str) -> Option<Value> {
+        Some(Value::Name(text.into()))
+    }
+
     #[test]
-    fn examples_are_the_first_different_values() {
+    fn the_head_of_an_order_is_its_first_units_with_what_they_sort_by() {
         let conn = library(&shelf());
-        listen(&conn, "/m/0.flac", 86_400 * 10);
-        listen(&conn, "/m/2.flac", 86_400 * 10 + 500);
         listen(&conn, "/m/3.flac", 86_400 * 12);
         let (p, index) = indexed(&conn);
-        let sort = |key, descending| Sort { key, descending };
+        let albums = index.units(&p, Cut::Album);
 
         assert_eq!(
-            index
-                .units(&p, Cut::Album)
-                .examples(&p, sort(SortKey::AlbumArtist, false), 3),
-            [Value::Name("Alpha".into()), Value::Name("Beta".into())],
-            "five albums, two named artists"
-        );
-        assert_eq!(
-            index
-                .units(&p, Cut::Album)
-                .examples(&p, sort(SortKey::Year, true), 2),
+            albums.head(&p, &Order::default().spelled(Kind::Album), 2),
             [
-                Value::Date(Date {
-                    year: 2010,
-                    month: 0,
-                    day: 0
-                }),
-                Value::Date(Date {
-                    year: 1999,
-                    month: 2,
-                    day: 14
-                }),
+                Shown {
+                    name: named("Only"),
+                    values: vec![named("Alpha")],
+                },
+                Shown {
+                    name: named("Undated"),
+                    values: vec![named("Alpha")],
+                },
             ],
         );
         assert_eq!(
-            index
-                .units(&p, Cut::Album)
-                .examples(&p, sort(SortKey::LastPlayed, true), 3),
-            [Value::Time(86_400 * 12), Value::Time(86_400 * 10 + 500)],
-            "two listens on one day show once"
+            albums.head(&p, &Order::by(SortKey::Year, true), 2),
+            [
+                Shown {
+                    name: named("Only"),
+                    values: vec![Some(Value::Date(Date {
+                        year: 2010,
+                        month: 0,
+                        day: 0
+                    }))],
+                },
+                Shown {
+                    name: named("First"),
+                    values: vec![Some(Value::Date(Date {
+                        year: 1999,
+                        month: 2,
+                        day: 14
+                    }))],
+                },
+            ],
         );
         assert_eq!(
-            index
-                .units(&p, Cut::Album)
-                .examples(&p, sort(SortKey::Rating, true), 1),
-            [Value::Rating(100)],
+            albums.head(&p, &Order::by(SortKey::Album, false), 1),
+            [Shown {
+                name: named("First"),
+                values: Vec::new(),
+            }],
+            "a name it sorts by is not shown twice"
         );
+        assert_eq!(
+            albums.head(&p, &Order::by(SortKey::LastPlayed, true), 2),
+            [
+                Shown {
+                    name: named("Only"),
+                    values: vec![Some(Value::Time(86_400 * 12))],
+                },
+                Shown {
+                    name: named("Undated"),
+                    values: vec![None],
+                },
+            ],
+            "the never played follow in base order, with no value"
+        );
+        assert_eq!(
+            albums.head(&p, &Order::by(SortKey::Year, true), 99).len(),
+            5
+        );
+
         assert_eq!(
             index
                 .units(&p, Cut::Artist)
-                .examples(&p, sort(SortKey::Duration, true), 1),
-            [Value::Milliseconds(320_000)],
+                .head(&p, &Order::by(SortKey::Tracks, true), 3),
+            [
+                Shown {
+                    name: named("Beta"),
+                    values: vec![Some(Value::Count(3))],
+                },
+                Shown {
+                    name: named("Alpha"),
+                    values: vec![Some(Value::Count(2))],
+                },
+                Shown {
+                    name: None,
+                    values: vec![Some(Value::Count(1))],
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn the_head_of_a_list_of_tracks_goes_by_title() {
+        let conn = library(&shelf());
+        let (p, _) = indexed(&conn);
+        let all: Vec<u32> = (0..p.len() as u32).collect();
+
+        assert_eq!(
+            head_rows(&p, &all, &Order::by(SortKey::Rating, true), 2),
+            [
+                Shown {
+                    name: named("Track 2"),
+                    values: vec![Some(Value::Rating(100))],
+                },
+                Shown {
+                    name: named("Track 0"),
+                    values: vec![Some(Value::Rating(80))],
+                },
+            ],
         );
         assert_eq!(
-            index
-                .units(&p, Cut::Album)
-                .examples(&p, sort(SortKey::Title, false), 3),
-            [],
-            "an album has no title"
+            head_rows(&p, &all, &Order::default().spelled(Kind::Track), 2),
+            [
+                Shown {
+                    name: named("Track 3"),
+                    values: vec![named("Alpha")],
+                },
+                Shown {
+                    name: named("Track 4"),
+                    values: vec![named("Alpha")],
+                },
+            ],
         );
+        assert_eq!(
+            head_rows(&p, &all, &Order::by(SortKey::Title, true), 1),
+            [Shown {
+                name: named("Track 5"),
+                values: Vec::new(),
+            }],
+        );
+    }
+
+    #[test]
+    fn base_order_spells_out_as_the_first_choice_ascending() {
+        assert_eq!(
+            Order::default().spelled(Kind::Album),
+            Order::by(SortKey::AlbumArtist, false)
+        );
+        assert_eq!(
+            Order::default().spelled(Kind::Year),
+            Order::by(SortKey::Year, false)
+        );
+
+        let by_plays = Order::by(SortKey::Plays, true);
+        assert_eq!(by_plays.spelled(Kind::Album), by_plays);
     }
 
     #[test]
@@ -1774,19 +1996,15 @@ mod tests {
         assert_eq!(units, [2, 1, 0], "and last under an order by year");
 
         assert_eq!(
-            years.examples(
-                &p,
-                Sort {
-                    key: SortKey::Year,
-                    descending: true
-                },
-                1
-            ),
-            [Value::Date(Date {
-                year: 1990,
-                month: 0,
-                day: 0
-            })],
+            years.head(&p, &Order::by(SortKey::Year, true), 1),
+            [Shown {
+                name: Some(Value::Date(Date {
+                    year: 1990,
+                    month: 0,
+                    day: 0
+                })),
+                values: Vec::new(),
+            }],
         );
 
         let (p, index) = indexed_placing(&conn, true);

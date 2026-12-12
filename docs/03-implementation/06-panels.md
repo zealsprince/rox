@@ -292,6 +292,23 @@ customize window's Behavior page has the same list in its Sorting section
 (`order::section`). One control serves both places, and its list opens in the one it was opened
 from.
 
+The list has a label over each block: Group By over the row of groupings, which the
+library table has, and over the orders Sort Groups By while the table shows groups, Sort
+Tracks By while it shows none, and Sort By in a panel with no groupings. A row is an
+order's name and, on the order in use, its arrow. Beside the list a preview shows the
+first things of the library under the row the pointer or the keyboard is on
+(`Units::head`, or `head_rows` for tracks), each with its name and its value under the
+order's keys. It reads that one order when the cursor reaches the row, and it has as
+many lines as the list is tall. A window narrower than the list and the preview together
+gets the list alone. The entry at the foot of a panel's list opens the customize window
+on the Behavior page, scrolled to the Sorting section (`panel_settings::open_section`).
+The list on that page has no such entry.
+
+`order::key_label` and `order::group_label` name the keys and the groupings. The album
+artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid
+of album artists, and the grouping that gathers by it. "Artist" alone is a track's own,
+which a grid of track artists sorts by.
+
 The library table keeps an order per kind in `orders` and sorts the one its list shows:
 the groups' order under headings, the tracks' with the headings off. The headings gather
 by `group_by` unless `headers` is `off`. A click on a column header writes the groups'

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyEntity, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable as _, Global, Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollHandle,
-    SharedString, Subscription, WeakEntity, Window, WindowHandle, actions, div, prelude::*, px,
-    size, svg,
+    Focusable as _, Global, Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollAnchor,
+    ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowHandle, actions, div,
+    prelude::*, px, size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -339,8 +339,12 @@ fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity, cx: &App) -> Po
     crate::openers::host_settings_item(menu, child, cx)
 }
 
+/// Where the Behavior page is among the shared pages that lead the nav.
+const BEHAVIOR_PAGE: usize = 1;
+
+/// The page a panel's settings were asked to open on, and the named section to scroll to.
 #[derive(Default)]
-struct RequestedPage(HashMap<EntityId, usize>);
+struct RequestedPage(HashMap<EntityId, (usize, Option<&'static str>)>);
 
 impl Global for RequestedPage {}
 
@@ -354,8 +358,17 @@ pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
         // The shared pages lead the nav, so a panel's own pages start at 3.
         cx.default_global::<RequestedPage>()
             .0
-            .insert(panel.entity_id(), index + 3);
+            .insert(panel.entity_id(), (index + 3, None));
     }
+    open(panel, cx);
+}
+
+/// Opens the panel's settings on the Behavior page, scrolled to the one of the panel's own
+/// sections there that goes by `section`.
+pub fn open_section<P: PanelSettings>(panel: Entity<P>, section: &'static str, cx: &mut App) {
+    cx.default_global::<RequestedPage>()
+        .0
+        .insert(panel.entity_id(), (BEHAVIOR_PAGE, Some(section)));
     open(panel, cx);
 }
 
@@ -1292,6 +1305,8 @@ enum ShadowChoice {
 struct PanelSettingsWindow {
     panel: Target,
     page: usize,
+    /// The section the page scrolls to when it's next built.
+    landing: Option<&'static str>,
     pickers: Vec<Entity<ColorPickerState>>,
     shadow_picker: Entity<ColorPickerState>,
     opacity_scrub: ScrubState,
@@ -1452,6 +1467,7 @@ impl PanelSettingsWindow {
         PanelSettingsWindow {
             panel,
             page: 0,
+            landing: None,
             pickers,
             shadow_picker,
             opacity_scrub: ScrubState::default(),
@@ -3039,8 +3055,31 @@ fn follow_rebuild(me: WeakEntity<PanelSettingsWindow>, window: &Window) -> Rebui
 }
 
 impl PanelSettingsWindow {
+    /// Scrolls the page to the section the window was asked to open at, the first time
+    /// that section is built.
+    fn land(&mut self, sections: Vec<Section>, window: &mut Window, cx: &mut App) -> Vec<Section> {
+        let Some(name) = self.landing.take() else {
+            return sections;
+        };
+
+        let anchor = ScrollAnchor::for_handle(self.scroll.clone());
+        anchor.scroll_to(window, cx);
+        // The anchor moves the page on the next frame and asks for no redraw of its own.
+        window.on_next_frame(|window, _| window.refresh());
+
+        sections
+            .into_iter()
+            .map(|section| match section.name() == Some(name) {
+                true => section.anchored(anchor.clone()),
+
+                false => section,
+            })
+            .collect()
+    }
+
     fn open_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        self.landing = None;
         if !self.search.read(cx).query().is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -3084,6 +3123,7 @@ impl PanelSettingsWindow {
                     )
                 };
                 let extra = self.panel.sections(Sections::Behavior, q, window, cx);
+                let extra = self.land(extra, window, cx);
                 self.behavior_page(
                     q,
                     locked,
@@ -3355,12 +3395,13 @@ impl Render for PanelSettingsWindow {
         let columns = grid_columns(window);
 
         if self.panel.alive()
-            && let Some(page) = cx
+            && let Some((page, section)) = cx
                 .default_global::<RequestedPage>()
                 .0
                 .remove(&self.panel.entity_id())
         {
             self.page = page;
+            self.landing = section;
         }
 
         // Everything builds inside the tint: color reads resolve eagerly as the div chains build.

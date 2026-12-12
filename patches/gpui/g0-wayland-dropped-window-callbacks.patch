@@ -1,0 +1,98 @@
+A Wayland window that has dropped takes no more frames, focus, hover or input.
+
+Dropping a `WaylandWindow` destroys its surface, then removes it from the
+client's window map in a spawned task. Until that task runs, a frame
+callback or a pointer or keyboard event already in flight still finds the
+window by its surface id and runs gpui's callback for it. The gpui window
+is gone by then, so every update in the callback fails and logs a bare
+"window not found". Some closes from the compositor hit it.
+
+The window state carries a `destroyed` flag, set first thing in `Drop`.
+`frame`, `handle_input`, `set_focused` and `set_hovered` return early when
+it's set, and `frame` also skips asking the destroyed surface for another
+frame callback.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -116,6 +116,8 @@
+     in_progress_window_controls: Option<WindowControls>,
+     window_controls: WindowControls,
+     client_inset: Option<Pixels>,
++    // rox patch: set when the window drops, ahead of the client dropping it from its map.
++    destroyed: bool,
+ }
+ 
+ #[derive(Clone)]
+@@ -191,6 +193,7 @@
+             in_progress_window_controls: None,
+             window_controls: WindowControls::default(),
+             client_inset: None,
++            destroyed: false,
+         })
+     }
+ 
+@@ -235,6 +238,7 @@
+ impl Drop for WaylandWindow {
+     fn drop(&mut self) {
+         let mut state = self.0.state.borrow_mut();
++        state.destroyed = true;
+         let surface_id = state.surface.id();
+         let client = state.client.clone();
+ 
+@@ -357,6 +361,13 @@
+ 
+     pub fn frame(&self) {
+         let mut state = self.state.borrow_mut();
++
++        // rox patch: a frame callback in flight can find this window after its drop has run and
++        // before the client has taken it out of its map.
++        if state.destroyed {
++            return;
++        }
++
+         state.surface.frame(&state.globals.qh, state.surface.id());
+         state.resize_throttle = false;
+         drop(state);
+@@ -741,6 +752,11 @@
+     }
+ 
+     pub fn handle_input(&self, input: PlatformInput) {
++        // rox patch: input can reach a dropped window the same way a frame callback can.
++        if self.state.borrow().destroyed {
++            return;
++        }
++
+         if let Some(ref mut fun) = self.callbacks.borrow_mut().input
+             && !fun(input.clone()).propagate
+         {
+@@ -760,13 +776,27 @@
+     }
+ 
+     pub fn set_focused(&self, focus: bool) {
+-        self.state.borrow_mut().active = focus;
++        let mut state = self.state.borrow_mut();
++
++        // rox patch: focus can reach a dropped window the same way a frame callback can.
++        if state.destroyed {
++            return;
++        }
++
++        state.active = focus;
++        drop(state);
++
+         if let Some(ref mut fun) = self.callbacks.borrow_mut().active_status_change {
+             fun(focus);
+         }
+     }
+ 
+     pub fn set_hovered(&self, focus: bool) {
++        // rox patch: hover can reach a dropped window the same way a frame callback can.
++        if self.state.borrow().destroyed {
++            return;
++        }
++
+         if let Some(ref mut fun) = self.callbacks.borrow_mut().hover_status_change {
+             fun(focus);
+         }

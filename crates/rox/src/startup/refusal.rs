@@ -287,12 +287,12 @@ mod tests {
         let stamped = body(Older::Stamped("1.36.4".into()));
         let files = body(Older::Database(30));
 
-        assert!(stamped.contains("rox 1.36.4"), "{stamped}");
+        assert!(stamped.contains("v1.36.4"), "{stamped}");
         assert!(!unstamped.contains("1.36.4"), "{unstamped}");
         assert_eq!(body(Older::Stamped(String::new())), unstamped);
         assert_eq!(body(Older::PreSplit), files);
         for text in [&unstamped, &stamped, &files] {
-            assert!(text.contains(&format!("rox {LAST_V1}")), "{text}");
+            assert!(text.contains(&format!("v{LAST_V1}")), "{text}");
             assert!(text.ends_with("None of your data was changed."), "{text}");
         }
     }

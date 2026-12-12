@@ -43,7 +43,7 @@ pub(super) fn run_ladder(
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
             Some(format!(
-                "library at version {current}, older than the {LAST_V1_VERSION} rox 2 opens"
+                "library at version {current}, older than the {LAST_V1_VERSION} rox v2 opens"
             )),
         ));
     }

@@ -266,10 +266,7 @@ mod tests {
 
         let body = Question::for_build("2.0.0").body().remove(0);
 
-        assert!(
-            body.starts_with(&format!("rox {LAST_V1} last used")),
-            "{body}"
-        );
+        assert!(body.starts_with(&format!("v{LAST_V1} last used")), "{body}");
         assert!(body.contains(&format!("backup/{LAST_V1}")), "{body}");
     }
 
@@ -280,7 +277,7 @@ mod tests {
         let text = Question::for_build("2.0.0").without_window(Path::new("/d/rox"));
         let lines: Vec<&str> = text.lines().collect();
 
-        assert_eq!(lines[0], "Convert this data for rox 2?");
+        assert_eq!(lines[0], "Convert this data for rox v2?");
         assert_eq!(lines[2], "Data folder: /d/rox");
         assert_eq!(
             lines[3],

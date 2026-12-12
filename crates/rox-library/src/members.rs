@@ -33,6 +33,8 @@ pub struct PluginTrack {
     pub bitrate_kbps: u16,
     pub live: bool,
     pub go_to: String,
+    /// What the source holds, 0 for unrated. `None` leaves the row's rating alone.
+    pub rating: Option<u8>,
 }
 
 fn album_artist_of(track: &PluginTrack) -> &str {
@@ -499,6 +501,7 @@ pub fn track(conn: &Connection, source: &str, key: &str) -> rusqlite::Result<Opt
         bitrate_kbps: row.get(10)?,
         live: row.get::<_, i64>(11)? != 0,
         go_to: row.get(12)?,
+        rating: None,
     }))
 }
 
@@ -583,7 +586,45 @@ fn upsert(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::
         go_to.execute(params![source, track.key, track.go_to])?;
     }
 
+    let rated: Vec<(String, u8)> = tracks
+        .iter()
+        .filter_map(|track| Some((track.key.clone(), track.rating?)))
+        .collect();
+    rate(conn, source, &rated)?;
+
     Ok(())
+}
+
+/// Takes the source's word for each row's rating, an unrated one included. A key with no row
+/// makes none. Returns how many rows changed.
+pub fn set_ratings(
+    conn: &mut Connection,
+    source: &str,
+    rated: &[(String, u8)],
+) -> rusqlite::Result<usize> {
+    refuse_other_shapes(source)?;
+
+    let tx = crate::store::write_transaction(conn)?;
+    let changed = rate(&tx, source, rated)?;
+    tx.commit()?;
+
+    Ok(changed)
+}
+
+// The shared upsert keeps a row's rating when the new one is 0, so an unrated answer has to be
+// written on its own.
+fn rate(conn: &Connection, source: &str, rated: &[(String, u8)]) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare_cached(
+        "UPDATE tracks SET rating = ?3
+          WHERE source = ?1 AND path = ?2 AND sub = 0 AND rating <> ?3",
+    )?;
+
+    let mut changed = 0;
+    for (key, rating) in rated {
+        changed += stmt.execute(params![source, key, rating])?;
+    }
+
+    Ok(changed)
 }
 
 pub fn keep_go_to(
@@ -865,6 +906,77 @@ mod tests {
             0,
             "nothing moved"
         );
+    }
+
+    fn rating_of(conn: &Connection, key: &str) -> u8 {
+        conn.query_row(
+            "SELECT rating FROM tracks WHERE source = ?1 AND path = ?2",
+            params![DEMO, key],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn rated(key: &str, rating: Option<u8>) -> PluginTrack {
+        PluginTrack {
+            rating,
+            ..track(key, key)
+        }
+    }
+
+    #[test]
+    fn a_sync_takes_the_sources_rating_and_an_unknown_one_leaves_rox_alone() {
+        let mut conn = store();
+        set_collection(
+            &mut conn,
+            DEMO,
+            "liked",
+            &[rated("a", Some(80)), rated("b", None)],
+        )
+        .unwrap();
+        assert_eq!((rating_of(&conn, "a"), rating_of(&conn, "b")), (80, 0));
+
+        set_collection(
+            &mut conn,
+            DEMO,
+            "liked",
+            &[rated("a", Some(0)), rated("b", Some(40))],
+        )
+        .unwrap();
+        assert_eq!(
+            (rating_of(&conn, "a"), rating_of(&conn, "b")),
+            (0, 40),
+            "a rating cleared on the source clears here"
+        );
+
+        pick(&mut conn, DEMO, &[rated("b", None)]).unwrap();
+        assert_eq!(
+            rating_of(&conn, "b"),
+            40,
+            "a row that doesn't say keeps its rating"
+        );
+    }
+
+    #[test]
+    fn set_ratings_writes_only_rows_that_exist_and_moved() {
+        let mut conn = store();
+        pick(
+            &mut conn,
+            DEMO,
+            &[rated("a", Some(60)), rated("b", Some(20))],
+        )
+        .unwrap();
+
+        let answer = [
+            ("a".to_string(), 60),
+            ("b".to_string(), 0),
+            ("ghost".to_string(), 100),
+        ];
+        assert_eq!(set_ratings(&mut conn, DEMO, &answer).unwrap(), 1);
+        assert_eq!((rating_of(&conn, "a"), rating_of(&conn, "b")), (60, 0));
+        assert!(!rows(&conn, DEMO).contains(&"ghost".to_string()));
+
+        assert!(set_ratings(&mut conn, cue::LOCAL, &answer).is_err());
     }
 
     #[test]

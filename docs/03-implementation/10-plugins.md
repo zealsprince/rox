@@ -238,7 +238,7 @@ The host sets `PYTHONDONTWRITEBYTECODE=1` for every plugin
 | `api` | The plugin API version it targets. Must be in `SUPPORTED_API`. |
 | `entry` | Exactly one of `script` or `native`. |
 | `meta` | `author`, `description`, `website`, `license`, `version`, all optional. The card shows the author and description. |
-| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `lyrics` says it answers `source.lyrics`, which rox asks only once the user switches Lyrics on for it. `favourites` names the actions a heart runs; see [Favourites](#favourites). |
+| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `lyrics` says it answers `source.lyrics`, which rox asks only once the user switches Lyrics on for it. `favourites` names the actions a heart runs; see [Favourites](#favourites). `ratings` says the service holds its tracks' ratings; see [Ratings](#ratings). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default, say the plugin answers `provider.lyrics`, `provider.metadata` or `provider.artist` for any track in the library. Each waits on its own switch on the Plugins page. See [`provider.lyrics`](#providerlyrics). |
 | `capabilities.panels` | Extra presets of core panel kinds, listed under the plugin in Add Panel. See [Panels](#panels). |
 | `capabilities.sandbox` | Runs the plugin in the sandbox, with `network` and `read` asks past it (`Access`, `rox-plugins/src/sandbox.rs`). See [The sandbox](#the-sandbox). |
@@ -1348,6 +1348,45 @@ that's only local queues the add and leaves the library alone, and any other hea
 flips the local favourite and lets the diff carry it. The library's heart column and the
 track menus read the local heart only.
 
+## Ratings
+
+A source that declares `ratings: true` under `capabilities.source` holds its tracks'
+ratings (`SourceCap::ratings`, `rox-plugins/src/manifest.rs`). The wire carries rox's own
+scale, 0 to 100 with 0 for no rating (`MAX_RATING`, `rox-plugins/src/wire.rs`), so nothing
+converts on rox's side. A track's `rating` is gated by the `ratings` feature, and a
+missing one means the plugin doesn't know.
+
+`track` (`rox-services/src/plugins.rs`) copies it onto `PluginTrack::rating`, and every
+library write (a sync, a pick, an add, a radio batch) passes it to `members::upsert`. The
+shared upsert keeps a row's rating when the new one is 0, so `upsert` writes the
+plugin's rating on its own, 0 included, and a `None` leaves the row alone
+(`rate`, `rox-library/src/members.rs`). `rated_by` drops the rating from a plugin that
+doesn't declare `ratings` before any of those writes, since rox's own rating on its rows
+would never reach it. From there the rating is the row's like any other, so sorting,
+`rating:` searches, smart playlists, the track info and the socket all read it.
+
+`plugin_ratings::refresh` (`rox-services/src/plugin_ratings.rs`) asks `source.ratings`
+for every row the source has, 500 at a time, beside `refresh_flags`: at the end of
+`sync_now`, which runs once per plugin at launch, and after a newly kept collection
+syncs. `members::set_ratings` writes only rows that exist and moved, and a move reloads
+the projection. A collection that answers `unchanged` still gets its ratings this way.
+
+The rating controls (the rating column, the playback strip and the track info) all
+call `Library::rate` (`rox-services/src/catalog.rs`). It writes the new rating to the
+linked group, then `sent_to_plugins` picks the rows whose source declares `ratings` and
+whose rating moved, with what each held before, and `plugin_ratings::push` queues them. One `source.rate` call is
+in flight at a time, so a second click can't overtake the first. Its answer or the
+failure becomes `(id, sent, now)` per row (`settled`): the plugin's rating when it
+answered, the rating from before when it refused, timed out or couldn't start.
+`settle_ratings` writes `now` to the row's linked group through `write_rating`, the
+write `rate` uses, tag writes included. A member holding anything but `sent` keeps it,
+so a rating the user gave meanwhile stands. A failure is logged and held in the status line as
+`tag-write-rating-failed` with the track's title and the plugin's message, the line a
+failed tag write shows.
+
+A switched-off plugin has no host, so a rating given to one of its rows where it still
+shows, like the queue, stays in rox until the plugin's next refresh replaces it.
+
 ## Panels
 
 Contract capability `panels` (WT-P9). Every running plugin is listed under Add Panel >
@@ -1468,7 +1507,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Author's panel | From the author, over the package's screenshots and description, on a surface of its own |
 | Card banner | It runs as a program on this computer with your permissions. rox doesn't sandbox it. / It can read and change your files, use the network, and reach your desktop and the other programs you run. A plugin that asks for the sandbox reads [the sandbox's](#the-sandbox) banner instead. |
 | Card, description | From the package, then the manifest's description, folded behind More / Less after four drawn lines, only when that hides three lines or more. The fold ends on a sentence that closes in its last two lines, or on a word with dots |
-| Card rows | Each a label over a clause: Source, Scrobbling, Lyrics, Favourites, Menu actions, Panels, Providers, Program |
+| Card rows | Each a label over a clause: Source, Scrobbling, Lyrics, Favourites, Ratings, Menu actions, Panels, Providers, Program |
 | Card, source | Adds { $label } as a source: rox browses, searches, syncs and plays it through the plugin. |
 | Card, scrobbling | Asks to scrobble what it plays. |
 | Card, lyrics | Offers lyrics for its tracks. rox only asks once you switch them on. |
@@ -1482,6 +1521,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Page switch | Enable Plugins: Let the plugins in the plugins folder run. Each one still has its own switch below, and runs as a program on this computer with your permissions unless its row says it's sandboxed |
 | Favourites switch | Sync Favourites: A heart on a plugin's track also favourites it on the plugin's service, for plugins that offer it. Hearts from before you switch this on stay where they are and show half filled until you click them |
 | Card, favourites | Can favourite its tracks on its service once you switch on Sync Favourites. |
+| Card, ratings | Ratings on its service: Its tracks show the rating its service holds, and a rating you give one is saved there. |
 | Under a switched-on plugin | Scrobble Plays, Lyrics, Tag Lookup, Artist Info, Synced Collections, Sync Now, The last sync failed |
 | Lyrics switch, by what the manifest declares | `source.lyrics`: Ask this plugin for its tracks' lyrics before the lyrics providers. Offered because the plugin answers them / `providers.lyrics`: Include this plugin's sheets when rox looks up lyrics for any track. Offered because the plugin answers them / both: Ask this plugin first for its own tracks, and include its sheets when rox looks up lyrics for any other. Offered because the plugin answers them |
 | Tag Lookup switch | Include this plugin's matches when you look up a track's tags. Offered because the plugin answers them |
@@ -1590,6 +1630,7 @@ The services side is `crates/rox-services/src/plugins.rs` (the host table, apply
 approval, browse, search, sync, pick, covers, the opener and the pre-open), with
 `sources.rs` (`live_ids`, hiding and departing rows), `lastfm.rs` (the scrobble gate),
 `plugin_favourites.rs` (Sync Favourites and the half heart),
+`plugin_ratings.rs` (`source.rate`, its rollback and the ratings refresh),
 `plugin_criteria.rs` (parsing and holding results to search criteria),
 `unknown_resolver.rs` (filling queued Unknown rows),
 `lyrics.rs` (`PluginLyrics`, the lyrics gate), `enrichment.rs` (the lyrics and tag

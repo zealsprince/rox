@@ -628,6 +628,21 @@ fn declaring_favourites_shows_as_a_new_capability() {
 }
 
 #[test]
+fn declaring_ratings_shows_as_a_new_capability() {
+    let before = manifest(json!({ "source": { "label": "T" } }), json!([]), "t.py");
+    let after = manifest(
+        json!({ "source": { "label": "T", "ratings": true } }),
+        json!([]),
+        "t.py",
+    );
+
+    assert_eq!(
+        changes(&before, &after),
+        vec![Change::CapabilityAdded("ratings".into())]
+    );
+}
+
+#[test]
 fn a_reapproval_claims_only_what_it_compared() {
     let mut approved = manifest(json!({ "source": { "label": "T" } }), json!([]), "t.py");
     approved["version"] = json!("1.0.0");

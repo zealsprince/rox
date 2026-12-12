@@ -2541,10 +2541,24 @@ impl Library {
         }
 
         let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
-        for &id in &group {
+        let sent = self.sent_to_plugins(&group, rating);
+
+        if !self.write_rating(&group, rating, cx) {
+            return;
+        }
+        cx.emit(LibraryEvent::Rated);
+        cx.notify();
+
+        crate::plugin_ratings::push(cx.entity(), sent, rating, cx);
+    }
+
+    fn write_rating(&mut self, group: &[i64], rating: u8, cx: &mut Context<Self>) -> bool {
+        let Some(conn) = &self.conn else { return false };
+
+        for &id in group {
             if let Err(e) = store::set_rating(conn, id, rating) {
                 self.write_failed(Failed::Rate, &e, cx);
-                return;
+                return false;
             }
             if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
                 && projection.db_id.get(row as usize) == Some(&id)
@@ -2552,11 +2566,83 @@ impl Library {
                 projection.rating[row as usize].store(rating, Ordering::Relaxed);
             }
         }
-        for id in group {
+
+        for &id in group {
             self.queue_rating_write(id, rating, cx);
         }
-        cx.emit(LibraryEvent::Rated);
-        cx.notify();
+
+        true
+    }
+
+    fn sent_to_plugins(&self, group: &[i64], rating: u8) -> Vec<crate::plugin_ratings::Sent> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+
+        self.plugin_ids(group)
+            .into_iter()
+            .filter_map(|id| {
+                let before = stored_rating(conn, id)?;
+                let key = self.keys_for(&[id]).ok()?.pop()?;
+                if before == rating || !crate::plugins::has_ratings(&key.source) {
+                    return None;
+                }
+
+                let title = self
+                    .resolve_key(&key)
+                    .map(|(_, meta)| meta.title)
+                    .unwrap_or_default();
+
+                Some(crate::plugin_ratings::Sent {
+                    id,
+                    source: key.source.to_string(),
+                    key: key.path.to_str()?.to_string(),
+                    title,
+                    before,
+                })
+            })
+            .collect()
+    }
+
+    /// Puts `now` on each row's linked group, on the members still holding `sent`. A member
+    /// holding anything else keeps it.
+    pub fn settle_ratings(&mut self, settled: &[(i64, u8, u8)], cx: &mut Context<Self>) {
+        let mut moved = false;
+
+        for &(id, sent, now) in settled {
+            let Some(conn) = &self.conn else { return };
+            if sent == now {
+                continue;
+            }
+
+            let group: Vec<i64> = links::members(conn, id)
+                .unwrap_or_else(|_| vec![id])
+                .into_iter()
+                .filter(|&member| stored_rating(conn, member) == Some(sent))
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+
+            if !self.write_rating(&group, now, cx) {
+                break;
+            }
+            moved = true;
+        }
+
+        if moved {
+            cx.emit(LibraryEvent::Rated);
+            cx.notify();
+        }
+    }
+
+    pub fn rating_refused(&mut self, title: &str, reason: &str, cx: &mut Context<Self>) {
+        let line = rox_i18n::t!(
+            "tag-write-rating-failed",
+            file = title.to_string(),
+            reason = reason.to_string()
+        );
+        self.hold_failure("tag-write-rating-failed", line, cx);
     }
 
     pub fn record_play(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -3159,6 +3245,13 @@ fn settle_links(conn: &mut Connection, touched: &mut Touched, relinked: &mut Rel
     relinked.listens += change.tracks.len();
     touched.changed.extend(&change.tracks);
     relinked.rated = change.rated;
+}
+
+fn stored_rating(conn: &Connection, id: i64) -> Option<u8> {
+    conn.query_row("SELECT rating FROM tracks WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })
+    .ok()
 }
 
 fn share_hearts(conn: &mut Connection, tracks: &[i64]) -> bool {
@@ -4963,6 +5056,78 @@ mod tests {
             assert_ne!(back, twice);
             assert_eq!(back, crate::catalog::status_line(1, None, None));
             assert!(!library.read_with(cx, |library, _| library.failure_held()));
+        }
+
+        fn stored(library: &Entity<Library>, id: i64, cx: &mut TestAppContext) -> u8 {
+            library.read_with(cx, |library, _| {
+                super::super::stored_rating(library.conn.as_ref().unwrap(), id).unwrap()
+            })
+        }
+
+        #[gpui::test]
+        fn a_settle_moves_the_linked_group_and_leaves_a_member_that_moved_on(
+            cx: &mut TestAppContext,
+        ) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+            let local = seed(&library, cx);
+
+            let plugin = library.update(cx, |library, _| {
+                let conn = library.conn.as_mut().unwrap();
+                conn.execute_batch(
+                    "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre,
+                                         year, track_no, duration_ms, size, mtime)
+                     VALUES ('plugin:demo', 't1', 'A', 'B', 'B', 'C', '', 0, 1, 0, 0, 500)",
+                )
+                .unwrap();
+                let plugin = conn.last_insert_rowid();
+                rox_library::links::link(conn, &[local, plugin]).unwrap();
+                plugin
+            });
+
+            library.update(cx, |library, cx| library.rate(plugin, 40, cx));
+            library.update(cx, |library, cx| library.rate(plugin, 70, cx));
+            library.update(cx, |library, cx| {
+                library.settle_ratings(&[(plugin, 70, 40)], cx)
+            });
+            assert_eq!(
+                (stored(&library, plugin, cx), stored(&library, local, cx)),
+                (40, 40),
+                "a refusal puts the whole group back"
+            );
+
+            library.update(cx, |library, cx| library.rate(plugin, 70, cx));
+            library.update(cx, |library, cx| {
+                library.settle_ratings(&[(plugin, 70, 80)], cx)
+            });
+            assert_eq!(
+                (stored(&library, plugin, cx), stored(&library, local, cx)),
+                (80, 80),
+                "a snapped answer moves the whole group"
+            );
+
+            library.update(cx, |library, cx| library.rate(plugin, 70, cx));
+            library.update(cx, |library, _| {
+                rox_library::store::set_rating(library.conn.as_ref().unwrap(), local, 100).unwrap();
+            });
+            library.update(cx, |library, cx| {
+                library.settle_ratings(&[(plugin, 70, 40)], cx)
+            });
+            assert_eq!(
+                (stored(&library, plugin, cx), stored(&library, local, cx)),
+                (40, 100),
+                "a member holding something else keeps it"
+            );
+
+            // /m/a.flac doesn't exist, so the local member's tag write shows as a failure.
+            cx.run_until_parked();
+            assert!(
+                failed.borrow().iter().any(|line| line.contains("a.flac")),
+                "{:?}",
+                failed.borrow()
+            );
         }
 
         #[gpui::test]

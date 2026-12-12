@@ -9,6 +9,8 @@ so each test sets its own:
   page           tracks per sync page (default 2)
   sleep          {method: seconds} to wait before answering
   crash_on       a method that makes it exit without answering
+  refuse         a method that answers an error, "read only"
+  rate_null      answer source.rate with null instead of the ratings kept
   hello_crash    exit during hello instead
   echo.hello     a method answering the params hello carried
   loop_file      a file the endless "live" key plays over and over; also
@@ -41,6 +43,8 @@ out_lock = threading.Lock()
 streams = {}
 streams_lock = threading.Lock()
 next_stream = [0]
+ratings = {}
+ratings_lock = threading.Lock()
 
 
 def send(frame):
@@ -90,6 +94,9 @@ def handle(rid, method, params):
 
     if method == config.get("crash_on"):
         os._exit(3)
+
+    if method == config.get("refuse"):
+        raise PermissionError("read only")
 
     if method == "echo.hello":
         return hello
@@ -154,6 +161,21 @@ def handle(rid, method, params):
         with streams_lock:
             streams.pop(params["stream"], None)
         return None
+
+    if method == "source.rate":
+        # Whole stars, the way a coarser service keeps them.
+        rating = int(params["rating"])
+        kept = 0 if rating == 0 else max(20, (rating + 10) // 20 * 20)
+        with ratings_lock:
+            for key in params["items"]:
+                ratings[key] = kept
+        if config.get("rate_null"):
+            return None
+        return {"ratings": {key: kept for key in params["items"]}}
+
+    if method == "source.ratings":
+        with ratings_lock:
+            return {"ratings": {key: ratings.get(key, 0) for key in params["items"]}}
 
     if method == "source.cover":
         return {"mime": "image/png", "data": base64.b64encode(b"not really a png").decode("ascii")}

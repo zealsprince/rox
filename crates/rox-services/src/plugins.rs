@@ -1850,6 +1850,7 @@ fn track(mut wire: wire::Track) -> PluginTrack {
         bitrate_kbps: wire.bitrate_kbps,
         live: wire.live,
         go_to,
+        rating: wire.rating,
     }
 }
 
@@ -2090,6 +2091,20 @@ pub fn any_radio() -> bool {
 
 pub fn has_links(source: &str) -> bool {
     offers(source, |cap| cap.links)
+}
+
+pub fn has_ratings(source: &str) -> bool {
+    offers(source, |cap| cap.ratings)
+}
+
+// A rating from a plugin that didn't declare `ratings` would be overwritten by rox's own and
+// never sent back, so only a declared one is kept.
+fn rated_by(source: &str, mut tracks: Vec<PluginTrack>) -> Vec<PluginTrack> {
+    if !has_ratings(source) {
+        tracks.iter_mut().for_each(|track| track.rating = None);
+    }
+
+    tracks
 }
 
 fn offers(source: &str, what: impl Fn(&SourceCap) -> bool) -> bool {
@@ -2434,6 +2449,7 @@ impl Station {
             .filter(|track| self.skip.as_ref() != Some(&track.key))
             .cloned()
             .collect();
+        let tracks = rated_by(&self.source, tracks);
 
         let write = || -> Result<Vec<i64>, String> {
             let mut conn = store::open(&self.db_path).map_err(|e| e.to_string())?;
@@ -2737,6 +2753,7 @@ fn sync_collection(
         return Ok(None);
     };
 
+    let tracks = rated_by(source, tracks);
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
     members::set_collection(&mut conn, source, &synced.id, &tracks).map_err(|e| e.to_string())?;
 
@@ -2860,6 +2877,7 @@ pub fn set_synced(
         Some(host) => {
             let synced = sync_collection(&host, &db_path, &source, &collection);
             refresh_flags(&host, &db_path, &source);
+            crate::plugin_ratings::refresh(&host, &db_path, &source);
             synced.map(|rows| rows.unwrap_or(0))
         }
 
@@ -2926,7 +2944,8 @@ pub fn sync_now(
         }
 
         refresh_flags(&host, &db_path, &source);
-        (Ok(written), wrote)
+        let rerated = crate::plugin_ratings::refresh(&host, &db_path, &source);
+        (Ok(written), wrote || rerated)
     })
 }
 
@@ -2940,6 +2959,7 @@ pub fn pick(
         return Task::ready(Err(NO_HOST.to_string()));
     }
 
+    let tracks = rated_by(source, tracks);
     let source = source.to_string();
     write(library, cx, move |db_path| {
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
@@ -2953,6 +2973,7 @@ pub fn save(
     tracks: Vec<PluginTrack>,
     cx: &mut App,
 ) -> Task<Result<Vec<TrackKey>, String>> {
+    let tracks = rated_by(source, tracks);
     let source = source.to_string();
     write(library, cx, move |db_path| {
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;

@@ -421,7 +421,7 @@ machine's PATH doesn't load there, so check on a machine that has it.
 | `api`                 | The plugin API version it targets: `1`.                                                                          |
 | `entry`               | Exactly one of `script` or `native`.                                                                             |
 | `meta`                | `author`, `description`, `website`, `license`, `version`, all optional. The card shows the author and description. |
-| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). |
+| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). `ratings: true` says the service holds its tracks' ratings, see [Ratings](#ratings). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default. `true` says the plugin answers [`provider.lyrics`](#providerlyrics), [`provider.metadata`](#providermetadata) or [`provider.artist`](#providerartist) for any track in the library, not just its own. A plugin can declare providers and no source. |
 | `capabilities.panels` | Extra panels listed under the plugin in Add Panel. Optional. See [Panels](#panels).                              |
 | `capabilities.sandbox` | What the plugin asks for past the sandbox: `network` (a list of hosts, or `true`) and `read`. Optional: a plugin runs sandboxed either way. See [The sandbox](#the-sandbox). |
@@ -630,6 +630,8 @@ rolls to `rox.log.1` at 2 MiB. The plugin never sends requests to rox.
 | `source.job`     | `job`                             | the job's progress, and its outcome once it ends |
 | `source.cancel`  | `job`                             | null                                             |
 | `source.flags`   | `items`                           | `{flags}`, each item's flags now                 |
+| `source.ratings` | `items`                           | `{ratings}`, each item's rating                  |
+| `source.rate`    | `items`, `rating`                 | `{ratings}` as the service keeps them, or null   |
 | `provider.lyrics`   | `artist`, `title`, `album`, `duration_secs` | `{candidates}`, sheets for the track, or null |
 | `provider.metadata` | `artist`, `title`, `album`, `duration_secs` | `{candidates}`, tags for the track, or null   |
 | `provider.artist`   | `name`, `lang`                    | a sheet on the artist, or null                   |
@@ -659,7 +661,7 @@ send it, so a plugin treats a missing `locale` as unknown.
 feature refuses a result that uses it, so a plugin uses one only when it's listed, and
 treats a missing `features` as an empty list. This host lists `notice`, `notice-link`,
 `node-kind`, `node-art`, `sections`, `views`, `fields`, `tiles`, `home`,
-`open-duration`, `go-to`, `flags` and `chapters`.
+`open-duration`, `go-to`, `flags`, `chapters` and `ratings`.
 
 ### source.browse and source.search
 
@@ -1209,6 +1211,55 @@ rox reads the service's side from the `favourite` flag, so answer `source.flags`
 report `favourite` in the action's `flags`. A heart whose two sides disagree draws half
 filled, and a click on it favourites on both. A row whose flags rox doesn't know draws
 rox's own heart.
+
+### Ratings
+
+A service that keeps ratings of its own can hold the rating of the plugin's tracks in rox.
+Declare it under `capabilities.source`:
+
+```json
+"ratings": true
+```
+
+A rating on the wire is a whole number from 0 to 100, rox's own scale, and 0 is no
+rating. Five stars are 20, 40, 60, 80 and 100, and ten points or half stars are steps of
+10. rox's stars use steps of 20 and its numbers steps of 5, so a plugin rounds what it's
+sent to the nearest step its service keeps, and a rating it's sent above 0 never rounds
+down to 0.
+
+When `hello` listed `ratings`, a track carries its rating in `rating`, in a listing, a
+sync page or a radio batch. Leaving `rating` out says the plugin doesn't know, and rox
+keeps the rating it has. rox reads `rating` only from a plugin that declares `ratings`.
+
+```
+{"track": {"key": "t1", "title": "Example Song", "rating": 80}}
+```
+
+A rating the user gives or clears on one of the plugin's tracks shows at once and goes to
+the plugin in `source.rate`, one call at a time. Clearing sends 0. The answer is the
+rating the service keeps for each item, or null when it keeps what it was sent:
+
+```
+→ {"jsonrpc":"2.0","id":21,"method":"source.rate","params":{"items":["t1"],"rating":70}}
+← {"jsonrpc":"2.0","id":21,"result":{"ratings":{"t1":80}}}
+```
+
+rox shows the answer's rating, so a service with whole stars turns a 70 into an 80. An
+error or a call that times out puts back the rating the track had before, and rox's
+status line shows the error's message.
+
+rox asks for the rating of every track the plugin has in the library with
+`source.ratings`, after each sync and when the plugin starts, up to 500 keys a call. That
+is how a rating changed in the service's own app reaches rox. An item left out of the
+answer keeps its rating, so answer every item you know, 0 included:
+
+```
+→ {"jsonrpc":"2.0","id":22,"method":"source.ratings","params":{"items":["t1","t2"]}}
+← {"jsonrpc":"2.0","id":22,"result":{"ratings":{"t1":80,"t2":0}}}
+```
+
+The service's rating replaces the one rox holds for the track. A plugin on a shared
+server answers for the user it signs in as.
 
 ### shutdown
 

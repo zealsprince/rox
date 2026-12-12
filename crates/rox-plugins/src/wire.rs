@@ -188,6 +188,13 @@ fn flags(value: &Option<Vec<String>>) -> Result<(), String> {
     flags.iter().try_for_each(|flag| string("flag", flag))
 }
 
+fn rating(value: u8) -> Result<(), String> {
+    match value > MAX_RATING {
+        true => Err(format!("a rating of {value} is over {MAX_RATING}")),
+        false => Ok(()),
+    }
+}
+
 fn cursor(value: &Option<String>) -> Result<(), String> {
     value.as_deref().map_or(Ok(()), |c| string("cursor", c))
 }
@@ -282,6 +289,7 @@ pub const FEATURES: &[&str] = &[
     "go-to",
     "flags",
     "chapters",
+    "ratings",
 ];
 
 pub const MAX_CHAPTERS: usize = 500;
@@ -293,6 +301,9 @@ pub const MAX_CANDIDATES: usize = 50;
 pub const MAX_BIO: usize = 64 * 1024;
 
 pub const MAX_FLAGS: usize = 16;
+
+/// rox's own scale: 0 is unrated, 100 is the top of it.
+pub const MAX_RATING: u8 = 100;
 
 pub const MAX_VIEWS: usize = 12;
 
@@ -536,6 +547,7 @@ pub struct Track {
     pub values: Values,
     pub go_to: Option<Box<GoTo>>,
     pub flags: Option<Vec<String>>,
+    pub rating: Option<u8>,
 }
 
 impl Checked for Track {
@@ -558,6 +570,7 @@ impl Checked for Track {
 
         values("track value", &self.values)?;
         flags(&self.flags)?;
+        self.rating.map_or(Ok(()), rating)?;
         self.go_to.as_ref().map_or(Ok(()), |go_to| go_to.check())
     }
 }
@@ -992,6 +1005,26 @@ pub struct FlagsAnswer {
 impl Checked for FlagsAnswer {
     fn check(&self) -> Result<(), String> {
         changed_flags(&self.flags)
+    }
+}
+
+/// The answer to `source.ratings` and to `source.rate`, by track key.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RatingsAnswer {
+    pub ratings: HashMap<String, u8>,
+}
+
+impl Checked for RatingsAnswer {
+    fn check(&self) -> Result<(), String> {
+        if self.ratings.len() > MAX_ENTRIES {
+            return Err(format!("ratings name more than {MAX_ENTRIES} items"));
+        }
+
+        self.ratings.iter().try_for_each(|(item, &value)| {
+            string("rated item", item)?;
+            rating(value)
+        })
     }
 }
 
@@ -1478,7 +1511,7 @@ mod tests {
         assert!(err.contains("more than 500"), "{err}");
 
         let err =
-            decode::<Page>(json!({"entries": [{"track": {"key": "k", "rating": 5}}]})).unwrap_err();
+            decode::<Page>(json!({"entries": [{"track": {"key": "k", "stars": 5}}]})).unwrap_err();
         assert!(err.contains("unknown field"), "{err}");
     }
 
@@ -1701,6 +1734,50 @@ mod tests {
             decode::<Page>(json!({"entries": [{"track": {"key": "t", "flags": crowded}}]}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_track_says_its_rating_or_leaves_it_unknown() {
+        let page: Page = decode(json!({"entries": [
+            {"track": {"key": "t1", "rating": 80}},
+            {"track": {"key": "t2", "rating": 0}},
+            {"track": {"key": "t3"}},
+            {"track": {"key": "t4", "rating": null}},
+        ]}))
+        .unwrap();
+
+        let ratings: Vec<Option<u8>> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Track(t) => t.rating,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ratings, [Some(80), Some(0), None, None]);
+
+        for bad in [json!(101), json!(-1), json!(4.5), json!("80")] {
+            let page = json!({"entries": [{"track": {"key": "t", "rating": bad}}]});
+            assert!(decode::<Page>(page).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_ratings_answer_holds_each_item_on_rox_scale() {
+        let answer: RatingsAnswer = decode(json!({"ratings": {"t1": 60, "t2": 0}})).unwrap();
+        assert_eq!(answer.ratings["t1"], 60);
+        assert_eq!(answer.ratings["t2"], 0);
+
+        assert_eq!(
+            decode::<RatingsAnswer>(json!({})).unwrap(),
+            RatingsAnswer::default()
+        );
+        assert!(decode::<RatingsAnswer>(json!({"ratings": {"t1": 101}})).is_err());
+        assert!(decode::<RatingsAnswer>(json!({"ratings": {}, "flags": {}})).is_err());
+
+        let crowded: HashMap<String, u8> =
+            (0..=MAX_ENTRIES).map(|i| (format!("t{i}"), 20)).collect();
+        assert!(decode::<RatingsAnswer>(json!({ "ratings": crowded })).is_err());
     }
 
     #[test]

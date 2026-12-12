@@ -585,12 +585,31 @@ impl TabPanel {
         &self.panels
     }
 
-    /// Whether the tab strip draws `panel`'s title suffix while it shows. A panel hosted in a
-    /// group or drawer isn't one of these tabs, so the strip asks its host instead. Raw ids with
-    /// no visibility filter: that reads every panel entity, and a panel asking from its own
-    /// render would deadlock on itself.
-    pub fn strip_carries(&self, panel: EntityId) -> bool {
-        self.panels.len() > 1 && self.panels.iter().any(|p| p.view().entity_id() == panel)
+    /// Whether the tab strip draws `panel`'s title suffix while it shows. That's true of each tab
+    /// once there are two, and of the strip lead an arrangement tab names, followed down through
+    /// arrangements nested as leads.
+    ///
+    /// Ids and the lead registry only, no panel entity: a panel asks from its own render, and
+    /// gpui panics on a read of an entity that's mid-update.
+    pub fn strip_carries(&self, panel: EntityId, cx: &App) -> bool {
+        if self.panels.len() <= 1 {
+            return false;
+        }
+
+        self.panels.iter().any(|tab| {
+            let mut at = tab.view().entity_id();
+            // Bounded, so a stale entry pointing back up can't spin.
+            for _ in 0..64 {
+                if at == panel {
+                    return true;
+                }
+                let Some(lead) = crate::strip_lead(at, cx) else {
+                    return false;
+                };
+                at = lead;
+            }
+            false
+        })
     }
 
     pub fn active_index(&self) -> usize {

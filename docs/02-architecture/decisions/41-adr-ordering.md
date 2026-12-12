@@ -133,3 +133,22 @@ for both opens the list alone.
 
 The entry at the foot of the list, Sorting Settings, opens the panel's customize window
 on its Behavior page at the Sorting section. The list on that page has no entry.
+
+**Amended 2026-12-12: an arrangement's main panel puts its controls in the strip.**
+Andrew, on the Metro workspace: "The sorting doesn't feel consistent in how it is used
+especially in the header. Metro for instance has a whole row just for it, while the one
+on library somehow slots into the tabs? That feels inconsistent." Of the options put to
+him he chose "Strip whenever one shows", which read: "A group or drawer shown as a tab
+passes its main panel's search box and sort button up into that tab strip. Metro's grids
+lose the extra row and match Default's library. A panel gets its own row only when no tab
+strip is above it at all. A library inside a drawer keeps its own row, since the strip is
+taken by the grid."
+
+An arrangement that is a tab in a strip of two or more passes one child's search box and
+sort button up into that strip: a Drawer's or an Overlay's main panel, a Group's first
+filled cell, the Slide that's showing. That child draws no header row. An arrangement in
+the main slot of another passes its own main panel's controls up the same way, which is
+how Metro's grids reach the strip through two Drawers. Any other child of the
+arrangement keeps its own row. This corrects the Trade paragraph: a panel hosted in a
+group or a drawer draws a header row only when it isn't the one passed up, or when no
+strip shows above its arrangement.

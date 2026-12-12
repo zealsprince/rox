@@ -38,11 +38,11 @@ pub mod tab;
 
 use anyhow::Result;
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Axis, Bounds, Context, Edges, Entity, EntityId,
-    EventEmitter, Global, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled, Subscription,
-    WeakEntity, Window, actions, anchored, canvas, deferred, div, point, prelude::FluentBuilder,
-    px,
+    AnyElement, AnyView, AnyWeakEntity, App, AppContext, Axis, Bounds, Context, Edges, Entity,
+    EntityId, EventEmitter, Global, InteractiveElement as _, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled,
+    Subscription, WeakEntity, Window, actions, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme, Placement};
 use std::collections::{HashMap, HashSet};
@@ -170,6 +170,39 @@ pub(crate) fn nested_area_at(panel: EntityId, at: Point<Pixels>, cx: &App) -> bo
             let area = area.read(cx);
             area.bounds.contains(&at) && lives_inside(panel, area.nested, cx)
         })
+}
+
+/// The child each arrangement passes its title suffix up from, keyed by the arrangement.
+#[derive(Default)]
+struct StripLeads(HashMap<EntityId, (AnyWeakEntity, EntityId)>);
+
+impl Global for StripLeads {}
+
+/// Names the child whose title suffix `host` shows as its own, so a strip that carries `host`
+/// carries that child too.
+pub fn set_strip_lead(host: AnyWeakEntity, lead: Option<EntityId>, cx: &mut App) {
+    let id = host.entity_id();
+    let current = cx
+        .try_global::<StripLeads>()
+        .and_then(|leads| leads.0.get(&id))
+        .map(|(_, lead)| *lead);
+    if current == lead {
+        return;
+    }
+
+    let leads = &mut cx.default_global::<StripLeads>().0;
+    leads.retain(|_, (host, _)| host.is_upgradable());
+    match lead {
+        Some(lead) => leads.insert(id, (host, lead)),
+        None => leads.remove(&id),
+    };
+}
+
+pub(crate) fn strip_lead(host: EntityId, cx: &App) -> Option<EntityId> {
+    cx.try_global::<StripLeads>()?
+        .0
+        .get(&host)
+        .map(|(_, lead)| *lead)
 }
 
 /// The tab group each panel was last added to. Arrangements pass theirs on to their slots.

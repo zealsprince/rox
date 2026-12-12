@@ -179,6 +179,10 @@ impl DrawerPanel {
         &self.slots
     }
 
+    fn strip_lead(&self) -> Option<&Arc<dyn PanelView>> {
+        self.slots[0].as_ref()
+    }
+
     fn openness(&self) -> f32 {
         let u = rox_core::settings::motion_progress(self.open_at, tokens::EASE_SECS);
         let u = u * u * (3.0 - 2.0 * u);
@@ -826,6 +830,14 @@ impl Panel for DrawerPanel {
         )
     }
 
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.strip_lead()?.clone().title_suffix(window, cx)
+    }
+
     rox_panel_api::chrome_panel!(own dump);
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -917,6 +929,7 @@ impl Render for DrawerPanel {
             window,
             cx,
         );
+        composite::lead_strip(self.strip_lead(), cx);
 
         let mut chrome = self.config.chrome.clone();
         chrome.shader = None;

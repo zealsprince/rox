@@ -96,6 +96,10 @@ impl OverlayPanel {
         &self.slots
     }
 
+    fn strip_lead(&self) -> Option<&Arc<dyn PanelView>> {
+        self.slots[0].as_ref()
+    }
+
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         composite::edit_config(&mut self.config, &self.tab_panel, cx, |config| {
             config.revealed = !config.revealed
@@ -415,6 +419,14 @@ impl Panel for OverlayPanel {
         )
     }
 
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.strip_lead()?.clone().title_suffix(window, cx)
+    }
+
     rox_panel_api::chrome_panel!(own dump);
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -509,6 +521,8 @@ impl Render for OverlayPanel {
             window,
             cx,
         );
+        composite::lead_strip(self.strip_lead(), cx);
+
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(window, cx))
     }

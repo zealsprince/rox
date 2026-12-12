@@ -384,8 +384,8 @@ pub fn refresh_tab_panel(tab_panel: &Option<WeakEntity<TabPanel>>, cx: &mut App)
 }
 
 /// Whether a panel draws its own header row, where its title suffix would otherwise sit in the
-/// tab strip. A panel hosted in a group or drawer is told the outer tab panel but isn't one of
-/// its tabs, so it draws its own.
+/// tab strip. It draws none while the strip carries it: as one of two or more tabs, or as the
+/// strip lead of an arrangement that is such a tab. Any other hosted panel draws its own.
 pub fn draws_own_header(
     tab_panel: &Option<WeakEntity<TabPanel>>,
     panel: EntityId,
@@ -394,7 +394,7 @@ pub fn draws_own_header(
     tab_panel
         .as_ref()
         .and_then(|tabs| tabs.upgrade())
-        .is_none_or(|tabs| !tabs.read(cx).strip_carries(panel))
+        .is_none_or(|tabs| !tabs.read(cx).strip_carries(panel, cx))
 }
 
 pub fn config_from_info<C: Default + serde::de::DeserializeOwned>(info: &PanelInfo) -> C {

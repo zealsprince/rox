@@ -1,6 +1,6 @@
 use super::*;
 use crate::{DockEvent, DockItem, register_panel};
-use gpui::{Axis, point, size};
+use gpui::{AnyWeakEntity, Axis, point, size};
 
 #[test]
 fn a_move_is_flagged_only_while_it_runs() {
@@ -1199,12 +1199,54 @@ fn the_strip_carries_only_its_own_tabs_suffix(cx: &mut gpui::TestAppContext) {
             let tab = tabbed.panels[0].view().entity_id();
             let only = lone.panels[0].view().entity_id();
 
-            assert!(tabbed.strip_carries(tab));
+            assert!(tabbed.strip_carries(tab, cx));
             assert!(
-                !tabbed.strip_carries(hosted),
+                !tabbed.strip_carries(hosted, cx),
                 "a hosted panel draws its own toolbar"
             );
-            assert!(!lone.strip_carries(only), "a lone tab has no strip suffix");
+            assert!(
+                !lone.strip_carries(only, cx),
+                "a lone tab has no strip suffix"
+            );
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn the_strip_carries_an_arrangement_tabs_lead_however_deep(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Host);
+    window
+        .update(cx, |_, window, cx| {
+            let (_area, groups) = area_with(&[2, 1], window, cx);
+            let leaf = |cx: &mut App| cx.new(|cx| Leaf(cx.focus_handle()));
+            let weak = |panel: &Arc<dyn PanelView>| -> AnyWeakEntity {
+                panel.view().downcast::<Leaf>().unwrap().downgrade().into()
+            };
+
+            // A drawer tab whose main is a drawer whose main is a grid, the library in the side.
+            let outer = groups[0].read(cx).panels[0].clone();
+            let (inner, grid, side) = (leaf(cx), leaf(cx), leaf(cx));
+            crate::set_strip_lead(weak(&outer), Some(inner.entity_id()), cx);
+            crate::set_strip_lead(inner.downgrade().into(), Some(grid.entity_id()), cx);
+
+            let tabbed = groups[0].read(cx);
+            assert!(tabbed.strip_carries(inner.entity_id(), cx));
+            assert!(tabbed.strip_carries(grid.entity_id(), cx), "a lead's lead");
+            assert!(
+                !tabbed.strip_carries(side.entity_id(), cx),
+                "a child that isn't the lead draws its own"
+            );
+
+            // An arrangement alone in its group has no strip to pass anything up to.
+            let lone = groups[1].read(cx).panels[0].clone();
+            crate::set_strip_lead(weak(&lone), Some(side.entity_id()), cx);
+            assert!(!groups[1].read(cx).strip_carries(side.entity_id(), cx));
+
+            crate::set_strip_lead(inner.downgrade().into(), None, cx);
+            assert!(
+                !groups[0].read(cx).strip_carries(grid.entity_id(), cx),
+                "an arrangement that names no lead passes nothing up"
+            );
         })
         .unwrap();
 }
@@ -1223,10 +1265,10 @@ fn a_popped_out_tab_leaves_the_strip(cx: &mut gpui::TestAppContext) {
             // A panel that keeps its old handle after popping out still has to draw its own.
             let left = group.read(cx);
             assert!(
-                !left.strip_carries(id),
+                !left.strip_carries(id, cx),
                 "a popped panel draws its own toolbar"
             );
-            assert!(left.strip_carries(left.panels[0].view().entity_id()));
+            assert!(left.strip_carries(left.panels[0].view().entity_id(), cx));
         })
         .unwrap();
 }

@@ -286,7 +286,8 @@ them with the rest.
 A panel that sorts implements `Ordered` (`crates/rox-panel-api/src/order.rs`) and owns an
 `OrderControl`. Its config holds an `Order`, written when it isn't base order, and
 `sort_button`, written when it's off. The button is in the tab strip beside the search
-box when the strip carries the panel, and in the panel's own header row otherwise. With
+box when the strip carries the panel, as a tab or as an arrangement's strip lead
+(Arrangements, below), and in the panel's own header row otherwise. With
 the button off, the keymap command opens the list at the panel's top right corner. The
 customize window's Behavior page has the same list in its Sorting section
 (`order::section`). One control serves both places, and its list opens in the one it was opened
@@ -724,6 +725,18 @@ menu for a right-click in its slot (`menu_routed_slot`), and records itself as t
 host in the `Hosts` global (`report_hosted`). An empty slot, a divider or a gap offers
 nothing of its own, so the press reaches the arrangement's own offer from its tab group or
 from the slot it fills in an outer arrangement. That menu is the one its tab opens.
+
+An arrangement shows one child's title suffix as its own, its strip lead: a Drawer's or an
+Overlay's main panel, a Group's first filled cell, and the Slide that's showing. When the
+arrangement is a tab in a strip of two or more, the strip shows the lead's search box and
+sort button, and the lead draws no header row of its own. The lead of an arrangement that
+is itself a lead goes up the same way, so the grid in the main slot of a Drawer in the main
+slot of a tabbed Drawer shows its controls in the strip. Every other child draws its own
+row, and so does a lead whose arrangement is alone in its tab group, popped out, or in a
+slot that isn't a lead. The host names its lead on each render (`composite::lead_strip`)
+in a global the dock keeps (`rox_dock::set_strip_lead`), and `TabPanel::strip_carries`
+follows those ids down from its tabs. It reads ids only, because a panel asks from its own
+render and gpui panics on a read of an entity mid-update.
 
 A child is worked on from two places, both only in design mode. The arrangement floats its
 own button in the top-left corner and one button per filled slot in the top-right. A slot's
@@ -1587,7 +1600,7 @@ and `theme_ease`), and
 `crates/rox-panel-api/src/panel_settings.rs` (the Presets row, `PresetMarks`), and
 `crates/rox/src/composite.rs` (`Hosting`, `replace_hosted`, `hosted_docks`). Arrangements
 span `crates/rox/src/composite.rs` (the slot buttons and pickers, `host_items`,
-`remove_hosted`, `level`, `Nesting`, `Kept`) and `crates/rox/src/panels/drawer.rs`,
+`remove_hosted`, `level`, `Nesting`, `Kept`, `lead_strip`) and `crates/rox/src/panels/drawer.rs`,
 `group.rs`, `overlay.rs` and `slide.rs`. Canvases span
 `crates/rox-canvas/src/` (the saved shape in `state.rs`, lengths, positions and size
 limits in `place.rs`, the projection in `project.rs`, a stack's layout in `stack.rs`),

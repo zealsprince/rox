@@ -116,6 +116,10 @@ impl GroupPanel {
         &self.slots
     }
 
+    fn strip_lead(&self) -> Option<&Arc<dyn PanelView>> {
+        self.slots.iter().flatten().next()
+    }
+
     fn axis(&self) -> Axis {
         if self.config.stacked {
             Axis::Vertical
@@ -564,6 +568,14 @@ impl Panel for GroupPanel {
         )
     }
 
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.strip_lead()?.clone().title_suffix(window, cx)
+    }
+
     rox_panel_api::chrome_panel!(own dump);
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -714,6 +726,8 @@ impl Render for GroupPanel {
             window,
             cx,
         );
+        composite::lead_strip(self.strip_lead(), cx);
+
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(cx))
     }

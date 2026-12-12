@@ -94,6 +94,15 @@ pub fn introduce_slots<'a>(
     }
 }
 
+/// Names `lead` as the child whose title suffix the arrangement shows as its own, so a strip
+/// that carries the arrangement carries the child and the child leaves its own header row out.
+/// Called from the arrangement's render, which runs before its children's, so a child reads the
+/// lead of the frame it draws in.
+pub fn lead_strip<P: 'static>(lead: Option<&Arc<dyn PanelView>>, cx: &mut Context<P>) {
+    let lead = lead.map(|lead| lead.view().entity_id());
+    rox_dock::set_strip_lead(cx.entity().downgrade().into(), lead, cx);
+}
+
 pub fn menu_routed_slot(
     child: &Arc<dyn PanelView>,
     tab_panel: &Option<WeakEntity<TabPanel>>,

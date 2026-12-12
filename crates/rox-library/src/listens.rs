@@ -817,6 +817,18 @@ pub fn rollup(
     Ok(out)
 }
 
+/// A track's listens: how many, and the unix seconds of the latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Played {
+    pub count: u32,
+    pub last: u32,
+}
+
+/// A listen's time as the projection keeps it. A time before 1970 reads as never played.
+pub fn stamp(played_at: i64) -> u32 {
+    played_at.clamp(0, u32::MAX as i64) as u32
+}
+
 pub fn counts(conn: &Connection) -> rusqlite::Result<HashMap<i64, u32>> {
     let mut stmt =
         conn.prepare_cached("SELECT track_id, COUNT(*) FROM listens GROUP BY track_id")?;

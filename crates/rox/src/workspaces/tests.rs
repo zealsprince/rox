@@ -2521,3 +2521,100 @@ mod playback {
         }
     }
 }
+
+fn album_grids(node: &mut serde_json::Value, visit: &mut dyn FnMut(&mut serde_json::Value)) {
+    match node {
+        serde_json::Value::Object(map) => {
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some("album grid") {
+                visit(&mut map["info"]["panel"]);
+            }
+            map.values_mut().for_each(|value| album_grids(value, visit));
+        }
+
+        serde_json::Value::Array(values) => {
+            values
+                .iter_mut()
+                .for_each(|value| album_grids(value, visit));
+        }
+
+        _ => {}
+    }
+}
+
+/// Every key of `saved` that `written` holds has the same value there, the named sort
+/// aside, and what `written` leaves out is a default: reading it back writes it again.
+fn kept(saved: &serde_json::Value, written: &serde_json::Value) {
+    for (key, value) in saved.as_object().unwrap() {
+        if let Some(wrote) = written.get(key) {
+            assert_eq!(wrote, value, "{key}");
+        }
+    }
+
+    let again: rox_panels::grid::GridConfig = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(&serde_json::to_value(&again).unwrap(), written);
+}
+
+#[test]
+fn a_shipped_album_grid_opens_in_base_order_with_its_config_kept() {
+    use rox_panels::grid::GridConfig;
+
+    let mut seen = 0;
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let mut bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+        album_grids(&mut bundle, &mut |saved| {
+            let config: GridConfig =
+                serde_json::from_value(saved.clone()).unwrap_or_else(|err| panic!("{stem}: {err}"));
+            assert!(config.order.is_base(), "{stem}");
+
+            let written = serde_json::to_value(&config).unwrap();
+            assert!(written.get("order").is_none(), "{stem}");
+            kept(saved, &written);
+            seen += 1;
+        });
+    }
+
+    assert!(seen > 0, "a shipped workspace holds an album grid");
+}
+
+#[test]
+fn an_archive_holding_a_named_grid_sort_opens_with_that_order() {
+    use rox_library::order::Order;
+    use rox_library::projection::SortKey;
+    use rox_panels::grid::GridConfig;
+
+    let (_, bytes) = assets::shipped_workspaces()
+        .into_iter()
+        .find(|(stem, _)| stem == "Default")
+        .unwrap();
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let mut configs = Vec::new();
+    album_grids(&mut saved, &mut |config| {
+        config["sort"] = "added".into();
+        configs.push(config.clone());
+    });
+    assert!(!configs.is_empty());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "grid-sort");
+    let archive = dir.join("Saved.roxw");
+    let bundle: WorkspaceBundle = serde_json::from_value(saved).unwrap();
+    roxw::write(&archive, &bundle, &dir).unwrap();
+
+    let mut opened = serde_json::to_value(roxw::read_bundle(&archive).unwrap()).unwrap();
+    let mut read = Vec::new();
+    album_grids(&mut opened, &mut |config| read.push(config.clone()));
+    assert_eq!(read, configs, "the archive hands the config back as saved");
+
+    for saved in read {
+        let config: GridConfig = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(config.order, Order::by(SortKey::Added, true));
+
+        let written = serde_json::to_value(&config).unwrap();
+        assert!(written.get("sort").is_none());
+        kept(&saved, &written);
+
+        let again: GridConfig = serde_json::from_value(written).unwrap();
+        assert_eq!(again.order, config.order);
+    }
+}

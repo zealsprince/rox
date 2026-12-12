@@ -47,6 +47,8 @@ pub struct Projection {
     pub added: Vec<i64>,
     pub rating: Vec<AtomicU8>,
     pub plays: Vec<AtomicU32>,
+    /// Unix seconds of the latest listen, 0 for a track never played.
+    pub last_played: Vec<AtomicU32>,
     pub track_gain: Vec<i16>,
     pub album_gain: Vec<i16>,
     pub bpm: Vec<u16>,
@@ -222,22 +224,11 @@ pub enum SortKey {
     Source,
     Comment,
     Composer,
-}
-
-fn valued_group(descending: bool) -> u8 {
-    u8::from(descending)
-}
-
-fn empty_group(descending: bool) -> u8 {
-    u8::from(!descending)
-}
-
-fn sort_only_key(table: &SymTable, rank: &[u32], sym: usize, descending: bool) -> (u8, u32) {
-    if table.sort_lowered(sym).is_empty() {
-        (empty_group(descending), 0)
-    } else {
-        (valued_group(descending), rank[sym])
-    }
+    LastPlayed,
+    /// How many tracks an album, an artist or another unit holds.
+    Tracks,
+    /// How many albums an artist holds.
+    Albums,
 }
 
 impl Projection {
@@ -280,6 +271,7 @@ impl Projection {
         projection.fill_album_sorts(conn)?;
         projection.fill_track_sorts(conn)?;
         projection.fill_plays(conn)?;
+        projection.fill_last_played(conn)?;
         projection.fill_spans(conn)?;
         Ok(projection)
     }
@@ -318,6 +310,7 @@ impl Projection {
         projection.fill_album_sorts(&conn)?;
         projection.fill_track_sorts(&conn)?;
         projection.fill_plays(&conn)?;
+        projection.fill_last_played(&conn)?;
         projection.fill_spans(&conn)?;
         Ok(projection)
     }
@@ -375,6 +368,21 @@ impl Projection {
         for (i, id) in self.db_id.iter().enumerate() {
             if let Some(&n) = counts.get(id) {
                 self.plays[i].store(n, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_last_played(&self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+        let mut last = crate::listens::last_played(conn)?;
+        if last.is_empty() {
+            return Ok(());
+        }
+        crate::links::fold_last_played(conn, &mut last)?;
+
+        for (i, id) in self.db_id.iter().enumerate() {
+            if let Some(&at) = last.get(id) {
+                self.last_played[i].store(crate::listens::stamp(at), Ordering::Relaxed);
             }
         }
         Ok(())
@@ -496,6 +504,7 @@ impl Projection {
 
         let rows = out.db_id.len();
         let plays = (0..rows).map(|_| AtomicU32::new(0)).collect();
+        let last_played = (0..rows).map(|_| AtomicU32::new(0)).collect();
 
         let title_sort = if out.title_sort.is_blank() {
             None
@@ -556,6 +565,7 @@ impl Projection {
             spans: HashMap::new(),
             rating: out.rating.into_iter().map(AtomicU8::new).collect(),
             plays,
+            last_played,
             folder: out.folder,
             source: out.source,
             comment,
@@ -682,7 +692,7 @@ impl Projection {
         &mut self,
         shard: Builder,
         index: &HashMap<i64, u32>,
-        plays: &HashMap<i64, u32>,
+        plays: &HashMap<i64, crate::listens::Played>,
         spans: &HashMap<i64, crate::cue::Span>,
     ) -> Option<Patch> {
         if shard.overflowed {
@@ -785,8 +795,9 @@ impl Projection {
             self.sample_rate_hz.push(shard.sample_rate_hz[i]);
             self.bit_depth.push(shard.bit_depth[i]);
             self.rating.push(AtomicU8::new(shard.rating[i]));
-            self.plays
-                .push(AtomicU32::new(plays.get(&id).copied().unwrap_or(0)));
+            let played = plays.get(&id).copied().unwrap_or_default();
+            self.plays.push(AtomicU32::new(played.count));
+            self.last_played.push(AtomicU32::new(played.last));
             self.added.push(shard.added[i]);
             self.track_gain.push(shard.track_gain[i]);
             self.album_gain.push(shard.album_gain[i]);
@@ -957,7 +968,7 @@ impl Projection {
             + self.month.capacity()
             + self.day.capacity()
             + self.bit_depth.capacity()
-            + self.plays.capacity() * 4
+            + (self.plays.capacity() + self.last_played.capacity()) * 4
             + self.artists.heap_bytes()
             + self.album_artists.heap_bytes()
             + self.albums.heap_bytes()

@@ -17,14 +17,15 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
-use rox_library::sort::natural_cmp;
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_library::order::{Kind, Order};
+use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SortKey};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
+use rox_panel_api::order::{OrderControl, Ordered};
 use rox_panel_kit::config::{default_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -86,15 +87,34 @@ pub enum LetterSide {
     End,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GridSort {
-    #[default]
-    Artist,
-    Album,
-    Year,
-    Added,
-    Plays,
+/// Reads an order, or the name of a fixed sort where a config holds one under `sort`.
+fn order_or_named<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Order, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Order(Order),
+        Named(String),
+    }
+
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Order(order) => order,
+
+        Stored::Named(name) => named_order(&name),
+    })
+}
+
+fn named_order(name: &str) -> Order {
+    match name {
+        "album" => Order::by(SortKey::Album, false),
+
+        "year" => Order::by(SortKey::Year, false),
+
+        "added" => Order::by(SortKey::Added, true),
+
+        "plays" => Order::by(SortKey::Plays, true),
+
+        _ => Order::default(),
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -110,8 +130,13 @@ pub struct GridConfig {
     pub query_source: QuerySource,
     #[serde(default = "default_true")]
     pub vertical: bool,
-    #[serde(default)]
-    pub sort: GridSort,
+    #[serde(
+        default,
+        alias = "sort",
+        deserialize_with = "order_or_named",
+        skip_serializing_if = "Order::is_base"
+    )]
+    pub order: Order,
 
     #[serde(default)]
     pub letters: bool,
@@ -181,7 +206,7 @@ impl Default for GridConfig {
             search: false,
             query_source: QuerySource::default(),
             vertical: true,
-            sort: GridSort::default(),
+            order: Order::default(),
             letters: false,
             letters_compact: false,
             letters_side: LetterSide::default(),
@@ -271,7 +296,7 @@ pub fn builtin_presets() -> Vec<(&'static str, GridConfig)> {
         (
             "grid-preset-new-arrivals",
             GridConfig {
-                sort: GridSort::Added,
+                order: Order::by(SortKey::Added, true),
                 tile: 160.,
                 gap: 12.,
                 rounding: 4.,
@@ -347,13 +372,15 @@ const METADATA_FIELDS: &[MetadataField] = &[
 ];
 
 struct Cell {
+    /// Which album of the library's index this is.
+    unit: u32,
     start: usize,
     len: u32,
     art: Option<Option<PathBuf>>,
     dim: Option<f32>,
 }
 
-/// A scan, not a binary search on `start`: every sort but Artist reorders the tiles.
+/// A scan, not a binary search on `start`: any order but base moves the tiles.
 fn cell_at(cells: &[Cell], view_ix: usize) -> Option<usize> {
     cells
         .iter()
@@ -385,6 +412,7 @@ pub struct GridPanel {
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
     search: Entity<SearchBox>,
+    order_control: Entity<OrderControl>,
     focus: FocusHandle,
     last_played: Option<HashMap<i64, i64>>,
     last_played_read: LibraryRead,
@@ -432,7 +460,7 @@ impl GridPanel {
                     if this.config.labels && this.config.label_last_played {
                         this.warm_last_played(cx);
                     }
-                    if this.config.sort == GridSort::Plays {
+                    if this.orders_by_listens() {
                         this.resort_keeping_picks(cx);
                     }
                     cx.notify();
@@ -475,6 +503,7 @@ impl GridPanel {
                 })
                 .ok();
         });
+        let order_control = cx.new(|cx| OrderControl::new(Kind::Album, state.library.clone(), cx));
         let mut this = GridPanel {
             state,
             config,
@@ -482,6 +511,7 @@ impl GridPanel {
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
             search,
+            order_control,
             focus,
             last_played: None,
             last_played_read: LibraryRead::default(),
@@ -576,80 +606,39 @@ impl GridPanel {
         self.core.anchor = None;
         self.core.cursor = None;
         self.core.hovered = None;
-        self.view = {
-            let query = self.effective_query(cx);
-            let filter = self.effective_filter(cx);
-            let library = self.state.library.read(cx);
-            match library.projection() {
-                Some(projection) => {
-                    let mask = projection.filter_mask(&filter);
-                    if query.is_empty() && mask.is_none() {
-                        library.order()
-                    } else {
-                        let mut hit = vec![query.is_empty(); projection.len()];
-                        if !query.is_empty() {
-                            for row in projection.search(&query) {
-                                hit[row as usize] = true;
-                            }
-                        }
-                        if let Some(mask) = mask {
-                            for (hit, ok) in hit.iter_mut().zip(&mask) {
-                                *hit = *hit && *ok;
-                            }
-                        }
-                        Arc::new(
-                            library
-                                .order()
-                                .iter()
-                                .copied()
-                                .filter(|&row| hit[row as usize])
-                                .collect(),
-                        )
-                    }
+        let query = self.effective_query(cx);
+        let filter = self.effective_filter(cx);
+        let library = self.state.library.read(cx);
+
+        self.view = Arc::new(Vec::new());
+        if let (Some(projection), Some(index)) = (library.projection(), library.index()) {
+            let mask = projection.filter_mask(&filter);
+            let hit = if query.is_empty() {
+                mask
+            } else {
+                let mut hit = vec![false; projection.len()];
+                for row in projection.search(&query) {
+                    hit[row as usize] = mask.as_ref().is_none_or(|mask| mask[row as usize]);
                 }
-                None => Arc::new(Vec::new()),
-            }
-        };
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            let mut last = None;
-            for (i, &row) in self.view.iter().enumerate() {
-                let key = (
-                    projection.album_artist[row as usize],
-                    projection.album[row as usize],
-                );
-                if last != Some(key) {
-                    self.cells.push(Cell {
-                        start: i,
-                        len: 0,
-                        art: None,
-                        dim: None,
-                    });
-                    last = Some(key);
-                }
-                self.cells.last_mut().unwrap().len += 1;
-            }
+                Some(hit)
+            };
+
+            let (view, runs) = index.cut(Kind::Album, hit.as_deref());
+            self.view = view;
+            self.cells = runs
+                .into_iter()
+                .map(|run| Cell {
+                    unit: run.unit,
+                    start: run.start,
+                    len: run.len,
+                    art: None,
+                    dim: None,
+                })
+                .collect();
         }
         self.sort_cells(cx);
+        self.fill_letters(cx);
 
-        self.core.letters.clear();
-        if let Some(projection) = self.state.library.read(cx).projection() {
-            let table = match self.config.sort {
-                GridSort::Artist => Some((&projection.album_artist, &projection.album_artists)),
-                GridSort::Album => Some((&projection.album, &projection.albums)),
-                GridSort::Year | GridSort::Added | GridSort::Plays => None,
-            };
-            if let Some((column, table)) = table {
-                for (ix, cell) in self.cells.iter().enumerate() {
-                    let row = self.view[cell.start] as usize;
-
-                    let name = table.sort_key(column[row] as usize);
-                    let letter = panel::letter_initial(name);
-                    if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-                        self.core.letters.push((SharedString::from(letter), ix));
-                    }
-                }
-            }
-        }
         self.core.playing_ix = self.playing_cell(cx);
         cx.notify();
     }
@@ -677,60 +666,60 @@ impl GridPanel {
     }
 
     fn sort_cells(&mut self, cx: &App) {
-        if self.config.sort == GridSort::Artist || self.cells.is_empty() {
+        if self.config.order.is_base() || self.cells.is_empty() {
             return;
         }
         let library = self.state.library.read(cx);
-        let Some(projection) = library.projection() else {
+        let (Some(projection), Some(index)) = (library.projection(), library.index()) else {
             return;
         };
-        let first = |cell: &Cell| self.view[cell.start] as usize;
-        match self.config.sort {
-            GridSort::Artist => {}
-            GridSort::Album => {
-                let lower = &projection.albums.lower;
-                self.cells.sort_by(|a, b| {
-                    let name = |cell: &Cell| {
-                        lower
-                            .get(projection.album[self.view[cell.start] as usize] as usize)
-                            .map(String::as_str)
-                            .unwrap_or("")
-                    };
-                    natural_cmp(name(a), name(b))
-                });
+
+        index.sort_by(
+            projection,
+            Kind::Album,
+            &self.config.order,
+            &mut self.cells,
+            |cell| cell.unit,
+        );
+    }
+
+    /// The rail follows the order's leading key when that key is a name, in the order the
+    /// tiles run. Albums with no name under it come after the last letter and get none.
+    fn fill_letters(&mut self, cx: &App) {
+        self.core.letters.clear();
+
+        let Some(projection) = self.state.library.read(cx).projection() else {
+            return;
+        };
+        let (column, table) = match self.config.order.leading(Kind::Album).map(|sort| sort.key) {
+            Some(SortKey::AlbumArtist) => (&projection.album_artist, &projection.album_artists),
+
+            Some(SortKey::Album) => (&projection.album, &projection.albums),
+
+            _ => return,
+        };
+
+        for (ix, cell) in self.cells.iter().enumerate() {
+            let row = self.view[cell.start] as usize;
+            let name = table.sort_key(column[row] as usize);
+            if name.is_empty() {
+                continue;
             }
-            GridSort::Year => {
-                self.cells.sort_by_key(|cell| {
-                    let year = projection.year[first(cell)];
-                    (year == 0, year)
-                });
-            }
-            GridSort::Added => {
-                self.cells.sort_by_key(|cell| {
-                    let rows = &self.view[cell.start..cell.start + cell.len as usize];
-                    let added = rows
-                        .iter()
-                        .map(|&row| projection.added[row as usize])
-                        .max()
-                        .unwrap_or(0);
-                    std::cmp::Reverse(added)
-                });
-            }
-            GridSort::Plays => {
-                self.cells.sort_by_key(|cell| {
-                    let rows = &self.view[cell.start..cell.start + cell.len as usize];
-                    let plays: u64 = rows
-                        .iter()
-                        .map(|&row| {
-                            projection.plays[row as usize]
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                                as u64
-                        })
-                        .sum();
-                    std::cmp::Reverse(plays)
-                });
+
+            let letter = panel::letter_initial(name);
+            if self.core.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
+                self.core.letters.push((SharedString::from(letter), ix));
             }
         }
+    }
+
+    /// Whether the order uses a play count or a listen's time.
+    fn orders_by_listens(&self) -> bool {
+        self.config
+            .order
+            .sorts()
+            .iter()
+            .any(|sort| matches!(sort.key, SortKey::Plays | SortKey::LastPlayed))
     }
 
     fn resort_keeping_picks(&mut self, cx: &mut Context<Self>) {
@@ -750,6 +739,7 @@ impl GridPanel {
             .and_then(|ix| start_of(&self.cells, ix));
 
         self.sort_cells(cx);
+        self.fill_letters(cx);
 
         let by_start: HashMap<usize, usize> = self
             .cells
@@ -765,16 +755,6 @@ impl GridPanel {
         self.core.cursor = cursor.and_then(|start| by_start.get(&start).copied());
         self.core.hovered = hovered.and_then(|start| by_start.get(&start).copied());
         self.core.playing_ix = playing.and_then(|start| by_start.get(&start).copied());
-    }
-
-    fn set_sort(&mut self, sort: GridSort, cx: &mut Context<Self>) {
-        if self.config.sort == sort {
-            return;
-        }
-        self.config.sort = sort;
-        self.core.glide_to = None;
-        self.core.restore = None;
-        self.rebuild(cx);
     }
 
     /// The title row only repaints when the tab panel is notified.
@@ -1487,6 +1467,28 @@ impl Focusable for GridPanel {
     }
 }
 
+impl Ordered for GridPanel {
+    fn order(&self) -> &Order {
+        &self.config.order
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        self.core.glide_to = None;
+        self.core.restore = None;
+        self.rebuild(cx);
+        panel::refresh_tab_panel(&self.core.tab_panel, cx);
+    }
+}
+
 impl QueryFilter for GridPanel {
     fn query_fields(&self) -> QueryFields<'_> {
         QueryFields {
@@ -1537,10 +1539,11 @@ impl Panel for GridPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, Some(order), cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1658,32 +1661,6 @@ impl Panel for GridPanel {
             rox_i18n::t!("grid-menu-scroll"),
             submenu,
         ));
-        let panel = cx.entity();
-        let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-            panel::follow_panel(&panel, cx);
-            submenu = submenu.check_side(Side::Right);
-            for (name, sort) in [
-                (rox_i18n::t!("grid-sort-artist"), GridSort::Artist),
-                (rox_i18n::t!("grid-sort-album"), GridSort::Album),
-                (rox_i18n::t!("grid-sort-year"), GridSort::Year),
-                (rox_i18n::t!("grid-sort-added"), GridSort::Added),
-                (rox_i18n::t!("grid-sort-plays"), GridSort::Plays),
-            ] {
-                submenu = submenu.item(panel::check_row(
-                    name,
-                    None,
-                    move |this: &Self| this.config.sort == sort,
-                    move |this, cx| this.set_sort(sort, cx),
-                    &panel,
-                ));
-            }
-            submenu
-        });
-        let menu = menu.item(PopupMenuItem::submenu(
-            rox_i18n::t!("grid-menu-sort"),
-            submenu,
-        ));
-
         let menu = menu.item(panel::check_row(
             rox_i18n::t!("grid-letter-rail"),
             Some(icons::PANEL_RIGHT),
@@ -1869,6 +1846,9 @@ impl GridPanel {
             }
         }
 
+        let own_header = panel::draws_own_header(&self.core.tab_panel, cx.entity_id(), cx);
+        let order = own_header.then(|| self.order_button(window, cx));
+
         let root = div()
             .flex()
             .flex_col()
@@ -1888,16 +1868,21 @@ impl GridPanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                panel::refresh_tab_panel(&this.core.tab_panel, cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
                 }
             }))
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.core.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
             ));
 
@@ -2136,6 +2121,7 @@ mod tests {
 
     fn run(start: usize, len: u32) -> Cell {
         Cell {
+            unit: 0,
             start,
             len,
             art: None,
@@ -2209,6 +2195,57 @@ mod tests {
     }
 
     #[test]
+    fn a_named_sort_reads_as_the_order_it_gave() {
+        let order = |config: &str| serde_json::from_str::<GridConfig>(config).unwrap().order;
+
+        assert_eq!(order(r#"{"sort": "artist"}"#), Order::default());
+        assert_eq!(
+            order(r#"{"sort": "album"}"#),
+            Order::by(SortKey::Album, false)
+        );
+        assert_eq!(
+            order(r#"{"sort": "year"}"#),
+            Order::by(SortKey::Year, false)
+        );
+        assert_eq!(
+            order(r#"{"sort": "added"}"#),
+            Order::by(SortKey::Added, true)
+        );
+        assert_eq!(
+            order(r#"{"sort": "plays"}"#),
+            Order::by(SortKey::Plays, true)
+        );
+        assert_eq!(order("{}"), Order::default());
+        assert_eq!(order(r#"{"sort": "mood"}"#), Order::default());
+    }
+
+    #[test]
+    fn a_written_order_reads_back_and_base_order_writes_nothing() {
+        let by_release = Order::of(&rox_library::order::choices(Kind::Album)[1]);
+        let config = GridConfig {
+            order: by_release.flipped(Kind::Album),
+            ..GridConfig::default()
+        };
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            saved["order"],
+            serde_json::json!([
+                {"key": "AlbumArtist", "descending": true},
+                {"key": "Year"},
+            ])
+        );
+        assert!(saved.get("sort").is_none());
+
+        let back: GridConfig = panel::config_from_info(&rox_dock::PanelInfo::panel(saved));
+        assert_eq!(back.order, config.order);
+
+        let base = serde_json::to_value(GridConfig::default()).unwrap();
+        assert!(base.get("order").is_none());
+        assert!(base.get("sort").is_none());
+    }
+
+    #[test]
     fn builtin_presets_round_trip_through_the_dump() {
         let presets = builtin_presets();
         let keys: HashSet<&str> = presets.iter().map(|(key, _)| *key).collect();
@@ -2238,7 +2275,7 @@ mod tests {
             assert_eq!(back.label_added, config.label_added, "{key}");
             assert_eq!(back.label_duration, config.label_duration, "{key}");
             assert_eq!(back.label_tracks, config.label_tracks, "{key}");
-            assert!(back.sort == config.sort, "{key}");
+            assert_eq!(back.order, config.order, "{key}");
             assert!(back.label_align == config.label_align, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }

@@ -26,6 +26,7 @@ pub mod migrate;
 pub mod mp4;
 pub(crate) mod ogg;
 pub mod open_files;
+pub mod order;
 pub mod peaks;
 pub mod playlist_file;
 pub mod playlist_undo;

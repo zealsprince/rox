@@ -1,10 +1,12 @@
 use std::hint::black_box;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use std::collections::HashMap;
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use rox_library::order::{Index, Kind, Order, Sort, choices};
 use rox_library::projection::{self, FilterField, FilterSet, Patch, Projection, SortKey};
 use rox_library::store;
 
@@ -235,6 +237,71 @@ fn benches(c: &mut Criterion) {
     group.sample_size(10);
     group.bench_function("sort_view_title", |b| {
         b.iter(|| black_box(projection.sort_view(black_box(&order), SortKey::Title, false)))
+    });
+    group.bench_function("canonical", |b| {
+        b.iter(|| black_box(projection.sort_canonical()))
+    });
+    group.bench_function("sort_view_date", |b| {
+        b.iter(|| black_box(projection.sort_view(black_box(&order), SortKey::Year, true)))
+    });
+    let artist_then_date = Order::from_iter([
+        Sort {
+            key: SortKey::Artist,
+            descending: false,
+        },
+        Sort {
+            key: SortKey::Year,
+            descending: true,
+        },
+    ]);
+    group.bench_function("order_rows_artist_then_date", |b| {
+        b.iter(|| black_box(projection.order_rows(black_box(&order), &artist_then_date)))
+    });
+    group.finish();
+
+    let order = Arc::new(order);
+    let index = Index::build(&projection, order.clone());
+    eprintln!(
+        "scale: {} albums and {} artists indexed in {:.3} MB",
+        index.len(Kind::Album),
+        index.len(Kind::Artist),
+        index.heap_bytes() as f64 / 1e6,
+    );
+
+    let mut group = c.benchmark_group("units");
+    group.sample_size(10);
+    group.bench_function("index_build", |b| {
+        b.iter(|| black_box(Index::build(&projection, order.clone())))
+    });
+    group.bench_function("cut_albums_by_genre", |b| {
+        b.iter(|| black_box(index.cut(Kind::Album, Some(black_box(&mask)))))
+    });
+
+    for kind in [Kind::Album, Kind::Artist] {
+        for choice in choices(kind) {
+            let by = Order::of(choice);
+            let name = format!("sort_{kind:?}_by_{:?}", choice.keys).to_lowercase();
+
+            group.bench_function(&name, |b| {
+                b.iter(|| {
+                    let mut units: Vec<u32> = (0..index.len(kind) as u32).collect();
+                    index.sort_by(&projection, kind, &by, &mut units, |&unit| unit);
+                    black_box(units)
+                })
+            });
+        }
+    }
+
+    group.bench_function("examples_for_every_album_choice", |b| {
+        b.iter(|| {
+            for choice in choices(Kind::Album) {
+                let by = Order::of(choice);
+                let Some(sort) = by.leading(Kind::Album) else {
+                    continue;
+                };
+                black_box(index.examples(&projection, Kind::Album, sort, 3));
+            }
+        })
     });
     group.finish();
 }

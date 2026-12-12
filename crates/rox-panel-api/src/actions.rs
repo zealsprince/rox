@@ -10,7 +10,8 @@ actions!(
         TypeAheadPrev,
         JumpToPlaying,
         CloseWindow,
-        FocusSearch
+        FocusSearch,
+        PickOrder
     ]
 );
 

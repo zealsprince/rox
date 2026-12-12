@@ -137,6 +137,7 @@ pub struct Projection {
     pub album_gain: Vec<i16>,
     pub rating: Vec<AtomicU8>,  // written in place, no reload to rate a track
     pub plays: Vec<AtomicU32>,  // the listens table's per-track count, same reason
+    pub last_played: Vec<AtomicU32>, // unix seconds of the latest listen, 0 for never
     pub artists: SymTable,      // symbol -> string, plus lowercase copy
     pub album_artists: SymTable,
     pub albums: SymTable,
@@ -203,12 +204,21 @@ Filters use the same chunked scan with integer predicates: genre resolves the st
 to its symbol once and compares `u32`s, year range compares `u16`s. Both are
 single-digit milliseconds at 10M.
 
-Sorts never compare strings when a symbol exists: `ranks` precomputes each table's
-alphabetical rank per symbol (sort the symbols once, invert to a rank array), so the
-canonical artist, album, track-number order sorts ten million rows on a
-`(u32, u32, u16)` key, 250 ms at 10M. Title sort has no symbols and compares arena
-strings, 843 ms at 10M; year sort is a `u16` key. All sorts are parallel unstable
-sorts producing a fresh index vector.
+Sorts never compare strings when a symbol exists: `ranks` precomputes each table's rank
+per symbol (sort the symbols once on their sort names, digits read as numbers, and
+invert to a rank array), so the canonical artist, album, track-number order sorts ten
+million rows on a `(u32, u32, u16)` key, 250 ms at 10M. A symbol with no name ranks
+after every name. An `Order` sorts rows on each of its keys in turn and compares the
+canonical key where they tie. Title has no symbols and compares arena strings. A
+release date is one integer packed from year, month and day. A value a row doesn't have
+sorts last in both directions. All sorts are parallel unstable sorts producing a fresh
+index vector.
+
+Albums and artists are cut from the canonical order into `order::Index`, which the
+catalog builds on first use after the projection or the order changes. It holds each
+unit's span of rows, earliest date, latest arrival, length and album count. A sort of
+units compares one number per unit and key. Plays, the latest listen and ratings are
+added up from the projection's atomics at each sort.
 
 ## The scan pipeline
 

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Entity, EventEmitter, PathPromptOptions, SharedString, Task};
@@ -13,6 +13,7 @@ use rox_library::exclude::Exclusions;
 use rox_library::links;
 use rox_library::listens;
 use rox_library::locator::Locator;
+use rox_library::order::Index;
 use rox_library::playlist_undo::{self, Change};
 use rox_library::playlists;
 use rox_library::projection::{self, Builder, Patch, Projection, RowView};
@@ -390,6 +391,7 @@ pub struct Library {
     projection_gen: u64,
     revision: u64,
     order: Arc<Vec<u32>>,
+    index: OnceLock<Arc<Index>>,
     row_by_id: HashMap<i64, u32>,
     scan_roots: Vec<PathBuf>,
     exclude: Arc<Exclusions>,
@@ -523,6 +525,7 @@ impl Library {
             projection_gen: 0,
             revision: 0,
             order: Arc::new(Vec::new()),
+            index: OnceLock::new(),
             row_by_id: HashMap::new(),
             scan_roots: plan.roots.clone(),
             exclude: plan.exclude.clone(),
@@ -782,6 +785,17 @@ impl Library {
         self.order.clone()
     }
 
+    /// The albums and artists of the canonical order. Built on the first call after the
+    /// order or the projection changes: about one pass over the library's rows.
+    pub fn index(&self) -> Option<Arc<Index>> {
+        let projection = self.projection.as_ref()?;
+        let index = self
+            .index
+            .get_or_init(|| Arc::new(Index::build(projection, self.order.clone())));
+
+        Some(index.clone())
+    }
+
     pub fn projection_gen(&self) -> u64 {
         self.projection_gen
     }
@@ -800,6 +814,7 @@ impl Library {
         self.row_by_id = row_by_id;
         self.projection = Some(Arc::new(projection));
         self.order = Arc::new(order);
+        self.index = OnceLock::new();
         self.projection_gen = self.projection_gen.wrapping_add(1);
         self.revision = self.revision.wrapping_add(1);
     }
@@ -808,7 +823,7 @@ impl Library {
         &mut self,
         shard: Builder,
         gone: &[i64],
-        plays: &HashMap<i64, u32>,
+        plays: &HashMap<i64, listens::Played>,
         spans: &HashMap<i64, rox_library::cue::Span>,
     ) -> bool {
         let Some(shared) = self.projection.take() else {
@@ -853,6 +868,7 @@ impl Library {
             }
         }
         self.projection = Some(Arc::new(projection));
+        self.index = OnceLock::new();
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -2650,10 +2666,15 @@ impl Library {
             return;
         };
 
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| listens::stamp(since.as_secs() as i64));
+
         let mut played = false;
         for id in self.linked(id) {
             if let Some(&row) = self.row_by_id.get(&id) {
                 projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+                projection.last_played[row as usize].fetch_max(now, Ordering::Relaxed);
                 played = true;
             }
         }
@@ -2672,9 +2693,19 @@ impl Library {
         if links::fold_counts(conn, &mut counts).is_err() {
             return;
         }
+        let Ok(mut last) = listens::last_played(conn) else {
+            return;
+        };
+        if links::fold_last_played(conn, &mut last).is_err() {
+            return;
+        }
+
         for (id, &row) in &self.row_by_id {
             let count = counts.get(id).copied().unwrap_or(0);
+            let last = last.get(id).map_or(0, |&at| listens::stamp(at));
+
             projection.plays[row as usize].store(count, Ordering::Relaxed);
+            projection.last_played[row as usize].store(last, Ordering::Relaxed);
         }
         cx.emit(LibraryEvent::PlaysReloaded);
     }
@@ -3038,7 +3069,7 @@ enum Loaded {
     Patch {
         shard: Box<Builder>,
         gone: Vec<i64>,
-        plays: HashMap<i64, u32>,
+        plays: HashMap<i64, listens::Played>,
         spans: HashMap<i64, rox_library::cue::Span>,
     },
 }
@@ -4037,6 +4068,43 @@ mod tests {
         total: 900,
         stopping: false,
     };
+
+    #[test]
+    fn the_index_is_cut_once_and_again_after_the_projection_changes() {
+        use rox_library::order::Kind;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+
+        for (i, album) in ["Early", "Early", "Late"].into_iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist, album_artist, album, genre, year,
+                                     disc_no, track_no, duration_ms, codec, bitrate,
+                                     sample_rate, bit_depth, size, mtime)
+                 VALUES (?1, 'Song', 'Band', 'Band', ?2, '', 1970, 1, ?3, 1000, 'flac', 900,
+                         44100, 16, 1, 1)",
+                rusqlite::params![format!("/m/{i}.flac"), album, i as i64 + 1],
+            )
+            .unwrap();
+        }
+
+        let mut library = Library::loaded_at(db);
+        let index = library.index().unwrap();
+        assert_eq!(index.len(Kind::Album), 2);
+        assert_eq!(index.len(Kind::Artist), 1);
+        assert!(std::sync::Arc::ptr_eq(&index, &library.index().unwrap()));
+
+        let settings = rox_core::settings::Settings::default();
+        let (projection, order, row_by_id) =
+            super::load_projection(&library.db_path, &settings.accounts).unwrap();
+        library.swap_projection(projection, order, row_by_id);
+
+        let again = library.index().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&index, &again));
+        assert!(std::sync::Arc::ptr_eq(again.order(), &library.order()));
+    }
 
     fn sqlite_failure(code: std::ffi::c_int, message: &str) -> rusqlite::Error {
         rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(message.into()))

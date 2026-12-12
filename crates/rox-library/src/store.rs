@@ -1306,9 +1306,12 @@ pub fn ids_under(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<i64>> {
     rows.collect()
 }
 
-pub fn plays_for_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, u32>> {
+pub fn plays_for_ids(
+    conn: &Connection,
+    ids: &[i64],
+) -> rusqlite::Result<HashMap<i64, crate::listens::Played>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT COUNT(*) FROM listens
+        "SELECT COUNT(*), MAX(played_at) FROM listens
           WHERE track_id = ?1
              OR track_id IN (
                 SELECT m.track_id FROM track_links l
@@ -1317,9 +1320,13 @@ pub fn plays_for_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap
     )?;
     let mut out = HashMap::new();
     for &id in ids {
-        let n: i64 = stmt.query_row([id], |r| r.get(0))?;
+        let (n, last): (i64, Option<i64>) = stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         if n > 0 {
-            out.insert(id, n as u32);
+            let played = crate::listens::Played {
+                count: n as u32,
+                last: crate::listens::stamp(last.unwrap_or(0)),
+            };
+            out.insert(id, played);
         }
     }
     Ok(out)

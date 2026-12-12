@@ -1,0 +1,80 @@
+# ADR 41: One order model, held per panel, changed through one control
+
+**Status:** Decided 2026-12-12
+
+Decision: every list that sorts uses one model. An order is a list of sorts, each a key
+and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
+the empty list is base order. Base order is the library's canonical order: album artist,
+album, disc, track. A panel keeps its order in its own config and shows one control for
+changing it.
+
+A list holds one kind of thing: tracks, albums, artists, genres, years or composers. Each
+kind has its own choices. Albums go by artist, by artist then release date, by name,
+release date, date added, last played, plays, rating, length or track count.
+
+What an album or an artist has under a key is fixed per key.
+
+| Key | The unit's value |
+|-----|------------------|
+| Release date | Its earliest dated track |
+| Date added | Its latest track |
+| Last played | Its latest listen |
+| Plays, length, tracks, albums | The sum or the count |
+| Rating | The mean of its rated tracks |
+
+A missing value sorts last in both directions: no date, no name, unrated, never played.
+Zero plays is a value and sorts as zero. A release date compares by year, month and day.
+Names compare on the sort name where one is set, folded, with a run of digits read as a
+number, so "Vol. 2" comes before "Vol. 10". The canonical order uses the same collation,
+which puts an artist or an album with no name after the named ones.
+
+The design left four questions to the owner. His answers:
+
+- Where a choice of order is kept: "Per panel only." There is no library-wide order. Two
+  album grids can show two orders, and a saved workspace or a panel preset keeps each
+  panel's.
+- Where the control shows: "On everywhere." Every panel that sorts shows it, and nothing
+  hides it. It's in the tab strip beside the search box when the panel shares a strip,
+  and in the panel's own header row otherwise.
+- An order arranged by hand: "Full drag order." Artists can be dragged into an
+  arrangement that is stored. It isn't built. What identifies an artist across a retag,
+  whether an arrangement belongs to the library or to a panel, and where a new artist
+  goes are settled when it is.
+- A click on a table's column header: "Makes it this panel's own." It writes the same
+  order the control does.
+
+The control is a button that names the order beside an arrow for its direction. It opens
+a list of the kind's orders, each with the first few values the user's own library has
+under it. Picking a row takes that order: newest, most played and highest rated first,
+names and dates ascending. Picking the row in use turns it round. The arrow keys, Home
+and End move through the list, Enter and Space pick, Left and Right turn the order
+round, and Escape closes it. A keymap command opens the list on the focused panel.
+
+Before this the album grid, the library table, the History panel's never-played view, the
+folder tree and the smart playlist editor each sorted through an enum or a menu of its
+own. Names were collated five ways. Tracks with no year came first in the table and last
+in the grid, and the table's date column ignored the month and the day.
+
+Albums and artists are cut once from the canonical order into an index the library
+holds, with each one's date, arrival, length and counts. Plays, the latest listen and
+ratings are read from the projection at sort time, so a sort by them follows what was
+just played without a rebuild of the index. The projection gains a last-played column,
+four bytes a track.
+
+A panel config that names one of the album grid's five fixed sorts under `sort` reads as
+the order that sort gave. A config is written with `order`, and base order writes
+nothing.
+
+Alternatives: a library-wide order that every panel follows until it sets its own, with a
+switch in the control between the two. That was the design's recommendation, and "Per
+panel only." declined it. A switch on each panel that hides the control. Leaving the
+hand-arranged order out.
+
+Trade: a panel the tab strip doesn't carry always draws a header row, 36 pixels it had
+for its content before. That is a panel alone in its tab group, and one hosted in a group
+or a drawer, as both album grids in the shipped workspaces are. Tracks with no album
+artist move from the top of the canonical order to the bottom, and a table column sorted
+ascending puts its empty values last where they were first. An album's plays, date and
+rating count all of its tracks, so a search that narrows an album to two tracks leaves
+the album where the whole album sorts. A build without this model reads a config written
+here as base order.

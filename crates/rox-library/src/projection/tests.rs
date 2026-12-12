@@ -567,7 +567,7 @@ fn stream_format_columns_load_and_sort() {
     };
     assert_eq!(
         titles(p.sort_view(&view, SortKey::BitDepth, false)),
-        ["Lossy", "CD", "Hi Res"]
+        ["CD", "Hi Res", "Lossy"]
     );
     assert_eq!(
         titles(p.sort_view(&view, SortKey::SampleRate, true))[0],
@@ -1377,11 +1377,11 @@ fn replay_gain_loads_and_sorts_by_the_mode() {
     };
     assert_eq!(
         titles(p.sort_view(&view, SortKey::TrackGain, false)),
-        ["Untagged", "Loud", "Album Only", "Quiet"]
+        ["Loud", "Album Only", "Quiet", "Untagged"]
     );
     assert_eq!(
         titles(p.sort_view(&view, SortKey::AlbumGain, false)),
-        ["Untagged", "Loud", "Quiet", "Album Only"]
+        ["Loud", "Quiet", "Album Only", "Untagged"]
     );
 
     let parallel = Projection::load_parallel(&db, 3, false).unwrap();
@@ -1437,7 +1437,7 @@ fn tempo_loads_with_the_source_that_filled_it() {
 }
 
 #[test]
-fn tempo_sorts_slowest_first_with_the_untimed_ahead() {
+fn tempo_sorts_slowest_first_with_the_untimed_last() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("rox-projection-tempo-sort");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1470,7 +1470,7 @@ fn tempo_sorts_slowest_first_with_the_untimed_ahead() {
     };
     assert_eq!(
         titles(p.sort_view(&view, SortKey::Bpm, false)),
-        ["Untimed", "Slow", "Fast"]
+        ["Slow", "Fast", "Untimed"]
     );
     assert_eq!(
         titles(p.sort_view(&view, SortKey::Bpm, true)),
@@ -3192,7 +3192,7 @@ fn the_comment_column_sorts_by_comment() {
 
     assert_eq!(
         titles(p.sort_view(&view, SortKey::Comment, false)),
-        ["Three", "Two", "One", "Four"]
+        ["Two", "One", "Four", "Three"]
     );
     assert_eq!(
         titles(p.sort_view(&view, SortKey::Comment, true)),
@@ -3309,7 +3309,7 @@ fn composers_intern_into_a_column_only_when_any_row_has_one() {
         };
         assert_eq!(
             titles(p.sort_view(&view, SortKey::Composer, false)),
-            ["Two", "Three", "One"]
+            ["Three", "One", "Two"]
         );
         let one = (0..p.len()).find(|&i| p.title.get(i) == "Three").unwrap();
         assert_eq!(p.resolve(one as u32).composer, "Bach; Telemann");

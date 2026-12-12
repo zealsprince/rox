@@ -9,7 +9,7 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    CloseWindow, FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback,
+    CloseWindow, FocusSearch, JumpToPlaying, PickOrder, SeekBackward, SeekForward, TogglePlayback,
     TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
@@ -958,6 +958,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             JumpToPlaying,
             "keymap-jump-to-playing.description"
+        ),
+        command!(
+            "pick_order",
+            "keymap-pick-order",
+            Group::Browsing,
+            PLAYBACK,
+            &[],
+            PickOrder,
+            "keymap-pick-order.description"
         ),
         command!(
             "new_window",

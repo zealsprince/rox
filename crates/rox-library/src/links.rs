@@ -731,7 +731,8 @@ mod tests {
         )
         .unwrap();
         let plays = store::plays_for_ids(&conn, &[b, loner]).unwrap();
-        assert_eq!(plays.get(&b), Some(&1), "a's listen counts for b");
+        let played = crate::listens::Played { count: 1, last: 1 };
+        assert_eq!(plays.get(&b), Some(&played), "a's listen counts for b");
         assert_eq!(plays.get(&loner), None);
     }
 

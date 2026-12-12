@@ -163,3 +163,4 @@ Each ADR records the call, the alternatives weighed, and what it costs. They're 
 | [38 - Renderer sandbox](decisions/38-adr-renderer-sandbox.md) | A renderer runs sandboxed by default, asks for the network or folders on its card, or asks to run unconfined | Decided; Linux built, macOS and Windows run with the user's permissions |
 | [39 - Plugin sandbox](decisions/39-adr-plugin-sandbox.md) | Plugins run in the renderer's sandbox unless they ask to run unconfined, held by a proxy to the hosts they list | Decided; Linux built, macOS and Windows not |
 | [40 - Linked recordings](decisions/40-adr-linked-recordings.md) | Same-recording tracks grouped to share a rating, heart, lyrics sheet and play count; exact ids link on their own, the rest by hand | Proposed |
+| [41 - Ordering](decisions/41-adr-ordering.md) | One order model for every list that sorts, held per panel, changed through one control | Decided; the hand-arranged order not built |

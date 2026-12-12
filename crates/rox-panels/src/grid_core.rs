@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    App, Div, Entity, EntityId, IntoElement, Modifiers, Pixels, ScrollStrategy, SharedString,
-    WeakEntity, div, prelude::*, px,
+    AnyElement, App, Div, Entity, EntityId, IntoElement, Modifiers, Pixels, ScrollStrategy,
+    SharedString, WeakEntity, div, prelude::*, px,
 };
 use gpui_component::VirtualListScrollHandle;
 use rox_dock::TabPanel;
@@ -329,11 +329,7 @@ pub(crate) fn search_suffix(
     search: &Entity<SearchBox>,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
-    shown.then(|| {
-        search
-            .update(cx, |search, cx| search.element(cx))
-            .w(px(180.))
-    })
+    header_suffix(shown, search, None, cx)
 }
 
 pub(crate) fn search_row(
@@ -343,7 +339,51 @@ pub(crate) fn search_row(
     search: &Entity<SearchBox>,
     cx: &mut App,
 ) -> Option<impl IntoElement + use<>> {
-    if !shown || !panel::draws_own_header(tab_panel, panel, cx) {
+    header_row(shown, tab_panel, panel, search, None, cx)
+}
+
+/// What a panel puts in the tab strip: its search box when that's shown, then its order
+/// button when it has one. Where the strip doesn't carry the panel, `header_row` draws the
+/// same two as the panel's own row instead.
+pub(crate) fn header_suffix(
+    search_shown: bool,
+    search: &Entity<SearchBox>,
+    order: Option<AnyElement>,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    if !search_shown && order.is_none() {
+        return None;
+    }
+
+    Some(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .when(search_shown, |d| {
+                d.child(
+                    search
+                        .update(cx, |search, cx| search.element(cx))
+                        .w(px(180.)),
+                )
+            })
+            .children(order),
+    )
+}
+
+pub(crate) fn header_row(
+    search_shown: bool,
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+    panel: EntityId,
+    search: &Entity<SearchBox>,
+    order: Option<AnyElement>,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    if !panel::draws_own_header(tab_panel, panel, cx) {
+        return None;
+    }
+    if !search_shown && order.is_none() {
         return None;
     }
 
@@ -355,9 +395,13 @@ pub(crate) fn search_row(
             .flex()
             .flex_row()
             .items_center()
+            .gap(tokens::SPACE_SM)
             .bg(palette::bg_toolbar())
             .border_b_1()
             .border_color(palette::border())
-            .child(search.update(cx, |search, cx| search.element(cx)).flex_1()),
+            .child(div().flex_1().min_w_0().when(search_shown, |d| {
+                d.child(search.update(cx, |search, cx| search.element(cx)))
+            }))
+            .children(order),
     )
 }

@@ -1,12 +1,75 @@
+use std::cmp::Ordering;
+use std::sync::atomic::Ordering as Atomic;
+
 use super::*;
+use crate::order::{NO_RANK, Order, UNKNOWN, compare, pack_date};
+use crate::sort::natural_cmp;
+
+/// One sort of an order, as something two rows can be compared on.
+enum Level<'a> {
+    /// `UNKNOWN`, or a number that orders the way the key does.
+    Number(Box<dyn Fn(usize) -> u64 + Sync + 'a>),
+    /// A folded name compared naturally, an empty one being unknown.
+    Text(Box<dyn Fn(usize) -> &'a str + Sync + 'a>),
+}
+
+impl<'a> Level<'a> {
+    fn number(value: impl Fn(usize) -> u64 + Sync + 'a) -> Self {
+        Self::Number(Box::new(value))
+    }
+
+    fn compare(&self, a: usize, b: usize, descending: bool) -> Ordering {
+        match self {
+            Self::Number(value) => compare(value(a), value(b), descending),
+
+            Self::Text(text) => match (text(a), text(b)) {
+                ("", "") => Ordering::Equal,
+
+                ("", _) => Ordering::Greater,
+
+                (_, "") => Ordering::Less,
+
+                (a, b) if descending => natural_cmp(b, a),
+
+                (a, b) => natural_cmp(a, b),
+            },
+        }
+    }
+}
+
+/// Zero in these columns stands for a value the file doesn't have.
+fn known(value: u64) -> u64 {
+    if value == 0 { UNKNOWN } else { value }
+}
+
+fn ranked(rank: u32) -> u64 {
+    if rank == NO_RANK {
+        UNKNOWN
+    } else {
+        rank as u64
+    }
+}
+
+fn gain(packed: i16) -> u64 {
+    if packed == NO_GAIN {
+        UNKNOWN
+    } else {
+        (packed as i64 - i16::MIN as i64) as u64
+    }
+}
 
 impl Projection {
+    /// Each symbol's place among its table's names, compared naturally on the sort name.
+    /// A symbol with no name has `NO_RANK`, which puts it after every name.
     pub(super) fn ranks(table: &SymTable) -> Vec<u32> {
-        let mut order: Vec<u32> = (0..table.strings.len() as u32).collect();
+        let mut order: Vec<u32> = (0..table.strings.len() as u32)
+            .filter(|&sym| !table.sort_key(sym as usize).is_empty())
+            .collect();
         order.par_sort_unstable_by(|&a, &b| {
-            table.sort_key(a as usize).cmp(table.sort_key(b as usize))
+            natural_cmp(table.sort_key(a as usize), table.sort_key(b as usize)).then(a.cmp(&b))
         });
-        let mut rank = vec![0u32; order.len()];
+
+        let mut rank = vec![NO_RANK; table.strings.len()];
         for (pos, &sym) in order.iter().enumerate() {
             rank[sym as usize] = pos as u32;
         }
@@ -18,23 +81,25 @@ impl Projection {
             .filter(|&sym| !table.sort_lowered(sym as usize).is_empty())
             .collect();
         order.par_sort_unstable_by(|&a, &b| {
-            table
-                .sort_lowered(a as usize)
-                .cmp(table.sort_lowered(b as usize))
-                .then(a.cmp(&b))
+            natural_cmp(
+                table.sort_lowered(a as usize),
+                table.sort_lowered(b as usize),
+            )
+            .then(a.cmp(&b))
         });
-        let mut rank = vec![0u32; table.strings.len()];
+
+        let mut rank = vec![NO_RANK; table.strings.len()];
         for (pos, &sym) in order.iter().enumerate() {
             rank[sym as usize] = pos as u32;
         }
         rank
     }
 
-    pub(super) fn album_artist_ranks(&self) -> &[u32] {
+    pub(crate) fn album_artist_ranks(&self) -> &[u32] {
         self.album_artist_ranks
             .get_or_init(|| Self::ranks(&self.album_artists))
     }
-    pub(super) fn album_ranks(&self) -> &[u32] {
+    pub(crate) fn album_ranks(&self) -> &[u32] {
         self.album_ranks.get_or_init(|| Self::ranks(&self.albums))
     }
     fn artist_ranks(&self) -> &[u32] {
@@ -63,10 +128,12 @@ impl Projection {
             .map(|s| crate::fold::fold(&crate::cue::source_label(s)))
             .collect();
 
-        let mut order: Vec<u32> = (0..names.len() as u32).collect();
-        order.sort_by(|&a, &b| names[a as usize].cmp(&names[b as usize]));
+        let mut order: Vec<u32> = (0..names.len() as u32)
+            .filter(|&sym| !names[sym as usize].is_empty())
+            .collect();
+        order.sort_by(|&a, &b| natural_cmp(&names[a as usize], &names[b as usize]).then(a.cmp(&b)));
 
-        let mut rank = vec![0u32; order.len()];
+        let mut rank = vec![NO_RANK; names.len()];
         for (pos, &sym) in order.iter().enumerate() {
             rank[sym as usize] = pos as u32;
         }
@@ -118,129 +185,24 @@ impl Projection {
     }
 
     pub fn sort_title(&self) -> Vec<u32> {
-        let mut idx = self.browse_rows();
-        idx.par_sort_unstable_by(|&a, &b| {
-            self.title_sort_key(a as usize)
-                .cmp(self.title_sort_key(b as usize))
-        });
-        idx
+        self.order_rows(&self.browse_rows(), &Order::by(SortKey::Title, false))
     }
 
     pub fn sort_year(&self) -> Vec<u32> {
-        let mut idx = self.browse_rows();
-        idx.par_sort_unstable_by_key(|&i| self.year[i as usize]);
-        idx
+        self.order_rows(&self.browse_rows(), &Order::by(SortKey::Year, false))
     }
 
     pub fn sort_view(&self, view: &[u32], key: SortKey, descending: bool) -> Vec<u32> {
-        match key {
-            SortKey::Title => self.order_view(view, descending, |i| self.title_sort_key(i)),
-            SortKey::TitleSort => self.order_view(view, descending, move |i| {
-                let sort = self.title_sort_lowered(i);
-                if sort.is_empty() {
-                    (empty_group(descending), "")
-                } else {
-                    (valued_group(descending), sort)
-                }
-            }),
-            SortKey::Artist => {
-                let rank = self.artist_ranks();
-                self.order_view(view, descending, move |i| rank[self.artist[i] as usize])
-            }
-            SortKey::ArtistSort => {
-                let rank = self.artist_sort_ranks();
-                self.order_view(view, descending, move |i| {
-                    sort_only_key(&self.artists, rank, self.artist[i] as usize, descending)
-                })
-            }
-            SortKey::AlbumArtist => {
-                let rank = self.album_artist_ranks();
-                self.order_view(view, descending, move |i| {
-                    rank[self.album_artist[i] as usize]
-                })
-            }
-            SortKey::AlbumArtistSort => {
-                let rank = self.album_artist_sort_ranks();
-                self.order_view(view, descending, move |i| {
-                    sort_only_key(
-                        &self.album_artists,
-                        rank,
-                        self.album_artist[i] as usize,
-                        descending,
-                    )
-                })
-            }
-            SortKey::Album => {
-                let rank = self.album_ranks();
-                self.order_view(view, descending, move |i| rank[self.album[i] as usize])
-            }
-            SortKey::AlbumSort => {
-                let rank = self.album_sort_ranks();
-                self.order_view(view, descending, move |i| {
-                    sort_only_key(&self.albums, rank, self.album[i] as usize, descending)
-                })
-            }
-            SortKey::Genre => {
-                let rank = self.genre_ranks();
-                self.order_view(view, descending, move |i| rank[self.genre[i] as usize])
-            }
-            SortKey::Year => self.order_view(view, descending, |i| self.year[i]),
-            SortKey::TrackNo => self.order_view(view, descending, |i| self.track_no[i]),
-            SortKey::Duration => self.order_view(view, descending, |i| self.duration_ms[i]),
-            SortKey::Codec => {
-                let rank = self.codec_ranks();
-                self.order_view(view, descending, move |i| rank[self.codec[i] as usize])
-            }
-            SortKey::Source => {
-                let rank = self.source_ranks();
-                self.order_view(view, descending, move |i| rank[self.source[i] as usize])
-            }
-            SortKey::Comment => {
-                let rank = self.comment_ranks();
-                self.order_view(view, descending, move |i| {
-                    rank[self.comment_sym(i) as usize]
-                })
-            }
-            SortKey::Composer => {
-                let rank = self.composer_ranks();
-                self.order_view(view, descending, move |i| {
-                    rank[self.composer_sym(i) as usize]
-                })
-            }
-            SortKey::Bitrate => self.order_view(view, descending, |i| self.bitrate_kbps[i]),
-            SortKey::SampleRate => self.order_view(view, descending, |i| self.sample_rate_hz[i]),
-            SortKey::BitDepth => self.order_view(view, descending, |i| self.bit_depth[i]),
-            SortKey::Rating => {
-                self.order_view(view, descending, |i| self.rating[i].load(Ordering::Relaxed))
-            }
-            SortKey::Plays => {
-                self.order_view(view, descending, |i| self.plays[i].load(Ordering::Relaxed))
-            }
-            SortKey::Added => self.order_view(view, descending, |i| self.added[i]),
-            SortKey::TrackGain => self.order_view(view, descending, |i| self.gain_key(i, false)),
-            SortKey::AlbumGain => self.order_view(view, descending, |i| self.gain_key(i, true)),
-            SortKey::Bpm => self.order_view(view, descending, |i| self.bpm[i]),
-        }
+        self.order_rows(view, &Order::by(key, descending))
     }
 
-    pub fn gain_db(&self, row: u32, album_first: bool) -> Option<f32> {
-        unpack_gain(self.gain_key(row as usize, album_first))
-    }
-
-    fn gain_key(&self, i: usize, album_first: bool) -> i16 {
-        let (first, second) = if album_first {
-            (self.album_gain[i], self.track_gain[i])
-        } else {
-            (self.track_gain[i], self.album_gain[i])
-        };
-        if first != NO_GAIN { first } else { second }
-    }
-
-    fn order_view<K, F>(&self, view: &[u32], descending: bool, primary: F) -> Vec<u32>
-    where
-        K: Ord,
-        F: Fn(usize) -> K + Sync,
-    {
+    /// The live rows of `view` sorted by `order`, rows it leaves tied in canonical order.
+    pub fn order_rows(&self, view: &[u32], order: &Order) -> Vec<u32> {
+        let levels: Vec<(Level<'_>, bool)> = order
+            .sorts()
+            .iter()
+            .map(|sort| (self.level(sort.key), sort.descending))
+            .collect();
         let a_rank = self.album_artist_ranks();
         let b_rank = self.album_ranks();
         let canonical = |i: usize| {
@@ -262,10 +224,107 @@ impl Projection {
         };
         idx.par_sort_unstable_by(|&a, &b| {
             let (a, b) = (a as usize, b as usize);
-            let ord = primary(a).cmp(&primary(b));
-            let ord = if descending { ord.reverse() } else { ord };
-            ord.then_with(|| canonical(a).cmp(&canonical(b)))
+
+            for (level, descending) in &levels {
+                let ord = level.compare(a, b, *descending);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+
+            canonical(a).cmp(&canonical(b))
         });
         idx
+    }
+
+    fn level(&self, key: SortKey) -> Level<'_> {
+        let load = |column: &[AtomicU32], i: usize| column[i].load(Atomic::Relaxed);
+
+        match key {
+            SortKey::Title => Level::Text(Box::new(|i| self.title_sort_key(i))),
+
+            SortKey::TitleSort => Level::Text(Box::new(|i| self.title_sort_lowered(i))),
+
+            SortKey::Artist => self.named(self.artist_ranks(), &self.artist),
+
+            SortKey::ArtistSort => self.named(self.artist_sort_ranks(), &self.artist),
+
+            SortKey::AlbumArtist => self.named(self.album_artist_ranks(), &self.album_artist),
+
+            SortKey::AlbumArtistSort => {
+                self.named(self.album_artist_sort_ranks(), &self.album_artist)
+            }
+
+            SortKey::Album => self.named(self.album_ranks(), &self.album),
+
+            SortKey::AlbumSort => self.named(self.album_sort_ranks(), &self.album),
+
+            SortKey::Genre => self.named(self.genre_ranks(), &self.genre),
+
+            SortKey::Codec => self.named(self.codec_ranks(), &self.codec),
+
+            SortKey::Source => {
+                let rank = self.source_ranks();
+                Level::number(move |i| ranked(rank[self.source[i] as usize]))
+            }
+
+            SortKey::Comment => {
+                let rank = self.comment_ranks();
+                Level::number(move |i| ranked(rank[self.comment_sym(i) as usize]))
+            }
+
+            SortKey::Composer => {
+                let rank = self.composer_ranks();
+                Level::number(move |i| ranked(rank[self.composer_sym(i) as usize]))
+            }
+
+            SortKey::Year => Level::number(|i| pack_date(self.year[i], self.month[i], self.day[i])),
+
+            SortKey::TrackNo => Level::number(|i| known(self.track_no[i] as u64)),
+
+            SortKey::Duration => Level::number(|i| known(self.duration_ms[i] as u64)),
+
+            SortKey::Bitrate => Level::number(|i| known(self.bitrate_kbps[i] as u64)),
+
+            SortKey::SampleRate => Level::number(|i| known(self.sample_rate_hz[i] as u64)),
+
+            SortKey::BitDepth => Level::number(|i| known(self.bit_depth[i] as u64)),
+
+            SortKey::Rating => {
+                Level::number(|i| known(self.rating[i].load(Atomic::Relaxed) as u64))
+            }
+
+            SortKey::Plays => Level::number(move |i| load(&self.plays, i) as u64),
+
+            SortKey::LastPlayed => Level::number(move |i| known(load(&self.last_played, i) as u64)),
+
+            SortKey::Added => Level::number(|i| known(self.added[i].max(0) as u64)),
+
+            SortKey::TrackGain => Level::number(|i| gain(self.gain_key(i, false))),
+
+            SortKey::AlbumGain => Level::number(|i| gain(self.gain_key(i, true))),
+
+            SortKey::Bpm => Level::number(|i| known(self.bpm[i] as u64)),
+
+            // What a unit counts, which no single track has.
+            SortKey::Tracks | SortKey::Albums => Level::number(|_| 0),
+        }
+    }
+
+    fn named<'a>(&'a self, rank: &'a [u32], column: &'a [u32]) -> Level<'a> {
+        Level::number(move |i| ranked(rank[column[i] as usize]))
+    }
+
+    pub fn gain_db(&self, row: u32, album_first: bool) -> Option<f32> {
+        unpack_gain(self.gain_key(row as usize, album_first))
+    }
+
+    fn gain_key(&self, i: usize, album_first: bool) -> i16 {
+        let (first, second) = if album_first {
+            (self.album_gain[i], self.track_gain[i])
+        } else {
+            (self.track_gain[i], self.album_gain[i])
+        };
+        if first != NO_GAIN { first } else { second }
     }
 }

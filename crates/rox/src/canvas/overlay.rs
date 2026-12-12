@@ -720,7 +720,8 @@ fn command_choices() -> Arc<Vec<PickRow>> {
 }
 
 fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    let command = keymap::global_commands().find(|command| command.id == item.action);
+    let (id_part, arg) = keymap::split(&item.action);
+    let command = keymap::global_commands().find(|command| command.id == id_part);
     let label = command.map_or_else(
         || rox_i18n::t!("canvas-item-on-click-none"),
         |command| command.label(),
@@ -741,7 +742,10 @@ fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
                 "item.action",
                 move |canvas| {
                     if let Some(item) = canvas.find_mut(&id) {
-                        item.action = picked.unwrap_or_default();
+                        let picked = picked.unwrap_or_default();
+                        if keymap::split(&item.action).0 != picked {
+                            item.action = picked;
+                        }
                     }
                 },
                 cx,
@@ -750,12 +754,52 @@ fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
         cx,
     );
 
-    setting_row(
+    let row = setting_row(
         rox_i18n::t!("canvas-item-on-click"),
         Some(rox_i18n::t!("canvas-item-on-click.description")),
         picker,
-    )
-    .into_any_element()
+    );
+    if !controls::takes_layout(&item.action) {
+        return row.into_any_element();
+    }
+
+    let id = item.id.clone();
+    let command = id_part.to_string();
+    let layouts = rox_panel_kit::picker(
+        "canvas-item-layout",
+        arg.unwrap_or_default().to_string(),
+        controls::layout_options(arg),
+        false,
+        move |this: &mut CanvasPanel, name: String, cx| {
+            let id = id.clone();
+            let action = match name.is_empty() {
+                true => command.clone(),
+                false => keymap::with_arg(&command, &name),
+            };
+            this.change_later(
+                "item.action",
+                move |canvas| {
+                    if let Some(item) = canvas.find_mut(&id) {
+                        item.action = action;
+                    }
+                },
+                cx,
+            )
+        },
+        cx,
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .child(row)
+        .child(setting_row(
+            rox_i18n::t!("button-editor-layout"),
+            Some(rox_i18n::t!("button-editor-layout.description")),
+            layouts,
+        ))
+        .into_any_element()
 }
 
 fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {

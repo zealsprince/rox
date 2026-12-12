@@ -106,6 +106,13 @@ actions!(
     ]
 );
 
+/// Switches to the layout named, or back to the primary when it's the one showing.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct SwitchLayout {
+    pub(crate) name: String,
+}
+
 pub fn init(cx: &mut App) {
     closed::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -668,6 +675,13 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &ToggleMini, cx| {
         with_front_workspace(cx, |ws, window, cx| ws.toggle_mini(window, cx));
+    });
+
+    cx.on_action(|switch: &SwitchLayout, cx| {
+        let name = switch.name.clone();
+        with_front_workspace(cx, move |ws, window, cx| {
+            ws.switch_layout(&name, window, cx)
+        });
     });
 
     cx.on_action(|_: &SaveLayout, cx| {

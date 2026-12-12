@@ -30,13 +30,14 @@ use crate::workspace::{
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
     ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward,
-    StopPlayback, TagGenres, ToggleArtTheming, ToggleBackdropAllWindows, ToggleBackdropShader,
-    ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
-    ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput,
-    ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
-    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
-    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme,
-    ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
+    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleBackdropAllWindows,
+    ToggleBackdropShader, ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade,
+    ToggleCrossfadeAlbums, ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq,
+    ToggleExclusiveOutput, ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop,
+    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
+    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
+    ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown,
+    VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -121,6 +122,54 @@ pub struct Command {
     pub reach: Reach,
     action_name: &'static str,
     build: fn(&str, Option<&'static str>) -> KeyBinding,
+    /// What the command's argument names. None for a command that takes none.
+    pub takes: Option<Takes>,
+    carry: Option<Carry>,
+}
+
+/// The kind of thing a command's argument names, which decides how an editor picks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    Layout,
+}
+
+/// Builds a command's action around its argument, for a press and for a key.
+#[derive(Clone, Copy)]
+struct Carry {
+    action: fn(String) -> Box<dyn Action>,
+    bind: fn(&str, Option<&'static str>, String) -> KeyBinding,
+}
+
+/// Splits a command and its argument, as buttons, canvas items and the keymap file hold them:
+/// `switch_layout:Cinema`. The argument runs to the end, so it can hold the separator itself.
+pub fn split(action: &str) -> (&str, Option<&str>) {
+    match action.split_once(ARG) {
+        Some((id, arg)) if !arg.is_empty() => (id, Some(arg)),
+        Some((id, _)) => (id, None),
+        None => (action, None),
+    }
+}
+
+pub fn with_arg(id: &str, arg: &str) -> String {
+    format!("{id}{ARG}{arg}")
+}
+
+const ARG: char = ':';
+
+/// A label for a stored command: the argument's own wording for one that takes one.
+pub fn action_label(action: &str) -> SharedString {
+    let (id, arg) = split(action);
+    let Some(command) = command(id) else {
+        return SharedString::from(action.to_owned());
+    };
+
+    match (command.takes, arg) {
+        (Some(Takes::Layout), Some(name)) => {
+            rox_i18n::t!("keymap-switch-layout-to", name = name.to_string())
+        }
+
+        _ => command.label(),
+    }
 }
 
 impl Command {
@@ -145,17 +194,27 @@ impl Command {
     }
 }
 
-pub fn dispatch(id: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(command) = COMMANDS.iter().find(|command| command.id == id) else {
+/// The command a stored action runs, when it's global and carries exactly the argument it
+/// takes.
+fn runnable(action: &str) -> Option<(&'static Command, Option<&str>)> {
+    let (id, arg) = split(action);
+    let command = command(id).filter(|command| command.reach == Reach::Global)?;
+
+    (command.carry.is_some() == arg.is_some()).then_some((command, arg))
+}
+
+pub fn dispatch(action: &str, window: &mut Window, cx: &mut App) -> bool {
+    let Some((command, arg)) = runnable(action) else {
         return false;
     };
 
-    if command.reach != Reach::Global {
-        return false;
-    }
+    let action = match (command.carry, arg) {
+        (Some(carry), Some(arg)) => (carry.action)(arg.to_string()),
 
-    let Ok(action) = cx.build_action(command.action_name, None) else {
-        return false;
+        _ => match cx.build_action(command.action_name, None) {
+            Ok(action) => action,
+            Err(_) => return false,
+        },
     };
 
     window.dispatch_action(action, cx);
@@ -168,8 +227,8 @@ pub fn global_commands() -> impl Iterator<Item = &'static Command> {
         .filter(|command| command.reach == Reach::Global)
 }
 
-pub fn dispatches(id: &str) -> bool {
-    global_commands().any(|command| command.id == id)
+pub fn dispatches(action: &str) -> bool {
+    runnable(action).is_some()
 }
 
 fn narrowed(scope: Option<&'static str>) -> bool {
@@ -200,6 +259,8 @@ macro_rules! command {
             reach: $reach,
             action_name: Action::name(&$action),
             build: |keys, ctx| KeyBinding::new(keys, $action, ctx),
+            takes: None,
+            carry: None,
         }
     };
 
@@ -1314,6 +1375,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleMini,
             "keymap-toggle-mini.description"
         ),
+        Command {
+            id: "switch_layout",
+            label_key: "keymap-switch-layout",
+            description_key: "keymap-switch-layout.description",
+            group: Group::View,
+            context: WORKSPACE,
+            defaults: &[],
+            reach: Reach::Global,
+            action_name: Action::name(&SwitchLayout::default()),
+            build: |keys, ctx| KeyBinding::new(keys, SwitchLayout::default(), ctx),
+            takes: Some(Takes::Layout),
+            carry: Some(Carry {
+                action: |name| Box::new(SwitchLayout { name }),
+                bind: |keys, ctx, name| KeyBinding::new(keys, SwitchLayout { name }, ctx),
+            }),
+        },
         command!(
             "stamp_line",
             "keymap-stamp-line",
@@ -1594,13 +1671,14 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     bindings.extend(fixed());
 
     let mut shortcuts = BTreeMap::new();
-    for command in COMMANDS.iter() {
+    for command in COMMANDS.iter().filter(|command| command.carry.is_none()) {
         let chords = chords(command, overrides);
         if let Some(chord) = chords.first() {
             shortcuts.insert(command.id, display(chord));
         }
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
     }
+    bindings.extend(carried_bindings(overrides));
     *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shortcuts;
 
     bindings.extend(layers.strays.iter().cloned());
@@ -1608,6 +1686,30 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     cx.global_mut::<Layers>().laid = bindings.len();
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
+}
+
+/// Keys bound to a command with its argument, written in the keymap file as
+/// `"switch_layout:Cinema": ["ctrl-alt-c"]`.
+fn carried_bindings(overrides: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding> {
+    let mut bindings = Vec::new();
+
+    for (action, chords) in overrides {
+        let (id, Some(arg)) = split(action) else {
+            continue;
+        };
+        let Some(command) = command(id) else {
+            continue;
+        };
+        let Some(carry) = command.carry else {
+            continue;
+        };
+
+        for chord in chords.iter().filter(|chord| parses(chord)) {
+            bindings.push((carry.bind)(chord, command.scope(chord), arg.to_string()));
+        }
+    }
+
+    bindings
 }
 
 fn adopt_strays(cx: &mut App) {
@@ -1950,6 +2052,70 @@ mod tests {
                 command.id
             );
         }
+    }
+
+    #[test]
+    fn no_command_id_holds_the_argument_separator() {
+        for command in COMMANDS.iter() {
+            assert!(!command.id.contains(ARG), "{} would split", command.id);
+            assert_eq!(split(command.id), (command.id, None));
+        }
+    }
+
+    #[test]
+    fn a_stored_command_runs_as_it_did_before_arguments() {
+        for command in global_commands().filter(|command| command.takes.is_none()) {
+            assert!(dispatches(command.id), "{} stopped dispatching", command.id);
+            assert!(
+                !dispatches(&with_arg(command.id, "x")),
+                "{} took an argument it has no use for",
+                command.id
+            );
+        }
+    }
+
+    #[test]
+    fn a_layout_switch_runs_only_with_its_layout() {
+        assert!(dispatches("switch_layout:Cinema"));
+        assert!(!dispatches("switch_layout"));
+        assert!(!dispatches("switch_layout:"));
+
+        assert_eq!(split("switch_layout:A:B"), ("switch_layout", Some("A:B")));
+        assert_eq!(with_arg("switch_layout", "Cinema"), "switch_layout:Cinema");
+    }
+
+    #[test]
+    fn a_layout_switch_is_labelled_by_its_layout() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert_eq!(
+            action_label("switch_layout:Cinema").as_ref(),
+            "Switch to Cinema"
+        );
+        assert_eq!(
+            action_label("toggle_playback"),
+            command("toggle_playback").unwrap().label()
+        );
+    }
+
+    #[test]
+    fn a_key_binds_a_layout_switch_by_name() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "switch_layout:Cinema".to_string(),
+            vec!["ctrl-alt-c".to_string()],
+        );
+        overrides.insert("switch_layout".to_string(), vec!["ctrl-alt-d".to_string()]);
+        overrides.insert(
+            "toggle_playback:x".to_string(),
+            vec!["ctrl-alt-e".to_string()],
+        );
+
+        let bound = carried_bindings(&overrides);
+        assert_eq!(bound.len(), 1);
+        assert!(bound[0].action().partial_eq(&SwitchLayout {
+            name: "Cinema".to_string()
+        }));
     }
 
     #[test]

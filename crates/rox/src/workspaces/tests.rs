@@ -328,6 +328,113 @@ fn the_shipped_default_carries_cinema_beside_its_roles() {
 }
 
 #[test]
+fn every_shipped_role_keeps_its_size() {
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+
+        for role in [&bundle.primary_layout, &bundle.mini_layout] {
+            let Some(name) = role else {
+                continue;
+            };
+            let layout = bundle.layouts.iter().find(|l| &l.name == name);
+            assert!(
+                layout.is_some_and(|l| l.size.is_some()),
+                "{stem}'s {name} lost its window size"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_visit_to_cinema_leaves_it_without_a_size() {
+    use rox_core::settings::layouts::{arrival_size, left_size};
+    use rox_core::settings::{LayoutEdit, LayoutSize, Settings};
+
+    let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
+    let mut settings = Settings::default();
+    bundle.apply_to(&mut settings);
+    let look = &mut settings.look;
+
+    let left_default = LayoutSize {
+        width: 1700.0,
+        height: 1000.0,
+    };
+    let in_cinema = LayoutSize {
+        width: 2400.0,
+        height: 1300.0,
+    };
+
+    // Default to Cinema: Default keeps where it was left, and Cinema leaves the window alone.
+    let size = left_size(look, "Default", left_default, false);
+    let dump = serde_json::Value::Null;
+    look.layout_edits
+        .insert("Default".into(), LayoutEdit { dump, size });
+    assert!(arrival_size(look, "Cinema", false).is_none());
+
+    // Cinema back to Default, after the window was resized in Cinema.
+    let size = left_size(look, "Cinema", in_cinema, false);
+    let dump = serde_json::Value::Null;
+    look.layout_edits
+        .insert("Cinema".into(), LayoutEdit { dump, size });
+    let back = arrival_size(look, "Default", false).map(|z| (z.width, z.height));
+    assert_eq!(back, Some((left_default.width, left_default.height)));
+
+    let cinema = look.bundle.layouts.iter().find(|l| l.name == "Cinema");
+    assert!(cinema.is_some_and(|l| l.size.is_none()));
+    assert!(look.layout_edits["Cinema"].size.is_none());
+}
+
+#[test]
+fn the_shipped_cinema_button_switches_to_cinema() {
+    use crate::panels::controls::ControlsConfig;
+
+    let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
+
+    fn controls(node: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+        if node.get("panel_name").and_then(|name| name.as_str()) == Some("custom controls") {
+            out.push(node["info"]["panel"].clone());
+        }
+
+        for child in node
+            .get("children")
+            .and_then(|kids| kids.as_array())
+            .into_iter()
+            .flatten()
+        {
+            controls(child, out);
+        }
+    }
+
+    for name in ["Default", "Cinema"] {
+        let layout = bundle.layouts.iter().find(|l| l.name == name).unwrap();
+        let mut found = Vec::new();
+        controls(&layout.dump["center"], &mut found);
+        assert_eq!(
+            found.len(),
+            1,
+            "{name} carries one strip of custom controls"
+        );
+
+        let config: ControlsConfig = serde_json::from_value(found.remove(0)).unwrap();
+        let [button] = config.buttons.as_slice() else {
+            panic!("{name}'s strip holds one button");
+        };
+        assert_eq!(button.action, "switch_layout:Cinema");
+        assert_eq!(button.state, rox_panel_api::buttons::LAYOUT_STATE);
+        assert!(crate::keymap::dispatches(&button.action));
+
+        let spec = crate::panels::controls::state_spec(&button.state).expect("a known state");
+        for case in spec.cases {
+            assert!(
+                button.cases.iter().any(|held| held.when == case.id),
+                "{name}'s button has no look for {}",
+                case.id
+            );
+        }
+    }
+}
+
+#[test]
 fn the_shipped_cinema_plays_milkdrop_and_needs_no_plugin() {
     let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
     let cinema = bundle
@@ -626,9 +733,9 @@ fn lay_out(
 
     let field = if idle { "empty" } else { "present" };
     let mut cases = states::Cases::new();
-    cases.insert("canvas.shape", shape);
+    cases.insert("canvas.shape".into(), shape);
     for id in ["track.title", "track.artist", "track.album"] {
-        cases.insert(id, field);
+        cases.insert(id.into(), field);
     }
 
     let viewport = Viewport {

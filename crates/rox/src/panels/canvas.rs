@@ -1410,9 +1410,8 @@ impl CanvasPanel {
             scrobbler: self.state.scrobbler.read(cx),
             discord: self.state.discord.read(cx),
             marks,
-            shell: buttons::Shell {
-                mini: crate::workspace::mini_showing(window, cx),
-            },
+            shell: controls::shell(window, cx),
+            arg: None,
         };
         let sense = states::Sense {
             values: &values,
@@ -1450,7 +1449,7 @@ impl CanvasPanel {
             let known = states::spec(states::SHAPE)
                 .and_then(|spec| spec.cases.iter().find(|known| known.id == named));
             if let Some(known) = known {
-                view.cases.insert(states::SHAPE, known.id);
+                view.cases.insert(states::SHAPE.into(), known.id);
                 view.across = Some(states::SHAPE);
             }
         }

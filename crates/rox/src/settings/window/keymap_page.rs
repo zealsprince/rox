@@ -15,7 +15,8 @@ impl SettingsWindow {
                 group.label(),
                 None,
                 |mut rows| {
-                    for command in keymap::COMMANDS.iter().filter(|c| c.group == group) {
+                    let plain = |c: &&Command| c.group == group && c.takes.is_none();
+                    for command in keymap::COMMANDS.iter().filter(plain) {
                         rows = self.command_row(command, rows, cx);
                     }
                     rows

@@ -208,6 +208,58 @@
                   "panel_name": "TabPanel",
                   "children": [
                     {
+                      "panel_name": "custom controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 44.0,
+                          "max_height": 24.0,
+                          "buttons": [
+                            {
+                              "id": 1,
+                              "action": "switch_layout:Cinema",
+                              "state": "app.layout",
+                              "cases": [
+                                {
+                                  "when": "inactive",
+                                  "icon": "icons/monitor-play.svg",
+                                  "color": "text",
+                                  "tip": ""
+                                },
+                                {
+                                  "when": "active",
+                                  "icon": "icons/monitor-play.svg",
+                                  "color": "accent",
+                                  "tip": ""
+                                },
+                                {
+                                  "when": "missing",
+                                  "icon": "icons/triangle-alert.svg",
+                                  "color": "text_faint",
+                                  "tip": ""
+                                }
+                              ]
+                            }
+                          ],
+                          "items": [
+                            1
+                          ],
+                          "align": "center"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
                       "panel_name": "window controls",
                       "children": [],
                       "info": {
@@ -247,6 +299,7 @@
                     40.0,
                     43.0,
                     300.0,
+                    44.0,
                     128.0
                   ],
                   "axis": 0
@@ -1337,6 +1390,58 @@
                   "panel_name": "TabPanel",
                   "children": [
                     {
+                      "panel_name": "custom controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 44.0,
+                          "max_height": 24.0,
+                          "buttons": [
+                            {
+                              "id": 1,
+                              "action": "switch_layout:Cinema",
+                              "state": "app.layout",
+                              "cases": [
+                                {
+                                  "when": "inactive",
+                                  "icon": "icons/monitor-play.svg",
+                                  "color": "text",
+                                  "tip": ""
+                                },
+                                {
+                                  "when": "active",
+                                  "icon": "icons/monitor-play.svg",
+                                  "color": "accent",
+                                  "tip": ""
+                                },
+                                {
+                                  "when": "missing",
+                                  "icon": "icons/triangle-alert.svg",
+                                  "color": "text_faint",
+                                  "tip": ""
+                                }
+                              ]
+                            }
+                          ],
+                          "items": [
+                            1
+                          ],
+                          "align": "center"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
                       "panel_name": "window controls",
                       "children": [],
                       "info": {
@@ -1377,6 +1482,7 @@
                     40.0,
                     55.0,
                     300.0,
+                    44.0,
                     128.0
                   ],
                   "axis": 0

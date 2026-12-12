@@ -163,3 +163,19 @@ that workspace is applied: from the welcome window on a first run, or from Setti
 Workspace afterwards. Applying again replaces the look's layouts and drops their working
 copies, so a layout someone saved into their Default goes with it, and the previous look
 stays one restore away.
+
+**Amended 2026-12-12: a layout says whether it carries the window's size, and a control
+can switch to any layout.** Andrew's calls. On sizes he chose "A switch per layout
+(Recommended)". A layout's `size` is the switch: set, the layout resizes the window to
+where it was last left; unset, it swaps the panels and leaves the window alone. A layout
+with no size never gains one, whether from its working copy, Save Layout or the Layout
+page's overwrite, and the Layout page turns it on or off per layout. Turning it off drops
+the working copy's size too. The alternative was one size flag for the whole look, which
+can't hold a resizing mini beside a Cinema that leaves the window be.
+
+On the control he chose "Any layout, by name (Recommended)". The `switch_layout` command
+takes a layout's name as an argument stored after a colon in the command string, so
+buttons, canvas items and keymap entries keep their one `action` field and every file
+written before reads the same. The alternative was a separate argument field beside
+`action` in each host, which changes the canvas schema and three serializers for one
+command.

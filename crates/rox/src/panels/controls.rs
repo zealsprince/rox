@@ -245,12 +245,59 @@ fn stock_icon(action: &str) -> Option<&'static str> {
         .map(|(_, icon)| *icon)
 }
 
-fn command_label(id: &str) -> SharedString {
-    keymap::COMMANDS
-        .iter()
-        .find(|command| command.id == id)
-        .map(|command| command.label())
-        .unwrap_or_else(|| SharedString::from(id.to_owned()))
+fn command_label(action: &str) -> SharedString {
+    keymap::action_label(action)
+}
+
+/// What a button says with no tip of its own. A layout button names its layout, or says the
+/// look has none by that name.
+fn default_tip(def: &CustomButton, case: Option<&str>) -> SharedString {
+    let (_, arg) = keymap::split(&def.action);
+    let layout = def.state == buttons::LAYOUT_STATE;
+
+    match (layout, case, arg) {
+        (true, Some("missing"), Some(name)) => missing_layout(name),
+
+        (true, Some("missing"), None) => rox_i18n::t!("button-layout-unset"),
+
+        (true, Some("active"), Some(name)) => {
+            rox_i18n::t!("button-layout-leave", name = name.to_string())
+        }
+
+        _ => command_label(&def.action),
+    }
+}
+
+fn missing_layout(name: &str) -> SharedString {
+    rox_i18n::t!("button-layout-missing", name = name.to_string())
+}
+
+/// The layouts a layout button can name. One the look has lost stays listed, marked missing,
+/// so the picker still shows what the button holds.
+pub(crate) fn layout_options(current: Option<&str>) -> Vec<(String, SharedString)> {
+    let names = rox_core::settings::layouts::names();
+
+    let mut options = vec![(String::new(), rox_i18n::t!("button-editor-layout-none"))];
+    if let Some(current) = current
+        && !names.iter().any(|name| name == current)
+    {
+        options.push((current.to_string(), missing_layout(current)));
+    }
+    options.extend(
+        names
+            .iter()
+            .map(|name| (name.clone(), SharedString::from(name.clone()))),
+    );
+
+    options
+}
+
+/// The window's layout, for buttons that follow one.
+pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
+    buttons::Shell {
+        mini: crate::workspace::mini_showing(window, cx),
+        layout: crate::workspace::layout_showing(window, cx),
+    }
 }
 
 struct ButtonLook {
@@ -282,8 +329,9 @@ fn look(def: &CustomButton, case: Option<&str>) -> ButtonLook {
         return ButtonLook::placeholder();
     };
 
-    let tip = if row.tip.is_empty() {
-        command_label(&def.action)
+    let missing = def.state == buttons::LAYOUT_STATE && case == Some("missing");
+    let tip = if row.tip.is_empty() || missing {
+        default_tip(def, case)
     } else {
         SharedString::from(row.tip.clone())
     };
@@ -318,6 +366,11 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
                 })
         })
         .collect()
+}
+
+pub(crate) fn takes_layout(action: &str) -> bool {
+    keymap::command(keymap::split(action).0)
+        .is_some_and(|command| command.takes == Some(keymap::Takes::Layout))
 }
 
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
@@ -501,14 +554,20 @@ impl ControlsPanel {
             scrobbler: self.state.scrobbler.read(cx),
             discord: self.state.discord.read(cx),
             marks,
-            shell: buttons::Shell {
-                mini: crate::workspace::mini_showing(window, cx),
-            },
+            shell: shell(window, cx),
+            arg: None,
         };
         placed
             .iter()
             .map(|slot| match slot {
-                Placed::Button(def) => buttons::read_state(&def.state, &live),
+                Placed::Button(def) => {
+                    let live = buttons::Live {
+                        arg: keymap::split(&def.action).1,
+                        ..live.clone()
+                    };
+                    buttons::read_state(&def.state, &live)
+                }
+
                 Placed::Furniture(_) => None,
             })
             .collect()
@@ -819,6 +878,14 @@ impl ControlsPanel {
             return block;
         }
 
+        if takes_layout(&def.action) {
+            block = block.child(setting_row(
+                rox_i18n::t!("button-editor-layout"),
+                Some(rox_i18n::t!("button-editor-layout.description")),
+                self.layout_field(id, def, cx),
+            ));
+        }
+
         block = block
             .child(setting_row(
                 rox_i18n::t!("button-editor-state"),
@@ -834,9 +901,33 @@ impl ControlsPanel {
         block
     }
 
+    fn layout_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
+        let (command, arg) = keymap::split(&def.action);
+        let command = command.to_string();
+
+        picker(
+            "button-layout",
+            arg.unwrap_or_default().to_string(),
+            layout_options(arg),
+            false,
+            move |this: &mut Self, name: String, cx| {
+                if let Some(def) = this.button_mut(id) {
+                    def.action = match name.is_empty() {
+                        true => command.clone(),
+                        false => keymap::with_arg(&command, &name),
+                    };
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
     fn command_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
-        let current: Option<SharedString> = (!def.action.is_empty())
-            .then(|| SharedString::from(def.action.clone()))
+        let (command, _) = keymap::split(&def.action);
+        let current: Option<SharedString> = (!command.is_empty())
+            .then(|| SharedString::from(command.to_string()))
             .filter(|action| keymap::COMMANDS.iter().any(|command| *action == command.id));
         let label = match &current {
             Some(action) => command_label(action),
@@ -856,7 +947,15 @@ impl ControlsPanel {
                 };
 
                 if let Some(def) = this.button_mut(id) {
-                    def.action = value;
+                    if keymap::split(&def.action).0 != value {
+                        def.action = value;
+                    }
+
+                    // A layout button lights for its layout unless it was told to follow another state.
+                    if takes_layout(&def.action) && def.state.is_empty() {
+                        def.state = buttons::LAYOUT_STATE.to_string();
+                        def.cases = seed_cases(state_spec(&def.state), &def.cases);
+                    }
 
                     if def.cases.is_empty() {
                         def.cases = seed_cases(None, &[]);
@@ -1237,6 +1336,38 @@ mod tests {
         );
         assert_eq!(back.items, config.items, "the well came back changed");
         assert!(back.align == Align::Center);
+    }
+
+    #[test]
+    fn a_layout_button_keeps_its_layout() {
+        let cinema = button(
+            4,
+            "switch_layout:Cinema",
+            buttons::LAYOUT_STATE,
+            &[("active", icons::MONITOR_PLAY, "accent")],
+        );
+
+        let json = serde_json::to_value(&cinema).expect("the button serializes");
+        assert_eq!(json["action"], "switch_layout:Cinema");
+
+        let back: CustomButton = serde_json::from_value(json).expect("and reads back");
+        assert!(back == cinema);
+        assert!(takes_layout(&back.action));
+        assert!(keymap::dispatches(&back.action));
+    }
+
+    #[test]
+    fn picking_the_layout_state_prefills_the_bare_switch() {
+        let layout = state_spec(buttons::LAYOUT_STATE).expect("the layout state is in the catalog");
+
+        let mut empty = String::new();
+        prefill_action(&mut empty, Some(layout));
+        assert_eq!(empty, "switch_layout");
+        assert!(takes_layout(&empty));
+        assert!(
+            !keymap::dispatches(&empty),
+            "a switch with no layout runs nothing"
+        );
     }
 
     #[test]

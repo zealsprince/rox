@@ -1,3 +1,4 @@
+use gpui::SharedString;
 use rox_core::continuation;
 use rox_core::settings::{self, GainModeSetting, ShuffleMode};
 use rox_design::assets::icons;
@@ -10,6 +11,7 @@ use rox_services::player::{self, AbState, LoopMode, Player};
 
 use crate::marks::Marks;
 
+#[derive(Clone)]
 pub struct Live<'a> {
     pub player: &'a Player,
     pub library: &'a Library,
@@ -17,12 +19,19 @@ pub struct Live<'a> {
     pub discord: &'a DiscordPresence,
     pub marks: Option<Marks>,
     pub shell: Shell,
+    /// The argument the button carries beside its command, such as a layout's name.
+    pub arg: Option<&'a str>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Shell {
     pub mini: bool,
+    /// The layout the window shows, when it's one of the look's saved layouts.
+    pub layout: Option<SharedString>,
 }
+
+/// The state a button follows for its own layout.
+pub const LAYOUT_STATE: &str = "app.layout";
 
 pub struct StateSpec {
     /// Stable forever: a saved layout holds it.
@@ -480,6 +489,32 @@ pub const STATES: &[StateSpec] = &[
                 label_key: "button-state-mini-primary",
                 icon: icons::MINIMIZE,
                 color: "text",
+            },
+        ],
+    },
+    StateSpec {
+        id: LAYOUT_STATE,
+        label_key: "button-state-layout",
+        action: "switch_layout",
+        read: read_layout,
+        cases: &[
+            StateCase {
+                id: "inactive",
+                label_key: "button-state-layout-inactive",
+                icon: icons::MONITOR_PLAY,
+                color: "text",
+            },
+            StateCase {
+                id: "active",
+                label_key: "button-state-layout-active",
+                icon: icons::MONITOR_PLAY,
+                color: "accent",
+            },
+            StateCase {
+                id: "missing",
+                label_key: "button-state-layout-missing",
+                icon: icons::ALERT,
+                color: "text_faint",
             },
         ],
     },
@@ -990,6 +1025,32 @@ fn read_mini(live: &Live) -> &'static str {
     if live.shell.mini { "mini" } else { "primary" }
 }
 
+fn read_layout(live: &Live) -> &'static str {
+    let showing = live.shell.layout.as_ref().map(SharedString::as_ref);
+
+    layout_case(live.arg, showing, |name| {
+        settings::layouts::names().iter().any(|held| held == name)
+    })
+}
+
+fn layout_case(
+    arg: Option<&str>,
+    showing: Option<&str>,
+    known: impl Fn(&str) -> bool,
+) -> &'static str {
+    let Some(name) = arg else {
+        return "missing";
+    };
+
+    if showing == Some(name) {
+        "active"
+    } else if known(name) {
+        "inactive"
+    } else {
+        "missing"
+    }
+}
+
 fn read_menubar(_live: &Live) -> &'static str {
     if settings::hide_menubar() {
         "hidden"
@@ -1107,6 +1168,20 @@ mod tests {
     use super::*;
 
     use rox_design::palette;
+
+    #[test]
+    fn a_layout_button_reads_its_own_layout() {
+        let known = |name: &str| name == "Cinema" || name == "Default";
+
+        assert_eq!(layout_case(Some("Cinema"), Some("Cinema"), known), "active");
+        assert_eq!(
+            layout_case(Some("Cinema"), Some("Default"), known),
+            "inactive"
+        );
+        assert_eq!(layout_case(Some("Cinema"), None, known), "inactive");
+        assert_eq!(layout_case(Some("Gone"), Some("Default"), known), "missing");
+        assert_eq!(layout_case(None, Some("Cinema"), known), "missing");
+    }
 
     #[test]
     fn every_state_case_is_reachable() {

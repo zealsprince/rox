@@ -261,6 +261,28 @@ Custom Controls saves its well as button ids with furniture between them, and th
 furniture takes the same bare-or-rich shape: `[3, "spacer", { "item": "divider",
 "variant": "bar" }, 7]`.
 
+A button's `action` is a command id, and a command that takes an argument carries it after
+a colon: `switch_layout:Cinema`. No command id holds a colon, so every stored action reads
+as it did. Canvas items and the keymap file use the same form (`keymap::split`,
+`keymap::with_arg`), and a command runs only with exactly the argument it takes. The
+button editor and the canvas inspector show a layout picker under a command that takes a
+layout. The `app.layout` state reads the button's own argument: `active` while that layout
+shows, `inactive` while it doesn't, and `missing` when the look has no layout by that
+name, which also sets the button's tip to say so. The shipped Default carries one such
+button, Cinema, left of the window controls in both Default and Cinema:
+
+```json
+{ "id": 1, "action": "switch_layout:Cinema", "state": "app.layout",
+  "cases": [{ "when": "inactive", "icon": "icons/monitor-play.svg", "color": "text", "tip": "" },
+            { "when": "active", "icon": "icons/monitor-play.svg", "color": "accent", "tip": "" },
+            { "when": "missing", "icon": "icons/triangle-alert.svg", "color": "text_faint", "tip": "" }] }
+```
+
+A key binds to a layout the same way, by hand in the keymap file:
+`"switch_layout:Cinema": ["ctrl-alt-c"]`. The Keymap page lists only the commands that take
+no argument, so it neither shows nor checks clashes for these, and its Reset All clears
+them with the rest.
+
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
 `padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a
@@ -559,6 +581,44 @@ items that all parse, routes that reach their items, buttons that light, the wei
 one theme fade, panes whose boxes are their glass, a tall case on every item that follows
 the shape, grids that never overlap, and a card that fits in both arrangements at every
 window shape.
+
+### Switching layouts and the window's size
+
+Every switch between a look's layouts goes through `Workspace::apply_named_layout`: the
+menu's Apply Layout to This Window, the mini toggle and `switch_layout`. Leaving a layout stashes the dock as its
+working copy in `LookState::layout_edits`, and arriving at one restores its working copy
+before its saved dump. The size rules live in `rox_core::settings::layouts`, so they test
+without a window:
+
+- A layout carries a window size only if its `NamedLayout::size` is set. One with no size
+  swaps the panels and leaves the window where it is (`arrival_size` returns `None`).
+- Leaving a sized layout records the window's size in its working copy, and arriving puts
+  the window back to that size, or to the saved one when the copy has none (`left_size`).
+  A maximised or fullscreen window records nothing, since X11 and macOS report the screen
+  there where Wayland and Windows report the size it restores to.
+- A layout with no size never gains one. Leaving it records none, and Save Layout and the
+  Layout page's overwrite keep its size off (`saved_size`). A new layout from Save Layout
+  takes the window's size.
+- Leaving the mini for a layout with no size goes through the primary's: its working
+  copy's size, else its saved one. The mini's small window never holds a full layout.
+- The resize is skipped while the window is maximised or fullscreen, on every platform,
+  and while `--window-size` pins it. The size is fitted to the displays
+  (`rox_panel_api::windows::fit_to_displays`) after the window's minimum. The mini keeps
+  its own path (`through_mini`). It leaves fullscreen on macOS and unmaximises elsewhere
+  before it resizes, and it resizes a zoomed macOS window.
+
+The Layout page has a Window Size switch on each layout. Turning it on takes the current
+window's size, and turning it off drops the size along with the working copy's
+(`set_restores_size`). Every shipped primary and mini carries a size, and the shipped
+Cinema has none.
+
+`switch_layout` takes a layout's name and applies it the way the menu does. Pressed while
+its layout is the one showing, it goes back to the primary, and does nothing when that
+layout is itself the primary. A name the look doesn't have does nothing and logs it. The
+menu's confirm guards replacing a dock that isn't a saved layout, since nothing keeps it.
+A switch from such a dock opens that same confirm. From a saved layout it switches
+straight away, because the working copy keeps the dock. A switch to or from the mini goes
+through the mini's path.
 
 ## Panel presets
 

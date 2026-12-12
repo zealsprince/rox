@@ -44,7 +44,7 @@ use rox_core::settings::panel_presets::SaveScope;
 use rox_core::settings::{
     self, GainModeSetting, LastTrack, LayoutEdit, LayoutPlacement, LayoutSize, NamedLayout,
     PanelPreset, PostShaderConfig, QueueState, QueuedTrack, Settings, ShuffleMode, WindowOrigin,
-    WindowState,
+    WindowState, layouts,
 };
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -1142,11 +1142,13 @@ pub(crate) fn denoise_f32(value: &mut serde_json::Value) {
     }
 }
 
-fn resize_clamped(window: &mut Window, size: LayoutSize) -> gpui::Size<Pixels> {
+fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size<Pixels> {
     let size = gpui::size(
         px(size.width).max(rox_core::settings::MIN_WINDOW_SIZE.width),
         px(size.height).max(rox_core::settings::MIN_WINDOW_SIZE.height),
     );
+    let size = rox_panel_api::windows::fit_to_displays(size, cx);
+
     window.resize(size);
     size
 }

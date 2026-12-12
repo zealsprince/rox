@@ -242,8 +242,9 @@ impl Workspace {
         let Ok(dump) = self.dock_dump(cx) else {
             return;
         };
-        let size = Some(window_size(window));
+        let current = window_size(window);
         Settings::update(move |s| {
+            let size = layouts::saved_size(&s.look, &name, current);
             s.look.layout_edits.remove(name.as_str());
             if let Some(existing) = s.look.bundle.layouts.iter_mut().find(|l| l.name == name) {
                 existing.dump = dump;
@@ -260,8 +261,9 @@ impl Workspace {
         let Ok(dump) = self.dock_dump(cx) else {
             return;
         };
-        let size = Some(window_size(window));
+        let current = window_size(window);
         Settings::update(move |s| {
+            let size = layouts::saved_size(&s.look, &name, current);
             s.look.layout_edits.remove(name.as_str());
             if let Some(existing) = s.look.bundle.layouts.iter_mut().find(|l| l.name == name) {
                 existing.dump = dump;

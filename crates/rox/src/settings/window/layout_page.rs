@@ -306,6 +306,14 @@ impl SettingsWindow {
                     cx.listener(move |this, _, _, cx| this.set_mini(&name, cx))
                 },
             ))
+            .child(role_chip(
+                rox_i18n::t_static("settings-workspace-role-size"),
+                preset.size.is_some(),
+                {
+                    let name = name.clone();
+                    cx.listener(move |this, _, _, cx| this.toggle_window_size(&name, cx))
+                },
+            ))
             .child(small_button(
                 rox_i18n::t!("workspace-dialog-apply"),
                 icons::CHECK,
@@ -391,7 +399,7 @@ impl SettingsWindow {
                         s.look.bundle.layouts.iter_mut().find(|l| l.name == name)
                     {
                         existing.dump = dump;
-                        existing.size = size;
+                        existing.size = existing.size.and(size);
                     }
                 });
             }
@@ -443,6 +451,22 @@ impl SettingsWindow {
         let value = self.mini_layout.clone();
         Settings::update(move |s| s.look.bundle.mini_layout = value);
         self.sync_roles_to_workspace(cx);
+        cx.notify();
+    }
+
+    fn toggle_window_size(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(preset) = self.layout_lists.layouts.iter().find(|p| p.name == name) else {
+            return;
+        };
+
+        let size = match preset.size {
+            Some(_) => None,
+            None => self.workspace_window_size(cx),
+        };
+        let name = name.to_string();
+        Settings::update(move |s| {
+            rox_core::settings::layouts::set_restores_size(&mut s.look, &name, size)
+        });
         cx.notify();
     }
 

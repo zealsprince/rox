@@ -8,11 +8,13 @@ use rox_panel_api::buttons::{self, StateCase, StateSpec};
 
 use crate::canvas::fades;
 use crate::canvas::text::{self, Values};
+use crate::keymap;
 use crate::panels::controls;
 
 pub(crate) const GHOST: f32 = 0.25;
 
-pub(crate) type Cases = HashMap<&'static str, &'static str>;
+/// Keyed by state id, and by state and argument for a state that reads its item's argument.
+pub(crate) type Cases = HashMap<Cow<'static, str>, &'static str>;
 
 pub(crate) const SHAPE: &str = "canvas.shape";
 
@@ -208,6 +210,13 @@ pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
     found
 }
 
+fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
+    match (spec.id, keymap::split(&item.action).1) {
+        (buttons::LAYOUT_STATE, Some(arg)) => Cow::Owned(keymap::with_arg(spec.id, arg)),
+        _ => Cow::Borrowed(spec.id),
+    }
+}
+
 pub(crate) fn read(canvas: &CanvasState, live: &buttons::Live, sense: &Sense) -> Cases {
     let mut cases = Cases::new();
     canvas.walk(&mut |item, _| {
@@ -215,11 +224,19 @@ pub(crate) fn read(canvas: &CanvasState, live: &buttons::Live, sense: &Sense) ->
             return;
         };
 
-        if !cases.contains_key(spec.id)
-            && let Some(case) =
-                read_canvas(spec.id, sense).or_else(|| buttons::read_state(spec.id, live))
+        let key = case_key(spec, item);
+        if cases.contains_key(&key) {
+            return;
+        }
+
+        let live = buttons::Live {
+            arg: keymap::split(&item.action).1,
+            ..live.clone()
+        };
+        if let Some(case) =
+            read_canvas(spec.id, sense).or_else(|| buttons::read_state(spec.id, &live))
         {
-            cases.insert(spec.id, case);
+            cases.insert(key, case);
         }
     });
     cases
@@ -236,7 +253,8 @@ fn current_case(
         .map(|preview| preview.split_once(':').map_or(preview, |(case, _)| case))
         .and_then(|id| spec.cases.iter().find(|case| case.id == id))
         .map(|case| (case.id, true));
-    previewed.or_else(|| cases.get(spec.id).map(|case| (*case, false)))
+    let key = case_key(spec, item);
+    previewed.or_else(|| cases.get(&key).map(|case| (*case, false)))
 }
 
 pub(crate) fn resolve<'a>(
@@ -558,7 +576,30 @@ mod tests {
     }
 
     fn cases(pairs: &[(&'static str, &'static str)]) -> Cases {
-        pairs.iter().copied().collect()
+        pairs
+            .iter()
+            .map(|(id, case)| (Cow::Borrowed(*id), *case))
+            .collect()
+    }
+
+    #[test]
+    fn layout_items_hold_a_case_each() {
+        let layout = |name: &str| {
+            item(json!({
+                "id": name,
+                "state": buttons::LAYOUT_STATE,
+                "action": keymap::with_arg("switch_layout", name),
+                "content": { "kind": "image", "asset": "play" },
+            }))
+        };
+        let (cinema, compact) = (layout("Cinema"), layout("Compact"));
+        let spec = followed(&cinema).expect("the layout state is known");
+
+        assert_ne!(case_key(spec, &cinema), case_key(spec, &compact));
+
+        let play = play_button();
+        let playback = followed(&play).expect("playback is known");
+        assert_eq!(case_key(playback, &play), "player.playback");
     }
 
     #[test]
@@ -580,7 +621,7 @@ mod tests {
         newer.state = "player.from_a_newer_build".to_string();
 
         let mut held = Cases::new();
-        held.insert("player.from_a_newer_build", "paused");
+        held.insert("player.from_a_newer_build".into(), "paused");
         assert_eq!(resolve(&newer, &held, None), Applied::default());
         assert_eq!(resolve(&newer, &held, Some("paused")), Applied::default());
 

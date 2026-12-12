@@ -1,9 +1,8 @@
 use super::*;
 
-pub(crate) fn mini_showing(window: &Window, cx: &App) -> bool {
-    let Some(windows) = cx.try_global::<WorkspaceWindows>() else {
-        return false;
-    };
+/// The window's own workspace, or the first one for a window that holds none.
+fn shown_workspace(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
+    let windows = cx.try_global::<WorkspaceWindows>()?;
 
     let handle = window.window_handle();
     let own = windows
@@ -18,7 +17,17 @@ pub(crate) fn mini_showing(window: &Window, cx: &App) -> bool {
             .iter()
             .find_map(|w| typed_workspace(&w.workspace))
     })
-    .is_some_and(|workspace| workspace.read(cx).on_mini())
+}
+
+pub(crate) fn mini_showing(window: &Window, cx: &App) -> bool {
+    shown_workspace(window, cx).is_some_and(|workspace| workspace.read(cx).on_mini())
+}
+
+pub(crate) fn layout_showing(window: &Window, cx: &App) -> Option<SharedString> {
+    let workspace = shown_workspace(window, cx)?;
+    let active = workspace.read(cx).active_layout.clone()?;
+
+    Some(SharedString::from(active))
 }
 
 pub(crate) fn set_mini_pinned(mini: String, pinned: bool, cx: &mut App) {
@@ -81,6 +90,12 @@ impl Workspace {
         let Some(name) = target else {
             return;
         };
+
+        self.through_mini(name, window, cx);
+    }
+
+    /// Goes to `name` for a layout the mini is one end of, as a click on the mini button does.
+    fn through_mini(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         // A macOS fullscreen Space drops the resize, so leave fullscreen and apply after the exit.
         #[cfg(target_os = "macos")]
         if window.is_fullscreen() {
@@ -98,6 +113,46 @@ impl Workspace {
         }
 
         self.enter_mini_side(&name, window, cx);
+    }
+
+    pub(crate) fn switch_layout(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if layouts::resolve(&Settings::load(), name).is_none() {
+            log::info!("workspace: no layout named {name:?} to switch to");
+            return;
+        }
+
+        let target = if self.active_layout.as_deref() == Some(name) {
+            match self
+                .primary_layout
+                .clone()
+                .filter(|primary| primary != name)
+            {
+                Some(primary) => primary,
+                None => return,
+            }
+        } else {
+            name.to_string()
+        };
+
+        // A dock that isn't a saved layout has no working copy to keep it, so it gets the
+        // menu's confirm before it's replaced.
+        if self.active_layout.is_none() && !self.dock_is_empty(cx) {
+            self.run_layout(target, LayoutTarget::Apply, cx);
+            return;
+        }
+
+        if self.on_mini() || self.mini_layout.as_deref() == Some(target.as_str()) {
+            self.through_mini(target, window, cx);
+            return;
+        }
+
+        self.apply_named_layout(&target, window, cx);
+        cx.notify();
     }
 
     fn enter_mini_side_once(
@@ -138,7 +193,7 @@ impl Workspace {
             origin: self.placement_origin(window, cx),
             pinned: self.pinned(window, cx),
         };
-        let Some(resized) = self.apply_named_layout_sized(name, window, cx) else {
+        let Some(resized) = self.apply_named_layout_sized(name, true, window, cx) else {
             return;
         };
 

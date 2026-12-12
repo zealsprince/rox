@@ -220,8 +220,10 @@ impl Workspace {
             return;
         };
 
-        let size = Some(window_size(window));
+        let current = window_size(window);
+        let maximized = window.is_maximized() || window.is_fullscreen();
         Settings::update(move |s| {
+            let size = layouts::left_size(&s.look, &name, current, maximized);
             s.look.layout_edits.insert(name, LayoutEdit { dump, size });
         });
     }
@@ -232,19 +234,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.apply_named_layout_sized(name, window, cx).is_some()
+        self.apply_named_layout_sized(name, false, window, cx)
+            .is_some()
     }
 
+    /// `mini` is the mini toggle's path. It leaves fullscreen and unmaximises before it gets
+    /// here, so it holds the resize only for a macOS fullscreen Space.
     pub(super) fn apply_named_layout_sized(
         &mut self,
         name: &str,
+        mini: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Option<gpui::Size<Pixels>>> {
         let settings = Settings::load();
-        let preset = rox_core::settings::layouts::resolve(&settings, name)?;
-
-        let mut size = preset.size;
+        let preset = layouts::resolve(&settings, name)?;
+        let from_mini = self.on_mini();
 
         let edited = settings.look.layout_edits.get(name).cloned();
         let mut applied = false;
@@ -252,10 +257,6 @@ impl Workspace {
             && let Ok(dump) = serde_json::from_value::<DockAreaState>(edit.dump.clone())
         {
             applied = self.apply_layout(dump, window, cx);
-
-            if applied && edit.size.is_some() {
-                size = edit.size;
-            }
         }
         if !applied {
             let dump = serde_json::from_value::<DockAreaState>(preset.dump).ok()?;
@@ -264,14 +265,21 @@ impl Workspace {
         if !applied {
             return None;
         }
+
+        let size = layouts::arrival_size(&settings.look, name, from_mini);
         self.set_active_layout(Some(name.to_string()));
+
+        let held = match mini {
+            true => cfg!(target_os = "macos") && window.is_fullscreen(),
+            false => window.is_maximized() || window.is_fullscreen(),
+        };
 
         let mut resized = None;
         if let Some(size) = size
-            && !(cfg!(target_os = "macos") && window.is_fullscreen())
+            && !held
             && crate::window_size_override().is_none()
         {
-            resized = Some(resize_clamped(window, size));
+            resized = Some(resize_clamped(window, size, cx));
         }
         // gpui stops pumping frames for an idle, unfocused window, so wake it to draw the resize.
         window.activate_window();

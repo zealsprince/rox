@@ -1313,8 +1313,6 @@ fn saved_lists_roxw_files_by_name() {
     std::fs::write(dir.join("notes.txt"), "not a bundle").unwrap();
     std::fs::write(dir.join("Old.json"), "{}").unwrap();
     std::fs::create_dir(dir.join("nested")).unwrap();
-    // What an earlier rox 2 named its backups: a folder, never listed.
-    std::fs::create_dir(dir.join("v1-backup")).unwrap();
 
     let names: Vec<String> = saved_in(&dir).into_iter().map(|e| e.name).collect();
     assert_eq!(names, ["Alpha", "Mid", "Zephyr"]);
@@ -1785,13 +1783,12 @@ fn nothing_converts_when_the_original_has_nowhere_to_go() {
 }
 
 #[test]
-fn backups_an_earlier_rox_2_left_stay_where_they_are() {
+fn a_folder_among_the_workspaces_stays_where_it_is() {
     let tmp = tempfile::tempdir().unwrap();
-    let (data, dir) = scratch_data(&tmp, "migrate-v1-earlier");
-    let old = dir.join("v1-backup");
+    let (data, dir) = scratch_data(&tmp, "migrate-v1-folder");
+    let old = dir.join("kept");
     std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("Lacework.json"), "kept by an earlier build").unwrap();
-    std::fs::write(data.join("workspace.json.bak-v1"), "kept too").unwrap();
+    std::fs::write(old.join("Lacework.json"), "not a workspace").unwrap();
     std::fs::write(
         dir.join("Plain.json"),
         serde_json::to_string(&v1_bundle("Plain")).unwrap(),
@@ -1802,11 +1799,7 @@ fn backups_an_earlier_rox_2_left_stay_where_they_are() {
 
     assert_eq!(
         std::fs::read_to_string(old.join("Lacework.json")).unwrap(),
-        "kept by an earlier build"
-    );
-    assert_eq!(
-        std::fs::read_to_string(data.join("workspace.json.bak-v1")).unwrap(),
-        "kept too"
+        "not a workspace"
     );
     assert!(data.join("backup/1.36.5/workspaces/Plain.json").is_file());
     assert!(!data.join("backup/1.36.5/workspaces/Lacework.json").exists());

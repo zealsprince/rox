@@ -1099,8 +1099,8 @@ pub(crate) fn migrate_v1_files() {
     migrate_v1_files_in(&settings::data_dir());
 }
 
-/// The originals move to `backup/1.36.5/workspaces`. Folders an earlier rox 2 left (`v1-backup`)
-/// are folders, so the file walk below never touches them.
+/// The originals move to `backup/1.36.5/workspaces`. Only files are converted, and a folder in
+/// there stays where it is.
 fn migrate_v1_files_in(data: &Path) {
     let dir = data.join(WORKSPACES);
     let Ok(entries) = std::fs::read_dir(&dir) else {

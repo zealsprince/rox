@@ -24,7 +24,7 @@ pub enum Shape {
     /// What 1.36.5 leaves, by its stamp.
     LastV1,
 
-    /// rox 2's own: stamped by it, or unstamped and carrying what only an earlier rox 2 writes.
+    /// rox 2's own, by its stamp.
     Adopted,
 
     Older(Older),
@@ -87,12 +87,11 @@ pub fn classify(dir: &Path) -> Shape {
         return Shape::Newer(Newer::Format(stamp.format));
     }
 
-    // A 1.x stamp means a 1.x opened the folder last, whatever an earlier rox 2 left in it:
-    // going back to 1.36.5 restores its stamp and leaves rox 2's workspaces where they are.
-    let ours = match &stamped {
-        Some(stamp) => stamp.format > stamp::V1_FORMAT,
-        None => earlier_rox_2(dir),
-    };
+    // A 1.x stamp means a 1.x opened the folder last, whatever rox 2 left in it: going back to
+    // 1.36.5 restores its stamp and leaves rox 2's workspaces where they are.
+    let ours = stamped
+        .as_ref()
+        .is_some_and(|stamp| stamp.format > stamp::V1_FORMAT);
     let library = matches!(database, Peek::Version { version, pages } if version > 0 || pages > 1);
     let v1_data = settings || shards > 0 || library;
 
@@ -125,23 +124,6 @@ pub fn classify(dir: &Path) -> Shape {
     }
 
     if v1_data { Shape::LastV1 } else { Shape::Fresh }
-}
-
-/// Builds from before the stamp left these, and 1.x writes none of them.
-fn earlier_rox_2(dir: &Path) -> bool {
-    let archives = std::fs::read_dir(dir.join("workspaces")).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(rox_core::settings::roxw::EXT))
-        })
-    });
-
-    archives
-        || dir.join("assets").is_dir()
-        || dir.join("workspace.json.bak-v1").exists()
-        || dir.join("workspaces").join("v1-backup").is_dir()
 }
 
 /// Stamps a fresh folder, or one already rox 2's, before the launch writes anything else in it.
@@ -740,12 +722,10 @@ mod tests {
     }
 
     #[test]
-    fn what_an_earlier_rox_2_left_is_adopted_only_without_a_stamp() {
-        let traces: [fn(&Path); 4] = [
+    fn what_rox_2_left_makes_a_folder_its_own_only_with_its_stamp() {
+        let traces: [fn(&Path); 2] = [
             |dir| std::fs::write(dir.join("workspaces/Lace.roxw"), "").unwrap(),
             |dir| std::fs::create_dir_all(dir.join("assets")).unwrap(),
-            |dir| std::fs::write(dir.join("workspace.json.bak-v1"), "{}").unwrap(),
-            |dir| std::fs::create_dir_all(dir.join("workspaces/v1-backup")).unwrap(),
         ];
         for (n, trace) in traces.iter().enumerate() {
             let (_tmp, dir) = folder();
@@ -755,7 +735,11 @@ mod tests {
             assert_eq!(classify(&dir), Shape::Older(Older::Unstamped), "{n}");
 
             trace(&dir);
-            assert_eq!(classify(&dir), Shape::Adopted, "{n} unstamped");
+            assert_eq!(
+                classify(&dir),
+                Shape::Older(Older::Unstamped),
+                "{n} unstamped"
+            );
 
             // 1.36.5's stamp says it opened the folder last, whatever rox 2 left.
             let (_tmp, dir) = folder();

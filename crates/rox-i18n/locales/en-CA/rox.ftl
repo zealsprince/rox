@@ -4857,9 +4857,9 @@ seek-preset-pill = Pill
 ## Volume panel
 
 volume-hover-slider = Slider on Hover
-    .description = Take the slider out of the row and open it upright under the panel while the pointer is on it, so the row can be just the speaker
+    .description = Take the slider out of the row and open it upright under the speaker while the pointer is on the speaker or the percent. Showing the slider in the row again turns this off
 volume-pieces = Pieces
-    .description = Drag along the bar to reorder; drag between the rows, or use a chip's x and plus, to hide and show. With the percent hidden the speaker's tooltip shows it
+    .description = Drag along the bar to reorder; drag between the rows, or use a chip's x and plus, to hide and show. With the percent hidden the speaker's tooltip or the hover slider shows it. Showing the slider turns Slider on Hover off
 volume-readout = Readout
     .description = Show the level as a percent or as the decibel gain it applies
 volume-readout-decibels = Decibels

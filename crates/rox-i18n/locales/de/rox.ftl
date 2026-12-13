@@ -4758,9 +4758,9 @@ seek-preset-pill = Pille
 
 ## Volume panel
 volume-hover-slider = Schieber beim Überfahren
-    .description = Den Schieber aus der Zeile nehmen und ihn aufrecht unter dem Panel öffnen, solange der Zeiger darauf ist, damit die Zeile nur den Lautsprecher zeigen kann
+    .description = Den Schieber aus der Zeile nehmen und ihn aufrecht unter dem Lautsprecher öffnen, solange der Zeiger auf dem Lautsprecher oder dem Prozentwert ist. Wird der Schieber wieder in der Zeile gezeigt, schaltet sich das ab
 volume-pieces = Teile
-    .description = Entlang der Leiste ziehen zum Umordnen; zwischen die Zeilen ziehen, oder x und Plus eines Chips nutzen, zum Aus- und Einblenden. Bei ausgeblendetem Prozentwert zeigt ihn der Hinweis am Lautsprecher
+    .description = Entlang der Leiste ziehen zum Umordnen; zwischen die Zeilen ziehen, oder x und Plus eines Chips nutzen, zum Aus- und Einblenden. Bei ausgeblendetem Prozentwert zeigt ihn der Hinweis am Lautsprecher oder der Schieber beim Überfahren. Den Schieber einzublenden schaltet „Schieber beim Überfahren“ ab
 volume-readout = Anzeige
     .description = Den Pegel als Prozent zeigen oder als die Dezibel-Verstärkung, die er anlegt
 volume-readout-decibels = Dezibel

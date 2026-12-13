@@ -81,7 +81,8 @@ pub struct VolumeConfig {
     pub align: Align,
     pub stretch: bool,
     pub percent_db: bool,
-    /// The slider leaves the row and opens as a vertical pop-out while the panel is hovered.
+    /// The slider opens as a vertical pop-out from the speaker instead of sitting in the row. It
+    /// is never in `items` while this is on.
     pub hover_slider: bool,
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<VolumeItem>,
@@ -212,39 +213,95 @@ impl From<VolumeConfigDump> for VolumeConfig {
                 items
             }
         };
-        VolumeConfig {
+        let mut config = VolumeConfig {
             chrome: dump.chrome,
             align: dump.align,
             stretch: dump.stretch,
             percent_db: dump.percent_db,
-            hover_slider: dump.hover_slider,
+            hover_slider: false,
             items,
+        };
+
+        // A saved hover slider can still list the slider in its row: the hover wins.
+        if dump.hover_slider {
+            config.set_hover_slider(true, &mut None);
+        }
+        config
+    }
+}
+
+impl VolumeConfig {
+    /// The pieces the pop-out opens from.
+    fn has_anchor(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, VolumeItem::Icon | VolumeItem::Percent))
+    }
+
+    /// Hover takes the slider out of the row, and turning it off puts the slider back. With
+    /// nothing in the row to hover, the speaker comes in to open it from.
+    fn set_hover_slider(&mut self, on: bool, stash: &mut Option<Vec<VolumeItem>>) {
+        let listed = self.items.contains(&VolumeItem::Slider);
+        if on == listed {
+            self.items = panel::toggled_stashed(ITEMS, &self.items, stash, &[VolumeItem::Slider]);
+        }
+
+        if on && !self.has_anchor() {
+            self.items = panel::toggled(ITEMS, &self.items, VolumeItem::Icon);
+        }
+
+        self.hover_slider = on;
+    }
+
+    /// A slider placed in the row turns the hover off. So does losing the last piece the pop-out
+    /// opens from, which brings the slider back so it stays reachable.
+    fn set_items(&mut self, items: Vec<VolumeItem>, stash: &mut Option<Vec<VolumeItem>>) {
+        self.items = items;
+        if !self.hover_slider {
+            return;
+        }
+
+        if self.items.contains(&VolumeItem::Slider) {
+            self.hover_slider = false;
+        } else if !self.has_anchor() {
+            self.set_hover_slider(false, stash);
         }
     }
 }
 
-/// How long the pop-out stays once the pointer has left both the panel and the pop-out.
+/// How long the pop-out stays once the pointer has left the pieces it opens from and the pop-out.
 const POP_LINGER: Duration = Duration::from_millis(300);
 
 const POP_SLIDER_H: f32 = 120.0;
 
-/// The pop-out's height past its slider: padding, the gap and the readout.
-const POP_CHROME_H: f32 = 52.0;
+/// The pop-out's height past its slider: padding and the gap, then the readout when it has one.
+const POP_CHROME_H: f32 = 24.0;
+
+const POP_READOUT_H: f32 = 28.0;
+
+#[derive(Clone, Copy)]
+enum PopPart {
+    Icon,
+    Level,
+    Card,
+}
 
 #[derive(Default)]
 struct PopOut {
     open: bool,
-    over_panel: bool,
+    over_icon: bool,
+    over_level: bool,
     over_card: bool,
     /// Bumped on every hover change, so a pending close that finds it moved stands down.
     generation: u64,
     scrub: ScrubState,
-    panel_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The speaker's bounds, or the percent's when the row has no speaker.
+    anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl PopOut {
     fn held(&self) -> bool {
-        self.over_panel || self.over_card || self.scrub.is_dragging()
+        self.over_icon || self.over_level || self.over_card || self.scrub.is_dragging()
     }
 }
 
@@ -274,11 +331,11 @@ impl VolumePanel {
         }
     }
 
-    fn pop_hover(&mut self, card: bool, hovered: bool, cx: &mut Context<Self>) {
-        if card {
-            self.pop.over_card = hovered;
-        } else {
-            self.pop.over_panel = hovered;
+    fn pop_hover(&mut self, part: PopPart, hovered: bool, cx: &mut Context<Self>) {
+        match part {
+            PopPart::Icon => self.pop.over_icon = hovered,
+            PopPart::Level => self.pop.over_level = hovered,
+            PopPart::Card => self.pop.over_card = hovered,
         }
 
         if !hovered {
@@ -340,12 +397,13 @@ impl VolumePanel {
                     .on_click(move |_, _, cx| {
                         let Some(this) = weak.upgrade() else { return };
                         this.update(cx, |this, cx| {
-                            this.config.items = panel::toggled_stashed(
+                            let items = panel::toggled_stashed(
                                 ITEMS,
                                 &this.config.items,
                                 &mut this.items_stash,
                                 &[value],
                             );
+                            this.config.set_items(items, &mut this.items_stash);
                             cx.notify();
                         });
                     }),
@@ -358,18 +416,20 @@ impl VolumePanel {
                 .on_click(move |_, _, cx| {
                     let Some(this) = weak.upgrade() else { return };
                     this.update(cx, |this, cx| {
-                        this.config.hover_slider = !this.config.hover_slider;
+                        let on = !this.config.hover_slider;
+                        this.config.set_hover_slider(on, &mut this.items_stash);
                         cx.notify();
                     });
                 }),
         );
 
-        // The row has no slider to stretch while it opens on hover.
-        let in_row = self.config.items.contains(&VolumeItem::Slider) && !self.config.hover_slider;
+        if !self.config.items.contains(&VolumeItem::Slider) {
+            return menu;
+        }
+
         let weak = cx.entity().downgrade();
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("volume-stretch"))
-                .disabled(!in_row)
                 .checked(self.config.stretch)
                 .on_click(move |_, _, cx| {
                     let Some(this) = weak.upgrade() else { return };
@@ -416,7 +476,7 @@ impl PanelSettings for VolumePanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        let stretch = self.config.items.contains(&VolumeItem::Slider) && !self.config.hover_slider;
+        let stretch = self.config.items.contains(&VolumeItem::Slider);
         let readout = self.config.items.contains(&VolumeItem::Percent);
         PageBody::new().section(Section::bare(q, |rows| {
             align_rows(
@@ -436,7 +496,7 @@ impl PanelSettings for VolumePanel {
                     ITEMS,
                     &self.config.items,
                     |this: &mut Self, items, cx| {
-                        this.config.items = items;
+                        this.config.set_items(items, &mut this.items_stash);
                         cx.notify();
                     },
                     cx,
@@ -448,7 +508,8 @@ impl PanelSettings for VolumePanel {
                 panel::toggle(
                     self.config.hover_slider,
                     |this: &mut Self, hover_slider, cx| {
-                        this.config.hover_slider = hover_slider;
+                        this.config
+                            .set_hover_slider(hover_slider, &mut this.items_stash);
                         cx.notify();
                     },
                     cx,
@@ -559,9 +620,32 @@ impl VolumePanel {
             )
             .child(svg().path(speaker).size(px(16.)).text_color(speaker_color));
 
+        let hover = self.config.hover_slider;
+        let anchor = self.pop.anchor.clone();
+        let anchor_on_icon = self.config.items.contains(&VolumeItem::Icon);
+
+        // Records where a piece the pop-out opens from was laid out.
+        let mark = move |on: bool| {
+            let anchor = anchor.clone();
+            (hover && on).then(|| {
+                canvas(
+                    move |bounds, _, _| anchor.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            })
+        };
+
         // A tooltip would sit over the pop-out the hover opens.
-        let icon = if self.config.hover_slider {
+        let icon = if hover {
             icon.id("volume-icon")
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.pop_hover(PopPart::Icon, *hovered, cx);
+                }))
+                .children(mark(anchor_on_icon))
         } else {
             panel::Tip::keyed("volume-icon", tip).apply(icon)
         };
@@ -610,15 +694,22 @@ impl VolumePanel {
             );
 
         let readout = div()
+            .id("volume-level")
             .w(px(if self.config.percent_db { 64. } else { 40. }) * palette::row_scale())
             .flex_none()
             .whitespace_nowrap()
             .text_center()
             .text_color(palette::text_muted())
-            .child(level.clone());
+            .child(level.clone())
+            .when(hover, |d| {
+                d.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.pop_hover(PopPart::Level, *hovered, cx);
+                }))
+            })
+            .children(mark(!anchor_on_icon));
 
         let mut icon = Some(icon);
-        let mut slider = (!self.config.hover_slider).then_some(slider);
+        let mut slider = Some(slider);
         let mut readout = Some(readout);
         let pieces: Vec<AnyElement> = self
             .config
@@ -635,7 +726,11 @@ impl VolumePanel {
             })
             .collect();
 
-        let row = div()
+        let pop_out = (hover && self.pop.open)
+            .then(|| self.pop_out(volume, muted, level, window, cx))
+            .flatten();
+
+        div()
             .size_full()
             .bg(palette::bg_root())
             .flex()
@@ -644,39 +739,12 @@ impl VolumePanel {
             .gap(tokens::SPACE_SM)
             .px(tokens::SPACE_MD)
             .on_scroll_wheel(cx.listener(volume_scroll))
-            .children(pieces);
-
-        if !self.config.hover_slider {
-            return row;
-        }
-
-        let panel_bounds = self.pop.panel_bounds.clone();
-        let pop_out = self
-            .pop
-            .open
-            .then(|| self.pop_out(volume, muted, level, window, cx))
-            .flatten();
-
-        div().size_full().child(
-            row.id("volume-row")
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.pop_hover(false, *hovered, cx);
-                }))
-                .child(
-                    canvas(
-                        move |bounds, _, _| panel_bounds.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-                .children(pop_out),
-        )
+            .children(pieces)
+            .children(pop_out)
     }
 
-    /// The vertical slider and its readout, anchored to the panel.
+    /// The vertical slider, with the level when the row doesn't show it, opening from the
+    /// speaker.
     fn pop_out(
         &self,
         volume: f32,
@@ -690,22 +758,32 @@ impl VolumePanel {
             return None;
         }
 
-        let panel = self.pop.panel_bounds.get()?;
+        let anchor = self.pop.anchor.get()?;
         let scale = palette::row_scale();
-        let card_w =
-            px(if self.config.percent_db { 64. } else { 40. }) * scale + tokens::SPACE_SM * 2.;
-
-        // Under the panel when it fits there, otherwise over it, and on whichever side has more
-        // room when it fits on neither.
-        let need = px((POP_SLIDER_H + POP_CHROME_H) * scale);
-        let room_below = window.viewport_size().height - panel.bottom();
-        let below = room_below >= need || room_below >= panel.top();
-        let (corner, y) = if below {
-            (Corner::TopLeft, panel.bottom())
+        let readout = !self.config.items.contains(&VolumeItem::Percent);
+        let inner_w = if readout {
+            px(if self.config.percent_db { 64. } else { 40. }) * scale
         } else {
-            (Corner::BottomLeft, panel.top())
+            tokens::CONTROL_H
         };
-        let at = point(panel.center().x - card_w / 2., y);
+        let card_w = inner_w + tokens::SPACE_SM * 2.;
+
+        // Under the speaker when it fits there, otherwise over it, and on whichever side has more
+        // room when it fits on neither.
+        let chrome = if readout {
+            POP_CHROME_H + POP_READOUT_H
+        } else {
+            POP_CHROME_H
+        };
+        let need = px((POP_SLIDER_H + chrome) * scale);
+        let room_below = window.viewport_size().height - anchor.bottom();
+        let below = room_below >= need || room_below >= anchor.top();
+        let (corner, y) = if below {
+            (Corner::TopLeft, anchor.bottom())
+        } else {
+            (Corner::BottomLeft, anchor.top())
+        };
+        let at = point(anchor.center().x - card_w / 2., y);
 
         let scrub = self.pop.scrub.clone();
         let player = self.state.player.clone();
@@ -789,14 +867,16 @@ impl VolumePanel {
             .border_color(palette::border())
             .shadow_md()
             .child(slider)
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_color(palette::text_muted())
-                    .child(level),
-            );
+            .when(readout, |card| {
+                card.child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_color(palette::text_muted())
+                        .child(level),
+                )
+            });
 
-        // The gap between the panel and the card belongs to the pop-out, so crossing it keeps
+        // The gap between the speaker and the card belongs to the pop-out, so crossing it keeps
         // the pop-out open.
         let hold = div()
             .id("volume-pop-out")
@@ -809,7 +889,7 @@ impl VolumePanel {
                 }
             })
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.pop_hover(true, *hovered, cx);
+                this.pop_hover(PopPart::Card, *hovered, cx);
             }))
             .on_scroll_wheel(cx.listener(volume_scroll))
             .child(card);
@@ -849,6 +929,70 @@ mod tests {
     fn missing_toggles_default_on() {
         let config: VolumeConfig = serde_json::from_str("{}").unwrap();
         assert!(config.items == VolumeConfig::default().items);
+    }
+
+    #[test]
+    fn a_saved_hover_slider_takes_the_slider_out_of_its_row() {
+        let config: VolumeConfig = serde_json::from_str(
+            r#"{"hover_slider": true, "items": ["icon", "slider", "percent"]}"#,
+        )
+        .unwrap();
+        assert!(config.hover_slider);
+        assert!(config.items == vec![VolumeItem::Icon, VolumeItem::Percent]);
+
+        // With nothing to hover, the speaker comes in to open it from.
+        let config: VolumeConfig =
+            serde_json::from_str(r#"{"hover_slider": true, "items": ["slider"]}"#).unwrap();
+        assert!(config.hover_slider);
+        assert!(config.items == vec![VolumeItem::Icon]);
+    }
+
+    #[test]
+    fn hover_and_the_row_take_turns_with_the_slider() {
+        let mut stash = None;
+        let mut config = VolumeConfig {
+            items: vec![VolumeItem::Percent, VolumeItem::Slider, VolumeItem::Icon],
+            ..VolumeConfig::default()
+        };
+
+        config.set_hover_slider(true, &mut stash);
+        assert!(config.items == vec![VolumeItem::Percent, VolumeItem::Icon]);
+
+        // Turning the hover off puts the slider back where it sat.
+        config.set_hover_slider(false, &mut stash);
+        assert!(!config.hover_slider);
+        assert!(config.items == vec![VolumeItem::Percent, VolumeItem::Slider, VolumeItem::Icon]);
+
+        // Placing the slider in the row turns the hover off.
+        config.set_hover_slider(true, &mut stash);
+        config.set_items(
+            vec![VolumeItem::Slider, VolumeItem::Percent, VolumeItem::Icon],
+            &mut stash,
+        );
+        assert!(!config.hover_slider);
+
+        // Losing the last piece to hover brings the slider back instead.
+        config.set_hover_slider(true, &mut stash);
+        config.set_items(vec![VolumeItem::Percent], &mut stash);
+        assert!(config.hover_slider);
+        config.set_items(vec![], &mut stash);
+        assert!(!config.hover_slider);
+        assert!(config.items == vec![VolumeItem::Slider]);
+
+        // The slider can still leave the row with the hover off.
+        config.set_items(vec![VolumeItem::Icon], &mut stash);
+        assert!(!config.hover_slider);
+        assert!(config.items == vec![VolumeItem::Icon]);
+    }
+
+    #[test]
+    fn builtin_presets_keep_the_slider_out_of_a_hover_row() {
+        for (key, config) in super::builtin_presets() {
+            assert!(
+                !(config.hover_slider && config.items.contains(&VolumeItem::Slider)),
+                "{key}"
+            );
+        }
     }
 
     #[test]

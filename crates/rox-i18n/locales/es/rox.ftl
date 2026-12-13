@@ -4851,9 +4851,9 @@ seek-preset-pill = Píldora
 
 ## Volume panel
 volume-hover-slider = Deslizador al pasar el puntero
-    .description = Saca el deslizador de la fila y lo abre en vertical bajo el panel mientras el puntero está encima, para que la fila pueda quedarse solo con el altavoz
+    .description = Saca el deslizador de la fila y lo abre en vertical bajo el altavoz mientras el puntero está sobre el altavoz o el porcentaje. Volver a mostrar el deslizador en la fila lo desactiva
 volume-pieces = Piezas
-    .description = Arrastra a lo largo de la barra para reordenar; arrastra entre las filas, o usa la x y el más de una ficha, para ocultar y mostrar. Con el porcentaje oculto lo muestra la ayuda emergente del altavoz
+    .description = Arrastra a lo largo de la barra para reordenar; arrastra entre las filas, o usa la x y el más de una ficha, para ocultar y mostrar. Con el porcentaje oculto lo muestra la ayuda emergente del altavoz o el deslizador al pasar el puntero. Mostrar el deslizador desactiva «Deslizador al pasar el puntero»
 volume-readout = Lectura
     .description = Muestra el nivel como porcentaje o como la ganancia en decibelios que aplica
 volume-readout-decibels = Decibelios

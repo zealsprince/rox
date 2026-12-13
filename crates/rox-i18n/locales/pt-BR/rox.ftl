@@ -4780,9 +4780,9 @@ seek-preset-pill = Pílula
 
 ## Volume panel
 volume-hover-slider = Barra ao passar o mouse
-    .description = Tirar a barra da linha e abri-la na vertical abaixo do painel enquanto o ponteiro está sobre ele, para a linha poder ser só o alto-falante
+    .description = Tirar a barra da linha e abri-la na vertical abaixo do alto-falante enquanto o ponteiro está sobre o alto-falante ou a porcentagem. Mostrar a barra na linha de novo desliga isto
 volume-pieces = Peças
-    .description = Arraste ao longo da barra para reordenar; arraste entre as linhas, ou use o x e o mais de um chip, para esconder e mostrar. Com a porcentagem escondida, a dica do alto-falante a mostra
+    .description = Arraste ao longo da barra para reordenar; arraste entre as linhas, ou use o x e o mais de um chip, para esconder e mostrar. Com a porcentagem escondida, a dica do alto-falante ou a barra ao passar o mouse a mostra. Mostrar a barra desliga “Barra ao passar o mouse”
 volume-readout = Leitura
     .description = Mostrar o nível como porcentagem ou como o ganho em decibéis que ele aplica
 volume-readout-decibels = Decibéis

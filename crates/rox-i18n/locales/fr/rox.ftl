@@ -4844,9 +4844,9 @@ seek-preset-pill = Pilule
 
 ## Volume panel
 volume-hover-slider = Curseur au survol
-    .description = Sortir le curseur de la rangée et l'ouvrir à la verticale sous le panneau tant que le pointeur le survole, pour que la rangée se réduise au haut-parleur
+    .description = Sortir le curseur de la rangée et l'ouvrir à la verticale sous le haut-parleur tant que le pointeur survole le haut-parleur ou le pourcentage. Remettre le curseur dans la rangée désactive cette option
 volume-pieces = Éléments
-    .description = Fais glisser le long de la barre pour réordonner ; fais glisser entre les rangées, ou utilise le x et le plus d'une pastille, pour masquer et afficher. Avec le pourcentage masqué, l'infobulle du haut-parleur l'affiche
+    .description = Fais glisser le long de la barre pour réordonner ; fais glisser entre les rangées, ou utilise le x et le plus d'une pastille, pour masquer et afficher. Avec le pourcentage masqué, l'infobulle du haut-parleur ou le curseur au survol l'affiche. Afficher le curseur désactive « Curseur au survol »
 volume-readout = Relevé
     .description = Montrer le niveau en pourcentage ou en décibels de gain appliqué
 volume-readout-decibels = Décibels

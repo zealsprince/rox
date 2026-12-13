@@ -4817,9 +4817,9 @@ seek-preset-pill = Pillola
 
 ## Volume panel
 volume-hover-slider = Cursore al passaggio del mouse
-    .description = Togli il cursore dalla riga e aprilo in verticale sotto il pannello mentre il puntatore ci sta sopra, così nella riga può restare solo l'altoparlante
+    .description = Togli il cursore dalla riga e aprilo in verticale sotto l'altoparlante mentre il puntatore sta sull'altoparlante o sulla percentuale. Rimettere il cursore nella riga lo disattiva
 volume-pieces = Elementi
-    .description = Trascina lungo la barra per riordinare; trascina tra le righe, o usa la x e il più di un chip, per nascondere e mostrare. Con la percentuale nascosta è il suggerimento dell'altoparlante a mostrarla
+    .description = Trascina lungo la barra per riordinare; trascina tra le righe, o usa la x e il più di un chip, per nascondere e mostrare. Con la percentuale nascosta la mostra il suggerimento dell'altoparlante o il cursore al passaggio del mouse. Mostrare il cursore disattiva «Cursore al passaggio del mouse»
 volume-readout = Lettura
     .description = Mostra il livello come percentuale o come il guadagno in decibel che applica
 volume-readout-decibels = Decibel

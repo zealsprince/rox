@@ -4607,9 +4607,9 @@ seek-preset-pill = 胶囊
 
 ## Volume panel
 volume-hover-slider = 悬停显示滑块
-    .description = 把滑块移出这一行，指针停在面板上时在面板下方竖着弹出，这样这一行可以只留喇叭
+    .description = 把滑块移出这一行，指针停在喇叭或百分比上时在喇叭下方竖着弹出。把滑块重新放回这一行会关掉它
 volume-pieces = 组件
-    .description = 沿着这条栏拖动可以重排；在两行之间拖动，或者用小标签上的 x 和 +，来隐藏和显示。百分比隐藏时，喇叭的悬停提示里会显示它
+    .description = 沿着这条栏拖动可以重排；在两行之间拖动，或者用小标签上的 x 和 +，来隐藏和显示。百分比隐藏时，喇叭的悬停提示或悬停滑块里会显示它。显示滑块会关掉“悬停显示滑块”
 volume-readout = 读数
     .description = 把电平显示为百分比，或者它施加的分贝增益
 volume-readout-decibels = 分贝

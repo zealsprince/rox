@@ -335,7 +335,9 @@ The button is in two halves. The arrow turns the order round, the way Left and R
 in the open list, and the label with its caret opens the list. Each half has its own
 hover and tooltip. An order by hand and a place as listed run one way, so their button
 stays whole and only opens the list. On a sort by likeness the arrow turns that sort
-(`Ordered::turn_outside`), as its column header does.
+(`Ordered::turn_outside`), as its column header does. On its base order, either way
+round, the button is the arrow and the caret with no label, unless a saved order of the
+same sorts gives it a name (`names_order`). A filter column's base is its name order.
 
 `order::key_label` and `order::group_label` name the keys and the groupings. The album
 artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid
@@ -399,8 +401,8 @@ leading key in place of its count (`Units::sort_by_figure`, `Units::figure`), dr
 order list's preview draws a value, with "-" for unrated and "?" for nothing. The count
 still decides what a click filters. The button names the order when
 the columns are at least 170 pixels wide on average, and shows only its arrow below that
-(`NAMED_ORDER_W`) or while the column is on its name order, either way round. A saved
-order of the same sorts still shows its name there.
+(`NAMED_ORDER_W`) or while the column is on its name order, as every button does on
+its base.
 
 The folder tree keeps one order, of tracks, for the songs inside its folders, and its
 folders stay in name order (`crates/rox-panels/src/folder_tree.rs`). Its button sits

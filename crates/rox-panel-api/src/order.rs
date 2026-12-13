@@ -1101,6 +1101,12 @@ fn on_base(kind: Kind, order: &Order, base: &Order) -> bool {
     order == base || order.flipped(kind).settled(kind) == *base
 }
 
+/// Whether the button names `order`. On its base order, either way round, it's the arrow
+/// alone, unless a saved order of the same sorts gives it `saved_name`.
+fn names_order(kind: Kind, order: &Order, base: &Order, saved_name: Option<String>) -> bool {
+    !on_base(kind, order, base) || saved_name.is_some()
+}
+
 /// Whether a list that sorts by the keys `runs` takes can run every sort of `saved`.
 fn runs_all(saved: &SavedOrder, kind: Kind, runs: impl Fn(SortKey) -> bool) -> bool {
     let sorts = saved.sorts.spelled(kind);
@@ -1690,9 +1696,6 @@ struct Listing {
     named: bool,
     /// The order the reset row goes back to.
     base: Order,
-    /// Whether the head the button sits in names the base order, so the button shows only
-    /// its arrow while on it.
-    base_named: bool,
 }
 
 fn list<P: Ordered>(
@@ -1711,7 +1714,6 @@ fn list<P: Ordered>(
         field: None,
         named: true,
         base: Order::default(),
-        base_named: false,
     };
 
     list_of(
@@ -1735,8 +1737,7 @@ fn list<P: Ordered>(
 }
 
 /// The button that opens the list of `control`'s orders, in the head of one of a panel's
-/// lists. The head names `base`, so the button names `order` only off it, and only when
-/// `named`. `set` keeps the order picked.
+/// lists, naming `order` when `named`. `set` keeps the order picked.
 pub fn column_button<P: PanelSettings>(
     control: &Entity<OrderControl>,
     order: Order,
@@ -1755,7 +1756,6 @@ pub fn column_button<P: PanelSettings>(
         field: None,
         named,
         base,
-        base_named: true,
     };
 
     list_of(
@@ -1793,7 +1793,6 @@ pub fn place_button<P: PanelSettings>(
         field,
         named: true,
         base: Order::default(),
-        base_named: false,
     };
 
     list_of(
@@ -1829,7 +1828,6 @@ fn list_of<P: PanelSettings>(
         field,
         named,
         base,
-        base_named,
     } = listing;
     let take = Rc::new(take);
     let host = cx.entity().downgrade();
@@ -1918,10 +1916,7 @@ fn list_of<P: PanelSettings>(
     });
     let as_listed = state.offer.listed && order.is_base() && field.is_none();
 
-    // A head that names the base order leaves the button its arrow while the list is on
-    // that order, either way round. A saved order of the same sorts goes by its name.
-    let named = named
-        && !(base_named && on_base(kind, &order, &base) && orders::name_of(kind, &order).is_none());
+    let named = named && names_order(kind, &order, &base, orders::name_of(kind, &order));
 
     let (label, icon) = match (&outside, &by_hand, &field_label) {
         (Some((name, descending)), _, _) => (name.clone(), arrow_for(*descending)),
@@ -3285,5 +3280,21 @@ mod tests {
             turned(Kind::Artist, false, &release),
             by(SortKey::Year, true)
         );
+    }
+
+    #[test]
+    fn a_button_on_its_base_order_is_its_arrow_alone_unless_saved_by_name() {
+        let base = Order::default();
+        let named = |order: &Order, saved: Option<&str>| {
+            names_order(Kind::Album, order, &base, saved.map(str::to_string))
+        };
+
+        assert!(!named(&base, None));
+        assert!(
+            !named(&by(SortKey::AlbumArtist, true), None),
+            "descending too"
+        );
+        assert!(named(&by(SortKey::Year, false), None));
+        assert!(named(&by(SortKey::AlbumArtist, true), Some("Reversed")));
     }
 }

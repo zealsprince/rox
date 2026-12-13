@@ -549,3 +549,10 @@ run one way and keep the whole button. On a sort by likeness the arrow turns tha
 
 Trade: the library table's column header turns a column through ascending, descending
 and off, while the arrow only turns. Off is Reset Order in the list.
+
+**Amended 2026-12-13: every button on its base order is its arrow alone.** The amendment
+above left the grids, the tree, History and the library's tab strip naming base order.
+Andrew's answer was "Arrow only everywhere (Recommended)": every list at its default
+order shows just the arrow, in both directions, like the filter columns. A saved order of
+the same sorts still shows its name. A place as listed keeps its As Listed label, since
+it has no arrow to show.

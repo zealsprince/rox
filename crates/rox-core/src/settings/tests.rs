@@ -37,6 +37,26 @@ fn reduce_motion_saves_by_name_and_a_stray_value_reads_as_the_default() {
 }
 
 #[test]
+fn rating_style_saves_by_name_and_an_older_file_reads_as_it_did() {
+    for (style, name) in [
+        (RatingStyle::Stars, "stars"),
+        (RatingStyle::HalfStars, "halfstars"),
+        (RatingStyle::Numeric, "numeric"),
+    ] {
+        let saved = serde_json::to_value(AppearanceBundle {
+            rating_style: style,
+            ..AppearanceBundle::default()
+        })
+        .unwrap();
+        assert_eq!(saved["rating_style"], name);
+
+        let read: AppearanceBundle =
+            serde_json::from_value(serde_json::json!({ "rating_style": name })).unwrap();
+        assert!(read.rating_style == style, "{name}");
+    }
+}
+
+#[test]
 fn nothing_from_a_link_on_is_a_flag() {
     let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
 

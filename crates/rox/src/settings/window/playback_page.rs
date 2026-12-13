@@ -199,12 +199,16 @@ impl SettingsWindow {
                 |rows| {
                     rows.keyed(
                         "settings-playback-rating-scale",
-                        &["stars", "numeric"],
+                        &["stars", "half", "numeric"],
                         panel::choices_shared(
                             &[
                                 (
                                     rox_i18n::t!("settings-playback-rating-scale-stars"),
                                     RatingStyle::Stars,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-playback-rating-scale-half-stars"),
+                                    RatingStyle::HalfStars,
                                 ),
                                 (
                                     rox_i18n::t!("settings-playback-rating-scale-numeric"),

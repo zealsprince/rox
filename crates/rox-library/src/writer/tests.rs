@@ -1336,6 +1336,23 @@ fn rating_round_trips_with_half_points() {
 }
 
 #[test]
+fn a_half_star_rating_round_trips_in_every_format() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "half-star");
+    for value in [50u8, 70, 90] {
+        for path in [
+            mp3_file(&dir, &format!("{value}.mp3")),
+            flac_file(&dir, &format!("{value}.flac")),
+            opus_file(&dir, &format!("{value}.opus")),
+            m4a_file(&dir, &format!("{value}.m4a")),
+        ] {
+            commit(&path, &[set(Field::Rating, &crate::rating::display(value))]).unwrap();
+            assert_eq!(crate::rating::read_path(&path), Some(value), "{path:?}");
+        }
+    }
+}
+
+#[test]
 fn unrelated_flac_commit_keeps_a_bare_rating() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "bare-rating");

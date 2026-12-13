@@ -300,12 +300,13 @@ order's name and, on the order in use, its arrow. Beside the list a preview show
 first things of the library under the row the pointer or the keyboard is on
 (`Units::head`, or `head_rows` for tracks), each with its name and its value under the
 order's keys. A rating there draws the way the panels draw one (`rating_ui::shown`,
-through `order::PreviewValue`): stars in the stars style and the number in the numeric
-one. The preview reads that one order when the cursor reaches the row, and it has as
-many lines as the list is tall. A window narrower than the list and the preview together
-gets the list alone. The entry at the foot of a panel's list opens the customize window
-on the Behavior page, scrolled to the Sorting section (`panel_settings::open_section`).
-The list on that page has no such entry.
+through `order::PreviewValue`): whole stars in the stars style, stars to the nearest half
+in the half stars style and the number in the numeric one. The preview reads that one
+order when the cursor reaches the row, and it has as many lines as the list is tall. A
+window narrower than the list and the preview together gets the list alone. The entry at
+the foot of a panel's list opens the customize window on the Behavior page, scrolled to
+the Sorting section (`panel_settings::open_section`). The list on that page has no such
+entry.
 
 `order::key_label` and `order::group_label` name the keys and the groupings. The album
 artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid

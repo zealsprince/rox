@@ -60,7 +60,7 @@ pub static ART_THEMING: Toggle<AppearanceBundle> = Toggle {
 pub static RATING_STYLE: Choice<AppearanceBundle, RatingStyle> = Choice {
     name: "rating_style",
     label: "settings-playback-rating-scale",
-    search: &["stars", "numeric"],
+    search: &["stars", "half", "numeric"],
     shape: (),
     get: |a| a.rating_style,
     put: |a, style| a.rating_style = style,

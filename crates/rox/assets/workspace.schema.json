@@ -1024,10 +1024,11 @@
       ]
     },
     "RatingStyle": {
-      "description": "Five stars or a 0-10 number in half steps, both over the library's 0-100\nvalue.",
+      "description": "Five whole stars, five stars in halves, or a 0-10 number in half steps, all\nover the library's 0-100 value.",
       "type": "string",
       "enum": [
         "stars",
+        "halfstars",
         "numeric"
       ]
     },

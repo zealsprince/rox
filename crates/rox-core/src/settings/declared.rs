@@ -191,6 +191,7 @@ impl<T: Pick> Held for T {
 impl Pick for RatingStyle {
     const NAMES: &'static [(Self, &'static str)] = &[
         (RatingStyle::Stars, "stars"),
+        (RatingStyle::HalfStars, "halfstars"),
         (RatingStyle::Numeric, "numeric"),
     ];
 }

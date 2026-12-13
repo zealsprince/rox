@@ -170,13 +170,14 @@ pub fn note_system_reduces_motion(reduces: bool, cx: &mut App) {
     }
 }
 
-/// Five stars or a 0-10 number in half steps, both over the library's 0-100
-/// value.
+/// Five whole stars, five stars in halves, or a 0-10 number in half steps, all
+/// over the library's 0-100 value.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RatingStyle {
     #[default]
     Stars,
+    HalfStars,
     Numeric,
 }
 

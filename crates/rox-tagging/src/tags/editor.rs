@@ -1438,7 +1438,7 @@ impl TableDelegate for CellGrid {
     ) -> impl IntoElement {
         let rows = self.order.len();
         let track = self.order[row_ix];
-        let stars = rating_style() == RatingStyle::Stars;
+        let stars = rating_style() != RatingStyle::Numeric;
         let kind = self.kind(col_ix);
         match kind {
             Some(ColumnKind::File) => return self.file_cell(track).into_any_element(),

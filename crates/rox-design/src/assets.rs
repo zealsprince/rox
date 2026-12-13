@@ -83,6 +83,7 @@ pub mod icons {
     pub const BOOKMARK: &str = "icons/bookmark.svg";
     pub const STAR: &str = "icons/star.svg";
     pub const STAR_FILLED: &str = "icons/star-filled.svg";
+    pub const STAR_HALF: &str = "icons/star-half.svg";
     pub const HEART: &str = "icons/heart.svg";
     pub const HEART_FILLED: &str = "icons/heart-filled.svg";
 
@@ -249,6 +250,7 @@ pub mod icons {
         BOOKMARK,
         STAR,
         STAR_FILLED,
+        STAR_HALF,
         HEART,
         HEART_FILLED,
         HEART_HALF,

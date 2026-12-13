@@ -68,6 +68,23 @@ fn write_puts_what_read_gets() {
     }
 }
 
+fn socket_names_are_saved_names<T: Pick>() {
+    for (value, name) in T::NAMES {
+        assert_eq!(serde_json::to_value(value).unwrap(), *name);
+    }
+}
+
+#[test]
+fn a_choice_answers_the_socket_by_the_name_its_file_saves() {
+    socket_names_are_saved_names::<RatingStyle>();
+    socket_names_are_saved_names::<Theme>();
+    socket_names_are_saved_names::<ReduceMotion>();
+    socket_names_are_saved_names::<ChromeStyle>();
+    socket_names_are_saved_names::<ChromeSide>();
+
+    assert_eq!(RatingStyle::names(), ["stars", "halfstars", "numeric"]);
+}
+
 #[test]
 fn declared_names_are_unique() {
     let names: Vec<&str> = LOOK

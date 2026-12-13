@@ -414,7 +414,7 @@ impl TagEditor {
                     })
                     .child(text)
                     .into_any_element()
-            } else if *field_def == Field::Rating && rating_style() == RatingStyle::Stars {
+            } else if *field_def == Field::Rating && rating_style() != RatingStyle::Numeric {
                 rating_field(&self.inputs[i], cx).into_any_element()
             } else {
                 let input = self.inputs[i].clone();

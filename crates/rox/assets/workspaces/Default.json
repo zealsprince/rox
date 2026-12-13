@@ -1514,27 +1514,198 @@
                                   "panel_name": "drawer",
                                   "children": [
                                     {
-                                      "panel_name": "milkdrop",
+                                      "panel_name": "canvas",
                                       "children": [],
                                       "info": {
                                         "panel": {
-                                          "flip_horizontal": false,
-                                          "flip_vertical": false,
-                                          "preset_locked": false,
-                                          "duration_secs": 30.0,
-                                          "beat_sensitivity": 1.0,
-                                          "hard_cuts": true,
-                                          "fps": 60,
-                                          "scale": 1.0,
-                                          "show_preset_name": true,
-                                          "name_always": false,
-                                          "show_controls": true,
-                                          "fade": false,
-                                          "fade_secs": 1.0,
-                                          "run_focused": false,
-                                          "tint_strength": 0.35,
-                                          "favorites_only": false,
-                                          "color": "theme"
+                                          "version": 1,
+                                          "stage": {
+                                            "width": 1920.0,
+                                            "height": 1080.0,
+                                            "fit": "anchor"
+                                          },
+                                          "camera": {
+                                            "fov": 35.0,
+                                            "parallax": 0.0
+                                          },
+                                          "items": [
+                                            {
+                                              "id": "milkdrop",
+                                              "name": "Milkdrop",
+                                              "place": {
+                                                "anchor": "center",
+                                                "position": [
+                                                  0.0,
+                                                  0.0,
+                                                  0.0
+                                                ],
+                                                "size": [
+                                                  {
+                                                    "stage": 1
+                                                  },
+                                                  {
+                                                    "stage": 1
+                                                  }
+                                                ],
+                                                "rotation": [
+                                                  0.0,
+                                                  0.0,
+                                                  0.0
+                                                ],
+                                                "scale": 1.0
+                                              },
+                                              "visible": true,
+                                              "locked": false,
+                                              "opacity": 1.0,
+                                              "content": {
+                                                "kind": "grid",
+                                                "dock": {
+                                                  "version": 1,
+                                                  "center": {
+                                                    "panel_name": "StackPanel",
+                                                    "children": [
+                                                      {
+                                                        "panel_name": "TabPanel",
+                                                        "children": [
+                                                          {
+                                                            "panel_name": "milkdrop",
+                                                            "children": [],
+                                                            "info": {
+                                                              "panel": {
+                                                                "flip_horizontal": false,
+                                                                "flip_vertical": false,
+                                                                "preset_locked": false,
+                                                                "duration_secs": 30.0,
+                                                                "beat_sensitivity": 1.0,
+                                                                "hard_cuts": true,
+                                                                "fps": 60,
+                                                                "scale": 1.0,
+                                                                "show_preset_name": true,
+                                                                "name_always": false,
+                                                                "show_controls": true,
+                                                                "fade": false,
+                                                                "fade_secs": 1.0,
+                                                                "run_focused": false,
+                                                                "tint_strength": 0.35,
+                                                                "favorites_only": false,
+                                                                "color": "theme"
+                                                              }
+                                                            }
+                                                          }
+                                                        ],
+                                                        "info": {
+                                                          "tabs": {
+                                                            "active_index": 0
+                                                          }
+                                                        }
+                                                      }
+                                                    ],
+                                                    "info": {
+                                                      "stack": {
+                                                        "sizes": [],
+                                                        "axis": 1
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            {
+                                              "id": "lyrics",
+                                              "name": "Lyrics",
+                                              "place": {
+                                                "anchor": "bottom",
+                                                "position": [
+                                                  0.0,
+                                                  -32.0,
+                                                  0.0
+                                                ],
+                                                "size": [
+                                                  {
+                                                    "stage": 0.8
+                                                  },
+                                                  {
+                                                    "units": 120
+                                                  }
+                                                ],
+                                                "max_size": [
+                                                  1200.0,
+                                                  null
+                                                ],
+                                                "rotation": [
+                                                  0.0,
+                                                  0.0,
+                                                  0.0
+                                                ],
+                                                "scale": 1.0
+                                              },
+                                              "visible": true,
+                                              "locked": false,
+                                              "opacity": 1.0,
+                                              "content": {
+                                                "kind": "grid",
+                                                "dock": {
+                                                  "version": 1,
+                                                  "center": {
+                                                    "panel_name": "StackPanel",
+                                                    "children": [
+                                                      {
+                                                        "panel_name": "TabPanel",
+                                                        "children": [
+                                                          {
+                                                            "panel_name": "lyrics",
+                                                            "children": [],
+                                                            "info": {
+                                                              "panel": {
+                                                                "theme": {
+                                                                  "surface_opacity": 0.0,
+                                                                  "text_shadow": true,
+                                                                  "shadow_strength": 1.5
+                                                                },
+                                                                "source": "playing",
+                                                                "align": "center",
+                                                                "bold": true,
+                                                                "font_size": 24.0,
+                                                                "line_spacing": 1.9,
+                                                                "follow": true,
+                                                                "pre_scroll": true,
+                                                                "fade_lines": false,
+                                                                "word_by_word": false,
+                                                                "one_line": true,
+                                                                "wrap_lines": true,
+                                                                "intro_rest": false,
+                                                                "gap_rest": false,
+                                                                "gap_secs": 5.0,
+                                                                "dim": 0.0,
+                                                                "dim_edge": "bottom",
+                                                                "search_button": false,
+                                                                "auto_search": false,
+                                                                "show_name": false,
+                                                                "hide_notices": true,
+                                                                "show_title": false,
+                                                                "rest_mark": "none"
+                                                              }
+                                                            }
+                                                          }
+                                                        ],
+                                                        "info": {
+                                                          "tabs": {
+                                                            "active_index": 0
+                                                          }
+                                                        }
+                                                      }
+                                                    ],
+                                                    "info": {
+                                                      "stack": {
+                                                        "sizes": [],
+                                                        "axis": 1
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          ]
                                         }
                                       }
                                     },

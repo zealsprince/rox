@@ -435,7 +435,9 @@ fn the_shipped_cinema_button_switches_to_cinema() {
 }
 
 #[test]
-fn the_shipped_cinema_plays_milkdrop_and_needs_no_plugin() {
+fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
+    use rox_canvas::{Anchor, Content, Length};
+
     let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
     let cinema = bundle
         .layouts
@@ -446,21 +448,54 @@ fn the_shipped_cinema_plays_milkdrop_and_needs_no_plugin() {
     let mut names = Vec::new();
     panel_names(&cinema.dump["center"], &mut names);
     let renderer = crate::panels::renderer::PANEL_NAME;
-    assert_eq!(names.iter().filter(|n| *n == "milkdrop").count(), 1);
+    assert!(!names.iter().any(|n| n == "milkdrop"), "{names:?}");
     assert!(!names.iter().any(|n| n == renderer));
     assert!(required(&bundle).is_empty(), "{:?}", required(&bundle));
 
-    fn milkdrop(node: &serde_json::Value) -> Option<&serde_json::Value> {
-        if node.get("panel_name").and_then(|name| name.as_str()) == Some("milkdrop") {
-            return Some(&node["info"]["panel"]);
+    fn found<'a>(node: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+        if node.get("panel_name").and_then(|name| name.as_str()) == Some(name) {
+            return Some(node);
         }
 
-        node.get("children")?.as_array()?.iter().find_map(milkdrop)
+        node.get("children")?
+            .as_array()?
+            .iter()
+            .find_map(|child| found(child, name))
     }
-    let info = milkdrop(&cinema.dump["center"]).expect("a milkdrop panel");
-    let read: Result<rox_panels::milkdrop::MilkdropConfig, _> =
-        serde_json::from_value(info.clone());
-    assert!(read.is_ok(), "{info}");
+    let canvas = found(&cinema.dump["center"], crate::panels::canvas::PANEL_NAME)
+        .expect("a canvas in Cinema");
+    let config: crate::panels::canvas::CanvasConfig =
+        serde_json::from_value(canvas["info"]["panel"].clone()).expect("the canvas reads");
+
+    let ids: Vec<&str> = config.canvas.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["milkdrop", "lyrics"],
+        "the lyrics paint over the visual"
+    );
+
+    // Each item is a grid holding one panel: dig it out and read its config.
+    let panel = |id: &str, name: &str| {
+        let item = config.canvas.items.iter().find(|i| i.id == id).unwrap();
+        let Content::Grid { dock } = &item.content else {
+            panic!("{id} isn't a grid");
+        };
+        let node = found(&dock["center"], name).unwrap_or_else(|| panic!("no {name} in {id}"));
+        (item, node["info"]["panel"].clone())
+    };
+
+    let (milkdrop, info) = panel("milkdrop", "milkdrop");
+    assert_eq!(milkdrop.place.anchor, Anchor::Center);
+    assert_eq!(milkdrop.place.size, [Length::Stage(1.), Length::Stage(1.)]);
+    let read: Result<rox_panels::milkdrop::MilkdropConfig, _> = serde_json::from_value(info);
+    assert!(read.is_ok());
+
+    let (lyrics, info) = panel("lyrics", "lyrics");
+    assert_eq!(lyrics.place.anchor, Anchor::Bottom);
+    let read: rox_panels::lyrics::LyricsConfig = serde_json::from_value(info).unwrap();
+    assert!(read.one_line);
+    assert_eq!(read.chrome.theme.surface_opacity, Some(0.));
+    assert_eq!(read.chrome.theme.text_shadow, Some(true));
 }
 
 fn staged() -> (WorkspaceBundle, serde_json::Value) {

@@ -291,6 +291,21 @@ impl Workspace {
         self.place_preset(&preset, target, window, cx);
     }
 
+    pub(crate) fn run_renderer_panel(
+        &mut self,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (id, catalog::RENDERER_PANEL.first()) {
+            (Some(id), _) => {
+                self.place_preset(&catalog::renderer_preset(id), PanelTarget::Open, window, cx)
+            }
+            (None, Some(def)) => self.run(MenuAction::OpenPanel(def), window, cx),
+            (None, None) => {}
+        }
+    }
+
     fn place_preset(
         &mut self,
         preset: &rox_core::settings::PanelPreset,

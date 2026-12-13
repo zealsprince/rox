@@ -621,6 +621,21 @@ static CATALOGUE_BARE: PanelSection = PanelSection {
     },
 };
 
+/// The menus list the renderer panel under Renderers, beside Plugins, so their Visualizers ends
+/// before it. It stays in VISUALIZERS for the pickers that add a panel to a dock or a composite.
+pub(crate) static VISUALIZERS_IN_MENUS: PanelSection = PanelSection {
+    group: VISUALIZERS.group,
+    panels: match VISUALIZERS.panels.split_last() {
+        Some((_, rest)) => rest,
+        None => &[],
+    },
+};
+
+pub(crate) static RENDERER_PANEL: &[PanelDef] = match VISUALIZERS.panels.split_last() {
+    Some((last, _)) => std::slice::from_ref(last),
+    None => &[],
+};
+
 pub(crate) fn live(section: &'static PanelSection) -> &'static PanelSection {
     if std::ptr::eq(section, &CATALOGUE) && !rox_services::plugins::allowed() {
         &CATALOGUE_BARE
@@ -654,6 +669,14 @@ pub(crate) fn sections() -> impl Iterator<Item = &'static PanelSection> {
     CATALOG.iter().copied().map(live)
 }
 
+/// The catalog as the menus and the launcher list it, the renderer panel left to Renderers.
+pub(crate) fn menu_sections() -> impl Iterator<Item = &'static PanelSection> {
+    sections().map(|section| match std::ptr::eq(section, &VISUALIZERS) {
+        true => &VISUALIZERS_IN_MENUS,
+        false => section,
+    })
+}
+
 pub(crate) fn def_for(name: &str) -> Option<&'static PanelDef> {
     CATALOG
         .iter()
@@ -670,6 +693,21 @@ pub(crate) fn section_for(name: &str) -> Option<&'static PanelSection> {
 
 pub(crate) const PLUGINS_LABEL: &str = "panel-catalog-group-plugins";
 pub(crate) const PLUGINS_ICON: &str = icons::PLUG;
+
+pub(crate) const RENDERERS_LABEL: &str = "panel-catalog-group-renderers";
+pub(crate) const RENDERERS_ICON: &str = icons::MONITOR_PLAY;
+
+/// A renderer panel already set to one renderer, the way a plugin's entry opens its panel.
+pub(crate) fn renderer_preset(id: &str) -> PanelPreset {
+    PanelPreset {
+        name: id.to_string(),
+        panel: serde_json::json!({
+            "panel_name": "renderer",
+            "children": [],
+            "info": { "panel": { "owner": crate::canvas::target::owner_of(id) } },
+        }),
+    }
+}
 
 pub(crate) struct PluginSection {
     pub plugin: String,
@@ -1015,6 +1053,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_menus_list_the_renderer_panel_on_its_own() {
+        assert_eq!(RENDERER_PANEL.len(), 1);
+        assert_eq!(RENDERER_PANEL[0].name, "renderer");
+        assert!(VISUALIZERS.panels.iter().any(|def| def.name == "renderer"));
+
+        let in_menus: Vec<&str> = menu_sections()
+            .flat_map(|section| section.panels.iter().map(|def| def.name))
+            .collect();
+        let everywhere: Vec<&str> = sections()
+            .flat_map(|section| section.panels.iter().map(|def| def.name))
+            .filter(|name| *name != "renderer")
+            .collect();
+        assert_eq!(in_menus, everywhere);
+    }
+
+    #[test]
+    fn a_renderer_entry_builds_a_panel_set_to_it() {
+        let preset = renderer_preset("plasma");
+        let state: rox_dock::PanelState =
+            serde_json::from_value(preset.panel).expect("the preset parses as a panel");
+        assert_eq!(state.panel_name, "renderer");
+
+        let rox_dock::PanelInfo::Panel(config) = state.info else {
+            panic!("a renderer entry holds a panel, not a container");
+        };
+        let config: RendererConfig =
+            serde_json::from_value(config).expect("the config reads as a renderer's");
+        assert_eq!(
+            crate::canvas::target::renderer_id(&config.chrome.owner),
+            Some("plasma")
+        );
     }
 
     #[test]

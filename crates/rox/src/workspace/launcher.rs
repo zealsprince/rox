@@ -100,7 +100,7 @@ impl Workspace {
                             }),
                     ),
             )
-            .children(catalog::sections().map(|section| {
+            .children(catalog::menu_sections().map(|section| {
                 let tiles = section.panels.iter().map(|def| {
                     launcher_tile(
                         rox_i18n::t!(def.label),
@@ -177,6 +177,27 @@ impl Workspace {
                         })
                         .collect();
                     sections.push(launcher_section(section.label, tiles));
+                }
+
+                if renderers_show() {
+                    let tiles: Vec<Div> = renderer_entries()
+                        .into_iter()
+                        .map(|entry| {
+                            let id = entry.id;
+                            launcher_tile(
+                                entry.label,
+                                catalog::RENDERERS_ICON,
+                                false,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.run_renderer_panel(id.as_deref(), window, cx);
+                                }),
+                            )
+                        })
+                        .collect();
+                    sections.push(launcher_section(
+                        rox_i18n::t!(catalog::RENDERERS_LABEL),
+                        tiles,
+                    ));
                 }
 
                 sections

@@ -62,7 +62,8 @@ pub(crate) fn rebuild(_cx: &mut App) {}
 fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> {
     match entry {
         MenuEntry::Item(item) => action_item(*item, playing).into_iter().collect(),
-        MenuEntry::Section(_) => vec![gpui::MenuItem::separator()],
+        MenuEntry::AddonSection(_) if !addons_show() => Vec::new(),
+        MenuEntry::Section(_) | MenuEntry::AddonSection(_) => vec![gpui::MenuItem::separator()],
         MenuEntry::Panels(section) => match section.group {
             None => catalog::live(section)
                 .panels
@@ -120,6 +121,17 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
                 items: plugin_items(*target),
             })]
         }
+        MenuEntry::RenderersSubmenu { .. } if !renderers_show() => Vec::new(),
+        MenuEntry::RenderersSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
+            name: rox_i18n::t!(*label),
+            items: renderer_entries()
+                .into_iter()
+                .map(|entry| {
+                    let command = format!("renderer-panel:{}", entry.id.unwrap_or_default());
+                    gpui::MenuItem::action(entry.label, MenuCommand { command })
+                })
+                .collect(),
+        })],
     }
 }
 

@@ -51,7 +51,7 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    lists on the Renderers page, switched off. The page follows
    the folder while it's open, so a copied folder shows without Rescan.
 2. Add a Renderer panel: an empty window offers one, and in design mode (the toggle at
-   the left end of the menubar) the Panels menu lists it under Visualizers. Press Pick a Renderer and pick Bars, marked "switched off". Its enable
+   the left end of the menubar) the Panels menu lists it as Empty Renderer Panel under Add-on Panels, Renderers. Press Pick a Renderer and pick Bars, marked "switched off". Its enable
    card comes up over the window: its banner says it runs in the sandbox, and its rows
    say Bars draws in a Renderer panel, a render target on a canvas, or the backdrop
    behind the panels, and gets the music's signals and the playing position, the pointer

@@ -14,6 +14,7 @@ pub(crate) enum NavRun {
     Workspace(String, WorkspaceTarget),
     Preset(SaveScope, String, PanelTarget),
     PluginPanel(String, String, PanelTarget),
+    RendererPanel(Option<String>),
     PanelWindow(&'static PanelDef),
     SaveLayout,
     SaveWorkspace,
@@ -411,6 +412,7 @@ impl Workspace {
             NavRun::PluginPanel(plugin, name, target) => {
                 self.run_plugin_panel(&plugin, &name, target, window, cx)
             }
+            NavRun::RendererPanel(id) => self.run_renderer_panel(id.as_deref(), window, cx),
             NavRun::PanelWindow(def) => self.open_panel_window(def, window, cx),
             NavRun::SaveLayout => self.open_save_dialog(window, cx),
             NavRun::SaveWorkspace => self.open_save_workspace_dialog(window, cx),
@@ -432,7 +434,7 @@ impl Workspace {
 
     fn menu_rows(&self) -> Vec<(NavSlot, NavRow)> {
         self.open_menu
-            .map(|menu| menu_entry_rows(menu, kept_looks_show()))
+            .map(|menu| menu_entry_rows(menu, Shown::live()))
             .unwrap_or_default()
     }
 
@@ -452,8 +454,7 @@ pub(crate) fn nav_row_at(rows: Vec<NavRow>, at: Option<usize>) -> Option<NavRow>
     rows.into_iter().nth(at?)
 }
 
-/// Whether the kept looks show comes in, so the tests never list the real history folder.
-pub(crate) fn menu_entry_rows(menu: usize, kept_looks: bool) -> Vec<(NavSlot, NavRow)> {
+pub(crate) fn menu_entry_rows(menu: usize, shown: Shown) -> Vec<(NavSlot, NavRow)> {
     let Some(menu) = MENUS.get(menu) else {
         return Vec::new();
     };
@@ -463,7 +464,7 @@ pub(crate) fn menu_entry_rows(menu: usize, kept_looks: bool) -> Vec<(NavSlot, Na
             MenuEntry::Item(item) => {
                 rows.push(((i, None), NavRow::Run(NavRun::Action(item.action))))
             }
-            MenuEntry::Section(_) => {}
+            MenuEntry::Section(_) | MenuEntry::AddonSection(_) => {}
             MenuEntry::Panels(section) if section.group.is_none() => rows.extend(
                 catalog::live(section)
                     .panels
@@ -476,8 +477,9 @@ pub(crate) fn menu_entry_rows(menu: usize, kept_looks: bool) -> Vec<(NavSlot, Na
                         )
                     }),
             ),
-            MenuEntry::PluginsSubmenu { .. } if !plugins_show() => {}
-            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks => {}
+            MenuEntry::PluginsSubmenu { .. } if !shown.plugins => {}
+            MenuEntry::RenderersSubmenu { .. } if !shown.renderers => {}
+            MenuEntry::KeptLooksSubmenu { .. } if !shown.kept_looks => {}
             _ => rows.push(((i, None), NavRow::Open(i))),
         }
     }
@@ -538,6 +540,10 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .into_iter()
             .map(|panel| NavRow::Run(NavRun::PluginPanel(panel.plugin, panel.key, *target)))
             .collect(),
+        MenuEntry::RenderersSubmenu { .. } => renderer_entries()
+            .into_iter()
+            .map(|entry| NavRow::Run(NavRun::RendererPanel(entry.id)))
+            .collect(),
         MenuEntry::PanelWindowsSubmenu { .. } => {
             let mut rows = Vec::new();
 
@@ -560,7 +566,7 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             }
             rows
         }
-        MenuEntry::Item(_) | MenuEntry::Section(_) => Vec::new(),
+        MenuEntry::Item(_) | MenuEntry::Section(_) | MenuEntry::AddonSection(_) => Vec::new(),
     }
 }
 
@@ -1348,7 +1354,7 @@ impl Workspace {
             let child = self.menu_slot.and_then(|slot| {
                 MENUS
                     .get(menu)
-                    .map(|menu| dropdown_child_index(menu, slot, kept_looks_show()))
+                    .map(|menu| dropdown_child_index(menu, slot, Shown::live()))
             });
             (self.level(0), child)
         } else {
@@ -1384,7 +1390,8 @@ impl Workspace {
                                     .when(self.nav_on(i, None), nav_lit)
                                     .into_any_element(),
                             ],
-                            MenuEntry::Section(label) => {
+                            MenuEntry::AddonSection(_) if !addons_show() => Vec::new(),
+                            MenuEntry::Section(label) | MenuEntry::AddonSection(label) => {
                                 vec![menu_section(label).into_any_element()]
                             }
                             MenuEntry::Panels(section) => match section.group {
@@ -1458,6 +1465,11 @@ impl Workspace {
                                 target,
                             } => vec![
                                 self.plugins_submenu_row(i, label, icon, *target, cx)
+                                    .into_any_element(),
+                            ],
+                            MenuEntry::RenderersSubmenu { .. } if !renderers_show() => Vec::new(),
+                            MenuEntry::RenderersSubmenu { label, icon } => vec![
+                                self.renderers_submenu_row(i, label, icon, cx)
                                     .into_any_element(),
                             ],
                         }
@@ -1778,6 +1790,50 @@ impl Workspace {
                 self.menu_frame(level, px(200.), list),
             ))
         })
+    }
+
+    fn renderers_submenu_row(
+        &self,
+        index: usize,
+        label: &'static str,
+        icon: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.open_submenu == Some(index);
+        let lit = open || self.nav_on(index, None);
+        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+            let level = self.level(1);
+            let list =
+                self.menu_list(level)
+                    .children(
+                        renderer_entries()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(row, entry)| {
+                                self.renderer_item(entry, cx)
+                                    .when(self.nav_sub(row), nav_lit)
+                            }),
+                    );
+            d.child(Self::flyout_at(
+                self.flyout_left(self.level(0)),
+                self.menu_frame(level, px(200.), list),
+            ))
+        })
+    }
+
+    fn renderer_item(&self, entry: RendererEntry, cx: &mut Context<Self>) -> Div {
+        let id = entry.id;
+        menu_row(cx.listener(move |this, _, window, cx| {
+            this.picked(cx);
+            this.run_renderer_panel(id.as_deref(), window, cx);
+        }))
+        .child(
+            svg()
+                .path(catalog::RENDERERS_ICON)
+                .size_3p5()
+                .text_color(palette::text_muted()),
+        )
+        .child(entry.label)
     }
 
     fn kept_looks_submenu_row(
@@ -2256,7 +2312,7 @@ fn submenu_shell(
         )
 }
 
-pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot, kept_looks: bool) -> usize {
+pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot, shown: Shown) -> usize {
     let (entry, row) = slot;
     let before: usize = menu
         .entries
@@ -2266,8 +2322,10 @@ pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot, kept_looks: bool)
             MenuEntry::Panels(section) if section.group.is_none() => {
                 catalog::live(section).panels.len()
             }
-            MenuEntry::PluginsSubmenu { .. } if !plugins_show() => 0,
-            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks => 0,
+            MenuEntry::PluginsSubmenu { .. } if !shown.plugins => 0,
+            MenuEntry::RenderersSubmenu { .. } if !shown.renderers => 0,
+            MenuEntry::AddonSection(_) if !shown.addons() => 0,
+            MenuEntry::KeptLooksSubmenu { .. } if !shown.kept_looks => 0,
             _ => 1,
         })
         .sum();
@@ -2555,11 +2613,16 @@ mod nav_tests {
 
     #[test]
     fn dropdown_children_run_with_the_rows() {
-        for kept_looks in [false, true] {
+        for bits in 0..8u8 {
+            let shown = Shown {
+                kept_looks: bits & 1 != 0,
+                plugins: bits & 2 != 0,
+                renderers: bits & 4 != 0,
+            };
             for (i, menu) in MENUS.iter().enumerate() {
                 let mut last = None;
-                for (slot, _) in menu_entry_rows(i, kept_looks) {
-                    let child = dropdown_child_index(menu, slot, kept_looks);
+                for (slot, _) in menu_entry_rows(i, shown) {
+                    let child = dropdown_child_index(menu, slot, shown);
                     assert!(
                         last.is_none_or(|last| child > last),
                         "{}: row {slot:?} landed on child {child} behind {last:?}",

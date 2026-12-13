@@ -14,8 +14,9 @@ use crate::workspace::menubar::{
 };
 use crate::workspace::{
     LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem, PanelTarget, PluginPanel,
-    Workspace, WorkspaceTarget, bar_menus, flyout_leftward, flyout_side, kept_look_label,
-    kept_looks_show, menu_item_display, menu_section, panel_menu_item, plugin_panels, plugins_show,
+    RendererEntry, Shown, Workspace, WorkspaceTarget, addons_show, bar_menus, flyout_leftward,
+    flyout_side, kept_look_label, kept_looks_show, menu_item_display, menu_section,
+    panel_menu_item, plugin_panels, plugins_show, renderer_entries, renderers_show,
     restore_kept_look_in_front, shortcut_for, signal_marked,
 };
 use rox_core::settings::{self, Settings};
@@ -318,7 +319,7 @@ impl MenuPanel {
 
     fn menu_rows(&self) -> Vec<(NavSlot, NavRow)> {
         self.open_top
-            .map(|menu| menu_entry_rows(menu, kept_looks_show()))
+            .map(|menu| menu_entry_rows(menu, Shown::live()))
             .unwrap_or_default()
     }
 
@@ -404,7 +405,10 @@ impl MenuPanel {
                             }
                         }))
                         .into_any_element(),
-                    MenuEntry::Section(label) => menu_section(label).into_any_element(),
+                    MenuEntry::AddonSection(_) if !addons_show() => div().into_any_element(),
+                    MenuEntry::Section(label) | MenuEntry::AddonSection(label) => {
+                        menu_section(label).into_any_element()
+                    }
                     MenuEntry::Panels(section) => match crate::panel_catalog::live(section).group {
                         None => div()
                             .flex()
@@ -477,6 +481,12 @@ impl MenuPanel {
                     } => self
                         .plugins_row(i, label, icon, *target, cx)
                         .into_any_element(),
+                    MenuEntry::RenderersSubmenu { .. } if !renderers_show() => {
+                        div().into_any_element()
+                    }
+                    MenuEntry::RenderersSubmenu { label, icon } => {
+                        self.renderers_row(i, label, icon, cx).into_any_element()
+                    }
                 }
             }))
     }
@@ -748,6 +758,48 @@ impl MenuPanel {
                     },
                 )))
             })
+    }
+
+    fn renderers_row(
+        &self,
+        index: usize,
+        label: &'static str,
+        icon_path: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.open_sub == Some(index);
+        self.sub_row(index, label, icon_path, open, cx)
+            .when(open, |d| {
+                let flyout =
+                    flyout_side(dropdown(px(200.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                d.child(
+                    flyout.children(renderer_entries().into_iter().enumerate().map(
+                        |(row, entry)| {
+                            self.renderer_panel_row(entry, cx)
+                                .when(self.nav_on_sub(row), nav_lit)
+                        },
+                    )),
+                )
+            })
+    }
+
+    fn renderer_panel_row(&self, entry: RendererEntry, cx: &mut Context<Self>) -> Div {
+        let id = entry.id;
+        row()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.close(cx);
+                    let Some(ws) = this.workspace.upgrade() else {
+                        return;
+                    };
+                    ws.update(cx, |ws, cx| {
+                        ws.run_renderer_panel(id.as_deref(), window, cx)
+                    });
+                }),
+            )
+            .child(icon(crate::panel_catalog::RENDERERS_ICON))
+            .child(entry.label)
     }
 
     fn panel_windows_row(

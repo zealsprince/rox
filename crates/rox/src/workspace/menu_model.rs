@@ -22,6 +22,8 @@ pub(crate) enum WorkspaceTarget {
 pub(crate) enum MenuEntry {
     Item(MenuItem),
     Section(&'static str),
+    /// A heading drawn only while Plugins or Renderers has something under it.
+    AddonSection(&'static str),
     Panels(&'static PanelSection),
     LayoutsSubmenu {
         label: &'static str,
@@ -42,6 +44,10 @@ pub(crate) enum MenuEntry {
         label: &'static str,
         icon: &'static str,
         target: PanelTarget,
+    },
+    RenderersSubmenu {
+        label: &'static str,
+        icon: &'static str,
     },
     WorkspacesSubmenu {
         label: &'static str,
@@ -368,21 +374,28 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::LAYERS,
                 action: MenuAction::OpenComposition,
             }),
-            MenuEntry::PresetsSubmenu {
-                label: "menu-panels-presets",
-                icon: icons::COPY,
-                target: PanelTarget::Open,
-            },
+            MenuEntry::Section("menu-section-built-in-panels"),
             MenuEntry::Panels(&catalog::APPLICATION),
             MenuEntry::Panels(&catalog::ARRANGEMENT),
             MenuEntry::Panels(&catalog::CONTROLS),
             MenuEntry::Panels(&catalog::CATALOGUE),
             MenuEntry::Panels(&catalog::DETAILS),
-            MenuEntry::Panels(&catalog::VISUALIZERS),
+            MenuEntry::Panels(&catalog::VISUALIZERS_IN_MENUS),
             MenuEntry::Panels(&catalog::WIDGETS),
+            MenuEntry::AddonSection("menu-section-add-on-panels"),
             MenuEntry::PluginsSubmenu {
                 label: catalog::PLUGINS_LABEL,
                 icon: catalog::PLUGINS_ICON,
+                target: PanelTarget::Open,
+            },
+            MenuEntry::RenderersSubmenu {
+                label: catalog::RENDERERS_LABEL,
+                icon: catalog::RENDERERS_ICON,
+            },
+            MenuEntry::Section("menu-section-saved"),
+            MenuEntry::PresetsSubmenu {
+                label: "menu-panels-presets",
+                icon: icons::COPY,
                 target: PanelTarget::Open,
             },
         ],
@@ -393,8 +406,39 @@ pub(crate) fn plugins_show() -> bool {
     !catalog::plugin_sections().is_empty()
 }
 
+pub(crate) fn renderers_show() -> bool {
+    !rox_services::renderers::all().is_empty()
+}
+
+pub(crate) fn addons_show() -> bool {
+    plugins_show() || renderers_show()
+}
+
 pub(crate) fn kept_looks_show() -> bool {
     !settings::look_history::list().is_empty()
+}
+
+/// The menu rows that come and go with what's installed or kept. The row walk takes them as a
+/// value, so its tests never scan the real plugin, renderer and history folders.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Shown {
+    pub(crate) kept_looks: bool,
+    pub(crate) plugins: bool,
+    pub(crate) renderers: bool,
+}
+
+impl Shown {
+    pub(crate) fn live() -> Self {
+        Self {
+            kept_looks: kept_looks_show(),
+            plugins: plugins_show(),
+            renderers: renderers_show(),
+        }
+    }
+
+    pub(crate) fn addons(self) -> bool {
+        self.plugins || self.renderers
+    }
 }
 
 pub(crate) fn kept_look_label(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
@@ -466,6 +510,40 @@ pub(crate) fn plugin_panels() -> Vec<PluginPanel> {
             })
         })
         .collect()
+}
+
+/// A row under Renderers. `id` is None for the first, which opens a renderer panel with nothing
+/// picked, so a renderer that isn't approved yet is reached through its own consent card.
+pub(crate) struct RendererEntry {
+    pub(crate) id: Option<String>,
+    pub(crate) label: SharedString,
+}
+
+pub(crate) fn renderer_entries() -> Vec<RendererEntry> {
+    listed_renderers(&rox_services::renderers::all(), |id| {
+        crate::canvas::target::Readiness::of(id) == crate::canvas::target::Readiness::Ready
+    })
+}
+
+/// Like Plugins, which lists only a plugin that runs, a renderer is listed once it's approved
+/// and switched on. Choosing it never asks for either.
+fn listed_renderers(
+    installed: &[rox_services::renderers::Renderer],
+    ready: impl Fn(&str) -> bool,
+) -> Vec<RendererEntry> {
+    let unset = RendererEntry {
+        id: None,
+        label: rox_i18n::t!("menu-renderer-empty"),
+    };
+    let ready = installed
+        .iter()
+        .filter(|renderer| ready(&renderer.id))
+        .map(|renderer| RendererEntry {
+            id: Some(renderer.id.clone()),
+            label: crate::canvas::target::renderer_label(renderer).into(),
+        });
+
+    std::iter::once(unset).chain(ready).collect()
 }
 
 pub(crate) fn menu_item_display(
@@ -558,4 +636,92 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::OpenChat => "open_chat",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn renderer(id: &str, label: &str) -> rox_services::renderers::Renderer {
+        rox_services::renderers::Renderer {
+            id: id.into(),
+            name: format!("{id} package"),
+            label: label.into(),
+            approved: false,
+            enabled: false,
+            signals: Vec::new(),
+            rests: false,
+            resizes: false,
+            settings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn renderers_lists_only_the_ready_ones_after_an_unset_panel() {
+        let installed = [
+            renderer("plasma", "Plasma"),
+            renderer("bars", ""),
+            renderer("new", "New"),
+        ];
+        let entries = listed_renderers(&installed, |id| id != "new");
+
+        let ids: Vec<Option<&str>> = entries.iter().map(|entry| entry.id.as_deref()).collect();
+        assert_eq!(ids, [None, Some("plasma"), Some("bars")]);
+
+        let labels: Vec<&str> = entries[1..]
+            .iter()
+            .map(|entry| entry.label.as_ref())
+            .collect();
+        assert_eq!(
+            labels,
+            ["Plasma", "bars package"],
+            "a blank label falls back to the name"
+        );
+    }
+
+    #[test]
+    fn with_none_ready_renderers_still_opens_an_unset_panel() {
+        let entries = listed_renderers(&[renderer("new", "New")], |_| false);
+
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].id.is_none());
+    }
+
+    #[test]
+    fn the_panels_menu_heads_built_in_then_add_on_panels() {
+        let entries = MENUS[PANELS_MENU].entries;
+        let at = |want: &dyn Fn(&MenuEntry) -> bool| {
+            entries
+                .iter()
+                .position(want)
+                .expect("the entry is in the menu")
+        };
+
+        assert!(matches!(
+            entries[0],
+            MenuEntry::Item(MenuItem {
+                action: MenuAction::OpenComposition,
+                ..
+            })
+        ));
+        assert!(matches!(
+            entries[1],
+            MenuEntry::Section("menu-section-built-in-panels")
+        ));
+
+        let addons = at(&|entry| matches!(entry, MenuEntry::AddonSection(_)));
+        let plugins = at(&|entry| matches!(entry, MenuEntry::PluginsSubmenu { .. }));
+        let renderers = at(&|entry| matches!(entry, MenuEntry::RenderersSubmenu { .. }));
+        assert_eq!((plugins, renderers), (addons + 1, addons + 2));
+
+        for (i, entry) in entries.iter().enumerate() {
+            if let MenuEntry::Panels(section) = entry {
+                assert!(
+                    (2..addons).contains(&i),
+                    "a built-in group sits outside its heading"
+                );
+                assert!(section.panels.iter().all(|def| def.name != "renderer"));
+            }
+        }
+    }
 }

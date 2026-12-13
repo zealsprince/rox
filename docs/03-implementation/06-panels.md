@@ -66,6 +66,17 @@ with design mode off, holds only Composition and a row that turns design mode on
 (`gated_items`, `workspace/native_menu.rs`). An empty window keeps its own panel list in
 either state, since an empty window has nothing else to do.
 
+Below Composition the menu runs in three headed parts. Built-in Panels holds the
+catalog's groups. Add-on Panels holds Plugins and Renderers and shows only while one of
+them does (`MenuEntry::AddonSection`, `addons_show`). Saved holds Presets. Renderers shows
+once a renderer is installed. Its first row, Empty Renderer Panel, opens a renderer panel
+with nothing picked, the way to reach a renderer that isn't approved yet through its own
+consent card. A row follows for each renderer that's approved and switched on, opening a
+panel set to it (`renderer_entries`, `panel_catalog::renderer_preset`). The renderer panel
+leaves Visualizers in the menus and the empty window's list (`VISUALIZERS_IN_MENUS`,
+`panel_catalog::menu_sections`) and stays there in Add Panel, a composite's slot picker and
+New Window from Panel. The macOS bar draws each heading as a separator.
+
 The Panels menu's first row opens the Composition window (`composition_window.rs`): the
 window's dock as a tree of splits, tab groups and panels, with arrows to reorder a row,
 a lock and a gear on each panel, and Convert to Canvas (see Canvases below). The

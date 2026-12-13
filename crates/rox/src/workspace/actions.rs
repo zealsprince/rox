@@ -403,6 +403,14 @@ pub(super) fn run_menu_command(command: &str, cx: &mut App) {
             }
         }
 
+        // An empty name opens a renderer panel with nothing picked.
+        "renderer-panel" => {
+            let id = (!name.is_empty()).then_some(name);
+            with_front_workspace(cx, move |ws, window, cx| {
+                ws.run_renderer_panel(id.as_deref(), window, cx)
+            });
+        }
+
         "panel-window" => {
             if let Some(def) = catalog::sections()
                 .flat_map(|section| section.panels.iter())

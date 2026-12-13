@@ -2698,6 +2698,120 @@ pub fn node_tracks(source: &str, node: &str, cx: &App) -> Task<Result<Vec<Plugin
         .spawn(async move { list_node(&source, &node) })
 }
 
+/// A node read to be played in an order, as far as the source browser would read it to
+/// show the node in that order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SortedNode {
+    pub entries: Vec<Entry>,
+    pub values: Vec<Values>,
+    /// The levels of the order the service applied to every page read.
+    pub sorted: Vec<SortLevel>,
+}
+
+/// Reads `node` in `view` asking for `sort` the way the source browser asks when it opens
+/// the node. Where rox sorts the whole order itself the read goes on to `cap` rows, and
+/// otherwise to `cap` tracks.
+pub fn node_sorted(
+    source: &str,
+    node: &str,
+    view: Option<String>,
+    sort: Vec<SortLevel>,
+    cap: usize,
+    cx: &App,
+) -> Task<Result<SortedNode, String>> {
+    let (source, node) = (source.to_string(), node.to_string());
+    cx.background_executor()
+        .spawn(async move { list_node_sorted(&source, &node, view, &sort, cap) })
+}
+
+fn list_node_sorted(
+    source: &str,
+    node: &str,
+    view: Option<String>,
+    sort: &[SortLevel],
+    cap: usize,
+) -> Result<SortedNode, String> {
+    await_first_apply(source);
+    let host = host_for(source)?;
+    let timeout = host.timeouts().listing;
+    let place = Place::Browse {
+        node: Some(node.to_string()),
+        view: view.clone(),
+    };
+
+    let ask = |cursor: Option<String>, sent: &[SortLevel]| {
+        let mut params = json!({ "node": node, "cursor": cursor });
+        with_view(&mut params, view.clone());
+        with_sort(&mut params, sent);
+
+        host.call("source.browse", params, timeout)
+            .and_then(wire::decode::<wire::Page>)
+    };
+
+    let mut drifted = false;
+    'listing: loop {
+        // A place rox hasn't read yet is sent nothing, and its first page says what it
+        // takes. Asked short of that, the node is asked once more from the top.
+        let mut sent = sent_sort(source, &place, sort);
+        let mut wire = ask(None, &sent)?;
+        let (sortable, mut sorted) = settle_sort(source, place.clone(), true, &wire, &sent);
+        if sorted.len() < sortable.sendable(sort).len() {
+            sent = sent_sort(source, &place, sort);
+            wire = ask(None, &sent)?;
+            sorted = settle_sort(source, place.clone(), true, &wire, &sent).1;
+        }
+
+        let mut read = SortedNode::default();
+        let mut cursor = take_page(&mut read, wire);
+
+        for _ in 0..cap {
+            let enough = match sorted.is_empty() {
+                true => read.entries.len() >= cap,
+
+                false => tracks_in(&read.entries) >= cap,
+            };
+            let Some(at) = cursor.take().filter(|_| !enough) else {
+                break;
+            };
+
+            let wire = ask(Some(at), &sent)?;
+            let (_, applied) = settle_sort(source, place.clone(), false, &wire, &sent);
+
+            // Rows sorted otherwise than the ones above can't follow them. The node is read
+            // again once, and past a second drift rox sorts the whole order.
+            if applied != sorted {
+                if !drifted {
+                    drifted = true;
+                    continue 'listing;
+                }
+                sorted.clear();
+            }
+
+            cursor = take_page(&mut read, wire);
+        }
+
+        read.sorted = sorted;
+        return Ok(read);
+    }
+}
+
+/// Adds a page's rows to `read`, handing back its cursor.
+fn take_page(read: &mut SortedNode, wire: wire::Page) -> Option<String> {
+    let listed = page(wire);
+    read.entries.extend(listed.entries);
+    read.values.extend(listed.values);
+    read.values.resize(read.entries.len(), Values::new());
+
+    listed.cursor
+}
+
+fn tracks_in(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| matches!(entry, Entry::Track(_)))
+        .count()
+}
+
 pub enum RadioSeed {
     Track(PluginTrack),
     Node(String),

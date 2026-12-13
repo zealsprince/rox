@@ -1370,3 +1370,86 @@ fn a_running_plugin_is_sent_an_order_once_its_place_offered_one(cx: &mut gpui::T
     HOSTS.write().unwrap().remove(source);
     sorting::forget(source);
 }
+
+fn read_sorted(
+    cx: &mut gpui::TestAppContext,
+    task: Task<Result<SortedNode, String>>,
+) -> SortedNode {
+    let landed = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = landed.clone();
+    cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+        .detach();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while landed.borrow().is_none() {
+        assert!(Instant::now() < deadline, "the node was never read");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+
+    let read = landed.borrow_mut().take();
+    read.unwrap().expect("the node reads")
+}
+
+#[gpui::test]
+fn a_node_played_in_an_order_is_asked_for_it_once_its_place_offered_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "plugin:tones-node-sort-test";
+    let Some(host) = tones_running(source, tmp.path()) else {
+        return;
+    };
+
+    let read_node = |cx: &mut gpui::TestAppContext, node: &str, sort: Vec<SortLevel>| {
+        let node = node.to_string();
+        let task = cx.update(|cx| node_sorted(source, &node, None, sort, 1000, cx));
+        read_sorted(cx, task)
+    };
+    let first_title = |read: &SortedNode| {
+        read.entries.iter().find_map(|entry| match entry {
+            Entry::Track(track) => Some(track.title.clone()),
+
+            _ => None,
+        })
+    };
+
+    let tones = Place::Browse {
+        node: Some("tones".into()),
+        view: None,
+    };
+    assert!(sorting::declared(source, &tones).is_none());
+
+    let highest = vec![level(SortBy::Field("hertz".into()), true)];
+    let read = read_node(cx, "tones", highest.clone());
+    assert_eq!(
+        read.sorted, highest,
+        "the first page is read as listed, and the node asked again with what it takes"
+    );
+    assert_eq!(first_title(&read).as_deref(), Some("E5, 659 Hz"));
+    assert_eq!(read.values.len(), read.entries.len());
+
+    let plays_first = vec![
+        level(SortBy::Key(SortName::Plays), true),
+        level(SortBy::Field("hertz".into()), true),
+    ];
+    let unsent = read_node(cx, "tones", plays_first);
+    assert!(unsent.sorted.is_empty(), "rox sorts this one whole");
+    assert_eq!(first_title(&unsent).as_deref(), Some("A3, 220 Hz"));
+
+    let asked = vec![
+        level(SortBy::Key(SortName::Title), true),
+        level(SortBy::Field("hertz".into()), false),
+    ];
+    let chords = read_node(cx, "chords", asked.clone());
+    assert_eq!(
+        chords.sorted,
+        asked[..1],
+        "chords apply the first level alone"
+    );
+    assert_eq!(first_title(&chords).as_deref(), Some("G major"));
+
+    host.stop("test over");
+    HOSTS.write().unwrap().remove(source);
+    sorting::forget(source);
+}

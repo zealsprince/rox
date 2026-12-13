@@ -26,10 +26,11 @@ use rox_panel_api::order::{OrderControl, Picked};
 use rox_panel_api::plugin_actions;
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
+use rox_services::catalog::Heard;
 use rox_services::library_io;
 use rox_services::plugins::{
     self, Entry, Field, FieldKind, FieldValue, GoTo, NodeKind, Notice, NoticeLink, Page, RadioSeed,
-    SortBy, SortLevel, Sortable, Target, Unavailable, Values, View,
+    SortBy, SortLevel, Sortable, SortedNode, Target, Unavailable, Values, View,
 };
 use serde::{Deserialize, Serialize};
 
@@ -415,6 +416,54 @@ enum Home {
     None,
     Next(String),
     Paging(String),
+}
+
+/// A node read to be played: as its service lists it, or for an order the panel finishes.
+enum NodeRead {
+    Listed(Task<Result<Vec<PluginTrack>, String>>),
+    Sorted(Task<Result<SortedNode, String>>, Vec<SortLevel>),
+}
+
+/// The rows of `entries` to sort, with what the library holds of their tracks.
+fn order_rows<'a>(
+    entries: &'a [Entry],
+    values: &'a [Values],
+    heard: &'a HashMap<String, Heard>,
+) -> Vec<ordering::Row<'a>> {
+    entries
+        .iter()
+        .zip(values)
+        .map(|(entry, values)| ordering::Row {
+            entry,
+            values,
+            heard: match entry {
+                Entry::Track(track) => heard.get(&track.key),
+
+                Entry::Node { .. } | Entry::Section { .. } => None,
+            },
+        })
+        .collect()
+}
+
+/// The tracks of `read` in the order the node shows in, sorted by the levels of `order` the
+/// service didn't apply, up to the cap.
+fn tracks_in_order(
+    read: &SortedNode,
+    order: &[SortLevel],
+    heard: &HashMap<String, Heard>,
+) -> Vec<PluginTrack> {
+    let rows = order_rows(&read.entries, &read.values, heard);
+    let rest = order.get(read.sorted.len()..).unwrap_or_default();
+
+    ordering::finished(&rows, &read.sorted, rest)
+        .into_iter()
+        .filter_map(|ix| match &read.entries[ix] {
+            Entry::Track(track) => Some(track.clone()),
+
+            Entry::Node { .. } | Entry::Section { .. } => None,
+        })
+        .take(SORT_CAP)
+        .collect()
 }
 
 #[derive(Default)]
@@ -1220,34 +1269,21 @@ impl SourceBrowserPanel {
     }
 
     /// What the library holds of the listed tracks it has rows for, by track key.
-    fn heard(&self, cx: &App) -> HashMap<String, rox_services::catalog::Heard> {
-        let ids: Vec<i64> = self.ids.values().copied().collect();
-        let heard = self.state.library.read(cx).heard_for(&ids);
+    fn heard(&self, cx: &App) -> HashMap<String, Heard> {
+        self.heard_by(&self.ids, cx)
+    }
 
-        self.ids
-            .iter()
+    fn heard_by(&self, ids: &HashMap<String, i64>, cx: &App) -> HashMap<String, Heard> {
+        let rows: Vec<i64> = ids.values().copied().collect();
+        let heard = self.state.library.read(cx).heard_for(&rows);
+
+        ids.iter()
             .filter_map(|(key, id)| Some((key.clone(), *heard.get(id)?)))
             .collect()
     }
 
-    fn sort_rows<'a>(
-        &'a self,
-        heard: &'a HashMap<String, rox_services::catalog::Heard>,
-    ) -> Vec<ordering::Row<'a>> {
-        self.listing
-            .entries
-            .iter()
-            .zip(&self.listing.values)
-            .map(|(entry, values)| ordering::Row {
-                entry,
-                values,
-                heard: match entry {
-                    Entry::Track(track) => heard.get(&track.key),
-
-                    Entry::Node { .. } | Entry::Section { .. } => None,
-                },
-            })
-            .collect()
+    fn sort_rows<'a>(&'a self, heard: &'a HashMap<String, Heard>) -> Vec<ordering::Row<'a>> {
+        order_rows(&self.listing.entries, &self.listing.values, heard)
     }
 
     /// Sorts by the levels of the order the service didn't.
@@ -1302,9 +1338,44 @@ impl SourceBrowserPanel {
         }
         .unwrap_or_else(|| self.listing.place.clone());
 
-        let task = plugins::node_tracks(self.source(), &node, cx);
+        // The node plays in the order it would open in.
+        let order = match from.node() {
+            Some(crumb) if crumb.id == node => self.recalled(&from),
+
+            _ => Vec::new(),
+        };
+        let read = match order.is_empty() {
+            true => NodeRead::Listed(plugins::node_tracks(self.source(), &node, cx)),
+
+            false => NodeRead::Sorted(
+                plugins::node_sorted(
+                    self.source(),
+                    &node,
+                    from.view.clone(),
+                    order.clone(),
+                    SORT_CAP,
+                    cx,
+                ),
+                order,
+            ),
+        };
+
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = match read {
+                NodeRead::Listed(task) => task.await,
+
+                NodeRead::Sorted(task, order) => {
+                    let read = task.await;
+                    let finished = this.update(cx, |this, cx| {
+                        read.map(|read| this.in_order(&read, &order, cx))
+                    });
+                    let Ok(result) = finished else {
+                        return;
+                    };
+                    result
+                }
+            };
+
             this.update(cx, |this, cx| {
                 this.picking.remove(&node);
 
@@ -1330,6 +1401,14 @@ impl SourceBrowserPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// The tracks of a node read for `order`, as the panel would show them.
+    fn in_order(&self, read: &SortedNode, order: &[SortLevel], cx: &App) -> Vec<PluginTrack> {
+        let ids = self.ids_in(&read.entries, cx);
+        let heard = self.heard_by(&ids, cx);
+
+        tracks_in_order(read, order, &heard)
     }
 
     fn play_similar(
@@ -1499,12 +1578,15 @@ impl SourceBrowserPanel {
     }
 
     fn resolve_ids(&mut self, cx: &App) {
+        self.ids = self.ids_in(&self.listing.entries, cx);
+    }
+
+    /// The library rows of the tracks in `entries`, by track key.
+    fn ids_in(&self, entries: &[Entry], cx: &App) -> HashMap<String, i64> {
         let library = self.state.library.read(cx);
         let source = source_id(self.source());
 
-        self.ids = self
-            .listing
-            .entries
+        entries
             .iter()
             .filter_map(|entry| match entry {
                 Entry::Track(track) => {
@@ -1518,7 +1600,7 @@ impl SourceBrowserPanel {
 
                 Entry::Node { .. } | Entry::Section { .. } => None,
             })
-            .collect();
+            .collect()
     }
 
     fn library_changed(&mut self, cx: &mut Context<Self>) {

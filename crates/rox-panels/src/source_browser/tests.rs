@@ -771,3 +771,60 @@ fn a_later_page_sorted_otherwise_lists_the_place_again_once() {
     );
     assert!(listing.sorts_all_here());
 }
+
+fn keys_of(tracks: &[PluginTrack]) -> Vec<&str> {
+    tracks.iter().map(|track| track.key.as_str()).collect()
+}
+
+#[test]
+fn a_node_plays_in_the_order_it_would_show_in() {
+    let read = SortedNode {
+        entries: vec![
+            track("b2", "B", "Two"),
+            track("b1", "B", "One"),
+            track("a2", "a", "Two"),
+            track("a1", "a", "One"),
+            node("more"),
+        ],
+        values: vec![Values::new(); 5],
+        sorted: vec![key(SortName::Artist, true)],
+    };
+    let order = [key(SortName::Artist, true), key(SortName::Album, false)];
+
+    let played = tracks_in_order(&read, &order, &HashMap::new());
+    assert_eq!(
+        keys_of(&played),
+        ["b1", "b2", "a1", "a2"],
+        "the service's levels stand and the rest are finished, with no node played"
+    );
+}
+
+#[test]
+fn a_node_rox_sorts_whole_plays_the_first_rows_it_would_show() {
+    let count = SORT_CAP + 5;
+    let entries: Vec<Entry> = (0..count)
+        .map(|n| track(&format!("t{n}"), "A", ""))
+        .collect();
+    let heard: HashMap<String, Heard> = (0..count)
+        .map(|n| {
+            let heard = Heard {
+                plays: n as u32,
+                ..Heard::default()
+            };
+            (format!("t{n}"), heard)
+        })
+        .collect();
+    let read = SortedNode {
+        values: vec![Values::new(); entries.len()],
+        entries,
+        sorted: Vec::new(),
+    };
+
+    let played = tracks_in_order(&read, &[key(SortName::Plays, true)], &heard);
+    assert_eq!(played.len(), SORT_CAP);
+    assert_eq!(
+        played[0].key,
+        format!("t{}", count - 1),
+        "the whole read is sorted before the cap cuts it"
+    );
+}

@@ -111,11 +111,7 @@ fn parse_num(value: &str) -> Option<NumTerm> {
 }
 
 pub(super) fn rating_stars(value: u8) -> i64 {
-    if value == 0 {
-        0
-    } else {
-        crate::rating::stars(value) as i64
-    }
+    crate::rating::stars(value).into()
 }
 
 pub(super) fn now_secs() -> i64 {

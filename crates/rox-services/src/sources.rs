@@ -535,13 +535,6 @@ fn first_base(remote: Mark, local: Mark) -> Mark {
     }
 }
 
-fn stars_of(rating: u8) -> u8 {
-    match rating {
-        0 => 0,
-        rating => rox_library::rating::stars(rating),
-    }
-}
-
 struct Marked {
     id: i64,
     source: String,
@@ -571,7 +564,7 @@ fn subsonic_marks(conn: &Connection) -> Vec<Marked> {
             path: row.get(2)?,
             mark: Mark {
                 starred: favourites.contains(&id),
-                stars: stars_of(rating.clamp(0, 100) as u8),
+                stars: rox_library::rating::stars(rating.clamp(0, 100) as u8),
             },
         })
     });

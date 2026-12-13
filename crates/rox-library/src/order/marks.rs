@@ -318,7 +318,7 @@ mod tests {
             [
                 (Mark::Stars(5), 0),
                 (Mark::Stars(4), 2),
-                (Mark::Stars(2), 3),
+                (Mark::Stars(3), 3),
                 (Mark::Stars(1), 4),
                 (Mark::Unrated, 5)
             ]

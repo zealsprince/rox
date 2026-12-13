@@ -49,16 +49,6 @@ pub fn fmt(value: u8) -> SharedString {
 
 const STAR: Pixels = px(14.);
 
-/// A value to the nearest half star, in halves. A set rating never shows as no stars, and
-/// only 95 and up shows as five.
-fn halves(value: u8) -> u8 {
-    if value == 0 {
-        return 0;
-    }
-
-    ((value + 5) / 10).clamp(1, 10)
-}
-
 /// What a click on one half of `star` sets.
 fn half_value(star: u8, left: bool) -> u8 {
     if left { star * 20 - 10 } else { star * 20 }
@@ -139,7 +129,7 @@ fn preview_face(half: bool) -> AnyElement {
 pub fn shown(value: u8) -> Div {
     match rating_style() {
         RatingStyle::Stars => {
-            let lit = (value + 10) / 20;
+            let lit = rating::stars(value);
             let dots = rating_dots();
 
             div()
@@ -151,7 +141,7 @@ pub fn shown(value: u8) -> Div {
         }
 
         RatingStyle::HalfStars => {
-            let lit = halves(value);
+            let lit = rating::halves(value);
             let dots = rating_dots();
 
             div()
@@ -177,7 +167,7 @@ pub fn control(
     };
     match rating_style() {
         RatingStyle::Stars => {
-            let shown = (current + 10) / 20;
+            let shown = rating::stars(current);
             let dots = rating_dots();
             let hovered = hover_star(key);
             let mut stars = div()
@@ -219,7 +209,7 @@ pub fn control(
         }
 
         RatingStyle::HalfStars => {
-            let lit = halves(current);
+            let lit = rating::halves(current);
             let dots = rating_dots();
             let hovered = hover_star(key);
             let mut stars = div()
@@ -333,22 +323,6 @@ pub fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_value_shows_to_the_nearest_half_star() {
-        assert_eq!(halves(0), 0);
-        assert_eq!(halves(1), 1, "a set rating shows at least half a star");
-        assert_eq!(halves(9), 1);
-        assert_eq!(halves(14), 1);
-        assert_eq!(halves(15), 2);
-        assert_eq!(halves(50), 5);
-        assert_eq!(halves(73), 7);
-        assert_eq!(halves(75), 8);
-        assert_eq!(halves(91), 9);
-        assert_eq!(halves(94), 9, "short of 95 stays under five stars");
-        assert_eq!(halves(95), 10);
-        assert_eq!(halves(100), 10);
-    }
 
     #[test]
     fn the_left_half_of_a_star_sets_the_half_and_the_right_the_whole() {

@@ -11,8 +11,15 @@ use lofty::probe::Probe;
 
 pub const FMPS_KEY: &str = "FMPS_Rating";
 
+/// The whole stars a rating shows as: the fewest that cover it, so half a star shows as
+/// one and only an unset rating shows none.
 pub fn stars(value: u8) -> u8 {
-    ((value + 10) / 20).clamp(1, 5)
+    value.div_ceil(20).min(5)
+}
+
+/// The half stars a rating shows as, rounded up the same way.
+pub fn halves(value: u8) -> u8 {
+    value.div_ceil(10).min(10)
 }
 
 pub fn display(value: u8) -> String {
@@ -198,6 +205,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rating_shows_as_the_fewest_stars_that_cover_it() {
+        let boundaries = [0, 1, 10, 11, 20, 21, 89, 90, 91, 100];
+
+        let whole: Vec<u8> = boundaries.iter().map(|v| stars(*v)).collect();
+        assert_eq!(whole, [0, 1, 1, 1, 1, 2, 5, 5, 5, 5]);
+
+        let half: Vec<u8> = boundaries.iter().map(|v| halves(*v)).collect();
+        assert_eq!(half, [0, 1, 1, 2, 2, 3, 9, 9, 10, 10]);
+
+        for star in 1..=5u8 {
+            assert_eq!(
+                stars(star * 20),
+                star,
+                "a set whole star reads back as itself"
+            );
+            assert_eq!(halves(star * 20 - 10), star * 2 - 1, "and a set half star");
+        }
+    }
+
+    #[test]
     fn an_m4a_rating_comes_off_any_freeform_fmps_atom() {
         use lofty::config::WriteOptions;
         use lofty::mp4::Atom;
@@ -238,6 +265,8 @@ mod tests {
         );
         assert_eq!(parse_popm_text("|9|0"), None);
         assert_eq!(popm_text(75), "|4|0");
+        assert_eq!(popm_text(65), "|4|0");
+        assert_eq!(popm_text(10), "|1|0");
         assert_eq!(from_popm_byte(196), 80);
         assert_eq!(from_popm_byte(0), 0);
     }

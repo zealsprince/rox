@@ -14,7 +14,7 @@ pub(crate) enum NavRun {
     Workspace(String, WorkspaceTarget),
     Preset(SaveScope, String, PanelTarget),
     PluginPanel(String, String, PanelTarget),
-    RendererPanel(Option<String>),
+    RendererPanel(String, PanelTarget),
     PanelWindow(&'static PanelDef),
     SaveLayout,
     SaveWorkspace,
@@ -412,7 +412,7 @@ impl Workspace {
             NavRun::PluginPanel(plugin, name, target) => {
                 self.run_plugin_panel(&plugin, &name, target, window, cx)
             }
-            NavRun::RendererPanel(id) => self.run_renderer_panel(id.as_deref(), window, cx),
+            NavRun::RendererPanel(id, target) => self.run_renderer_panel(&id, target, window, cx),
             NavRun::PanelWindow(def) => self.open_panel_window(def, window, cx),
             NavRun::SaveLayout => self.open_save_dialog(window, cx),
             NavRun::SaveWorkspace => self.open_save_workspace_dialog(window, cx),
@@ -542,7 +542,7 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .collect(),
         MenuEntry::RenderersSubmenu { .. } => renderer_entries()
             .into_iter()
-            .map(|entry| NavRow::Run(NavRun::RendererPanel(entry.id)))
+            .map(|entry| NavRow::Run(NavRun::RendererPanel(entry.id, PanelTarget::Open)))
             .collect(),
         MenuEntry::PanelWindowsSubmenu { .. } => {
             let mut rows = Vec::new();
@@ -550,7 +550,7 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             if !panel_presets::saved().is_empty() {
                 rows.push(NavRow::Open(0));
             }
-            for (i, section) in catalog::sections().enumerate() {
+            for (i, section) in catalog::menu_sections().enumerate() {
                 match section.group {
                     None => rows.extend(
                         section
@@ -563,6 +563,9 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             }
             if plugins_show() {
                 rows.push(NavRow::Open(plugins_group()));
+            }
+            if renderers_show() {
+                rows.push(NavRow::Open(renderers_group()));
             }
             rows
         }
@@ -579,10 +582,20 @@ fn preset_run(entry: PresetEntry, target: PanelTarget) -> NavRun {
 }
 
 pub(crate) fn plugins_group() -> usize {
-    1 + catalog::sections().count()
+    1 + catalog::menu_sections().count()
+}
+
+pub(crate) fn renderers_group() -> usize {
+    plugins_group() + 1
 }
 
 pub(crate) fn subgroup_rows(group: usize) -> Vec<NavRow> {
+    if group == renderers_group() {
+        return renderer_entries()
+            .into_iter()
+            .map(|entry| NavRow::Run(NavRun::RendererPanel(entry.id, PanelTarget::NewWindow)))
+            .collect();
+    }
     if group == plugins_group() {
         return plugin_panels()
             .into_iter()
@@ -603,7 +616,7 @@ pub(crate) fn subgroup_rows(group: usize) -> Vec<NavRow> {
             .map(|entry| NavRow::Run(preset_run(entry, PanelTarget::NewWindow)))
             .collect();
     }
-    catalog::sections()
+    catalog::menu_sections()
         .nth(group - 1)
         .map(|section| {
             section
@@ -1810,7 +1823,7 @@ impl Workspace {
                             .into_iter()
                             .enumerate()
                             .map(|(row, entry)| {
-                                self.renderer_item(entry, cx)
+                                self.renderer_item(entry, PanelTarget::Open, cx)
                                     .when(self.nav_sub(row), nav_lit)
                             }),
                     );
@@ -1821,11 +1834,16 @@ impl Workspace {
         })
     }
 
-    fn renderer_item(&self, entry: RendererEntry, cx: &mut Context<Self>) -> Div {
+    fn renderer_item(
+        &self,
+        entry: RendererEntry,
+        target: PanelTarget,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = entry.id;
         menu_row(cx.listener(move |this, _, window, cx| {
             this.picked(cx);
-            this.run_renderer_panel(id.as_deref(), window, cx);
+            this.run_renderer_panel(&id, target, window, cx);
         }))
         .child(
             svg()
@@ -1916,7 +1934,7 @@ impl Workspace {
                     cx,
                 ));
             }
-            for (i, section) in catalog::sections().enumerate() {
+            for (i, section) in catalog::menu_sections().enumerate() {
                 let rows = section
                     .panels
                     .iter()
@@ -1948,6 +1966,25 @@ impl Workspace {
                     group,
                     catalog::PLUGINS_LABEL,
                     catalog::PLUGINS_ICON,
+                    rows,
+                    cx,
+                ));
+            }
+            let renderers = renderer_entries();
+            if !renderers.is_empty() {
+                let group = renderers_group();
+                let rows = renderers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, entry)| {
+                        self.renderer_item(entry, PanelTarget::NewWindow, cx)
+                            .when(self.nav_group(group, row), nav_lit)
+                    })
+                    .collect();
+                flyout = flyout.child(self.panel_window_group(
+                    group,
+                    catalog::RENDERERS_LABEL,
+                    catalog::RENDERERS_ICON,
                     rows,
                     cx,
                 ));

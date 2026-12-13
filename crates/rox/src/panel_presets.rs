@@ -214,6 +214,45 @@ pub(crate) fn plugins_submenu(
     )
 }
 
+/// Renderers as the Panels menu lists them: one entry per ready renderer, opening a panel
+/// already set to it.
+pub(crate) fn renderers_submenu(
+    menu: PopupMenu,
+    dock: WeakEntity<DockArea>,
+    level: usize,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    let renderers = crate::workspace::renderer_entries();
+    if renderers.is_empty() {
+        return menu;
+    }
+
+    menu.submenu_with_icon(
+        Some(Icon::default().path(catalog::RENDERERS_ICON)),
+        rox_i18n::t!(catalog::RENDERERS_LABEL),
+        window,
+        cx,
+        move |mut menu, _, _| {
+            for entry in &renderers {
+                let item = PopupMenuItem::new(entry.label.clone())
+                    .icon(Icon::default().path(catalog::RENDERERS_ICON));
+                let (id, dock, on_pick) = (entry.id.clone(), dock.clone(), on_pick.clone());
+
+                menu = menu.item(item.on_click(move |_, window, cx| {
+                    let _nesting = composite::Nesting::enter(level);
+                    let preset = catalog::renderer_preset(&id);
+                    if let Some(panel) = build(&preset, dock.clone(), window, cx) {
+                        on_pick(panel, window, cx);
+                    }
+                }));
+            }
+            menu
+        },
+    )
+}
+
 fn plugin_entry(
     menu: PopupMenu,
     item: PopupMenuItem,

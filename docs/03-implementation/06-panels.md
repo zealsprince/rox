@@ -69,13 +69,16 @@ either state, since an empty window has nothing else to do.
 Below Composition the menu runs in three headed parts. Built-in Panels holds the
 catalog's groups. Add-on Panels holds Plugins and Renderers and shows only while one of
 them does (`MenuEntry::AddonSection`, `addons_show`). Saved holds Presets. Renderers shows
-once a renderer is installed. Its first row, Empty Renderer Panel, opens a renderer panel
-with nothing picked, the way to reach a renderer that isn't approved yet through its own
-consent card. A row follows for each renderer that's approved and switched on, opening a
-panel set to it (`renderer_entries`, `panel_catalog::renderer_preset`). The renderer panel
-leaves Visualizers in the menus and the empty window's list (`VISUALIZERS_IN_MENUS`,
-`panel_catalog::menu_sections`) and stays there in Add Panel, a composite's slot picker and
-New Window from Panel. The macOS bar draws each heading as a separator.
+once a renderer is approved and switched on, with a row for each such renderer that opens a
+panel set to it (`renderer_entries`, `panel_catalog::renderer_preset`). A renderer that
+isn't approved yet is switched on from the Renderers settings page, a canvas's Add Render
+Target or the backdrop, each through its consent card. Add Panel, a composite's slot
+picker, New Window from Panel and the empty window's list carry the same Renderers group,
+and none of them lists the renderer panel under Visualizers (`VISUALIZERS_IN_MENUS`,
+`panel_catalog::menu_sections`, `panel_presets::renderers_submenu`, `renderers_group`). The
+panel kind stays in the catalog, so a saved layout or preset holding one with nothing
+picked restores it, and it offers Pick a Renderer. The macOS bar draws each heading as a
+separator.
 
 The Panels menu's first row opens the Composition window (`composition_window.rs`): the
 window's dock as a tree of splits, tab groups and panels, with arrows to reorder a row,

@@ -50,9 +50,8 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    settings page opens with Reveal Folder, or install a `.roxr` packed from it there. It
    lists on the Renderers page, switched off. The page follows
    the folder while it's open, so a copied folder shows without Rescan.
-2. Add a Renderer panel: an empty window offers one, and in design mode (the toggle at
-   the left end of the menubar) the Panels menu lists it as Empty Renderer Panel under Add-on Panels, Renderers. Press Pick a Renderer and pick Bars, marked "switched off". Its enable
-   card comes up over the window: its banner says it runs in the sandbox, and its rows
+2. Switch Bars on with its switch on the Renderers page. Its enable
+   card comes up over the settings window: its banner says it runs in the sandbox, and its rows
    say Bars draws in a Renderer panel, a render target on a canvas, or the backdrop
    behind the panels, and gets the music's signals and the playing position, the pointer
    while it's over its picture, the colours of the current theme, since its manifest
@@ -60,8 +59,9 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    asks for the spectrum too, and the playing track's tags, which it asks for as well. A
    click on Switch On
    approves exactly the files in the
-   package and switches it on, as the switch on the Renderers page does, and the panel
-   starts it.
+   package and switches it on. Bars then lists under Renderers in an empty window's panel
+   list, in Add Panel, and in design mode (the toggle at the left end of the menubar) in
+   the Panels menu under Add-on Panels, and each opens a Renderer panel running it.
 3. Or on a canvas: with design mode on, right-click empty stage, or press the
    plus in the canvas inspector's header, and pick Add Render Target > Bars
    (`open_add_menu`, `rox/src/panels/canvas.rs`). The same card comes up for a renderer
@@ -637,7 +637,7 @@ it's off the surface, and the renderer gets `leave`.
 
 ## The Renderer panel
 
-A Renderer panel shows one renderer filling a panel: add it from Visualizers, dock it,
+A Renderer panel shows one renderer filling a panel: add it from Renderers, dock it,
 tab it, pop it out (`RendererPanel`, `rox/src/panels/renderer.rs`). It runs the same
 session as a canvas target (`Shown`, `Target` and `Reading`, `rox/src/canvas/target.rs`),
 so everything above holds for it: the gate, the frame paths, the grants, the signals, the

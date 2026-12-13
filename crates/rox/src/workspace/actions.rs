@@ -403,11 +403,13 @@ pub(super) fn run_menu_command(command: &str, cx: &mut App) {
             }
         }
 
-        // An empty name opens a renderer panel with nothing picked.
-        "renderer-panel" => {
-            let id = (!name.is_empty()).then_some(name);
+        "renderer-panel" | "renderer-panel-window" => {
+            let target = match kind {
+                "renderer-panel" => PanelTarget::Open,
+                _ => PanelTarget::NewWindow,
+            };
             with_front_workspace(cx, move |ws, window, cx| {
-                ws.run_renderer_panel(id.as_deref(), window, cx)
+                ws.run_renderer_panel(&name, target, window, cx)
             });
         }
 

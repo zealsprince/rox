@@ -2182,7 +2182,6 @@ menu-console = コンソール
 menu-design-mode = デザインモード
 menu-discussions = ディスカッション
 menu-empty-window = 空のウィンドウ
-menu-renderer-empty = 空のレンダラーパネル
 menu-equalizer = イコライザー
 menu-exit = 終了
 menu-fill-sort-names = ソート名を取得...

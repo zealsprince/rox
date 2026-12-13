@@ -2275,7 +2275,6 @@ menu-console = Консоль
 menu-design-mode = Режим дизайна
 menu-discussions = Обсуждения
 menu-empty-window = Пустое окно
-menu-renderer-empty = Пустая панель рендерера
 menu-equalizer = Эквалайзер
 menu-exit = Выход
 menu-fill-sort-names = Заполнить имена для сортировки...

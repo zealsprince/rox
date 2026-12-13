@@ -124,13 +124,7 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
         MenuEntry::RenderersSubmenu { .. } if !renderers_show() => Vec::new(),
         MenuEntry::RenderersSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(*label),
-            items: renderer_entries()
-                .into_iter()
-                .map(|entry| {
-                    let command = format!("renderer-panel:{}", entry.id.unwrap_or_default());
-                    gpui::MenuItem::action(entry.label, MenuCommand { command })
-                })
-                .collect(),
+            items: renderer_items(PanelTarget::Open),
         })],
     }
 }
@@ -338,6 +332,21 @@ fn plugin_items(target: PanelTarget) -> Vec<gpui::MenuItem> {
 }
 
 #[cfg(target_os = "macos")]
+fn renderer_items(target: PanelTarget) -> Vec<gpui::MenuItem> {
+    let kind = match target {
+        PanelTarget::Open => "renderer-panel",
+        PanelTarget::NewWindow => "renderer-panel-window",
+    };
+    renderer_entries()
+        .into_iter()
+        .map(|entry| {
+            let command = format!("{kind}:{}", entry.id);
+            gpui::MenuItem::action(entry.label, MenuCommand { command })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
 fn preset_items(target: PanelTarget) -> Vec<gpui::MenuItem> {
     let presets = crate::panel_presets::saved();
     if presets.is_empty() {
@@ -372,7 +381,7 @@ fn panel_window_items() -> Vec<gpui::MenuItem> {
             items: preset_items(PanelTarget::NewWindow),
         }));
     }
-    for section in catalog::sections() {
+    for section in catalog::menu_sections() {
         let rows: Vec<gpui::MenuItem> = section
             .panels
             .iter()
@@ -397,6 +406,12 @@ fn panel_window_items() -> Vec<gpui::MenuItem> {
         items.push(gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(catalog::PLUGINS_LABEL),
             items: plugin_items(PanelTarget::NewWindow),
+        }));
+    }
+    if renderers_show() {
+        items.push(gpui::MenuItem::submenu(gpui::Menu {
+            name: rox_i18n::t!(catalog::RENDERERS_LABEL),
+            items: renderer_items(PanelTarget::NewWindow),
         }));
     }
     items

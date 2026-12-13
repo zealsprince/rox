@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::panel_catalog::PanelDef;
 use crate::workspace::menubar::{
-    NavRow, NavSlot, menu_entry_rows, nav_lit, nav_row_at, plugins_group, step_index, step_menu,
-    subgroup_rows, submenu_rows,
+    NavRow, NavSlot, menu_entry_rows, nav_lit, nav_row_at, plugins_group, renderers_group,
+    step_index, step_menu, subgroup_rows, submenu_rows,
 };
 use crate::workspace::{
     LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem, PanelTarget, PluginPanel,
@@ -775,7 +775,7 @@ impl MenuPanel {
                 d.child(
                     flyout.children(renderer_entries().into_iter().enumerate().map(
                         |(row, entry)| {
-                            self.renderer_panel_row(entry, cx)
+                            self.renderer_panel_row(entry, PanelTarget::Open, cx)
                                 .when(self.nav_on_sub(row), nav_lit)
                         },
                     )),
@@ -783,7 +783,12 @@ impl MenuPanel {
             })
     }
 
-    fn renderer_panel_row(&self, entry: RendererEntry, cx: &mut Context<Self>) -> Div {
+    fn renderer_panel_row(
+        &self,
+        entry: RendererEntry,
+        target: PanelTarget,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = entry.id;
         row()
             .on_mouse_down(
@@ -793,9 +798,7 @@ impl MenuPanel {
                     let Some(ws) = this.workspace.upgrade() else {
                         return;
                     };
-                    ws.update(cx, |ws, cx| {
-                        ws.run_renderer_panel(id.as_deref(), window, cx)
-                    });
+                    ws.update(cx, |ws, cx| ws.run_renderer_panel(&id, target, window, cx));
                 }),
             )
             .child(icon(crate::panel_catalog::RENDERERS_ICON))
@@ -835,7 +838,7 @@ impl MenuPanel {
                         cx,
                     ));
                 }
-                for (i, section) in crate::panel_catalog::sections().enumerate() {
+                for (i, section) in crate::panel_catalog::menu_sections().enumerate() {
                     let rows = section
                         .panels
                         .iter()
@@ -867,6 +870,25 @@ impl MenuPanel {
                         group,
                         crate::panel_catalog::PLUGINS_LABEL,
                         crate::panel_catalog::PLUGINS_ICON,
+                        rows,
+                        cx,
+                    ));
+                }
+                let renderers = renderer_entries();
+                if !renderers.is_empty() {
+                    let group = renderers_group();
+                    let rows = renderers
+                        .into_iter()
+                        .enumerate()
+                        .map(|(row, entry)| {
+                            self.renderer_panel_row(entry, PanelTarget::NewWindow, cx)
+                                .when(self.nav_in_group(group, row), nav_lit)
+                        })
+                        .collect();
+                    flyout = flyout.child(self.panel_window_group(
+                        group,
+                        crate::panel_catalog::RENDERERS_LABEL,
+                        crate::panel_catalog::RENDERERS_ICON,
                         rows,
                         cx,
                     ));

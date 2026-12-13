@@ -189,7 +189,7 @@ impl Workspace {
                                 catalog::RENDERERS_ICON,
                                 false,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.run_renderer_panel(id.as_deref(), window, cx);
+                                    this.run_renderer_panel(&id, PanelTarget::Open, window, cx);
                                 }),
                             )
                         })

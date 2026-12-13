@@ -2272,7 +2272,6 @@ menu-console = Console
 menu-design-mode = Mode conception
 menu-discussions = Discussions
 menu-empty-window = Fenêtre vide
-menu-renderer-empty = Panneau de rendu vide
 menu-equalizer = Égaliseur
 menu-exit = Quitter
 menu-fill-sort-names = Remplir les noms de tri...

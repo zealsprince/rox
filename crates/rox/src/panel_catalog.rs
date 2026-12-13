@@ -621,19 +621,14 @@ static CATALOGUE_BARE: PanelSection = PanelSection {
     },
 };
 
-/// The menus list the renderer panel under Renderers, beside Plugins, so their Visualizers ends
-/// before it. It stays in VISUALIZERS for the pickers that add a panel to a dock or a composite.
+/// Every list of panels offers a renderer panel under Renderers instead, one already set to each
+/// ready renderer. It stays in VISUALIZERS so a saved layout or preset still restores one.
 pub(crate) static VISUALIZERS_IN_MENUS: PanelSection = PanelSection {
     group: VISUALIZERS.group,
     panels: match VISUALIZERS.panels.split_last() {
         Some((_, rest)) => rest,
         None => &[],
     },
-};
-
-pub(crate) static RENDERER_PANEL: &[PanelDef] = match VISUALIZERS.panels.split_last() {
-    Some((last, _)) => std::slice::from_ref(last),
-    None => &[],
 };
 
 pub(crate) fn live(section: &'static PanelSection) -> &'static PanelSection {
@@ -669,7 +664,8 @@ pub(crate) fn sections() -> impl Iterator<Item = &'static PanelSection> {
     CATALOG.iter().copied().map(live)
 }
 
-/// The catalog as the menus and the launcher list it, the renderer panel left to Renderers.
+/// The catalog as the menus, the launcher and the Add Panel pickers list it, the renderer panel
+/// left to Renderers.
 pub(crate) fn menu_sections() -> impl Iterator<Item = &'static PanelSection> {
     sections().map(|section| match std::ptr::eq(section, &VISUALIZERS) {
         true => &VISUALIZERS_IN_MENUS,
@@ -1056,10 +1052,12 @@ mod tests {
     }
 
     #[test]
-    fn the_menus_list_the_renderer_panel_on_its_own() {
-        assert_eq!(RENDERER_PANEL.len(), 1);
-        assert_eq!(RENDERER_PANEL[0].name, "renderer");
-        assert!(VISUALIZERS.panels.iter().any(|def| def.name == "renderer"));
+    fn only_renderers_lists_the_renderer_panel_but_a_saved_one_restores() {
+        assert_eq!(
+            VISUALIZERS.panels.last().map(|def| def.name),
+            Some("renderer")
+        );
+        assert!(def_for("renderer").is_some());
 
         let in_menus: Vec<&str> = menu_sections()
             .flat_map(|section| section.panels.iter().map(|def| def.name))

@@ -2260,7 +2260,6 @@ menu-console = Consola
 menu-design-mode = Modo de diseño
 menu-discussions = Debates
 menu-empty-window = Ventana vacía
-menu-renderer-empty = Panel de renderizador vacío
 menu-equalizer = Ecualizador
 menu-exit = Salir
 menu-fill-sort-names = Rellenar los nombres de ordenación...

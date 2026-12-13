@@ -884,7 +884,7 @@ pub fn pick_items_at(
     if let Some(dock) = dock.clone() {
         menu = crate::panel_presets::pick_submenu(menu, dock, level, window, cx, on_pick.clone());
     }
-    for section in catalog::sections() {
+    for section in catalog::menu_sections() {
         let disabled = catalog::is_arrangement(section) && !nests_at(level);
         match section.group {
             None => {
@@ -930,7 +930,15 @@ pub fn pick_items_at(
     }
 
     if let Some(dock) = dock {
-        menu = crate::panel_presets::plugins_submenu(menu, dock, level, window, cx, on_pick);
+        menu = crate::panel_presets::plugins_submenu(
+            menu,
+            dock.clone(),
+            level,
+            window,
+            cx,
+            on_pick.clone(),
+        );
+        menu = crate::panel_presets::renderers_submenu(menu, dock, level, window, cx, on_pick);
     }
     menu
 }

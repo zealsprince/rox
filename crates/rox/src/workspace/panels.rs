@@ -54,7 +54,7 @@ pub(crate) fn add_panel_submenu(
                 cx,
             );
         };
-        for section in catalog::sections() {
+        for section in catalog::menu_sections() {
             match section.group {
                 None => {
                     for def in section.panels {
@@ -85,7 +85,15 @@ pub(crate) fn add_panel_submenu(
                 }
             }
         }
-        panel_presets::plugins_submenu(menu, dock.clone(), 0, window, cx, add_plugin_panel)
+        let menu = panel_presets::plugins_submenu(
+            menu,
+            dock.clone(),
+            0,
+            window,
+            cx,
+            add_plugin_panel.clone(),
+        );
+        panel_presets::renderers_submenu(menu, dock.clone(), 0, window, cx, add_plugin_panel)
     });
     menu.separator().item(
         gpui_component::menu::PopupMenuItem::submenu(
@@ -293,17 +301,12 @@ impl Workspace {
 
     pub(crate) fn run_renderer_panel(
         &mut self,
-        id: Option<&str>,
+        id: &str,
+        target: PanelTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match (id, catalog::RENDERER_PANEL.first()) {
-            (Some(id), _) => {
-                self.place_preset(&catalog::renderer_preset(id), PanelTarget::Open, window, cx)
-            }
-            (None, Some(def)) => self.run(MenuAction::OpenPanel(def), window, cx),
-            (None, None) => {}
-        }
+        self.place_preset(&catalog::renderer_preset(id), target, window, cx);
     }
 
     fn place_preset(

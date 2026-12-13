@@ -2298,7 +2298,6 @@ menu-console = Console
 menu-design-mode = Design Mode
 menu-discussions = Discussions
 menu-empty-window = Empty Window
-menu-renderer-empty = Empty Renderer Panel
 menu-equalizer = Equalizer
 menu-exit = Exit
 menu-fill-sort-names = Fill Sort Names...

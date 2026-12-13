@@ -407,7 +407,7 @@ pub(crate) fn plugins_show() -> bool {
 }
 
 pub(crate) fn renderers_show() -> bool {
-    !rox_services::renderers::all().is_empty()
+    !renderer_entries().is_empty()
 }
 
 pub(crate) fn addons_show() -> bool {
@@ -512,10 +512,8 @@ pub(crate) fn plugin_panels() -> Vec<PluginPanel> {
         .collect()
 }
 
-/// A row under Renderers. `id` is None for the first, which opens a renderer panel with nothing
-/// picked, so a renderer that isn't approved yet is reached through its own consent card.
 pub(crate) struct RendererEntry {
-    pub(crate) id: Option<String>,
+    pub(crate) id: String,
     pub(crate) label: SharedString,
 }
 
@@ -526,24 +524,21 @@ pub(crate) fn renderer_entries() -> Vec<RendererEntry> {
 }
 
 /// Like Plugins, which lists only a plugin that runs, a renderer is listed once it's approved
-/// and switched on. Choosing it never asks for either.
+/// and switched on. Choosing it never asks for either: an unapproved renderer is switched on
+/// from the Renderers settings page, a canvas's render target or the backdrop, each through
+/// its consent card.
 fn listed_renderers(
     installed: &[rox_services::renderers::Renderer],
     ready: impl Fn(&str) -> bool,
 ) -> Vec<RendererEntry> {
-    let unset = RendererEntry {
-        id: None,
-        label: rox_i18n::t!("menu-renderer-empty"),
-    };
-    let ready = installed
+    installed
         .iter()
         .filter(|renderer| ready(&renderer.id))
         .map(|renderer| RendererEntry {
-            id: Some(renderer.id.clone()),
+            id: renderer.id.clone(),
             label: crate::canvas::target::renderer_label(renderer).into(),
-        });
-
-    std::iter::once(unset).chain(ready).collect()
+        })
+        .collect()
 }
 
 pub(crate) fn menu_item_display(
@@ -657,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn renderers_lists_only_the_ready_ones_after_an_unset_panel() {
+    fn renderers_lists_only_the_ready_ones() {
         let installed = [
             renderer("plasma", "Plasma"),
             renderer("bars", ""),
@@ -665,13 +660,10 @@ mod tests {
         ];
         let entries = listed_renderers(&installed, |id| id != "new");
 
-        let ids: Vec<Option<&str>> = entries.iter().map(|entry| entry.id.as_deref()).collect();
-        assert_eq!(ids, [None, Some("plasma"), Some("bars")]);
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["plasma", "bars"]);
 
-        let labels: Vec<&str> = entries[1..]
-            .iter()
-            .map(|entry| entry.label.as_ref())
-            .collect();
+        let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_ref()).collect();
         assert_eq!(
             labels,
             ["Plasma", "bars package"],
@@ -680,11 +672,8 @@ mod tests {
     }
 
     #[test]
-    fn with_none_ready_renderers_still_opens_an_unset_panel() {
-        let entries = listed_renderers(&[renderer("new", "New")], |_| false);
-
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].id.is_none());
+    fn with_none_ready_renderers_lists_nothing() {
+        assert!(listed_renderers(&[renderer("new", "New")], |_| false).is_empty());
     }
 
     #[test]

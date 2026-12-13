@@ -1526,6 +1526,9 @@ A plugin with nothing declared is one entry; one with declared panels branches.
 | The macOS menu bar | Plugins > plugin, or Plugins > plugin > entry | `plugin_items`, `workspace/native_menu.rs` |
 | An empty window's panel list | a Plugins section of single-entry plugins, and a section per branching one | `workspace.rs` |
 
+Renderers follow Plugins in each of these, one row per renderer that's approved and switched
+on (`renderer_entries`, `panel_presets::renderers_submenu`, `renderers_group`).
+
 The hand-built flyouts go two levels deep and number their rows for the keyboard, so
 there a branching plugin's entries sit in the one run instead of nesting a third level
 (`plugin_panels`). A pick resolves the entry again by plugin and key (`plugin_preset`),

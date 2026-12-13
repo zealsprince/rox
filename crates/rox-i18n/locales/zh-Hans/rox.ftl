@@ -2182,7 +2182,6 @@ menu-console = 控制台
 menu-design-mode = 设计模式
 menu-discussions = 讨论
 menu-empty-window = 空窗口
-menu-renderer-empty = 空渲染器面板
 menu-equalizer = 均衡器
 menu-exit = 退出
 menu-fill-sort-names = 填充排序名称…

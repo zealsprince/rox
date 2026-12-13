@@ -20,6 +20,16 @@ use crate::preset_browser::PresetHost;
 
 pub type Rebuilt = Box<dyn FnOnce(Arc<dyn PanelView>, &mut App)>;
 
+/// The panel, whether it's locked, and the tab group it sits in.
+pub type ReplaceItem = fn(
+    PopupMenu,
+    Arc<dyn PanelView>,
+    bool,
+    Option<WeakEntity<TabPanel>>,
+    &mut Window,
+    &mut App,
+) -> PopupMenu;
+
 #[derive(Clone, Debug)]
 pub struct PresetApply {
     pub state: PanelPreset,
@@ -70,8 +80,8 @@ pub struct Openers {
         fn(PopupMenu, EntityId, Option<WeakEntity<TabPanel>>, &mut Window, &mut App) -> PopupMenu,
     pub preset_sources: fn(&str) -> Vec<PresetEntry>,
     pub apply_panel_preset: fn(Arc<dyn PanelView>, PresetApply, AppState, Rebuilt, &mut App),
-    pub host_settings_item: fn(PopupMenu, EntityId, &App) -> PopupMenu,
     pub host_items: fn(PopupMenu, EntityId, &mut Window, &mut App) -> PopupMenu,
+    pub replace_item: ReplaceItem,
     pub hosted_by_composite: fn(EntityId, &App) -> bool,
     pub close_hosted: fn(EntityId, &mut Window, &mut App) -> bool,
     pub release_hosted: fn(EntityId, &mut Window, &mut App) -> bool,
@@ -281,13 +291,6 @@ pub fn add_panel_submenu(
     }
 }
 
-pub fn host_settings_item(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMenu {
-    match openers("the host settings row") {
-        Some(openers) => (openers.host_settings_item)(menu, child, cx),
-        None => menu,
-    }
-}
-
 pub fn host_items(
     menu: PopupMenu,
     child: EntityId,
@@ -296,6 +299,20 @@ pub fn host_items(
 ) -> PopupMenu {
     match openers("the hosted panel's rows") {
         Some(openers) => (openers.host_items)(menu, child, window, cx),
+        None => menu,
+    }
+}
+
+pub fn replace_item(
+    menu: PopupMenu,
+    panel: Arc<dyn PanelView>,
+    locked: bool,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    match openers("the Replace flyout") {
+        Some(openers) => (openers.replace_item)(menu, panel, locked, tab_panel, window, cx),
         None => menu,
     }
 }

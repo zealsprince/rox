@@ -121,7 +121,6 @@ route-create-signal = Створити новий сигнал
 ## Panel settings window
 panel-settings = Налаштування панелі
 panel-settings-window-title = rox - Налаштування: { $panel }
-panel-menu-label = Панель
 panel-save-as-preset = Зберегти як пресет
 panel-save-preset-window-title = rox - Зберегти як пресет: { $panel }
 panel-rename = Перейменувати
@@ -4914,7 +4913,13 @@ composite-move-left = Пересунути ліворуч
 composite-move-right = Пересунути праворуч
 composite-remove = Прибрати
 composite-replace = Замінити
-composite-replace-panel = Замінити панель
+composite-replace-title = Замінити «{ $panel }»?
+composite-replace-body = { $count ->
+    [one] { $count } панель всередині буде прибрано разом із нею.
+    [few] { $count } панелі всередині буде прибрано разом із нею.
+    [many] { $count } панелей всередині буде прибрано разом із нею.
+   *[other] { $count } панелі всередині буде прибрано разом із нею.
+}
 composite-remove-from = Прибрати з «{ $host }»
 composite-slot-main = Основна панель: { $panel }
 composite-nesting-limit = Розстановки вкладаються не глибше { $limit } рівнів

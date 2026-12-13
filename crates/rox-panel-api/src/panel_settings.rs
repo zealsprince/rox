@@ -321,22 +321,20 @@ impl<P: PanelSettings> SettingsTarget for WeakEntity<P> {
     }
 }
 
-pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, cx: &App) -> PopupMenu {
-    settings_row(menu, target(panel), panel.clone().into(), cx)
+pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, _cx: &App) -> PopupMenu {
+    settings_row(menu, target(panel), panel.clone().into())
 }
 
 // The target is weak, so `keep` is what holds the panel alive for as long as the menu is.
-fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity, cx: &App) -> PopupMenu {
-    let child = panel.entity_id();
-    let menu = menu.item(
+fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
+    menu.item(
         PopupMenuItem::new(rox_i18n::t!("panel-settings"))
             .icon(Icon::default().path(icons::SETTINGS))
             .on_click(move |_, _, cx| {
                 let _ = &keep;
                 open_target(panel.clone(), cx);
             }),
-    );
-    crate::openers::host_settings_item(menu, child, cx)
+    )
 }
 
 /// Where the Behavior page is among the shared pages that lead the nav.
@@ -882,25 +880,67 @@ struct OpenRenames(HashMap<EntityId, WindowHandle<Root>>);
 
 impl Global for OpenRenames {}
 
+/// What a panel's menu shows of it. Taken from the panel itself, which is leased while its
+/// menu builds.
+#[derive(Clone)]
+pub struct MenuHead {
+    name: SharedString,
+    locked: bool,
+}
+
+impl MenuHead {
+    pub fn of<P: PanelSettings>(panel: &P, cx: &App) -> MenuHead {
+        let name = panel
+            .custom_title()
+            .map(str::to_owned)
+            .unwrap_or_else(|| panel::display_name(panel.panel_name()));
+
+        MenuHead {
+            name: name.into(),
+            locked: panel.locked(cx),
+        }
+    }
+}
+
 pub fn rename_item<P: PanelSettings>(
     menu: PopupMenu,
     panel: &Entity<P>,
+    this: &P,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let head = MenuHead::of(this, cx);
+    rename_item_with(menu, panel, head, tab_panel, window, cx)
+}
+
+/// The host's section, then the section headed with the panel's own name.
+pub fn rename_item_with<P: PanelSettings>(
+    menu: PopupMenu,
+    panel: &Entity<P>,
+    head: MenuHead,
     tab_panel: Option<WeakEntity<TabPanel>>,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
     if !settings::design_mode() {
-        return menu.separator().label(rox_i18n::t!("panel-menu-label"));
+        let menu = crate::openers::host_items(menu, panel.entity_id(), window, cx);
+        return menu.separator().label(head.name);
     }
-    let menu = crate::openers::add_panel_submenu(menu, panel.entity_id(), tab_panel, window, cx);
-    let menu = crate::openers::host_items(menu, panel.entity_id(), window, cx);
-    rename_rows(menu, target(panel), panel.clone().into())
+
+    let id = panel.entity_id();
+    let menu = crate::openers::add_panel_submenu(menu, id, tab_panel.clone(), window, cx);
+    let menu = crate::openers::host_items(menu, id, window, cx);
+    let menu = rename_rows(menu, head.name, target(panel), panel.clone().into());
+
+    let view: Arc<dyn PanelView> = Arc::new(panel.clone());
+    crate::openers::replace_item(menu, view, head.locked, tab_panel, window, cx)
 }
 
-fn rename_rows(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
+fn rename_rows(menu: PopupMenu, name: SharedString, panel: Target, keep: AnyEntity) -> PopupMenu {
     let (saving, kept) = (panel.clone(), keep.clone());
     menu.separator()
-        .label(rox_i18n::t!("panel-menu-label"))
+        .label(name)
         .item(
             PopupMenuItem::new(rox_i18n::t!("panel-save-as-preset"))
                 .icon(Icon::default().path(icons::DOWNLOAD))

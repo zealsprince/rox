@@ -999,6 +999,10 @@ impl Workspace {
         &self.dock
     }
 
+    pub(crate) fn app_state(&self) -> &AppState {
+        &self.state
+    }
+
     pub(crate) fn docks(&self, cx: &App) -> Vec<Entity<DockArea>> {
         fn hosted(node: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Entity<DockArea>>) {
             let view = node.view();

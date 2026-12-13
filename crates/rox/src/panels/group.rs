@@ -640,8 +640,14 @@ impl Panel for GroupPanel {
             menu
         };
 
-        let menu =
-            panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
+        let menu = panel_settings::rename_item(
+            menu,
+            &cx.entity(),
+            self,
+            self.tab_panel.clone(),
+            window,
+            cx,
+        );
         let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
         panel::popout_item(
             menu,

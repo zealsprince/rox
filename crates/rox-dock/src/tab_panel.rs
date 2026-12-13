@@ -368,6 +368,46 @@ impl TabPanel {
         cx.notify();
     }
 
+    /// Puts `new` in `old`'s place, shown if `old` was. `old` leaves unrecorded, so Undo
+    /// doesn't bring it back.
+    pub fn replace_panel(
+        &mut self,
+        old: EntityId,
+        new: Arc<dyn PanelView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ix) = self.panels.iter().position(|p| p.view().entity_id() == old) else {
+            return false;
+        };
+        if self
+            .panels
+            .iter()
+            .any(|p| p.view().entity_id() == new.view().entity_id())
+        {
+            return false;
+        }
+
+        let showing = ix == self.active_ix;
+        let had_focus = self.panels[ix]
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let gone = std::mem::replace(&mut self.panels[ix], new.clone());
+        gone.on_removed(window, cx);
+        new.on_added_to(cx.entity().downgrade(), window, cx);
+
+        if showing {
+            new.set_active(true, window, cx);
+            if had_focus {
+                self.focus_active_panel(window, cx);
+            }
+        }
+
+        cx.emit(PanelEvent::LayoutChanged);
+        cx.notify();
+        true
+    }
+
     /// Looser than upstream, which refused a section's last panel: the View menu recovers an empty
     /// center.
     fn can_close_panel(&self, panel: &Arc<dyn PanelView>, cx: &App) -> bool {

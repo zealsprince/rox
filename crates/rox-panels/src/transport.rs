@@ -97,6 +97,7 @@ macro_rules! transport_panel {
                 let menu = panel_settings::rename_item(
                     menu,
                     &cx.entity(),
+                    self,
                     self.tab_panel.clone(),
                     _window,
                     cx,

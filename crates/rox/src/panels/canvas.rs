@@ -2319,6 +2319,7 @@ impl CanvasPanel {
         });
 
         let (panel, tab_panel, state) = (cx.entity(), self.tab_panel.clone(), self.state.clone());
+        let head = panel_settings::MenuHead::of(self, cx);
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             let menu = menu
                 .item(
@@ -2358,7 +2359,7 @@ impl CanvasPanel {
                 PopupMenuItem::submenu(rox_i18n::t!("canvas-add-objects"), object_menu)
                     .icon(Icon::default().path(icons::BOOKMARK)),
             );
-            panel_tail(menu, &panel, tab_panel, state, window, cx)
+            panel_tail(menu, &panel, head, tab_panel, state, window, cx)
         });
         self.open_menu(position, menu, window, cx);
     }
@@ -2375,8 +2376,9 @@ impl CanvasPanel {
         }
 
         let (panel, tab_panel, state) = (cx.entity(), self.tab_panel.clone(), self.state.clone());
+        let head = panel_settings::MenuHead::of(self, cx);
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-            panel_tail(menu, &panel, tab_panel, state, window, cx)
+            panel_tail(menu, &panel, head, tab_panel, state, window, cx)
         });
         self.open_menu(event.position, menu, window, cx);
     }
@@ -3393,6 +3395,7 @@ impl Panel for CanvasPanel {
         panel_tail(
             menu,
             &cx.entity(),
+            panel_settings::MenuHead::of(self, cx),
             self.tab_panel.clone(),
             self.state.clone(),
             window,
@@ -3404,12 +3407,13 @@ impl Panel for CanvasPanel {
 fn panel_tail(
     menu: PopupMenu,
     panel: &Entity<CanvasPanel>,
+    head: panel_settings::MenuHead,
     tab_panel: Option<WeakEntity<TabPanel>>,
     state: AppState,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
-    let menu = panel_settings::rename_item(menu, panel, tab_panel.clone(), window, cx);
+    let menu = panel_settings::rename_item_with(menu, panel, head, tab_panel.clone(), window, cx);
     let menu = panel_settings::settings_item(menu, panel, cx);
     panel::popout_item(menu, panel, tab_panel, state, window)
 }

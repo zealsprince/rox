@@ -119,7 +119,6 @@ route-create-signal = シグナルを新規作成
 ## Panel settings window
 panel-settings = パネル設定
 panel-settings-window-title = rox - { $panel } の設定
-panel-menu-label = パネル
 panel-save-as-preset = プリセットとして保存
 panel-save-preset-window-title = rox - { $panel } をプリセットとして保存
 panel-rename = 名前を変更
@@ -4668,7 +4667,10 @@ composite-move-left = 左へ移動
 composite-move-right = 右へ移動
 composite-remove = 削除
 composite-replace = 差し替え
-composite-replace-panel = パネルを差し替え
+composite-replace-title = 「{ $panel }」を差し替えますか？
+composite-replace-body = { $count ->
+   *[other] 中にある { $count } 個のパネルも一緒に削除されます。
+}
 composite-remove-from = { $host } から削除
 composite-slot-main = メインパネル: { $panel }
 composite-nesting-limit = 配置の入れ子は { $limit } 段までです

@@ -118,7 +118,6 @@ route-create-signal = 新建信号
 ## Panel settings window
 panel-settings = 面板设置
 panel-settings-window-title = rox - { $panel } 设置
-panel-menu-label = 面板
 panel-save-as-preset = 存为预设
 panel-save-preset-window-title = rox - 把 { $panel } 存为预设
 panel-rename = 重命名
@@ -4667,7 +4666,10 @@ composite-move-left = 左移
 composite-move-right = 右移
 composite-remove = 移除
 composite-replace = 替换
-composite-replace-panel = 替换面板
+composite-replace-title = 替换“{ $panel }”？
+composite-replace-body = { $count ->
+   *[other] 其中的 { $count } 个面板会一起移除。
+}
 composite-remove-from = 从 { $host } 移除
 composite-slot-main = 主面板：{ $panel }
 composite-nesting-limit = 排布最多嵌套 { $limit } 层

@@ -355,9 +355,14 @@ pub fn report_hosted<'a, P: Hosting>(
         return;
     }
     let me = cx.entity().entity_id();
+    // A renamed host is stale too: its menu section is headed with the label.
     let stale = |hosts: &Hosts| {
-        kids.iter()
-            .any(|(id, _)| hosts.0.get(id).map(|h| h.id) != Some(me))
+        kids.iter().any(|(id, _)| {
+            hosts
+                .0
+                .get(id)
+                .is_none_or(|h| h.id != me || h.label.as_str() != label)
+        })
     };
     if !cx.try_global::<Hosts>().is_none_or(stale) {
         note_locks(&kids, cx);
@@ -494,68 +499,166 @@ pub fn release_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> boo
     remove_hosted(child, Leaving::Moved, window, cx)
 }
 
-/// Built while the hosted panel is leased for its own menu, so nothing here may read it.
+/// The host's section of a hosted panel's menu. Built while the hosted panel is leased for its
+/// own menu, so nothing here may read it.
 pub fn host_items(
     menu: PopupMenu,
     child: EntityId,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
-    let Some((label, host_id, source)) = movable_host(child, cx) else {
-        return menu;
-    };
-    let Some((state, workspace)) = source(cx) else {
-        return menu;
-    };
-
-    let picker = PopupMenu::build(window, cx, move |menu, window, cx| {
-        pick_items(
-            menu,
-            state.clone(),
-            workspace.clone(),
-            host_id,
-            window,
-            cx,
-            move |panel, _, cx| {
-                replace_hosted(child, panel, cx);
-            },
-        )
-    });
-
-    menu.separator()
-        .label(label.clone())
-        .item(
-            PopupMenuItem::submenu(rox_i18n::t!("composite-replace-panel"), picker)
-                .icon(Icon::default().path(icons::REFRESH_CW)),
-        )
-        .item(
-            PopupMenuItem::new(rox_i18n::t!(
-                "composite-remove-from",
-                host = label.to_string()
-            ))
-            .icon(Icon::default().path(icons::CLOSE))
-            .on_click(move |_, window, cx| {
-                close_hosted(child, window, cx);
-            }),
-        )
-}
-
-pub fn host_settings_item(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMenu {
     let Some(host) = cx
         .try_global::<Hosts>()
         .and_then(|hosts| hosts.0.get(&child))
     else {
         return menu;
     };
-    let open = host.open.clone();
-    menu.item(
+    let (label, open, locked) = (host.label.clone(), host.open.clone(), host.locked);
+
+    let menu = menu.separator().label(label.clone()).item(
         PopupMenuItem::new(rox_i18n::t!(
             "composite-host-settings",
-            host = host.label.to_string()
+            host = label.to_string()
         ))
         .icon(Icon::default().path(icons::LAYOUT_DASHBOARD))
         .on_click(move |_, _, cx| open(cx)),
+    );
+    if !settings::design_mode() || locked {
+        return menu;
+    }
+
+    menu.item(
+        PopupMenuItem::new(rox_i18n::t!(
+            "composite-remove-from",
+            host = label.to_string()
+        ))
+        .icon(Icon::default().path(icons::CLOSE))
+        .on_click(move |_, window, cx| {
+            close_hosted(child, window, cx);
+        }),
     )
+}
+
+/// Replace in a panel's own section: swaps the panel for a pick, in its slot or at its tab.
+/// Built while the panel is leased for its own menu, so nothing here may read it.
+pub fn replace_item(
+    menu: PopupMenu,
+    panel: Arc<dyn PanelView>,
+    locked: bool,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    if locked {
+        return menu;
+    }
+
+    let id = panel.view().entity_id();
+    let hosted = hosts(id, cx);
+    let found = if hosted {
+        movable_host(id, cx).and_then(|(_, _, source)| source(cx))
+    } else {
+        // A lone pop-out has no tab group, so there's no place to swap into.
+        tab_panel.as_ref().and_then(|_| {
+            let workspace = crate::workspace::workspace_for_window(window, cx)?;
+            let state = workspace.upgrade()?.read(cx).app_state().clone();
+            Some((state, workspace))
+        })
+    };
+    let Some((state, workspace)) = found else {
+        return menu;
+    };
+
+    let swap = move |new: Arc<dyn PanelView>, window: &mut Window, cx: &mut App| {
+        if hosted {
+            replace_hosted(id, new, cx);
+            return;
+        }
+        if let Some(tabs) = tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
+            tabs.update(cx, |tabs, cx| tabs.replace_panel(id, new, window, cx));
+        }
+    };
+    let on_pick = move |new: Arc<dyn PanelView>, window: &mut Window, cx: &mut App| {
+        let held = held_count(&panel, cx);
+        if held == 0 {
+            swap(new, window, cx);
+            return;
+        }
+
+        let handle = window.window_handle();
+        let swap = swap.clone();
+        let name = panel
+            .tab_name(cx)
+            .unwrap_or_else(|| rox_panel_kit::display_name(panel.panel_name(cx)).into());
+        rox_panel_api::openers::confirm(
+            rox_panel_api::openers::Confirm {
+                title: rox_i18n::t!("composite-replace-title", panel = name.to_string()),
+                body: rox_i18n::t!("composite-replace-body", count = held),
+                yes: rox_i18n::t!("composite-replace"),
+                // Deferred: the confirm runs inside its own window's update.
+                run: Box::new(move |cx| {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| swap(new, window, cx));
+                    });
+                }),
+            },
+            cx,
+        );
+    };
+
+    let level = level(id, cx);
+    let picker = PopupMenu::build(window, cx, move |menu, window, cx| {
+        pick_items_at(
+            menu,
+            state.clone(),
+            workspace.clone(),
+            level,
+            window,
+            cx,
+            on_pick.clone(),
+        )
+    });
+    menu.item(
+        PopupMenuItem::submenu(rox_i18n::t!("composite-replace"), picker)
+            .icon(Icon::default().path(icons::REFRESH_CW)),
+    )
+}
+
+/// Every panel inside `panel`, down through its arrangements and a canvas's grids.
+fn held_count(panel: &Arc<dyn PanelView>, cx: &App) -> usize {
+    fn under(node: &Arc<dyn PanelView>, cx: &App) -> usize {
+        let view = node.view();
+        if let Ok(stack) = view.clone().downcast::<rox_dock::StackPanel>() {
+            return stack
+                .read(cx)
+                .panels()
+                .iter()
+                .map(|child| under(child, cx))
+                .sum();
+        }
+        if let Ok(tabs) = view.downcast::<TabPanel>() {
+            return tabs
+                .read(cx)
+                .panels()
+                .iter()
+                .map(|child| under(child, cx))
+                .sum();
+        }
+        1 + held_count(node, cx)
+    }
+
+    let in_slots: usize = hosted_children(panel, cx)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|child| 1 + held_count(&child, cx))
+        .sum();
+    let on_grids: usize = hosted_docks(panel, cx)
+        .into_iter()
+        .flatten()
+        .map(|(_, dock)| under(&dock.read(cx).items().view(), cx))
+        .sum();
+    in_slots + on_grids
 }
 
 pub fn dump_slots(slots: &[Slot], cx: &App) -> Vec<PanelState> {
@@ -721,7 +824,7 @@ pub fn hosted_docks(
 }
 
 pub fn pick_items(
-    mut menu: PopupMenu,
+    menu: PopupMenu,
     state: AppState,
     workspace: WeakEntity<Workspace>,
     host: EntityId,
@@ -730,6 +833,19 @@ pub fn pick_items(
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     let level = level(host, cx) + 1;
+    pick_items_at(menu, state, workspace, level, window, cx, on_pick)
+}
+
+/// The picks for a panel that sits `level` arrangements deep.
+pub fn pick_items_at(
+    mut menu: PopupMenu,
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    level: usize,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
     let dock = workspace.upgrade().map(|ws| ws.read(cx).dock().downgrade());
     if let Some(dock) = dock.clone() {
         menu = crate::panel_presets::pick_submenu(menu, dock, level, window, cx, on_pick.clone());

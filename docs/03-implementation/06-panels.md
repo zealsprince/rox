@@ -54,7 +54,7 @@ at the left end of the menubar, the Window menu's Design Mode row, the keymap's
 `rox::ToggleDesignMode`, and the Appearance page's switch. Off, the layout is
 furniture. `TabPanel::is_locked` reports every group locked, so tabs don't drag and
 nothing drops in, and `can_close_panel` refuses every close. A panel's own menu drops
-its Add Panel flyout, Save As Preset, Rename, Duplicate, Pop Out and Close, and a
+its Add Panel flyout, Save As Preset, Rename, Replace, Duplicate, Pop Out and Close, and a
 container hides the controls it floats over its slots.
 
 The menubar's Panels menu only shows while it's on, since every row in it but the first
@@ -818,11 +818,24 @@ button wears the child's catalog icon and names the child in its tooltip and at 
 its menu. A Drawer or Overlay names the slot as well ("Main panel", "Drawer panel") and
 shows a button for each filled slot, whichever one is showing. That menu holds Replace,
 Panel Settings and Remove, plus the moves for a Group or a Slide. The child's own panel
-menu gets a section headed with the arrangement's name, holding Replace Panel and Remove
-from it, which the `host_items` opener adds from `panel_settings::rename_item`. Both reach
-the host through `composite::Hosting` (`replace_child`) and `composite::Slots`
-(`remove_child`). A removal empties a Drawer, Overlay or Group slot and takes a slide out
-of its strip.
+menu gets a section headed with the arrangement's name, holding its Settings and Remove
+from it, which the `host_items` opener adds from `panel_settings::rename_item`. Remove
+shows only in design mode. Both menus reach the host through `composite::Hosting`
+(`replace_child`) and `composite::Slots` (`remove_child`). A removal empties a Drawer,
+Overlay or Group slot and takes a slide out of its strip.
+
+The rows that act on the panel itself sit in a section headed with the name it shows: its
+custom title, or its kind's name (`panel_settings::MenuHead`). The panel is leased while
+its menu builds, so the name comes from the panel's own `dropdown_menu`, which passes
+itself to `rename_item`. In design mode that section holds Replace
+(`composite::replace_item`), which swaps the panel for a pick in place. A hosted panel
+swaps in its slot (`replace_hosted`); a tab swaps at its index in its tab group, shown if
+it was showing (`TabPanel::replace_panel`). The picks are the ones a new panel there would
+get, at the panel's own nesting level. An arrangement that holds panels asks first and
+says how many go with it (the workspace's delete confirm, where Enter cancels). Neither
+swap records the old panel as closed, so it doesn't come back with Undo. A locked panel
+offers no Replace, and neither does a panel alone in a pop-out, which has no tab group to
+swap in.
 
 Close and Pop Out in a child's own menu act on the child. The tab group a child is
 introduced to is the arrangement's, and it never held the child. Close takes the child

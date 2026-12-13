@@ -127,7 +127,6 @@ route-create-signal = Create New Signal
 
 panel-settings = Panel Settings
 panel-settings-window-title = rox - { $panel } settings
-panel-menu-label = Panel
 panel-save-as-preset = Save As Preset
 panel-save-preset-window-title = rox - Save { $panel } as preset
 panel-rename = Rename
@@ -4920,7 +4919,11 @@ composite-move-left = Move Left
 composite-move-right = Move Right
 composite-remove = Remove
 composite-replace = Replace
-composite-replace-panel = Replace Panel
+composite-replace-title = Replace "{ $panel }"?
+composite-replace-body = { $count ->
+    [one] The panel inside it is removed with it.
+   *[other] The { $count } panels inside it are removed with it.
+}
 composite-remove-from = Remove from { $host }
 composite-slot-main = Main panel: { $panel }
 composite-nesting-limit = Arrangements nest { $limit } deep at most

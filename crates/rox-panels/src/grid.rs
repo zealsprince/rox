@@ -1661,6 +1661,7 @@ impl Panel for GridPanel {
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
+            self,
             self.core.tab_panel.clone(),
             window,
             cx,

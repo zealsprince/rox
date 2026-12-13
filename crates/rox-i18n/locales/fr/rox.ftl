@@ -120,7 +120,6 @@ route-create-signal = Créer un nouveau signal
 ## Panel settings window
 panel-settings = Réglages du panneau
 panel-settings-window-title = rox - Réglages de { $panel }
-panel-menu-label = Panneau
 panel-save-as-preset = Enregistrer comme préréglage
 panel-save-preset-window-title = rox - Enregistrer { $panel } comme préréglage
 panel-rename = Renommer
@@ -4904,7 +4903,11 @@ composite-move-left = Déplacer à gauche
 composite-move-right = Déplacer à droite
 composite-remove = Retirer
 composite-replace = Remplacer
-composite-replace-panel = Remplacer le panneau
+composite-replace-title = Remplacer « { $panel } » ?
+composite-replace-body = { $count ->
+    [one] Le panneau qu'il contient est retiré avec lui.
+   *[other] Les { $count } panneaux qu'il contient sont retirés avec lui.
+}
 composite-remove-from = Retirer de { $host }
 composite-slot-main = Panneau principal : { $panel }
 composite-nesting-limit = Les agencements s'imbriquent sur { $limit } niveaux au plus

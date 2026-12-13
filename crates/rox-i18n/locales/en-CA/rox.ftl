@@ -5123,14 +5123,11 @@ panel-title-milkdrop = Milkdrop
 milkdrop-presets = Presets
 milkdrop-tuning = Tuning
 milkdrop-roots = Preset Folders
+milkdrop-roots-col-folder = Folder
 milkdrop-add-root = Add Folder
-milkdrop-remove-root = Remove
-milkdrop-roots-note = Every Milkdrop panel and the backdrop read presets from these folders. Removing one takes it off this list and leaves its files on disk.
+milkdrop-remove-root-tip = Takes this folder off the list. Its files stay on disk.
+milkdrop-roots-note = Every Milkdrop panel and the backdrop read presets from these folders.
 milkdrop-root-builtin = rox's own folder
-milkdrop-root-count = { $count ->
-    [one] { $count } preset
-   *[other] { $count } presets
-}
 milkdrop-root-missing = Folder not found
 milkdrop-open-root = Open
 milkdrop-manage-folders = Manage Folders...
@@ -5170,6 +5167,7 @@ milkdrop-rotation-all = All presets
 milkdrop-empty = No presets found.
     .description = Drop a pack into the folder below, then hit Rescan. These are the three worth having, all under projectM-visualizer on GitHub.
 milkdrop-packs-hint = Drop preset packs in here. The three worth having are presets-cream-of-the-crop, presets-milkdrop-original and presets-milkdrop-texture-pack, all on GitHub under projectM-visualizer.
+milkdrop-packs-title = Presets for rox's own folder
 milkdrop-no-gl = Milkdrop couldn't start.
 milkdrop-still-starting = Milkdrop is still starting.
 milkdrop-still-starting-detail = Waiting on the graphics driver for an OpenGL context.

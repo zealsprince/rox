@@ -9,7 +9,7 @@ use gpui::{
     ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
     RenderImage, Resource, ScrollStrategy, SharedString, Stateful, Subscription,
     UniformListScrollHandle, WeakEntity, Window, canvas, div, hash, image_cache, img, prelude::*,
-    px, uniform_list,
+    px, svg, uniform_list,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -427,160 +427,230 @@ fn remove_preset_folder(path: &Path) {
     core_settings::set_milkdrop_roots(roots);
 }
 
-pub fn preset_folders<V: 'static>(
-    scan: &Scan,
+/// Room for a row's Open and Remove buttons, kept on rox's own row too so the columns line up.
+const ROOT_ACTIONS_W: Pixels = px(52.);
+
+const ROOT_COUNT_W: Pixels = px(72.);
+
+/// Add Folder and Rescan, for the head of the section that lists the folders.
+pub fn preset_folder_actions<V: 'static>(
     rescan: impl Fn(&mut V, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> Div {
-    let mut list = div().flex().flex_col().gap(tokens::SPACE_SM).child(
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(settings_ui::small_button(
+            rox_i18n::t!("milkdrop-add-root"),
+            icons::FOLDER_PLUS,
+            false,
+            cx.listener(|_, _, window, cx| add_preset_folder(window, cx)),
+        ))
+        .child(settings_ui::small_button(
+            rox_i18n::t!("milkdrop-rescan"),
+            icons::REFRESH_CW,
+            false,
+            cx.listener(move |this, _, _, cx| rescan(this, cx)),
+        ))
+}
+
+/// The preset folders as a table, one row per folder, with what the last scan skipped
+/// under it.
+pub fn preset_folders<V: 'static>(scan: &Scan, cx: &mut Context<V>) -> Div {
+    let intro = div()
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(rox_i18n::t!("milkdrop-roots-note"));
+
+    let head = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .pb(tokens::SPACE_XS)
+        .border_b_1()
+        .border_color(palette::border())
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(
+            div()
+                .flex_1()
+                .child(rox_i18n::t!("milkdrop-roots-col-folder")),
+        )
+        .child(
+            div()
+                .w(ROOT_COUNT_W)
+                .flex_none()
+                .text_right()
+                .child(rox_i18n::t!("milkdrop-presets")),
+        )
+        .child(div().w(ROOT_ACTIONS_W).flex_none());
+
+    let rows = core_settings::milkdrop_scan_roots()
+        .into_iter()
+        .enumerate()
+        .map(|(index, root)| folder_row(scan, index == 0, root, cx))
+        .collect::<Vec<_>>();
+
+    let mut notes: Vec<SharedString> = Vec::new();
+    if scan.pending {
+        notes.push(rox_i18n::t!("milkdrop-scanning"));
+    }
+    notes.extend(skipped_line(&scan.skipped));
+    if skipped_archive(&scan.skipped) {
+        notes.push(rox_i18n::t!("milkdrop-skipped-archive"));
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .child(intro)
+        .child(div().flex().flex_col().child(head).children(rows))
+        .when(!notes.is_empty(), |list| {
+            list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .children(notes),
+            )
+        })
+}
+
+fn folder_row<V: 'static>(scan: &Scan, own: bool, root: PathBuf, cx: &mut Context<V>) -> Div {
+    let walked = scan
+        .folders
+        .iter()
+        .find(|(folder, _)| *folder == root)
+        .map(|(_, count)| *count);
+    let count = match walked {
+        Some(count) if own => Some(count.unwrap_or(0)),
+        Some(count) => count,
+        None => None,
+    };
+    let missing = walked == Some(None) && !own;
+    let path: SharedString = root.to_string_lossy().into_owned().into();
+    let key = |what: &str| SharedString::from(format!("{what}:{path}"));
+
+    let missing_mark = missing.then(|| {
         div()
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(rox_i18n::t!("milkdrop-roots-note")),
+            .id(key("milkdrop-root-missing"))
+            .flex_none()
+            .child(
+                svg()
+                    .path(icons::ALERT)
+                    .size(px(14.))
+                    .text_color(palette::tone_bad()),
+            )
+            .tooltip(|window, cx| {
+                Tooltip::new(rox_i18n::t!("milkdrop-root-missing")).build(window, cx)
+            })
+    });
+
+    // A path that doesn't fit loses its start, so the folder's own name stays in view.
+    let tip = path.clone();
+    let shown = div()
+        .id(key("milkdrop-root-path"))
+        .flex_shrink()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .flex_row()
+        .justify_end()
+        .child(div().flex_none().whitespace_nowrap().child(path.clone()))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+
+    let name = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .children(missing_mark)
+        .child(shown)
+        .when(own, |name| {
+            name.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("milkdrop-root-builtin")),
+            )
+        });
+
+    let presets = div()
+        .w(ROOT_COUNT_W)
+        .flex_none()
+        .text_right()
+        .text_color(palette::text_muted())
+        .when_some(count, |cell, count| {
+            cell.child(rox_i18n::format::format_int(count as i64))
+        });
+
+    let open = root.clone();
+    let open = tipped(
+        key("milkdrop-open-tip"),
+        rox_i18n::t!("milkdrop-open-root"),
+        settings_ui::icon_button(icons::FOLDER, missing, move |_, _, cx| {
+            if own {
+                open_presets_folder(cx);
+            } else {
+                rox_core::desktop::open_with_system(cx, "milkdrop: open preset folder", &open);
+            }
+        })
+        .keyed(key("milkdrop-open-root")),
     );
 
-    for (index, root) in core_settings::milkdrop_scan_roots().into_iter().enumerate() {
-        let own = index == 0;
-        let walked = scan
-            .folders
-            .iter()
-            .find(|(folder, _)| *folder == root)
-            .map(|(_, count)| *count);
-        let count = match walked {
-            Some(count) if own => Some(count.unwrap_or(0)),
-            Some(count) => count,
-            None => None,
-        };
-        let missing = walked == Some(None) && !own;
-
-        let facts = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(tokens::SPACE_SM)
-            .text_xs()
-            .text_color(palette::text_muted())
-            .when(own, |facts| {
-                facts.child(rox_i18n::t!("milkdrop-root-builtin"))
-            })
-            .when_some(count, |facts, count| {
-                facts.child(rox_i18n::t!("milkdrop-root-count", count = count as i64))
-            })
-            .when(missing, |facts| {
-                facts.child(rox_i18n::t!("milkdrop-root-missing"))
-            });
-
-        let open = root.clone();
-        let remove = root.clone();
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .gap(tokens::SPACE_XS)
-            .child(
-                settings_ui::small_button(
-                    rox_i18n::t!("milkdrop-open-root"),
-                    icons::FOLDER,
-                    missing,
-                    move |_, _, cx| {
-                        if own {
-                            open_presets_folder(cx);
-                        } else {
-                            rox_core::desktop::open_with_system(
-                                cx,
-                                "milkdrop: open preset folder",
-                                &open,
-                            );
-                        }
-                    },
-                )
-                .keyed(SharedString::from(format!(
-                    "milkdrop-open-root:{}",
-                    root.display()
-                ))),
+    let remove = (!own).then(|| {
+        tipped(
+            key("milkdrop-remove-tip"),
+            rox_i18n::t!("milkdrop-remove-root-tip"),
+            settings_ui::icon_button(
+                icons::CLOSE,
+                false,
+                cx.listener(move |_, _, _, cx| {
+                    remove_preset_folder(&root);
+                    cx.notify();
+                }),
             )
-            .when(!own, |buttons| {
-                buttons.child(
-                    settings_ui::small_button(
-                        rox_i18n::t!("milkdrop-remove-root"),
-                        icons::CLOSE,
-                        false,
-                        cx.listener(move |_, _, _, cx| {
-                            remove_preset_folder(&remove);
-                            cx.notify();
-                        }),
-                    )
-                    .keyed(SharedString::from(format!(
-                        "milkdrop-remove-root:{}",
-                        root.display()
-                    ))),
-                )
-            });
-
-        list = list.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(tokens::SPACE_MD)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(div().text_xs().child(root.to_string_lossy().into_owned()))
-                        .child(facts),
-                )
-                .child(buttons),
-        );
-    }
-
-    let mut skipped: Vec<SharedString> = skipped_line(&scan.skipped).into_iter().collect();
-    if skipped_archive(&scan.skipped) {
-        skipped.push(rox_i18n::t!("milkdrop-skipped-archive"));
-    }
-
-    list.child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .child(settings_ui::small_button(
-                rox_i18n::t!("milkdrop-add-root"),
-                icons::FOLDER_PLUS,
-                false,
-                cx.listener(|_, _, window, cx| add_preset_folder(window, cx)),
-            ))
-            .child(settings_ui::small_button(
-                rox_i18n::t!("milkdrop-rescan"),
-                icons::REFRESH_CW,
-                false,
-                cx.listener(move |this, _, _, cx| rescan(this, cx)),
-            ))
-            .when(scan.pending, |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("milkdrop-scanning")),
-                )
-            }),
-    )
-    .when(!skipped.is_empty(), |list| {
-        list.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .text_xs()
-                .text_color(palette::text_muted())
-                .children(skipped),
+            .keyed(key("milkdrop-remove-root")),
         )
-    })
+    });
+
+    let actions = div()
+        .w(ROOT_ACTIONS_W)
+        .flex_none()
+        .flex()
+        .flex_row()
+        .gap(tokens::SPACE_XS)
+        .child(open)
+        .children(remove);
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .py(tokens::SPACE_XS)
+        .border_b_1()
+        .border_color(palette::border())
+        .child(name)
+        .child(presets)
+        .child(actions)
+}
+
+fn tipped(id: SharedString, tip: SharedString, button: impl IntoElement) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .child(button)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 pub trait PresetHost: 'static {

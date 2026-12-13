@@ -5104,14 +5104,11 @@ panel-title-milkdrop = Milkdrop
 milkdrop-presets = Presets
 milkdrop-tuning = Ajustes
 milkdrop-roots = Carpetas de presets
+milkdrop-roots-col-folder = Carpeta
 milkdrop-add-root = Añadir carpeta
-milkdrop-remove-root = Quitar
-milkdrop-roots-note = Todos los paneles Milkdrop y el fondo leen los presets de estas carpetas. Quitar una la saca de esta lista y deja sus archivos en el disco.
+milkdrop-remove-root-tip = La saca de esta lista y deja sus archivos en el disco.
+milkdrop-roots-note = Todos los paneles Milkdrop y el fondo leen los presets de estas carpetas.
 milkdrop-root-builtin = Carpeta propia de rox
-milkdrop-root-count = { $count ->
-    [one] { $count } preset
-   *[other] { $count } presets
-}
 milkdrop-root-missing = Carpeta no encontrada
 milkdrop-open-root = Abrir
 milkdrop-manage-folders = Gestionar carpetas...
@@ -5151,6 +5148,7 @@ milkdrop-rotation-all = Todos los presets
 milkdrop-empty = No se encontraron presets.
     .description = Pon un paquete en la carpeta de abajo y pulsa Volver a analizar. Estos son los tres que valen la pena, todos en projectM-visualizer en GitHub.
 milkdrop-packs-hint = Deja aquí los packs de presets. Los tres que valen la pena son presets-cream-of-the-crop, presets-milkdrop-original y presets-milkdrop-texture-pack, todos en GitHub bajo projectM-visualizer.
+milkdrop-packs-title = Presets para la carpeta propia de rox
 milkdrop-no-gl = Milkdrop no pudo arrancar.
 milkdrop-still-starting = Milkdrop sigue arrancando.
 milkdrop-still-starting-detail = Esperando un contexto OpenGL del controlador gráfico.

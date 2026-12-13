@@ -5105,16 +5105,11 @@ panel-title-milkdrop = Milkdrop
 milkdrop-presets = Пресеты
 milkdrop-tuning = Настройка
 milkdrop-roots = Папки с пресетами
+milkdrop-roots-col-folder = Папка
 milkdrop-add-root = Добавить папку
-milkdrop-remove-root = Убрать
-milkdrop-roots-note = Все панели Milkdrop и подложка читают пресеты из этих папок. Если убрать папку, она исчезнет только из этого списка, а её файлы останутся на диске.
+milkdrop-remove-root-tip = Папка исчезнет только из этого списка, а её файлы останутся на диске.
+milkdrop-roots-note = Все панели Milkdrop и подложка читают пресеты из этих папок.
 milkdrop-root-builtin = Собственная папка rox
-milkdrop-root-count = { $count ->
-    [one] { $count } пресет
-    [few] { $count } пресета
-    [many] { $count } пресетов
-   *[other] { $count } пресета
-}
 milkdrop-root-missing = Папка не найдена
 milkdrop-open-root = Открыть
 milkdrop-manage-folders = Управление папками...
@@ -5154,6 +5149,7 @@ milkdrop-rotation-all = Все пресеты
 milkdrop-empty = Пресеты не найдены.
     .description = Положи пак в папку ниже и нажми «Пересканировать». Вот три, которые стоит взять, все у projectM-visualizer на GitHub.
 milkdrop-packs-hint = Складывай наборы пресетов сюда. Три стоящих: presets-cream-of-the-crop, presets-milkdrop-original и presets-milkdrop-texture-pack, все на GitHub у projectM-visualizer.
+milkdrop-packs-title = Пресеты для собственной папки rox
 milkdrop-no-gl = Milkdrop не смог запуститься.
 milkdrop-still-starting = Milkdrop всё ещё запускается.
 milkdrop-still-starting-detail = Ожидание контекста OpenGL от графического драйвера.

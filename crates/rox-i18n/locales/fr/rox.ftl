@@ -5100,14 +5100,11 @@ panel-title-milkdrop = Milkdrop
 milkdrop-presets = Préréglages
 milkdrop-tuning = Réglages
 milkdrop-roots = Dossiers de préréglages
+milkdrop-roots-col-folder = Dossier
 milkdrop-add-root = Ajouter un dossier
-milkdrop-remove-root = Retirer
-milkdrop-roots-note = Tous les panneaux Milkdrop et le fond lisent les préréglages dans ces dossiers. En retirer un l'enlève de cette liste et laisse ses fichiers sur le disque.
+milkdrop-remove-root-tip = L'enlève de cette liste et laisse ses fichiers sur le disque.
+milkdrop-roots-note = Tous les panneaux Milkdrop et le fond lisent les préréglages dans ces dossiers.
 milkdrop-root-builtin = Dossier de rox
-milkdrop-root-count = { $count ->
-    [one] { $count } préréglage
-   *[other] { $count } préréglages
-}
 milkdrop-root-missing = Dossier introuvable
 milkdrop-open-root = Ouvrir
 milkdrop-manage-folders = Gérer les dossiers...
@@ -5147,6 +5144,7 @@ milkdrop-rotation-all = Tous les presets
 milkdrop-empty = Aucun preset trouvé.
     .description = Dépose un pack dans le dossier ci-dessous, puis clique sur Réanalyser. Voici les trois qui valent le coup, tous chez projectM-visualizer sur GitHub.
 milkdrop-packs-hint = Dépose les packs de préréglages ici. Les trois qui valent le coup sont presets-cream-of-the-crop, presets-milkdrop-original et presets-milkdrop-texture-pack, tous sur GitHub sous projectM-visualizer.
+milkdrop-packs-title = Des préréglages pour le dossier de rox
 milkdrop-no-gl = Milkdrop n'a pas pu démarrer.
 milkdrop-still-starting = Milkdrop démarre encore.
 milkdrop-still-starting-detail = En attente d'un contexte OpenGL du pilote graphique.

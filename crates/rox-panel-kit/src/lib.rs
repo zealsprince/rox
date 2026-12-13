@@ -418,17 +418,29 @@ impl Tone {
 }
 
 pub fn banner(tone: Tone, headline: impl Into<SharedString>, lines: Vec<SharedString>) -> Div {
-    banner_shaped(tone, headline, lines, false)
+    banner_shaped(tone, headline, elements(lines), false)
 }
 
 pub fn banner_flow(tone: Tone, headline: impl Into<SharedString>, lines: Vec<SharedString>) -> Div {
-    banner_shaped(tone, headline, lines, true)
+    banner_shaped(tone, headline, elements(lines), true)
+}
+
+/// A banner whose one line under the headline is `body`, for a line with links in it.
+pub fn banner_with(tone: Tone, headline: impl Into<SharedString>, body: impl IntoElement) -> Div {
+    banner_shaped(tone, headline, vec![body.into_any_element()], false)
+}
+
+fn elements(lines: Vec<SharedString>) -> Vec<AnyElement> {
+    lines
+        .into_iter()
+        .map(IntoElement::into_any_element)
+        .collect()
 }
 
 fn banner_shaped(
     tone: Tone,
     headline: impl Into<SharedString>,
-    lines: Vec<SharedString>,
+    lines: Vec<AnyElement>,
     flow: bool,
 ) -> Div {
     let color = tone.color();
@@ -453,7 +465,7 @@ fn banner_shaped(
                 .text_color(palette::text_bright())
                 .child(headline.into()),
         );
-    let reason = move |line: SharedString| {
+    let reason = move |line: AnyElement| {
         div()
             .when(flow, |line| line.min_w_0())
             .text_xs()

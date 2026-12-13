@@ -20,7 +20,8 @@ use rox_milkdrop::{
 };
 use rox_panel_api::preset_browser::{
     PresetHost, PresetNote, Scan, Thumb, Thumbnails, failure_text, find_folder_by_relative,
-    folder_label, note_lines, preset_folders, preset_label, relative_to_roots,
+    folder_label, note_lines, preset_folder_actions, preset_folders, preset_label,
+    relative_to_roots,
 };
 use rox_panel_kit::fade::{self, Fade};
 use rox_panel_kit::grade::{self, Grade, GradeMode};
@@ -1316,15 +1317,13 @@ impl MilkdropPanel {
     ) -> PageBody {
         self.rescan_if_stale(cx);
 
-        let folders = preset_folders(
-            &self.scan(),
-            |this: &mut Self, cx| this.rescan_presets(cx),
-            cx,
+        let folders = preset_folders(&self.scan(), cx);
+        let actions = preset_folder_actions(|this: &mut Self, cx| this.rescan_presets(cx), cx);
+        let packs = panel::banner_with(
+            panel::Tone::Info,
+            rox_i18n::t!("milkdrop-packs-title"),
+            packs_hint("milkdrop-packs-hint"),
         );
-        let packs = div()
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(packs_hint("milkdrop-packs-hint"));
 
         let total = self.library().presets().len();
         let scanned = self.library.is_some();
@@ -1426,7 +1425,7 @@ impl MilkdropPanel {
                 q,
                 icons::FOLDER_PLUS,
                 rox_i18n::t!("milkdrop-roots"),
-                None,
+                Some(actions.into_any_element()),
                 |rows| {
                     rows.custom(
                         &[

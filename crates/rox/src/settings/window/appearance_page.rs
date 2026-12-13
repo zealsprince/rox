@@ -976,10 +976,14 @@ impl SettingsWindow {
             || {
                 let list = rox_panel_api::preset_browser::preset_folders(
                     &crate::backdrop_visual::folders_scan(cx),
+                    cx,
+                );
+                let actions = rox_panel_api::preset_browser::preset_folder_actions(
                     |_: &mut Self, cx| crate::backdrop_visual::rescan(cx),
                     cx,
                 );
-                panel::setting_block(label, None, None, list).into_any_element()
+                panel::setting_block(label, None, Some(actions.into_any_element()), list)
+                    .into_any_element()
             },
         )
     }

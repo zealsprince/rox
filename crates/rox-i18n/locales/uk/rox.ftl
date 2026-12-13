@@ -5127,16 +5127,11 @@ panel-title-milkdrop = Milkdrop
 milkdrop-presets = Пресети
 milkdrop-tuning = Налаштування
 milkdrop-roots = Теки з пресетами
+milkdrop-roots-col-folder = Тека
 milkdrop-add-root = Додати теку
-milkdrop-remove-root = Прибрати
-milkdrop-roots-note = Усі панелі Milkdrop і тло читають пресети з цих тек. Якщо прибрати теку, вона зникне лише з цього списку, а її файли залишаться на диску.
+milkdrop-remove-root-tip = Тека зникне лише з цього списку, а її файли залишаться на диску.
+milkdrop-roots-note = Усі панелі Milkdrop і тло читають пресети з цих тек.
 milkdrop-root-builtin = Власна тека rox
-milkdrop-root-count = { $count ->
-    [one] { $count } пресет
-    [few] { $count } пресети
-    [many] { $count } пресетів
-   *[other] { $count } пресета
-}
 milkdrop-root-missing = Теку не знайдено
 milkdrop-open-root = Відкрити
 milkdrop-manage-folders = Керування теками...
@@ -5176,6 +5171,7 @@ milkdrop-rotation-all = Усі пресети
 milkdrop-empty = Пресетів не знайдено.
     .description = Поклади пак у теку нижче й натисни «Пересканувати». Ось три, які варто взяти, усі в projectM-visualizer на GitHub.
 milkdrop-packs-hint = Складай набори пресетів сюди. Три вартісні: presets-cream-of-the-crop, presets-milkdrop-original і presets-milkdrop-texture-pack, усі на GitHub у projectM-visualizer.
+milkdrop-packs-title = Пресети для власної теки rox
 milkdrop-no-gl = Milkdrop не зміг запуститися.
 milkdrop-still-starting = Milkdrop ще запускається.
 milkdrop-still-starting-detail = Очікування контексту OpenGL від графічного драйвера.

@@ -506,19 +506,30 @@ walked.
 **The folder list.** The roots are app-wide (`core_settings::milkdrop_roots`), so one
 component draws them wherever they're edited: `preset_browser::preset_folders`, on a
 Milkdrop panel's Presets page and in the Milkdrop section of the Appearance page, under
-the backdrop's preset. It lists rox's own `presets/` folder first, marked as such and
-with no Remove, then the user's folders, each with its preset count from the drawing
-host's `Scan` or "Folder not found", an Open button, and Remove. Under the rows are Add
-Folder, Rescan, and what the walk passed over. The Appearance page draws it with the
-backdrop switched off too, since a panel reads the same folders. Nothing walks for a
-backdrop that isn't painting, so `backdrop_visual::folders_scan` asks for the first walk
-there, and for another when the folders were edited since the one it holds.
+the backdrop's preset. It's a table on the shape of Settings > Library's sources: a line
+on what the folders are for, a head naming the Folder and Presets columns, then a row per
+folder. rox's own `presets/` folder comes first, marked as such and with no Remove, then
+the user's folders. A row has the path, which loses its start when it doesn't fit and
+shows whole in a tooltip, the preset count from the drawing host's `Scan`, and Open and
+Remove as icon buttons. A folder that wasn't there for the walk has a warning mark,
+"Folder not found" in its tooltip, no count, and Open greyed out. Under the rows
+is a note while a walk runs and what the last walk passed over. Add Folder and Rescan are
+`preset_folder_actions`, in the head of the section that holds the table: the section
+header on the panel's page, the block's header on the Appearance page. The Appearance
+page draws it with the backdrop switched off too, since a panel reads the same folders.
+Nothing walks for a backdrop that isn't painting, so `backdrop_visual::folders_scan` asks
+for the first walk there, and for another when the folders were edited since the one it
+holds.
 
-Remove takes a folder off the list and touches nothing on disk, which the line over the
-list says. There's no confirm: Add Folder puts it back. The hosts follow the edit with a
-walk, and the worker takes the new library without loading anything, so a preset from
-the removed folder stays up until the next switch, and the rotation steps through what's
-left. A starred preset from a removed folder stays in the library as a favourite.
+The panel's page closes the section with the packs hint in an info banner
+(`panel::banner_with`), headed as advice for rox's own folder, with each pack's name a
+link.
+
+Remove takes a folder off the list and touches nothing on disk, which its tooltip says.
+There's no confirm: Add Folder puts it back. The hosts follow the edit with a walk, and
+the worker takes the new library without loading anything, so a preset from the removed
+folder stays up until the next switch, and the rotation steps through what's left. A
+starred preset from a removed folder stays in the library as a favourite.
 
 The picker doesn't repeat the list. Its Manage Folders button calls
 `panel_settings::open_app_search`, which opens the app's Settings on the Appearance page

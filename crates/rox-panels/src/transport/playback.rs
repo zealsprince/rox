@@ -358,7 +358,6 @@ pub struct TransportPanel {
     config: TransportConfig,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    items_stash: Option<Vec<PlaybackItem>>,
     last_fade: Option<crate::player::FadeView>,
     outro: Option<(Instant, bool)>,
     ab_waiting: Option<Instant>,
@@ -459,7 +458,6 @@ impl TransportPanel {
             config,
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
-            items_stash: None,
             last_fade: None,
             outro: None,
             ab_waiting: None,
@@ -474,57 +472,13 @@ impl TransportPanel {
         }
     }
 
+    /// The buttons are set on the panel's settings page only.
     fn config_menu(
         &self,
         menu: PopupMenu,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let mut menu = menu;
-        for (name, value) in [
-            (rox_i18n::t!("playback-menu-stop"), PlaybackItem::Stop),
-            (rox_i18n::t!("playback-menu-volume"), PlaybackItem::Volume),
-            (
-                rox_i18n::t!("playback-menu-continue"),
-                PlaybackItem::Continue,
-            ),
-            (
-                rox_i18n::t!("playback-menu-crossfade"),
-                PlaybackItem::Crossfade,
-            ),
-            (rox_i18n::t!("playback-menu-random"), PlaybackItem::Random),
-            (
-                rox_i18n::t!("playback-menu-stop-after"),
-                PlaybackItem::StopAfter,
-            ),
-            (
-                rox_i18n::t!("playback-menu-ab-repeat"),
-                PlaybackItem::AbRepeat,
-            ),
-            (
-                rox_i18n::t!("playback-menu-favourite"),
-                PlaybackItem::Favourite,
-            ),
-            (rox_i18n::t!("playback-menu-rating"), PlaybackItem::Rating),
-        ] {
-            let weak = cx.entity().downgrade();
-            menu = menu.item(
-                PopupMenuItem::new(name)
-                    .checked(self.config.items.contains(&value))
-                    .on_click(move |_, _, cx| {
-                        let Some(this) = weak.upgrade() else { return };
-                        this.update(cx, |this, cx| {
-                            this.config.items = panel::toggled_stashed(
-                                ITEMS,
-                                &this.config.items,
-                                &mut this.items_stash,
-                                &[value],
-                            );
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
         menu
     }
 

@@ -7,7 +7,7 @@ use gpui::{
     MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored, canvas,
     deferred, div, point, prelude::*, px, svg,
 };
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,10 @@ pub struct VolumeConfig {
     /// The slider opens as a vertical pop-out from the speaker instead of sitting in the row. It
     /// is never in `items` while this is on.
     pub hover_slider: bool,
+    /// Turning the hover on is what took the slider out of the row, so turning it off puts the
+    /// slider back. A slider that was already hidden stays hidden.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hover_took_slider: bool,
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<VolumeItem>,
 }
@@ -96,6 +100,7 @@ impl Default for VolumeConfig {
             stretch: false,
             percent_db: false,
             hover_slider: false,
+            hover_took_slider: false,
             items: vec![VolumeItem::Icon, VolumeItem::Slider, VolumeItem::Percent],
         }
     }
@@ -162,6 +167,8 @@ struct VolumeConfigDump {
     #[serde(default)]
     hover_slider: bool,
     #[serde(default)]
+    hover_took_slider: bool,
+    #[serde(default)]
     items: Option<Vec<panel::SavedItem<VolumeItem>>>,
     #[serde(default)]
     icon_only: bool,
@@ -219,12 +226,14 @@ impl From<VolumeConfigDump> for VolumeConfig {
             stretch: dump.stretch,
             percent_db: dump.percent_db,
             hover_slider: false,
+            hover_took_slider: false,
             items,
         };
 
         // A saved hover slider can still list the slider in its row: the hover wins.
         if dump.hover_slider {
             config.set_hover_slider(true, &mut None);
+            config.hover_took_slider |= dump.hover_took_slider;
         }
         config
     }
@@ -238,11 +247,15 @@ impl VolumeConfig {
             .any(|item| matches!(item, VolumeItem::Icon | VolumeItem::Percent))
     }
 
-    /// Hover takes the slider out of the row, and turning it off puts the slider back. With
+    /// Hover takes the slider out of the row, and turning it off puts back a slider it took. With
     /// nothing in the row to hover, the speaker comes in to open it from.
     fn set_hover_slider(&mut self, on: bool, stash: &mut Option<Vec<VolumeItem>>) {
         let listed = self.items.contains(&VolumeItem::Slider);
-        if on == listed {
+        let moves = match on {
+            true => listed,
+            false => !listed && self.hover_took_slider,
+        };
+        if moves {
             self.items = panel::toggled_stashed(ITEMS, &self.items, stash, &[VolumeItem::Slider]);
         }
 
@@ -250,6 +263,7 @@ impl VolumeConfig {
             self.items = panel::toggled(ITEMS, &self.items, VolumeItem::Icon);
         }
 
+        self.hover_took_slider = on && (listed || (self.hover_slider && self.hover_took_slider));
         self.hover_slider = on;
     }
 
@@ -263,7 +277,10 @@ impl VolumeConfig {
 
         if self.items.contains(&VolumeItem::Slider) {
             self.hover_slider = false;
+            self.hover_took_slider = false;
         } else if !self.has_anchor() {
+            // With nothing left to hover, the row is the only place the slider can be reached.
+            self.hover_took_slider = true;
             self.set_hover_slider(false, stash);
         }
     }
@@ -378,67 +395,14 @@ impl VolumePanel {
         .detach();
     }
 
+    /// The pieces and the hover slider are set on the panel's settings page only.
     fn config_menu(
         &self,
         menu: PopupMenu,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let mut menu = menu;
-        for (name, value) in [
-            (rox_i18n::t!("volume-item-icon"), VolumeItem::Icon),
-            (rox_i18n::t!("volume-item-slider"), VolumeItem::Slider),
-            (rox_i18n::t!("volume-item-percent"), VolumeItem::Percent),
-        ] {
-            let weak = cx.entity().downgrade();
-            menu = menu.item(
-                PopupMenuItem::new(name)
-                    .checked(self.config.items.contains(&value))
-                    .on_click(move |_, _, cx| {
-                        let Some(this) = weak.upgrade() else { return };
-                        this.update(cx, |this, cx| {
-                            let items = panel::toggled_stashed(
-                                ITEMS,
-                                &this.config.items,
-                                &mut this.items_stash,
-                                &[value],
-                            );
-                            this.config.set_items(items, &mut this.items_stash);
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-        let weak = cx.entity().downgrade();
-        menu = menu.item(
-            PopupMenuItem::new(rox_i18n::t!("volume-hover-slider"))
-                .checked(self.config.hover_slider)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        let on = !this.config.hover_slider;
-                        this.config.set_hover_slider(on, &mut this.items_stash);
-                        cx.notify();
-                    });
-                }),
-        );
-
-        if !self.config.items.contains(&VolumeItem::Slider) {
-            return menu;
-        }
-
-        let weak = cx.entity().downgrade();
-        menu.item(
-            PopupMenuItem::new(rox_i18n::t!("volume-stretch"))
-                .checked(self.config.stretch)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        this.config.stretch = !this.config.stretch;
-                        cx.notify();
-                    });
-                }),
-        )
+        menu
     }
 }
 
@@ -983,6 +947,32 @@ mod tests {
         config.set_items(vec![VolumeItem::Icon], &mut stash);
         assert!(!config.hover_slider);
         assert!(config.items == vec![VolumeItem::Icon]);
+    }
+
+    #[test]
+    fn a_slider_hidden_before_the_hover_stays_hidden_after_it() {
+        let mut stash = None;
+        let mut config = VolumeConfig {
+            items: vec![VolumeItem::Icon, VolumeItem::Percent],
+            ..VolumeConfig::default()
+        };
+
+        config.set_hover_slider(true, &mut stash);
+        config.set_hover_slider(false, &mut stash);
+        assert!(config.items == vec![VolumeItem::Icon, VolumeItem::Percent]);
+
+        // Across a save too: the hover that took the slider still puts it back.
+        let mut config = VolumeConfig::default();
+        config.set_hover_slider(true, &mut stash);
+        let mut back: VolumeConfig =
+            serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+        back.set_hover_slider(false, &mut None);
+        assert!(back.items.contains(&VolumeItem::Slider));
+
+        let mut kept: VolumeConfig =
+            serde_json::from_str(r#"{"hover_slider": true, "items": ["icon"]}"#).unwrap();
+        kept.set_hover_slider(false, &mut None);
+        assert!(kept.items == vec![VolumeItem::Icon]);
     }
 
     #[test]

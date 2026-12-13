@@ -15,6 +15,9 @@ The protocol it speaks is in the [plugin guide](../../../README_PLUGINS.md).
    Tones and Chords are both collections: Keep in the library puts one in your library.
 5. A chord marks its three notes as chapters on the seek strip. Switch Lyrics on under
    Tones on the Plugins page and the Lyrics panel names each note as it starts.
+6. Open Tones or Chords and pick an order from the button beside the search box. Hertz
+   is the collections' own column. Tones sorts by the whole order itself. Chords sorts
+   by its first level only and tells rox, which sorts by the rest.
 
 Python 3 has to be on PATH as `python3` or `python`, or as `py` on Windows.
 

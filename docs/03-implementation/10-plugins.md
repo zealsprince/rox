@@ -645,9 +645,10 @@ With `fields` listed, a page may declare up to `MAX_FIELDS` (4) columns, each an
 `label` and a `kind` (`count`, `percent`, `date` or `text`). Tracks and nodes carry their
 values under `values` by field id, each a number or a string, and a value for a field the
 page didn't declare fails the page. `page` lines the values up with the entries in
-`Page::values`. The source browser draws a column per field and sorts the rows under each
-heading by it itself (`apply_sort`, `rox-panels/src/source_browser.rs`), first reading the
-rest of the place up to `SORT_CAP` (1,000) rows.
+`Page::values`. The source browser draws a column per field, and a heading or the panel's
+order button sorts the rows by it (`ordering::finished`,
+`rox-panels/src/source_browser/ordering.rs`). Where the service applies none of the order
+it first reads the rest of the place, up to `SORT_CAP` (1,000) rows.
 
 With `sort` listed, a first page may say what the service can order the place by:
 `sorts`, a list of key names, and `"sorts": true` on a field. The names are `SortName`'s:
@@ -1685,12 +1686,22 @@ confined with no network. It demonstrates two collections, paged
 browsing and syncing with a token, search by name, a `null` cover, a config field, a
 thread pool so reads never wait on searches, and exiting on stdin EOF.
 
+With `fields` and `sort` in `hello`'s features, a collection's pages carry a Hertz field,
+each track's lowest pitch, marked as one it sorts by, and offer `title` and `duration`.
+Tones applies the whole order it's sent and echoes it. Chords applies only the first
+level and echoes that one, so rox finishes the rest itself. A host without those
+features gets the pages it always did.
+
 Every tone and chord is built from whole numbers of hertz and lasts a whole number of
 seconds, so it ends on a whole cycle and two tones played back to back join without a click.
 `crates/rox-plugins/tests/tones.rs` runs the example against the real host: the folder
 loads and hashes the same after running, `hello` answers, browse lists both collections,
-a sync pages and then answers unchanged, and a full read decodes to the frame count the
-track's duration states. The tests skip when no Python interpreter resolves.
+a sync pages and then answers unchanged, a full read decodes to the frame count the
+track's duration states, and a sort comes back applied and echoed, the first level alone
+on Chords. `a_running_plugin_is_sent_an_order_once_its_place_offered_one`
+(`rox-services/src/plugins/tests.rs`) runs it through the services: the first page is sent
+no order and says what the place takes, the next is sent it, and an order led by a key the
+place doesn't take isn't sent. The tests skip when no Python interpreter resolves.
 
 [`examples/plugins/lyrics-folder`](../../examples/plugins/lyrics-folder/) only provides:
 it declares `providers.lyrics` and no source, and answers `provider.lyrics` from the

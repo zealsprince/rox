@@ -19,6 +19,10 @@ It also offers one action, Export WAV, which writes tones to files as a job
 rox polls for progress and can stop. A chord names its notes twice: as
 chapters on the seek strip, and as a timed lyrics sheet.
 
+Both collections show each track's pitch in a Hertz column and can be sorted
+by rox. Tones applies the whole order rox asks for. Chords applies only the
+first level and says so, and rox sorts by the rest itself.
+
 Only the standard library is used, so there's nothing to install.
 """
 
@@ -111,6 +115,16 @@ CATALOG = {
 }
 
 BY_KEY = {t["key"]: (t, freqs, secs) for node in CATALOG.values() for t, freqs, secs in node["tracks"]}
+
+# A column of the collections' own, which a place's first page declares.
+HERTZ = {"id": "hertz", "label": "Hertz", "kind": "count"}
+
+# The track keys each collection can be ordered by, named as rox names them.
+SORTS = ["title", "duration"]
+
+# Chords sorts by the first level of an order only, to show a service that
+# takes less than it's asked for.
+FIRST_LEVEL_ONLY = {"chords"}
 
 
 class Failure(Exception):
@@ -211,13 +225,69 @@ def hello(params):
     return {"name": "Tones", "version": "1.0.0", "api": API}
 
 
+def hertz_of(t):
+    return min(BY_KEY[t["key"]][1])
+
+
+def sort_value(t, level):
+    if level.get("field") == "hertz":
+        return hertz_of(t)
+
+    if level.get("key") == "duration":
+        return t["duration_ms"]
+
+    return t["title"].lower()
+
+
+def takes(level):
+    return level.get("field") == HERTZ["id"] or level.get("key") in SORTS
+
+
+def applied_of(node_id, asked):
+    # rox only sends what the place offered, but a plugin answers for what
+    # it applied: the levels from the start of the order it can sort by.
+    applied = []
+    for level in asked:
+        if not takes(level):
+            break
+        applied.append(level)
+
+    return applied[:1] if node_id in FIRST_LEVEL_ONLY else applied
+
+
+def sorted_by(tracks, order):
+    # Python's sort keeps ties in place, so sorting by the last level first
+    # leaves the first one leading.
+    for level in reversed(order):
+        tracks = sorted(tracks, key=lambda t: sort_value(t, level), reverse=bool(level.get("descending")))
+    return tracks
+
+
 def browse(params):
     if params.get("node") is None:
         roots = [node(node_id) for node_id in CATALOG]
         return {"entries": roots, "cursor": None}
 
-    listed, cursor = page_of(tracks_of(params["node"]), params.get("cursor"))
-    return {"entries": [{"track": t} for t in listed], "cursor": cursor}
+    node_id = params["node"]
+    tracks = tracks_of(node_id)
+    answer = {}
+
+    # Fields and sorting are newer than the protocol's first version, so they
+    # wait for hello to list them.
+    if "sort" in state["features"]:
+        applied = applied_of(node_id, params.get("sort") or [])
+        tracks = sorted_by(tracks, applied)
+        answer["sorts"] = SORTS
+        answer["sorted"] = applied
+
+    if "fields" in state["features"]:
+        field = dict(HERTZ, sorts=True) if "sort" in state["features"] else HERTZ
+        answer["fields"] = [field]
+        tracks = [dict(t, values={"hertz": hertz_of(t)}) for t in tracks]
+
+    listed, cursor = page_of(tracks, params.get("cursor"))
+    answer.update({"entries": [{"track": t} for t in listed], "cursor": cursor})
+    return answer
 
 
 def search(params):

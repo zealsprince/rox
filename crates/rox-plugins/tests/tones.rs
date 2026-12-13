@@ -269,6 +269,90 @@ fn export_runs_as_a_job_and_reveals_its_folder() {
     std::fs::remove_dir_all(folder.parent().unwrap()).ok();
 }
 
+fn level(by: Value, descending: bool) -> wire::SortLevel {
+    let mut level = by;
+    level["descending"] = descending.into();
+
+    serde_json::from_value(level).unwrap()
+}
+
+/// A place's page, asked for in `sort`, and the titles it listed in order.
+fn sorted_page(host: &Host, node: &str, sort: &[wire::SortLevel]) -> (wire::Page, Vec<String>) {
+    let page: wire::Page = wire::decode(call(
+        host,
+        "source.browse",
+        json!({"node": node, "cursor": null, "sort": sort}),
+    ))
+    .expect("the page reads");
+
+    let titles = page
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            wire::Entry::Track(track) => Some(track.title.clone()),
+
+            _ => None,
+        })
+        .collect();
+
+    (page, titles)
+}
+
+#[test]
+fn a_place_says_what_it_sorts_by_and_echoes_what_it_applied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "sort") else {
+        return;
+    };
+
+    let (listed, titles) = sorted_page(&host, "tones", &[]);
+    assert_eq!(listed.sorts, ["title", "duration"]);
+    let hertz = &listed.fields[0];
+    assert_eq!((hertz.id.as_str(), hertz.sorts), ("hertz", true));
+    assert_eq!(listed.applied(&[]), Ok(Vec::new()));
+    assert_eq!(titles[0], "A3, 220 Hz", "as listed, lowest first");
+
+    let highest = [level(json!({"field": "hertz"}), true)];
+    let (page, titles) = sorted_page(&host, "tones", &highest);
+    assert_eq!(page.applied(&highest), Ok(highest.to_vec()));
+    assert_eq!(
+        titles,
+        ["E5, 659 Hz", "C5, 523 Hz", "A4, 440 Hz", "E4, 330 Hz"]
+    );
+
+    let next: wire::Page = wire::decode(call(
+        &host,
+        "source.browse",
+        json!({"node": "tones", "cursor": page.cursor, "sort": highest}),
+    ))
+    .unwrap();
+    assert_eq!(
+        next.applied(&highest),
+        Ok(highest.to_vec()),
+        "a later page echoes the same"
+    );
+
+    host.stop("test over");
+}
+
+#[test]
+fn chords_apply_the_first_level_only_and_say_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "first-level") else {
+        return;
+    };
+
+    let asked = [
+        level(json!({"key": "title"}), true),
+        level(json!({"field": "hertz"}), false),
+    ];
+    let (page, titles) = sorted_page(&host, "chords", &asked);
+    host.stop("test over");
+
+    assert_eq!(page.applied(&asked), Ok(asked[..1].to_vec()));
+    assert_eq!(titles, ["G major", "F major", "C major", "A minor"]);
+}
+
 fn decode(bytes: Vec<u8>) -> (u32, u64) {
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();

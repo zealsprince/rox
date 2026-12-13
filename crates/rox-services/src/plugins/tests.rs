@@ -1252,3 +1252,121 @@ fn an_echo_that_isnt_the_start_of_the_order_reads_as_nothing_applied() {
 
     sorting::forget(source);
 }
+
+/// The tones example running as `source`, or `None` where its interpreter isn't installed.
+fn tones_running(source: &str, data_dir: &Path) -> Option<Host> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/tones");
+    let manifest = rox_plugins::manifest::load(&dir, Kind::Plugin).expect("the example loads");
+    if let Err(e) = rox_plugins::manifest::entry_for(&manifest, &dir) {
+        eprintln!("skipping the tones sort test: {e}");
+        return None;
+    }
+
+    let host = Host::new(HostConfig::new(
+        dir,
+        manifest,
+        json!({}),
+        data_dir.to_path_buf(),
+    ));
+    HOSTS.write().unwrap().insert(
+        source.to_string(),
+        Arc::new(Running {
+            host: host.clone(),
+            label: "Tones".into(),
+            hash: String::new(),
+            config: json!({}),
+        }),
+    );
+
+    Some(host)
+}
+
+/// The page `task` lists. The host answers from threads of its own, outside the test
+/// executor.
+fn listed(cx: &mut gpui::TestAppContext, task: Task<Result<Page, String>>) -> Page {
+    let landed = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = landed.clone();
+    cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+        .detach();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while landed.borrow().is_none() {
+        assert!(Instant::now() < deadline, "the page never landed");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+
+    let page = landed.borrow_mut().take();
+    page.unwrap().expect("the page lists")
+}
+
+fn titles(page: &Page) -> Vec<&str> {
+    page.entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Track(track) => Some(track.title.as_str()),
+
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_running_plugin_is_sent_an_order_once_its_place_offered_one(cx: &mut gpui::TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "plugin:tones-sort-test";
+    let Some(host) = tones_running(source, tmp.path()) else {
+        return;
+    };
+
+    let highest = vec![level(SortBy::Field("hertz".into()), true)];
+    let browse_tones = |cx: &mut gpui::TestAppContext, node: &str, sort: Vec<SortLevel>| {
+        let node = node.to_string();
+        let task = cx.update(|cx| browse(source, Some(node), None, None, sort, cx));
+        listed(cx, task)
+    };
+
+    let first = browse_tones(cx, "tones", highest.clone());
+    assert!(
+        first.sorted.is_empty(),
+        "nothing is sent to a place rox hasn't read"
+    );
+    assert_eq!(first.sortable.keys, [SortName::Title, SortName::Duration]);
+    assert_eq!(first.sortable.fields, ["hertz"]);
+    assert_eq!(titles(&first)[0], "A3, 220 Hz");
+
+    let again = browse_tones(cx, "tones", highest.clone());
+    assert_eq!(again.sorted, highest);
+    assert_eq!(titles(&again)[0], "E5, 659 Hz");
+
+    let plays_first = vec![
+        level(SortBy::Key(SortName::Plays), true),
+        level(SortBy::Field("hertz".into()), true),
+    ];
+    let unsent = browse_tones(cx, "tones", plays_first);
+    assert!(
+        unsent.sorted.is_empty(),
+        "a level the place can't take leads, so nothing goes"
+    );
+    assert_eq!(titles(&unsent)[0], "A3, 220 Hz");
+
+    let asked = vec![
+        level(SortBy::Key(SortName::Title), true),
+        level(SortBy::Field("hertz".into()), false),
+    ];
+    browse_tones(cx, "chords", Vec::new());
+    let chords = browse_tones(cx, "chords", asked.clone());
+    assert_eq!(
+        chords.sorted,
+        asked[..1],
+        "chords apply the first level alone"
+    );
+    assert_eq!(
+        titles(&chords),
+        ["G major", "F major", "C major", "A minor"]
+    );
+
+    host.stop("test over");
+    HOSTS.write().unwrap().remove(source);
+    sorting::forget(source);
+}

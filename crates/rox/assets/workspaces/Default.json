@@ -662,7 +662,8 @@
                           "songs": "dim",
                           "follow_playing": true,
                           "resume_playing": false,
-                          "smooth_follow": true
+                          "smooth_follow": true,
+                          "sort_button": false
                         }
                       }
                     },

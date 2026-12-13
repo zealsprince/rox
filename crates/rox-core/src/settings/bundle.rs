@@ -473,6 +473,7 @@ impl BackdropRendererConfig {
 }
 
 pub(crate) const SHADER_PANEL: &str = "shader";
+const SOURCE_BROWSER_PANEL: &str = "source browser";
 
 pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
     match value {
@@ -486,6 +487,16 @@ pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
                     map.get_mut("info").and_then(|info| info.get_mut("panel"))
             {
                 config.remove("path");
+            }
+
+            // The orders a source browser remembers name the places they were for: node
+            // ids and typed searches. A workspace someone shares must not say what its
+            // author browsed.
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some(SOURCE_BROWSER_PANEL)
+                && let Some(serde_json::Value::Object(config)) =
+                    map.get_mut("info").and_then(|info| info.get_mut("panel"))
+            {
+                config.remove("orders");
             }
             for child in map.values_mut() {
                 scrub_dump_paths(child);

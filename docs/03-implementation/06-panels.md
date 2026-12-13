@@ -385,7 +385,9 @@ in one view, under `orders` in its config: the source, the node or the search te
 view, and the order's levels as the plugin wire spells them
 (`crates/rox-panels/src/source_browser/ordering.rs`). It remembers the last 24 places
 sorted, the oldest going first, and As Listed forgets a place. An entry this build can't
-read is dropped alone. The button sits in the panel's header row before the Library
+read is dropped alone. A saved workspace and an exported object leave `orders` out, since
+its entries name what was browsed and searched for (`scrub_dump_paths` in
+`crates/rox-core/src/settings/bundle.rs`). The button sits in the panel's header row before the Library
 toggle, with its own `OrderControl` opened through `order::place_button`, which has no
 foot and no preview. Its list comes from `order::Offer`: As Listed first, the service's
 own order, then the track choices whose every key the place can be sorted by, then the

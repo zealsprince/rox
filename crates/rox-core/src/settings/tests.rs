@@ -1282,6 +1282,48 @@ fn scrubbing_reaches_a_grid_inside_a_canvas() {
 }
 
 #[test]
+fn scrubbing_drops_the_places_a_source_browser_remembers_orders_for() {
+    let mut bundle = WorkspaceBundle {
+        layouts: vec![NamedLayout {
+            name: "staged".to_string(),
+            size: None,
+            dump: in_a_canvas(
+                serde_json::json!([
+                    {
+                        "panel_name": "source browser",
+                        "info": { "panel": {
+                            "source": "plugin:tones",
+                            "orders": [{
+                                "source": "plugin:tones",
+                                "search": "something typed",
+                                "order": [{ "key": "title", "descending": false }],
+                            }],
+                        }},
+                    },
+                    {
+                        "panel_name": "history",
+                        "info": { "panel": { "orders": ["kept"] }},
+                    },
+                ]),
+                serde_json::json!([]),
+            ),
+        }],
+        ..WorkspaceBundle::default()
+    };
+
+    bundle.scrub_paths();
+
+    let dump = &bundle.layouts[0].dump;
+    assert!(!dump.to_string().contains("something typed"), "{dump}");
+
+    let grid = &dump["children"][0]["children"][0]["info"]["panel"]["items"][0];
+    let panels = &grid["content"]["dock"]["center"]["children"][0]["children"];
+    assert!(panels[0]["info"]["panel"].get("orders").is_none(), "{dump}");
+    assert_eq!(panels[0]["info"]["panel"]["source"], "plugin:tones");
+    assert_eq!(panels[1]["info"]["panel"]["orders"][0], "kept");
+}
+
+#[test]
 fn a_dump_knows_when_it_wears_a_shader() {
     let worn = |shader: serde_json::Value| {
         serde_json::json!({

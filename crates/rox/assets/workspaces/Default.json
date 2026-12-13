@@ -443,7 +443,7 @@
                               "gap_secs": 5.0,
                               "dim": 0.1536,
                               "dim_edge": "bottom",
-                              "search_button": false,
+                              "search_button": true,
                               "auto_search": false,
                               "show_name": false,
                               "show_title": false,

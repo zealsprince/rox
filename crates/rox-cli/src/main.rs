@@ -137,8 +137,10 @@ drive commands (the debug scope: work the UI without OS input tools):
   hover <x> <y>              move the mouse to a point
   scroll <x> <y> <dy> [dx]   scroll at a point, wheel lines, signed
   panels                     the frontmost workspace's dock tree
-  frames [ms]                time a workspace window's frames over a span
-                             (default 2000 ms): count, mean and worst cost
+  frames [ms] [--redraw]     time a window's frames over a span (default
+                             2000 ms): count, mean and worst cost. A
+                             workspace window unless --window names another;
+                             --redraw keeps an idle window drawing
   milkdrop [op] [arg]        the Milkdrop panel by verb: status (default),
                              load <file>, lock on|off, rescan, next, prev,
                              frame <out.png> (the engine's own frame)
@@ -341,8 +343,15 @@ fn run(
         "panels" => ("debug.panels".into(), json!({})),
         "frames" => {
             let mut params = json!({});
-            if let Some(ms) = args.first() {
-                let ms: u64 = ms.parse().map_err(|_| format!("not a span in ms: {ms}"))?;
+            for arg in args {
+                if arg.as_str() == "--redraw" {
+                    params["redraw"] = json!(true);
+                    continue;
+                }
+
+                let ms: u64 = arg
+                    .parse()
+                    .map_err(|_| format!("not a span in ms: {arg}"))?;
                 params["ms"] = json!(ms);
             }
             ("debug.frames".into(), params)

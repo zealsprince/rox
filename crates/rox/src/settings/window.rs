@@ -1391,7 +1391,7 @@ impl SettingsWindow {
             Page::Radio => self.radio_page(q, cx),
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
-            Page::Workspace => self.workspace_page(q, cx),
+            Page::Workspace => self.workspace_page(q, window, cx),
             Page::Layout => self.layout_page(q, cx),
         }
     }
@@ -1547,6 +1547,8 @@ fn human_size(bytes: u64) -> String {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::integrations::frames::frame_begins(window, cx);
+
         let columns = grid_columns(window);
 
         let player = self.player;

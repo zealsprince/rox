@@ -925,7 +925,29 @@ same file share one asset. Both write the asset table and the icons together thr
 `workspace_icons::show` puts the change on screen. Saving the workspace, or exporting it,
 carries the set. A refused file leaves the icon as it was and says why under the cell,
 in the plugin icon errors' words where the rule is the same: not an `.svg`, over 64 KiB,
-embeds an image, doesn't parse, couldn't be read or couldn't be kept.
+embeds an image, doesn't parse, couldn't be read or couldn't be kept. A replacement the
+live look already holds that fails as it loads says why under its cell in the same words,
+with Reset beside it: `icons::live` gives each one dropped as an `icons::Broken`, and
+`workspace_icons::show` keeps them for the page (`workspace_icons::broken`).
+
+A grid with more rows than fit in 420 px scrolls in a gpui `list` of that height, the
+console's long-list pattern, which builds only the rows in view. Rows differ in height when
+a cell carries a note, so `uniform_list` doesn't fit. A shorter grid, one the filter
+narrowed, lays out in place. Measured 2026-12-13 on a Ryzen 9 5950X, in a headless sway,
+the settings window 1600x1000 on the Workspace page, with `roxctl --window <id> frames 3000
+--redraw` (which asks for a frame each frame so an idle window keeps drawing), three runs
+each, means in ms:
+
+| Build | Grid in view | Filtered to nothing | Appearance page |
+|---|---|---|---|
+| debug, every cell built | 31.1 to 31.7 | 11.1 to 11.9 | 8.0 to 8.1 |
+| release, every cell built | 30.3 to 30.9 | 11.2 to 11.6 | 6.8 to 7.0 |
+| debug, the list | 16.0 to 16.4 | 12.7 to 15.9 | 9.3 to 11.9 |
+| release, the list | 13.8 to 14.5 | 10.1 to 10.7 | 5.7 to 6.2 |
+
+The release build kept debug assertions so the drive verbs stayed in. Another tree was
+compiling during the list runs, at a load near 7 against near 2 before. The rest of the
+Workspace page holds about 4 ms over the Appearance page whatever the grid does.
 
 A workspace's apply card, from the settings page or the front window, import included,
 says how many icons it replaces and draws each beside the built-in, eight at a time

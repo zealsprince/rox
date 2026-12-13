@@ -147,12 +147,17 @@ impl CardEditor {
 }
 
 impl SettingsWindow {
-    pub(crate) fn workspace_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
+    pub(crate) fn workspace_page(
+        &self,
+        q: &Query,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> PageBody {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
             .section(self.workspaces_section(q, live, cx))
             .section(self.assets_section(q, cx))
-            .section(self.icons_section(q, cx))
+            .section(self.icons_section(q, window, cx))
     }
 
     fn workspaces_section(&self, q: &Query, live: bool, cx: &mut Context<Self>) -> Section {

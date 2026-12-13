@@ -137,8 +137,26 @@ fn keep_passing(
     dropped
 }
 
+/// A replacement the live look names that fell back to the built-in icon, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Broken {
+    pub name: String,
+    pub file: String,
+    pub refusal: Refusal,
+}
+
+impl Broken {
+    pub fn describe(&self) -> String {
+        format!(
+            "leaving the {} icon built in: {}",
+            self.name,
+            self.refusal.describe(&self.file)
+        )
+    }
+}
+
 /// The live look's replacements out of the asset store, each read no further than the cap.
-pub fn live(icons: &BTreeMap<String, String>) -> (Vec<IconReplacement>, Vec<String>) {
+pub fn live(icons: &BTreeMap<String, String>) -> (Vec<IconReplacement>, Vec<Broken>) {
     live_in(&assets::dir(), &assets::all(), icons)
 }
 
@@ -146,23 +164,26 @@ fn live_in(
     dir: &Path,
     table: &[Asset],
     icons: &BTreeMap<String, String>,
-) -> (Vec<IconReplacement>, Vec<String>) {
+) -> (Vec<IconReplacement>, Vec<Broken>) {
     let mut set = Vec::new();
-    let mut dropped = Vec::new();
+    let mut broken = Vec::new();
 
     for (name, id) in icons {
-        let read = table
-            .iter()
-            .find(|asset| asset.id == *id)
-            .ok_or_else(|| format!("no asset {id}"))
-            .and_then(|asset| {
-                named(name, asset).map_err(|refusal| refusal.describe(&asset.file))?;
-
-                let bytes = read_capped(dir, asset)?;
-                check(name, asset, &bytes)?;
-
-                Ok(bytes)
+        let Some(asset) = table.iter().find(|asset| asset.id == *id) else {
+            broken.push(Broken {
+                name: name.clone(),
+                file: id.clone(),
+                refusal: Refusal::Unreadable("the workspace holds no such file".to_string()),
             });
+            continue;
+        };
+
+        let read = named(name, asset).and_then(|()| {
+            let bytes = read_capped(dir, asset).map_err(Refusal::Unreadable)?;
+            checked(name, asset, &bytes)?;
+
+            Ok(bytes)
+        });
 
         match read {
             Ok(bytes) => set.push(IconReplacement {
@@ -170,23 +191,28 @@ fn live_in(
                 sha256: assets::sha256_hex(&bytes),
                 bytes,
             }),
-            Err(e) => dropped.push(format!("leaving the {name} icon built in: {e}")),
+            Err(refusal) => broken.push(Broken {
+                name: name.clone(),
+                file: asset.file.clone(),
+                refusal,
+            }),
         }
     }
 
-    (set, dropped)
+    (set, broken)
 }
 
 /// The file can be longer than its table entry says, so the read stops one byte past the cap.
 fn read_capped(dir: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
     let path = assets::path_in(dir, asset)
         .ok_or_else(|| format!("{:?} names no flat file", asset.file))?;
-    let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The reason shows under the icon's cell beside its file name, so the data dir's path stays out.
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
 
     let mut bytes = Vec::new();
     file.take(svg::MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| e.to_string())?;
 
     Ok(bytes)
 }
@@ -465,17 +491,35 @@ mod tests {
         let icons = BTreeMap::from([
             ("play".to_string(), "play".to_string()),
             ("pause".to_string(), "pause".to_string()),
-            ("stop".to_string(), "big".to_string()),
+            ("square".to_string(), "big".to_string()),
             ("shuffle".to_string(), "gone".to_string()),
         ]);
 
-        let (set, dropped) = live_in(dir, &table, &icons);
+        let (set, broken) = live_in(dir, &table, &icons);
 
         assert_eq!(set.len(), 1);
         assert_eq!(set[0].name, "play");
         assert_eq!(set[0].bytes, SQUARE);
         assert_eq!(set[0].sha256, assets::sha256_hex(SQUARE));
-        assert_eq!(dropped.len(), 3, "{dropped:?}");
+
+        let why: Vec<(&str, &str, &Refusal)> = broken
+            .iter()
+            .map(|broken| (broken.name.as_str(), broken.file.as_str(), &broken.refusal))
+            .collect();
+        assert_eq!(why.len(), 3, "{broken:?}");
+        assert!(matches!(
+            why[0],
+            ("pause", "pause.svg", Refusal::DoesntParse(_))
+        ));
+        assert!(matches!(
+            why[1],
+            ("shuffle", "gone", Refusal::Unreadable(_))
+        ));
+        assert_eq!(
+            why[2],
+            ("square", "big.svg", &too_large()),
+            "the file grew past the cap"
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ const SPAN_MIN_MS: u64 = 100;
 #[derive(Clone, Copy)]
 struct Timing {
     window: u64,
+    redraw: bool,
     armed: Instant,
     frame: Option<Instant>,
     frames: u32,
@@ -37,6 +38,12 @@ pub(crate) fn frame_begins(window: &Window, cx: &mut App) {
     timing.frame = Some(Instant::now());
     TIMING.set(Some(timing));
 
+    // An idle window draws nothing, so asking for the next frame here keeps it rendering in full
+    // for the whole span.
+    if timing.redraw {
+        window.request_animation_frame();
+    }
+
     cx.defer(frame_ends);
 }
 
@@ -58,7 +65,7 @@ fn frame_ends(_: &mut App) {
 pub fn request(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
 
-    let window = match workspace_window(params.get("window").and_then(Value::as_u64), cx) {
+    let window = match timed_window(params.get("window").and_then(Value::as_u64), cx) {
         Ok(window) => window,
         Err(e) => return responder.respond(Err(e)),
     };
@@ -75,6 +82,10 @@ pub fn request(request: Request, cx: &mut App) {
 
     TIMING.set(Some(Timing {
         window,
+        redraw: params
+            .get("redraw")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         armed: Instant::now(),
         frame: None,
         frames: 0,
@@ -112,16 +123,24 @@ fn report(timing: &Timing) -> Value {
     })
 }
 
-fn workspace_window(id: Option<u64>, cx: &mut App) -> Result<u64, RpcError> {
+/// A named window can be any that times its frames, such as Settings. Unnamed, a workspace window.
+fn timed_window(id: Option<u64>, cx: &mut App) -> Result<u64, RpcError> {
+    if let Some(id) = id
+        && cx
+            .windows()
+            .iter()
+            .any(|window| window.window_id().as_u64() == id)
+    {
+        return Ok(id);
+    }
+
     cx.default_global::<rox_panel_api::windows::WorkspaceWindows>()
         .open
         .iter()
         .map(|open| open.handle.window_id().as_u64())
         .find(|window| id.is_none_or(|id| *window == id))
         .ok_or_else(|| match id {
-            Some(id) => RpcError::app(format!(
-                "window {id} holds no workspace (see debug.windows)"
-            )),
+            Some(id) => RpcError::app(format!("no window {id} is open (see debug.windows)")),
             None => RpcError::app("no workspace window open"),
         })
 }

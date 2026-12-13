@@ -318,8 +318,8 @@ fn stored(json: &str) -> Order {
 }
 
 #[test]
-fn a_layout_on_track_order_plays_a_folder_as_it_did() {
-    let order = stored(r#"{"song_order":"track"}"#);
+fn base_order_plays_a_folder_as_the_old_track_order_did() {
+    let order: Order = serde_json::from_str("[]").unwrap();
     assert!(order.is_base());
 
     // Album artist, album, disc, track, the unnumbered track after its disc's numbered
@@ -339,9 +339,14 @@ fn a_layout_on_track_order_plays_a_folder_as_it_did() {
 }
 
 #[test]
-fn a_layout_on_file_name_order_plays_a_folder_as_it_did() {
-    let order = stored(r#"{"song_order":"filename"}"#);
+fn a_tree_with_no_order_of_its_own_opens_by_file_name() {
+    let order = stored(r#"{"stripes":false}"#);
     assert_eq!(order, Order::by(SortKey::FileName, false));
+    assert_eq!(FolderTreeConfig::default().order, order, "a new tree too");
+
+    // A 1.x layout wrote its fixed sort whether or not it was picked, so neither counts.
+    assert_eq!(stored(r#"{"song_order":"track"}"#), order);
+    assert_eq!(stored(r#"{"song_order":"filename"}"#), order);
 
     // Lower case, numbers in number order.
     assert_eq!(
@@ -402,10 +407,7 @@ fn an_order_of_two_keys_falls_back_to_the_track_places() {
 }
 
 #[test]
-fn the_song_order_defaults_to_base_and_round_trips() {
-    assert!(FolderTreeConfig::default().order.is_base());
-    assert!(stored(r#"{"stripes":false}"#).is_base());
-
+fn a_tree_order_round_trips_base_order_included() {
     let config = FolderTreeConfig {
         order: Order::by(SortKey::Plays, true),
         ..FolderTreeConfig::default()
@@ -418,12 +420,53 @@ fn the_song_order_defaults_to_base_and_round_trips() {
     assert_eq!(restored.order, config.order);
     assert!(restored.sort_button);
 
-    let base = serde_json::to_value(FolderTreeConfig::default()).unwrap();
-    assert!(base.get("order").is_none());
+    let base = FolderTreeConfig {
+        order: Order::default(),
+        ..FolderTreeConfig::default()
+    };
+    let saved = serde_json::to_value(&base).unwrap();
+    assert_eq!(
+        saved["order"],
+        serde_json::json!([]),
+        "written to stay base order"
+    );
+    let restored: FolderTreeConfig = serde_json::from_value(saved).unwrap();
+    assert!(restored.order.is_base());
 
     // An order the config holds wins over the fixed one it was saved with before.
     let both = r#"{"song_order":"filename","order":[{"key":"Plays","descending":true}]}"#;
     assert_eq!(stored(both), config.order);
+}
+
+#[test]
+fn track_number_sorts_by_disc_then_track_with_the_unnumbered_last() {
+    let by_number = Order::by(SortKey::TrackNo, false);
+    assert_eq!(
+        played(&sample(), &by_number),
+        [
+            "alpha.flac",
+            "track2.flac",
+            "Live.flac 1",
+            "Live.flac 2",
+            "Track10.flac",
+            "intro.flac",
+            "Bonus.flac",
+        ]
+    );
+
+    let down = Order::by(SortKey::TrackNo, true);
+    assert_eq!(
+        played(&sample(), &down),
+        [
+            "intro.flac",
+            "Track10.flac",
+            "Live.flac 1",
+            "Live.flac 2",
+            "track2.flac",
+            "alpha.flac",
+            "Bonus.flac",
+        ]
+    );
 }
 
 #[test]

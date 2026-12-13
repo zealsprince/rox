@@ -961,6 +961,7 @@ panel-title-album-grid = Grade de álbuns
 grid-menu-scroll = Rolagem
 order-key-artist = Artista
 order-key-album = Álbum
+order-key-track-number = Número da faixa
 order-key-release-date = Data de lançamento
 order-key-added = Data de inclusão
 order-key-last-played = Última reprodução

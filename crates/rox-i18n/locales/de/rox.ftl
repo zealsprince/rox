@@ -955,6 +955,7 @@ panel-title-album-grid = Albumraster
 grid-menu-scroll = Scrollen
 order-key-artist = Interpret
 order-key-album = Album
+order-key-track-number = Titelnummer
 order-key-release-date = Veröffentlichungsdatum
 order-key-added = Hinzugefügt am
 order-key-last-played = Zuletzt gespielt

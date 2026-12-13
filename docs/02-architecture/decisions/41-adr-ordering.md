@@ -469,6 +469,29 @@ Trade: a name some units share, an album two artists made, shows the figure of t
 placed first. The other's figure is in no row, so the column reads in order and the
 number belongs to one of the units behind the name.
 
+**Amended 2026-12-13: the tree opens by file name, and tracks sort by track number.**
+A tree on its default listed a folder by Title, so file names numbered 1 to 6 showed out
+of order. Andrew: "what would make sense to me as the default for the tree view is 100%
+filename by default. And also we should maybe add the option to sort by number?" For an
+existing tree he chose "File name too (Recommended)": "Every tree that never got a v2
+order opens by file name, the shipped workspaces included. Someone who chose Track on
+purpose in 1.x picks Track number once." For the new choice, "Every track list
+(Recommended)": "Tree, Library, History and the rest, like File name. Saved orders and
+Apply to All need no special case."
+
+A 1.x layout wrote its fixed song order whether or not it was picked, so `song_order` is
+no longer read. A tree's config writes `order` always, base order included, so from here
+on base order is kept apart from no order. A layout saved by a v2 build before this, with
+its tree on base order, can't be told apart and opens by file name. Track Number sorts by
+disc, then track number, with an unnumbered track last, through the one key the engine
+already had, now comparing both numbers. It sits after Album. The preview shows the disc
+from the second on. No jump rail marks it.
+
+Trade: the library table's "#" header sorts by the same key, so it orders by disc too.
+In the source browser the key has no name on the plugin wire. rox sorts by it where a
+loaded track has a number, keeps it beside the wire's levels in a place's order, and
+asks a service only for the levels before it.
+
 **Amended 2026-12-13: the source browser sorts each place through the control.** ADR 30's
 amendment of the same day lets a plugin's place be sorted by its service. Andrew's answers
 for the panel were orders "Per place, remembered (Recommended)", the last 24 places; saved

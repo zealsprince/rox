@@ -30,7 +30,7 @@ use rox_services::catalog::Heard;
 use rox_services::library_io;
 use rox_services::plugins::{
     self, Entry, Field, FieldKind, FieldValue, GoTo, NodeKind, Notice, NoticeLink, Page, RadioSeed,
-    SortBy, SortLevel, Sortable, SortedNode, Target, Unavailable, Values, View,
+    SortLevel, Sortable, SortedNode, Target, Unavailable, Values, View,
 };
 use serde::{Deserialize, Serialize};
 
@@ -404,7 +404,7 @@ struct Pending {
     place: Option<Place>,
     home: bool,
     /// The order asked of the place.
-    order: Vec<SortLevel>,
+    order: Vec<ordering::Level>,
     /// Whether this is the second ask of a place, made with an order the first page said
     /// the place takes.
     again: bool,
@@ -421,7 +421,7 @@ enum Home {
 /// A node read to be played: as its service lists it, or for an order the panel finishes.
 enum NodeRead {
     Listed(Task<Result<Vec<PluginTrack>, String>>),
-    Sorted(Task<Result<SortedNode, String>>, Vec<SortLevel>),
+    Sorted(Task<Result<SortedNode, String>>, Vec<ordering::Level>),
 }
 
 /// The rows of `entries` to sort, with what the library holds of their tracks.
@@ -449,7 +449,7 @@ fn order_rows<'a>(
 /// service didn't apply, up to the cap.
 fn tracks_in_order(
     read: &SortedNode,
-    order: &[SortLevel],
+    order: &[ordering::Level],
     heard: &HashMap<String, Heard>,
 ) -> Vec<PluginTrack> {
     let rows = order_rows(&read.entries, &read.values, heard);
@@ -481,7 +481,7 @@ struct Listing {
     go_to: HashMap<String, GoTo>,
     flags: HashMap<String, Vec<String>>,
     /// The order the place is sorted by. Empty lists it as its source does.
-    order: Vec<SortLevel>,
+    order: Vec<ordering::Level>,
     sortable: Sortable,
     /// The levels of `order` the service sorted by, as the first page said.
     applied: Vec<SortLevel>,
@@ -513,7 +513,12 @@ impl Listing {
         self.generation
     }
 
-    fn begin_sorted(&mut self, place: Option<Place>, order: Vec<SortLevel>, again: bool) -> u64 {
+    fn begin_sorted(
+        &mut self,
+        place: Option<Place>,
+        order: Vec<ordering::Level>,
+        again: bool,
+    ) -> u64 {
         let generation = self.begin(place);
         if let Some(pending) = self.pending.as_mut() {
             pending.order = order;
@@ -530,7 +535,11 @@ impl Listing {
             pending.generation == generation
                 && pending.place.is_some()
                 && !pending.again
-                && page.sorted.len() < page.sortable.sendable(&pending.order).len()
+                && page.sorted.len()
+                    < page
+                        .sortable
+                        .sendable(&ordering::wire(&pending.order))
+                        .len()
         })
     }
 
@@ -541,7 +550,7 @@ impl Listing {
     }
 
     /// The levels of the order rox sorts by itself.
-    fn rest(&self) -> &[SortLevel] {
+    fn rest(&self) -> &[ordering::Level] {
         self.order.get(self.applied.len()..).unwrap_or_default()
     }
 
@@ -1023,11 +1032,12 @@ impl SourceBrowserPanel {
     fn ask(
         &mut self,
         place: &Place,
-        order: Vec<SortLevel>,
+        order: Vec<ordering::Level>,
         generation: u64,
         cx: &mut Context<Self>,
     ) {
         let view = place.view.clone();
+        let order = ordering::wire(&order);
         let task = match &place.query {
             Some(query) => plugins::search(self.source(), query.clone(), view, None, order, cx),
 
@@ -1067,7 +1077,7 @@ impl SourceBrowserPanel {
         !place.library && !(place.is_root() && self.config.home)
     }
 
-    fn recalled(&self, place: &Place) -> Vec<SortLevel> {
+    fn recalled(&self, place: &Place) -> Vec<ordering::Level> {
         match self.holds_order(place) {
             true => ordering::recall(&self.config.orders, self.source(), place),
 
@@ -1088,7 +1098,7 @@ impl SourceBrowserPanel {
             Some(_) => None,
             None => place.view.clone(),
         };
-        let order = self.listing.order.clone();
+        let order = ordering::wire(&self.listing.order);
         let task = match (&place.query, home) {
             (Some(query), _) => {
                 plugins::search(self.source(), query.clone(), view, cursor, order, cx)
@@ -1228,7 +1238,7 @@ impl SourceBrowserPanel {
     /// Sorts the place by `order`, keeping it for the place where the panel holds one. A
     /// level the service can take that it isn't sorting by lists the place again with it,
     /// and so does as listed. Otherwise rox sorts what it has.
-    fn sort_place(&mut self, order: Vec<SortLevel>, cx: &mut Context<Self>) {
+    fn sort_place(&mut self, order: Vec<ordering::Level>, cx: &mut Context<Self>) {
         let place = self.listing.place.clone();
         let holds = self.holds_order(&place);
         if holds {
@@ -1236,7 +1246,7 @@ impl SourceBrowserPanel {
             ordering::remember(&mut self.config.orders, &source, &place, order.clone());
         }
 
-        let sent = self.listing.sortable.sendable(&order);
+        let sent = self.listing.sortable.sendable(&ordering::wire(&order));
         if order.is_empty() || (holds && sent != self.listing.applied) {
             self.go(place, cx);
             return;
@@ -1257,10 +1267,7 @@ impl SourceBrowserPanel {
         let order = match picked {
             Picked::Order(order) => ordering::levels_of(&order),
 
-            Picked::Field { id, descending } => vec![SortLevel {
-                by: SortBy::Field(id),
-                descending,
-            }],
+            Picked::Field { id, descending } => vec![ordering::Level::field(id, descending)],
 
             _ => return,
         };
@@ -1352,7 +1359,7 @@ impl SourceBrowserPanel {
                     self.source(),
                     &node,
                     from.view.clone(),
-                    order.clone(),
+                    ordering::wire(&order),
                     SORT_CAP,
                     cx,
                 ),
@@ -1404,7 +1411,7 @@ impl SourceBrowserPanel {
     }
 
     /// The tracks of a node read for `order`, as the panel would show them.
-    fn in_order(&self, read: &SortedNode, order: &[SortLevel], cx: &App) -> Vec<PluginTrack> {
+    fn in_order(&self, read: &SortedNode, order: &[ordering::Level], cx: &App) -> Vec<PluginTrack> {
         let ids = self.ids_in(&read.entries, cx);
         let heard = self.heard_by(&ids, cx);
 

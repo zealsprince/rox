@@ -970,6 +970,7 @@ panel-title-album-grid = Grille d'albums
 grid-menu-scroll = Défilement
 order-key-artist = Artiste
 order-key-album = Album
+order-key-track-number = Numéro de piste
 order-key-release-date = Date de sortie
 order-key-added = Date d'ajout
 order-key-last-played = Dernière écoute

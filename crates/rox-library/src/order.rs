@@ -243,6 +243,7 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::Artist]),
     choice(&[SortKey::Title]),
     choice(&[SortKey::Album]),
+    choice(&[SortKey::TrackNo]),
     choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::LastPlayed]),
@@ -348,6 +349,11 @@ pub enum Value {
     Milliseconds(u64),
     /// On the stored scale, where 100 is five stars.
     Rating(u8),
+    /// A track's place on its album. Disc 0 is a track with no disc number.
+    TrackNumber {
+        disc: u16,
+        track: u16,
+    },
 }
 
 /// One of the first things under an order: its name, and what it has under each of the
@@ -527,6 +533,11 @@ fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value
         }
 
         SortKey::Genre => named(view.genre),
+
+        SortKey::TrackNo => (view.track_no > 0).then_some(Value::TrackNumber {
+            disc: view.disc_no,
+            track: view.track_no,
+        }),
 
         _ => None,
     }

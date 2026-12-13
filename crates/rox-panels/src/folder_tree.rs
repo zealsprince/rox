@@ -80,15 +80,6 @@ pub enum FilterEffect {
     Hide,
 }
 
-/// The fixed song orders a stored config can name under `song_order`.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SongOrder {
-    #[default]
-    Track,
-    Filename,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "Stored")]
 pub struct FolderTreeConfig {
@@ -99,8 +90,8 @@ pub struct FolderTreeConfig {
     pub folders: FilterEffect,
     pub songs: FilterEffect,
 
-    /// The order of the songs inside a folder. Folders keep their name order.
-    #[serde(skip_serializing_if = "Order::is_base")]
+    /// The order of the songs inside a folder. Folders keep their name order. Always
+    /// written, so base order stays apart from a config that never held one.
     pub order: Order,
 
     #[serde(skip_serializing_if = "is_true")]
@@ -127,7 +118,7 @@ impl Default for FolderTreeConfig {
             stripes: true,
             folders: FilterEffect::Hide,
             songs: FilterEffect::Dim,
-            order: Order::default(),
+            order: by_file_name(),
             sort_button: true,
             follow_playing: false,
             resume_playing: false,
@@ -141,8 +132,12 @@ impl Default for FolderTreeConfig {
     }
 }
 
-/// A config as it is read. One holding no `order` can name a fixed sort under
-/// `song_order`, and reads as the order that sort gave.
+fn by_file_name() -> Order {
+    Order::by(SortKey::FileName, false)
+}
+
+/// A config as it is read. One holding no `order` opens by file name, whatever fixed sort
+/// it names under `song_order`: a 1.x layout wrote that whether or not it was picked.
 #[derive(Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -153,7 +148,6 @@ struct Stored {
     folders: FilterEffect,
     songs: FilterEffect,
     order: Option<Order>,
-    song_order: SongOrder,
     sort_button: bool,
     follow_playing: bool,
     resume_playing: bool,
@@ -176,7 +170,6 @@ impl Default for Stored {
             folders: config.folders,
             songs: config.songs,
             order: None,
-            song_order: SongOrder::default(),
             sort_button: config.sort_button,
             follow_playing: config.follow_playing,
             resume_playing: config.resume_playing,
@@ -192,10 +185,7 @@ impl Default for Stored {
 
 impl From<Stored> for FolderTreeConfig {
     fn from(stored: Stored) -> Self {
-        let order = stored.order.unwrap_or_else(|| match stored.song_order {
-            SongOrder::Track => Order::default(),
-            SongOrder::Filename => Order::by(SortKey::FileName, false),
-        });
+        let order = stored.order.unwrap_or_else(by_file_name);
 
         FolderTreeConfig {
             chrome: stored.chrome,

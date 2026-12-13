@@ -294,11 +294,8 @@ impl SourceBrowserPanel {
             && self.listing.unread()
             && self.listing.entries.len() >= SORT_CAP;
 
-        let sorted_by = match self.listing.order.first() {
-            Some(SortLevel {
-                by: SortBy::Field(id),
-                ..
-            }) if self.listing.order.len() == 1 => Some(id.as_str()),
+        let sorted_by = match self.listing.order.as_slice() {
+            [level] => level.field_id(),
 
             _ => None,
         };
@@ -308,10 +305,10 @@ impl SourceBrowserPanel {
             let next = match on {
                 true => Vec::new(),
 
-                false => vec![SortLevel {
-                    by: SortBy::Field(field.id.clone()),
-                    descending: ordering::descends(field.kind),
-                }],
+                false => vec![ordering::Level::field(
+                    field.id.clone(),
+                    ordering::descends(field.kind),
+                )],
             };
 
             div()

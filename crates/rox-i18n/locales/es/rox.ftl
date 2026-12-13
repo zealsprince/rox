@@ -969,6 +969,7 @@ panel-title-album-grid = Cuadrícula de álbumes
 grid-menu-scroll = Desplazamiento
 order-key-artist = Artista
 order-key-album = Álbum
+order-key-track-number = Número de pista
 order-key-release-date = Fecha de lanzamiento
 order-key-added = Fecha de incorporación
 order-key-last-played = Última reproducción

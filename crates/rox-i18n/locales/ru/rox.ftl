@@ -988,6 +988,7 @@ panel-title-album-grid = Сетка альбомов
 grid-menu-scroll = Прокрутка
 order-key-artist = Исполнитель
 order-key-album = Альбом
+order-key-track-number = Номер трека
 order-key-release-date = Дата выхода
 order-key-added = Дата добавления
 order-key-last-played = Последнее прослушивание

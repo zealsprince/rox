@@ -935,6 +935,7 @@ panel-title-album-grid = アルバムグリッド
 grid-menu-scroll = スクロール
 order-key-artist = アーティスト
 order-key-album = アルバム
+order-key-track-number = トラック番号
 order-key-release-date = リリース日
 order-key-added = 追加日
 order-key-last-played = 最後に再生

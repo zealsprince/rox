@@ -962,6 +962,7 @@ panel-title-album-grid = Griglia album
 grid-menu-scroll = Scorrimento
 order-key-artist = Artista
 order-key-album = Album
+order-key-track-number = Numero di traccia
 order-key-release-date = Data di uscita
 order-key-added = Data di aggiunta
 order-key-last-played = Ultimo ascolto

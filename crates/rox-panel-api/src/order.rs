@@ -1354,6 +1354,13 @@ pub fn value_text(value: &Value) -> SharedString {
         Value::Milliseconds(ms) => rox_core::fmt::fmt_total(*ms).into(),
 
         Value::Rating(rating) => rox_library::rating::display(*rating).into(),
+
+        // The disc shows from the second on, so a one-disc album reads as plain numbers.
+        Value::TrackNumber { disc, track } if *disc > 1 => {
+            format!("{disc}-{}", rox_core::fmt::fmt_track_no(*track)).into()
+        }
+
+        Value::TrackNumber { track, .. } => rox_core::fmt::fmt_track_no(*track),
     }
 }
 
@@ -1405,7 +1412,7 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
 
         SortKey::Composer => rox_i18n::t!("tags-field-composer"),
 
-        SortKey::TrackNo => "#".into(),
+        SortKey::TrackNo => rox_i18n::t!("order-key-track-number"),
 
         SortKey::Codec => rox_i18n::t!("columns-codec"),
 
@@ -2778,6 +2785,14 @@ mod tests {
             "1999"
         );
         assert_eq!(value_text(&Value::Rating(85)), "8.5");
+
+        let number = |disc, track| value_text(&Value::TrackNumber { disc, track });
+        assert_eq!(number(1, 7), rox_core::fmt::fmt_track_no(7));
+        assert_eq!(number(0, 7), rox_core::fmt::fmt_track_no(7));
+        assert_eq!(
+            number(2, 7),
+            format!("2-{}", rox_core::fmt::fmt_track_no(7))
+        );
     }
 
     #[test]

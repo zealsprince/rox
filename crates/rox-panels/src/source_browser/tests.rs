@@ -158,10 +158,7 @@ fn a_sort_keeps_values_with_their_rows_and_rows_under_their_heading() {
         }),
     );
 
-    listing.order = vec![SortLevel {
-        by: SortBy::Field("pop".into()),
-        descending: true,
-    }];
+    listing.order = vec![ordering::Level::field("pop".into(), true)];
     let order = {
         let rows = rows_of(&listing);
         ordering::finished(&rows, &listing.applied, listing.rest())
@@ -557,13 +554,22 @@ fn key(name: SortName, descending: bool) -> SortLevel {
     }
 }
 
+use rox_library::projection::SortKey;
 use rox_services::catalog::Heard;
-use rox_services::plugins::SortName;
+use rox_services::plugins::{SortBy, SortName};
+
+fn level(name: SortName, descending: bool) -> ordering::Level {
+    ordering::Level::Wire(key(name, descending))
+}
+
+fn levels(keys: &[SortLevel]) -> Vec<ordering::Level> {
+    ordering::levels(keys)
+}
 
 #[test]
 fn a_place_remembers_its_order_and_the_oldest_of_too_many_goes() {
     let mut orders = Vec::new();
-    let by_artist = vec![key(SortName::Artist, false)];
+    let by_artist = vec![level(SortName::Artist, false)];
 
     ordering::remember(&mut orders, "tones", &at("liked"), by_artist.clone());
     assert_eq!(ordering::recall(&orders, "tones", &at("liked")), by_artist);
@@ -605,7 +611,7 @@ fn a_remembered_order_this_build_cant_read_costs_only_itself() {
     assert_eq!(config.orders.len(), 1);
     assert_eq!(
         ordering::recall(&config.orders, "plugin:tones", &at("a")),
-        [key(SortName::Artist, false)]
+        [level(SortName::Artist, false)]
     );
 
     let plain = serde_json::to_value(SourceBrowserConfig::default()).unwrap();
@@ -614,15 +620,12 @@ fn a_remembered_order_this_build_cant_read_costs_only_itself() {
 
 #[test]
 fn the_control_shows_keys_as_an_order_and_a_field_on_its_own() {
-    let levels = vec![key(SortName::Plays, true), key(SortName::Title, false)];
+    let levels = vec![level(SortName::Plays, true), level(SortName::Title, false)];
     let (order, field) = ordering::shown(&levels);
     assert_eq!(ordering::levels_of(&order), levels);
     assert_eq!(field, None);
 
-    let on_field = vec![SortLevel {
-        by: SortBy::Field("pop".into()),
-        descending: true,
-    }];
+    let on_field = vec![ordering::Level::field("pop".into(), true)];
     assert_eq!(
         ordering::shown(&on_field),
         (
@@ -643,7 +646,7 @@ fn rows_the_service_sorted_apart_stay_apart_and_runs_that_tie_are_finished() {
             track("c1", "C", "One"),
         ],
         values: vec![Values::new(); 5],
-        order: vec![key(SortName::Artist, true), key(SortName::Album, false)],
+        order: vec![level(SortName::Artist, true), level(SortName::Album, false)],
         applied: vec![key(SortName::Artist, true)],
         ..Listing::default()
     };
@@ -690,25 +693,28 @@ fn listens_are_keys_only_where_rox_holds_one() {
     }
 
     let unheard = ordering::answerable(&rows(&entries, &values, [None, None]));
-    assert!(unheard.contains(&SortName::Artist));
-    assert!(unheard.contains(&SortName::Title));
-    assert!(!unheard.contains(&SortName::Plays));
-    assert!(!unheard.contains(&SortName::Album), "no row has an album");
+    assert!(unheard.contains(&SortKey::Artist));
+    assert!(unheard.contains(&SortKey::Title));
+    assert!(!unheard.contains(&SortKey::Plays));
+    assert!(!unheard.contains(&SortKey::Album), "no row has an album");
 
     let heard = rows(&entries, &values, [None, Some(&played)]);
     let answerable = ordering::answerable(&heard);
-    assert!(answerable.contains(&SortName::Plays));
-    assert!(answerable.contains(&SortName::LastPlayed));
-    assert!(answerable.contains(&SortName::Added));
+    assert!(answerable.contains(&SortKey::Plays));
+    assert!(answerable.contains(&SortKey::LastPlayed));
+    assert!(answerable.contains(&SortKey::Added));
 
-    let by_plays = ordering::finished(&heard, &[], &[key(SortName::Plays, false)]);
+    let by_plays = ordering::finished(&heard, &[], &[level(SortName::Plays, false)]);
     assert_eq!(by_plays, [1, 0], "a row never played goes last");
 }
 
 #[test]
 fn a_place_asks_again_when_rox_sent_less_than_it_takes() {
     let mut listing = Listing::default();
-    let order = vec![key(SortName::Artist, false), key(SortName::Title, false)];
+    let order = vec![
+        level(SortName::Artist, false),
+        level(SortName::Title, false),
+    ];
     let takes = Sortable {
         keys: vec![SortName::Artist],
         fields: Vec::new(),
@@ -744,7 +750,7 @@ fn a_later_page_sorted_otherwise_lists_the_place_again_once() {
     let mut listing = Listing::default();
     let by_artist = vec![key(SortName::Artist, false)];
 
-    let first = listing.begin_sorted(Some(at("liked")), by_artist.clone(), false);
+    let first = listing.begin_sorted(Some(at("liked")), levels(&by_artist), false);
     listing.land(
         first,
         Ok(Page {
@@ -753,7 +759,7 @@ fn a_later_page_sorted_otherwise_lists_the_place_again_once() {
         }),
     );
     assert_eq!(listing.applied, by_artist);
-    assert_eq!(listing.order, by_artist);
+    assert_eq!(listing.order, levels(&by_artist));
 
     let next = listing.begin(None);
     assert_eq!(
@@ -789,7 +795,7 @@ fn a_node_plays_in_the_order_it_would_show_in() {
         values: vec![Values::new(); 5],
         sorted: vec![key(SortName::Artist, true)],
     };
-    let order = [key(SortName::Artist, true), key(SortName::Album, false)];
+    let order = [level(SortName::Artist, true), level(SortName::Album, false)];
 
     let played = tracks_in_order(&read, &order, &HashMap::new());
     assert_eq!(
@@ -820,11 +826,74 @@ fn a_node_rox_sorts_whole_plays_the_first_rows_it_would_show() {
         sorted: Vec::new(),
     };
 
-    let played = tracks_in_order(&read, &[key(SortName::Plays, true)], &heard);
+    let played = tracks_in_order(&read, &[level(SortName::Plays, true)], &heard);
     assert_eq!(played.len(), SORT_CAP);
     assert_eq!(
         played[0].key,
         format!("t{}", count - 1),
         "the whole read is sorted before the cap cuts it"
     );
+}
+
+#[test]
+fn a_place_sorts_by_track_number_where_its_tracks_have_one_and_never_sends_it() {
+    let numbered = |key: &str, disc: u16, track_no: u16| {
+        Entry::Track(PluginTrack {
+            key: key.to_string(),
+            disc_no: disc,
+            track_no,
+            ..PluginTrack::default()
+        })
+    };
+    let entries = [
+        numbered("d2t1", 2, 1),
+        numbered("none", 1, 0),
+        numbered("d1t10", 1, 10),
+        numbered("d1t2", 1, 2),
+    ];
+    let values = vec![Values::new(); entries.len()];
+    let heard = HashMap::new();
+    let rows = order_rows(&entries, &values, &heard);
+
+    assert!(ordering::answerable(&rows).contains(&SortKey::TrackNo));
+    assert!(!ordering::answerable(&rows[1..2]).contains(&SortKey::TrackNo));
+
+    let picked = ordering::levels_of(&rox_library::order::Order::by(SortKey::TrackNo, false));
+    assert!(
+        ordering::wire(&picked).is_empty(),
+        "no service is asked for it"
+    );
+    assert_eq!(
+        ordering::shown(&picked).0,
+        rox_library::order::Order::by(SortKey::TrackNo, false)
+    );
+
+    let order: Vec<&str> = ordering::finished(&rows, &[], &picked)
+        .into_iter()
+        .map(|ix| match &entries[ix] {
+            Entry::Track(track) => track.key.as_str(),
+
+            _ => "",
+        })
+        .collect();
+    assert_eq!(order, ["d1t2", "d1t10", "d2t1", "none"]);
+
+    // Remembered beside the wire's levels, and readable back.
+    let mut orders = Vec::new();
+    let mut both = vec![level(SortName::Artist, false)];
+    both.extend(picked);
+    ordering::remember(&mut orders, "tones", &at("liked"), both.clone());
+    let config = SourceBrowserConfig {
+        orders,
+        ..SourceBrowserConfig::default()
+    };
+    let saved = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        saved["orders"][0]["order"][1],
+        serde_json::json!({ "own": "track_number", "descending": false })
+    );
+
+    let back: SourceBrowserConfig = serde_json::from_value(saved).unwrap();
+    assert_eq!(ordering::recall(&back.orders, "tones", &at("liked")), both);
+    assert_eq!(ordering::wire(&both), [key(SortName::Artist, false)]);
 }

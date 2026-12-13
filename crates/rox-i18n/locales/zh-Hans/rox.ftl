@@ -935,6 +935,7 @@ panel-title-album-grid = 专辑墙
 grid-menu-scroll = 滚动
 order-key-artist = 艺术家
 order-key-album = 专辑
+order-key-track-number = 音轨号
 order-key-release-date = 发行日期
 order-key-added = 添加日期
 order-key-last-played = 上次播放

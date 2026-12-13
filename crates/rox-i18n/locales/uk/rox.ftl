@@ -993,6 +993,7 @@ panel-title-album-grid = Сітка альбомів
 grid-menu-scroll = Прокручування
 order-key-artist = Виконавець
 order-key-album = Альбом
+order-key-track-number = Номер треку
 order-key-release-date = Дата виходу
 order-key-added = Дата додавання
 order-key-last-played = Останнє прослуховування

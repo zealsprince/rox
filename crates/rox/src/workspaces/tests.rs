@@ -2946,3 +2946,37 @@ fn a_saved_workspace_with_no_places_is_exported_as_it_is() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every "folder tree" panel config in `value`, however deep.
+fn tree_configs(value: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some("folder tree")
+                && let Some(config) = map.get("info").and_then(|info| info.get("panel"))
+            {
+                out.push(config.clone());
+            }
+            map.values().for_each(|child| tree_configs(child, out));
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|item| tree_configs(item, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn every_shipped_tree_opens_by_file_name() {
+    let mut configs = Vec::new();
+    for shipped in shipped_bundles() {
+        for layout in &shipped.bundle.layouts {
+            tree_configs(&layout.dump, &mut configs);
+        }
+    }
+    assert!(!configs.is_empty(), "some shipped workspace holds a tree");
+
+    let by_name = rox_library::order::Order::by(rox_library::projection::SortKey::FileName, false);
+    for config in configs {
+        let tree: rox_panels::folder_tree::FolderTreeConfig =
+            serde_json::from_value(config).unwrap();
+        assert_eq!(tree.order, by_name);
+    }
+}

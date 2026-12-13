@@ -987,6 +987,7 @@ panel-title-album-grid = Album Grid
 grid-menu-scroll = Scroll
 order-key-artist = Artist
 order-key-album = Album
+order-key-track-number = Track number
 order-key-release-date = Release date
 order-key-added = Date added
 order-key-last-played = Last played

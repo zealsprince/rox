@@ -313,6 +313,17 @@ artist is "Album Artist" wherever it's the one meant: an album's orders, an arti
 of album artists, and the grouping that gathers by it. "Artist" alone is a track's own,
 which a list of tracks offers after Album Artist and a grid of track artists sorts by.
 
+Track Number is a choice of every list of tracks, after Album. Its one key, `TrackNo`,
+compares the disc and then the track number, and a track with no number goes last
+whichever way it runs (`Projection::level`). The preview shows the number, with the disc
+before it from the second disc on, so a one-disc album reads as plain numbers. The
+library table's "#" header sorts by the same key. A jump rail marks nothing under it,
+since numbers that start again on every album name no place in a list. In the source
+browser rox sorts by it wherever a loaded track has a number, and never sends it: the
+plugin wire has no name for it. A place remembers it as `{"own": "track_number"}` beside
+the wire's levels (`ordering::Level`), and the levels before it are the ones a service
+can be asked for.
+
 The library table keeps an order per kind in `orders` and sorts the one its list shows:
 the groups' order under headings, the tracks' with the headings off. The headings gather
 by `group_by` unless `headers` is `off`. A click on a column header writes the groups'
@@ -372,8 +383,11 @@ the image at its first track's place, in their own order, and the rows the tree 
 and the order a folder plays in come from the one sorted list. File Name reads the
 projection's `file_name` column through a place among the folded, number-aware names
 that is built the first time something sorts by it (`Projection::file_name_ranks`). A
-config that names `song_order` and holds no `order` reads `track` as base order and
-`filename` as File Name ascending. An order led by plays or a listen sorts again when
+tree opens by File Name ascending: a new one, and any config that holds no `order`, which
+covers the shipped workspaces and every 1.x layout whatever its `song_order` says. The
+config always writes `order`, base order as `[]`, so a tree put on base order keeps it.
+A layout a v2 build saved before `order` was always written, with the tree on base
+order, holds no `order` either, and opens by File Name. An order led by plays or a listen sorts again when
 the plays are read again (`LibraryEvent::PlaysReloaded`). The sort list's preview reads
 one open folder's songs (`OrderControl::read_among` with `Among::shown` set to
 `folder_head`): the cursor's folder, then the playing track's, then the first open folder

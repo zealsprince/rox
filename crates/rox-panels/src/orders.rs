@@ -180,7 +180,11 @@ mod tests {
         );
 
         let back = reordered("folder tree", &written, Kind::Track, &Order::default()).unwrap();
-        assert_eq!(back, tree, "base order is the config it began as");
+        assert_eq!(
+            back["order"],
+            json!([]),
+            "base order is written apart from no order"
+        );
 
         assert_eq!(
             reordered("folder tree", &tree, Kind::Album, &newest()),

@@ -344,7 +344,11 @@ impl Projection {
 
             SortKey::Year => Level::number(|i| pack_date(self.year[i], self.month[i], self.day[i])),
 
-            SortKey::TrackNo => Level::number(|i| known(self.track_no[i] as u64)),
+            // Disc, then track. A track with no number has nothing here, whatever its disc.
+            SortKey::TrackNo => Level::number(|i| match self.track_no[i] {
+                0 => UNKNOWN,
+                track => (self.disc_no[i] as u64) << 16 | track as u64,
+            }),
 
             SortKey::Duration => Level::number(|i| known(self.duration_ms[i] as u64)),
 

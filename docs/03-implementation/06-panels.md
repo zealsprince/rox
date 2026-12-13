@@ -73,7 +73,9 @@ once a renderer is approved and switched on, with a row for each such renderer t
 panel set to it (`renderer_entries`, `panel_catalog::renderer_preset`). A renderer that
 isn't approved yet is switched on from the Renderers settings page, a canvas's Add Render
 Target or the backdrop, each through its consent card. Add Panel, a composite's slot
-picker, New Window from Panel and the empty window's list carry the same Renderers group,
+picker, Replace and New Window from Panel run under the same three headings, less
+Composition, which opens a window rather than placing a panel (`panel_presets::built_in_heading`,
+`add_ons_and_saved`, `panel_window_rows`). They and the empty window's list carry the same Renderers group,
 and none of them lists the renderer panel under Visualizers (`VISUALIZERS_IN_MENUS`,
 `panel_catalog::menu_sections`, `panel_presets::renderers_submenu`, `renderers_group`). The
 panel kind stays in the catalog, so a saved layout or preset holding one with nothing

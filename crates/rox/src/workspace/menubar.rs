@@ -545,29 +545,7 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .map(|entry| NavRow::Run(NavRun::RendererPanel(entry.id, PanelTarget::Open)))
             .collect(),
         MenuEntry::PanelWindowsSubmenu { .. } => {
-            let mut rows = Vec::new();
-
-            if !panel_presets::saved().is_empty() {
-                rows.push(NavRow::Open(0));
-            }
-            for (i, section) in catalog::menu_sections().enumerate() {
-                match section.group {
-                    None => rows.extend(
-                        section
-                            .panels
-                            .iter()
-                            .map(|def| NavRow::Run(NavRun::PanelWindow(def))),
-                    ),
-                    Some(_) => rows.push(NavRow::Open(i + 1)),
-                }
-            }
-            if plugins_show() {
-                rows.push(NavRow::Open(plugins_group()));
-            }
-            if renderers_show() {
-                rows.push(NavRow::Open(renderers_group()));
-            }
-            rows
+            panel_window_rows(!panel_presets::saved().is_empty(), Shown::live())
         }
         MenuEntry::Item(_) | MenuEntry::Section(_) | MenuEntry::AddonSection(_) => Vec::new(),
     }
@@ -579,6 +557,34 @@ fn preset_run(entry: PresetEntry, target: PanelTarget) -> NavRun {
         entry.preset.name,
         target,
     )
+}
+
+/// New Window from Panel's rows in the Panels menu's order: the built-in groups, then
+/// Plugins and Renderers, then Presets. Group 0 is Presets.
+pub(crate) fn panel_window_rows(presets: bool, shown: Shown) -> Vec<NavRow> {
+    let mut rows = Vec::new();
+
+    for (i, section) in catalog::menu_sections().enumerate() {
+        match section.group {
+            None => rows.extend(
+                section
+                    .panels
+                    .iter()
+                    .map(|def| NavRow::Run(NavRun::PanelWindow(def))),
+            ),
+            Some(_) => rows.push(NavRow::Open(i + 1)),
+        }
+    }
+    if shown.plugins {
+        rows.push(NavRow::Open(plugins_group()));
+    }
+    if shown.renderers {
+        rows.push(NavRow::Open(renderers_group()));
+    }
+    if presets {
+        rows.push(NavRow::Open(0));
+    }
+    rows
 }
 
 pub(crate) fn plugins_group() -> usize {
@@ -1915,25 +1921,8 @@ impl Workspace {
         submenu_shell(index, label, icon, lit, cx).when(open, |d| {
             let presets = panel_presets::saved();
             let level = self.level(1);
-            let mut flyout = self.menu_list(level);
+            let mut flyout = self.menu_list(level).child(first_section(BUILT_IN_PANELS));
 
-            if !presets.is_empty() {
-                let rows = presets
-                    .into_iter()
-                    .enumerate()
-                    .map(|(row, preset)| {
-                        self.preset_item(preset, PanelTarget::NewWindow, cx)
-                            .when(self.nav_group(0, row), nav_lit)
-                    })
-                    .collect();
-                flyout = flyout.child(self.panel_window_group(
-                    0,
-                    panel_presets::GROUP_LABEL,
-                    panel_presets::GROUP_ICON,
-                    rows,
-                    cx,
-                ));
-            }
             for (i, section) in catalog::menu_sections().enumerate() {
                 let rows = section
                     .panels
@@ -1952,6 +1941,10 @@ impl Workspace {
                 };
             }
             let plugins = plugin_panels();
+            let renderers = renderer_entries();
+            if !plugins.is_empty() || !renderers.is_empty() {
+                flyout = flyout.child(menu_section(ADD_ON_PANELS));
+            }
             if !plugins.is_empty() {
                 let group = plugins_group();
                 let rows = plugins
@@ -1970,7 +1963,6 @@ impl Workspace {
                     cx,
                 ));
             }
-            let renderers = renderer_entries();
             if !renderers.is_empty() {
                 let group = renderers_group();
                 let rows = renderers
@@ -1985,6 +1977,24 @@ impl Workspace {
                     group,
                     catalog::RENDERERS_LABEL,
                     catalog::RENDERERS_ICON,
+                    rows,
+                    cx,
+                ));
+            }
+            if !presets.is_empty() {
+                flyout = flyout.child(menu_section(SAVED_PANELS));
+                let rows = presets
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, preset)| {
+                        self.preset_item(preset, PanelTarget::NewWindow, cx)
+                            .when(self.nav_group(0, row), nav_lit)
+                    })
+                    .collect();
+                flyout = flyout.child(self.panel_window_group(
+                    0,
+                    panel_presets::GROUP_LABEL,
+                    panel_presets::GROUP_ICON,
                     rows,
                     cx,
                 ));
@@ -2646,6 +2656,39 @@ mod nav_tests {
     fn a_named_key_is_not_a_letter() {
         assert_eq!(mnemonic_menu("escape"), None);
         assert_eq!(mnemonic_menu("enter"), None);
+    }
+
+    #[test]
+    fn new_window_from_panel_runs_built_in_then_add_ons_then_saved() {
+        let groups = catalog::menu_sections().count();
+
+        for bits in 0..8u8 {
+            let shown = Shown {
+                kept_looks: false,
+                plugins: bits & 1 != 0,
+                renderers: bits & 2 != 0,
+            };
+            let presets = bits & 4 != 0;
+            let opened: Vec<usize> = panel_window_rows(presets, shown)
+                .into_iter()
+                .filter_map(|row| match row {
+                    NavRow::Open(group) => Some(group),
+                    NavRow::Run(_) => None,
+                })
+                .collect();
+
+            let mut want: Vec<usize> = (1..=groups).collect();
+            if shown.plugins {
+                want.push(plugins_group());
+            }
+            if shown.renderers {
+                want.push(renderers_group());
+            }
+            if presets {
+                want.push(0);
+            }
+            assert_eq!(opened, want, "{shown:?}, presets {presets}");
+        }
     }
 
     #[test]

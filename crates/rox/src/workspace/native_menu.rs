@@ -374,13 +374,6 @@ fn preset_items(target: PanelTarget) -> Vec<gpui::MenuItem> {
 #[cfg(target_os = "macos")]
 fn panel_window_items() -> Vec<gpui::MenuItem> {
     let mut items = Vec::new();
-    let presets = crate::panel_presets::saved();
-    if !presets.is_empty() {
-        items.push(gpui::MenuItem::submenu(gpui::Menu {
-            name: rox_i18n::t!(crate::panel_presets::GROUP_LABEL),
-            items: preset_items(PanelTarget::NewWindow),
-        }));
-    }
     for section in catalog::menu_sections() {
         let rows: Vec<gpui::MenuItem> = section
             .panels
@@ -402,16 +395,28 @@ fn panel_window_items() -> Vec<gpui::MenuItem> {
             })),
         }
     }
-    if plugins_show() {
+    let (plugins, renderers) = (plugins_show(), renderers_show());
+    if plugins || renderers {
+        items.push(gpui::MenuItem::separator());
+    }
+    if plugins {
         items.push(gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(catalog::PLUGINS_LABEL),
             items: plugin_items(PanelTarget::NewWindow),
         }));
     }
-    if renderers_show() {
+    if renderers {
         items.push(gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(catalog::RENDERERS_LABEL),
             items: renderer_items(PanelTarget::NewWindow),
+        }));
+    }
+
+    if !crate::panel_presets::saved().is_empty() {
+        items.push(gpui::MenuItem::separator());
+        items.push(gpui::MenuItem::submenu(gpui::Menu {
+            name: rox_i18n::t!(crate::panel_presets::GROUP_LABEL),
+            items: preset_items(PanelTarget::NewWindow),
         }));
     }
     items

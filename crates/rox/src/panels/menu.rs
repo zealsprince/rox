@@ -13,11 +13,11 @@ use crate::workspace::menubar::{
     step_index, step_menu, subgroup_rows, submenu_rows,
 };
 use crate::workspace::{
-    LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem, PanelTarget, PluginPanel,
-    RendererEntry, Shown, Workspace, WorkspaceTarget, addons_show, bar_menus, flyout_leftward,
-    flyout_side, kept_look_label, kept_looks_show, menu_item_display, menu_section,
-    panel_menu_item, plugin_panels, plugins_show, renderer_entries, renderers_show,
-    restore_kept_look_in_front, shortcut_for, signal_marked,
+    ADD_ON_PANELS, BUILT_IN_PANELS, LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem,
+    PanelTarget, PluginPanel, RendererEntry, SAVED_PANELS, Shown, Workspace, WorkspaceTarget,
+    addons_show, bar_menus, first_section, flyout_leftward, flyout_side, kept_look_label,
+    kept_looks_show, menu_item_display, menu_section, panel_menu_item, plugin_panels, plugins_show,
+    renderer_entries, renderers_show, restore_kept_look_in_front, shortcut_for, signal_marked,
 };
 use rox_core::settings::{self, Settings};
 use rox_design::assets::icons;
@@ -819,25 +819,9 @@ impl MenuPanel {
 
                 let mut flyout = flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1))
                     .top(px(-5.))
-                    .child(self.menu_surface_capture(2, cx));
+                    .child(self.menu_surface_capture(2, cx))
+                    .child(first_section(BUILT_IN_PANELS));
 
-                if !presets.is_empty() {
-                    let rows = presets
-                        .into_iter()
-                        .enumerate()
-                        .map(|(row, preset)| {
-                            self.preset_panel_row(preset, PanelTarget::NewWindow, cx)
-                                .when(self.nav_in_group(0, row), nav_lit)
-                        })
-                        .collect();
-                    flyout = flyout.child(self.panel_window_group(
-                        0,
-                        crate::panel_presets::GROUP_LABEL,
-                        crate::panel_presets::GROUP_ICON,
-                        rows,
-                        cx,
-                    ));
-                }
                 for (i, section) in crate::panel_catalog::menu_sections().enumerate() {
                     let rows = section
                         .panels
@@ -856,6 +840,10 @@ impl MenuPanel {
                     };
                 }
                 let plugins = plugin_panels();
+                let renderers = renderer_entries();
+                if !plugins.is_empty() || !renderers.is_empty() {
+                    flyout = flyout.child(menu_section(ADD_ON_PANELS));
+                }
                 if !plugins.is_empty() {
                     let group = plugins_group();
                     let rows = plugins
@@ -874,7 +862,6 @@ impl MenuPanel {
                         cx,
                     ));
                 }
-                let renderers = renderer_entries();
                 if !renderers.is_empty() {
                     let group = renderers_group();
                     let rows = renderers
@@ -889,6 +876,24 @@ impl MenuPanel {
                         group,
                         crate::panel_catalog::RENDERERS_LABEL,
                         crate::panel_catalog::RENDERERS_ICON,
+                        rows,
+                        cx,
+                    ));
+                }
+                if !presets.is_empty() {
+                    flyout = flyout.child(menu_section(SAVED_PANELS));
+                    let rows = presets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(row, preset)| {
+                            self.preset_panel_row(preset, PanelTarget::NewWindow, cx)
+                                .when(self.nav_in_group(0, row), nav_lit)
+                        })
+                        .collect();
+                    flyout = flyout.child(self.panel_window_group(
+                        0,
+                        crate::panel_presets::GROUP_LABEL,
+                        crate::panel_presets::GROUP_ICON,
                         rows,
                         cx,
                     ));

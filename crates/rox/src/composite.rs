@@ -881,9 +881,7 @@ pub fn pick_items_at(
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     let dock = workspace.upgrade().map(|ws| ws.read(cx).dock().downgrade());
-    if let Some(dock) = dock.clone() {
-        menu = crate::panel_presets::pick_submenu(menu, dock, level, window, cx, on_pick.clone());
-    }
+    menu = crate::panel_presets::built_in_heading(menu);
     for section in catalog::menu_sections() {
         let disabled = catalog::is_arrangement(section) && !nests_at(level);
         match section.group {
@@ -930,15 +928,7 @@ pub fn pick_items_at(
     }
 
     if let Some(dock) = dock {
-        menu = crate::panel_presets::plugins_submenu(
-            menu,
-            dock.clone(),
-            level,
-            window,
-            cx,
-            on_pick.clone(),
-        );
-        menu = crate::panel_presets::renderers_submenu(menu, dock, level, window, cx, on_pick);
+        menu = crate::panel_presets::add_ons_and_saved(menu, dock, level, window, cx, on_pick);
     }
     menu
 }

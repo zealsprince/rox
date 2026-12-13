@@ -1198,6 +1198,11 @@ pub(crate) fn flyout_side(d: Div, leftward: bool) -> Div {
     }
 }
 
+/// A heading at the top of a list, with no rule above it.
+pub(crate) fn first_section(label: &'static str) -> Div {
+    menu_section(label).mt_0().pt_0().border_t_0()
+}
+
 pub(crate) fn menu_section(label: &'static str) -> Div {
     div()
         .mt(tokens::SPACE_XS)

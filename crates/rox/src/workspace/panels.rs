@@ -23,37 +23,20 @@ pub(crate) fn add_panel_submenu(
     let dock = entity.read(cx).dock.downgrade();
     let workspace = entity.downgrade();
     let submenu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
-        let tabs_for_preset = tabs.clone();
-        let workspace_for_preset = workspace.clone();
-        menu = panel_presets::pick_submenu(
-            menu,
-            dock.clone(),
-            0,
-            window,
-            cx,
-            move |panel, window, cx| {
-                add_beside(
-                    &workspace_for_preset,
-                    owner,
-                    &tabs_for_preset,
-                    panel,
-                    window,
-                    cx,
-                );
-            },
-        );
-        let tabs_for_plugin = tabs.clone();
-        let workspace_for_plugin = workspace.clone();
-        let add_plugin_panel = move |panel, window: &mut Window, cx: &mut App| {
+        let tabs_for_pick = tabs.clone();
+        let workspace_for_pick = workspace.clone();
+        let add_picked = move |panel, window: &mut Window, cx: &mut App| {
             add_beside(
-                &workspace_for_plugin,
+                &workspace_for_pick,
                 owner,
-                &tabs_for_plugin,
+                &tabs_for_pick,
                 panel,
                 window,
                 cx,
             );
         };
+
+        menu = panel_presets::built_in_heading(menu);
         for section in catalog::menu_sections() {
             match section.group {
                 None => {
@@ -85,15 +68,7 @@ pub(crate) fn add_panel_submenu(
                 }
             }
         }
-        let menu = panel_presets::plugins_submenu(
-            menu,
-            dock.clone(),
-            0,
-            window,
-            cx,
-            add_plugin_panel.clone(),
-        );
-        panel_presets::renderers_submenu(menu, dock.clone(), 0, window, cx, add_plugin_panel)
+        panel_presets::add_ons_and_saved(menu, dock.clone(), 0, window, cx, add_picked)
     });
     menu.separator().item(
         gpui_component::menu::PopupMenuItem::submenu(

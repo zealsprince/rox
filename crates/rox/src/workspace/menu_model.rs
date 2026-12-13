@@ -374,7 +374,7 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::LAYERS,
                 action: MenuAction::OpenComposition,
             }),
-            MenuEntry::Section("menu-section-built-in-panels"),
+            MenuEntry::Section(BUILT_IN_PANELS),
             MenuEntry::Panels(&catalog::APPLICATION),
             MenuEntry::Panels(&catalog::ARRANGEMENT),
             MenuEntry::Panels(&catalog::CONTROLS),
@@ -382,7 +382,7 @@ pub(crate) const MENUS: &[Menu] = &[
             MenuEntry::Panels(&catalog::DETAILS),
             MenuEntry::Panels(&catalog::VISUALIZERS_IN_MENUS),
             MenuEntry::Panels(&catalog::WIDGETS),
-            MenuEntry::AddonSection("menu-section-add-on-panels"),
+            MenuEntry::AddonSection(ADD_ON_PANELS),
             MenuEntry::PluginsSubmenu {
                 label: catalog::PLUGINS_LABEL,
                 icon: catalog::PLUGINS_ICON,
@@ -392,7 +392,7 @@ pub(crate) const MENUS: &[Menu] = &[
                 label: catalog::RENDERERS_LABEL,
                 icon: catalog::RENDERERS_ICON,
             },
-            MenuEntry::Section("menu-section-saved"),
+            MenuEntry::Section(SAVED_PANELS),
             MenuEntry::PresetsSubmenu {
                 label: "menu-panels-presets",
                 icon: icons::COPY,
@@ -401,6 +401,11 @@ pub(crate) const MENUS: &[Menu] = &[
         ],
     },
 ];
+
+/// The headings every list of panels runs in, the Panels menu's and the pickers' alike.
+pub(crate) const BUILT_IN_PANELS: &str = "menu-section-built-in-panels";
+pub(crate) const ADD_ON_PANELS: &str = "menu-section-add-on-panels";
+pub(crate) const SAVED_PANELS: &str = "menu-section-saved";
 
 pub(crate) fn plugins_show() -> bool {
     !catalog::plugin_sections().is_empty()

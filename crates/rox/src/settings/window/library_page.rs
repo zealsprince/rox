@@ -1,7 +1,25 @@
 use super::*;
 use gpui_component::tooltip::Tooltip;
 
+/// Dots fill empty stars, so 0-10 has nothing for them to mark. The row hides there and
+/// its stored value stays for a switch back.
+fn dots_apply(style: RatingStyle) -> bool {
+    style != RatingStyle::Numeric
+}
+
 impl SettingsWindow {
+    fn set_rating_style(&mut self, style: RatingStyle, cx: &mut Context<Self>) {
+        self.rating_style = style;
+        declared::RATING_STYLE.set(style, cx);
+        cx.notify();
+    }
+
+    fn set_rating_dots(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.rating_dots = on;
+        declared::RATING_DOTS.set(on, cx);
+        cx.notify();
+    }
+
     fn set_watch_library(&mut self, on: bool, cx: &mut Context<Self>) {
         self.library
             .update(cx, |library, cx| library.set_watch(on, cx));
@@ -408,8 +426,15 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-library-section-sources"),
                 Some(controls.into_any_element()),
                 |rows| {
-                    let rows = rows.custom(&folders, || lead_in.into_any_element());
-                    let rows = match over_limit {
+                    let rows = rows
+                        .custom(&folders, || lead_in.into_any_element())
+                        .custom(&folders, || table.into_any_element())
+                        .custom(
+                            &["exclude", "ignore", "skip", "pattern", "glob", "rescan"],
+                            || excludes.into_any_element(),
+                        );
+
+                    match over_limit {
                         Some(limit) => rows.row_dyn(
                             &["monitor", "auto", "rescan", "folder"],
                             rox_i18n::t!("settings-library-watch-folders"),
@@ -425,7 +450,15 @@ impl SettingsWindow {
                             &["monitor", "auto", "live"],
                             panel::toggle(watch_on, Self::set_watch_library, cx),
                         ),
-                    };
+                    }
+                },
+            ))
+            .section(Section::new(
+                q,
+                icons::A_LARGE_SMALL,
+                rox_i18n::t!("settings-library-section-names"),
+                None,
+                |rows| {
                     rows.keyed(
                         "settings-library-merge-case",
                         &["fold", "duplicates", "capitalization"],
@@ -463,18 +496,55 @@ impl SettingsWindow {
                             nudge.into_any_element()
                         })
                     })
-                    .custom(&folders, || table.into_any_element())
-                    .custom(
-                        &["exclude", "ignore", "skip", "pattern", "glob", "rescan"],
-                        || excludes.into_any_element(),
-                    )
                 },
             ))
+            .section(self.ratings_section(q, cx))
             .section(self.saved_orders_section(q, window, cx))
             .section(self.acoustic_section(q, cx))
             .section(self.tempo_section(q, cx))
             .section(self.dictionary_section(q, cx))
             .section(self.embed_section(q, cx))
+    }
+
+    fn ratings_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
+        Section::new(
+            q,
+            icons::STAR,
+            rox_i18n::t!("settings-playback-section-ratings"),
+            None,
+            |rows| {
+                rows.keyed(
+                    "settings-playback-rating-scale",
+                    &["stars", "half", "numeric"],
+                    panel::choices_shared(
+                        &[
+                            (
+                                rox_i18n::t!("settings-playback-rating-scale-stars"),
+                                RatingStyle::Stars,
+                            ),
+                            (
+                                rox_i18n::t!("settings-playback-rating-scale-half-stars"),
+                                RatingStyle::HalfStars,
+                            ),
+                            (
+                                rox_i18n::t!("settings-playback-rating-scale-numeric"),
+                                RatingStyle::Numeric,
+                            ),
+                        ],
+                        self.rating_style,
+                        Self::set_rating_style,
+                        cx,
+                    ),
+                )
+                .when(dots_apply(self.rating_style), |rows| {
+                    rows.keyed(
+                        "settings-playback-unrated-dots",
+                        &["stars", "empty"],
+                        panel::toggle(self.rating_dots, Self::set_rating_dots, cx),
+                    )
+                })
+            },
+        )
     }
 
     fn embed_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
@@ -840,4 +910,16 @@ pub(super) fn seed_root_stats(library: &Entity<Library>, cx: &App) -> Vec<(PathB
         .into_iter()
         .map(|root| (root, Stats::default()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrated_dots_show_for_both_star_styles_and_not_for_numbers() {
+        assert!(dots_apply(RatingStyle::Stars));
+        assert!(dots_apply(RatingStyle::HalfStars));
+        assert!(!dots_apply(RatingStyle::Numeric));
+    }
 }

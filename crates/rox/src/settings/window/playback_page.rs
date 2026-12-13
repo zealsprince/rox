@@ -41,24 +41,6 @@ fn continuation_modes() -> Vec<panel::ModeSpec<continuation::Mode>> {
 }
 
 impl SettingsWindow {
-    fn set_restore_last_track(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.restore_last_track = on;
-        Settings::update(move |s| s.restore_last_track = on);
-        cx.notify();
-    }
-
-    fn set_rating_style(&mut self, style: RatingStyle, cx: &mut Context<Self>) {
-        self.rating_style = style;
-        declared::RATING_STYLE.set(style, cx);
-        cx.notify();
-    }
-
-    fn set_rating_dots(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.rating_dots = on;
-        declared::RATING_DOTS.set(on, cx);
-        cx.notify();
-    }
-
     fn live_buffer_description(&self, cx: &mut Context<Self>) -> SharedString {
         let player = self.playback.read(cx);
         let secs = player.live_buffer_secs() as f64;
@@ -175,55 +157,6 @@ impl SettingsWindow {
                             },
                             cx,
                         ),
-                    )
-                },
-            ))
-            .section(Section::new(
-                q,
-                icons::PLAY,
-                rox_i18n::t!("settings-playback-section-startup"),
-                None,
-                |rows| {
-                    rows.keyed(
-                        "settings-playback-restore-last-session",
-                        &["resume", "reopen", "track", "queue"],
-                        panel::toggle(self.restore_last_track, Self::set_restore_last_track, cx),
-                    )
-                },
-            ))
-            .section(Section::new(
-                q,
-                icons::STAR,
-                rox_i18n::t!("settings-playback-section-ratings"),
-                None,
-                |rows| {
-                    rows.keyed(
-                        "settings-playback-rating-scale",
-                        &["stars", "half", "numeric"],
-                        panel::choices_shared(
-                            &[
-                                (
-                                    rox_i18n::t!("settings-playback-rating-scale-stars"),
-                                    RatingStyle::Stars,
-                                ),
-                                (
-                                    rox_i18n::t!("settings-playback-rating-scale-half-stars"),
-                                    RatingStyle::HalfStars,
-                                ),
-                                (
-                                    rox_i18n::t!("settings-playback-rating-scale-numeric"),
-                                    RatingStyle::Numeric,
-                                ),
-                            ],
-                            self.rating_style,
-                            Self::set_rating_style,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-playback-unrated-dots",
-                        &["stars", "empty"],
-                        panel::toggle(self.rating_dots, Self::set_rating_dots, cx),
                     )
                 },
             ))

@@ -231,6 +231,11 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.keyed(
+                        "settings-playback-restore-last-session",
+                        &["resume", "reopen", "track", "queue"],
+                        panel::toggle(self.restore_last_track, Self::set_restore_last_track, cx),
+                    )
+                    .keyed(
                         "settings-application-check-updates",
                         &["release", "version", "upgrade"],
                         panel::toggle(self.check_updates, Self::set_check_updates, cx),
@@ -450,6 +455,12 @@ impl SettingsWindow {
         if !on {
             Settings::update(|s| s.session.appimage_menu_declined = true);
         }
+        cx.notify();
+    }
+
+    fn set_restore_last_track(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.restore_last_track = on;
+        Settings::update(move |s| s.restore_last_track = on);
         cx.notify();
     }
 

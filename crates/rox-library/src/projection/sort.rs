@@ -159,6 +159,35 @@ impl Projection {
             .get_or_init(|| Self::sort_only_ranks(&self.albums))
     }
 
+    /// Each row's place among the file names, lowered and compared naturally. Rows whose
+    /// names lower to the same text share a place, and a row with no file name has
+    /// `NO_RANK`.
+    pub fn file_name_ranks(&self) -> &[u32] {
+        self.file_name_ranks.get_or_init(|| {
+            let lowered: Vec<String> = (0..self.len())
+                .map(|i| self.file_name.get(i).to_lowercase())
+                .collect();
+
+            let mut order: Vec<u32> = (0..lowered.len() as u32)
+                .filter(|&row| !lowered[row as usize].is_empty())
+                .collect();
+            order.par_sort_unstable_by(|&a, &b| {
+                natural_cmp(&lowered[a as usize], &lowered[b as usize])
+            });
+
+            let mut rank = vec![NO_RANK; lowered.len()];
+            let mut place = 0;
+            for (pos, &row) in order.iter().enumerate() {
+                if pos > 0 && lowered[order[pos - 1] as usize] != lowered[row as usize] {
+                    place += 1;
+                }
+                rank[row as usize] = place;
+            }
+
+            rank
+        })
+    }
+
     /// Where a rank falls among the names of a base order. A symbol with no name goes
     /// before every name, or after them all when `nameless_last` is set.
     pub(crate) fn place(&self, rank: u32) -> u32 {
@@ -244,12 +273,19 @@ impl Projection {
 
     /// Compares two rows by `order`, a tie falling to their canonical places.
     pub fn row_order<'a>(&'a self, order: &Order) -> impl Fn(u32, u32) -> Ordering + Sync + 'a {
+        let sorts = self.sort_levels(order);
+        let canonical = self.canonical();
+
+        move |a, b| sorts(a, b).then_with(|| canonical(a as usize).cmp(&canonical(b as usize)))
+    }
+
+    /// Compares two rows by `order`'s sorts alone, two rows they leave tied being equal.
+    pub fn sort_levels<'a>(&'a self, order: &Order) -> impl Fn(u32, u32) -> Ordering + Sync + 'a {
         let levels: Vec<(Level<'a>, bool)> = order
             .sorts()
             .iter()
             .map(|sort| (self.level(sort.key), sort.descending))
             .collect();
-        let canonical = self.canonical();
 
         move |a, b| {
             let (a, b) = (a as usize, b as usize);
@@ -261,7 +297,7 @@ impl Projection {
                 }
             }
 
-            canonical(a).cmp(&canonical(b))
+            Ordering::Equal
         }
     }
 
@@ -333,6 +369,11 @@ impl Projection {
             SortKey::AlbumGain => Level::number(|i| gain(self.gain_key(i, true))),
 
             SortKey::Bpm => Level::number(|i| known(self.bpm[i] as u64)),
+
+            SortKey::FileName => {
+                let rank = self.file_name_ranks();
+                Level::number(move |i| ranked(rank[i]))
+            }
 
             // What a unit counts, which no single track has.
             SortKey::Tracks | SortKey::Albums => Level::number(|_| 0),

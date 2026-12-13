@@ -33,6 +33,8 @@ pub struct Projection {
     pub db_id: Vec<i64>,
     pub title: Arena,
     pub title_lower: Arena,
+    /// The name of each row's file, empty for a track that isn't a local file.
+    pub file_name: Arena,
     title_sort: Option<(Arena, Arena)>,
     pub artist: Vec<u32>,
     pub album_artist: Vec<u32>,
@@ -81,6 +83,7 @@ pub struct Projection {
     composer_ranks: OnceLock<Vec<u32>>,
     composer_names: OnceLock<Box<ComposerNames>>,
     sort_ranks: OnceLock<Box<SortRanks>>,
+    file_name_ranks: OnceLock<Vec<u32>>,
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
     genre_terms: OnceLock<Box<SymTable>>,
@@ -233,6 +236,8 @@ pub enum SortKey {
     Tracks,
     /// How many albums an artist holds.
     Albums,
+    /// The name of a track's file, folded to lower case and compared naturally.
+    FileName,
 }
 
 impl Projection {
@@ -452,6 +457,7 @@ impl Projection {
                 || !out
                     .title_sort_lower
                     .fits(shard.title_sort_lower.bytes_len())
+                || !out.file_name.fits(shard.file_name.bytes_len())
             {
                 note_arena_overflow();
                 continue;
@@ -470,6 +476,7 @@ impl Projection {
             out.title_lower.append(&shard.title_lower);
             out.title_sort.append(&shard.title_sort);
             out.title_sort_lower.append(&shard.title_sort_lower);
+            out.file_name.append(&shard.file_name);
             out.artist
                 .extend(shard.artist.iter().map(|&s| map_a[s as usize]));
             out.album_artist
@@ -546,6 +553,7 @@ impl Projection {
             db_id: out.db_id,
             title: out.title,
             title_lower: out.title_lower,
+            file_name: out.file_name,
             title_sort,
             artist: out.artist,
             album_artist: out.album_artist,
@@ -593,6 +601,7 @@ impl Projection {
             composer_ranks: OnceLock::new(),
             composer_names: OnceLock::new(),
             sort_ranks: OnceLock::new(),
+            file_name_ranks: OnceLock::new(),
             distinct_artists: OnceLock::new(),
             distinct_albums: OnceLock::new(),
             genre_terms: OnceLock::new(),
@@ -727,6 +736,7 @@ impl Projection {
         if !sort_fits
             || !self.title.fits(shard.title.bytes_len())
             || !self.title_lower.fits(shard.title_lower.bytes_len())
+            || !self.file_name.fits(shard.file_name.bytes_len())
         {
             note_arena_overflow();
             return None;
@@ -780,6 +790,7 @@ impl Projection {
 
             self.title.push(shard.title.get(i));
             self.title_lower.push(shard.title_lower.get(i));
+            self.file_name.push(shard.file_name.get(i));
             if let Some((display, lower)) = &mut self.title_sort {
                 display.push(shard.title_sort.get(i));
                 lower.push(shard.title_sort_lower.get(i));
@@ -923,6 +934,7 @@ impl Projection {
         self.distinct_artists = OnceLock::new();
         self.distinct_albums = OnceLock::new();
         self.genre_terms = OnceLock::new();
+        self.file_name_ranks = OnceLock::new();
         if symbols_moved {
             self.artist_ranks = OnceLock::new();
             self.album_artist_ranks = OnceLock::new();
@@ -940,6 +952,8 @@ impl Projection {
         (self.db_id.capacity() + self.added.capacity()) * 8
             + self.title.heap_bytes()
             + self.title_lower.heap_bytes()
+            + self.file_name.heap_bytes()
+            + self.file_name_ranks.get().map_or(0, Vec::capacity) * 4
             + self
                 .title_sort
                 .as_ref()

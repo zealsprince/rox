@@ -1,3 +1,5 @@
+use rox_library::{TrackRow, store};
+
 use super::*;
 
 fn song(row: u32, path: &str, sub: u16, title: &str) -> SongRow {
@@ -10,7 +12,6 @@ fn song(row: u32, path: &str, sub: u16, title: &str) -> SongRow {
             path: path.into(),
             sub,
         }),
-        order: OrderKey::default(),
     }
 }
 
@@ -89,7 +90,7 @@ fn cue_children_use_subsong_numbers_and_titles() {
 }
 
 #[test]
-fn mixed_images_group_independent_of_input_order_and_sort_naturally() {
+fn images_gather_where_their_first_track_comes() {
     let groups = group_songs(vec![
         song(0, "mix10.flac", 4, "Ten four"),
         song(1, "mix2.flac", 2, "Two two"),
@@ -102,20 +103,20 @@ fn mixed_images_group_independent_of_input_order_and_sort_naturally() {
     assert_eq!(
         labels(&out),
         [
+            "mix10.flac",
+            "01. Ten one",
+            "04. Ten four",
             "mix2.flac",
             "01. Two one",
             "02. Two two",
             "mix3.mp3",
-            "mix10.flac",
-            "01. Ten one",
-            "04. Ten four"
         ]
     );
     let collapsed = rows(&groups, &[], &[]);
 
     assert!(matches!(
-        collapsed[1].kind,
-        RowKind::Track { id: 2, pos: 2, .. }
+        collapsed[2].kind,
+        RowKind::Track { id: 2, pos: 4, .. }
     ));
 }
 
@@ -228,113 +229,201 @@ fn stripes_default_on_and_round_trip() {
     assert!(!restored.stripes);
 }
 
-fn tagged(row: u32, path: &str, disc: u16, track: u16) -> SongRow {
-    SongRow {
-        order: (0, 0, disc, track == 0, track),
-        ..song(row, path, 0, path)
+fn file(
+    name: &str,
+    album_artist: &str,
+    album: &str,
+    (disc, track, sub): (u16, u16, u16),
+    rating: u8,
+) -> TrackRow {
+    TrackRow {
+        remote_url: String::new(),
+        remote_live: false,
+        title_sort: String::new(),
+        artist_sort: String::new(),
+        album_artist_sort: String::new(),
+        album_sort: String::new(),
+        sub,
+        cue: None,
+        path: format!("/m/Folder/{name}"),
+        title: name.into(),
+        artist: album_artist.into(),
+        album_artist: album_artist.into(),
+        album: album.into(),
+        genre: String::new(),
+        comment: String::new(),
+        composer: String::new(),
+        recording_id: String::new(),
+        isrc: String::new(),
+        month: 0,
+        day: 0,
+        year: 2000,
+        disc_no: disc,
+        track_no: track,
+        duration_ms: 1000,
+        codec: "flac".into(),
+        bitrate_kbps: 900,
+        sample_rate_hz: 44100,
+        bit_depth: 16,
+        rating,
+        replay_gain: Default::default(),
+        bpm: None,
+        size: 0,
+        mtime: 0,
     }
 }
 
-fn by_track(songs: Vec<SongRow>) -> Vec<SongGroup> {
-    let mut groups = group_songs(songs);
-    sort_by_track(&mut groups);
-    groups
+fn folder(files: &[TrackRow]) -> Projection {
+    let mut conn = rox_library::rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    store::insert_batch(&mut conn, files).unwrap();
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+/// The folder's songs in the order `order` plays them, a cue track named with its number.
+fn played(projection: &Projection, order: &Order) -> Vec<String> {
+    let sorts = projection.sort_levels(order);
+    let rows = (0..projection.len() as u32).collect();
+
+    sorted_songs(projection, rows, &sorts)
+        .into_iter()
+        .map(|row| {
+            let name = projection.file_name.get(row as usize);
+            match projection.sub[row as usize] {
+                0 => name.to_string(),
+                sub => format!("{name} {sub}"),
+            }
+        })
+        .collect()
+}
+
+/// A folder holding two albums, one of them over two discs, an unnumbered track, a cue
+/// image and file names whose case and numbers disagree with the tags.
+fn sample() -> Projection {
+    folder(&[
+        file("Track10.flac", "A", "X", (1, 10, 0), 0),
+        file("track2.flac", "A", "X", (1, 2, 0), 0),
+        file("Bonus.flac", "A", "X", (1, 0, 0), 3),
+        file("intro.flac", "A", "X", (2, 1, 0), 0),
+        file("Live.flac", "A", "X", (1, 5, 2), 0),
+        file("Live.flac", "A", "X", (1, 4, 1), 0),
+        file("alpha.flac", "B", "Y", (1, 1, 0), 5),
+    ])
+}
+
+fn stored(json: &str) -> Order {
+    serde_json::from_str::<FolderTreeConfig>(json)
+        .unwrap()
+        .order
 }
 
 #[test]
-fn track_order_runs_disc_then_track_whatever_the_filenames() {
-    let groups = by_track(vec![
-        tagged(0, "Alpha.flac", 2, 1),
-        tagged(1, "Bravo.flac", 1, 2),
-        tagged(2, "Charlie.flac", 1, 10),
-        tagged(3, "Delta.flac", 1, 1),
-        tagged(4, "Echo.flac", 2, 2),
-    ]);
-    let out = rows(&groups, &[], &[]);
+fn a_layout_on_track_order_plays_a_folder_as_it_did() {
+    let order = stored(r#"{"song_order":"track"}"#);
+    assert!(order.is_base());
+
+    // Album artist, album, disc, track, the unnumbered track after its disc's numbered
+    // ones and the image at its first track's place.
     assert_eq!(
-        labels(&out),
+        played(&sample(), &order),
         [
-            "Delta.flac",
-            "Bravo.flac",
-            "Charlie.flac",
-            "Alpha.flac",
-            "Echo.flac"
+            "track2.flac",
+            "Live.flac 1",
+            "Live.flac 2",
+            "Track10.flac",
+            "Bonus.flac",
+            "intro.flac",
+            "alpha.flac",
         ]
     );
-
-    assert_eq!(play_order(&groups), [3, 1, 2, 0, 4]);
-    let positions: Vec<usize> = out
-        .iter()
-        .map(|row| match row.kind {
-            RowKind::Track { pos, .. } => pos,
-            _ => unreachable!(),
-        })
-        .collect();
-    assert_eq!(positions, [0, 1, 2, 3, 4]);
 }
 
 #[test]
-fn unnumbered_songs_follow_the_numbered_ones_on_their_disc() {
-    let groups = by_track(vec![
-        tagged(0, "Bonus.flac", 1, 0),
-        tagged(1, "Second.flac", 1, 2),
-        tagged(2, "First.flac", 1, 1),
-        tagged(3, "Next disc.flac", 2, 1),
-    ]);
-    assert_eq!(play_order(&groups), [2, 1, 0, 3]);
-}
+fn a_layout_on_file_name_order_plays_a_folder_as_it_did() {
+    let order = stored(r#"{"song_order":"filename"}"#);
+    assert_eq!(order, Order::by(SortKey::FileName, false));
 
-#[test]
-fn equal_track_keys_fall_back_to_filename_order() {
-    let groups = by_track(vec![
-        tagged(0, "track10.flac", 0, 0),
-        tagged(1, "Track2.flac", 0, 0),
-        tagged(2, "track1.flac", 0, 0),
-        tagged(3, "dup b.flac", 1, 5),
-        tagged(4, "dup a.flac", 1, 5),
-    ]);
-    let out = rows(&groups, &[], &[]);
+    // Lower case, numbers in number order.
     assert_eq!(
-        labels(&out),
+        played(&sample(), &order),
+        [
+            "alpha.flac",
+            "Bonus.flac",
+            "intro.flac",
+            "Live.flac 1",
+            "Live.flac 2",
+            "track2.flac",
+            "Track10.flac",
+        ]
+    );
+}
+
+#[test]
+fn equal_track_places_fall_back_to_file_name_order() {
+    let projection = folder(&[
+        file("track10.flac", "A", "X", (0, 0, 0), 0),
+        file("Track2.flac", "A", "X", (0, 0, 0), 0),
+        file("track1.flac", "A", "X", (0, 0, 0), 0),
+        file("dup b.flac", "A", "X", (1, 5, 0), 0),
+        file("dup a.flac", "A", "X", (1, 5, 0), 0),
+    ]);
+
+    assert_eq!(
+        played(&projection, &Order::default()),
         [
             "track1.flac",
             "Track2.flac",
             "track10.flac",
             "dup a.flac",
-            "dup b.flac"
+            "dup b.flac",
         ]
     );
 }
 
 #[test]
-fn cue_image_sorts_by_its_first_subsong() {
-    let mut image = vec![
-        song(0, "image.flac", 2, "Two"),
-        song(1, "image.flac", 1, "One"),
-    ];
-    image[0].order = (0, 0, 1, false, 2);
-    image[1].order = (0, 0, 1, false, 1);
-    let mut songs = vec![tagged(2, "aaa.flac", 1, 3)];
-    songs.extend(image);
+fn an_order_of_two_keys_falls_back_to_the_track_places() {
+    let order: Order = [(SortKey::Rating, true), (SortKey::FileName, true)]
+        .into_iter()
+        .map(|(key, descending)| rox_library::order::Sort { key, descending })
+        .collect();
 
-    let groups = by_track(songs);
-    assert_eq!(play_order(&groups), [1, 0, 2]);
+    assert_eq!(
+        played(&sample(), &order),
+        [
+            "alpha.flac",
+            "Bonus.flac",
+            "Track10.flac",
+            "track2.flac",
+            "Live.flac 1",
+            "Live.flac 2",
+            "intro.flac",
+        ]
+    );
 }
 
 #[test]
-fn song_order_defaults_to_track_and_survives_old_layouts() {
-    assert!(FolderTreeConfig::default().song_order == SongOrder::Track);
-    let old: FolderTreeConfig = serde_json::from_str(r#"{"stripes":false}"#).unwrap();
-    assert!(old.song_order == SongOrder::Track);
+fn the_song_order_defaults_to_base_and_round_trips() {
+    assert!(FolderTreeConfig::default().order.is_base());
+    assert!(stored(r#"{"stripes":false}"#).is_base());
 
     let config = FolderTreeConfig {
-        song_order: SongOrder::Filename,
+        order: Order::by(SortKey::Plays, true),
         ..FolderTreeConfig::default()
     };
-    let saved = serde_json::to_string(&config).unwrap();
-    assert!(saved.contains(r#""song_order":"filename""#));
-    let restored: FolderTreeConfig = serde_json::from_str(&saved).unwrap();
-    assert!(restored.song_order == SongOrder::Filename);
+    let saved = serde_json::to_value(&config).unwrap();
+    assert!(saved.get("song_order").is_none());
+    assert!(saved.get("sort_button").is_none());
+
+    let restored: FolderTreeConfig = serde_json::from_value(saved).unwrap();
+    assert_eq!(restored.order, config.order);
+    assert!(restored.sort_button);
+
+    let base = serde_json::to_value(FolderTreeConfig::default()).unwrap();
+    assert!(base.get("order").is_none());
+
+    // An order the config holds wins over the fixed one it was saved with before.
+    let both = r#"{"song_order":"filename","order":[{"key":"Plays","descending":true}]}"#;
+    assert_eq!(stored(both), config.order);
 }
 
 #[test]
@@ -353,7 +442,8 @@ fn builtin_presets_round_trip_through_the_dump() {
         assert_eq!(back.stripes, config.stripes, "{key}");
         assert!(back.folders == config.folders, "{key}");
         assert!(back.songs == config.songs, "{key}");
-        assert!(back.song_order == config.song_order, "{key}");
+        assert_eq!(back.order, config.order, "{key}");
+        assert_eq!(back.sort_button, config.sort_button, "{key}");
         assert_eq!(back.search, config.search, "{key}");
         assert_eq!(back.follow_playing, config.follow_playing, "{key}");
         assert_eq!(back.resume_playing, config.resume_playing, "{key}");

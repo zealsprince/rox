@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{MAIN_SEPARATOR, PathBuf};
 use std::sync::Arc;
@@ -18,10 +19,12 @@ use rox_core::fmt::{fmt_ms, fmt_track_no_as};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::folders::{Node, build_roots, node_at, sum_counts};
-use rox_library::projection::{FilterField, Projection};
-use rox_library::sort::natural_cmp;
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_library::order::{Kind, Order};
+use rox_library::projection::{FilterField, Projection, SortKey};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
+use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -77,16 +80,17 @@ pub enum FilterEffect {
     Hide,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The fixed song orders a stored config can name under `song_order`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum SongOrder {
+enum SongOrder {
     #[default]
     Track,
     Filename,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Stored")]
 pub struct FolderTreeConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
@@ -94,7 +98,13 @@ pub struct FolderTreeConfig {
     pub stripes: bool,
     pub folders: FilterEffect,
     pub songs: FilterEffect,
-    pub song_order: SongOrder,
+
+    /// The order of the songs inside a folder. Folders keep their name order.
+    #[serde(skip_serializing_if = "Order::is_base")]
+    pub order: Order,
+
+    #[serde(skip_serializing_if = "is_true")]
+    pub sort_button: bool,
     pub follow_playing: bool,
     pub resume_playing: bool,
     pub smooth_follow: bool,
@@ -117,7 +127,8 @@ impl Default for FolderTreeConfig {
             stripes: true,
             folders: FilterEffect::Hide,
             songs: FilterEffect::Dim,
-            song_order: SongOrder::default(),
+            order: Order::default(),
+            sort_button: true,
             follow_playing: false,
             resume_playing: false,
             smooth_follow: false,
@@ -126,6 +137,82 @@ impl Default for FolderTreeConfig {
             query: String::new(),
             expanded: Vec::new(),
             expanded_cues: Vec::new(),
+        }
+    }
+}
+
+/// A config as it is read. One holding no `order` can name a fixed sort under
+/// `song_order`, and reads as the order that sort gave.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Stored {
+    #[serde(flatten)]
+    chrome: PanelChrome,
+    cover: CoverArt,
+    stripes: bool,
+    folders: FilterEffect,
+    songs: FilterEffect,
+    order: Option<Order>,
+    song_order: SongOrder,
+    sort_button: bool,
+    follow_playing: bool,
+    resume_playing: bool,
+    smooth_follow: bool,
+    search: bool,
+    query_source: QuerySource,
+    query: String,
+    expanded: Vec<String>,
+    expanded_cues: Vec<PathBuf>,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        let config = FolderTreeConfig::default();
+
+        Stored {
+            chrome: config.chrome,
+            cover: config.cover,
+            stripes: config.stripes,
+            folders: config.folders,
+            songs: config.songs,
+            order: None,
+            song_order: SongOrder::default(),
+            sort_button: config.sort_button,
+            follow_playing: config.follow_playing,
+            resume_playing: config.resume_playing,
+            smooth_follow: config.smooth_follow,
+            search: config.search,
+            query_source: config.query_source,
+            query: config.query,
+            expanded: config.expanded,
+            expanded_cues: config.expanded_cues,
+        }
+    }
+}
+
+impl From<Stored> for FolderTreeConfig {
+    fn from(stored: Stored) -> Self {
+        let order = stored.order.unwrap_or_else(|| match stored.song_order {
+            SongOrder::Track => Order::default(),
+            SongOrder::Filename => Order::by(SortKey::FileName, false),
+        });
+
+        FolderTreeConfig {
+            chrome: stored.chrome,
+            cover: stored.cover,
+            stripes: stored.stripes,
+            folders: stored.folders,
+            songs: stored.songs,
+            order,
+            sort_button: stored.sort_button,
+            follow_playing: stored.follow_playing,
+            resume_playing: stored.resume_playing,
+            smooth_follow: stored.smooth_follow,
+            search: stored.search,
+            query_source: stored.query_source,
+            query: stored.query,
+            expanded: stored.expanded,
+            expanded_cues: stored.expanded_cues,
         }
     }
 }
@@ -198,18 +285,74 @@ struct SongRow {
     id: i64,
     title: SharedString,
     key: Option<TrackKey>,
-    order: OrderKey,
 }
 
-type OrderKey = (u32, u32, u16, bool, u16);
+/// Album artist, album, disc, then track number with an unnumbered track after the
+/// numbered ones on its disc.
+type TrackPlace = (u32, u32, u16, bool, u16);
 
-fn order_key(projection: &Projection, row: u32) -> OrderKey {
+fn track_place(projection: &Projection, row: u32) -> TrackPlace {
     let (album_artist, album, disc, track) = projection.canonical_key(row as usize);
     (album_artist, album, disc, track == 0, track)
 }
 
-fn sort_by_track(groups: &mut [SongGroup]) {
-    groups.sort_by_key(|group| group.songs.first().map(|song| song.order));
+/// The songs of one folder in the order they show and play. Each file takes the place
+/// `sorts` gives it, a tie falling to its album and track number and then its file name.
+/// A cue image's tracks stay together at the place of its first one, in their own order.
+fn sorted_songs(
+    projection: &Projection,
+    rows: Vec<u32>,
+    sorts: &dyn Fn(u32, u32) -> Ordering,
+) -> Vec<u32> {
+    let sub = |row: u32| projection.sub[row as usize];
+    let name = |row: u32| projection.file_name.get(row as usize);
+
+    // In one folder a file name is one file, so it names the image too. An image stands in
+    // the list once, as its first track.
+    let mut images: HashMap<&str, Vec<u32>> = HashMap::new();
+    let mut files: Vec<u32> = Vec::with_capacity(rows.len());
+    for row in rows {
+        if sub(row) > 0 {
+            let tracks = images.entry(name(row)).or_default();
+            if tracks.is_empty() {
+                files.push(row);
+            }
+            tracks.push(row);
+            continue;
+        }
+        files.push(row);
+    }
+    for tracks in images.values_mut() {
+        tracks.sort_by_key(|&row| sub(row));
+    }
+
+    let names = projection.file_name_ranks();
+    let mut files: Vec<(TrackPlace, u32, u32)> = files
+        .into_iter()
+        .map(|row| {
+            let first = match sub(row) {
+                0 => row,
+                _ => images[name(row)][0],
+            };
+            (track_place(projection, first), names[first as usize], first)
+        })
+        .collect();
+
+    files.sort_by(|(place_a, name_a, a), (place_b, name_b, b)| {
+        sorts(*a, *b)
+            .then_with(|| place_a.cmp(place_b))
+            .then_with(|| name_a.cmp(name_b))
+    });
+
+    let mut out = Vec::with_capacity(files.len());
+    for (_, _, first) in files {
+        match sub(first) {
+            0 => out.push(first),
+            _ => out.extend_from_slice(&images[name(first)]),
+        }
+    }
+
+    out
 }
 
 struct SongGroup {
@@ -218,6 +361,8 @@ struct SongGroup {
     songs: Vec<SongRow>,
 }
 
+/// The rows a folder shows for `songs`, which come in their play order: a file at a time,
+/// a cue image's tracks gathered under the image.
 fn group_songs(songs: Vec<SongRow>) -> Vec<SongGroup> {
     let mut groups: Vec<SongGroup> = Vec::new();
     let mut images: HashMap<PathBuf, usize> = HashMap::new();
@@ -253,19 +398,7 @@ fn group_songs(songs: Vec<SongRow>) -> Vec<SongGroup> {
             .sort_by_key(|song| song.key.as_ref().map_or(0, |key| key.sub));
     }
 
-    let mut groups: Vec<_> = groups
-        .into_iter()
-        .map(|group| (group.label.to_lowercase(), group))
-        .collect();
-    groups.sort_by(|(a, _), (b, _)| natural_cmp(a, b));
-    groups.into_iter().map(|(_, group)| group).collect()
-}
-
-fn play_order(groups: &[SongGroup]) -> Vec<u32> {
     groups
-        .iter()
-        .flat_map(|group| group.songs.iter().map(|song| song.row))
-        .collect()
 }
 
 fn reveal_cue(expanded: &mut HashSet<PathBuf>, key: &TrackKey) {
@@ -365,6 +498,7 @@ pub struct FolderTreePanel {
     type_ahead_at: Option<Instant>,
     tab_panel: Option<WeakEntity<TabPanel>>,
     wait: Entity<LibraryWait>,
+    order_control: Entity<OrderControl>,
     _library_changed: Subscription,
     _query_changed: Subscription,
     _player_changed: Subscription,
@@ -392,10 +526,12 @@ impl FolderTreePanel {
         let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let _library_changed = cx.subscribe(
             &state.library,
-            |this: &mut Self, _, event: &LibraryEvent, cx| {
-                if matches!(event, LibraryEvent::Updated) {
-                    this.rebuild(cx);
-                }
+            |this: &mut Self, _, event: &LibraryEvent, cx| match event {
+                LibraryEvent::Updated => this.rebuild(cx),
+
+                LibraryEvent::PlaysReloaded if by_listens(&this.config.order) => this.recount(cx),
+
+                _ => {}
             },
         );
         let _query_changed = cx.subscribe(
@@ -420,6 +556,10 @@ impl FolderTreePanel {
                 this.on_selection_changed(event.source, cx);
             },
         );
+
+        let order_control =
+            cx.new(|cx| OrderControl::new(Kind::Track, None, state.library.clone(), cx));
+        rox_panel_api::order::enlist(cx);
 
         let expanded: HashSet<String> = config.expanded.iter().cloned().collect();
         let seeded = !expanded.is_empty();
@@ -467,6 +607,7 @@ impl FolderTreePanel {
             type_ahead_at: None,
             tab_panel: None,
             wait,
+            order_control,
             _library_changed,
             _query_changed,
             _player_changed,
@@ -500,7 +641,6 @@ impl FolderTreePanel {
     fn recount(&mut self, cx: &mut Context<Self>) {
         {
             let song_hide = self.config.songs == FilterEffect::Hide;
-            let by_track = self.config.song_order == SongOrder::Track;
             let (text, facet) = (self.effective_query(cx), self.effective_filter(cx));
             let library = self.state.library.read(cx);
             self.folder_tracks.clear();
@@ -543,16 +683,15 @@ impl FolderTreePanel {
                     }
                 }
                 let mut counts: HashMap<&str, (u32, u32)> = HashMap::with_capacity(nsym);
-                for (sym, mut list) in listed.into_iter().enumerate() {
+                let sorts = projection.sort_levels(&self.config.order);
+                for (sym, list) in listed.into_iter().enumerate() {
                     if total_sym[sym] == 0 || projection.folders.strings[sym].is_empty() {
                         continue;
                     }
                     let path = &projection.folders.strings[sym];
                     counts.insert(path, (total_sym[sym], matched_sym[sym]));
                     if !list.is_empty() {
-                        if by_track {
-                            list.sort_by_key(|&row| order_key(projection, row));
-                        }
+                        let list = sorted_songs(projection, list, &sorts);
                         self.folder_tracks.insert(path.clone(), list);
                     }
                 }
@@ -617,7 +756,7 @@ impl FolderTreePanel {
             }
         }
 
-        let songs: Vec<(String, u32, i64, SharedString, OrderKey)> = {
+        let songs: Vec<(String, u32, i64, SharedString)> = {
             let library = self.state.library.read(cx);
             match library.projection() {
                 Some(projection) => self
@@ -631,7 +770,6 @@ impl FolderTreePanel {
                             row,
                             projection.db_id[row as usize],
                             SharedString::from(projection.title.get(row as usize).to_string()),
-                            order_key(projection, row),
                         )
                     })
                     .collect(),
@@ -639,32 +777,20 @@ impl FolderTreePanel {
             }
         };
         let mut by_folder: HashMap<String, Vec<SongRow>> = HashMap::new();
-        for (folder, row, id, title, order) in songs {
+        for (folder, row, id, title) in songs {
             let key = self.key_for(id, cx);
             by_folder.entry(folder).or_default().push(SongRow {
                 row,
                 id,
                 title,
                 key,
-                order,
             });
         }
-        let by_track = self.config.song_order == SongOrder::Track;
         let groups: HashMap<_, _> = by_folder
             .into_iter()
-            .map(|(folder, songs)| {
-                let mut groups = group_songs(songs);
-                if by_track {
-                    sort_by_track(&mut groups);
-                }
-                (folder, groups)
-            })
+            .map(|(folder, songs)| (folder, group_songs(songs)))
             .collect();
 
-        for (folder, groups) in &groups {
-            self.folder_tracks
-                .insert(folder.clone(), play_order(groups));
-        }
         self.leading_zero = rox_core::settings::leading_zero();
         let mut walk = Walk {
             expanded: &self.expanded,
@@ -1680,14 +1806,6 @@ impl FolderTreePanel {
         self.config.songs = effect;
         self.recount(cx);
     }
-
-    fn set_song_order(&mut self, order: SongOrder, cx: &mut Context<Self>) {
-        if self.config.song_order == order {
-            return;
-        }
-        self.config.song_order = order;
-        self.recount(cx);
-    }
 }
 
 impl QueryFilter for FolderTreePanel {
@@ -1722,6 +1840,36 @@ impl QueryFilter for FolderTreePanel {
     }
 }
 
+impl Ordered for FolderTreePanel {
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        self.recount(cx);
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
+    }
+}
+
 impl EventEmitter<PanelEvent> for FolderTreePanel {}
 
 impl Focusable for FolderTreePanel {
@@ -1748,10 +1896,11 @@ impl Panel for FolderTreePanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1895,34 +2044,6 @@ impl Panel for FolderTreePanel {
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
             panel::follow_panel(&panel, cx);
             submenu = submenu.check_side(Side::Right);
-            for (label, order) in [
-                (
-                    rox_i18n::t!("folder-tree-song-order-track"),
-                    SongOrder::Track,
-                ),
-                (
-                    rox_i18n::t!("folder-tree-song-order-filename"),
-                    SongOrder::Filename,
-                ),
-            ] {
-                submenu = submenu.item(panel::check_row(
-                    label,
-                    None,
-                    move |this: &Self| this.config.song_order == order,
-                    move |this, cx| this.set_song_order(order, cx),
-                    &panel,
-                ));
-            }
-            submenu
-        });
-        let menu = menu.item(PopupMenuItem::submenu(
-            rox_i18n::t!("folder-tree-song-order"),
-            submenu,
-        ));
-        let panel = cx.entity();
-        let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-            panel::follow_panel(&panel, cx);
-            submenu = submenu.check_side(Side::Right);
             for (label, effect) in [
                 (rox_i18n::t!("choice-dim"), FilterEffect::Dim),
                 (rox_i18n::t!("choice-hide"), FilterEffect::Hide),
@@ -1973,6 +2094,7 @@ impl Panel for FolderTreePanel {
             window,
             cx,
         );
+        let menu = rox_panel_api::order::shown_item(menu, &cx.entity());
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
@@ -2035,7 +2157,13 @@ impl FolderTreePanel {
                 _ => window.request_animation_frame(),
             }
         }
+
+        let own_header = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
+        let order = own_header.then(|| self.order_button(window, cx)).flatten();
+        let order_anchor = self.order_anchor(window, cx);
+
         let root = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -2054,6 +2182,10 @@ impl FolderTreePanel {
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                this.pick_order(window, cx);
+                panel::refresh_tab_panel(&this.tab_panel, cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if !this.search.read(cx).is_focused(window, cx) {
                     this.on_panel_key(event, cx);
@@ -2066,13 +2198,15 @@ impl FolderTreePanel {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.touch_resume(cx)),
             )
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
         if self.visible.is_empty() {
             let searching =
                 !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();

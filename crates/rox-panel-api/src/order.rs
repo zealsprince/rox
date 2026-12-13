@@ -1220,6 +1220,8 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
         SortKey::TrackGain | SortKey::AlbumGain => rox_i18n::t!("columns-gain"),
 
         SortKey::Bpm => rox_i18n::t!("columns-bpm"),
+
+        SortKey::FileName => rox_i18n::t!("order-key-file-name"),
     }
 }
 

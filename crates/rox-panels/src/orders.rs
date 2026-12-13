@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::art::ArtConfig;
 use crate::artist_grid::ArtistGridConfig;
 use crate::filter::FilterConfig;
+use crate::folder_tree::FolderTreeConfig;
 use crate::genre_grid::GenreGridConfig;
 use crate::grid::GridConfig;
 use crate::history::HistoryConfig;
@@ -13,8 +14,9 @@ use crate::library::LibraryConfig;
 
 /// The saved config of the panel named `panel` with `order` as its order for lists of
 /// `kind`, when that panel holds one. A grid holds the order of what it lists, a history
-/// panel the order of its never-played tracks, whichever of its lists is on show, a filter
-/// panel one for each of its columns, and a table one for every kind its list can show.
+/// panel the order of its never-played tracks, whichever of its lists is on show, a folder
+/// tree the order of the songs in its folders, a filter panel one for each of its columns,
+/// and a table one for every kind its list can show.
 /// The config is read and written the way an open panel reads and dumps it, so what comes
 /// back is what the panel would have saved had it been given the order while open.
 pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Option<Value> {
@@ -46,6 +48,13 @@ pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Opti
             order: order.clone(),
             ..history
         }),
+
+        ("folder tree", Kind::Track) => {
+            rewritten(config, |tree: FolderTreeConfig| FolderTreeConfig {
+                order: order.clone(),
+                ..tree
+            })
+        }
 
         ("filter", _) => {
             let filter: FilterConfig = serde_json::from_value(config.clone()).ok()?;
@@ -154,6 +163,35 @@ mod tests {
         let written = reordered("album grid", &config, Kind::Album, &newest()).unwrap();
 
         assert!(written.get("sort").is_none());
+        assert_eq!(
+            written["order"],
+            json!([{ "key": "Added", "descending": true }])
+        );
+    }
+
+    #[test]
+    fn a_folder_tree_takes_an_order_for_its_songs() {
+        let tree = saved(FolderTreeConfig::default());
+
+        let written = reordered("folder tree", &tree, Kind::Track, &newest()).unwrap();
+        assert_eq!(
+            written["order"],
+            json!([{ "key": "Added", "descending": true }])
+        );
+
+        let back = reordered("folder tree", &written, Kind::Track, &Order::default()).unwrap();
+        assert_eq!(back, tree, "base order is the config it began as");
+
+        assert_eq!(
+            reordered("folder tree", &tree, Kind::Album, &newest()),
+            None,
+            "its folders keep their name order"
+        );
+
+        let mut by_name = tree.clone();
+        by_name["song_order"] = json!("filename");
+        let written = reordered("folder tree", &by_name, Kind::Track, &newest()).unwrap();
+        assert!(written.get("song_order").is_none());
         assert_eq!(
             written["order"],
             json!([{ "key": "Added", "descending": true }])

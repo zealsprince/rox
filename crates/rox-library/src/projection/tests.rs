@@ -3506,3 +3506,45 @@ fn an_edit_patches_the_composer_column_on_without_a_rescan() {
         .unwrap();
     assert_eq!(p.resolve(row as u32).composer, "Hildegard");
 }
+
+#[test]
+fn file_names_sort_folded_and_numbered_and_take_in_an_upsert() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, mut conn) = library_for(
+        &tmp,
+        "file-names",
+        &[
+            full_row("/m/A/track10.flac", "Ten", "Aviary", "First", 1, 10),
+            full_row("/m/B/Track2.flac", "Two", "Aviary", "First", 1, 2),
+            full_row("/m/A/track1.flac", "One", "Aviary", "First", 1, 1),
+        ],
+    );
+    let mut live = Live::load(&conn, false);
+    let by_name = |p: &Projection| -> Vec<String> {
+        p.order_rows(
+            &p.browse_rows(),
+            &crate::order::Order::by(SortKey::FileName, false),
+        )
+        .into_iter()
+        .map(|row| p.resolve(row).title.to_string())
+        .collect()
+    };
+    assert_eq!(by_name(&live.projection), ["One", "Two", "Ten"]);
+
+    store::insert_batch(
+        &mut conn,
+        &[full_row(
+            "/m/C/track3.flac",
+            "Three",
+            "Aviary",
+            "First",
+            1,
+            3,
+        )],
+    )
+    .unwrap();
+    let id = id_of(&conn, "/m/C/track3.flac");
+    live.sync(&conn, &[id], &[]);
+
+    assert_eq!(by_name(&live.projection), ["One", "Two", "Three", "Ten"]);
+}

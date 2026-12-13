@@ -46,25 +46,6 @@ impl PanelSettings for FolderTreePanel {
                     cx,
                 ),
             )
-            .keyed(
-                "folder-tree-song-order",
-                &["sort", "order", "track", "number", "file", "name", "album"],
-                panel::choices_shared(
-                    &[
-                        (
-                            rox_i18n::t!("folder-tree-song-order-track"),
-                            SongOrder::Track,
-                        ),
-                        (
-                            rox_i18n::t!("folder-tree-song-order-filename"),
-                            SongOrder::Filename,
-                        ),
-                    ],
-                    self.config.song_order,
-                    |this: &mut Self, order, cx| this.set_song_order(order, cx),
-                    cx,
-                ),
-            )
             .row(
                 rox_i18n::t!("library-stripes"),
                 Some(rox_i18n::t!("folder-tree-stripes-description")),
@@ -83,7 +64,7 @@ impl PanelSettings for FolderTreePanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let tracking = Section::new(
@@ -172,6 +153,8 @@ impl PanelSettings for FolderTreePanel {
             },
         );
 
-        vec![tracking, search, filter]
+        let sorting = rox_panel_api::order::section(self, q, window, cx);
+
+        vec![tracking, search, sorting, filter]
     }
 }

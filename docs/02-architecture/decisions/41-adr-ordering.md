@@ -3,7 +3,8 @@
 **Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
 list's labels and preview, saved orders, the order by hand, the never-played list's
 order, the scroll under a held drag, a smart playlist's order, the view after a drop, a
-rating beside a name and the jump rail set by its amendments of the same date
+rating beside a name, the jump rail, a filter column's order and the folder tree's songs
+set by its amendments of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -414,3 +415,34 @@ other orders read the whole library's units. Release date, plays or albums rank 
 by all its tracks while the column shows how many are left. An order led by Tracks is the
 exception, going by the column's own counts so the numbers run down the list. A narrow
 column's button shows only the order's arrow.
+
+**Amended 2026-12-12: a folder's songs sort by an order of tracks.** The folder tree had
+two fixed song orders, Track Number and File Name. Andrew's answer to the plan was "Yes,
+as planned (Recommended)": a File Name key for tracks, the songs in a folder sorted by
+any order of tracks through the shared control, a config's old song order read as the
+order it gave, and folders kept in name order.
+
+File Name is a key of every track list, the last of the tracks' choices. It compares the
+name of the file without its folder, folded to lower case, with a run of digits read as
+a number. A track that isn't a local file has no file name and sorts last. The tree
+offered it before; offering it to every list gives a saved order, the preview and Apply
+to All one meaning for it wherever it's picked.
+
+The tree's base order is the old Track Number order: album artist, album, disc, then
+track number, an unnumbered track after the numbered ones on its disc, and file name
+when those tie. Any other order falls back to that one. A cue image's tracks stay
+together under the image, placed by the image's first track. Folders stay in name order.
+A config that names `song_order` and holds no order reads `track` as base order and
+`filename` as File Name ascending, and a config is written with `order`.
+
+Apply to All for tracks writes the order into every folder tree, on screen or stored, and
+the confirm counts them. Plays, last played, rating and date added are columns of the
+projection, so a folder sorts by them with no query.
+
+Trade: every folder sorts when the tree counts, where the File Name order only sorted
+the open ones, so a closed folder plays in the order it shows when opened. Two files
+whose names differ only in case fall to the track number under File Name, where they
+kept the library's row order. The projection holds each track's file name, about 31
+bytes a track with its offset on a synthetic library of 60,000, and four bytes a track
+for its place among the names once a list sorts by them. The list's preview shows the first tracks of
+the whole library, not of a folder.

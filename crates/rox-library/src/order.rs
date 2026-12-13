@@ -249,6 +249,7 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Rating]),
     choice(&[SortKey::Duration]),
+    choice(&[SortKey::FileName]),
 ];
 
 /// The orders a list of `kind` offers, the first being its base order.
@@ -480,7 +481,11 @@ pub fn row_values(
     let last_played = p.last_played[row as usize].load(Atomic::Relaxed);
 
     keys.into_iter()
-        .map(|key| row_value(&view, last_played, key))
+        .map(|key| match key {
+            SortKey::FileName => named(p.file_name.get(row as usize)),
+
+            key => row_value(&view, last_played, key),
+        })
         .collect()
 }
 

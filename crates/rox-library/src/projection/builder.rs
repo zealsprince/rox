@@ -7,6 +7,7 @@ pub struct Builder {
     pub(super) title_lower: Arena,
     pub(super) title_sort: Arena,
     pub(super) title_sort_lower: Arena,
+    pub(super) file_name: Arena,
     pub(super) artist: Vec<u32>,
     pub(super) album_artist: Vec<u32>,
     pub(super) album: Vec<u32>,
@@ -92,12 +93,15 @@ impl Builder {
         self.title_sort_lower = lower;
     }
 
-    fn push_text(&mut self, title: &str, title_sort: &str) -> bool {
+    fn push_text(&mut self, title: &str, title_sort: &str, file_name: &str) -> bool {
         if self.title.push(title) {
             if self.title_lower.push_folded(title) {
                 if self.title_sort.push(title_sort) {
                     if self.title_sort_lower.push_folded(title_sort) {
-                        return true;
+                        if self.file_name.push(file_name) {
+                            return true;
+                        }
+                        self.title_sort_lower.pop();
                     }
                     self.title_sort.pop();
                 }
@@ -109,7 +113,15 @@ impl Builder {
     }
 
     pub(super) fn push(&mut self, row: store::ScanRow<'_>) -> bool {
-        if !self.push_text(row.title, row.title_sort) {
+        let file_name = match row.source == crate::cue::LOCAL {
+            true => Path::new(row.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(""),
+
+            false => "",
+        };
+        if !self.push_text(row.title, row.title_sort, file_name) {
             self.overflowed = true;
             return false;
         }

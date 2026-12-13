@@ -356,6 +356,21 @@ goes by the column's own counts and the units break ties. The button names the o
 the columns are at least 170 pixels wide on average, and shows only its arrow below that
 (`NAMED_ORDER_W`) or while the column is on its name order.
 
+The folder tree keeps one order, of tracks, for the songs inside its folders, and its
+folders stay in name order (`crates/rox-panels/src/folder_tree.rs`). Its button sits
+with the search box, in the tab strip or the panel's own header row the way a grid's
+does, and the panel menu's Sort Button switch hides it. Each count sorts every
+folder's songs (`sorted_songs`): the order's sorts on the projection
+(`Projection::sort_levels`), then album artist, album, disc and track number with an
+unnumbered track last on its disc, then the file name. A cue image's tracks gather under
+the image at its first track's place, in their own order, and the rows the tree draws
+and the order a folder plays in come from the one sorted list. File Name reads the
+projection's `file_name` column through a place among the folded, number-aware names
+that is built the first time something sorts by it (`Projection::file_name_ranks`). A
+config that names `song_order` and holds no `order` reads `track` as base order and
+`filename` as File Name ascending. An order led by plays or a listen sorts again when
+the plays are read again (`LibraryEvent::PlaysReloaded`).
+
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
 by hand, a list of names, kept in `saved_orders` in settings.json

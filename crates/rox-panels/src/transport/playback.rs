@@ -835,7 +835,7 @@ impl TransportPanel {
             .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_SM)
             .rounded(tokens::RADIUS)
-            .bg(palette::bg_menu())
+            .bg(palette::bg_menu_opaque())
             .border_1()
             .border_color(palette::border())
             .shadow_md()

@@ -678,6 +678,16 @@ fn launch(
         .env("ROX_FRAMES_WIDTH", frames_w.to_string())
         .env("ROX_FRAMES_HEIGHT", frames_h.to_string());
 
+    // A native renderer opens libvulkan.so.1 by name, and NixOS has it on no default path. The
+    // packaged rox finds its own through a runpath a renderer doesn't share, so the one folder
+    // rox opened it from is handed on. The sandbox's rules are unchanged by it.
+    #[cfg(target_os = "linux")]
+    if let manifest::Entry::Native(_) = &manifest.entry
+        && let Some(path) = rox_plugins::env::renderer_library_path()
+    {
+        command.env("LD_LIBRARY_PATH", path);
+    }
+
     // The frames first, always: they're the fallback a renderer that can't
     // import the texture draws into.
     let texture_fd = texture.and_then(lent_texture);
@@ -2101,6 +2111,74 @@ done
             .to_string();
         let held = lines.next().unwrap_or_default().to_string();
         (hello, vars, held)
+    }
+
+    /// What `LD_LIBRARY_PATH` a renderer with this entry sees, through rox's own launch.
+    #[cfg(target_os = "linux")]
+    fn library_path_seen(tag: &str, entry: serde_json::Value) -> String {
+        use std::io::Read as _;
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let stub = dir.join("draw.sh");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nread hello\nprintf '%s' \"${LD_LIBRARY_PATH-unset}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let frames = std::fs::File::create(dir.join("frames")).unwrap();
+
+        let document = json!({
+            "id": tag, "name": tag, "version": "1", "api": 1,
+            "entry": entry,
+            "capabilities": { "renderer": { "label": "Probe" } },
+        });
+        let mut folder = package(tag, json!({ "renderer": { "label": "Probe" } }));
+        folder.manifest = Some(manifest::parse(&document.to_string()).unwrap());
+        folder.dir = dir.clone();
+
+        let fixed = Hello {
+            sizes: Sizes::fixed(64, 32),
+            resizes: false,
+            settings: None,
+            host: HostKind::Panel,
+            locale: "en-CA",
+        };
+        let (mut process, stdin, mut stdout) = launch(
+            &folder,
+            &Tier::Unconfined,
+            &dir.join("cache"),
+            frames.as_fd(),
+            None,
+            None,
+            None,
+            &fixed,
+        )
+        .unwrap();
+
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).unwrap();
+        drop(stdin);
+        process.wait_for(Duration::from_secs(5));
+        out
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_native_renderer_is_handed_the_loader_rox_opened() {
+        let inherited = std::env::var("LD_LIBRARY_PATH").unwrap_or_else(|_| "unset".into());
+        let handed = rox_plugins::env::renderer_library_path()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| inherited.clone());
+
+        let native = json!({ "native": { manifest::platform(): "draw.sh" } });
+        assert_eq!(library_path_seen("native-loader", native), handed);
+
+        let script = json!({ "script": { "path": "draw.sh", "interpreter": "sh" } });
+        assert_eq!(library_path_seen("script-loader", script), inherited);
     }
 
     #[cfg(unix)]

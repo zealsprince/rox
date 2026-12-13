@@ -2141,7 +2141,8 @@ is [the sandbox](#the-sandbox), which also changes some of these for a sandboxed
 | `ROX_RENDER_API`, `ROX_CACHE_DIR`, `ROX_FRAMES_WIDTH`, `ROX_FRAMES_HEIGHT` | rox, always |
 | `ROX_FRAMES_FD`, `ROX_COVER_FD`, `ROX_TEXTURE_FD`, `ROX_SPECTRUM_FD` | rox, on Unix, each only when that handle is lent. The [Lifecycle](#lifecycle) table has their values |
 
-The GPU variables pass through as rox has them and rox adds none of its own:
+The GPU variables pass through as rox has them, and on Linux a native renderer's
+`LD_LIBRARY_PATH` gets one folder added ahead of them, below:
 `LD_LIBRARY_PATH`, the Vulkan loader's `VK_ICD_FILENAMES`, `VK_DRIVER_FILES`,
 `VK_ADD_DRIVER_FILES`, `VK_LAYER_PATH` and `VK_ADD_LAYER_PATH`, glvnd's
 `__EGL_VENDOR_LIBRARY_FILENAMES` and `__EGL_VENDOR_LIBRARY_DIRS`, Mesa's
@@ -2156,10 +2157,23 @@ What it inherits depends on how rox was started. The Nix package in `flake.nix` 
 its own libraries through an rpath patched onto the `rox` binary (`patchelf --add-rpath`
 in `postFixup`) and leaves the environment as it was. NixOS has no default library path
 holding the Vulkan loader (`/run/opengl-driver/lib` holds the drivers, not
-`libvulkan.so.1`), so there a renderer started by the packaged rox gets no loader from it.
-The flake's dev shell puts the loader on `LD_LIBRARY_PATH`, and a rox run from that shell
-passes it on. A renderer that runs under a dev build can fail to load `libvulkan.so.1`
-under the package.
+`libvulkan.so.1`), and the flake's dev shell puts the loader on `LD_LIBRARY_PATH`.
+
+So a native renderer is handed the loader rox itself opened. At launch rox looks in
+`/proc/self/maps` for the `libvulkan.so` it has mapped and puts that file's folder first
+on the renderer's `LD_LIBRARY_PATH`, ahead of what rox inherited (`renderer_library_path`,
+`rox-plugins/src/env.rs`; `launch`, `rox-services/src/renderers.rs`). Nothing is added
+when rox hasn't opened a loader, when its folder is under `/usr`, `/lib`, `/lib64`,
+`/lib32` or `/libx32`, where the linker finds it anyway, or when the inherited path
+already holds it. That one folder is all it adds: no other library of rox's and no other
+variable. A script renderer gets none, and its interpreter finds its loader as above.
+
+The sandbox's rules don't change for it. A sandboxed renderer can map libraries only
+under the system folders [the sandbox](#the-sandbox) lets it run from, `/nix/store`
+among them, so a loader there opens. One rox opened from anywhere else is named on the
+path and still can't be read. macOS has no loader to hand on, since a renderer draws with
+Metal. On Windows the loader is `vulkan-1.dll` in the system folder, which every process
+finds.
 
 ## A GPU texture
 

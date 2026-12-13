@@ -150,6 +150,54 @@ pub(crate) fn prepare_from(
     }
 }
 
+/// Folders the dynamic linker searches without being told, where a renderer finds the loader on
+/// its own.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+const SYSTEM_LIBRARIES: &[&str] = &["/usr", "/lib", "/lib64", "/lib32", "/libx32"];
+
+/// The library path a native renderer gets: the folder of the Vulkan loader rox itself opened,
+/// ahead of what rox inherited. None leaves the inherited value as it is.
+#[cfg(target_os = "linux")]
+pub fn renderer_library_path() -> Option<OsString> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let loader = vulkan_loader_dir(&maps)?;
+
+    library_path_with(&loader, std::env::var_os("LD_LIBRARY_PATH").as_deref())
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn vulkan_loader_dir(maps: &str) -> Option<std::path::PathBuf> {
+    let loader = maps.lines().find_map(|line| {
+        let path = Path::new(line.get(line.find('/')?..)?);
+        let name = path.file_name()?.to_str()?;
+
+        name.starts_with("libvulkan.so").then_some(path)
+    })?;
+
+    let dir = loader.parent()?;
+    if SYSTEM_LIBRARIES
+        .iter()
+        .any(|system| dir.starts_with(system))
+    {
+        return None;
+    }
+
+    Some(dir.to_path_buf())
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn library_path_with(dir: &Path, inherited: Option<&OsStr>) -> Option<OsString> {
+    let mut dirs: Vec<std::path::PathBuf> = inherited
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default();
+    if dirs.iter().any(|known| known == dir) {
+        return None;
+    }
+
+    dirs.insert(0, dir.to_path_buf());
+    std::env::join_paths(dirs).ok()
+}
+
 fn passes(name: &OsStr, escape: &[String]) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -240,5 +288,72 @@ mod tests {
         assert_eq!(get("ROX_RENDER_API").as_deref(), Some("1"));
         assert_eq!(get("HOME").as_deref(), Some("/caller"));
         assert_eq!(get("SECRET_TOKEN"), None);
+    }
+
+    #[cfg(unix)]
+    const NIX_LOADER: &str = "/nix/store/abc-vulkan-loader-1.4.341/lib";
+
+    #[cfg(unix)]
+    fn maps_with(loader: &str) -> String {
+        format!(
+            "7f00-7f10 r--p 00000000 00:1f 123 /nix/store/def-glibc-2.42/lib/libc.so.6\n\
+             7f10-7f20 rw-p 00000000 00:00 0 \n\
+             7f20-7f30 r--p 00000000 00:00 0 [heap]\n\
+             7f30-7f40 r-xp 00001000 00:1f 456 {loader}/libvulkan.so.1.4.341\n"
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_rox_opened_names_its_folder() {
+        assert_eq!(
+            vulkan_loader_dir(&maps_with(NIX_LOADER)).as_deref(),
+            Some(Path::new(NIX_LOADER))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_loader_on_the_systems_own_path_adds_nothing() {
+        for dir in [
+            "/usr/lib/x86_64-linux-gnu",
+            "/usr/lib64",
+            "/lib/x86_64-linux-gnu",
+        ] {
+            assert_eq!(vulkan_loader_dir(&maps_with(dir)), None, "{dir}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_loader_opened_adds_nothing() {
+        let maps = "7f00-7f10 r--p 00000000 00:1f 123 /usr/lib/libc.so.6\n";
+        assert_eq!(vulkan_loader_dir(maps), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_goes_ahead_of_what_rox_inherited() {
+        let dir = Path::new(NIX_LOADER);
+
+        assert_eq!(
+            library_path_with(dir, None),
+            Some(OsString::from(NIX_LOADER))
+        );
+        assert_eq!(
+            library_path_with(dir, Some(OsStr::new("/opt/a:/opt/b"))),
+            Some(OsString::from(format!("{NIX_LOADER}:/opt/a:/opt/b")))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_loader_already_on_the_inherited_path_leaves_it_alone() {
+        let inherited = format!("/opt/a:{NIX_LOADER}");
+
+        assert_eq!(
+            library_path_with(Path::new(NIX_LOADER), Some(OsStr::new(&inherited))),
+            None
+        );
     }
 }

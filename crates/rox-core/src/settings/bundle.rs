@@ -103,6 +103,13 @@ pub struct WorkspaceBundle {
         deserialize_with = "lenient::vec"
     )]
     pub assets: Vec<Asset>,
+    /// Built-in icons the workspace draws its own way: an icon's name, such as `play`, to the id
+    /// of an `svg` asset.
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient::map"
+    )]
+    pub icons: BTreeMap<String, String>,
     /// Who made this workspace and what it is.
     #[serde(skip_serializing_if = "WorkspaceMeta::is_empty")]
     pub meta: WorkspaceMeta,
@@ -144,6 +151,7 @@ impl Default for WorkspaceBundle {
             signals: Vec::new(),
             shaders: Vec::new(),
             assets: Vec::new(),
+            icons: BTreeMap::new(),
             meta: WorkspaceMeta::default(),
             post_shader: None,
             backdrop_shader: None,

@@ -1178,6 +1178,8 @@ settings-appearance-theme = Farbschema
 settings-appearance-theme-dark = Dunkel
 settings-appearance-theme-light = Hell
 settings-appearance-theme-system = System
+settings-appearance-workspace-icons = Arbeitsflächen-Symbole
+    .description = Die Symbole zeichnen, die eine Arbeitsfläche anstelle der eingebauten mitbringt; aus behält überall die eingebauten Symbole
 
 ## Palette roles
 

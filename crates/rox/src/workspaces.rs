@@ -7,6 +7,7 @@ use gpui::{App, Context, SharedString};
 
 use rox_core::settings::assets as asset_store;
 use rox_core::settings::backup;
+use rox_core::settings::icons;
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::roxw::{self, Drained};
 use rox_core::settings::{
@@ -96,7 +97,10 @@ fn shipped_bundles() -> &'static [ShippedBundle] {
         assets::shipped_workspaces()
             .into_iter()
             .filter_map(|(stem, bytes)| {
-                let bundle = serde_json::from_slice::<WorkspaceBundle>(&bytes).ok()?;
+                let mut bundle = serde_json::from_slice::<WorkspaceBundle>(&bytes).ok()?;
+                for dropped in icons::keep_known(&mut bundle) {
+                    log::warn!("shipped workspace {stem}: {dropped}");
+                }
                 (bundle.version <= WORKSPACE_VERSION).then_some(ShippedBundle { stem, bundle })
             })
             .collect()
@@ -691,6 +695,16 @@ fn holds(dir: &Path, asset: &Asset) -> bool {
             .is_ok_and(|(bytes, sha256)| bytes == asset.bytes && sha256 == asset.sha256)
 }
 
+/// Through a one-entry table, so the read is held to this entry's stated size and hash.
+fn read_archived(archive: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
+    let table = WorkspaceBundle {
+        assets: vec![asset.clone()],
+        ..WorkspaceBundle::default()
+    };
+
+    roxw::read_asset(archive, &table, &asset.id)
+}
+
 fn from_archive(archive: &Path, asset: &Asset) -> Option<Vec<u8>> {
     let saved = roxw::read_bundle(archive).ok()?;
     let held = saved
@@ -893,6 +907,7 @@ pub fn apply_look(bundle: &WorkspaceBundle, cx: &mut App) {
 fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     // Before the app font is set: gpui remembers a family it couldn't find for the session.
     crate::workspace_fonts::register(cx);
+    crate::workspace_icons::show(&bundle.icons, cx);
 
     palette::set_palettes(
         Palette::from_map(&bundle.palette_dark),
@@ -981,6 +996,14 @@ pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle,
         }
         _ => return Err(format!("{} isn't a workspace file", path.display())),
     };
+
+    let read = |asset: &Asset| match files.drained.iter().find(|(held, _)| held == asset) {
+        Some((_, bytes)) => Ok(bytes.clone()),
+        None => read_archived(path, asset),
+    };
+    for dropped in icons::keep_checked(&mut bundle, read) {
+        log::warn!("workspace import {}: {dropped}", path.display());
+    }
 
     if bundle.name.trim().is_empty() {
         // The file's own name came from outside too.

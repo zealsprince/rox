@@ -1157,6 +1157,8 @@ settings-appearance-theme = テーマ
 settings-appearance-theme-dark = ダーク
 settings-appearance-theme-light = ライト
 settings-appearance-theme-system = システム
+settings-appearance-workspace-icons = ワークスペースのアイコン
+    .description = ワークスペースが持ち込むアイコンを組み込みのアイコンの代わりに描く。オフにするとどこでも組み込みのアイコンのまま
 
 ## Palette roles
 

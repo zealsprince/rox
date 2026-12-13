@@ -113,3 +113,10 @@ theme or in both, where the platform can read a window back. An export with pict
 packed fresh rather than copied, so it's the one export that differs from the saved
 file. Applying a look leaves its pictures in the file they came in; the live look has no
 folder for them.
+
+**Amended 2026-12-13: a third kind, SVG.** With [ADR 20](20-adr-settings-split.md)'s
+amendment of the same day, a workspace can replace built-in icons, and the SVG drawn in
+an icon's place is an asset of kind `svg` in the table. It's only ever an icon: the
+look's `icons` map names it, a table entry nothing names is dropped when the archive is
+read, and adding an asset by hand refuses one. A reader from before this kind drops the
+entry it can't parse and keeps the rest, so the format stays at version 2.

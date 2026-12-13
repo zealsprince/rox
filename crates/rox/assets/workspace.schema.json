@@ -77,6 +77,13 @@
         "$ref": "#/$defs/Asset"
       }
     },
+    "icons": {
+      "description": "Built-in icons the workspace draws its own way: an icon's name, such as `play`, to the id\nof an `svg` asset.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "meta": {
       "description": "Who made this workspace and what it is.",
       "$ref": "#/$defs/WorkspaceMeta"
@@ -501,6 +508,11 @@
           "description": "A TrueType or OpenType font.",
           "type": "string",
           "const": "font"
+        },
+        {
+          "description": "An SVG drawn in place of a built-in icon.",
+          "type": "string",
+          "const": "svg"
         }
       ]
     },

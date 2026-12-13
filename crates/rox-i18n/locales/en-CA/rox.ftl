@@ -1212,6 +1212,8 @@ settings-appearance-theme = Theme
 settings-appearance-theme-dark = Dark
 settings-appearance-theme-light = Light
 settings-appearance-theme-system = System
+settings-appearance-workspace-icons = Workspace Icons
+    .description = Draw the icons a workspace carries in place of the built-in ones; off keeps the built-in icons everywhere
 
 ## Palette roles
 

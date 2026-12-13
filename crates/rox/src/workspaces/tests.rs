@@ -1606,6 +1606,56 @@ fn an_import_refuses_a_newer_format() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn an_import_keeps_the_icons_that_pass_and_drops_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = scratch(&tmp, "icons-source");
+    let dir = scratch(&tmp, "icons-saved");
+
+    let square: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>"#;
+    let files: [(&str, &str, &[u8]); 3] = [
+        ("play", "play-shape", square),
+        ("pause", "broken", b"<svg><path d="),
+        (
+            "stop",
+            "reads",
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/hostname"/></svg>"#,
+        ),
+    ];
+
+    let mut bundle = named_bundle("Skinned");
+    for (name, id, bytes) in files {
+        std::fs::write(source.join(format!("{id}.svg")), bytes).unwrap();
+        bundle.assets.push(Asset {
+            id: id.to_string(),
+            file: format!("{id}.svg"),
+            kind: rox_core::settings::AssetKind::Svg,
+            sha256: asset_store::sha256_hex(bytes),
+            bytes: bytes.len() as u64,
+        });
+        bundle.icons.insert(name.to_string(), id.to_string());
+    }
+    let archive = source.join("Skinned.roxw");
+    roxw::write(&archive, &bundle, &source).unwrap();
+
+    let imported = import_file_in(&dir, &archive).unwrap();
+    let kept = BTreeMap::from([("play".to_string(), "play-shape".to_string())]);
+    assert_eq!(imported.icons, kept);
+
+    let (stored, _) = resolve_in(&dir, "Skinned").unwrap();
+    assert_eq!(stored.icons, kept);
+    let ids: Vec<&str> = stored
+        .assets
+        .iter()
+        .map(|asset| asset.id.as_str())
+        .collect();
+    assert_eq!(ids, ["play-shape"]);
+
+    let _ = std::fs::remove_dir_all(&source);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn versioned(dir: &Path, file: &str, name: &str, version: &str) -> PathBuf {
     let mut bundle = named_bundle(name);
     bundle.meta.version = version.to_string();

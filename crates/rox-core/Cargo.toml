@@ -29,6 +29,9 @@ base64 = "0.22"
 rox-package = { path = "../rox-package" }
 # Asset table hashes. The version rox-plugins and rox-panel-api take.
 sha2 = "0.10"
+# Parses a workspace's icon replacements with the renderer's own SVG parser. The version gpui
+# takes, so the lockfile gains nothing.
+usvg = { version = "0.45", default-features = false }
 dirs = "5"
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

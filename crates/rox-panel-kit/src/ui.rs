@@ -10,7 +10,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use gpui_component::{Icon, Selectable, Sizable as _};
 
-use rox_design::assets::icons;
+use rox_design::assets::{builtin_icons, icons};
 use rox_design::palette::{self, ROLES, Side, Sides};
 use rox_design::tokens;
 
@@ -969,10 +969,11 @@ pub fn dialog_card(
         .border_1()
         .border_color(palette::border_light())
         .shadow_md()
-        .child(DialogBody {
+        // Confirms and consents draw here, so a workspace can't redraw their icons.
+        .child(builtin_icons(DialogBody {
             id: id.into(),
             body: body.into_any_element(),
-        })
+        }))
         .child(
             div()
                 .flex_none()
@@ -980,7 +981,7 @@ pub fn dialog_card(
                 .py(tokens::SPACE_SM)
                 .border_t_1()
                 .border_color(palette::border())
-                .child(footer),
+                .child(builtin_icons(footer)),
         )
 }
 

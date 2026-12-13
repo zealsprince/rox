@@ -4,6 +4,7 @@ mod bundle;
 pub mod declared;
 mod files;
 pub mod guard;
+pub mod icons;
 pub mod layouts;
 mod legacy;
 mod live;
@@ -167,6 +168,7 @@ pub struct Settings {
     pub leading_zero: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub theme: Theme,
+    pub workspace_icons: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     #[serde(deserialize_with = "lenient::or_default")]
@@ -554,6 +556,8 @@ pub enum AssetKind {
     Image,
     /// A TrueType or OpenType font.
     Font,
+    /// An SVG drawn in place of a built-in icon.
+    Svg,
 }
 
 /// One file the workspace carries.
@@ -1565,6 +1569,7 @@ impl Default for Settings {
             show_readings: true,
             leading_zero: DEFAULT_LEADING_ZERO,
             theme: Theme::default(),
+            workspace_icons: true,
             language: None,
             reduce_motion: ReduceMotion::default(),
             app_font_size: palette::FONT_SIZE_DEFAULT,

@@ -1157,6 +1157,8 @@ settings-appearance-theme = 主题
 settings-appearance-theme-dark = 深色
 settings-appearance-theme-light = 浅色
 settings-appearance-theme-system = 系统
+settings-appearance-workspace-icons = 工作区图标
+    .description = 绘制工作区自带的图标来替换内置图标；关闭后各处都使用内置图标
 
 ## Palette roles
 

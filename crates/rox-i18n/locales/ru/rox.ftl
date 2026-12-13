@@ -1213,6 +1213,8 @@ settings-appearance-theme = Тема
 settings-appearance-theme-dark = Тёмная
 settings-appearance-theme-light = Светлая
 settings-appearance-theme-system = Системная
+settings-appearance-workspace-icons = Значки рабочего пространства
+    .description = Рисовать значки, которые рабочее пространство приносит вместо встроенных; выключено оставляет встроенные значки везде
 
 ## Palette roles
 

@@ -20,7 +20,7 @@ use crate::openers::{PresetApply, Rebuilt};
 use crate::panel::{self, AppState, PanelChrome, PanelSettings, ScrubState, shader};
 use crate::query::search::{SearchBox, SearchEvent};
 use rox_core::settings;
-use rox_design::assets::icons;
+use rox_design::assets::{builtin_icons, icons};
 use rox_design::palette::{self, Palette, PanelTheme, ROLES, Side, Sides};
 use rox_design::tokens;
 use rox_services::backdrop::WindowBackdrop;
@@ -536,7 +536,8 @@ pub fn pending_shader(
                 )),
         )
         .child(listing)
-        .child(
+        // The approval gate: a workspace can't redraw what these two buttons show.
+        .child(builtin_icons(
             div()
                 .flex()
                 .flex_row()
@@ -554,7 +555,7 @@ pub fn pending_shader(
                     false,
                     turn_off,
                 )),
-        )
+        ))
 }
 
 #[derive(Default)]

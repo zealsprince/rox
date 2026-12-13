@@ -37,8 +37,10 @@ impl Refusal {
 }
 
 pub(crate) fn refusal(path: &Path, file: &str) -> Option<Refusal> {
-    let Some(kind) = assets::kind_for(file) else {
-        return Some(Refusal::UnknownKind);
+    // An SVG comes in only as an icon replacement, which names the icon it stands in for.
+    let kind = match assets::kind_for(file) {
+        None | Some(AssetKind::Svg) => return Some(Refusal::UnknownKind),
+        Some(kind) => kind,
     };
     if kind != AssetKind::Font {
         return None;

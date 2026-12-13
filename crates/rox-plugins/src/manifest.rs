@@ -22,8 +22,6 @@ const RENDERER: &str = Kind::Renderer.manifest();
 
 pub(crate) const MAX_BYTES: u64 = 256 * 1024;
 
-const MAX_ICON_BYTES: u64 = 64 * 1024;
-
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -829,7 +827,7 @@ pub fn action_icons_for(
 
 fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, LoadError> {
     let named = || rel.to_string();
-    if !rel.to_ascii_lowercase().ends_with(".svg") {
+    if !rox_package::svg::named_svg(rel) {
         return Err(LoadError::IconNotSvg { path: named() });
     }
 
@@ -839,21 +837,16 @@ fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, LoadError> {
     };
     let path = inside(dir, rel, Part::Icon)?;
     let size = std::fs::metadata(&path).map_err(unreadable)?.len();
-    if size > MAX_ICON_BYTES {
+    if size > rox_package::svg::MAX_BYTES {
         return Err(LoadError::IconTooLarge {
             path: named(),
-            kib: MAX_ICON_BYTES / 1024,
+            kib: rox_package::svg::MAX_BYTES / 1024,
         });
     }
 
     let bytes = std::fs::read(&path).map_err(unreadable)?;
 
-    // The SVG renderer reads an <image> or <feImage> from disk, so an icon could draw any file.
-    let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-    if ["<image", "<feimage", "<foreignobject"]
-        .iter()
-        .any(|tag| text.contains(tag))
-    {
+    if rox_package::svg::reads_files(&bytes) {
         return Err(LoadError::IconEmbedsImage { path: named() });
     }
 

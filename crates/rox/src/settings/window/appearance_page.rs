@@ -780,6 +780,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
+                    .toggle(&declared::WORKSPACE_ICONS, cx)
                     .keyed(
                         "settings-appearance-song-theming",
                         &["album art", "tint", "accent"],

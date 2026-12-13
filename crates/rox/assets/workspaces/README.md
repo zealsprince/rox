@@ -10,6 +10,15 @@ file: `Critters.json` reads its images from `Critters/assets/`. Each file there
 has to match the size and SHA-256 its table entry gives, or applying the look
 fails.
 
+A bundle can draw built-in icons its own way. Its `icons` map names an icon by
+its file name under `icons/` without `.svg` (`play`, `window-close`) and points
+it at the id of an `svg` entry in the asset table, whose file sits in the same
+`assets/` folder:
+
+```json
+"icons": { "play": "play-shape" }
+```
+
 To add one: set up the workspace in the app, open Settings, Workspace, export
 it, then unpack the `.roxw`. Its `workspace.json` goes here under the
 workspace's name, and its `assets/` folder goes beside it as `<Name>/assets/`.

@@ -223,6 +223,22 @@ pub static APP_FONT_SIZE: Range<Settings> = Range {
     app: OnceLock::new(),
 };
 
+pub static WORKSPACE_ICONS: Toggle<Settings> = Toggle {
+    name: "workspace_icons",
+    label: "settings-appearance-workspace-icons",
+    search: &["icon", "symbol", "skin", "replace", "workspace"],
+    shape: (),
+    get: |s| s.workspace_icons,
+    put: |s, on| s.workspace_icons = on,
+    live: Live::Elsewhere {
+        load: rox_design::assets::workspace_icons,
+        store: rox_design::assets::set_workspace_icons,
+    },
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static FOLD_CASE: Toggle<Settings> = Toggle {
     name: "fold_case",
     label: "settings-library-merge-case",
@@ -383,6 +399,7 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
+    &WORKSPACE_ICONS,
     &FOLD_CASE,
     &NAMELESS_LAST,
     &SHOW_READINGS,

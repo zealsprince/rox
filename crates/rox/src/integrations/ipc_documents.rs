@@ -101,6 +101,7 @@ pub fn import_asset(request: Request, cx: &mut App) {
                     "kind": match asset.kind {
                         AssetKind::Image => "image",
                         AssetKind::Font => "font",
+                        AssetKind::Svg => "svg",
                     },
                     "bytes": asset.bytes,
                 })

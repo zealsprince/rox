@@ -59,6 +59,7 @@ mod tasks_window;
 mod tempo_job;
 mod workspace;
 mod workspace_fonts;
+mod workspace_icons;
 mod workspaces;
 
 use gpui::{
@@ -519,6 +520,8 @@ fn main() {
         palette::set_theme_ease(settings.look.bundle.appearance.theme_ease);
 
         workspace_fonts::register(cx);
+        rox_design::assets::install_icon_resolver();
+        workspace_icons::show(&settings.look.bundle.icons, cx);
         set_app_font(settings.look.bundle.appearance.app_font.clone(), cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);

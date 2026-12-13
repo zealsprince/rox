@@ -35,6 +35,7 @@ pub fn kind_for(file: &str) -> Option<AssetKind> {
             Some(AssetKind::Image)
         }
         "ttf" | "otf" => Some(AssetKind::Font),
+        "svg" => Some(AssetKind::Svg),
         _ => None,
     }
 }

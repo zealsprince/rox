@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use rox_package::{Entry, Limits, preview};
 
-use crate::settings::{Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, safe_file_stem, shown};
+use crate::settings::{
+    Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, icons, safe_file_stem, shown,
+};
 
 pub const EXT: &str = "roxw";
 pub const MANIFEST: &str = "workspace.json";
@@ -46,6 +48,9 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
         return Err(format!("{MANIFEST} carries inline shader images"));
     }
     check_table(&bundle.assets)?;
+    for dropped in icons::keep_known(&mut bundle) {
+        log::warn!("workspace {}: {dropped}", archive.display());
+    }
 
     shown::workspace(&mut bundle);
 

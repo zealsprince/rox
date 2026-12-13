@@ -179,3 +179,32 @@ buttons, canvas items and keymap entries keep their one `action` field and every
 written before reads the same. The alternative was a separate argument field beside
 `action` in each host, which changes the canvas schema and three serializers for one
 command.
+
+**Amended 2026-12-13: a workspace can replace built-in icons.** Andrew's calls, after he
+asked how a workspace with its own icons ships and found that nothing could. On scope he
+chose "Replace built-in icons (Recommended)": "A workspace carries SVGs that replace
+built-in icons by name, everywhere they're drawn. This is what makes a skin like Aero or
+Ember look like its own thing." On a switch he chose "Yes, a per-user switch
+(Recommended)": "A setting outside the workspace, like the theme pick: "Use this
+workspace's icons", on by default." On editing he chose "Settings page section
+(Recommended)": "An Icons section on the workspace page: replace and reset per icon,
+saved with the workspace. Anyone can make an icon set without tools." On timing he chose
+"Build it for v2": "Go ahead after the spike without checking back, restart-only if live
+switching turns out expensive."
+
+The look gains `icons`, a map from a built-in icon's name to an asset in its table, and
+the table gains a third kind, `svg` ([ADR 31](31-adr-workspace-archives.md)). That
+answers what kept the icon pack outside the look. A pack named a folder of SVGs on one
+machine. A replacement is a file inside the workspace, so it saves, exports, imports and
+applies with the rest of the look, the way Critters carries its frame. It also shows as
+soon as the look is applied, where the pack waited for the next launch: the switch is
+live, through a gpui patch that resolves an icon's path when it's painted.
+
+Whether to wear a look's icons stays with the user, as the theme pick does. The switch,
+on by default, lives in `settings.json` and a workspace can't move it. Icons are data, so
+applying a look that replaces them asks nothing, the way an image asks nothing. Each
+replacement is held to the rules a plugin's icon meets, a size cap of 64 KiB and no tag
+that reads a file, and to a parse by the renderer's own parser. One that fails is dropped
+alone and the built-in shows. Two guards keep a look from swapping shapes to mislead:
+confirm and consent cards and the shader approval buttons always draw the built-in icons,
+and the warning triangle and the unconfined mark can't be replaced at all.

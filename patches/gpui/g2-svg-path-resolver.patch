@@ -1,0 +1,70 @@
+A monochrome SVG's path can be resolved to another at paint time.
+
+rox lets a workspace replace its built-in icons, and hundreds of call
+sites hand gpui's `svg()` a constant path. The sprite atlas keys a
+rendered tile on that path and its size and never drops one, so the
+same path can't be made to draw new bytes once it has been drawn.
+
+`set_svg_path_resolver` takes one function that every `paint_svg` runs
+the path through before the atlas lookup. A resolved path is a key of
+its own: an app that names each set of bytes after their hash gets a
+miss, and a render through its asset source, the first time each new
+set is painted. Paths the function leaves alone keep their tiles.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/gpui.rs
++++ b/src/gpui.rs
+@@ -95,6 +95,7 @@
+ pub use style::*;
+ pub use styled::*;
+ pub use subscription::*;
++pub use svg_renderer::set_svg_path_resolver;
+ use svg_renderer::*;
+ pub(crate) use tab_stop::*;
+ pub use taffy::{AvailableSpace, LayoutId};
+--- a/src/svg_renderer.rs
++++ b/src/svg_renderer.rs
+@@ -2,12 +2,30 @@
+ use resvg::tiny_skia::Pixmap;
+ use std::{
+     hash::Hash,
+-    sync::{Arc, LazyLock},
++    sync::{Arc, LazyLock, OnceLock},
+ };
+ 
+ /// When rendering SVGs, we render them at twice the size to get a higher-quality result.
+ pub const SMOOTH_SVG_SCALE_FACTOR: f32 = 2.;
+ 
++/// rox patch: what a monochrome SVG's path is swapped for at paint time.
++static PATH_RESOLVER: OnceLock<fn(&SharedString) -> Option<SharedString>> = OnceLock::new();
++
++/// rox patch: sends every monochrome SVG's path through `resolve` as it's painted, so an app can
++/// draw another file under a path its elements hold as a constant. `None` keeps the path. The
++/// sprite atlas keys a tile on the path it's handed, so a resolved path needs its own name for
++/// every set of bytes it can stand for. Only the first call takes effect.
++pub fn set_svg_path_resolver(resolve: fn(&SharedString) -> Option<SharedString>) {
++    let _ = PATH_RESOLVER.set(resolve);
++}
++
++pub(crate) fn resolve_svg_path(path: SharedString) -> SharedString {
++    match PATH_RESOLVER.get().and_then(|resolve| resolve(&path)) {
++        Some(resolved) => resolved,
++        None => path,
++    }
++}
++
+ #[derive(Clone, PartialEq, Hash, Eq)]
+ pub(crate) struct RenderSvgParams {
+     pub(crate) path: SharedString,
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3243,7 +3243,7 @@
+ 
+         let bounds = bounds.scale(scale_factor);
+         let params = RenderSvgParams {
+-            path,
++            path: crate::svg_renderer::resolve_svg_path(path),
+             size: bounds.size.map(|pixels| {
+                 DevicePixels::from((pixels.0 * SMOOTH_SVG_SCALE_FACTOR).ceil() as i32)
+             }),

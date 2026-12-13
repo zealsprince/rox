@@ -1,8 +1,13 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui::{
+    AnyElement, App, AssetSource, Bounds, Element, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Result, SharedString, Window,
+};
 use rust_embed::RustEmbed;
 
 use crate::palette;
@@ -424,6 +429,215 @@ pub fn plugin_icon(id: &str, hash: &str, bytes: &[u8]) -> SharedString {
     path.into()
 }
 
+const ICON_DIR: &str = "icons/";
+
+const REPLACED_ICONS: &str = "workspace-icons/";
+
+/// Never replaced: a workspace that redrew the warning or the unconfined mark could pass a risk
+/// off as something safe.
+const FIXED_ICONS: &[&str] = &[icons::ALERT, icons::SHIELD_OFF];
+
+/// Every icon `load` serves from the app itself: rox's own set and the widget library's under it.
+fn builtin_icon_paths() -> BTreeSet<String> {
+    Assets
+        .list(ICON_DIR)
+        .unwrap_or_default()
+        .iter()
+        .filter(|path| path.ends_with(".svg"))
+        .map(|path| path.to_string())
+        .collect()
+}
+
+static REPLACEABLE: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    builtin_icon_paths()
+        .into_iter()
+        .filter(|path| !FIXED_ICONS.contains(&path.as_str()))
+        .filter_map(|path| {
+            let name = path.strip_prefix(ICON_DIR)?.strip_suffix(".svg")?;
+            Some(name.to_string())
+        })
+        .collect()
+});
+
+/// A built-in icon a workspace may replace, by the name its file carries without `.svg`.
+pub fn replaceable_icon(name: &str) -> bool {
+    REPLACEABLE.contains(name)
+}
+
+pub fn replaceable_icons() -> impl Iterator<Item = &'static str> {
+    REPLACEABLE.iter().map(String::as_str)
+}
+
+pub fn icon_path(name: &str) -> String {
+    format!("{ICON_DIR}{name}.svg")
+}
+
+/// One checked replacement: the caller has already held the bytes to the icon rules.
+pub struct IconReplacement {
+    pub name: String,
+    pub sha256: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Replaced {
+    paths: HashMap<String, SharedString>,
+    bytes: HashMap<String, Arc<[u8]>>,
+}
+
+static REPLACED: LazyLock<RwLock<Replaced>> = LazyLock::new(Default::default);
+
+static ANY_REPLACED: AtomicBool = AtomicBool::new(false);
+
+static USE_WORKSPACE_ICONS: AtomicBool = AtomicBool::new(true);
+
+thread_local! {
+    static BUILTIN_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Swaps the whole set in. Each path carries the bytes' hash, so the sprite atlas never serves a
+/// tile drawn from an earlier set. Says whether anything drawn changes.
+pub fn replace_icons(set: Vec<IconReplacement>) -> bool {
+    let mut next = Replaced::default();
+
+    for replacement in set {
+        if !replaceable_icon(&replacement.name) {
+            continue;
+        }
+
+        let stamp = replacement.sha256.get(..16).unwrap_or(&replacement.sha256);
+        let path = format!("{REPLACED_ICONS}{}-{stamp}.svg", replacement.name);
+
+        next.bytes
+            .insert(path.clone(), Arc::from(replacement.bytes));
+        next.paths.insert(icon_path(&replacement.name), path.into());
+    }
+
+    let Ok(mut replaced) = REPLACED.write() else {
+        return false;
+    };
+    let changed = replaced.paths != next.paths;
+
+    ANY_REPLACED.store(!next.paths.is_empty(), Ordering::Relaxed);
+    *replaced = next;
+
+    changed
+}
+
+pub fn replaced_icons() -> usize {
+    REPLACED.read().map_or(0, |replaced| replaced.paths.len())
+}
+
+pub fn workspace_icons() -> bool {
+    USE_WORKSPACE_ICONS.load(Ordering::Relaxed)
+}
+
+pub fn set_workspace_icons(on: bool, _: &mut App) {
+    USE_WORKSPACE_ICONS.store(on, Ordering::Relaxed);
+}
+
+/// Runs on every monochrome SVG gpui paints.
+fn resolve_icon(path: &SharedString) -> Option<SharedString> {
+    if !ANY_REPLACED.load(Ordering::Relaxed)
+        || !USE_WORKSPACE_ICONS.load(Ordering::Relaxed)
+        || BUILTIN_DEPTH.with(Cell::get) > 0
+    {
+        return None;
+    }
+
+    REPLACED.read().ok()?.paths.get(path.as_ref()).cloned()
+}
+
+pub fn install_icon_resolver() {
+    gpui::set_svg_path_resolver(resolve_icon);
+}
+
+/// Trust boundary: a consent, trust or warning surface draws rox's own icons whatever the
+/// workspace replaced, so a look can't redraw what the user is agreeing to. Only rox's code sets
+/// this, and a replacement has no way to reach it.
+pub fn with_builtin_icons<R>(f: impl FnOnce() -> R) -> R {
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            BUILTIN_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+
+    BUILTIN_DEPTH.with(|depth| depth.set(depth.get() + 1));
+    let _leave = Leave;
+
+    f()
+}
+
+/// Everything painted inside draws the built-in icons. A deferred child, such as a popover,
+/// paints after this has left and draws what the workspace replaced.
+pub fn builtin_icons(child: impl IntoElement) -> BuiltinIcons {
+    BuiltinIcons {
+        child: child.into_any_element(),
+    }
+}
+
+pub struct BuiltinIcons {
+    child: AnyElement,
+}
+
+impl Element for BuiltinIcons {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout_id = with_builtin_icons(|| self.child.request_layout(window, cx));
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        with_builtin_icons(|| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        with_builtin_icons(|| self.child.paint(window, cx));
+    }
+}
+
+impl IntoElement for BuiltinIcons {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path.is_empty() {
@@ -432,6 +646,11 @@ impl AssetSource for Assets {
         if path.starts_with(PLUGIN_ICONS) {
             let icons = PLUGIN_ICON_BYTES.read().ok();
             let bytes = icons.and_then(|icons| icons.get(path).cloned());
+            return Ok(bytes.map(|bytes| Cow::Owned(bytes.to_vec())));
+        }
+        if path.starts_with(REPLACED_ICONS) {
+            let replaced = REPLACED.read().ok();
+            let bytes = replaced.and_then(|replaced| replaced.bytes.get(path).cloned());
             return Ok(bytes.map(|bytes| Cow::Owned(bytes.to_vec())));
         }
         if let Some(f) = Self::get(path) {
@@ -459,6 +678,89 @@ mod tests {
         assert_eq!(path.as_ref(), "plugin-icons/tones-0123456789abcdef.svg");
         assert_eq!(Assets.load(&path).unwrap().as_deref(), Some(&b"<svg/>"[..]));
         assert!(Assets.load("plugin-icons/other-0.svg").unwrap().is_none());
+    }
+
+    fn replacement(name: &str, bytes: &[u8]) -> IconReplacement {
+        IconReplacement {
+            name: name.to_string(),
+            sha256: format!("{:0<64}", bytes.len()),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    fn resolved(path: &str) -> Option<SharedString> {
+        resolve_icon(&SharedString::from(path.to_string()))
+    }
+
+    #[test]
+    fn only_built_in_icons_outside_the_fixed_set_are_replaceable() {
+        assert!(replaceable_icon("play"));
+        assert!(replaceable_icon("star-half"));
+        assert!(!replaceable_icon("triangle-alert"));
+        assert!(!replaceable_icon("shield-off"));
+        assert!(!replaceable_icon("rox-music"));
+        assert!(!replaceable_icon("../app/rox-music"));
+        assert!(!replaceable_icon("play.svg"));
+        assert!(!replaceable_icon(""));
+
+        assert!(replaceable_icon("search"), "the widget library's own");
+        assert!(
+            FIXED_ICONS
+                .iter()
+                .all(|path| Assets.load(path).unwrap().is_some())
+        );
+        assert_eq!(
+            replaceable_icons().count(),
+            builtin_icon_paths().len() - FIXED_ICONS.len()
+        );
+    }
+
+    // One test, since the set, the switch and the scope are process-wide.
+    #[test]
+    fn a_replacement_shadows_only_its_own_icon() {
+        let plugin = plugin_icon("tones", "fedcba9876543210", b"<svg/>");
+
+        assert!(replace_icons(vec![
+            replacement("play", b"<svg>play</svg>"),
+            replacement("triangle-alert", b"<svg>alert</svg>"),
+            replacement("../app/rox-music", b"<svg>logo</svg>"),
+        ]));
+        assert_eq!(replaced_icons(), 1);
+
+        let stamped = resolved(icons::PLAY).expect("play is replaced");
+        assert!(stamped.starts_with(REPLACED_ICONS));
+        assert_eq!(
+            Assets.load(&stamped).unwrap().as_deref(),
+            Some(&b"<svg>play</svg>"[..])
+        );
+
+        assert_eq!(resolved(icons::PAUSE), None);
+        assert_eq!(resolved(icons::ALERT), None);
+        assert_eq!(resolved(icons::LOGO), None);
+        assert_eq!(resolved(&plugin), None);
+        assert_eq!(resolved("workspaces/Critters_Dark.png"), None);
+
+        let builtin = Assets.load(icons::PLAY).unwrap().unwrap();
+        assert_ne!(&builtin[..], b"<svg>play</svg>");
+
+        assert_eq!(with_builtin_icons(|| resolved(icons::PLAY)), None);
+        assert_eq!(resolved(icons::PLAY), Some(stamped.clone()));
+
+        USE_WORKSPACE_ICONS.store(false, Ordering::Relaxed);
+        assert_eq!(resolved(icons::PLAY), None);
+        USE_WORKSPACE_ICONS.store(true, Ordering::Relaxed);
+
+        assert!(!replace_icons(vec![replacement(
+            "play",
+            b"<svg>play</svg>"
+        )]));
+
+        let edited = replacement("play", b"<svg>edited play</svg>");
+        assert!(replace_icons(vec![edited]));
+        assert_ne!(resolved(icons::PLAY), Some(stamped));
+
+        assert!(replace_icons(Vec::new()));
+        assert_eq!(resolved(icons::PLAY), None);
     }
 
     #[test]

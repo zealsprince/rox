@@ -1192,6 +1192,8 @@ settings-appearance-theme = Tema
 settings-appearance-theme-dark = Oscuro
 settings-appearance-theme-light = Claro
 settings-appearance-theme-system = Sistema
+settings-appearance-workspace-icons = Iconos del espacio de trabajo
+    .description = Dibuja los iconos que trae un espacio de trabajo en lugar de los integrados; desactivado deja los integrados en todas partes
 
 ## Palette roles
 

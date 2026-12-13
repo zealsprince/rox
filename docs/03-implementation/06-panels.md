@@ -685,6 +685,7 @@ pub struct WorkspaceBundle {
     pub signals: Vec<Signal>,                     // the pool the looks route from
     pub shaders: Vec<NamedShader>,                // the shader pool
     pub assets: Vec<Asset>,                       // id, file, kind, sha256, bytes
+    pub icons: BTreeMap<String, String>,          // built-in icon name -> svg asset id
     pub meta: WorkspaceMeta,                      // the card: author, description, ...
     pub post_shader: Option<PostShaderConfig>,
     pub backdrop_shader: Option<PostShaderConfig>,
@@ -871,6 +872,72 @@ items that all parse, routes that reach their items, buttons that light, the wei
 one theme fade, panes whose boxes are their glass, a tall case on every item that follows
 the shape, grids that never overlap, and a card that fits in both arrangements at every
 window shape.
+
+### Icon replacements
+
+A workspace can draw any built-in icon its own way. `icons` maps an icon's name to an
+asset of kind `svg`, and the file travels in the archive's `assets/` folder like any
+other, so saving, exporting, importing and applying need nothing of their own:
+
+```json
+"icons": { "play": "play-shape", "window-close": "close-shape" },
+"assets": [
+  { "id": "play-shape", "file": "play-shape.svg", "kind": "svg", "sha256": "…", "bytes": 312 },
+  { "id": "close-shape", "file": "close-shape.svg", "kind": "svg", "sha256": "…", "bytes": 288 }
+]
+```
+
+The name is the icon's file name under `icons/` without `.svg`, rather than its path, so
+it names the icon and not where rox keeps it. Every `icons/*.svg` the app serves counts:
+rox's own set and the widget library's beneath it (`rox_design::assets::replaceable_icons`,
+195 names). Two are fixed and never replaced, `triangle-alert` and `shield-off`, since a
+look that redrew the warning or the unconfined mark could pass a risk off as something
+safe. A plugin's icon, the app logo, a workspace preview and anything else outside
+`icons/` can't be named at all.
+
+Each replacement meets `rox_core::settings::icons::check`: an asset of kind `svg` whose
+file ends in `.svg`, at most 64 KiB, none of `<image`, `<feImage` or `<foreignObject`
+(`rox_package::svg`, the rules a plugin's icon meets too), and a parse through `usvg`, the
+parser gpui renders with. A name outside the set, an id the table doesn't hold or an
+asset of another kind is refused on every archive read (`roxw::read_bundle`, through
+`icons::keep_known`) and on every shipped bundle parsed. Import reads each file out of the
+archive and holds it to the whole check (`icons::keep_checked`). The live look's set is
+checked again as it loads (`icons::live`), at launch and in `workspaces::show_look`, which
+every apply, restore and outside edit of `workspace.json` goes through. Each read stops one
+byte past the cap whatever the table says. A replacement that fails is dropped alone with
+a line in the log, and its built-in icon shows. An `svg` asset no replacement names is
+dropped from the table with it. The table's keys are distinct replaceable names, so a
+workspace holds at most one replacement per built-in icon. Adding an asset by hand
+(Settings, Workspace, or `assets.import`) refuses an SVG, which only comes in as a
+replacement.
+
+Drawing goes through one gpui patch, `g2-svg-path-resolver`. The sprite atlas keys a
+rendered SVG's tile on its path and device size and never drops one, and hundreds of call
+sites hand `svg()` a constant path, so the bytes under `icons/play.svg` can't change once
+they've been drawn. The patch runs every path `Window::paint_svg` paints through a
+function the app installs at launch (`rox_design::assets::install_icon_resolver`).
+`assets::replace_icons` keeps the live set, each one under
+`workspace-icons/<name>-<first 16 hex of its SHA-256>.svg`, and the resolver hands back
+that path for a replaced icon. A new set is a new path and an atlas miss, so a switch
+shows at once with a window refresh, and `icons/play.svg` itself always holds the
+built-in bytes. A tile drawn from an earlier set stays in the atlas, unused, until the
+window closes. An icon drawn with `img()` instead of `svg()` doesn't go through
+`paint_svg` and keeps the built-in.
+
+`workspace_icons` in `settings.json`, on by default, is the user's switch: Settings,
+Appearance, Theming, Workspace Icons (`declared::WORKSPACE_ICONS`, reachable over the
+socket). Off, the resolver hands back nothing and every window repaints with the built-in
+icons. It sits beside the theme pick and outside the look, so applying a workspace never
+moves it.
+
+Consent and trust surfaces always draw the built-in icons. `assets::builtin_icons` wraps
+an element and turns the resolver off while it lays out and paints. `dialog_card` wraps
+its body and footer in it, which covers every confirm drawn in that card: the plugin and
+renderer consent cards in the settings window, a renderer panel and a canvas, a
+workspace's apply and import confirm, and the destructive confirms. The Approve and Turn
+Off buttons under a shader waiting for approval (`panel_settings::pending_shader`) are
+wrapped too. A deferred child, such as a popover opened from inside one of these, paints
+after the wrapper has left and draws the replaced icons.
 
 ### Switching layouts and the window's size
 
@@ -1863,8 +1930,12 @@ and `theme_ease`), and
 (the strip, the viewer and `capture_look`),
 `crates/rox-core/src/settings/assets.rs` (the asset store, `swap_in`, `rev`),
 `crates/rox-core/src/settings/live_look.rs` (own writes, the last good look),
+`crates/rox-core/src/settings/icons.rs` (an icon replacement's check, `keep_known`,
+`live`), `crates/rox/src/workspace_icons.rs` (the live set at launch and on a look
+change), `crates/rox-package/src/svg.rs` (the rules an outside SVG meets),
+`patches/gpui/g2-svg-path-resolver.patch` (the path resolver at paint),
 `crates/rox-package/src/lib.rs` (the zip rules), `crates/rox-design/src/assets.rs`
-(`shipped_workspaces`, `shipped_workspace_asset`), and
+(`shipped_workspaces`, `shipped_workspace_asset`, `replace_icons`, `builtin_icons`), and
 `crates/rox-panel-api/src/panel/shader/chain.rs` (`@asset` resolution). Each panel's config is defined beside it under
 `crates/rox-panels/src/`, with its `builtin_presets()`. Panel presets span
 `crates/rox-core/src/settings/panel_presets.rs` (the writable tiers, `PresetScope`),

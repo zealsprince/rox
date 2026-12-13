@@ -466,8 +466,14 @@ last frame up: the worker stops rendering and reading back, and every UI frame a
 samples a texture that's already there. Under fade the visual goes down to the panel
 background first and parks at the bottom of the fade, since a parked worker publishes
 nothing and pausing on the event would freeze the picture the fade is taking away. A
-panel that has never run holds nothing, so a hold before the first play reads as a cut.
-Play sends `Resume`. Under hold, the `run_focused` switch, off by default, lets the
+panel that comes up under hold with nothing playing (launch, a layout or workspace
+apply, a panel added from the menu, a tab first shown) runs a warm-up before it parks:
+`WARM_FRAMES` frames counted on `Engine::seq`, capped at `WARM_LIMIT` from the engine
+reaching `Running`, then it holds the last one. The engine hears silence through it, and
+a fresh engine's first frame is a bare waveform on black, which is why one frame isn't
+enough. A held panel that takes a new size warms up again, since the parked worker never
+renders at it. With no presets the panel skips the warm-up and stays bare under its "No
+presets yet" banner. Play sends `Resume`. Under hold, the `run_focused` switch, off by default, lets the
 panel's own focus keep the worker running so presets can be browsed in silence. It's
 opt-in because focus is sticky (the dock focuses the active tab, any click on the panel
 takes it), and a paused track with the visual still cycling under it reads as the pause

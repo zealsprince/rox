@@ -49,6 +49,15 @@ const RESCAN_GAP: Duration = Duration::from_secs(5);
 
 const STALL_GRACE: Duration = Duration::from_secs(5);
 
+/// What a panel that comes up idle under Hold runs before it holds a frame. It hears silence, and
+/// a fresh engine's first frame is a bare waveform on black. Three feedback presets measured
+/// under 2% of pixels lit on frame 1, 9 to 20% on frame 30 and 27 to 29% on frame 60.
+const WARM_FRAMES: u64 = 60;
+
+/// From the engine coming up. Past this a warm-up that has a frame holds it, and one that has
+/// none gives up.
+const WARM_LIMIT: Duration = Duration::from_secs(3);
+
 const FADE_MAX: f32 = 5.0;
 
 const TINT_DEFAULT: f32 = 0.35;
@@ -380,6 +389,8 @@ pub struct MilkdropPanel {
     hovered: bool,
     since: Option<Instant>,
     held: bool,
+    warm: Option<(Instant, u64)>,
+    shown: Option<(u32, u32)>,
     fade: Fade,
     tint: TintAim,
     tint_at: Instant,
@@ -454,6 +465,8 @@ impl MilkdropPanel {
             hovered: false,
             since: None,
             held: false,
+            warm: None,
+            shown: None,
             fade: Fade::default(),
             tint: TintAim::default(),
             tint_at: Instant::now(),
@@ -775,6 +788,45 @@ impl MilkdropPanel {
                 self.send(Command::Resume);
             }
             return;
+        }
+
+        // A held picture goes stale when the panel takes a new size, since the parked engine
+        // never renders at it.
+        let size = self.draw.lock().unwrap().size;
+        if !self.parked {
+            self.shown = size;
+        } else if hold && self.held && size != self.shown {
+            self.held = false;
+            self.warm = None;
+        }
+
+        // Nothing has played since the panel came up: run long enough for a picture, then
+        // hold it. No presets keeps the panel bare under its own pill.
+        let empty = self.library.as_ref().is_some_and(PresetLibrary::is_empty);
+        if hold && !self.held && !empty {
+            let seq = self.engine.as_ref().map_or(0, Engine::seq);
+            let running = self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| matches!(engine.status(), Status::Running { .. }));
+            if running {
+                self.warm.get_or_insert((Instant::now(), seq));
+            }
+
+            let (frames, over) = match self.warm {
+                Some((began, from)) => (seq - from, began.elapsed() >= WARM_LIMIT),
+                None => (0, false),
+            };
+            if frames < WARM_FRAMES && !over {
+                self.fade_to(1.0);
+                if self.parked {
+                    self.parked = false;
+                    self.since = Some(Instant::now());
+                    self.send(Command::Resume);
+                }
+                return;
+            }
+            self.held = seq > 0;
         }
 
         if hold && self.held {

@@ -201,6 +201,11 @@ impl Engine {
         Some(frame.clone())
     }
 
+    /// The newest frame's number, 0 before the first is read back.
+    pub fn seq(&self) -> u64 {
+        self.inner.shared.seq.load(Ordering::Acquire)
+    }
+
     pub fn last_readback_micros(&self) -> u64 {
         self.inner.shared.readback_micros.load(Ordering::Relaxed)
     }

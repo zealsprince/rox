@@ -352,9 +352,24 @@ impl VolumePanel {
             );
         }
         let weak = cx.entity().downgrade();
+        menu = menu.item(
+            PopupMenuItem::new(rox_i18n::t!("volume-hover-slider"))
+                .checked(self.config.hover_slider)
+                .on_click(move |_, _, cx| {
+                    let Some(this) = weak.upgrade() else { return };
+                    this.update(cx, |this, cx| {
+                        this.config.hover_slider = !this.config.hover_slider;
+                        cx.notify();
+                    });
+                }),
+        );
+
+        // The row has no slider to stretch while it opens on hover.
+        let in_row = self.config.items.contains(&VolumeItem::Slider) && !self.config.hover_slider;
+        let weak = cx.entity().downgrade();
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("volume-stretch"))
-                .disabled(!self.config.items.contains(&VolumeItem::Slider))
+                .disabled(!in_row)
                 .checked(self.config.stretch)
                 .on_click(move |_, _, cx| {
                     let Some(this) = weak.upgrade() else { return };

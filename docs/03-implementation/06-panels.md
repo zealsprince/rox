@@ -385,10 +385,17 @@ in one view, under `orders` in its config: the source, the node or the search te
 view, and the order's levels as the plugin wire spells them
 (`crates/rox-panels/src/source_browser/ordering.rs`). It remembers the last 24 places
 sorted, the oldest going first, and As Listed forgets a place. An entry this build can't
-read is dropped alone. A saved workspace and an exported object leave `orders` out, since
-its entries name what was browsed and searched for (`scrub_dump_paths` in
-`crates/rox-core/src/settings/bundle.rs`). The button sits in the panel's header row before the Library
-toggle, with its own `OrderControl` opened through `order::place_button`, which has no
+read is dropped alone. The entries name what was browsed and searched for, so they stay on
+the machine. A saved workspace and the look kept to restore hold them, and switching away
+and back finds them. Every file an export writes leaves them out: a workspace export, with
+or without pictures and from a saved or a shipped workspace, drops them from each layout
+and panel preset it holds, and an object export drops them from the item
+(`scrub_dump_places` in `crates/rox-core/src/settings/bundle.rs`, called from
+`workspaces::export_to` and `roxo::scrub`). A saved workspace that holds none is still
+copied out as it is. A panel preset never holds them, since `panel_presets::save_to` drops
+them. A workspace file copied by hand out of the data folder does carry them. The button
+sits in the panel's header row before the Library toggle, with its own `OrderControl`
+opened through `order::place_button`, which has no
 foot and no preview. Its list comes from `order::Offer`: As Listed first, the service's
 own order, then the track choices whose every key the place can be sorted by, then the
 place's fields under a Fields label, then the saved orders of tracks whose every key it
@@ -413,8 +420,22 @@ doesn't know what a place takes, so its first page comes back unsorted: the pane
 it, asks again with the order and shows the second answer, or the held page with the
 failure if the second ask fails (`Listing::short`). A later page that says it applied
 other levels than the first page did lists the place again from the top. A second drift
-on the same place sorts the whole place in rox from then on. Playing a node that isn't
-open plays it as listed (`plugins::node_tracks` sends no order).
+on the same place sorts the whole place in rox from then on.
+
+A node played without opening it plays in the order it would open in, when the panel
+remembers one for the node's place. That covers Play, Play Next and Add to Queue on a
+node's row, where the place is the node in its default view, and the same three on the
+open place while it has pages left to read, where the place keeps the view it shows.
+`plugins::node_sorted` reads the node the way the panel asks for it: the first page as
+listed where rox doesn't know yet what the place takes, the node again from the top when
+the answer applied fewer levels than the place takes, the node again once on a drift, and
+the whole order sorted in rox on a second drift. It reads on to `SORT_CAP` tracks, or to
+`SORT_CAP` rows where rox sorts the whole order, which is as far as the panel reads before
+it shows the place. The panel finishes the levels the service didn't apply
+(`tracks_in_order`, through `ordering::finished`) and plays the first `SORT_CAP` tracks.
+For a longer node sorted whole in rox, that's the first rows the panel shows once it has
+read to its cap. A node with no remembered order plays as listed (`plugins::node_tracks`
+sends no order), and so does a radio started from a node.
 
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order

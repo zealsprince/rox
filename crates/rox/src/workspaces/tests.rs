@@ -2848,3 +2848,101 @@ fn an_archive_holding_a_column_sort_opens_with_the_order_it_folds_to() {
         assert!(written.get("sort_desc").is_none(), "{column}");
     }
 }
+
+/// A look whose source browser remembers an order for a typed search.
+fn browsing() -> Settings {
+    let mut s = Settings::default();
+    s.look.bundle.name = "Browsing".into();
+    s.look.layout = Some(serde_json::json!({
+        "panel_name": "source browser",
+        "info": { "panel": {
+            "source": "plugin:tones",
+            "orders": [{ "source": "plugin:tones", "search": "something typed" }],
+        }},
+    }));
+    s
+}
+
+fn holds_places(bundle: &WorkspaceBundle) -> bool {
+    bundle
+        .layouts
+        .iter()
+        .any(|layout| layout.dump.to_string().contains("something typed"))
+}
+
+fn png() -> Vec<u8> {
+    let mut out = Vec::new();
+    image::RgbaImage::new(4, 4)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+#[test]
+fn a_saved_workspace_and_the_look_kept_to_restore_hold_the_places_browsed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "places-kept");
+    let s = browsing();
+
+    assert!(store_in(&dir, &snapshot_in(&dir, "Browsing", &s), None));
+    let (saved, _) = resolve_in(&dir, "Browsing").expect("the workspace is saved");
+    assert!(holds_places(&saved), "a switch back finds them");
+
+    let path = dir.join(PREVIOUS_FILE);
+    assert!(keep_previous_in(&path, &s, &dir).is_some());
+    let (kept, _) = take_previous_in(&path).expect("a look is kept");
+    assert!(holds_places(&kept), "taking the old look back finds them");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_exported_workspace_leaves_the_places_browsed_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "places-export");
+    assert!(store_in(
+        &dir,
+        &snapshot_in(&dir, "Browsing", &browsing()),
+        None
+    ));
+    let saved = dir.join(file_name("Browsing"));
+    let origin = Origin::Saved(saved.clone());
+
+    let copied = dir.join("copied.roxw");
+    export_to("Browsing", &origin, &copied, Vec::new()).expect("it exports");
+    let out = roxw::read_bundle(&copied).unwrap();
+    assert!(!holds_places(&out));
+    assert!(out.layouts[0].dump.to_string().contains("plugin:tones"));
+
+    let picture = Preview {
+        file: "previews/look.png".into(),
+        ..Preview::default()
+    };
+    let pictured = dir.join("pictured.roxw");
+    export_to("Browsing", &origin, &pictured, vec![(picture, png())]).expect("it exports");
+    let out = roxw::read_bundle(&pictured).unwrap();
+    assert!(!holds_places(&out));
+    assert_eq!(out.meta.previews.len(), 1);
+
+    let (still, _) = resolve_in(&dir, "Browsing").unwrap();
+    assert!(holds_places(&still), "the saved file keeps them");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_saved_workspace_with_no_places_is_exported_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "places-none");
+    assert!(store_in(&dir, &named_bundle("Plain"), None));
+    let saved = dir.join(file_name("Plain"));
+
+    let copied = dir.join("copied.roxw");
+    export_to("Plain", &Origin::Saved(saved.clone()), &copied, Vec::new()).expect("it exports");
+    assert_eq!(
+        std::fs::read(&copied).unwrap(),
+        std::fs::read(&saved).unwrap()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

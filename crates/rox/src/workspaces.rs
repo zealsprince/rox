@@ -803,12 +803,16 @@ pub(crate) fn export_to(
     let fail = |e: std::io::Error| format!("{}: {e}", to.display());
 
     if !pictures.is_empty() {
-        let (mut bundle, origin) =
-            resolve_with_origin(name).ok_or_else(|| format!("{name} isn't a workspace"))?;
+        let mut bundle = match origin {
+            Origin::Saved(archive) => read_file(archive),
+            Origin::Shipped(_) => shipped_bundle(name).map(|(bundle, _)| bundle),
+        }
+        .ok_or_else(|| format!("{name} isn't a workspace"))?;
+        bundle.scrub_places();
         bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
 
         let staging = suffixed(to, ".assets");
-        let result = match &origin {
+        let result = match origin {
             Origin::Saved(archive) => pack_in(
                 to,
                 &bundle,
@@ -818,7 +822,7 @@ pub(crate) fn export_to(
                     ..Files::default()
                 },
             ),
-            Origin::Shipped(_) => stage_in(&staging, &bundle, &origin).and_then(|()| {
+            Origin::Shipped(_) => stage_in(&staging, &bundle, origin).and_then(|()| {
                 pack_in(
                     to,
                     &bundle,
@@ -844,12 +848,13 @@ pub(crate) fn export_to(
                 .zip(std::fs::canonicalize(to).ok())
                 .is_some_and(|(from, to)| from == to);
             if !same {
-                std::fs::copy(archive, to).map_err(fail)?;
+                copy_out(archive, to)?;
             }
         }
         Origin::Shipped(_) => {
-            let (bundle, _) =
+            let (mut bundle, _) =
                 shipped_bundle(name).ok_or_else(|| format!("{name} isn't shipped"))?;
+            bundle.scrub_places();
             let staging = suffixed(to, ".files");
             let result = stage_in(&staging, &bundle, origin)
                 .and_then(|()| roxw::write(to, &bundle, &staging));
@@ -859,6 +864,24 @@ pub(crate) fn export_to(
     }
 
     std::fs::metadata(to).map(|meta| meta.len()).map_err(fail)
+}
+
+/// A saved workspace goes out as it is unless it holds places a source browser remembers,
+/// which it's packed again without.
+fn copy_out(archive: &Path, to: &Path) -> Result<(), String> {
+    let mut bundle =
+        read_file(archive).ok_or_else(|| format!("{} can't be read", archive.display()))?;
+    if !bundle.scrub_places() {
+        return std::fs::copy(archive, to)
+            .map(|_| ())
+            .map_err(|e| format!("{}: {e}", to.display()));
+    }
+
+    let files = Files {
+        archives: vec![archive.to_path_buf()],
+        ..Files::default()
+    };
+    pack_in(to, &bundle, files)
 }
 
 pub fn apply_look(bundle: &WorkspaceBundle, cx: &mut App) {

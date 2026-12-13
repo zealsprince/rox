@@ -488,22 +488,36 @@ pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
             {
                 config.remove("path");
             }
-
-            // The orders a source browser remembers name the places they were for: node
-            // ids and typed searches. A workspace someone shares must not say what its
-            // author browsed.
-            if map.get("panel_name").and_then(|name| name.as_str()) == Some(SOURCE_BROWSER_PANEL)
-                && let Some(serde_json::Value::Object(config)) =
-                    map.get_mut("info").and_then(|info| info.get_mut("panel"))
-            {
-                config.remove("orders");
-            }
             for child in map.values_mut() {
                 scrub_dump_paths(child);
             }
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(scrub_dump_paths),
         _ => {}
+    }
+}
+
+/// Drops the places a source browser remembers an order for, saying whether it held any.
+/// Their entries are node ids and typed searches, so a file that leaves the machine must
+/// not carry them. Saved workspaces keep them, which is how switching back finds them.
+pub fn scrub_dump_places(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut dropped = false;
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some(SOURCE_BROWSER_PANEL)
+                && let Some(serde_json::Value::Object(config)) =
+                    map.get_mut("info").and_then(|info| info.get_mut("panel"))
+            {
+                dropped = config.remove("orders").is_some();
+            }
+
+            map.values_mut()
+                .fold(dropped, |dropped, child| scrub_dump_places(child) | dropped)
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .fold(false, |dropped, item| scrub_dump_places(item) | dropped),
+        _ => false,
     }
 }
 
@@ -708,6 +722,20 @@ impl WorkspaceBundle {
         for layout in &mut self.layouts {
             scrub_dump_paths(&mut layout.dump);
         }
+    }
+
+    /// What an export leaves out beyond `scrub_paths`, in every layout and panel preset.
+    /// Says whether there was anything to leave out.
+    pub fn scrub_places(&mut self) -> bool {
+        let layouts = self.layouts.iter_mut().map(|layout| &mut layout.dump);
+        let presets = self
+            .panel_presets
+            .iter_mut()
+            .map(|preset| &mut preset.panel);
+
+        layouts
+            .chain(presets)
+            .fold(false, |dropped, dump| scrub_dump_places(dump) | dropped)
     }
 
     pub fn apply_to(mut self, s: &mut Settings) {

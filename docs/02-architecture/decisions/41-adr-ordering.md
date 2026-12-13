@@ -478,6 +478,16 @@ the service's own order; the column headings kept; the 1,000-row cap and its not
 when the service takes nothing; and "Both, own fields in the list too". Plays, last played
 and date added are offered "Only where answerable (Recommended)".
 
+A node played without opening it plays "Yes, its remembered order (Recommended)": "Same
+rule as the folder tree: it plays in the order it would show." Where rox sorts the whole
+order of a node longer than the cap, the play reads what the panel reads before it shows
+the node and plays the first 1,000 tracks of that, sorted, so it never plays an order the
+panel wouldn't show. The remembered places are "Keep locally, drop on export":
+"Switching workspaces keeps the orders, and only an exported file is scrubbed." A saved
+workspace holds them, every export leaves them out, and a panel preset never holds them,
+since a preset goes onto other panels and out with exports. A workspace file copied by
+hand out of the data folder carries them.
+
 The control's list takes an offer from its panel: a first row that keeps the place as
 listed, the keys the place can be sorted by, and the place's own fields. A pick in such a
 list spells base order out as its keys, since base order there is As Listed. A list with
@@ -489,8 +499,7 @@ where rox holds a value for it on a loaded row, so Plays can join the list once 
 track loads. A remembered order after a restart is asked for twice and shown once, the first
 answer held while rox learns what the place takes. Home and the library's own pages keep no
 order and show no button. A later page that applied other levels than the first lists the
-place again, once. A node played without opening it plays as listed, since sending its order
-would change how the services list a whole node.
+place again, once.
 
 Trade: with some levels applied by the service, rox sorts only within runs of rows it reads
 as tied under them. Its reading folds case, so two names the service ordered by case alone

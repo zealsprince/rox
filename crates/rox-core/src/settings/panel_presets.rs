@@ -1,6 +1,8 @@
 use serde_json::{Map, Value};
 
-use crate::settings::{NamedShader, PanelPreset, SHADER_PANEL, Settings, shader_pool};
+use crate::settings::{
+    NamedShader, PanelPreset, SHADER_PANEL, Settings, scrub_dump_places, shader_pool,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresetScope {
@@ -64,12 +66,21 @@ pub fn save(name: String, panel: Value) {
     save_to(SaveScope::Workspace, name, panel);
 }
 
-pub fn save_to(scope: SaveScope, name: String, mut panel: Value) {
+pub fn save_to(scope: SaveScope, name: String, panel: Value) {
+    let panel = kept(scope, panel);
+    Settings::update(move |s| put(tier_mut(s, scope), name, panel));
+}
+
+/// What a preset keeps of a panel's dump. A preset goes onto other panels and out in
+/// exports, so it never holds the places a source browser remembers.
+fn kept(scope: SaveScope, mut panel: Value) -> Value {
+    scrub_dump_places(&mut panel);
+
     if scope == SaveScope::Global {
         detach_dump(&mut panel, &shader_pool());
     }
 
-    Settings::update(move |s| put(tier_mut(s, scope), name, panel));
+    panel
 }
 
 fn tier(settings: &Settings, scope: SaveScope) -> &Vec<PanelPreset> {
@@ -345,5 +356,26 @@ mod tests {
             panel: serde_json::json!("not a panel"),
         };
         assert!(junk.panel_name().is_none());
+    }
+
+    #[test]
+    fn a_preset_never_holds_the_places_a_source_browser_remembers() {
+        let browser = serde_json::json!({
+            "panel_name": "source browser",
+            "info": { "panel": {
+                "source": "plugin:tones",
+                "orders": [{ "source": "plugin:tones", "search": "something typed" }],
+            }},
+        });
+        let arranged = serde_json::json!({
+            "panel_name": "stack",
+            "children": [browser.clone()],
+        });
+
+        for panel in [browser, arranged] {
+            let kept = kept(SaveScope::Workspace, panel);
+            assert!(!kept.to_string().contains("something typed"), "{kept}");
+            assert!(kept.to_string().contains("plugin:tones"), "{kept}");
+        }
     }
 }

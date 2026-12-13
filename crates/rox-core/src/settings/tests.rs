@@ -1281,46 +1281,92 @@ fn scrubbing_reaches_a_grid_inside_a_canvas() {
     assert_eq!(panels[1]["info"]["panel"]["path"], "/home/someone/Music");
 }
 
+fn browsed_in_a_canvas() -> serde_json::Value {
+    in_a_canvas(
+        serde_json::json!([
+            {
+                "panel_name": "source browser",
+                "info": { "panel": {
+                    "source": "plugin:tones",
+                    "orders": [{
+                        "source": "plugin:tones",
+                        "search": "something typed",
+                        "order": [{ "key": "title", "descending": false }],
+                    }],
+                }},
+            },
+            {
+                "panel_name": "history",
+                "info": { "panel": { "orders": ["kept"] }},
+            },
+        ]),
+        serde_json::json!([]),
+    )
+}
+
 #[test]
-fn scrubbing_drops_the_places_a_source_browser_remembers_orders_for() {
+fn a_saved_workspace_keeps_the_places_a_source_browser_remembers_orders_for() {
+    let mut s = Settings::default();
+    s.look.layout = Some(browsed_in_a_canvas());
+
+    let saved = WorkspaceBundle::from_settings("Browsing".into(), &s);
+    assert!(
+        saved.layouts[0]
+            .dump
+            .to_string()
+            .contains("something typed")
+    );
+}
+
+#[test]
+fn an_export_drops_the_places_a_source_browser_remembers_orders_for() {
     let mut bundle = WorkspaceBundle {
         layouts: vec![NamedLayout {
             name: "staged".to_string(),
             size: None,
-            dump: in_a_canvas(
-                serde_json::json!([
-                    {
-                        "panel_name": "source browser",
-                        "info": { "panel": {
-                            "source": "plugin:tones",
-                            "orders": [{
-                                "source": "plugin:tones",
-                                "search": "something typed",
-                                "order": [{ "key": "title", "descending": false }],
-                            }],
-                        }},
-                    },
-                    {
-                        "panel_name": "history",
-                        "info": { "panel": { "orders": ["kept"] }},
-                    },
-                ]),
-                serde_json::json!([]),
-            ),
+            dump: browsed_in_a_canvas(),
+        }],
+        panel_presets: vec![PanelPreset {
+            name: "Browser".to_string(),
+            panel: serde_json::json!({
+                "panel_name": "source browser",
+                "info": { "panel": { "orders": [{ "search": "typed in a preset" }] }},
+            }),
         }],
         ..WorkspaceBundle::default()
     };
 
     bundle.scrub_paths();
+    assert!(
+        bundle.layouts[0]
+            .dump
+            .to_string()
+            .contains("something typed")
+    );
+
+    assert!(bundle.scrub_places());
+    assert!(!bundle.scrub_places(), "nothing is left the second time");
 
     let dump = &bundle.layouts[0].dump;
     assert!(!dump.to_string().contains("something typed"), "{dump}");
+    assert!(
+        bundle.panel_presets[0].panel["info"]["panel"]
+            .get("orders")
+            .is_none()
+    );
 
     let grid = &dump["children"][0]["children"][0]["info"]["panel"]["items"][0];
     let panels = &grid["content"]["dock"]["center"]["children"][0]["children"];
     assert!(panels[0]["info"]["panel"].get("orders").is_none(), "{dump}");
     assert_eq!(panels[0]["info"]["panel"]["source"], "plugin:tones");
     assert_eq!(panels[1]["info"]["panel"]["orders"][0], "kept");
+}
+
+#[test]
+fn an_exported_object_drops_the_places_a_source_browser_remembers_orders_for() {
+    let mut item = browsed_in_a_canvas();
+    roxo::scrub(&mut item);
+    assert!(!item.to_string().contains("something typed"), "{item}");
 }
 
 #[test]

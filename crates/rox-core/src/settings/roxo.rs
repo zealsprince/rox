@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::{
     Asset, NamedShader, SHADER_PANEL, WorkspaceMeta, assets, collect_owners, data_dir, lenient,
-    scrub_dump_paths, shown,
+    scrub_dump_paths, scrub_dump_places, shown,
 };
 
 pub const EXT: &str = "roxo";
@@ -204,6 +204,7 @@ pub fn requires(item: &serde_json::Value) -> Vec<String> {
 
 pub fn scrub(item: &mut serde_json::Value) {
     scrub_dump_paths(item);
+    scrub_dump_places(item);
 }
 
 pub fn shader_names(item: &serde_json::Value) -> BTreeSet<String> {

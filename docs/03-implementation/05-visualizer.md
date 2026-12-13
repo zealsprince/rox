@@ -472,8 +472,19 @@ apply, a panel added from the menu, a tab first shown) runs a warm-up before it 
 reaching `Running`, then it holds the last one. The engine hears silence through it, and
 a fresh engine's first frame is a bare waveform on black, which is why one frame isn't
 enough. A held panel that takes a new size warms up again, since the parked worker never
-renders at it. With no presets the panel skips the warm-up and stays bare under its "No
-presets yet" banner. Play sends `Resume`. Under hold, the `run_focused` switch, off by default, lets the
+renders at it. So does a held panel whose preset changes while idle, from its controls,
+its menu, the picker or the `debug.milkdrop` verbs: idle there's no motion to blend
+from, so the change goes out as a hard cut, and the warm-up runs on the new preset.
+Idle under hold the panel keeps the engine locked with `SetLocked(true)`, so the timed
+switch can't take the preset away during a warm-up. The user's own lock comes back when
+the panel runs again. Under fade
+an idle change is a hard cut too, and the parked worker stays parked. A switch to hold
+afterwards warms up the new preset instead of holding the frame from before it. The
+worker drives projectM's clock with `projectm_set_frame_time`, and that clock only runs
+while frames render. projectM times presets and blends on it, so a parked engine comes
+back with its preset's remaining time intact and doesn't switch on the first frame.
+With no presets the panel skips the warm-up and stays bare under its "No presets yet"
+banner. Play sends `Resume`. Under hold, the `run_focused` switch, off by default, lets the
 panel's own focus keep the worker running so presets can be browsed in silence. It's
 opt-in because focus is sticky (the dock focuses the active tab, any click on the panel
 takes it), and a paused track with the visual still cycling under it reads as the pause

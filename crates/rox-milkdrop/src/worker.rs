@@ -90,6 +90,8 @@ struct Worker {
     readback_micros: u64,
     locked: bool,
     paused: bool,
+    clock: f64,
+    ticked: Option<Instant>,
     fps: u32,
     max_pcm_frames: usize,
     seq: u64,
@@ -111,6 +113,7 @@ impl Worker {
         let width = options.width.clamp(MIN_SIZE, MAX_SIZE);
         let height = options.height.clamp(MIN_SIZE, MAX_SIZE);
 
+        let born = Instant::now();
         let instance = unsafe {
             pm::projectm_create_with_opengl_load_proc(Some(load_proc), std::ptr::null_mut())
         };
@@ -184,6 +187,8 @@ impl Worker {
             readback_micros: 0,
             locked: false,
             paused: false,
+            clock: 0.0,
+            ticked: Some(born),
             fps: options.fps.max(1),
             max_pcm_frames,
             seq: 0,
@@ -283,7 +288,10 @@ impl Worker {
                 self.fps = fps.max(1);
                 unsafe { pm::projectm_set_fps(self.instance, self.fps as i32) };
             }
-            Command::Pause => self.paused = true,
+            Command::Pause => {
+                self.paused = true;
+                self.ticked = None;
+            }
             Command::Resume => self.paused = false,
         }
     }
@@ -319,7 +327,18 @@ impl Worker {
         let stride = width as usize * 4;
         let bytes = stride * height as usize;
 
+        // projectM times presets on the wall clock, so a parked engine would come back with its
+        // preset overdue and switch on the first frame, even onto a preset picked while parked.
+        // Its clock only runs while frames do.
+        let now = Instant::now();
+        self.clock += match self.ticked {
+            Some(last) => (now - last).as_secs_f64(),
+            None => 1.0 / self.fps as f64,
+        };
+        self.ticked = Some(now);
+
         unsafe {
+            pm::projectm_set_frame_time(self.instance, self.clock);
             (self.gl.Viewport)(0, 0, width as i32, height as i32);
             pm::projectm_opengl_render_frame_fbo(self.instance, self.targets.fbo);
 

@@ -409,8 +409,8 @@ fn milkdrop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
             panel.update(cx, |panel, cx| panel.set_locked(on, cx));
         }
         "rescan" => panel.update(cx, |panel, cx| panel.rescan_presets(cx)),
-        "next" => panel.read(cx).next_preset(),
-        "prev" => panel.read(cx).previous_preset(),
+        "next" => panel.update(cx, |panel, cx| panel.next_preset(cx)),
+        "prev" => panel.update(cx, |panel, cx| panel.previous_preset(cx)),
         "frame" => {
             let frame = panel
                 .read(cx)

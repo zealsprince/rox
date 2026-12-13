@@ -312,6 +312,18 @@ fn ease_tint(current: TintAim, goal: Option<f32>, step: f32) -> TintAim {
     }
 }
 
+fn hard_cut(command: Command) -> Command {
+    match command {
+        Command::LoadPreset { path, .. } => Command::LoadPreset {
+            path,
+            smooth: false,
+        },
+        Command::NextPreset { .. } => Command::NextPreset { smooth: false },
+        Command::PreviousPreset { .. } => Command::PreviousPreset { smooth: false },
+        other => other,
+    }
+}
+
 fn preset_name(stored: &str) -> String {
     Path::new(stored)
         .file_name()
@@ -391,6 +403,9 @@ pub struct MilkdropPanel {
     held: bool,
     warm: Option<(Instant, u64)>,
     shown: Option<(u32, u32)>,
+    idle: bool,
+    recut: bool,
+    idle_lock: bool,
     fade: Fade,
     tint: TintAim,
     tint_at: Instant,
@@ -467,6 +482,9 @@ impl MilkdropPanel {
             held: false,
             warm: None,
             shown: None,
+            idle: false,
+            recut: false,
+            idle_lock: false,
             fade: Fade::default(),
             tint: TintAim::default(),
             tint_at: Instant::now(),
@@ -710,9 +728,22 @@ impl MilkdropPanel {
         }
     }
 
-    fn step(&self, command: Command) {
+    fn step(&mut self, command: Command, cx: &mut Context<Self>) {
         self.stepped.set(true);
+        self.change(command, cx);
+    }
+
+    /// Idle there's no motion to blend from, so a change cuts straight to the new preset. Under
+    /// Hold the panel warms it up before holding it, and under Fade that waits for a switch to Hold.
+    fn change(&mut self, command: Command, cx: &mut Context<Self>) {
+        let command = if self.idle {
+            hard_cut(command)
+        } else {
+            command
+        };
+        self.recut |= self.idle;
         self.send(command);
+        cx.notify();
     }
 
     fn start(&mut self, size: (u32, u32), cx: &mut Context<Self>) {
@@ -736,6 +767,7 @@ impl MilkdropPanel {
 
         engine.send(Command::SetRotation(self.rotation()));
         self.engine = Some(engine);
+        self.idle_lock = false;
         self.since = Some(Instant::now());
     }
 
@@ -780,6 +812,9 @@ impl MilkdropPanel {
 
         let focused = hold && self.config.run_focused && self.focus.is_focused(window);
         if playing || focused {
+            self.idle = false;
+            self.recut = false;
+            self.idle_lock(false);
             self.held = true;
             self.fade_to(1.0);
             if self.parked {
@@ -790,12 +825,19 @@ impl MilkdropPanel {
             return;
         }
 
+        // Idle a change cuts instead of blending, and under Hold the preset only changes by hand,
+        // even while a warm-up runs.
+        self.idle = true;
+        self.idle_lock(hold);
+
         // A held picture goes stale when the panel takes a new size, since the parked engine
-        // never renders at it.
+        // never renders at it, and when the preset under it changes.
         let size = self.draw.lock().unwrap().size;
         if !self.parked {
             self.shown = size;
-        } else if hold && self.held && size != self.shown {
+        }
+        let resized = self.parked && size != self.shown;
+        if hold && (std::mem::take(&mut self.recut) || (self.held && resized)) {
             self.held = false;
             self.warm = None;
         }
@@ -841,6 +883,13 @@ impl MilkdropPanel {
         if !self.parked && self.opacity() <= 0.0 {
             self.parked = true;
             self.send(Command::Pause);
+        }
+    }
+
+    fn idle_lock(&mut self, on: bool) {
+        if self.idle_lock != on {
+            self.idle_lock = on;
+            self.send(Command::SetLocked(self.config.locked || on));
         }
     }
 
@@ -959,13 +1008,12 @@ impl MilkdropPanel {
         self.note_preset(&path);
         self.asked = Some(path.clone());
         self.picked = Some(path.clone());
-        self.send(Command::LoadPreset { path, smooth: true });
-        cx.notify();
+        self.change(Command::LoadPreset { path, smooth: true }, cx);
     }
 
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         self.config.locked = locked;
-        self.send(Command::SetLocked(locked));
+        self.send(Command::SetLocked(locked || self.idle_lock));
         cx.notify();
     }
 
@@ -974,12 +1022,12 @@ impl MilkdropPanel {
         cx.notify();
     }
 
-    pub fn next_preset(&self) {
-        self.step(Command::NextPreset { smooth: false });
+    pub fn next_preset(&mut self, cx: &mut Context<Self>) {
+        self.step(Command::NextPreset { smooth: false }, cx);
     }
 
-    pub fn previous_preset(&self) {
-        self.step(Command::PreviousPreset { smooth: false });
+    pub fn previous_preset(&mut self, cx: &mut Context<Self>) {
+        self.step(Command::PreviousPreset { smooth: false }, cx);
     }
 
     pub fn latest_frame(&self) -> Option<rox_milkdrop::Frame> {
@@ -1133,9 +1181,11 @@ impl PresetHost for PanelHost {
     }
 
     fn random(&self, cx: &mut App) {
-        if let Some(panel) = self.0.upgrade() {
-            panel.read(cx).step(Command::NextPreset { smooth: false });
-        }
+        self.0
+            .update(cx, |panel, cx| {
+                panel.step(Command::NextPreset { smooth: false }, cx)
+            })
+            .ok();
     }
 
     fn watch(
@@ -1910,29 +1960,32 @@ impl Panel for MilkdropPanel {
                 PopupMenuItem::new(rox_i18n::t!("milkdrop-next"))
                     .icon(Icon::default().path(icons::SKIP_FORWARD))
                     .on_click(move |_, _, cx| {
-                        if let Some(panel) = next.upgrade() {
-                            panel.read(cx).step(Command::NextPreset { smooth: true });
-                        }
+                        next.update(cx, |panel, cx| {
+                            panel.step(Command::NextPreset { smooth: true }, cx)
+                        })
+                        .ok();
                     }),
             )
             .item(
                 PopupMenuItem::new(rox_i18n::t!("milkdrop-previous"))
                     .icon(Icon::default().path(icons::SKIP_BACK))
                     .on_click(move |_, _, cx| {
-                        if let Some(panel) = previous.upgrade() {
-                            panel
-                                .read(cx)
-                                .step(Command::PreviousPreset { smooth: true });
-                        }
+                        previous
+                            .update(cx, |panel, cx| {
+                                panel.step(Command::PreviousPreset { smooth: true }, cx)
+                            })
+                            .ok();
                     }),
             )
             .item(
                 PopupMenuItem::new(rox_i18n::t!("milkdrop-random"))
                     .icon(Icon::default().path(icons::SHUFFLE))
                     .on_click(move |_, _, cx| {
-                        if let Some(panel) = random.upgrade() {
-                            panel.read(cx).step(Command::NextPreset { smooth: false });
-                        }
+                        random
+                            .update(cx, |panel, cx| {
+                                panel.step(Command::NextPreset { smooth: false }, cx)
+                            })
+                            .ok();
                     }),
             )
             .item(
@@ -2295,17 +2348,19 @@ impl MilkdropPanel {
             .child(icon_button(
                 icons::SKIP_BACK,
                 false,
-                cx.listener(|this, _, _, _| this.step(Command::PreviousPreset { smooth: true })),
+                cx.listener(|this, _, _, cx| {
+                    this.step(Command::PreviousPreset { smooth: true }, cx)
+                }),
             ))
             .child(icon_button(
                 icons::SKIP_FORWARD,
                 false,
-                cx.listener(|this, _, _, _| this.step(Command::NextPreset { smooth: true })),
+                cx.listener(|this, _, _, cx| this.step(Command::NextPreset { smooth: true }, cx)),
             ))
             .child(icon_button(
                 icons::SHUFFLE,
                 false,
-                cx.listener(|this, _, _, _| this.step(Command::NextPreset { smooth: false })),
+                cx.listener(|this, _, _, cx| this.step(Command::NextPreset { smooth: false }, cx)),
             ))
             .child(
                 icon_button(

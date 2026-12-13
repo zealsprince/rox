@@ -74,6 +74,8 @@ unsafe extern "C" {
 
     pub fn projectm_set_window_size(instance: projectm_handle, width: usize, height: usize);
     pub fn projectm_set_fps(instance: projectm_handle, fps: i32);
+    /// Overrides projectM's wall clock for every frame from here on.
+    pub fn projectm_set_frame_time(instance: projectm_handle, seconds_since_first_frame: f64);
     pub fn projectm_set_beat_sensitivity(instance: projectm_handle, sensitivity: f32);
     pub fn projectm_set_preset_duration(instance: projectm_handle, seconds: f64);
     pub fn projectm_set_hard_cut_enabled(instance: projectm_handle, enabled: bool);

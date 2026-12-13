@@ -812,7 +812,36 @@ pub struct OrderControl {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewRow {
     pub name: SharedString,
-    pub values: Vec<SharedString>,
+    pub values: Vec<PreviewValue>,
+}
+
+/// One value beside a name: its text, or a rating, which draws the way the panels draw
+/// one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviewValue {
+    Text(SharedString),
+    Rating(u8),
+}
+
+impl PreviewValue {
+    /// What a thing shows under one key. A thing with no value there shows nothing.
+    pub fn of(value: Option<&Value>) -> Self {
+        match value {
+            Some(Value::Rating(rating)) => Self::Rating(*rating),
+
+            Some(value) => Self::Text(value_text(value)),
+
+            None => Self::Text(SharedString::default()),
+        }
+    }
+
+    pub fn draw(self) -> AnyElement {
+        match self {
+            Self::Text(text) => text.into_any_element(),
+
+            Self::Rating(rating) => crate::rating_ui::shown(rating).into_any_element(),
+        }
+    }
 }
 
 impl OrderControl {
@@ -1054,7 +1083,7 @@ fn preview_rows(shown: Vec<Shown>) -> Vec<PreviewRow> {
             values: shown
                 .values
                 .iter()
-                .map(|value| value.as_ref().map(value_text).unwrap_or_default())
+                .map(|value| PreviewValue::of(value.as_ref()))
                 .collect(),
         })
         .collect()
@@ -1685,7 +1714,7 @@ pub fn preview_line(row: PreviewRow) -> gpui::Div {
             .max_w(relative(0.4))
             .truncate()
             .text_color(palette::text_muted())
-            .child(value)
+            .child(value.draw())
     });
 
     div()
@@ -2315,5 +2344,18 @@ mod tests {
             "1999"
         );
         assert_eq!(value_text(&Value::Rating(85)), "8.5");
+    }
+
+    #[test]
+    fn a_rating_beside_a_name_is_kept_as_a_rating_and_the_rest_as_text() {
+        assert_eq!(
+            PreviewValue::of(Some(&Value::Rating(100))),
+            PreviewValue::Rating(100)
+        );
+        assert_eq!(
+            PreviewValue::of(Some(&Value::Count(3))),
+            PreviewValue::Text("3".into())
+        );
+        assert_eq!(PreviewValue::of(None), PreviewValue::Text("".into()));
     }
 }

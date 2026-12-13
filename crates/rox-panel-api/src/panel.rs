@@ -46,13 +46,13 @@ pub use shader::PanelShader;
 
 pub use rox_panel_kit::ui::{PageBody, Query, Rows, Section};
 pub use rox_panel_kit::{
-    Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, ResumeIdle, SLIDER_STEP,
-    ScrubState, SliderWidth, TYPE_AHEAD_CYCLE_CONTEXT, Tip, Tone, TrackedImage, VAlign, ValueEdit,
-    align_rows, banner, banner_flow, check_row, choices, choices_gated, choices_icons,
-    choices_shared, display_name, flick_on_paint_axis, follow_panel, font_picker, fraction_volume,
-    glide_snap_axis, glide_step, glide_step_axis, glide_target, glide_target_at, glide_target_axis,
-    icon_choices, icon_control, icon_control_sized, icon_toggles, items, justify, justify_v,
-    language_picker, letter_initial, letter_rail, list_nav, mode_list, paint_slider,
+    Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, RailLabel, ResumeIdle,
+    SLIDER_STEP, ScrubState, SliderWidth, TYPE_AHEAD_CYCLE_CONTEXT, Tip, Tone, TrackedImage,
+    VAlign, ValueEdit, align_rows, banner, banner_flow, check_row, choices, choices_gated,
+    choices_icons, choices_shared, display_name, flick_on_paint_axis, follow_panel, font_picker,
+    fraction_volume, glide_snap_axis, glide_step, glide_step_axis, glide_target, glide_target_at,
+    glide_target_axis, icon_choices, icon_control, icon_control_sized, icon_toggles, item_in_view,
+    items, justify, justify_v, language_picker, letter_rail, list_nav, mode_list, paint_slider,
     paint_volume_slider, paint_volume_slider_vertical, panel_nav_context, pattern_input, picker,
     scrub_on_paint, scrub_on_paint_vertical, setting_block, setting_row, setting_row_dyn,
     setting_row_wrap, title_text, toggle, toggle_face, toggle_locked, tracking_rows,

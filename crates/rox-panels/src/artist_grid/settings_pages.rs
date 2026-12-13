@@ -309,7 +309,7 @@ impl PanelSettings for ArtistGridPanel {
                 )
                 .keyed(
                     "grid-letter-rail",
-                    &["alphabet", "index", "jump"],
+                    &["alphabet", "letter", "index", "year"],
                     toggle(
                         self.config.letters,
                         |this: &mut Self, on, cx| {

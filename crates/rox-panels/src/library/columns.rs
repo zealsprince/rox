@@ -904,7 +904,7 @@ mod tests {
         Headers, Kind, LibraryConfig, Order, ROW_HEIGHT_MIN, SortKey, click_target, column_sort,
         fold_head_lines, fold_sorting, label_overrides, mark_sorts, reword, track_columns,
     };
-    use crate::panel::{DividerStyle, GapLength, letter_initial};
+    use crate::panel::{DividerStyle, GapLength};
     use crate::settings::ui as settings_ui;
     use rox_library::projection::SymTable;
 
@@ -1513,7 +1513,7 @@ mod tests {
 
         let mut letters: Vec<String> = Vec::new();
         for &sym in &order {
-            let letter = letter_initial(table.sort_key(sym));
+            let letter = rox_library::sort::initial(table.sort_key(sym));
             if letters.last().map(String::as_str) != Some(letter.as_str()) {
                 letters.push(letter);
             }

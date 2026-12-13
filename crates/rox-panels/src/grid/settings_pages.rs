@@ -212,7 +212,7 @@ impl PanelSettings for GridPanel {
                 )
                 .keyed(
                     "grid-letter-rail",
-                    &["alphabet", "index", "jump"],
+                    &["alphabet", "letter", "index", "year"],
                     toggle(
                         self.config.letters,
                         |this: &mut Self, on, cx| {

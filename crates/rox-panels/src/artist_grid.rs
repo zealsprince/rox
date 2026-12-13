@@ -19,7 +19,7 @@ use rox_core::QUEUE_CAP;
 use rox_core::settings::orders;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Kind, Order};
-use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
+use rox_library::projection::{FilterField, FilterSet, Projection, SymTable};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
@@ -327,6 +327,9 @@ pub struct ArtistGridPanel {
     tile_pressed: bool,
     /// Scrolls the grid under a tile held near the edge.
     edge_scroll: EdgeScroll,
+    /// The artist a drop placed, kept until the grid has the new order and can bring the
+    /// tile into view.
+    dropped: Option<String>,
     search: Entity<SearchBox>,
     order_control: Entity<OrderControl>,
     face_fading: bool,
@@ -371,6 +374,7 @@ impl ArtistGridPanel {
         let _orders_changed = cx.observe_global::<orders::SavedChanged>(|this: &mut Self, cx| {
             if this.config.by_hand.is_some() {
                 this.rebuild(cx);
+                this.show_dropped(cx);
                 this.core.refresh_title_bar(cx);
             }
         });
@@ -426,6 +430,7 @@ impl ArtistGridPanel {
             placed: 0,
             tile_pressed: false,
             edge_scroll: EdgeScroll::default(),
+            dropped: None,
             search,
             order_control,
             face_fading: false,
@@ -595,18 +600,14 @@ impl ArtistGridPanel {
                 }),
             }
 
-            // The rail follows the names in the order the tiles run, so only an order led
-            // by the name has one.
-            let by_name = by_hand.is_none()
-                && self
-                    .config
-                    .order
-                    .leading(Kind::Artist)
-                    .is_some_and(|sort| sort.key == SortKey::AlbumArtist);
-            let table = self.config.group.names(projection);
-            for (ix, cell) in self.cells.iter().enumerate().filter(|_| by_name) {
-                let name = table.sort_key(cell.sym as usize);
-                grid_core::push_letter(&mut self.core.letters, name, ix);
+            // An order by hand has no scale for a rail to mark.
+            if by_hand.is_none() {
+                self.core.letters = grid_core::rail(
+                    &artists,
+                    projection,
+                    &self.config.order,
+                    self.cells.iter().map(|cell| cell.unit),
+                );
             }
         }
 
@@ -725,12 +726,42 @@ impl ArtistGridPanel {
             return;
         }
 
+        let was = orders::by_hand(Kind::Artist, &order);
         orders::edit_by_hand(
             Kind::Artist,
             &order,
             |names| orders::placed(names, name, before.as_deref()),
             cx,
         );
+
+        // A drop that changes nothing rebuilds nothing, and a name kept from it would
+        // scroll the grid at the next change to the saved orders.
+        if orders::by_hand(Kind::Artist, &order) != was {
+            self.dropped = Some(name.to_string());
+        }
+    }
+
+    /// Brings the tile a drop placed into view when it landed outside it, the way the
+    /// grid goes to the playing artist. A drop onto a tile the order doesn't place lands
+    /// after the last one placed, which can be far from the pointer.
+    fn show_dropped(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.dropped.take() else {
+            return;
+        };
+        let Some(ix) =
+            (0..self.placed).find(|&ix| orders::same_name(&self.cell_name(ix, cx), &name))
+        else {
+            return;
+        };
+
+        let lanes = self.lanes();
+        let lines = self.cells.len().div_ceil(lanes);
+        let handle = self.core.scroll.base_handle();
+        if panel::item_in_view(handle, self.axis(), ix / lanes, lines) {
+            return;
+        }
+
+        self.core.glide_to_cell(ix, lanes, cx);
     }
 
     /// Takes the artists of the tiles at `ixs` out of the order by hand the grid is on.

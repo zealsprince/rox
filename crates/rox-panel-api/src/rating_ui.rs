@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use gpui::{App, Div, MouseButton, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{
+    AnyElement, App, Div, MouseButton, Pixels, SharedString, Window, div, prelude::*, px, svg,
+};
 
 use rox_library::rating;
 
@@ -44,6 +46,56 @@ pub fn fmt(value: u8) -> SharedString {
     }
 }
 
+const STAR: Pixels = px(14.);
+
+/// One of the five places of a rating in stars: a filled star, or an empty one, which is
+/// a dot when the setting asks for dots.
+fn face(filled: bool, dots: bool) -> AnyElement {
+    if !filled && dots {
+        return div()
+            .size(STAR)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(px(3.)).rounded_full().bg(palette::text_faint()))
+            .into_any_element();
+    }
+
+    svg()
+        .path(if filled {
+            icons::STAR_FILLED
+        } else {
+            icons::STAR
+        })
+        .size(STAR)
+        .text_color(if filled {
+            palette::accent()
+        } else {
+            palette::text_faint()
+        })
+        .into_any_element()
+}
+
+/// A rating as the panels show one, with nothing to press: its stars in the stars style,
+/// its number in the numeric one.
+pub fn shown(value: u8) -> Div {
+    match rating_style() {
+        RatingStyle::Stars => {
+            let lit = (value + 10) / 20;
+            let dots = rating_dots();
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(1.))
+                .children((1..=5u8).map(|star| face(star <= lit, dots)))
+        }
+
+        RatingStyle::Numeric => div().child(fmt(value)),
+    }
+}
+
 /// `key` must be stable and unique to what it rates (the track id, an input's entity id).
 pub fn control(
     key: u64,
@@ -75,31 +127,11 @@ pub fn control(
                 let face = if star <= hovered {
                     svg()
                         .path(icons::STAR)
-                        .size(px(14.))
+                        .size(STAR)
                         .text_color(palette::accent())
                         .into_any_element()
-                } else if filled || !dots {
-                    svg()
-                        .path(if filled {
-                            icons::STAR_FILLED
-                        } else {
-                            icons::STAR
-                        })
-                        .size(px(14.))
-                        .text_color(if filled {
-                            palette::accent()
-                        } else {
-                            palette::text_faint()
-                        })
-                        .into_any_element()
                 } else {
-                    div()
-                        .size(px(14.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().size(px(3.)).rounded_full().bg(palette::text_faint()))
-                        .into_any_element()
+                    face(filled, dots)
                 };
                 stars = stars.child(
                     div()

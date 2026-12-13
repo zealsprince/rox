@@ -42,6 +42,18 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     (a.len() - i).cmp(&(b.len() - j))
 }
 
+/// The letter a name is filed under: its first, in upper case, or "#" when it starts with
+/// a digit, a sign or nothing.
+pub fn initial(name: &str) -> String {
+    match name.chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string(),
+
+        Some(c) if !c.is_ascii() => c.to_uppercase().to_string(),
+
+        _ => "#".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

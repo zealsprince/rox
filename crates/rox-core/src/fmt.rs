@@ -90,6 +90,21 @@ pub fn fmt_date(unix_secs: i64) -> String {
     rox_i18n::format::format_date(local.year(), local.month() as u8, local.day() as u8)
 }
 
+/// The year and the month, 1 to 12, a time falls in where `fmt_date` shows it. Zeroes for
+/// a time out of range.
+pub fn year_month(unix_secs: i64) -> (u16, u8) {
+    use chrono::Datelike;
+    let Some(utc) = chrono::DateTime::from_timestamp(unix_secs, 0) else {
+        return (0, 0);
+    };
+    let local = utc.with_timezone(&chrono::Local);
+
+    (
+        local.year().clamp(0, u16::MAX as i32) as u16,
+        local.month() as u8,
+    )
+}
+
 pub fn fmt_datetime(unix_secs: i64) -> String {
     if unix_secs <= 0 {
         return String::new();

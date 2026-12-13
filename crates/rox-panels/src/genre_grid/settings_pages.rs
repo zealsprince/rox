@@ -283,7 +283,7 @@ impl PanelSettings for GenreGridPanel {
                 )
                 .keyed(
                     "grid-letter-rail",
-                    &[],
+                    &["alphabet", "letter", "index", "year"],
                     toggle(
                         self.config.letters,
                         |this: &mut Self, on, cx| {

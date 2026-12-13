@@ -1394,16 +1394,41 @@ pub fn type_ahead_overlay(phrase: &str, at: Option<Instant>) -> Option<Div> {
     )
 }
 
-pub fn letter_initial(name: &str) -> String {
-    match name.chars().next() {
-        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string(),
-        Some(c) if !c.is_ascii() => c.to_uppercase().to_string(),
-        _ => "#".to_string(),
+/// What a jump rail reads at one mark: text, or a count of stars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RailLabel {
+    Text(SharedString),
+    Stars(u8),
+}
+
+impl RailLabel {
+    /// `group` names the mark the label is in, which the star follows under the pointer:
+    /// an icon takes no colour from the text around it.
+    fn draw(&self, color: Rgba, group: SharedString) -> AnyElement {
+        match self {
+            RailLabel::Text(text) => text.clone().into_any_element(),
+
+            RailLabel::Stars(count) => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(SharedString::from(count.to_string()))
+                .child(
+                    svg()
+                        .path(icons::STAR_FILLED)
+                        .size(px(9.))
+                        .text_color(color)
+                        .group_hover(group, |star| star.text_color(palette::text())),
+                )
+                .into_any_element(),
+        }
     }
 }
 
+/// The marks of a list along its edge, each a place to jump to: `(label, first index)`
+/// pairs in the order the list runs. A list with fewer than two has no rail.
 pub fn letter_rail<P: 'static>(
-    letters: &[(SharedString, usize)],
+    letters: &[(RailLabel, usize)],
     active: usize,
     horizontal: bool,
     compact: bool,
@@ -1420,17 +1445,22 @@ pub fn letter_rail<P: 'static>(
     };
     for (i, (letter, first)) in letters.iter().enumerate() {
         let first = *first;
+        let color = if i == active {
+            palette::accent()
+        } else {
+            palette::text_muted()
+        };
+
+        let group = SharedString::from(format!("letter-rail-{i}"));
+
         strip = strip.child(
             div()
                 .id(("letter-rail", i))
+                .group(group.clone())
                 .px(px(3.))
                 .text_xs()
                 .cursor_pointer()
-                .text_color(if i == active {
-                    palette::accent()
-                } else {
-                    palette::text_muted()
-                })
+                .text_color(color)
                 .hover(|d| d.text_color(palette::text()))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1439,7 +1469,7 @@ pub fn letter_rail<P: 'static>(
                         pick(this, first, cx);
                     }),
                 )
-                .child(letter.clone()),
+                .child(letter.draw(color, group)),
         );
     }
     Some(if compact {

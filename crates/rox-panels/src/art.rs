@@ -374,7 +374,7 @@ pub struct ArtPanel {
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
     dimming: HashSet<usize>,
-    letters: Vec<(SharedString, usize)>,
+    letters: Vec<(panel::RailLabel, usize)>,
     discs: DiscCache,
     search: Entity<SearchBox>,
     selected: HashSet<usize>,
@@ -819,10 +819,11 @@ impl ArtPanel {
             albums.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
                 cell.unit
             });
-            self.letters = grid_core::album_letters(
+            self.letters = grid_core::rail(
+                &albums,
                 projection,
                 &self.config.order,
-                self.cells.iter().map(|cell| self.view[cell.start]),
+                self.cells.iter().map(|cell| cell.unit),
             );
         }
 

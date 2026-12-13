@@ -11,6 +11,10 @@ use crate::projection::{Projection, RowView, SortKey};
 use crate::sort::natural_cmp;
 use crate::year::Date;
 
+mod marks;
+
+pub use marks::Mark;
+
 /// What a list holds: tracks, or tracks gathered into albums, artists, genres, years or
 /// composers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -1468,6 +1472,86 @@ mod tests {
             None
         );
         assert_eq!(index.units(&p, Cut::Album).rows(3).len(), 2);
+    }
+
+    fn marked(p: &Projection, index: &Index, cut: Cut, order: &Order) -> Vec<(Mark, usize)> {
+        let held = index.units(p, cut);
+        let mut units: Vec<u32> = (0..held.len() as u32).collect();
+        held.sort_by(p, order, &mut units, |&unit| unit);
+
+        held.marks(p, order, units.into_iter(), |_| (2000, 1))
+    }
+
+    #[test]
+    fn a_rail_is_marked_by_what_the_order_leads_with() {
+        let conn = library(&shelf());
+        let (p, index) = indexed(&conn);
+        let letter = |letter: &str| Mark::Letter(letter.into());
+
+        assert_eq!(
+            marked(&p, &index, Cut::Album, &Order::default()),
+            [(letter("A"), 0), (letter("B"), 2)],
+            "base order goes by the artist, and the nameless one falls under the last letter"
+        );
+        assert_eq!(
+            marked(&p, &index, Cut::Album, &Order::by(SortKey::Album, false)),
+            [
+                (letter("F"), 0),
+                (letter("N"), 1),
+                (letter("O"), 2),
+                (letter("S"), 3),
+                (letter("U"), 4)
+            ]
+        );
+        assert_eq!(
+            marked(&p, &index, Cut::Album, &Order::by(SortKey::Year, true)),
+            [
+                (Mark::Year(2010), 0),
+                (Mark::Year(1999), 1),
+                (Mark::Unknown, 3)
+            ]
+        );
+        assert_eq!(
+            marked(&p, &index, Cut::Album, &Order::by(SortKey::Rating, true)),
+            [
+                (Mark::Stars(5), 0),
+                (Mark::Stars(4), 1),
+                (Mark::Stars(2), 2),
+                (Mark::Unrated, 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_order_led_by_a_count_or_a_length_has_no_rail() {
+        let conn = library(&shelf());
+        let (p, index) = indexed(&conn);
+
+        for key in [SortKey::Plays, SortKey::Duration, SortKey::Tracks] {
+            assert!(
+                marked(&p, &index, Cut::Artist, &Order::by(key, true)).is_empty(),
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dates_added_and_played_are_marked_in_the_zone_they_are_given_in() {
+        let conn = library(&shelf());
+        listen(&conn, "/m/3.flac", 1_700_000_000);
+        let (p, index) = indexed(&conn);
+        let held = index.units(&p, Cut::Album);
+        let order = Order::by(SortKey::LastPlayed, true);
+        let mut units: Vec<u32> = (0..held.len() as u32).collect();
+        held.sort_by(&p, &order, &mut units, |&unit| unit);
+
+        assert_eq!(
+            held.marks(&p, &order, units.into_iter(), |at| {
+                assert_eq!(at, 1_700_000_000);
+                (2023, 11)
+            }),
+            [(Mark::Year(2023), 0), (Mark::Unknown, 1)]
+        );
     }
 
     #[test]

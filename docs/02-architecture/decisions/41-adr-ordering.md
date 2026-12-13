@@ -2,8 +2,8 @@
 
 **Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
 list's labels and preview, saved orders, the order by hand, the never-played list's
-order, the scroll under a held drag and a smart playlist's order set by its amendments of
-the same date
+order, the scroll under a held drag, a smart playlist's order, the view after a drop, a
+rating beside a name and the jump rail set by its amendments of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -349,3 +349,44 @@ The Tracks choices gain Artist, a track's own artist, after Album Artist. The ne
 list offered it among its eight fixed sorts, and no choice gave it once that list sorted
 through the model. The library table's list, the Saved Orders builder and the smart
 playlist editor offer it with the rest, and a saved Tracks order keeps an Artist sort.
+
+**Amended 2026-12-12: the grid goes to a tile dropped out of view.** A tile dropped on one
+the order by hand doesn't place joins the end of the placed ones, which can be screens
+away from the pointer. Andrew's answer: "Scroll to where it landed (Recommended)", which
+read "The rule stays (it joins the end of the placed artists), and the grid scrolls to
+show the tile in its new place so the drop is never lost from view." The grid moves only
+when the tile's new place is outside the view, and it moves the way it goes to the
+playing artist, gliding where that setting is on.
+
+Taking a tile out through its menu doesn't move the view. The tile goes back among the
+unplaced in name order, and the user is working on the placed ones, which stay where they
+were. The entry can also take out several tiles, which land in several places.
+
+**Amended 2026-12-12: a rating beside a name draws as the panels draw it.** The list's
+preview, the Saved Orders builder's preview and the smart playlist editor's matched rows
+showed a rating as its number out of ten, so a top rating read "10". Andrew's answer:
+"Stars (Recommended)", which read "The same star glyphs the panels use, so 10 reads as
+five stars." Those three places draw a rating the way the rating control does, without
+the control: stars in the stars style, dots for the empty ones where that setting is on,
+and the number in the numeric style, where the panels show the number too.
+
+**Amended 2026-12-12: the jump rail follows the order.** The rail along a grid's edge
+showed initials and only under an order led by a name. Andrew's answer: "Grids, all those
+orders (Recommended)". The album, artist and genre grids and the art view mark names by
+initial, release dates by year, the dates a thing was added or last played by year or
+month, and ratings by star. The marks run the way the tiles do, so a descending order
+reads Z to A or newest first. The things with no value come last under a mark of their
+own. The library table has no rail, and an order led by plays, a count or a length has
+none, since a rail of numbers names no place a user would look for.
+
+More than 30 years are marked by decade. Dates added or played within two years are
+marked by month, with each year's first month under the year. The rail itself drops no
+mark that doesn't fit: it wraps, or scrolls in its compact form, so the marks are kept
+few where they're made.
+
+The setting is called Jump Rail in every language, where it was Letter Rail. Its key in
+a panel's config stays `letters`.
+
+Trade: the rail of a name-led order treats a nameless tile as it did, under "#" when
+first and under the letter before it otherwise, while every other scale gives the tiles
+with no value their own mark. Months are numbers, so the rail needs no month names.

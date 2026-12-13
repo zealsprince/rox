@@ -374,7 +374,7 @@ impl PanelSettings for ArtPanel {
                 )
                 .keyed(
                     "art-letter-rail",
-                    &["alphabet", "index", "jump"],
+                    &["alphabet", "letter", "index", "year"],
                     toggle(
                         self.config.letters,
                         |this: &mut Self, on, cx| {

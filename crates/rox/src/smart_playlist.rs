@@ -14,7 +14,7 @@ use rox_design::{palette, tokens};
 use rox_library::order::{Kind, Order, Sort, choices, keys, row_values};
 use rox_library::playlists::{SmartDef, Stored};
 use rox_library::projection::{QUERY_FIELDS, SortKey};
-use rox_panel_api::order as order_ui;
+use rox_panel_api::order::{self as order_ui, PreviewValue};
 use rox_panel_api::panel::{AppState, Captions, arrange_editor_captioned};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::suggest;
@@ -623,7 +623,7 @@ impl SmartPlaylistWindow {
                 let view = projection.resolve(row);
                 let values = row_values(projection, row, keys.iter().copied())
                     .into_iter()
-                    .map(|value| value.as_ref().map(order_ui::value_text).unwrap_or_default());
+                    .map(|value| PreviewValue::of(value.as_ref()));
 
                 Some(preview_row(view.title, view.artist, values))
             })
@@ -681,10 +681,10 @@ impl SmartPlaylistWindow {
 }
 
 /// A matched track: its title and artist, then what it has under the order's other keys.
-fn preview_row(title: &str, artist: &str, values: impl IntoIterator<Item = SharedString>) -> Div {
+fn preview_row(title: &str, artist: &str, values: impl IntoIterator<Item = PreviewValue>) -> Div {
     let values = values
         .into_iter()
-        .map(|value| div().flex_none().child(value));
+        .map(|value| div().flex_none().child(value.draw()));
 
     div()
         .w_full()

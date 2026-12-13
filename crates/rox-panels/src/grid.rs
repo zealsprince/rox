@@ -652,14 +652,17 @@ impl GridPanel {
     }
 
     fn fill_letters(&mut self, cx: &App) {
-        self.core.letters = match self.state.library.read(cx).projection() {
-            Some(projection) => grid_core::album_letters(
+        let library = self.state.library.read(cx);
+
+        self.core.letters = match (library.projection(), library.units(Cut::Album)) {
+            (Some(projection), Some(albums)) => grid_core::rail(
+                &albums,
                 projection,
                 &self.config.order,
-                self.cells.iter().map(|cell| self.view[cell.start]),
+                self.cells.iter().map(|cell| cell.unit),
             ),
 
-            None => Vec::new(),
+            _ => Vec::new(),
         };
     }
 

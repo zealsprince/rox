@@ -18,7 +18,7 @@ use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Kind, Order};
-use rox_library::projection::{FilterField, FilterSet, SortKey};
+use rox_library::projection::{FilterField, FilterSet};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
@@ -476,16 +476,12 @@ impl GenreGridPanel {
                 cell.unit
             });
 
-            // The rail follows the names in the order the tiles run, so only an order led
-            // by the name has one.
-            let by_name = self
-                .config
-                .order
-                .leading(Kind::Genre)
-                .is_some_and(|sort| sort.key == SortKey::Genre);
-            for (ix, cell) in self.cells.iter().enumerate().filter(|_| by_name) {
-                grid_core::push_letter(&mut self.core.letters, &cell.lower, ix);
-            }
+            self.core.letters = grid_core::rail(
+                &genres,
+                projection,
+                &self.config.order,
+                self.cells.iter().map(|cell| cell.unit),
+            );
         }
 
         self.core.anchor = self.core.anchor.filter(|&ix| ix < self.cells.len());

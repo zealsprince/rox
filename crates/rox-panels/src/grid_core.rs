@@ -8,11 +8,11 @@ use gpui::{
 use gpui_component::VirtualListScrollHandle;
 use rox_dock::TabPanel;
 use rox_library::cue::TrackKey;
-use rox_library::order::{Kind, Order};
-use rox_library::projection::{FilterSet, Projection, SortKey};
+use rox_library::order::{Mark, Order, Units};
+use rox_library::projection::{FilterSet, Projection};
 
 use crate::design::{palette, tokens};
-use crate::panel::{self, AppState, FlickState, ResumeIdle, ScrubState};
+use crate::panel::{self, AppState, FlickState, RailLabel, ResumeIdle, ScrubState};
 use crate::player::Player;
 use crate::query::search::SearchBox;
 
@@ -21,7 +21,7 @@ use crate::query::search::SearchBox;
 pub(crate) struct GridCore {
     /// The panel holding this core, for repaints from code that only has an `App`.
     pub(crate) entity: EntityId,
-    pub(crate) letters: Vec<(SharedString, usize)>,
+    pub(crate) letters: Vec<(RailLabel, usize)>,
     pub(crate) letter_hold: Option<usize>,
     pub(crate) selected: HashSet<usize>,
     pub(crate) anchor: Option<usize>,
@@ -201,8 +201,12 @@ impl GridCore {
             return;
         };
 
+        self.glide_to_cell(cell_ix, lanes, cx);
+    }
+
+    pub(crate) fn glide_to_cell(&mut self, ix: usize, lanes: usize, cx: &mut App) {
         self.letter_hold = None;
-        self.glide_to = Some(cell_ix / lanes);
+        self.glide_to = Some(ix / lanes);
         cx.notify(self.entity);
     }
 
@@ -354,45 +358,35 @@ pub(crate) fn albums_among(projection: &Projection, rows: &[u32]) -> u32 {
     albums
 }
 
-/// Adds the tile at `ix` to a rail's letters by its sort name. A tile with no name opens
-/// the rail under "#" when it comes first, and anywhere else falls under the letter
-/// before it.
-pub(crate) fn push_letter(letters: &mut Vec<(SharedString, usize)>, name: &str, ix: usize) {
-    if name.is_empty() && !letters.is_empty() {
-        return;
-    }
-
-    let letter = panel::letter_initial(name);
-    if letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
-        letters.push((SharedString::from(letter), ix));
-    }
-}
-
-/// The rail over a wall of albums in `order`, `first_rows` being each tile's first row in
-/// the order the tiles run. Only an order led by a name has a rail.
-pub(crate) fn album_letters(
+/// The jump rail over tiles of `units` in `order`, `tiles` being each tile's unit as the
+/// tiles run. An order with no scale to mark gives none.
+pub(crate) fn rail(
+    units: &Units,
     projection: &Projection,
     order: &Order,
-    first_rows: impl Iterator<Item = u32>,
-) -> Vec<(SharedString, usize)> {
-    let (column, table) = match order.leading(Kind::Album).map(|sort| sort.key) {
-        Some(SortKey::AlbumArtist) => (&projection.album_artist, &projection.album_artists),
+    tiles: impl Iterator<Item = u32>,
+) -> Vec<(RailLabel, usize)> {
+    units
+        .marks(projection, order, tiles, rox_core::fmt::year_month)
+        .into_iter()
+        .map(|(mark, first)| (rail_label(mark), first))
+        .collect()
+}
 
-        Some(SortKey::Album) => (&projection.album, &projection.albums),
+fn rail_label(mark: Mark) -> RailLabel {
+    match mark {
+        Mark::Letter(letter) => RailLabel::Text(letter.into()),
 
-        _ => return Vec::new(),
-    };
+        Mark::Year(year) | Mark::Decade(year) => RailLabel::Text(year.to_string().into()),
 
-    let mut letters = Vec::new();
-    for (ix, row) in first_rows.enumerate() {
-        push_letter(
-            &mut letters,
-            table.sort_key(column[row as usize] as usize),
-            ix,
-        );
+        Mark::Month(month) => RailLabel::Text(format!("{month:02}").into()),
+
+        Mark::Stars(stars) => RailLabel::Stars(stars),
+
+        Mark::Unrated => RailLabel::Text("-".into()),
+
+        Mark::Unknown => RailLabel::Text("?".into()),
     }
-
-    letters
 }
 
 /// Which rows a search and a filter leave, by row number. `None` when they leave them all.

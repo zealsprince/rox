@@ -299,7 +299,9 @@ Tracks By while it shows none, and Sort By in a panel with no groupings. A row i
 order's name and, on the order in use, its arrow. Beside the list a preview shows the
 first things of the library under the row the pointer or the keyboard is on
 (`Units::head`, or `head_rows` for tracks), each with its name and its value under the
-order's keys. It reads that one order when the cursor reaches the row, and it has as
+order's keys. A rating there draws the way the panels draw one (`rating_ui::shown`,
+through `order::PreviewValue`): stars in the stars style and the number in the numeric
+one. The preview reads that one order when the cursor reaches the row, and it has as
 many lines as the list is tall. A window narrower than the list and the preview together
 gets the list alone. The entry at the foot of a panel's list opens the customize window
 on the Behavior page, scrolled to the Sorting section (`panel_settings::open_section`).
@@ -360,15 +362,18 @@ watches, so a change made in one grid or in settings shows in the others.
 
 In a grid on an order by hand a drag that starts on a tile moves that artist
 (`ArtistGridPanel::place`). Dropped on a placed tile it goes in front of it, and dropped on
-an unplaced tile or on the grid's empty area it goes after the last placed one. A drag
-that starts between tiles scrolls the grid. A dragged tile held near an edge the grid
+an unplaced tile or on the grid's empty area it goes after the last placed one. When that
+place is out of view the grid goes to it the way it goes to the playing artist
+(`show_dropped`, `GridCore::glide_to_cell`), so the tile stays in sight. Taking a tile
+out through its menu leaves the view where it is. A drag that starts between tiles
+scrolls the grid. A dragged tile held near an edge the grid
 scrolls along scrolls it toward that edge (`EdgeScroll`,
 `crates/rox-panel-kit/src/edge_scroll.rs`). The scroll starts 56 pixels in from the edge,
 or a third of the way in a list shorter than 168 pixels, and quickens with the square of
 the depth to 1,800 pixels a second at the edge. `on_drag_move` aims it from where the
 pointer is, with no speed outside the list, and the panel's render steps it once a frame
 while it has a speed and the drag is held. A placed tile shows its number, and its menu
-has an entry that takes it out of the order. The grid has no letter rail while it's on
+has an entry that takes it out of the order. The grid has no jump rail while it's on
 one. The grid's list has a By Hand row under the kind's own orders while no order by hand
 is saved: picking it saves an empty one (`orders::save_by_hand`) and puts the grid on it.
 A saved one is a row under Saved Orders, marked with the move icon when it's in use, and
@@ -414,6 +419,21 @@ window is on, read from a layout's working copy where it has one. With both at z
 button is inert and its tooltip says why. Other saved workspaces are not written. Apply
 to All isn't offered for an order by hand.
 
+The album, artist and genre grids and the art view can show a jump rail along the wall's
+edge (`panel::letter_rail`, behind each panel's `letters` setting). Its marks come from
+`Units::marks` (`crates/rox-library/src/order/marks.rs`), which reads the key the order
+leads with over the tiles' units as the tiles run and gives each mark with its first
+tile. A name is marked by the initial of its sort name. A nameless tile is under "#" when
+it comes first and under the letter before it anywhere else. A release date is marked by
+year, and by decade once the tiles hold more than 30 years. A date added or last played
+is marked by year in local time (`rox_core::fmt::year_month`). Tiles within two years are
+marked by month, each year's first month under the year, so the rail reads 2024, 11, 10,
+2023, 12. A rating is marked by whole stars. Tiles with no date come last under "?" and
+unrated ones under "-". An order led by plays, a count or a length has no rail, and
+neither has an order by hand. `grid_core::rail` turns the marks into the rail's labels.
+The rail drops no mark that doesn't fit: it wraps onto further lines, or scrolls on one
+line in its compact form. The library table has no rail.
+
 A smart playlist's definition holds an `Order` (`SmartDef::sort`,
 `crates/rox-library/src/playlists.rs`), and its matched tracks run in it. The editor
 (`crates/rox/src/smart_playlist.rs`) builds the order in the arrange editor the Saved
@@ -421,7 +441,8 @@ Orders builder uses, from the Tracks keys, the genre and any other key the order
 (`sort_keys`). Start From loads one of the Tracks choices or a saved Tracks order, and
 its first entry empties the order, which leaves the library's own. A matched row shows
 the track's values under the order's keys, as many of them as the window has room for
-(`values_shown`). `stored_sort` writes no order as `null`, one sort as the pair
+(`values_shown`), a rating drawn as the list's preview draws one. `stored_sort` writes
+no order as `null`, one sort as the pair
 `["Rating", true]` and several as a list of sorts. It reads all three and refuses a key
 it doesn't know, so `Stored::of` takes such a definition for one from a newer rox, and
 the editor shows its rules and saves only its name. No panel keeps an order for a smart

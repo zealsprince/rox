@@ -513,6 +513,32 @@ pub fn glide_target_axis(
     Some(target.clamp(px(0.), max))
 }
 
+/// Whether the item at `ix` of `count` equal ones lies whole inside the viewport. True
+/// while the viewport has no size, since nothing can be brought into it then.
+pub fn item_in_view(handle: &ScrollHandle, axis: Axis, ix: usize, count: usize) -> bool {
+    let viewport = handle.bounds().size.along(axis);
+    let extent = handle.max_offset().along(axis) + viewport;
+
+    spans(
+        f32::from(viewport),
+        f32::from(extent),
+        f32::from(-handle.offset().along(axis)),
+        ix,
+        count,
+    )
+}
+
+fn spans(viewport: f32, extent: f32, scrolled: f32, ix: usize, count: usize) -> bool {
+    if viewport <= 0. || count == 0 {
+        return true;
+    }
+
+    let item = extent / count as f32;
+    let start = item * ix as f32;
+
+    start >= scrolled - 1. && start + item <= scrolled + viewport + 1.
+}
+
 pub fn glide_target_at(
     handle: &ScrollHandle,
     axis: Axis,
@@ -613,8 +639,25 @@ fn scrub_on_paint_by(
 mod tests {
     use super::{
         FlickState, ScrubState, VOLUME_UNITY, forget_press_scrub, fraction_volume, press_scrubs,
-        volume_fraction,
+        spans, volume_fraction,
     };
+
+    #[test]
+    fn an_item_is_in_view_when_the_viewport_holds_all_of_it() {
+        // Ten lines of 100 in a viewport of 300, scrolled to 250: line 3 is whole, lines
+        // 2 and 5 are cut by an edge.
+        assert!(spans(300., 1000., 250., 3, 10));
+        assert!(spans(300., 1000., 250., 4, 10));
+        assert!(!spans(300., 1000., 250., 2, 10));
+        assert!(!spans(300., 1000., 250., 5, 10));
+        assert!(!spans(300., 1000., 250., 9, 10));
+
+        assert!(
+            spans(0., 1000., 250., 9, 10),
+            "no viewport to bring it into"
+        );
+        assert!(spans(300., 0., 0., 0, 0), "nothing listed");
+    }
 
     #[test]
     fn without_boost_the_volume_slider_is_the_volume() {

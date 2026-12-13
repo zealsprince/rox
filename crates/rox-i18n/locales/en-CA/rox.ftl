@@ -2145,7 +2145,21 @@ settings-workspace-assets-kind-font = Fonts
 settings-workspace-assets-kind-image = Images
 settings-workspace-assets-reveal = Reveal Folder
 settings-workspace-assets-too-many-fonts = This workspace already has as many fonts as rox loads
-settings-workspace-assets-unknown-kind = A workspace can hold images and fonts (TTF, OTF)
+settings-workspace-assets-unknown-kind = A workspace can hold images and fonts (TTF, OTF) here. An SVG goes in the Icons section, in place of a built-in icon
+settings-workspace-icons-doesnt-parse = { $file } doesn't read as an SVG
+settings-workspace-icons-embeds-image = { $file } embeds an image, and an icon can't hold one
+settings-workspace-icons-filter = Filter icons
+settings-workspace-icons-hint = Draw any built-in icon from an SVG of your own. Saving or exporting the workspace includes it
+settings-workspace-icons-none = No icons match
+settings-workspace-icons-not-replaceable = { $name } isn't an icon a workspace can replace
+settings-workspace-icons-not-svg = { $file } isn't an .svg file
+settings-workspace-icons-off = Workspace Icons is off in Appearance. Outside this page, rox draws the built-in icons
+settings-workspace-icons-replace = Replace
+settings-workspace-icons-replaced = Replaced
+settings-workspace-icons-reset = Reset
+settings-workspace-icons-too-large = { $file } is over { $kib } KiB
+settings-workspace-icons-unreadable = Couldn't read { $file }: { $reason }
+settings-workspace-icons-unsaved = Couldn't keep { $file }: { $reason }
 settings-workspace-card-author = Author
 settings-workspace-card-author-placeholder = Who made it
 settings-workspace-card-created = Created { $date }
@@ -2191,6 +2205,7 @@ settings-workspace-role-size = Window Size
 settings-workspace-section-assets = Assets
 settings-workspace-section-composition = Composition
 settings-workspace-section-global-presets = Global Presets
+settings-workspace-section-icons = Icons
 settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Panel Presets
 settings-workspace-section-workspaces = Workspaces
@@ -2367,6 +2382,10 @@ settings-workspace-previous = The last apply replaced { $name }. It's kept until
 settings-workspace-previous-unnamed = The last apply replaced an unnamed look. It's kept until the next one.
 workspace-apply-screen-shader-named = Applies the { $name } overlay shader over the whole window.
 workspace-apply-screen-shader-plain = Applies an overlay shader over the whole window.
+workspace-apply-icons = { $count ->
+    [one] Replaces one built-in icon
+   *[other] Replaces { $count } built-in icons
+}
 workspace-apply-shader-count = { $count ->
     [one] Includes { $count } shader: { $names }
    *[other] Includes { $count } shaders: { $names }

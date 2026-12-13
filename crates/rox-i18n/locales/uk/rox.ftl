@@ -2132,7 +2132,21 @@ settings-workspace-assets-kind-font = Шрифти
 settings-workspace-assets-kind-image = Зображення
 settings-workspace-assets-reveal = Показати теку
 settings-workspace-assets-too-many-fonts = У цьому робочому просторі вже стільки шрифтів, скільки завантажує rox
-settings-workspace-assets-unknown-kind = Робочий простір може містити зображення і шрифти (TTF, OTF)
+settings-workspace-assets-unknown-kind = Тут робочий простір може містити зображення і шрифти (TTF, OTF). SVG додається в розділі Значки замість вбудованого значка
+settings-workspace-icons-doesnt-parse = { $file } не читається як SVG
+settings-workspace-icons-embeds-image = { $file } вбудовує зображення, а значку це заборонено
+settings-workspace-icons-filter = Фільтр значків
+settings-workspace-icons-hint = Намалюйте будь-який вбудований значок власним SVG. Він зберігається з поточним оформленням, тож збереження чи експорт робочого простору його містить
+settings-workspace-icons-none = Жодна назва значка цього не містить
+settings-workspace-icons-not-replaceable = { $name } не є значком, який може замінити робочий простір
+settings-workspace-icons-not-svg = { $file } не є файлом .svg
+settings-workspace-icons-off = Значки робочого простору вимкнено на сторінці Оформлення, тож усе інше малює вбудовані значки
+settings-workspace-icons-replace = Замінити
+settings-workspace-icons-replaced = Замінені
+settings-workspace-icons-reset = Скинути
+settings-workspace-icons-too-large = { $file } більший за { $kib } КіБ
+settings-workspace-icons-unreadable = Не вдалося прочитати { $file }: { $reason }
+settings-workspace-icons-unsaved = Не вдалося зберегти { $file }: { $reason }
 settings-workspace-card-author = Автор
 settings-workspace-card-author-placeholder = Хто це зробив
 settings-workspace-card-created = Створено { $date }
@@ -2178,6 +2192,7 @@ settings-workspace-role-size = Розмір вікна
 settings-workspace-section-assets = Файли
 settings-workspace-section-composition = Композиція
 settings-workspace-section-global-presets = Глобальні пресети
+settings-workspace-section-icons = Значки
 settings-workspace-section-layouts = Розкладки
 settings-workspace-section-panel-presets = Пресети панелей
 settings-workspace-section-workspaces = Робочі простори
@@ -2353,6 +2368,12 @@ settings-workspace-previous = Останнє застосування замін
 settings-workspace-previous-unnamed = Останнє застосування замінило вигляд без назви. Він зберігається до наступного.
 workspace-apply-screen-shader-named = Застосовує шейдер накладки { $name } на все вікно.
 workspace-apply-screen-shader-plain = Застосовує шейдер накладки на все вікно.
+workspace-apply-icons = { $count ->
+    [one] Замінює { $count } вбудований значок
+    [few] Замінює { $count } вбудовані значки
+    [many] Замінює { $count } вбудованих значків
+   *[other] Замінює { $count } вбудованого значка
+}
 workspace-apply-shader-count = { $count ->
     [one] Містить { $count } шейдер: { $names }
     [few] Містить { $count } шейдери: { $names }

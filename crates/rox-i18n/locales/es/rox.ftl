@@ -2109,7 +2109,21 @@ settings-workspace-assets-kind-font = Fuentes
 settings-workspace-assets-kind-image = Imágenes
 settings-workspace-assets-reveal = Mostrar carpeta
 settings-workspace-assets-too-many-fonts = Este espacio de trabajo ya tiene tantas fuentes como carga rox
-settings-workspace-assets-unknown-kind = Un espacio de trabajo puede contener imágenes y fuentes (TTF, OTF)
+settings-workspace-assets-unknown-kind = Un espacio de trabajo puede contener aquí imágenes y fuentes (TTF, OTF). Un SVG va en la sección Iconos, en lugar de un icono integrado
+settings-workspace-icons-doesnt-parse = { $file } no se puede leer como SVG
+settings-workspace-icons-embeds-image = { $file } incrusta una imagen, y un icono no puede hacerlo
+settings-workspace-icons-filter = Filtrar iconos
+settings-workspace-icons-hint = Dibuja cualquier icono integrado con un SVG propio. Se guarda con el aspecto activo, así que guardar o exportar el espacio de trabajo lo incluye
+settings-workspace-icons-none = Ningún nombre de icono contiene eso
+settings-workspace-icons-not-replaceable = { $name } no es un icono que un espacio de trabajo pueda reemplazar
+settings-workspace-icons-not-svg = { $file } no es un archivo .svg
+settings-workspace-icons-off = Iconos del espacio de trabajo está desactivado en la página Apariencia, así que el resto usa los iconos integrados
+settings-workspace-icons-replace = Reemplazar
+settings-workspace-icons-replaced = Reemplazados
+settings-workspace-icons-reset = Restablecer
+settings-workspace-icons-too-large = { $file } ocupa más de { $kib } KiB
+settings-workspace-icons-unreadable = No se pudo leer { $file }: { $reason }
+settings-workspace-icons-unsaved = No se pudo guardar { $file }: { $reason }
 settings-workspace-card-author = Autor
 settings-workspace-card-author-placeholder = Quién lo hizo
 settings-workspace-card-created = Creado el { $date }
@@ -2155,6 +2169,7 @@ settings-workspace-role-size = Tamaño de ventana
 settings-workspace-section-assets = Archivos
 settings-workspace-section-composition = Composición
 settings-workspace-section-global-presets = Preajustes globales
+settings-workspace-section-icons = Iconos
 settings-workspace-section-layouts = Disposiciones
 settings-workspace-section-panel-presets = Preajustes de panel
 settings-workspace-section-workspaces = Espacios de trabajo
@@ -2328,6 +2343,10 @@ settings-workspace-previous = La última aplicación reemplazó { $name }. Se gu
 settings-workspace-previous-unnamed = La última aplicación reemplazó un aspecto sin nombre. Se guarda hasta la próxima.
 workspace-apply-screen-shader-named = Aplica el shader de superposición { $name } sobre toda la ventana.
 workspace-apply-screen-shader-plain = Aplica un shader de superposición sobre toda la ventana.
+workspace-apply-icons = { $count ->
+    [one] Reemplaza un icono integrado
+   *[other] Reemplaza { $count } iconos integrados
+}
 workspace-apply-shader-count = { $count ->
     [one] Incluye { $count } shader: { $names }
    *[other] Incluye { $count } shaders: { $names }

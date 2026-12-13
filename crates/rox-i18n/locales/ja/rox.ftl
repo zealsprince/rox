@@ -2034,7 +2034,21 @@ settings-workspace-assets-kind-font = フォント
 settings-workspace-assets-kind-image = 画像
 settings-workspace-assets-reveal = フォルダーを表示
 settings-workspace-assets-too-many-fonts = このワークスペースには、rox が読み込める数のフォントがすでにあります
-settings-workspace-assets-unknown-kind = ワークスペースに入れられるのは画像とフォント (TTF, OTF) です
+settings-workspace-assets-unknown-kind = ここに入れられるのは画像とフォント (TTF, OTF) です。SVG はアイコンのセクションで組み込みのアイコンの代わりに入れます
+settings-workspace-icons-doesnt-parse = { $file } は SVG として読み込めません
+settings-workspace-icons-embeds-image = { $file } は画像を埋め込んでいますが、アイコンには使えません
+settings-workspace-icons-filter = アイコンを絞り込む
+settings-workspace-icons-hint = 組み込みのアイコンを自分の SVG で描けます。現在の見た目と一緒に保たれるので、ワークスペースを保存やエクスポートすると含まれます
+settings-workspace-icons-none = その名前のアイコンはありません
+settings-workspace-icons-not-replaceable = { $name } はワークスペースで置き換えられるアイコンではありません
+settings-workspace-icons-not-svg = { $file } は .svg ファイルではありません
+settings-workspace-icons-off = 外観ページでワークスペースのアイコンがオフなので、ほかの場所では組み込みのアイコンを描きます
+settings-workspace-icons-replace = 置き換え
+settings-workspace-icons-replaced = 置き換え済み
+settings-workspace-icons-reset = 元に戻す
+settings-workspace-icons-too-large = { $file } が { $kib } KiB を超えています
+settings-workspace-icons-unreadable = { $file } を読み込めませんでした: { $reason }
+settings-workspace-icons-unsaved = { $file } を保存できませんでした: { $reason }
 settings-workspace-card-author = 作者
 settings-workspace-card-author-placeholder = 作った人
 settings-workspace-card-created = 作成 { $date }
@@ -2080,6 +2094,7 @@ settings-workspace-role-size = ウィンドウサイズ
 settings-workspace-section-assets = ファイル
 settings-workspace-section-composition = 構成
 settings-workspace-section-global-presets = グローバルプリセット
+settings-workspace-section-icons = アイコン
 settings-workspace-section-layouts = レイアウト
 settings-workspace-section-panel-presets = パネルプリセット
 settings-workspace-section-workspaces = ワークスペース
@@ -2250,6 +2265,9 @@ settings-workspace-previous = 前回の適用で { $name } を置き換えまし
 settings-workspace-previous-unnamed = 前回の適用で名前のない見た目を置き換えました。次の適用まで残ります。
 workspace-apply-screen-shader-named = ウィンドウ全体に { $name } オーバーレイシェーダーがかかります。
 workspace-apply-screen-shader-plain = ウィンドウ全体にオーバーレイシェーダーがかかります。
+workspace-apply-icons = { $count ->
+   *[other] 組み込みのアイコンを { $count } 個置き換えます
+}
 workspace-apply-shader-count = { $count ->
    *[other] シェーダー { $count } 個を含みます: { $names }
 }

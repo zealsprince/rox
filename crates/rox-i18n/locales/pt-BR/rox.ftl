@@ -2086,7 +2086,21 @@ settings-workspace-assets-kind-font = Fontes
 settings-workspace-assets-kind-image = Imagens
 settings-workspace-assets-reveal = Mostrar pasta
 settings-workspace-assets-too-many-fonts = Este espaço de trabalho já tem tantas fontes quanto o rox carrega
-settings-workspace-assets-unknown-kind = Um espaço de trabalho pode conter imagens e fontes (TTF, OTF)
+settings-workspace-assets-unknown-kind = Um espaço de trabalho pode conter aqui imagens e fontes (TTF, OTF). Um SVG vai na seção Ícones, no lugar de um ícone embutido
+settings-workspace-icons-doesnt-parse = { $file } não pode ser lido como SVG
+settings-workspace-icons-embeds-image = { $file } incorpora uma imagem, o que um ícone não pode fazer
+settings-workspace-icons-filter = Filtrar ícones
+settings-workspace-icons-hint = Desenhe qualquer ícone embutido com um SVG seu. Ele fica com a aparência ativa, então salvar ou exportar o espaço de trabalho o leva junto
+settings-workspace-icons-none = Nenhum nome de ícone contém isso
+settings-workspace-icons-not-replaceable = { $name } não é um ícone que um espaço de trabalho pode substituir
+settings-workspace-icons-not-svg = { $file } não é um arquivo .svg
+settings-workspace-icons-off = Ícones do espaço de trabalho está desligado na página Aparência, então o resto desenha os ícones embutidos
+settings-workspace-icons-replace = Substituir
+settings-workspace-icons-replaced = Substituídos
+settings-workspace-icons-reset = Restaurar
+settings-workspace-icons-too-large = { $file } tem mais de { $kib } KiB
+settings-workspace-icons-unreadable = Não foi possível ler { $file }: { $reason }
+settings-workspace-icons-unsaved = Não foi possível guardar { $file }: { $reason }
 settings-workspace-card-author = Autor
 settings-workspace-card-author-placeholder = Quem fez
 settings-workspace-card-created = Criado em { $date }
@@ -2132,6 +2146,7 @@ settings-workspace-role-size = Tamanho da janela
 settings-workspace-section-assets = Arquivos
 settings-workspace-section-composition = Composição
 settings-workspace-section-global-presets = Predefinições globais
+settings-workspace-section-icons = Ícones
 settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Predefinições de painel
 settings-workspace-section-workspaces = Espaços de trabalho
@@ -2306,6 +2321,10 @@ settings-workspace-previous = A última aplicação substituiu { $name }. Ele fi
 settings-workspace-previous-unnamed = A última aplicação substituiu um visual sem nome. Ele fica guardado até a próxima.
 workspace-apply-screen-shader-named = Aplica o shader de overlay { $name } sobre a janela inteira.
 workspace-apply-screen-shader-plain = Aplica um shader de overlay sobre a janela inteira.
+workspace-apply-icons = { $count ->
+    [one] Substitui um ícone embutido
+   *[other] Substitui { $count } ícones embutidos
+}
 workspace-apply-shader-count = { $count ->
     [one] Inclui { $count } shader: { $names }
    *[other] Inclui { $count } shaders: { $names }

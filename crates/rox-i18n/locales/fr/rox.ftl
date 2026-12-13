@@ -2121,7 +2121,21 @@ settings-workspace-assets-kind-font = Polices
 settings-workspace-assets-kind-image = Images
 settings-workspace-assets-reveal = Afficher le dossier
 settings-workspace-assets-too-many-fonts = Cet espace de travail a déjà autant de polices que rox en charge
-settings-workspace-assets-unknown-kind = Un espace de travail peut contenir des images et des polices (TTF, OTF)
+settings-workspace-assets-unknown-kind = Un espace de travail peut contenir ici des images et des polices (TTF, OTF). Un SVG va dans la section Icônes, à la place d'une icône intégrée
+settings-workspace-icons-doesnt-parse = { $file } ne se lit pas comme un SVG
+settings-workspace-icons-embeds-image = { $file } contient une image, ce qu'une icône ne peut pas faire
+settings-workspace-icons-filter = Filtrer les icônes
+settings-workspace-icons-hint = Dessiner n'importe quelle icône intégrée à partir de votre propre SVG. Elle est gardée avec l'apparence active, donc enregistrer ou exporter l'espace de travail l'emporte
+settings-workspace-icons-none = Aucun nom d'icône ne contient cela
+settings-workspace-icons-not-replaceable = { $name } n'est pas une icône qu'un espace de travail peut remplacer
+settings-workspace-icons-not-svg = { $file } n'est pas un fichier .svg
+settings-workspace-icons-off = Icônes de l'espace de travail est désactivé sur la page Apparence, donc le reste dessine les icônes intégrées
+settings-workspace-icons-replace = Remplacer
+settings-workspace-icons-replaced = Remplacées
+settings-workspace-icons-reset = Rétablir
+settings-workspace-icons-too-large = { $file } dépasse { $kib } Kio
+settings-workspace-icons-unreadable = Impossible de lire { $file } : { $reason }
+settings-workspace-icons-unsaved = Impossible de garder { $file } : { $reason }
 settings-workspace-card-author = Auteur
 settings-workspace-card-author-placeholder = Qui l'a fait
 settings-workspace-card-created = Créé le { $date }
@@ -2167,6 +2181,7 @@ settings-workspace-role-size = Taille de fenêtre
 settings-workspace-section-assets = Fichiers
 settings-workspace-section-composition = Composition
 settings-workspace-section-global-presets = Préréglages globaux
+settings-workspace-section-icons = Icônes
 settings-workspace-section-layouts = Dispositions
 settings-workspace-section-panel-presets = Préréglages de panneau
 settings-workspace-section-workspaces = Espaces de travail
@@ -2340,6 +2355,10 @@ settings-workspace-previous = La dernière application a remplacé { $name }. Il
 settings-workspace-previous-unnamed = La dernière application a remplacé un look sans nom. Il est gardé jusqu’à la prochaine.
 workspace-apply-screen-shader-named = Applique le shader de surcouche { $name } sur toute la fenêtre.
 workspace-apply-screen-shader-plain = Applique un shader de surcouche sur toute la fenêtre.
+workspace-apply-icons = { $count ->
+    [one] Remplace une icône intégrée
+   *[other] Remplace { $count } icônes intégrées
+}
 workspace-apply-shader-count = { $count ->
     [one] Contient { $count } shader : { $names }
    *[other] Contient { $count } shaders : { $names }

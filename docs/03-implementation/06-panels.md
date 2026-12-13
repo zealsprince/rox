@@ -908,8 +908,35 @@ byte past the cap whatever the table says. A replacement that fails is dropped a
 a line in the log, and its built-in icon shows. An `svg` asset no replacement names is
 dropped from the table with it. The table's keys are distinct replaceable names, so a
 workspace holds at most one replacement per built-in icon. Adding an asset by hand
-(Settings, Workspace, or `assets.import`) refuses an SVG, which only comes in as a
+(Settings, Workspace, Assets, or `assets.import`) refuses an SVG, which only comes in as a
 replacement.
+
+Settings, Workspace, Icons edits the live look's set (`settings/window/icon_editor.rs`).
+It lists the 195 names with a filter on the name, the replaced ones in a group of their
+own above the rest. Each cell draws the built-in icon inside `builtin_icons`, then the
+replacement from `assets::replacement_path`, which finds it whether the switch is on or
+off. Replace picks one `.svg` file. `icons::read_svg` reads it no further than one byte
+past the cap, and `icons::replace` holds those bytes to `icons::check`, writes the same
+bytes into the asset store and names them in `look.bundle.icons`, so the file can't
+change between the check and the copy. Reset takes the name out. Either way an `svg`
+asset nothing names any longer leaves the table and the folder, and two icons given the
+same file share one asset. Both write the asset table and the icons together through
+`Settings::update`, the way every other edit on the page lands in the live look, and
+`workspace_icons::show` puts the change on screen. Saving the workspace, or exporting it,
+carries the set. A refused file leaves the icon as it was and says why under the cell,
+in the plugin icon errors' words where the rule is the same: not an `.svg`, over 64 KiB,
+embeds an image, doesn't parse, couldn't be read or couldn't be kept.
+
+A workspace's apply card, from the settings page or the front window, import included,
+says how many icons it replaces and draws each beside the built-in, eight at a time
+with More and Less past that (`package_card::IconPairs`). `ApplyCard::of_in` reads each
+replacement out of the saved archive, or out of the app for a shipped look, and holds it
+to `icons::check` again. One that passes is served at
+`icon-previews/<first 16 hex of its SHA-256>.svg` (`assets::icon_preview`) and drawn
+with `svg()`, so it's tinted and sized the way it will be once applied. `img()` would
+draw the file's own colours at its own size. The preview path is outside `icons/`, so
+the resolver never touches it, and the card sits inside `dialog_card`, so the built-in
+beside it is rox's own.
 
 Drawing goes through one gpui patch, `g2-svg-path-resolver`. The sprite atlas keys a
 rendered SVG's tile on its path and device size and never drops one, and hundreds of call
@@ -1931,11 +1958,13 @@ and `theme_ease`), and
 `crates/rox-core/src/settings/assets.rs` (the asset store, `swap_in`, `rev`),
 `crates/rox-core/src/settings/live_look.rs` (own writes, the last good look),
 `crates/rox-core/src/settings/icons.rs` (an icon replacement's check, `keep_known`,
-`live`), `crates/rox/src/workspace_icons.rs` (the live set at launch and on a look
-change), `crates/rox-package/src/svg.rs` (the rules an outside SVG meets),
+`live`, `replace`, `reset`), `crates/rox/src/workspace_icons.rs` (the live set at launch
+and on a look change), `crates/rox/src/settings/window/icon_editor.rs` (the Icons
+section), `crates/rox/src/package_card.rs` (`IconPairs`), `crates/rox-package/src/svg.rs` (the rules an outside SVG meets),
 `patches/gpui/g2-svg-path-resolver.patch` (the path resolver at paint),
 `crates/rox-package/src/lib.rs` (the zip rules), `crates/rox-design/src/assets.rs`
-(`shipped_workspaces`, `shipped_workspace_asset`, `replace_icons`, `builtin_icons`), and
+(`shipped_workspaces`, `shipped_workspace_asset`, `replace_icons`, `builtin_icons`,
+`icon_preview`), and
 `crates/rox-panel-api/src/panel/shader/chain.rs` (`@asset` resolution). Each panel's config is defined beside it under
 `crates/rox-panels/src/`, with its `builtin_presets()`. Panel presets span
 `crates/rox-core/src/settings/panel_presets.rs` (the writable tiers, `PresetScope`),

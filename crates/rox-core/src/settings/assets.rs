@@ -297,7 +297,12 @@ pub(crate) fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), 
     result
 }
 
-fn import_in(dir: &Path, table: &[Asset], file: &str, bytes: &[u8]) -> Result<Asset, String> {
+pub(crate) fn import_in(
+    dir: &Path,
+    table: &[Asset],
+    file: &str,
+    bytes: &[u8],
+) -> Result<Asset, String> {
     let sha256 = sha256_hex(bytes);
     if let Some(existing) = table.iter().find(|asset| asset.sha256 == sha256) {
         return Ok(existing.clone());

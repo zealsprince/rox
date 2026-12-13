@@ -73,6 +73,7 @@ mod analysis;
 mod appearance_page;
 mod application_page;
 mod audio_page;
+mod icon_editor;
 mod integrations_page;
 mod keymap_page;
 mod layout_page;
@@ -438,6 +439,7 @@ struct SettingsWindow {
     ffmpeg_path: Entity<InputState>,
     ffmpeg_test: Option<Result<String, String>>,
     program_folders: plugins_page::ProgramFolders,
+    icon_editor: icon_editor::IconEditor,
     addons_address: application_page::AddonsAddress,
     cjk_fonts_missing: bool,
     threshold_scrub: ScrubState,
@@ -877,6 +879,7 @@ impl SettingsWindow {
         });
         let program_folders =
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
+        let icon_editor = icon_editor::IconEditor::new(window, cx);
         let addons_address =
             application_page::AddonsAddress::new(&settings.addons_origin, window, cx);
 
@@ -1092,6 +1095,7 @@ impl SettingsWindow {
             ffmpeg_path,
             ffmpeg_test: None,
             program_folders,
+            icon_editor,
             addons_address,
             cjk_fonts_missing: false,
             threshold_scrub: ScrubState::default(),

@@ -433,6 +433,11 @@ const ICON_DIR: &str = "icons/";
 
 const REPLACED_ICONS: &str = "workspace-icons/";
 
+const PREVIEW_ICONS: &str = "icon-previews/";
+
+static PREVIEW_ICON_BYTES: LazyLock<RwLock<HashMap<String, Arc<[u8]>>>> =
+    LazyLock::new(Default::default);
+
 /// Never replaced: a workspace that redrew the warning or the unconfined mark could pass a risk
 /// off as something safe.
 const FIXED_ICONS: &[&str] = &[icons::ALERT, icons::SHIELD_OFF];
@@ -522,6 +527,27 @@ pub fn replace_icons(set: Vec<IconReplacement>) -> bool {
     *replaced = next;
 
     changed
+}
+
+/// The path the live look's replacement for `name` draws from, switch or no switch.
+pub fn replacement_path(name: &str) -> Option<SharedString> {
+    REPLACED.read().ok()?.paths.get(&icon_path(name)).cloned()
+}
+
+/// A path drawing `bytes` as an icon outside the live look, such as a workspace not yet applied.
+/// Only bytes already held to the icon rules come here. The path carries their hash, as
+/// [`plugin_icon`]'s does.
+pub fn icon_preview(sha256: &str, bytes: &[u8]) -> SharedString {
+    let stamp = sha256.get(..16).unwrap_or(sha256);
+    let path = format!("{PREVIEW_ICONS}{stamp}.svg");
+
+    if let Ok(mut previews) = PREVIEW_ICON_BYTES.write() {
+        previews
+            .entry(path.clone())
+            .or_insert_with(|| Arc::from(bytes));
+    }
+
+    path.into()
 }
 
 pub fn replaced_icons() -> usize {
@@ -648,6 +674,11 @@ impl AssetSource for Assets {
             let bytes = icons.and_then(|icons| icons.get(path).cloned());
             return Ok(bytes.map(|bytes| Cow::Owned(bytes.to_vec())));
         }
+        if path.starts_with(PREVIEW_ICONS) {
+            let previews = PREVIEW_ICON_BYTES.read().ok();
+            let bytes = previews.and_then(|previews| previews.get(path).cloned());
+            return Ok(bytes.map(|bytes| Cow::Owned(bytes.to_vec())));
+        }
         if path.starts_with(REPLACED_ICONS) {
             let replaced = REPLACED.read().ok();
             let bytes = replaced.and_then(|replaced| replaced.bytes.get(path).cloned());
@@ -748,7 +779,21 @@ mod tests {
 
         USE_WORKSPACE_ICONS.store(false, Ordering::Relaxed);
         assert_eq!(resolved(icons::PLAY), None);
+        assert_eq!(
+            replacement_path("play"),
+            Some(stamped.clone()),
+            "the editor still finds it"
+        );
         USE_WORKSPACE_ICONS.store(true, Ordering::Relaxed);
+        assert_eq!(replacement_path("pause"), None);
+
+        let preview = icon_preview("0123456789abcdef0123", b"<svg>preview</svg>");
+        assert!(preview.starts_with(PREVIEW_ICONS));
+        assert_eq!(resolved(&preview), None);
+        assert_eq!(
+            Assets.load(&preview).unwrap().as_deref(),
+            Some(&b"<svg>preview</svg>"[..])
+        );
 
         assert!(!replace_icons(vec![replacement(
             "play",

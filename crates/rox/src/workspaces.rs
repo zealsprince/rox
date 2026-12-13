@@ -376,6 +376,46 @@ pub struct ApplyCard {
     pub heavy: Option<SharedString>,
     pub weight: Vec<SharedString>,
     pub previews: Option<crate::previews::Set>,
+    pub icons: Vec<IconPair>,
+}
+
+/// A built-in icon and the path drawing what the workspace puts in its place.
+#[derive(Clone)]
+pub struct IconPair {
+    pub name: SharedString,
+    pub replacement: SharedString,
+}
+
+/// Read from the saved archive, or the app for a shipped look, and held to the icon rules again,
+/// since the card draws them before anything is applied.
+fn icon_pairs(archive: &Path, bundle: &WorkspaceBundle) -> Vec<IconPair> {
+    if bundle.icons.is_empty() {
+        return Vec::new();
+    }
+
+    let shipped = match archive.is_file() {
+        true => None,
+        false => shipped_bundle(&bundle.name).map(|(_, stem)| stem),
+    };
+    let read = |asset: &Asset| match &shipped {
+        Some(stem) => shipped_asset(stem, asset).map(Cow::into_owned),
+        None => read_archived(archive, asset),
+    };
+
+    bundle
+        .icons
+        .iter()
+        .filter_map(|(name, id)| {
+            let asset = bundle.assets.iter().find(|asset| asset.id == *id)?;
+            let bytes = read(asset).ok()?;
+            icons::check(name, asset, &bytes).ok()?;
+
+            Some(IconPair {
+                name: name.clone().into(),
+                replacement: assets::icon_preview(&asset.sha256, &bytes),
+            })
+        })
+        .collect()
 }
 
 fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
@@ -423,6 +463,7 @@ impl ApplyCard {
                 heavy: None,
                 weight: Vec::new(),
                 previews: None,
+                icons: Vec::new(),
             },
         }
     }
@@ -459,6 +500,7 @@ impl ApplyCard {
             heavy: heavy_line(bundle),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::heaviest(bundle)),
             previews: crate::previews::Set::of_workspace(dir, &bundle.name),
+            icons: icon_pairs(&file_of_in(dir, &bundle.name), bundle),
         }
     }
 

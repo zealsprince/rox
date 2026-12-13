@@ -152,6 +152,7 @@ impl SettingsWindow {
         PageBody::new()
             .section(self.workspaces_section(q, live, cx))
             .section(self.assets_section(q, cx))
+            .section(self.icons_section(q, cx))
     }
 
     fn workspaces_section(&self, q: &Query, live: bool, cx: &mut Context<Self>) -> Section {

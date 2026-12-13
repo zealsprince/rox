@@ -1652,6 +1652,18 @@ fn an_import_keeps_the_icons_that_pass_and_drops_the_rest() {
         .collect();
     assert_eq!(ids, ["play-shape"]);
 
+    let card = ApplyCard::of_in(&dir, &imported);
+    assert_eq!(card.icons.len(), 1, "the card counts what passed");
+    assert_eq!(card.icons[0].name, "play");
+    let drawn =
+        gpui::AssetSource::load(&rox_design::assets::Assets, &card.icons[0].replacement).unwrap();
+    assert_eq!(drawn.as_deref(), Some(square));
+
+    assert!(
+        apply_card(&imported).icons.is_empty(),
+        "nothing saved, nothing drawn"
+    );
+
     let _ = std::fs::remove_dir_all(&source);
     let _ = std::fs::remove_dir_all(&dir);
 }

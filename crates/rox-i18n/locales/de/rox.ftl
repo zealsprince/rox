@@ -2080,7 +2080,21 @@ settings-workspace-assets-kind-font = Schriften
 settings-workspace-assets-kind-image = Bilder
 settings-workspace-assets-reveal = Ordner zeigen
 settings-workspace-assets-too-many-fonts = Diese Arbeitsfläche hat schon so viele Schriften, wie rox lädt
-settings-workspace-assets-unknown-kind = Eine Arbeitsfläche kann Bilder und Schriften (TTF, OTF) enthalten
+settings-workspace-assets-unknown-kind = Eine Arbeitsfläche kann hier Bilder und Schriften (TTF, OTF) enthalten. Eine SVG kommt in den Abschnitt Symbole, anstelle eines eingebauten Symbols
+settings-workspace-icons-doesnt-parse = { $file } lässt sich nicht als SVG lesen
+settings-workspace-icons-embeds-image = { $file } bettet ein Bild ein, was ein Symbol nicht darf
+settings-workspace-icons-filter = Symbole filtern
+settings-workspace-icons-hint = Jedes eingebaute Symbol aus einer eigenen SVG zeichnen. Es bleibt beim aktiven Look, also nimmt Speichern oder Exportieren der Arbeitsfläche es mit
+settings-workspace-icons-none = Kein Symbolname enthält das
+settings-workspace-icons-not-replaceable = { $name } ist kein Symbol, das eine Arbeitsfläche ersetzen kann
+settings-workspace-icons-not-svg = { $file } ist keine .svg-Datei
+settings-workspace-icons-off = Arbeitsflächen-Symbole ist auf der Seite Darstellung aus, also zeichnet alles andere die eingebauten Symbole
+settings-workspace-icons-replace = Ersetzen
+settings-workspace-icons-replaced = Ersetzt
+settings-workspace-icons-reset = Zurücksetzen
+settings-workspace-icons-too-large = { $file } ist größer als { $kib } KiB
+settings-workspace-icons-unreadable = { $file } ließ sich nicht lesen: { $reason }
+settings-workspace-icons-unsaved = { $file } ließ sich nicht behalten: { $reason }
 settings-workspace-card-author = Autor
 settings-workspace-card-author-placeholder = Wer es gemacht hat
 settings-workspace-card-created = Erstellt { $date }
@@ -2126,6 +2140,7 @@ settings-workspace-role-size = Fenstergröße
 settings-workspace-section-assets = Dateien
 settings-workspace-section-composition = Aufbau
 settings-workspace-section-global-presets = Globale Vorlagen
+settings-workspace-section-icons = Symbole
 settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Panel-Vorlagen
 settings-workspace-section-workspaces = Arbeitsflächen
@@ -2296,6 +2311,10 @@ settings-workspace-previous = Das letzte Anwenden hat { $name } ersetzt. Er blei
 settings-workspace-previous-unnamed = Das letzte Anwenden hat einen Look ohne Namen ersetzt. Er bleibt bis zum nächsten erhalten.
 workspace-apply-screen-shader-named = Legt den Overlay-Shader { $name } über das ganze Fenster.
 workspace-apply-screen-shader-plain = Legt einen Overlay-Shader über das ganze Fenster.
+workspace-apply-icons = { $count ->
+    [one] Ersetzt ein eingebautes Symbol
+   *[other] Ersetzt { $count } eingebaute Symbole
+}
 workspace-apply-shader-count = { $count ->
    *[other] Enthält { $count } Shader: { $names }
 }

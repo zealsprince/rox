@@ -19,6 +19,9 @@ it at the id of an `svg` entry in the asset table, whose file sits in the same
 "icons": { "play": "play-shape" }
 ```
 
+Settings, Workspace, Icons sets these up in the app: Replace takes an `.svg`
+for one icon, Reset puts the built-in back, and the export below carries them.
+
 To add one: set up the workspace in the app, open Settings, Workspace, export
 it, then unpack the `.roxw`. Its `workspace.json` goes here under the
 workspace's name, and its `assets/` folder goes beside it as `<Name>/assets/`.

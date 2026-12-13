@@ -16,43 +16,74 @@ pub fn max() -> usize {
     design::replaceable_icons().count()
 }
 
+/// Why a file can't stand in for an icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    NotReplaceable { name: String },
+    NotSvg,
+    TooLarge { kib: u64 },
+    ReadsFiles,
+    DoesntParse(String),
+    Unreadable(String),
+    Unsaved(String),
+}
+
+impl Refusal {
+    /// The log line, naming the file.
+    pub fn describe(&self, file: &str) -> String {
+        match self {
+            Refusal::NotReplaceable { name } => {
+                format!("{name} isn't a built-in icon a workspace can replace")
+            }
+            Refusal::NotSvg => format!("{file} isn't an SVG"),
+            Refusal::TooLarge { kib } => format!("{file} is over {kib} KiB"),
+            Refusal::ReadsFiles => format!("{file} could read a file from disk"),
+            Refusal::DoesntParse(e) => format!("{file} doesn't parse: {e}"),
+            Refusal::Unreadable(e) => format!("couldn't read {file}: {e}"),
+            Refusal::Unsaved(e) => format!("couldn't keep {file}: {e}"),
+        }
+    }
+}
+
+fn too_large() -> Refusal {
+    Refusal::TooLarge {
+        kib: svg::MAX_BYTES / 1024,
+    }
+}
+
 pub fn check(name: &str, asset: &Asset, bytes: &[u8]) -> Result<(), String> {
+    checked(name, asset, bytes).map_err(|refusal| refusal.describe(&asset.file))
+}
+
+fn checked(name: &str, asset: &Asset, bytes: &[u8]) -> Result<(), Refusal> {
     named(name, asset)?;
 
     if bytes.len() as u64 > svg::MAX_BYTES {
-        return Err(format!(
-            "{} is over {} KiB",
-            asset.file,
-            svg::MAX_BYTES / 1024
-        ));
+        return Err(too_large());
     }
     if svg::reads_files(bytes) {
-        return Err(format!("{} could read a file from disk", asset.file));
+        return Err(Refusal::ReadsFiles);
     }
 
     // The renderer's own parser, so what passes here is what gpui will draw.
     usvg::Tree::from_data(bytes, &usvg::Options::default())
-        .map_err(|e| format!("{} doesn't parse: {e}", asset.file))?;
+        .map_err(|e| Refusal::DoesntParse(e.to_string()))?;
 
     Ok(())
 }
 
 /// The checks that need no bytes.
-fn named(name: &str, asset: &Asset) -> Result<(), String> {
+fn named(name: &str, asset: &Asset) -> Result<(), Refusal> {
     if !design::replaceable_icon(name) {
-        return Err(format!(
-            "{name} isn't a built-in icon a workspace can replace"
-        ));
+        return Err(Refusal::NotReplaceable {
+            name: name.to_string(),
+        });
     }
     if asset.kind != AssetKind::Svg || !svg::named_svg(&asset.file) {
-        return Err(format!("{} isn't an SVG", asset.file));
+        return Err(Refusal::NotSvg);
     }
     if asset.bytes > svg::MAX_BYTES {
-        return Err(format!(
-            "{} is over {} KiB",
-            asset.file,
-            svg::MAX_BYTES / 1024
-        ));
+        return Err(too_large());
     }
 
     Ok(())
@@ -87,7 +118,8 @@ fn keep_passing(
             return false;
         };
 
-        match named(name, asset).and_then(|()| passes(name, asset)) {
+        let named = named(name, asset).map_err(|refusal| refusal.describe(&asset.file));
+        match named.and_then(|()| passes(name, asset)) {
             Ok(()) => true,
             Err(e) => {
                 dropped.push(format!("leaving the {name} icon built in: {e}"));
@@ -124,7 +156,7 @@ fn live_in(
             .find(|asset| asset.id == *id)
             .ok_or_else(|| format!("no asset {id}"))
             .and_then(|asset| {
-                named(name, asset)?;
+                named(name, asset).map_err(|refusal| refusal.describe(&asset.file))?;
 
                 let bytes = read_capped(dir, asset)?;
                 check(name, asset, &bytes)?;
@@ -157,6 +189,129 @@ fn read_capped(dir: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
 
     Ok(bytes)
+}
+
+/// A file the user picked to stand in for an icon, read no further than one byte past the cap.
+pub fn read_svg(path: &Path) -> Result<Vec<u8>, Refusal> {
+    let file = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if !svg::named_svg(file) {
+        return Err(Refusal::NotSvg);
+    }
+
+    let unreadable = |e: std::io::Error| Refusal::Unreadable(e.to_string());
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(unreadable)?
+        .take(svg::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+
+    Ok(bytes)
+}
+
+/// Has `bytes` stand in for the live look's `name` icon. The checked bytes are the ones stored, so
+/// the file can't change between the check and the copy.
+pub fn replace(name: &str, file: &str, bytes: &[u8]) -> Result<(), Refusal> {
+    let mut bundle = live_bundle();
+    replace_in(&assets::dir(), &mut bundle, name, file, bytes)?;
+    commit(bundle);
+
+    Ok(())
+}
+
+/// Puts the live look's `name` icon back to the built-in. Says whether it was replaced.
+pub fn reset(name: &str) -> bool {
+    let mut bundle = live_bundle();
+    if !reset_in(&assets::dir(), &mut bundle, name) {
+        return false;
+    }
+    commit(bundle);
+
+    true
+}
+
+/// The asset table the store holds beside the look's icons.
+fn live_bundle() -> WorkspaceBundle {
+    WorkspaceBundle {
+        assets: assets::all(),
+        icons: crate::settings::Settings::load().look.bundle.icons,
+        ..WorkspaceBundle::default()
+    }
+}
+
+fn commit(bundle: WorkspaceBundle) {
+    let WorkspaceBundle {
+        assets: table,
+        icons,
+        ..
+    } = bundle;
+
+    assets::note(table.clone());
+    crate::settings::Settings::update(move |s| {
+        s.look.bundle.assets = table;
+        s.look.bundle.icons = icons;
+    });
+}
+
+fn replace_in(
+    dir: &Path,
+    bundle: &mut WorkspaceBundle,
+    name: &str,
+    file: &str,
+    bytes: &[u8],
+) -> Result<(), Refusal> {
+    let offered = Asset {
+        id: String::new(),
+        file: file.to_string(),
+        kind: AssetKind::Svg,
+        sha256: String::new(),
+        bytes: bytes.len() as u64,
+    };
+    checked(name, &offered, bytes)?;
+
+    let asset = assets::import_in(dir, &bundle.assets, file, bytes).map_err(Refusal::Unsaved)?;
+    // The same bytes already held as an image would come back as that image.
+    if asset.kind != AssetKind::Svg {
+        return Err(Refusal::NotSvg);
+    }
+
+    if !bundle.assets.contains(&asset) {
+        bundle.assets.push(asset.clone());
+    }
+    bundle.icons.insert(name.to_string(), asset.id);
+    drop_unused(dir, bundle);
+
+    Ok(())
+}
+
+fn reset_in(dir: &Path, bundle: &mut WorkspaceBundle, name: &str) -> bool {
+    if bundle.icons.remove(name).is_none() {
+        return false;
+    }
+    drop_unused(dir, bundle);
+
+    true
+}
+
+/// Two icons can share one file, so an SVG goes only once nothing names it.
+fn drop_unused(dir: &Path, bundle: &mut WorkspaceBundle) {
+    let icons = &bundle.icons;
+
+    bundle.assets.retain(|asset| {
+        let used = asset.kind != AssetKind::Svg || icons.values().any(|id| *id == asset.id);
+        if !used
+            && let Some(path) = assets::path_in(dir, asset)
+            && let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("workspace icons: removing {}: {e}", path.display());
+        }
+
+        used
+    });
 }
 
 #[cfg(test)]
@@ -357,6 +512,124 @@ mod tests {
             other.look.bundle.icons.is_empty(),
             "a look without them swaps them out"
         );
+    }
+
+    const DISC: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>"#;
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_editor_replaces_an_icon_and_resets_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("assets");
+        let mut bundle = WorkspaceBundle::default();
+
+        replace_in(&dir, &mut bundle, "play", "My Play.svg", SQUARE).unwrap();
+        let first = bundle.icons["play"].clone();
+        assert_eq!(bundle.assets.len(), 1);
+        assert_eq!(bundle.assets[0].kind, AssetKind::Svg);
+        assert_eq!(files(&dir), ["my-play.svg"]);
+
+        replace_in(&dir, &mut bundle, "play", "disc.svg", DISC).unwrap();
+        assert_ne!(bundle.icons["play"], first);
+        assert_eq!(files(&dir), ["disc.svg"], "the file nothing names goes");
+
+        replace_in(&dir, &mut bundle, "pause", "disc copy.svg", DISC).unwrap();
+        assert_eq!(
+            bundle.icons["pause"], bundle.icons["play"],
+            "same bytes, one file"
+        );
+        assert_eq!(bundle.assets.len(), 1);
+
+        assert!(reset_in(&dir, &mut bundle, "play"));
+        assert_eq!(files(&dir), ["disc.svg"], "pause still draws it");
+
+        assert!(reset_in(&dir, &mut bundle, "pause"));
+        assert!(bundle.icons.is_empty());
+        assert!(bundle.assets.is_empty());
+        assert!(files(&dir).is_empty());
+
+        assert!(!reset_in(&dir, &mut bundle, "pause"), "nothing to reset");
+    }
+
+    #[test]
+    fn the_editor_keeps_nothing_it_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("assets");
+        let mut bundle = WorkspaceBundle::default();
+        bundle.assets.push(Asset {
+            id: "frame".to_string(),
+            file: "frame.png".to_string(),
+            kind: AssetKind::Image,
+            ..Asset::default()
+        });
+        let before = bundle.clone();
+
+        let mut big = SQUARE.to_vec();
+        big.extend(std::iter::repeat_n(b' ', svg::MAX_BYTES as usize));
+        let cases: [(&str, &str, &[u8], Refusal); 5] = [
+            (
+                "triangle-alert",
+                "a.svg",
+                SQUARE,
+                Refusal::NotReplaceable {
+                    name: "triangle-alert".to_string(),
+                },
+            ),
+            ("play", "a.png", SQUARE, Refusal::NotSvg),
+            ("play", "a.svg", &big, too_large()),
+            (
+                "play",
+                "a.svg",
+                br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/passwd"/></svg>"#,
+                Refusal::ReadsFiles,
+            ),
+            (
+                "play",
+                "a.svg",
+                b"<svg",
+                Refusal::DoesntParse(String::new()),
+            ),
+        ];
+
+        for (name, file, bytes, want) in cases {
+            let got = replace_in(&dir, &mut bundle, name, file, bytes).unwrap_err();
+            match want {
+                Refusal::DoesntParse(_) => assert!(matches!(got, Refusal::DoesntParse(_))),
+                want => assert_eq!(got, want),
+            }
+        }
+
+        assert_eq!(bundle.assets, before.assets);
+        assert_eq!(bundle.icons, before.icons);
+        assert!(files(&dir).is_empty());
+    }
+
+    #[test]
+    fn a_picked_file_is_read_only_as_far_as_the_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let png = tmp.path().join("play.png");
+        let big = tmp.path().join("Big.SVG");
+        std::fs::write(&png, SQUARE).unwrap();
+        std::fs::write(&big, vec![b' '; svg::MAX_BYTES as usize * 2]).unwrap();
+
+        assert_eq!(read_svg(&png), Err(Refusal::NotSvg));
+        assert_eq!(read_svg(&big).unwrap().len() as u64, svg::MAX_BYTES + 1);
+        assert!(matches!(
+            read_svg(&tmp.path().join("gone.svg")),
+            Err(Refusal::Unreadable(_))
+        ));
     }
 
     #[test]

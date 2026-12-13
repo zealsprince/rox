@@ -14,7 +14,7 @@ use rox_design::{palette, tokens};
 use rox_panel_kit::ui::{self as settings_ui, Seg, chord, kbd_line};
 use rox_plugins::shown::{DESCRIPTION_MAX, plain};
 
-use crate::workspaces::ApplyCard;
+use crate::workspaces::{ApplyCard, IconPair};
 
 pub(crate) const WIDTH: f32 = 440.;
 
@@ -26,6 +26,9 @@ const FOLD_LINES: usize = 4;
 const FOLD_HIDES_AT_LEAST: usize = 3;
 const FOLD_GUESS_CHARS: usize = 64;
 const DESCRIPTION_OPEN_H: f32 = 160.;
+
+const ICON_PAIRS_SHOWN: usize = 8;
+const ICON_PAIR_W: f32 = 92.;
 
 pub(crate) struct Head {
     pub(crate) icon: &'static str,
@@ -569,6 +572,15 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
             .iter()
             .map(|weight| line(icons::GAUGE, weight.clone())),
     );
+    if !card.icons.is_empty() {
+        rows.push(said(
+            icons::IMAGE,
+            IconPairs {
+                pairs: card.icons.clone(),
+                key: format!("apply-icons-{}", card.name).into(),
+            },
+        ));
+    }
 
     rows.extend(card.screen_shader.clone().map(|screen| {
         said(
@@ -616,6 +628,113 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
         format!("apply-{}", card.name),
         rows,
     )
+}
+
+pub(crate) fn icons_line(count: usize) -> SharedString {
+    rox_i18n::t!("workspace-apply-icons", count = count as u64)
+}
+
+/// Each built-in icon beside what the workspace draws in its place. The card sits inside the
+/// dialog's built-in scope, so the left one is always rox's own.
+#[derive(IntoElement)]
+struct IconPairs {
+    pairs: Vec<IconPair>,
+    key: SharedString,
+}
+
+impl RenderOnce for IconPairs {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = window.use_keyed_state(self.key, cx, |_, _| false);
+        let shown = *open.read(cx);
+
+        let folds = self.pairs.len() > ICON_PAIRS_SHOWN;
+        let drawn = match shown || !folds {
+            true => self.pairs.len(),
+            false => ICON_PAIRS_SHOWN,
+        };
+
+        let toggle = folds.then(|| {
+            settings_ui::small_button(
+                match shown {
+                    true => rox_i18n::t!("settings-plugins-card-less"),
+                    false => rox_i18n::t!("settings-plugins-card-more"),
+                },
+                match shown {
+                    true => icons::CHEVRON_UP,
+                    false => icons::CHEVRON_DOWN,
+                },
+                false,
+                move |_, _, cx| {
+                    open.update(cx, |open, cx| {
+                        *open = !*open;
+                        cx.notify();
+                    })
+                },
+            )
+            .keyed("package-card-icons")
+        });
+
+        let pair = |pair: &IconPair| {
+            let glyph = |path: SharedString| {
+                svg()
+                    .path(path)
+                    .size(px(ICON + 2.))
+                    .flex_none()
+                    .text_color(palette::text_bright())
+            };
+
+            div()
+                .w(px(ICON_PAIR_W))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .py(tokens::SPACE_XS)
+                .rounded(tokens::RADIUS)
+                .bg(surface())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_XS)
+                        .child(glyph(rox_design::assets::icon_path(&pair.name).into()))
+                        .child(
+                            svg()
+                                .path(icons::ARROW_RIGHT)
+                                .size(px(10.))
+                                .text_color(palette::text_muted()),
+                        )
+                        .child(glyph(pair.replacement.clone())),
+                )
+                .child(
+                    div()
+                        .max_w_full()
+                        .px(tokens::SPACE_XS)
+                        .truncate()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(pair.name.clone()),
+                )
+        };
+
+        div()
+            .debug_selector(|| "package-card-icons".into())
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(tokens::SPACE_XS)
+            .child(words(icons_line(self.pairs.len())))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(tokens::SPACE_XS)
+                    .children(self.pairs.iter().take(drawn).map(pair)),
+            )
+            .children(toggle)
+    }
 }
 
 fn place_head(card: &crate::objects::PlaceCard) -> Head {

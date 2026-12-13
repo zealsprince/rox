@@ -2034,7 +2034,21 @@ settings-workspace-assets-kind-font = 字体
 settings-workspace-assets-kind-image = 图片
 settings-workspace-assets-reveal = 显示文件夹
 settings-workspace-assets-too-many-fonts = 这个工作区的字体已经达到 rox 能加载的数量
-settings-workspace-assets-unknown-kind = 工作区可以包含图片和字体（TTF、OTF）
+settings-workspace-assets-unknown-kind = 这里可以包含图片和字体（TTF、OTF）。SVG 放在图标部分，用来替换内置图标
+settings-workspace-icons-doesnt-parse = { $file } 无法作为 SVG 读取
+settings-workspace-icons-embeds-image = { $file } 嵌入了图像，而图标不能这样做
+settings-workspace-icons-filter = 筛选图标
+settings-workspace-icons-hint = 用你自己的 SVG 绘制任意内置图标。它随当前外观保存，所以保存或导出工作区时会一起带上
+settings-workspace-icons-none = 没有图标名称包含这些内容
+settings-workspace-icons-not-replaceable = { $name } 不是工作区可以替换的图标
+settings-workspace-icons-not-svg = { $file } 不是 .svg 文件
+settings-workspace-icons-off = 外观页面中的工作区图标已关闭，所以其他地方都使用内置图标
+settings-workspace-icons-replace = 替换
+settings-workspace-icons-replaced = 已替换
+settings-workspace-icons-reset = 还原
+settings-workspace-icons-too-large = { $file } 超过 { $kib } KiB
+settings-workspace-icons-unreadable = 无法读取 { $file }：{ $reason }
+settings-workspace-icons-unsaved = 无法保存 { $file }：{ $reason }
 settings-workspace-card-author = 作者
 settings-workspace-card-author-placeholder = 谁做的
 settings-workspace-card-created = 创建于 { $date }
@@ -2080,6 +2094,7 @@ settings-workspace-role-size = 窗口大小
 settings-workspace-section-assets = 文件
 settings-workspace-section-composition = 构成
 settings-workspace-section-global-presets = 全局预设
+settings-workspace-section-icons = 图标
 settings-workspace-section-layouts = 布局
 settings-workspace-section-panel-presets = 面板预设
 settings-workspace-section-workspaces = 工作区
@@ -2250,6 +2265,9 @@ settings-workspace-previous = 上一次应用替换了“{ $name }”。它会�
 settings-workspace-previous-unnamed = 上一次应用替换了一个未命名的外观。它会保留到下一次应用。
 workspace-apply-screen-shader-named = 会在整个窗口上应用 { $name } 覆盖着色器。
 workspace-apply-screen-shader-plain = 会在整个窗口上应用一个覆盖着色器。
+workspace-apply-icons = { $count ->
+   *[other] 替换 { $count } 个内置图标
+}
 workspace-apply-shader-count = { $count ->
    *[other] 包含 { $count } 个着色器：{ $names }
 }

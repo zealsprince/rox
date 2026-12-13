@@ -1617,7 +1617,7 @@
                                                 "anchor": "bottom",
                                                 "position": [
                                                   0.0,
-                                                  -32.0,
+                                                  0.0,
                                                   0.0
                                                 ],
                                                 "size": [
@@ -1672,6 +1672,7 @@
                                                                 "fade_lines": false,
                                                                 "word_by_word": false,
                                                                 "one_line": true,
+                                                                "valign": "bottom",
                                                                 "wrap_lines": true,
                                                                 "intro_rest": false,
                                                                 "gap_rest": false,

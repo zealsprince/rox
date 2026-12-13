@@ -23,7 +23,7 @@ use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
 use crate::panel::{
     self, Align, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
-    align_rows, items, justify,
+    VAlign, align_rows, items, justify, justify_v, valign_rows,
 };
 use crate::panel_settings;
 use crate::providers;
@@ -133,6 +133,8 @@ pub struct LyricsConfig {
     pub word_dim: f32,
     pub hide_upcoming: bool,
     pub one_line: bool,
+    /// Where One Line at a Time puts its line in a box taller than it.
+    pub valign: VAlign,
     pub wrap_lines: bool,
     pub intro_rest: bool,
     pub gap_rest: bool,
@@ -165,6 +167,7 @@ impl Default for LyricsConfig {
             word_dim: 0.6,
             hide_upcoming: false,
             one_line: false,
+            valign: VAlign::default(),
             wrap_lines: true,
             intro_rest: false,
             gap_rest: false,
@@ -758,6 +761,7 @@ impl PanelSettings for LyricsPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let rest_on = self.config.intro_rest || self.config.gap_rest;
+        let (one_line, valign) = (self.config.one_line, self.config.valign);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
                 rows,
@@ -880,6 +884,17 @@ impl PanelSettings for LyricsPanel {
                     cx,
                 ),
             )
+            .when(one_line, |rows| {
+                valign_rows(
+                    rows,
+                    valign,
+                    |this: &mut Self, valign, cx| {
+                        this.config.valign = valign;
+                        cx.notify();
+                    },
+                    cx,
+                )
+            })
             .keyed(
                 "lyrics-wrap-lines",
                 &["wrap", "line breaks"],
@@ -1662,21 +1677,12 @@ impl LyricsPanel {
                 _ => None,
             };
 
-            div()
-                .size_full()
-                .relative()
-                .flex()
-                .flex_col()
-                .justify_center()
+            let valign = self.config.valign;
+            justify_v(div().size_full().relative().flex().flex_col(), valign)
                 .overflow_hidden()
                 .when_some(leaving, |d, rows| {
                     d.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .justify_center()
+                        justify_v(div().absolute().size_full().flex().flex_col(), valign)
                             .top(-travel * p)
                             .opacity(1.0 - p)
                             .children(rows),
@@ -2070,7 +2076,13 @@ impl LyricsPanel {
         if self.config.one_line {
             // No clock to pick a line by, so this face holds only what Title on Unsynced asks for.
             let title = self.config.show_title.then(|| self.track_name(key, cx));
-            return justify(div().size_full().flex().items_center(), align)
+            let row = div().size_full().flex();
+            let row = match self.config.valign {
+                VAlign::Top => row.items_start(),
+                VAlign::Middle => row.items_center(),
+                VAlign::Bottom => row.items_end(),
+            };
+            return justify(row, align)
                 .px(tokens::SPACE_MD)
                 .text_size(px(font))
                 .text_color(palette::text_bright())
@@ -2363,6 +2375,15 @@ mod tests {
         let old = rox_dock::PanelInfo::panel(serde_json::json!({ "bold": true }));
         let back: LyricsConfig = panel::config_from_info(&old);
         assert!(back.bold && !back.one_line);
+        assert!(
+            back.valign == VAlign::Middle,
+            "a saved panel keeps its centred line"
+        );
+
+        let low =
+            rox_dock::PanelInfo::panel(serde_json::json!({ "one_line": true, "valign": "bottom" }));
+        let back: LyricsConfig = panel::config_from_info(&low);
+        assert!(back.valign == VAlign::Bottom);
     }
 
     #[test]

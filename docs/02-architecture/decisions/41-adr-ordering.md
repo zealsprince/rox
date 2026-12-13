@@ -468,3 +468,30 @@ a question mark otherwise. Filtering still goes by the tracks the value counts.
 Trade: a name some units share, an album two artists made, shows the figure of the one
 placed first. The other's figure is in no row, so the column reads in order and the
 number belongs to one of the units behind the name.
+
+**Amended 2026-12-13: the source browser sorts each place through the control.** ADR 30's
+amendment of the same day lets a plugin's place be sorted by its service. Andrew's answers
+for the panel were orders "Per place, remembered (Recommended)", the last 24 places; saved
+orders "Not listed there (Recommended)" where one of their keys can't run, with that filter
+in the shared control so History gets it too; "As Listed (Recommended)" as the first row,
+the service's own order; the column headings kept; the 1,000-row cap and its note unchanged
+when the service takes nothing; and "Both, own fields in the list too". Plays, last played
+and date added are offered "Only where answerable (Recommended)".
+
+The control's list takes an offer from its panel: a first row that keeps the place as
+listed, the keys the place can be sorted by, and the place's own fields. A pick in such a
+list spells base order out as its keys, since base order there is As Listed. A list with
+no offer is the one every other panel has. Saved orders show only where every key of them
+can run, in every list, so History's never-played list drops a saved order led by plays.
+
+Decided in the build, each open to Andrew: a key is answerable where the place offers it or
+where rox holds a value for it on a loaded row, so Plays can join the list once a played
+track loads. A remembered order after a restart is asked for twice and shown once, the first
+answer held while rox learns what the place takes. Home and the library's own pages keep no
+order and show no button. A later page that applied other levels than the first lists the
+place again, once. A node played without opening it plays as listed, since sending its order
+would change how the services list a whole node.
+
+Trade: with some levels applied by the service, rox sorts only within runs of rows it reads
+as tied under them. Its reading folds case, so two names the service ordered by case alone
+can swap under the next level. The last loaded run can reorder as its remaining rows land.

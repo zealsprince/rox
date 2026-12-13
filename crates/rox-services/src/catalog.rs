@@ -384,6 +384,16 @@ struct WatchSummary {
     renamed: usize,
 }
 
+/// A track's listens, when it was added and its rating, as the library holds them. Never
+/// played reads 0 plays and 0 for the latest listen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub plays: u32,
+    pub last_played: u32,
+    pub added: i64,
+    pub rating: u8,
+}
+
 pub struct Library {
     db_path: PathBuf,
     conn: Option<Connection>,
@@ -2722,6 +2732,27 @@ impl Library {
             .filter_map(|&id| {
                 let row = *self.row_by_id.get(&id)? as usize;
                 Some((id, projection.rating[row].load(Ordering::Relaxed)))
+            })
+            .collect()
+    }
+
+    /// What the library holds of each of `ids` it has a row for.
+    pub fn heard_for(&self, ids: &[i64]) -> HashMap<i64, Heard> {
+        let Some(projection) = &self.projection else {
+            return HashMap::new();
+        };
+
+        ids.iter()
+            .filter_map(|&id| {
+                let row = *self.row_by_id.get(&id)? as usize;
+                let heard = Heard {
+                    plays: projection.plays[row].load(Ordering::Relaxed),
+                    last_played: projection.last_played[row].load(Ordering::Relaxed),
+                    added: projection.added[row],
+                    rating: projection.rating[row].load(Ordering::Relaxed),
+                };
+
+                Some((id, heard))
             })
             .collect()
     }

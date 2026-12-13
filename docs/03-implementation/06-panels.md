@@ -380,6 +380,40 @@ with songs, or the whole library when none has any. `folder_head` sorts through
 `sorted_songs` and names each song or cue image once by its file name. The tree reads it
 again when the cursor, the playing track or its rows change.
 
+The source browser keeps an order for each place it lists, a node's listing or a search
+in one view, under `orders` in its config: the source, the node or the search text, the
+view, and the order's levels as the plugin wire spells them
+(`crates/rox-panels/src/source_browser/ordering.rs`). It remembers the last 24 places
+sorted, the oldest going first, and As Listed forgets a place. An entry this build can't
+read is dropped alone. The button sits in the panel's header row before the Library
+toggle, with its own `OrderControl` opened through `order::place_button`, which has no
+foot and no preview. Its list comes from `order::Offer`: As Listed first, the service's
+own order, then the track choices whose every key the place can be sorted by, then the
+place's fields under a Fields label, then the saved orders of tracks whose every key it
+can be sorted by. A key counts where the place's first page offers it or where rox holds
+a value for it on a loaded row: the tags for any track, and plays, last played and date
+added for a track the library has a row of (`Library::heard_for`). A field's heading and
+the field's row in the list are one state. A heading click sorts by that field alone,
+counts, percents and dates largest first, and a click on the heading in use goes back to
+As Listed. Home, the root with Show Home on, and the library's own pages keep no order and
+show no button, and their headings sort what's loaded as before. Apply to All doesn't
+reach the panel, since `orders::reordered` doesn't name it.
+
+A place with a remembered order is asked for with it. The services send the levels the
+place's first page said it takes (`plugins::sorting`), and the page says which levels the
+service applied. rox sorts the rest itself. With nothing applied it sorts the whole of
+each section, reading on up to `SORT_CAP` rows with the capped note, as a heading sort
+always has. With some levels applied it sorts only within runs of rows that tie under
+those levels, so rows the service put apart stay apart, and a run cut off at the end of
+what's loaded is sorted again as more of it lands (`ordering::finished`). A row with
+nothing under a level goes last whichever way the level runs. After a restart rox
+doesn't know what a place takes, so its first page comes back unsorted: the panel holds
+it, asks again with the order and shows the second answer, or the held page with the
+failure if the second ask fails (`Listing::short`). A later page that says it applied
+other levels than the first page did lists the place again from the top. A second drift
+on the same place sorts the whole place in rox from then on. Playing a node that isn't
+open plays it as listed (`plugins::node_tracks` sends no order).
+
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
 by hand, a list of names, kept in `saved_orders` in settings.json

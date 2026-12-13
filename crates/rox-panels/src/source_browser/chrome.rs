@@ -1,7 +1,7 @@
 use super::*;
 
 impl SourceBrowserPanel {
-    pub(super) fn body(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let root = div()
             .size_full()
             .flex()
@@ -91,7 +91,8 @@ impl SourceBrowserPanel {
                 }
             }));
 
-        root.child(self.header(cx)).child(self.loading_veil(view))
+        root.child(self.header(window, cx))
+            .child(self.loading_veil(view))
     }
 
     fn loading_veil(&self, view: Div) -> Div {
@@ -137,7 +138,9 @@ impl SourceBrowserPanel {
         )
     }
 
-    fn header(&mut self, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let order = self.order_button(window, cx);
+
         div()
             .flex_none()
             .flex()
@@ -155,7 +158,26 @@ impl SourceBrowserPanel {
                     .min_w_0()
                     .child(self.search.update(cx, |search, cx| search.element(cx))),
             )
+            .children(order)
             .child(self.library_toggle(cx))
+    }
+
+    /// The order control, on a place the panel keeps an order for.
+    fn order_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.holds_order(&self.listing.place) {
+            return None;
+        }
+
+        let (order, field) = ordering::shown(&self.listing.order);
+
+        Some(rox_panel_api::order::place_button(
+            &self.order_control,
+            order,
+            field,
+            |this: &mut Self, picked, cx| this.picked_order(picked, cx),
+            window,
+            cx,
+        ))
     }
 
     fn library_toggle(&self, cx: &mut Context<Self>) -> SmallButton {
@@ -268,13 +290,29 @@ impl SourceBrowserPanel {
             return None;
         }
 
-        let capped = self.listing.sort.is_some()
+        let capped = self.listing.sorts_all_here()
             && self.listing.unread()
             && self.listing.entries.len() >= SORT_CAP;
 
+        let sorted_by = match self.listing.order.first() {
+            Some(SortLevel {
+                by: SortBy::Field(id),
+                ..
+            }) if self.listing.order.len() == 1 => Some(id.as_str()),
+
+            _ => None,
+        };
+
         let headings = self.listing.fields.iter().enumerate().map(|(ix, field)| {
-            let on = self.listing.sort.as_deref() == Some(field.id.as_str());
-            let next = (!on).then(|| field.id.clone());
+            let on = sorted_by == Some(field.id.as_str());
+            let next = match on {
+                true => Vec::new(),
+
+                false => vec![SortLevel {
+                    by: SortBy::Field(field.id.clone()),
+                    descending: ordering::descends(field.kind),
+                }],
+            };
 
             div()
                 .id(("source-field", ix))
@@ -290,7 +328,7 @@ impl SourceBrowserPanel {
                 })
                 .hover(|heading| heading.text_color(palette::text_bright()))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                    this.sort_by(next.clone(), cx)
+                    this.sort_place(next.clone(), cx)
                 }))
                 .child(SharedString::from(field.label.clone()))
         });

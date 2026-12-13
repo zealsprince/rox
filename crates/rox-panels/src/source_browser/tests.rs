@@ -36,6 +36,19 @@ fn page(ids: &[&str], cursor: Option<&str>) -> Page {
     }
 }
 
+fn rows_of(listing: &Listing) -> Vec<ordering::Row<'_>> {
+    listing
+        .entries
+        .iter()
+        .zip(&listing.values)
+        .map(|(entry, values)| ordering::Row {
+            entry,
+            values,
+            heard: None,
+        })
+        .collect()
+}
+
 fn at(id: &str) -> Place {
     Place {
         trail: vec![Crumb {
@@ -145,8 +158,15 @@ fn a_sort_keeps_values_with_their_rows_and_rows_under_their_heading() {
         }),
     );
 
-    listing.sort = Some("pop".into());
-    listing.apply_sort();
+    listing.order = vec![SortLevel {
+        by: SortBy::Field("pop".into()),
+        descending: true,
+    }];
+    let order = {
+        let rows = rows_of(&listing);
+        ordering::finished(&rows, &listing.applied, listing.rest())
+    };
+    listing.reorder(order);
 
     assert_eq!(ids(&listing), ["Albums", "c", "a", "b", "Tracks", "y", "x"]);
     assert_eq!(listing.values[1], pop(90.), "a value moves with its row");
@@ -518,4 +538,236 @@ fn a_library_page_owed_from_the_open_goes_again_once_the_library_lands() {
         !goes_again(false, false, true),
         "a plugin page never reads the library"
     );
+}
+
+fn track(key: &str, artist: &str, album: &str) -> Entry {
+    Entry::Track(PluginTrack {
+        key: key.to_string(),
+        title: key.to_string(),
+        artist: artist.to_string(),
+        album: album.to_string(),
+        ..PluginTrack::default()
+    })
+}
+
+fn key(name: SortName, descending: bool) -> SortLevel {
+    SortLevel {
+        by: SortBy::Key(name),
+        descending,
+    }
+}
+
+use rox_services::catalog::Heard;
+use rox_services::plugins::SortName;
+
+#[test]
+fn a_place_remembers_its_order_and_the_oldest_of_too_many_goes() {
+    let mut orders = Vec::new();
+    let by_artist = vec![key(SortName::Artist, false)];
+
+    ordering::remember(&mut orders, "tones", &at("liked"), by_artist.clone());
+    assert_eq!(ordering::recall(&orders, "tones", &at("liked")), by_artist);
+    assert!(ordering::recall(&orders, "other", &at("liked")).is_empty());
+
+    let mut albums = at("liked");
+    albums.view = Some("albums".into());
+    assert!(
+        ordering::recall(&orders, "tones", &albums).is_empty(),
+        "another view is another place"
+    );
+
+    for n in 0..ordering::REMEMBERED_PLACES {
+        ordering::remember(&mut orders, "tones", &at(&n.to_string()), by_artist.clone());
+    }
+    assert_eq!(orders.len(), ordering::REMEMBERED_PLACES);
+    assert!(ordering::recall(&orders, "tones", &at("liked")).is_empty());
+    assert_eq!(ordering::recall(&orders, "tones", &at("0")), by_artist);
+
+    ordering::remember(&mut orders, "tones", &at("0"), Vec::new());
+    assert!(
+        ordering::recall(&orders, "tones", &at("0")).is_empty(),
+        "as listed forgets the place"
+    );
+}
+
+#[test]
+fn a_remembered_order_this_build_cant_read_costs_only_itself() {
+    let config: SourceBrowserConfig = serde_json::from_value(serde_json::json!({
+        "source": "plugin:tones",
+        "orders": [
+            {"source": "plugin:tones", "node": "a", "order": [{"key": "artist"}]},
+            {"source": "plugin:tones", "node": "b", "order": [{"key": "mood"}]},
+        ],
+    }))
+    .unwrap();
+
+    assert_eq!(config.source, "plugin:tones");
+    assert_eq!(config.orders.len(), 1);
+    assert_eq!(
+        ordering::recall(&config.orders, "plugin:tones", &at("a")),
+        [key(SortName::Artist, false)]
+    );
+
+    let plain = serde_json::to_value(SourceBrowserConfig::default()).unwrap();
+    assert!(plain.get("orders").is_none());
+}
+
+#[test]
+fn the_control_shows_keys_as_an_order_and_a_field_on_its_own() {
+    let levels = vec![key(SortName::Plays, true), key(SortName::Title, false)];
+    let (order, field) = ordering::shown(&levels);
+    assert_eq!(ordering::levels_of(&order), levels);
+    assert_eq!(field, None);
+
+    let on_field = vec![SortLevel {
+        by: SortBy::Field("pop".into()),
+        descending: true,
+    }];
+    assert_eq!(
+        ordering::shown(&on_field),
+        (
+            rox_library::order::Order::default(),
+            Some(("pop".into(), true))
+        )
+    );
+}
+
+#[test]
+fn rows_the_service_sorted_apart_stay_apart_and_runs_that_tie_are_finished() {
+    let mut listing = Listing {
+        entries: vec![
+            track("b2", "B", "Two"),
+            track("b1", "B", "One"),
+            track("a2", "a", "Two"),
+            track("a1", "a", "One"),
+            track("c1", "C", "One"),
+        ],
+        values: vec![Values::new(); 5],
+        order: vec![key(SortName::Artist, true), key(SortName::Album, false)],
+        applied: vec![key(SortName::Artist, true)],
+        ..Listing::default()
+    };
+
+    let order = {
+        let rows = rows_of(&listing);
+        ordering::finished(&rows, &listing.applied, listing.rest())
+    };
+    listing.reorder(order);
+
+    assert_eq!(
+        ids(&listing),
+        ["b1", "b2", "a1", "a2", "c1"],
+        "the service's artist order stands even where rox would sort it otherwise"
+    );
+}
+
+#[test]
+fn listens_are_keys_only_where_rox_holds_one() {
+    let entries = [track("x", "A", ""), track("y", "B", "")];
+    let values = [Values::new(), Values::new()];
+    let played = Heard {
+        plays: 3,
+        last_played: 1_700_000_000,
+        added: 1_600_000_000,
+        rating: 0,
+    };
+
+    fn rows<'a>(
+        entries: &'a [Entry],
+        values: &'a [Values],
+        heard: [Option<&'a Heard>; 2],
+    ) -> Vec<ordering::Row<'a>> {
+        entries
+            .iter()
+            .zip(values)
+            .zip(heard)
+            .map(|((entry, values), heard)| ordering::Row {
+                entry,
+                values,
+                heard,
+            })
+            .collect()
+    }
+
+    let unheard = ordering::answerable(&rows(&entries, &values, [None, None]));
+    assert!(unheard.contains(&SortName::Artist));
+    assert!(unheard.contains(&SortName::Title));
+    assert!(!unheard.contains(&SortName::Plays));
+    assert!(!unheard.contains(&SortName::Album), "no row has an album");
+
+    let heard = rows(&entries, &values, [None, Some(&played)]);
+    let answerable = ordering::answerable(&heard);
+    assert!(answerable.contains(&SortName::Plays));
+    assert!(answerable.contains(&SortName::LastPlayed));
+    assert!(answerable.contains(&SortName::Added));
+
+    let by_plays = ordering::finished(&heard, &[], &[key(SortName::Plays, false)]);
+    assert_eq!(by_plays, [1, 0], "a row never played goes last");
+}
+
+#[test]
+fn a_place_asks_again_when_rox_sent_less_than_it_takes() {
+    let mut listing = Listing::default();
+    let order = vec![key(SortName::Artist, false), key(SortName::Title, false)];
+    let takes = Sortable {
+        keys: vec![SortName::Artist],
+        fields: Vec::new(),
+    };
+
+    let first = listing.begin_sorted(Some(at("liked")), order.clone(), false);
+    let unsorted = Page {
+        sortable: takes.clone(),
+        ..page(&["a"], None)
+    };
+    assert!(listing.short(first, &unsorted));
+
+    let again = listing.begin_sorted(Some(at("liked")), order.clone(), true);
+    assert!(
+        !listing.short(again, &unsorted),
+        "a second ask lands whatever it got"
+    );
+
+    let sorted = Page {
+        sortable: takes,
+        sorted: vec![key(SortName::Artist, false)],
+        ..page(&["a"], None)
+    };
+    let fresh = listing.begin_sorted(Some(at("liked")), order, false);
+    assert!(!listing.short(fresh, &sorted));
+
+    let plain = listing.begin_sorted(Some(at("liked")), Vec::new(), false);
+    assert!(!listing.short(plain, &unsorted), "as listed asks once");
+}
+
+#[test]
+fn a_later_page_sorted_otherwise_lists_the_place_again_once() {
+    let mut listing = Listing::default();
+    let by_artist = vec![key(SortName::Artist, false)];
+
+    let first = listing.begin_sorted(Some(at("liked")), by_artist.clone(), false);
+    listing.land(
+        first,
+        Ok(Page {
+            sorted: by_artist.clone(),
+            ..page(&["a"], Some("2"))
+        }),
+    );
+    assert_eq!(listing.applied, by_artist);
+    assert_eq!(listing.order, by_artist);
+
+    let next = listing.begin(None);
+    assert_eq!(
+        listing.land(next, Ok(page(&["b"], Some("3")))),
+        Landed::Drifted
+    );
+    assert_eq!(ids(&listing), ["a"], "the drifted page isn't shown");
+
+    listing.drifted = true;
+    let next = listing.begin(None);
+    assert_eq!(listing.land(next, Ok(page(&["b"], None))), Landed::Appended);
+    assert!(
+        listing.applied.is_empty(),
+        "past one drift rox sorts the whole place"
+    );
+    assert!(listing.sorts_all_here());
 }

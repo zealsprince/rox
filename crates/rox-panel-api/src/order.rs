@@ -433,6 +433,11 @@ pub enum Block {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picked {
     Order(Order),
+    /// One of the place's own fields, in a list that offers them.
+    Field {
+        id: String,
+        descending: bool,
+    },
     /// The saved order by hand of this name.
     ByHand(String),
     /// An order by hand, where none is saved for the kind. Picking it saves one.
@@ -461,6 +466,35 @@ pub struct Picker {
     group: Option<usize>,
     foot: bool,
     block: Block,
+    offer: Offer,
+    /// The place's own field the list is sorted by, and whether it descends.
+    on_field: Option<(String, bool)>,
+}
+
+/// What a list of one place's orders offers beyond the kind's choices: a first row that
+/// keeps the place as its source lists it, only the choices whose keys the place can be
+/// sorted by, and the place's own fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    pub listed: bool,
+    /// The keys a choice may sort by. `None` offers every choice.
+    pub runs: Option<Vec<SortKey>>,
+    pub fields: Vec<OwnField>,
+}
+
+/// A field of the place's own, as its list offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnField {
+    pub id: String,
+    pub label: SharedString,
+    /// The way it runs when first picked.
+    pub descends: bool,
+}
+
+impl Offer {
+    fn runs(&self, key: SortKey) -> bool {
+        self.runs.as_ref().is_none_or(|runs| runs.contains(&key))
+    }
 }
 
 impl Picker {
@@ -477,6 +511,65 @@ impl Picker {
             group: group.map(|group| GROUPS.iter().position(|g| *g == group).unwrap_or(0)),
             foot: false,
             block: Block::Orders,
+            offer: Offer::default(),
+            on_field: None,
+        }
+    }
+
+    /// Offers what `offer` holds, the list being sorted by `field` where it's on one of the
+    /// place's own fields and by `order` otherwise.
+    pub fn offering(mut self, offer: Offer, field: Option<(String, bool)>, order: &Order) -> Self {
+        self.offer = offer;
+        self.on_field = field;
+        self.cursor = self.row_of(order);
+        self
+    }
+
+    /// The rows ahead of the kind's choices: the one that keeps the place as listed.
+    fn lead(&self) -> usize {
+        usize::from(self.offer.listed)
+    }
+
+    /// Whether `order` is the place as listed, in a list that offers that.
+    fn as_listed(&self, order: &Order) -> bool {
+        self.offer.listed && order.is_base() && self.on_field.is_none() && self.on_hand.is_none()
+    }
+
+    /// The row that keeps the place as listed, while the list is on it.
+    pub fn listed_row(&self, order: &Order) -> Option<usize> {
+        self.as_listed(order).then_some(0)
+    }
+
+    /// The row of the place's first own field.
+    pub fn first_field_row(&self) -> usize {
+        self.lead() + self.offered().len()
+    }
+
+    pub fn fields(&self) -> &[OwnField] {
+        &self.offer.fields
+    }
+
+    /// The row of the own field the list is sorted by, and whether it descends.
+    pub fn field_row(&self) -> Option<(usize, bool)> {
+        let (id, descending) = self.on_field.as_ref()?;
+        let at = self.offer.fields.iter().position(|field| field.id == *id)?;
+
+        Some((self.first_field_row() + at, *descending))
+    }
+
+    fn field_at(&self, row: usize) -> Option<&OwnField> {
+        self.offer
+            .fields
+            .get(row.checked_sub(self.first_field_row())?)
+    }
+
+    /// An order as a pick hands it on. A list that keeps its place as listed spells base
+    /// order out, since base order there is the place's own.
+    fn settle(&self, order: Order) -> Order {
+        match self.offer.listed {
+            true => order.spelled(self.kind),
+
+            false => order.settled(self.kind),
         }
     }
 
@@ -498,14 +591,23 @@ impl Picker {
         choices(self.kind)
             .iter()
             .filter(|choice| !choice.keys.iter().any(|key| self.without.contains(key)))
+            .filter(|choice| choice.keys.iter().all(|key| self.offer.runs(*key)))
             .collect()
     }
 
     /// The row of the choice `order`'s keys are, when the list offers it.
     fn offered_row(&self, order: &Order) -> Option<usize> {
-        let choice = choices(self.kind).get(order.choice(self.kind)?)?;
+        if self.offer.listed && order.is_base() {
+            return None;
+        }
 
-        self.offered().iter().position(|offered| *offered == choice)
+        let choice = choices(self.kind).get(order.choice(self.kind)?)?;
+        let at = self
+            .offered()
+            .iter()
+            .position(|offered| *offered == choice)?;
+
+        Some(self.lead() + at)
     }
 
     /// Lists `saved` under the kind's own orders, `order` being the panel's.
@@ -532,12 +634,14 @@ impl Picker {
     pub fn new_by_hand_row(&self) -> Option<usize> {
         let offered = self.hands && self.saved.iter().all(|saved| saved.by_hand.is_none());
 
-        offered.then(|| self.offered().len())
+        offered.then(|| self.first_field_row() + self.offer.fields.len())
     }
 
     /// The row the first saved order is on.
     pub fn first_saved_row(&self) -> usize {
-        self.offered().len() + usize::from(self.new_by_hand_row().is_some())
+        self.first_field_row()
+            + self.offer.fields.len()
+            + usize::from(self.new_by_hand_row().is_some())
     }
 
     fn rows(&self) -> usize {
@@ -552,6 +656,10 @@ impl Picker {
     /// The row the panel's order is: the order by hand it is on, or the saved order whose
     /// sorts `order` runs, or the choice its keys are.
     fn row_of(&self, order: &Order) -> usize {
+        if let Some((row, _)) = self.field_row() {
+            return row;
+        }
+
         self.saved_row(order)
             .or(self.offered_row(order))
             .unwrap_or(0)
@@ -560,6 +668,10 @@ impl Picker {
     /// The row of the saved order the panel is on: the one by hand, or the one whose sorts
     /// `order` runs.
     pub fn saved_row(&self, order: &Order) -> Option<usize> {
+        if self.on_field.is_some() || self.as_listed(order) {
+            return None;
+        }
+
         let at = self.saved.iter().position(|saved| match &self.on_hand {
             Some(name) => saved.by_hand.is_some() && saved.name == *name,
 
@@ -571,7 +683,8 @@ impl Picker {
 
     /// The choice the panel's order is, which no panel on an order by hand has.
     pub fn choice_row(&self, order: &Order) -> Option<usize> {
-        self.offered_row(order).filter(|_| self.on_hand.is_none())
+        self.offered_row(order)
+            .filter(|_| self.on_hand.is_none() && self.on_field.is_none())
     }
 
     pub fn cursor(&self) -> usize {
@@ -588,8 +701,9 @@ impl Picker {
     pub fn lines(&self) -> usize {
         let groups = if self.group.is_some() { 2 } else { 0 };
         let saved_label = usize::from(!self.saved.is_empty());
+        let fields_label = usize::from(!self.offer.fields.is_empty());
 
-        self.rows() + saved_label + groups + usize::from(self.foot)
+        self.rows() + saved_label + fields_label + groups + usize::from(self.foot)
     }
 
     /// The keyboard's place on the row of groupings while it's on that row.
@@ -693,7 +807,7 @@ impl Picker {
             // An order by hand runs one way.
             Press::Left | Press::Right if self.on_hand.is_some() => {}
 
-            Press::Left | Press::Right => return Some(Picked::Order(self.flipped(order))),
+            Press::Left | Press::Right => return self.turned(order),
 
             Press::Apply => return self.pick(self.cursor, order),
 
@@ -716,7 +830,23 @@ impl Picker {
     }
 
     fn flipped(&self, order: &Order) -> Order {
-        order.flipped(self.kind).settled(self.kind)
+        self.settle(order.flipped(self.kind))
+    }
+
+    /// What turning the list's order round picks. The place as listed runs one way.
+    fn turned(&self, order: &Order) -> Option<Picked> {
+        if let Some((id, descending)) = &self.on_field {
+            return Some(Picked::Field {
+                id: id.clone(),
+                descending: !descending,
+            });
+        }
+
+        if self.as_listed(order) {
+            return None;
+        }
+
+        Some(Picked::Order(self.flipped(order)))
     }
 
     /// The order the row under the cursor stands for, with every sort spelled out: `order`
@@ -732,8 +862,10 @@ impl Picker {
         }
 
         let on_it = self.choice_row(order) == Some(self.cursor);
+        let offered = self.offered();
+        let at = self.cursor.checked_sub(self.lead());
 
-        let pointed = match self.offered().get(self.cursor) {
+        let pointed = match at.and_then(|at| offered.get(at)) {
             Some(choice) if !on_it => Order::of(choice),
 
             _ => order.clone(),
@@ -791,8 +923,25 @@ impl Picker {
         }
 
         let was_on_hand = self.on_hand.take();
+        let was_on_field = self.on_field.take();
         self.cursor = row;
         self.block = Block::Orders;
+
+        if row < self.lead() {
+            return Some(Picked::Order(Order::default()));
+        }
+
+        if let Some(field) = self.field_at(row) {
+            let descending = match was_on_field {
+                Some((id, descending)) if id == field.id => !descending,
+
+                _ => field.descends,
+            };
+            let id = field.id.clone();
+            self.on_field = Some((id.clone(), descending));
+
+            return Some(Picked::Field { id, descending });
+        }
 
         if self.new_by_hand_row() == Some(row) {
             return Some(Picked::NewByHand);
@@ -806,16 +955,17 @@ impl Picker {
                 return Some(Picked::ByHand(name));
             }
 
-            return Some(Picked::Order(saved.sorts.clone().settled(self.kind)));
+            return Some(Picked::Order(self.settle(saved.sorts.clone())));
         }
 
-        let choice = *self.offered().get(row)?;
-        let turned = was_on_hand.is_none() && self.offered_row(order) == Some(row);
+        let choice = *self.offered().get(row - self.lead())?;
+        let turned =
+            was_on_hand.is_none() && was_on_field.is_none() && self.offered_row(order) == Some(row);
 
         Some(Picked::Order(if turned {
             self.flipped(order)
         } else {
-            Order::of(choice).settled(self.kind)
+            self.settle(Order::of(choice))
         }))
     }
 
@@ -827,6 +977,13 @@ impl Picker {
 
         Some(Picked::Group(group))
     }
+}
+
+/// Whether a list that sorts by the keys `runs` takes can run every sort of `saved`.
+fn runs_all(saved: &SavedOrder, kind: Kind, runs: impl Fn(SortKey) -> bool) -> bool {
+    let sorts = saved.sorts.spelled(kind);
+
+    sorts.sorts().iter().all(|sort| runs(sort.key))
 }
 
 /// The rows of the library's tracks a list holds, for one that holds only some of them.
@@ -851,6 +1008,10 @@ pub struct OrderControl {
     among: Option<Among>,
     /// Whether the panel can go onto an order by hand, which its list then offers.
     hands: bool,
+    offer: Offer,
+    /// Whether the list previews the library under the order pointed at. A list of
+    /// things the library doesn't hold has nothing to preview.
+    previews: bool,
     library: Entity<Library>,
     focus: FocusHandle,
     picker: Picker,
@@ -913,6 +1074,8 @@ impl OrderControl {
             without: &[],
             among: None,
             hands: false,
+            offer: Offer::default(),
+            previews: true,
             library,
             focus: cx.focus_handle(),
             picker: Picker::new(kind, &Order::default(), None),
@@ -936,6 +1099,21 @@ impl OrderControl {
         self
     }
 
+    pub fn without_preview(mut self) -> Self {
+        self.previews = false;
+        self
+    }
+
+    /// What the list offers of the place the panel is on, read when the list opens.
+    pub fn offer(&mut self, offer: Offer) {
+        self.offer = offer;
+    }
+
+    /// Whether the list can sort by `key`.
+    fn runs(&self, key: SortKey) -> bool {
+        !self.without.contains(&key) && self.offer.runs(key)
+    }
+
     /// Has the preview read only the tracks the panel's list holds.
     pub fn read_among(&mut self, among: Among) {
         self.among = Some(among);
@@ -950,11 +1128,12 @@ impl OrderControl {
         self.kind
     }
 
-    /// The saved orders the list offers: those of its kind, the ones by hand among them
-    /// only for a panel that can go onto one.
+    /// The saved orders the list offers: those of its kind whose every key it can sort by,
+    /// the ones by hand among them only for a panel that can go onto one.
     fn saved(&self) -> Vec<SavedOrder> {
         let mut saved = orders::saved_of(self.kind);
         saved.retain(|saved| self.hands || saved.by_hand.is_none());
+        saved.retain(|saved| runs_all(saved, self.kind, |key| self.runs(key)));
 
         saved
     }
@@ -991,7 +1170,7 @@ impl OrderControl {
         }
 
         self.return_to = window.focused(cx);
-        self.opened(Site::Panel, order, group, by_hand, cx);
+        self.opened(Site::Panel, order, group, by_hand, None, cx);
         self.focus.focus(window);
     }
 
@@ -1001,10 +1180,12 @@ impl OrderControl {
         order: &Order,
         group: Option<Option<Kind>>,
         by_hand: Option<String>,
+        field: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) {
         let picker = Picker::new(self.kind, order, group)
             .leaving_out(self.without, order)
+            .offering(self.offer.clone(), field, order)
             .with_saved(self.saved(), order);
         let picker = match self.hands {
             true => picker.by_hand(by_hand, order),
@@ -1055,6 +1236,10 @@ impl OrderControl {
     }
 
     fn refresh(&mut self, order: &Order, cx: &mut Context<Self>) {
+        if !self.previews {
+            return;
+        }
+
         let count = self.picker.lines().max(PREVIEW_ROWS);
         let library = self.library.read(cx);
 
@@ -1369,6 +1554,8 @@ struct Listing {
     group: Option<Option<Kind>>,
     outside: Option<(SharedString, bool)>,
     by_hand: Option<String>,
+    /// The place's own field the list is sorted by, and whether it descends.
+    field: Option<(String, bool)>,
     /// Whether the button names the order, or shows only its arrow.
     named: bool,
 }
@@ -1386,6 +1573,7 @@ fn list<P: Ordered>(
         group: panel.grouping(cx),
         outside: panel.sort_outside(cx),
         by_hand: panel.by_hand(cx),
+        field: None,
         named: true,
     };
 
@@ -1400,7 +1588,7 @@ fn list<P: Ordered>(
 
             Picked::Group(group) => panel.set_grouping(group, cx),
 
-            Picked::NewByHand | Picked::Settings => {}
+            Picked::NewByHand | Picked::Settings | Picked::Field { .. } => {}
         },
         window,
         cx,
@@ -1423,6 +1611,7 @@ pub fn column_button<P: PanelSettings>(
         group: None,
         outside: None,
         by_hand: None,
+        field: None,
         named,
     };
 
@@ -1433,6 +1622,42 @@ pub fn column_button<P: PanelSettings>(
         move |panel: &mut P, picked, cx| {
             if let Picked::Order(next) = picked {
                 set(panel, next, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
+
+/// The button that opens the list of one place's orders, for a panel that holds an order
+/// per place it shows. The list offers what [`OrderControl::offer`] last gave it. `field`
+/// is the place's own field the list is sorted by, which `order` isn't then. `take` gets
+/// an order or a field.
+pub fn place_button<P: PanelSettings>(
+    control: &Entity<OrderControl>,
+    order: Order,
+    field: Option<(String, bool)>,
+    take: impl Fn(&mut P, Picked, &mut Context<P>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<P>,
+) -> AnyElement {
+    let listing = Listing {
+        control: control.clone(),
+        order,
+        group: None,
+        outside: None,
+        by_hand: None,
+        field,
+        named: true,
+    };
+
+    list_of(
+        listing,
+        Site::Column,
+        true,
+        move |panel: &mut P, picked, cx| {
+            if let Picked::Order(_) | Picked::Field { .. } = picked {
+                take(panel, picked, cx);
             }
         },
         window,
@@ -1456,6 +1681,7 @@ fn list_of<P: PanelSettings>(
         group,
         outside,
         by_hand,
+        field,
         named,
     } = listing;
     let take = Rc::new(take);
@@ -1490,7 +1716,7 @@ fn list_of<P: PanelSettings>(
                     });
                 }
 
-                Some(picked @ (Picked::ByHand(_) | Picked::Group(_))) => {
+                Some(picked @ (Picked::ByHand(_) | Picked::Group(_) | Picked::Field { .. })) => {
                     host.update(cx, |panel, cx| take(panel, picked, cx)).ok();
                 }
 
@@ -1517,10 +1743,11 @@ fn list_of<P: PanelSettings>(
             let control = control.clone();
             let order = order.clone();
             let by_hand = by_hand.clone();
+            let field = field.clone();
             move |open, window, cx| {
                 control.update(cx, |control, cx| {
                     if *open {
-                        control.opened(site, &order, group, by_hand.clone(), cx);
+                        control.opened(site, &order, group, by_hand.clone(), field.clone(), cx);
                     } else {
                         control.closed(window);
                     }
@@ -1528,15 +1755,28 @@ fn list_of<P: PanelSettings>(
                 cx.notify(view);
             }
         });
+    let field_label = field.as_ref().and_then(|(id, descending)| {
+        let own = state.offer.fields.iter().find(|own| own.id == *id)?;
+
+        Some((own.label.clone(), *descending))
+    });
+    let as_listed = state.offer.listed && order.is_base() && field.is_none();
+
     let popover = if button {
-        let (label, icon) = match (&outside, &by_hand) {
-            (Some((name, descending)), _) => (name.clone(), arrow_for(*descending)),
+        let (label, icon) = match (&outside, &by_hand, &field_label) {
+            (Some((name, descending)), _, _) => (name.clone(), arrow_for(*descending)),
 
-            (None, Some(name)) => (name.clone().into(), BY_HAND_ICON),
+            (None, Some(name), _) => (name.clone().into(), BY_HAND_ICON),
 
-            (None, None) if named => (order_label(kind, cut, &order), arrow(leading)),
+            (None, None, Some((name, descending))) => (name.clone(), arrow_for(*descending)),
 
-            (None, None) => (SharedString::default(), arrow(leading)),
+            (None, None, None) if as_listed => {
+                (rox_i18n::t!("order-as-listed"), icons::LIST_ORDERED)
+            }
+
+            (None, None, None) if named => (order_label(kind, cut, &order), arrow(leading)),
+
+            (None, None, None) => (SharedString::default(), arrow(leading)),
         };
 
         popover.trigger(menu_button("order-trigger", label, icon))
@@ -1559,6 +1799,12 @@ fn list_of<P: PanelSettings>(
             let saved = state.picker.saved().to_vec();
             let new_by_hand = state.picker.new_by_hand_row();
             let first_saved = state.picker.first_saved_row();
+            let listed = state.offer.listed;
+            let listed_row = state.picker.listed_row(&order);
+            let lead = usize::from(listed);
+            let own_fields = state.picker.fields().to_vec();
+            let first_field = state.picker.first_field_row();
+            let field_row = state.picker.field_row();
 
             let list_w = state.list_w.unwrap_or(LIST_MIN_W);
             let fits = window.viewport_size().width >= list_w + PREVIEW_W;
@@ -1623,20 +1869,57 @@ fn list_of<P: PanelSettings>(
                     })
             };
 
-            let rows: Vec<gpui::Div> = state
-                .picker
-                .offered()
+            let as_listed = listed.then(|| {
+                let mark = listed_row.map(|_| icons::CHECK);
+
+                order_row(0, rox_i18n::t!("order-as-listed"), mark)
+            });
+
+            let rows: Vec<gpui::Div> = as_listed
                 .into_iter()
-                .enumerate()
-                .map(|(row, choice)| {
-                    order_row(
-                        row,
-                        keys_label(kind, cut, choice.keys.iter().copied()),
-                        (picked == Some(row)).then(|| arrow(leading)),
-                    )
-                })
-                .chain(new_by_hand.map(|row| order_row(row, rox_i18n::t!("order-by-hand"), None)))
+                .chain(
+                    state
+                        .picker
+                        .offered()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, choice)| {
+                            let row = lead + at;
+
+                            order_row(
+                                row,
+                                keys_label(kind, cut, choice.keys.iter().copied()),
+                                (picked == Some(row)).then(|| arrow(leading)),
+                            )
+                        }),
+                )
                 .collect();
+
+            let field_rows: Vec<gpui::Div> = own_fields
+                .iter()
+                .enumerate()
+                .map(|(at, own)| {
+                    let row = first_field + at;
+                    let mark = field_row
+                        .filter(|(on, _)| *on == row)
+                        .map(|(_, descending)| arrow_for(descending));
+
+                    order_row(row, own.label.clone(), mark)
+                })
+                .collect();
+            let fields_block = (!field_rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .mt(tokens::SPACE_XS)
+                    .pt(tokens::SPACE_XS)
+                    .border_t_1()
+                    .border_color(palette::border_light())
+                    .child(block_label(rox_i18n::t!("order-fields")))
+                    .children(field_rows)
+            });
+            let by_hand_row =
+                new_by_hand.map(|row| order_row(row, rox_i18n::t!("order-by-hand"), None));
 
             let saved_rows: Vec<gpui::Div> = saved
                 .iter()
@@ -1696,6 +1979,8 @@ fn list_of<P: PanelSettings>(
                 .children(groups)
                 .child(block_label(orders_label(kind, group.is_some())))
                 .children(rows)
+                .children(fields_block)
+                .children(by_hand_row)
                 .children(saved_block)
                 .children(foot)
                 .child(ruler(control.clone(), view));
@@ -2506,5 +2791,126 @@ mod tests {
             PreviewValue::Text("3".into())
         );
         assert_eq!(PreviewValue::of(None), PreviewValue::Text("".into()));
+    }
+
+    fn place_offer() -> Offer {
+        Offer {
+            listed: true,
+            runs: Some(vec![SortKey::Artist, SortKey::Title, SortKey::Plays]),
+            fields: vec![
+                OwnField {
+                    id: "pop".into(),
+                    label: "Popularity".into(),
+                    descends: true,
+                },
+                OwnField {
+                    id: "label".into(),
+                    label: "Label".into(),
+                    descends: false,
+                },
+            ],
+        }
+    }
+
+    fn on_place(order: &Order, field: Option<(String, bool)>) -> Picker {
+        Picker::new(Kind::Track, order, None).offering(place_offer(), field, order)
+    }
+
+    #[test]
+    fn a_place_lists_as_listed_first_then_the_keys_it_runs_then_its_fields() {
+        let base = Order::default();
+        let picker = on_place(&base, None);
+
+        let offered: Vec<_> = picker.offered().iter().map(|choice| choice.keys).collect();
+        assert_eq!(
+            offered,
+            [&[SortKey::Artist], &[SortKey::Title], &[SortKey::Plays]]
+        );
+
+        assert_eq!(picker.cursor(), 0, "as listed is the first row");
+        assert_eq!(picker.listed_row(&base), Some(0));
+        assert_eq!(
+            picker.choice_row(&base),
+            None,
+            "base order isn't a key there"
+        );
+        assert_eq!(picker.first_field_row(), 4);
+        assert_eq!(picker.first_saved_row(), 6);
+    }
+
+    #[test]
+    fn a_key_picked_on_a_place_is_spelled_out_and_as_listed_is_base() {
+        let base = Order::default();
+        let mut picker = on_place(&base, None);
+
+        let artist = order_of(picker.pick(1, &base));
+        assert_eq!(artist, by(SortKey::Artist, false));
+        assert_eq!(on_place(&artist, None).cursor(), 1);
+
+        assert_eq!(order_of(picker.pick(0, &artist)), Order::default());
+        assert_eq!(
+            picker.press(Press::Left, &base),
+            None,
+            "as listed runs one way"
+        );
+    }
+
+    #[test]
+    fn a_field_picked_runs_its_own_way_first_and_turns_when_picked_again() {
+        let base = Order::default();
+        let mut picker = on_place(&base, None);
+
+        assert_eq!(
+            picker.pick(4, &base),
+            Some(Picked::Field {
+                id: "pop".into(),
+                descending: true,
+            })
+        );
+        assert_eq!(
+            picker.pick(4, &base),
+            Some(Picked::Field {
+                id: "pop".into(),
+                descending: false,
+            })
+        );
+
+        let on_label = on_place(&base, Some(("label".into(), false)));
+        assert_eq!(on_label.cursor(), 5);
+        assert_eq!(on_label.field_row(), Some((5, false)));
+        assert_eq!(on_label.listed_row(&base), None);
+    }
+
+    #[test]
+    fn a_flip_on_a_field_turns_the_field() {
+        let base = Order::default();
+        let mut picker = on_place(&base, Some(("pop".into(), true)));
+
+        assert_eq!(
+            picker.press(Press::Right, &base),
+            Some(Picked::Field {
+                id: "pop".into(),
+                descending: false,
+            })
+        );
+    }
+
+    #[test]
+    fn a_saved_order_is_offered_only_where_every_key_of_it_runs() {
+        let newest = &two_saved()[0];
+        let runs = |keys: &'static [SortKey]| move |key: SortKey| keys.contains(&key);
+
+        assert!(runs_all(
+            newest,
+            Kind::Album,
+            runs(&[SortKey::Added, SortKey::AlbumArtist])
+        ));
+        assert!(!runs_all(newest, Kind::Album, runs(&[SortKey::Added])));
+
+        let base = saved_order("Base", Order::default());
+        assert!(
+            !runs_all(&base, Kind::Album, runs(&[SortKey::Added])),
+            "base order is read as the keys it sorts by"
+        );
     }
 }

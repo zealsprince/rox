@@ -829,8 +829,8 @@ declare fails the page. rox takes the fields from a place's first page.
 
 The External Sources panel shows each field as a column at the right of the rows, and its
 heading sorts by it: counts, percents and dates biggest first, text A to Z, rows without
-a value last, each heading's rows kept under it. A sort reads the rest of the list first,
-up to 1,000 rows, since sorting one page would put the wrong rows on top. Fields stay in
+a value last, each heading's rows kept under it. A sort rox does itself reads the rest of
+the list first, up to 1,000 rows, since sorting one page would put the wrong rows on top. Fields stay in
 the panel: a track kept in the library holds its tags and nothing from a field.
 
 #### Sort
@@ -860,6 +860,11 @@ was sent counts as nothing applied, and so does no echo at all. rox sends `sort`
 place whose first page offered it and only levels from the start of the order that the
 place offered, so a plugin that offers no sorting never sees it. Search pages take
 `sorts` and `sort` the same way.
+
+In the External Sources panel the order button lists As Listed, your own order, then the
+keys the place offers or that rox can answer from what it holds, then the page's fields.
+The panel remembers an order for each place, so the next time the place opens it's asked
+for in that order.
 
 ### source.sync
 

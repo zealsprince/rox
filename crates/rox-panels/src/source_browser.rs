@@ -19,15 +19,17 @@ use rox_core::settings::SyncedCollection;
 use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use rox_library::cue::{TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
+use rox_library::order::Kind;
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
 use rox_panel_api::library_read::LibraryRead;
+use rox_panel_api::order::{OrderControl, Picked};
 use rox_panel_api::plugin_actions;
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 use rox_services::library_io;
 use rox_services::plugins::{
     self, Entry, Field, FieldKind, FieldValue, GoTo, NodeKind, Notice, NoticeLink, Page, RadioSeed,
-    Target, Unavailable, Values, View,
+    SortBy, SortLevel, Sortable, Target, Unavailable, Values, View,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +50,7 @@ use crate::thumbs::Thumb;
 
 mod chrome;
 mod menus;
+mod ordering;
 mod rows;
 
 const ROW_H: Pixels = px(40.);
@@ -276,6 +279,12 @@ pub struct SourceBrowserConfig {
     pub source: String,
     pub home: bool,
     pub notice: bool,
+    /// The order each place was last sorted by, oldest first.
+    #[serde(
+        deserialize_with = "ordering::lenient",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub orders: Vec<ordering::PlaceOrder>,
 }
 
 impl Default for SourceBrowserConfig {
@@ -285,6 +294,7 @@ impl Default for SourceBrowserConfig {
             source: String::new(),
             home: true,
             notice: true,
+            orders: Vec::new(),
         }
     }
 }
@@ -374,8 +384,12 @@ impl Place {
 #[derive(Debug, PartialEq)]
 enum Landed {
     Stale,
-    Replaced { moved: bool },
+    Replaced {
+        moved: bool,
+    },
     Appended,
+    /// A later page sorted otherwise than the first, so the place is listed again.
+    Drifted,
     Failed,
 }
 
@@ -388,6 +402,11 @@ struct Pending {
     generation: u64,
     place: Option<Place>,
     home: bool,
+    /// The order asked of the place.
+    order: Vec<SortLevel>,
+    /// Whether this is the second ask of a place, made with an order the first page said
+    /// the place takes.
+    again: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -412,7 +431,15 @@ struct Listing {
     values: Vec<Values>,
     go_to: HashMap<String, GoTo>,
     flags: HashMap<String, Vec<String>>,
-    sort: Option<String>,
+    /// The order the place is sorted by. Empty lists it as its source does.
+    order: Vec<SortLevel>,
+    sortable: Sortable,
+    /// The levels of `order` the service sorted by, as the first page said.
+    applied: Vec<SortLevel>,
+    /// A later page drifted once already, so a second drift is sorted here instead.
+    drifted: bool,
+    /// The first page of a place asked for again, shown if the second ask fails.
+    held: Option<(u64, Page)>,
     home: Home,
     pending: Option<Pending>,
     generation: u64,
@@ -425,13 +452,71 @@ impl Listing {
 
     fn begin_page(&mut self, place: Option<Place>, home: bool) -> u64 {
         self.generation += 1;
+        self.held = None;
         self.pending = Some(Pending {
             generation: self.generation,
             place,
             home,
+            order: Vec::new(),
+            again: false,
         });
 
         self.generation
+    }
+
+    fn begin_sorted(&mut self, place: Option<Place>, order: Vec<SortLevel>, again: bool) -> u64 {
+        let generation = self.begin(place);
+        if let Some(pending) = self.pending.as_mut() {
+            pending.order = order;
+            pending.again = again;
+        }
+
+        generation
+    }
+
+    /// Whether the first page of a place took fewer levels of its order than the page says
+    /// the place can, which happens when rox didn't know yet what the place takes.
+    fn short(&self, generation: u64, page: &Page) -> bool {
+        self.pending.as_ref().is_some_and(|pending| {
+            pending.generation == generation
+                && pending.place.is_some()
+                && !pending.again
+                && page.sorted.len() < page.sortable.sendable(&pending.order).len()
+        })
+    }
+
+    fn take_held(&mut self, generation: u64) -> Option<Page> {
+        self.held
+            .take_if(|(held, _)| *held == generation)
+            .map(|(_, page)| page)
+    }
+
+    /// The levels of the order rox sorts by itself.
+    fn rest(&self) -> &[SortLevel] {
+        self.order.get(self.applied.len()..).unwrap_or_default()
+    }
+
+    /// Whether rox sorts by the whole order, which takes every row up to the cap.
+    fn sorts_all_here(&self) -> bool {
+        self.applied.is_empty() && !self.order.is_empty()
+    }
+
+    fn reorder(&mut self, order: Vec<usize>) {
+        let mut entries: Vec<Option<Entry>> = std::mem::take(&mut self.entries)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut values: Vec<Option<Values>> = std::mem::take(&mut self.values)
+            .into_iter()
+            .map(Some)
+            .collect();
+
+        for ix in order {
+            if let (Some(entry), Some(values_at)) = (entries[ix].take(), values[ix].take()) {
+                self.entries.push(entry);
+                self.values.push(values_at);
+            }
+        }
     }
 
     fn follow_home(&mut self) {
@@ -471,6 +556,15 @@ impl Listing {
             }
         };
 
+        // Rows sorted otherwise than the ones above them can't be shown under them. Past
+        // one drift the service's order isn't trusted and rox sorts the whole place.
+        if pending.place.is_none() && !pending.home && page.sorted != self.applied {
+            if !self.drifted {
+                return Landed::Drifted;
+            }
+            self.applied.clear();
+        }
+
         self.cursor = page.cursor;
         self.error = None;
         self.unavailable = None;
@@ -478,6 +572,9 @@ impl Listing {
         match pending.place {
             Some(place) => {
                 let moved = place != self.place;
+                if moved {
+                    self.drifted = false;
+                }
                 self.place = place;
                 self.entries = page.entries;
                 self.notice = page.notice;
@@ -488,7 +585,9 @@ impl Listing {
                 self.values.resize(self.entries.len(), Values::new());
                 self.go_to = page.go_to;
                 self.flags = page.flags;
-                self.sort = None;
+                self.order = pending.order;
+                self.sortable = page.sortable;
+                self.applied = page.sorted;
                 self.home = Home::None;
                 Landed::Replaced { moved }
             }
@@ -508,38 +607,6 @@ impl Listing {
                 Landed::Appended
             }
         }
-    }
-
-    fn apply_sort(&mut self) {
-        let Some(field) = self
-            .sort
-            .as_ref()
-            .and_then(|id| self.fields.iter().find(|f| &f.id == id))
-        else {
-            return;
-        };
-        let (id, kind) = (field.id.clone(), field.kind);
-
-        let mut rows: Vec<(Entry, Values)> = std::mem::take(&mut self.entries)
-            .into_iter()
-            .zip(std::mem::take(&mut self.values))
-            .collect();
-
-        let mut start = 0;
-        while start < rows.len() {
-            let heading = matches!(rows[start].0, Entry::Section { .. });
-            let from = start + usize::from(heading);
-            let end = rows[from..]
-                .iter()
-                .position(|(entry, _)| matches!(entry, Entry::Section { .. }))
-                .map_or(rows.len(), |at| from + at);
-
-            rows[from..end]
-                .sort_by(|(_, a), (_, b)| field_order(kind, value_of(a, &id), value_of(b, &id)));
-            start = end.max(start + 1);
-        }
-
-        (self.entries, self.values) = rows.into_iter().unzip();
     }
 
     fn wants_more(&self) -> bool {
@@ -601,6 +668,7 @@ pub struct SourceBrowserPanel {
     cursor: Option<usize>,
     menu_row: Option<usize>,
     search: gpui::Entity<SearchBox>,
+    order_control: gpui::Entity<OrderControl>,
     scroll: VirtualListScrollHandle,
     shelves: HashMap<usize, gpui::ScrollHandle>,
     width: Pixels,
@@ -692,6 +760,10 @@ impl SourceBrowserPanel {
         });
         let _search_events = cx.subscribe_in(&search, window, Self::on_search_event);
 
+        let library = state.library.clone();
+        let order_control =
+            cx.new(|cx| OrderControl::new(Kind::Track, None, library, cx).without_preview());
+
         let (playing, opening, audible) = {
             let player = state.player.read(cx);
             (
@@ -732,6 +804,7 @@ impl SourceBrowserPanel {
             cursor: None,
             menu_row: None,
             search,
+            order_control,
             scroll: VirtualListScrollHandle::new(),
             shelves: HashMap::new(),
             width: px(0.),
@@ -874,7 +947,10 @@ impl SourceBrowserPanel {
             place.library = false;
         }
 
-        let generation = self.listing.begin(Some(place.clone()));
+        let order = self.recalled(&place);
+        let generation = self
+            .listing
+            .begin_sorted(Some(place.clone()), order.clone(), false);
         self.owed_page = false;
 
         if place.library && place.trail.is_empty() && place.query.is_none() {
@@ -890,24 +966,64 @@ impl SourceBrowserPanel {
             return;
         }
 
+        self.ask(&place, order, generation, cx);
+        cx.notify();
+    }
+
+    /// Asks the service for the first page of `place` sorted by `order`.
+    fn ask(
+        &mut self,
+        place: &Place,
+        order: Vec<SortLevel>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         let view = place.view.clone();
         let task = match &place.query {
-            Some(query) => {
-                plugins::search(self.source(), query.clone(), view, None, Vec::new(), cx)
-            }
+            Some(query) => plugins::search(self.source(), query.clone(), view, None, order, cx),
 
             None => plugins::browse(
                 self.source(),
                 place.node().map(|node| node.id.clone()),
                 view,
                 None,
-                Vec::new(),
+                order,
                 cx,
             ),
         };
 
         self.await_page(generation, task, place.is_root(), cx);
-        cx.notify();
+    }
+
+    /// Asks for the place again with its order, holding the first page it gave without it.
+    fn ask_again(&mut self, first: Page, cx: &mut Context<Self>) {
+        let Some(pending) = self.listing.pending.as_ref() else {
+            return;
+        };
+        let Some(place) = pending.place.clone() else {
+            return;
+        };
+        let order = pending.order.clone();
+
+        let generation = self
+            .listing
+            .begin_sorted(Some(place.clone()), order.clone(), true);
+        self.listing.held = Some((generation, first));
+        self.ask(&place, order, generation, cx);
+    }
+
+    /// Whether the panel keeps an order for `place`. Home gathers several listings, and the
+    /// library's own pages aren't the service's.
+    fn holds_order(&self, place: &Place) -> bool {
+        !place.library && !(place.is_root() && self.config.home)
+    }
+
+    fn recalled(&self, place: &Place) -> Vec<SortLevel> {
+        match self.holds_order(place) {
+            true => ordering::recall(&self.config.orders, self.source(), place),
+
+            false => Vec::new(),
+        }
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -923,11 +1039,13 @@ impl SourceBrowserPanel {
             Some(_) => None,
             None => place.view.clone(),
         };
+        let order = self.listing.order.clone();
         let task = match (&place.query, home) {
             (Some(query), _) => {
-                plugins::search(self.source(), query.clone(), view, cursor, Vec::new(), cx)
+                plugins::search(self.source(), query.clone(), view, cursor, order, cx)
             }
 
+            // Home's sections take no order from rox.
             (None, Some(home)) => {
                 plugins::browse(self.source(), Some(home), view, cursor, Vec::new(), cx)
             }
@@ -937,7 +1055,7 @@ impl SourceBrowserPanel {
                 place.node().map(|node| node.id.clone()),
                 view,
                 cursor,
-                Vec::new(),
+                order,
                 cx,
             ),
         };
@@ -968,9 +1086,27 @@ impl SourceBrowserPanel {
         root: bool,
         cx: &mut Context<Self>,
     ) {
+        if let Ok(page) = &result
+            && self.listing.short(generation, page)
+        {
+            if let Ok(first) = result {
+                self.ask_again(first, cx);
+            }
+            return;
+        }
+
         let before = self.listing.entries.len();
         let failed = result.is_err();
+        let held = self.listing.take_held(generation);
         let landed = match result {
+            Err(e) if held.is_some() => {
+                let landed = self.listing.land(generation, Ok(held.unwrap_or_default()));
+                if landed != Landed::Stale {
+                    self.listing.error = Some(e);
+                }
+                landed
+            }
+
             Err(e) if root => {
                 let fallback = self.synced_page();
                 let landed = self.listing.land(generation, Ok(fallback));
@@ -984,6 +1120,13 @@ impl SourceBrowserPanel {
         };
 
         if landed == Landed::Stale {
+            return;
+        }
+
+        if landed == Landed::Drifted {
+            self.listing.drifted = true;
+            let place = self.listing.place.clone();
+            self.go(place, cx);
             return;
         }
 
@@ -1014,35 +1157,127 @@ impl SourceBrowserPanel {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
 
-        if landed == Landed::Appended && self.listing.sort.is_some() {
-            self.listing.apply_sort();
-            self.read_rest_for_sort(cx);
+        self.resolve_ids(cx);
+        if matches!(landed, Landed::Replaced { .. } | Landed::Appended) {
+            self.finish_order(cx);
+            if self.listing.sorts_all_here() {
+                self.read_rest_for_sort(cx);
+            }
         }
+        self.offer_order(cx);
 
         if std::mem::take(&mut self.reveal_playing) && !failed {
             self.jump_to_playing(cx);
         }
 
-        self.resolve_ids(cx);
         if !failed && !self.listing.place.library {
             self.keep_listed_go_to(cx);
         }
         cx.notify();
     }
 
-    fn sort_by(&mut self, field: Option<String>, cx: &mut Context<Self>) {
-        if field.is_none() {
-            let place = self.listing.place.clone();
+    /// Sorts the place by `order`, keeping it for the place where the panel holds one. A
+    /// level the service can take that it isn't sorting by lists the place again with it,
+    /// and so does as listed. Otherwise rox sorts what it has.
+    fn sort_place(&mut self, order: Vec<SortLevel>, cx: &mut Context<Self>) {
+        let place = self.listing.place.clone();
+        let holds = self.holds_order(&place);
+        if holds {
+            let source = self.config.source.clone();
+            ordering::remember(&mut self.config.orders, &source, &place, order.clone());
+        }
+
+        let sent = self.listing.sortable.sendable(&order);
+        if order.is_empty() || (holds && sent != self.listing.applied) {
             self.go(place, cx);
             return;
         }
 
-        self.listing.sort = field;
-        self.listing.apply_sort();
+        self.listing.order = order;
+        self.finish_order(cx);
         self.clear_marks();
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.read_rest_for_sort(cx);
+        if self.listing.sorts_all_here() {
+            self.read_rest_for_sort(cx);
+        }
+        self.offer_order(cx);
         cx.notify();
+    }
+
+    fn picked_order(&mut self, picked: Picked, cx: &mut Context<Self>) {
+        let order = match picked {
+            Picked::Order(order) => ordering::levels_of(&order),
+
+            Picked::Field { id, descending } => vec![SortLevel {
+                by: SortBy::Field(id),
+                descending,
+            }],
+
+            _ => return,
+        };
+
+        self.sort_place(order, cx);
+    }
+
+    /// What the library holds of the listed tracks it has rows for, by track key.
+    fn heard(&self, cx: &App) -> HashMap<String, rox_services::catalog::Heard> {
+        let ids: Vec<i64> = self.ids.values().copied().collect();
+        let heard = self.state.library.read(cx).heard_for(&ids);
+
+        self.ids
+            .iter()
+            .filter_map(|(key, id)| Some((key.clone(), *heard.get(id)?)))
+            .collect()
+    }
+
+    fn sort_rows<'a>(
+        &'a self,
+        heard: &'a HashMap<String, rox_services::catalog::Heard>,
+    ) -> Vec<ordering::Row<'a>> {
+        self.listing
+            .entries
+            .iter()
+            .zip(&self.listing.values)
+            .map(|(entry, values)| ordering::Row {
+                entry,
+                values,
+                heard: match entry {
+                    Entry::Track(track) => heard.get(&track.key),
+
+                    Entry::Node { .. } | Entry::Section { .. } => None,
+                },
+            })
+            .collect()
+    }
+
+    /// Sorts by the levels of the order the service didn't.
+    fn finish_order(&mut self, cx: &App) {
+        if self.listing.rest().is_empty() {
+            return;
+        }
+
+        let heard = self.heard(cx);
+        let order = {
+            let rows = self.sort_rows(&heard);
+
+            ordering::finished(&rows, &self.listing.applied, self.listing.rest())
+        };
+
+        self.listing.reorder(order);
+    }
+
+    /// Tells the order control what this place offers.
+    fn offer_order(&mut self, cx: &mut Context<Self>) {
+        let heard = self.heard(cx);
+        let offer = {
+            let rows = self.sort_rows(&heard);
+            let local = ordering::answerable(&rows);
+
+            ordering::offer(&self.listing.sortable, &local, &self.listing.fields)
+        };
+
+        self.order_control
+            .update(cx, |control, _| control.offer(offer));
     }
 
     fn read_rest_for_sort(&mut self, cx: &mut Context<Self>) {
@@ -2058,7 +2293,7 @@ impl gpui::Render for SourceBrowserPanel {
         }
 
         let chrome = self.config.chrome.clone();
-        panel::themed(&chrome, || self.body(cx))
+        panel::themed(&chrome, || self.body(window, cx))
     }
 }
 
@@ -2068,30 +2303,6 @@ fn value_of<'a>(row: &'a Values, id: &str) -> Option<&'a FieldValue> {
     row.iter()
         .find(|(field, _)| field == id)
         .map(|(_, value)| value)
-}
-
-fn field_order(
-    kind: FieldKind,
-    a: Option<&FieldValue>,
-    b: Option<&FieldValue>,
-) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-
-        (Some(FieldValue::Number(a)), Some(FieldValue::Number(b))) => b.total_cmp(a),
-
-        (Some(FieldValue::Text(a)), Some(FieldValue::Text(b))) => match kind {
-            FieldKind::Date => b.cmp(a),
-            _ => a.to_lowercase().cmp(&b.to_lowercase()),
-        },
-
-        (Some(FieldValue::Number(_)), Some(FieldValue::Text(_))) => Ordering::Less,
-        (Some(FieldValue::Text(_)), Some(FieldValue::Number(_))) => Ordering::Greater,
-    }
 }
 
 fn fmt_field(kind: FieldKind, value: &FieldValue) -> String {

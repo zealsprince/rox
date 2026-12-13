@@ -515,6 +515,8 @@ pub struct Workspace {
     primary_layout: Option<String>,
     mini_layout: Option<String>,
     active_layout: Option<String>,
+    /// The window's size when a layout that carries none took it.
+    given_size: Option<LayoutSize>,
     pinned: bool,
     layout_dialog: Option<LayoutDialog>,
     dialog_focus: FocusHandle,
@@ -945,6 +947,7 @@ impl Workspace {
             mini_layout,
             pinned: false,
             active_layout,
+            given_size: None,
             layout_dialog: None,
             dialog_focus: cx.focus_handle(),
             _layout_input: None,

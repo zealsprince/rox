@@ -222,7 +222,16 @@ impl Workspace {
 
         let current = window_size(window);
         let maximized = window.is_maximized() || window.is_fullscreen();
+
+        // A maximized window reports no size worth keeping, and the mini's is its own.
+        let hands_on = !maximized && !self.on_mini();
+        let given = self.given_size;
+
         Settings::update(move |s| {
+            if hands_on {
+                layouts::hand_on_size(&mut s.look, &name, given, current);
+            }
+
             let size = layouts::left_size(&s.look, &name, current, maximized);
             s.look.layout_edits.insert(name, LayoutEdit { dump, size });
         });
@@ -266,7 +275,8 @@ impl Workspace {
             return None;
         }
 
-        let size = layouts::arrival_size(&settings.look, name, from_mini);
+        // Leaving the last layout can have handed this one a size, after `settings` was read.
+        let size = layouts::arrival_size(&Settings::load().look, name, from_mini);
         self.set_active_layout(Some(name.to_string()));
 
         let held = match mini {
@@ -281,6 +291,16 @@ impl Workspace {
         {
             resized = Some(resize_clamped(window, size, cx));
         }
+
+        self.given_size = (!layouts::carries_size(&settings.look, name)).then(|| match resized {
+            Some(size) => LayoutSize {
+                width: size.width.into(),
+                height: size.height.into(),
+            },
+
+            None => window_size(window),
+        });
+
         // gpui stops pumping frames for an idle, unfocused window, so wake it to draw the resize.
         window.activate_window();
         window.refresh();

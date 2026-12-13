@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use crate::settings::{LayoutSize, LookState, Settings};
+use crate::settings::{LayoutEdit, LayoutSize, LookState, Settings};
 
 pub struct Preset {
     pub name: String,
@@ -39,7 +39,7 @@ pub fn resolve(settings: &Settings, name: &str) -> Option<Preset> {
         })
 }
 
-fn carries_size(look: &LookState, name: &str) -> bool {
+pub fn carries_size(look: &LookState, name: &str) -> bool {
     look.bundle
         .layouts
         .iter()
@@ -56,6 +56,52 @@ pub fn left_size(
     maximized: bool,
 ) -> Option<LayoutSize> {
     (carries_size(look, name) && !maximized).then_some(window)
+}
+
+/// Hands the primary layout the window's size as `left`, a layout that carries none, is left.
+/// Such a layout shows in the window it's given, so a resize made there has no layout to keep
+/// it, and the primary is where the window goes back to. `given` is the size the window had
+/// when `left` took it, and a window still at that size hands nothing on. With no `given` the
+/// window's size is all there is to go by.
+pub fn hand_on_size(
+    look: &mut LookState,
+    left: &str,
+    given: Option<LayoutSize>,
+    window: LayoutSize,
+) {
+    if carries_size(look, left) {
+        return;
+    }
+    if given.is_some_and(|given| given.width == window.width && given.height == window.height) {
+        return;
+    }
+
+    let Some(primary) = look.bundle.primary_layout.clone() else {
+        return;
+    };
+    let Some(saved) = look
+        .bundle
+        .layouts
+        .iter()
+        .find(|l| l.name == primary && l.size.is_some())
+    else {
+        return;
+    };
+
+    match look.layout_edits.get_mut(&primary) {
+        Some(edit) => edit.size = Some(window),
+
+        None => {
+            let dump = saved.dump.clone();
+            look.layout_edits.insert(
+                primary,
+                LayoutEdit {
+                    dump,
+                    size: Some(window),
+                },
+            );
+        }
+    }
 }
 
 /// The size a switch to `name` resizes the window to, or None to leave it alone. The working
@@ -242,6 +288,52 @@ mod tests {
 
         s.look.bundle.primary_layout = None;
         assert!(arrival_size(&s.look, "Wide", true).is_none());
+    }
+
+    #[test]
+    fn a_resize_in_a_layout_with_no_size_goes_to_the_primary() {
+        let mut s = settings_with_presets();
+        s.look.bundle.primary_layout = Some("Compact".into());
+        let given = LayoutSize {
+            width: 800.0,
+            height: 600.0,
+        };
+
+        // The window is as it was given: the primary keeps its size.
+        hand_on_size(&mut s.look, "Wide", Some(given), given);
+        assert!(s.look.layout_edits.is_empty());
+
+        hand_on_size(&mut s.look, "Wide", Some(given), WINDOW);
+        assert_eq!(
+            arrival_size(&s.look, "Compact", false).map(|z| z.width),
+            Some(1500.0)
+        );
+        assert_eq!(
+            s.look.layout_edits["Compact"].dump,
+            serde_json::json!({ "dock": "compact" })
+        );
+
+        // A working copy the primary has keeps its dock and takes the size.
+        s.look.layout_edits.insert("Compact".into(), edit(None));
+        hand_on_size(&mut s.look, "Wide", None, WINDOW);
+        assert_eq!(s.look.layout_edits["Compact"].dump, serde_json::json!({}));
+        assert_eq!(
+            s.look.layout_edits["Compact"].size.map(|z| z.height),
+            Some(900.0)
+        );
+    }
+
+    #[test]
+    fn a_layout_with_a_size_hands_none_on() {
+        let mut s = settings_with_presets();
+        s.look.bundle.primary_layout = Some("Compact".into());
+        hand_on_size(&mut s.look, "Compact", None, WINDOW);
+        assert!(s.look.layout_edits.is_empty());
+
+        // A primary with no size has none to replace.
+        s.look.bundle.primary_layout = Some("Wide".into());
+        hand_on_size(&mut s.look, "Wide", None, WINDOW);
+        assert!(s.look.layout_edits.is_empty());
     }
 
     #[test]

@@ -320,6 +320,20 @@ and the preview together gets the list alone. The entry at the foot of a panel's
 opens the customize window on the Behavior page, scrolled to the Sorting section
 (`panel_settings::open_section`). The list on that page has no such entry.
 
+While the panel is off its base order, the foot also has Reset Order, above Sorting
+Settings where the list has that entry. An order by hand, a sort by likeness and base
+order run the other way all count as off it. Reset Order takes the panel back to base
+order ascending, or for a filter column to its name order. It is the last row of the
+orders for the keyboard, so Down reaches it before the settings entry. A list that keeps
+its place as listed has no reset, since its first row, As Listed, is the base
+(`Picker::resetting`).
+
+The button is in two halves. The arrow turns the order round, the way Left and Right do
+in the open list, and the label with its caret opens the list. Each half has its own
+hover and tooltip. An order by hand and a place as listed run one way, so their button
+stays whole and only opens the list. On a sort by likeness the arrow turns that sort
+(`Ordered::turn_outside`), as its column header does.
+
 `order::key_label` and `order::group_label` name the keys and the groupings. The album
 artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid
 of album artists, and the grouping that gathers by it. "Artist" alone is a track's own,
@@ -382,7 +396,8 @@ leading key in place of its count (`Units::sort_by_figure`, `Units::figure`), dr
 order list's preview draws a value, with "-" for unrated and "?" for nothing. The count
 still decides what a click filters. The button names the order when
 the columns are at least 170 pixels wide on average, and shows only its arrow below that
-(`NAMED_ORDER_W`) or while the column is on its name order.
+(`NAMED_ORDER_W`) or while the column is on its name order, either way round. A saved
+order of the same sorts still shows its name there.
 
 The folder tree keeps one order, of tracks, for the songs inside its folders, and its
 folders stay in name order (`crates/rox-panels/src/folder_tree.rs`). Its button sits

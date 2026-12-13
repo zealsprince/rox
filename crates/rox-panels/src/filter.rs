@@ -702,12 +702,12 @@ impl FilterPanel {
         let wide = self
             .width
             .is_some_and(|width| width / shown >= NAMED_ORDER_W);
-        let named = wide && order != kind.by_name();
 
         Some(rox_panel_api::order::column_button(
             control,
             order,
-            named,
+            kind.by_name(),
+            wide,
             move |this: &mut Self, order, cx| this.set_column_order(kind, order, cx),
             window,
             cx,

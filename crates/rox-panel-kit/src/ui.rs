@@ -1313,7 +1313,7 @@ pub fn menu_button(
             .bg(palette::bg_control())
             .cursor_pointer(),
         label: label.into(),
-        icon,
+        icon: Some(icon),
         open: false,
     }
 }
@@ -1322,8 +1322,16 @@ pub fn menu_button(
 pub struct MenuButton {
     base: Stateful<Div>,
     label: SharedString,
-    icon: &'static str,
+    icon: Option<&'static str>,
     open: bool,
+}
+
+impl MenuButton {
+    /// Drops the leading icon, for a button whose icon stands beside it as a target of its own.
+    pub fn without_icon(mut self) -> Self {
+        self.icon = None;
+        self
+    }
 }
 
 impl Styled for MenuButton {
@@ -1349,6 +1357,8 @@ impl Selectable for MenuButton {
     }
 }
 
+impl gpui::StatefulInteractiveElement for MenuButton {}
+
 impl gpui_component::menu::DropdownMenu for MenuButton {}
 
 impl RenderOnce for MenuButton {
@@ -1362,13 +1372,15 @@ impl RenderOnce for MenuButton {
 
         base.hover(|d| d.bg(palette::bg_control_hover()))
             .when(open, |d| d.bg(palette::bg_control_active()))
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(palette::text()),
-            )
+            .when_some(icon, |d, icon| {
+                d.child(
+                    svg()
+                        .path(icon)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(palette::text()),
+                )
+            })
             .when(!label.is_empty(), |d| {
                 d.child(
                     div()

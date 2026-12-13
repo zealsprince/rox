@@ -527,3 +527,25 @@ place again, once.
 Trade: with some levels applied by the service, rox sorts only within runs of rows it reads
 as tied under them. Its reading folds case, so two names the service ordered by case alone
 can swap under the next level. The last loaded run can reorder as its remaining rows land.
+
+**Amended 2026-12-13: the button splits, and a list can be reset.** Andrew, on the Filter
+panel: "Can we expand the sorting work to also have a \"reset\" because right now places
+like \"Filters\" where a column is technically already the sort can't be easily
+\"switched back to\" - additionally, when sorting descending of artist instead of there
+just being the arrow it will say \"(Arrow) Artist)\". Another piece of improvement; could
+we split that button into two. Clicking the arrow swaps the direction. Clicking the
+dropdown caret or the text would open the selection popout?"
+
+A list's foot has Reset Order while the panel is off its base order: another order, an
+order by hand, a sort by likeness, or base order descending. It takes base order
+ascending, and a filter column's name order. A list that keeps its place as listed has
+none, since As Listed is its first row. A filter column on its name order shows only the
+arrow in both directions. A saved order of the same
+sorts keeps its name.
+
+The arrow is a button of its own that turns the order round, as Left and Right do in the
+open list. The label and its caret open the list. An order by hand and a place as listed
+run one way and keep the whole button. On a sort by likeness the arrow turns that sort.
+
+Trade: the library table's column header turns a column through ascending, descending
+and off, while the arrow only turns. Off is Reset Order in the list.

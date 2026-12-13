@@ -61,6 +61,7 @@ pub mod icons {
     pub const ROWS_2: &str = "icons/rows-2.svg";
     pub const ROWS_3: &str = "icons/rows-3.svg";
     pub const REFRESH_CW: &str = "icons/refresh-cw.svg";
+    pub const RESET: &str = "icons/rotate-ccw.svg";
     pub const POWER: &str = "icons/power.svg";
     pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
     pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";

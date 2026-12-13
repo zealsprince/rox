@@ -4617,6 +4617,16 @@ impl Ordered for LibraryPanel {
 
         Some((rox_i18n::t!("columns-similar"), descending))
     }
+
+    fn turn_outside(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            delegate.similar_desc = delegate.similar_desc.map(|descending| !descending);
+            delegate.mark_sorts();
+            table.refresh(cx);
+        });
+        self.order_changed(cx);
+    }
 }
 
 struct ColumnRenameWindow {

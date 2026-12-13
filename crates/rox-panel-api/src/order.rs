@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::Selectable;
 use gpui_component::menu::PopupMenu;
 use gpui_component::popover::Popover;
+use gpui_component::tooltip::Tooltip;
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -42,6 +43,9 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 const ROW_H: Pixels = px(22.);
+
+/// The arrow beside the button: its 14 pixel icon and the button's padding.
+const TURN_H: Pixels = px(18.);
 
 /// What stands where an order's arrow does for an order by hand, which runs one way.
 pub const BY_HAND_ICON: &str = icons::MOVE;
@@ -115,6 +119,9 @@ pub trait Ordered: PanelSettings {
         None
     }
 
+    /// Turns round the sort from outside the list, while one is on.
+    fn turn_outside(&mut self, _cx: &mut Context<Self>) {}
+
     /// The saved order by hand the panel is on, by its name, while one of that name is
     /// saved. A panel on one lists what it lists in the order the saved names run.
     fn by_hand(&self, _cx: &App) -> Option<String> {
@@ -162,9 +169,13 @@ pub trait Ordered: PanelSettings {
     fn pick_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let order = self.order(cx);
         let group = self.grouping(cx);
-        let by_hand = self.by_hand(cx);
+        let off = OffList {
+            by_hand: self.by_hand(cx),
+            field: None,
+            outside: self.sort_outside(cx).is_some(),
+        };
         self.order_control().clone().update(cx, |control, cx| {
-            control.open(&order, group, by_hand, window, cx)
+            control.open(&order, group, off, window, cx)
         });
         cx.notify();
     }
@@ -444,6 +455,17 @@ pub enum Picked {
     NewByHand,
     Group(Option<Kind>),
     Settings,
+    /// Turns round the sort from outside the list the panel is on.
+    Outside,
+}
+
+/// What a panel sorts by that isn't one of its kind's orders: an order by hand, one of the
+/// place's own fields, or a sort from outside the list.
+#[derive(Clone, Debug, Default)]
+struct OffList {
+    by_hand: Option<String>,
+    field: Option<(String, bool)>,
+    outside: bool,
 }
 
 /// The open list: which kind's orders it holds and where the keyboard is. The saved orders
@@ -469,6 +491,12 @@ pub struct Picker {
     offer: Offer,
     /// The place's own field the list is sorted by, and whether it descends.
     on_field: Option<(String, bool)>,
+    /// The order the reset row goes back to, in a list that has one.
+    base: Option<Order>,
+    /// Whether the panel is on a sort from outside the list, which a reset ends.
+    astray: bool,
+    /// Whether the reset row shows, which it does while the panel is off its base order.
+    reset: bool,
 }
 
 /// What a list of one place's orders offers beyond the kind's choices: a first row that
@@ -513,6 +541,9 @@ impl Picker {
             block: Block::Orders,
             offer: Offer::default(),
             on_field: None,
+            base: None,
+            astray: false,
+            reset: false,
         }
     }
 
@@ -563,14 +594,52 @@ impl Picker {
             .get(row.checked_sub(self.first_field_row())?)
     }
 
-    /// An order as a pick hands it on. A list that keeps its place as listed spells base
-    /// order out, since base order there is the place's own.
     fn settle(&self, order: Order) -> Order {
-        match self.offer.listed {
-            true => order.spelled(self.kind),
+        settle(self.kind, self.offer.listed, order)
+    }
 
-            false => order.settled(self.kind),
-        }
+    /// Offers a way back to `base` while the panel is off it, `astray` being whether it's
+    /// on a sort from outside the list. A list that keeps its place as listed has its first
+    /// row for that, and no reset.
+    pub fn resetting(mut self, base: Order, astray: bool, order: &Order) -> Self {
+        self.base = (!self.offer.listed).then_some(base);
+        self.astray = astray;
+        self.reset = self.off_base(order);
+        self.cursor = self.row_of(order);
+        self
+    }
+
+    /// Whether the panel, on `order`, is off the base order a reset goes back to.
+    fn off_base(&self, order: &Order) -> bool {
+        self.base.as_ref().is_some_and(|base| {
+            self.astray || self.on_hand.is_some() || self.on_field.is_some() || order != base
+        })
+    }
+
+    /// The row that resets the order, while the panel is off its base.
+    pub fn reset_row(&self) -> Option<usize> {
+        self.reset
+            .then(|| self.first_saved_row() + self.saved.len())
+    }
+
+    /// Shows the reset row for as long as `picked` leaves the panel off its base.
+    fn rebase(&mut self, picked: Option<&Picked>) {
+        self.reset = match picked {
+            Some(Picked::Order(next)) => {
+                self.astray = false;
+                self.off_base(next)
+            }
+
+            Some(Picked::Field { .. } | Picked::ByHand(_) | Picked::NewByHand) => {
+                self.astray = false;
+                self.base.is_some()
+            }
+
+            _ => return,
+        };
+
+        // The reset row can go from under the cursor.
+        self.cursor = self.cursor.min(self.rows().saturating_sub(1));
     }
 
     pub fn footed(mut self) -> Self {
@@ -645,7 +714,7 @@ impl Picker {
     }
 
     fn rows(&self) -> usize {
-        self.first_saved_row() + self.saved.len()
+        self.first_saved_row() + self.saved.len() + usize::from(self.reset)
     }
 
     /// The saved order on `row`.
@@ -716,6 +785,7 @@ impl Picker {
     fn relist(&mut self, kind: Kind, saved: Vec<SavedOrder>, order: &Order) {
         self.kind = kind;
         self.saved = saved;
+        self.reset = self.off_base(order);
         self.cursor = self.row_of(order);
     }
 
@@ -724,6 +794,7 @@ impl Picker {
     fn resaved(&mut self, saved: Vec<SavedOrder>, on: Option<String>, order: &Order) {
         self.saved = saved;
         self.on_hand = on;
+        self.reset = self.off_base(order);
         self.cursor = self.row_of(order);
     }
 
@@ -751,13 +822,16 @@ impl Picker {
             return None;
         }
 
-        match self.block {
+        let picked = match self.block {
             Block::Groups => self.press_group(press),
 
             Block::Orders => self.press_order(press, order),
 
             Block::Foot => self.press_foot(press),
-        }
+        };
+
+        self.rebase(picked.as_ref());
+        picked
     }
 
     fn press_group(&mut self, press: Press) -> Option<Picked> {
@@ -830,7 +904,7 @@ impl Picker {
     }
 
     fn flipped(&self, order: &Order) -> Order {
-        self.settle(order.flipped(self.kind))
+        turned(self.kind, self.offer.listed, order)
     }
 
     /// What turning the list's order round picks. The place as listed runs one way.
@@ -855,6 +929,14 @@ impl Picker {
     pub fn pointed(&self, order: &Order) -> Order {
         if self.block != Block::Orders {
             return order.spelled(self.kind);
+        }
+
+        if let Some(base) = self
+            .base
+            .as_ref()
+            .filter(|_| self.reset_row() == Some(self.cursor))
+        {
+            return base.spelled(self.kind);
         }
 
         if let Some(saved) = self.saved_at(self.cursor) {
@@ -916,8 +998,28 @@ impl Picker {
     }
 
     /// Picking a row takes its order. Picking the row `order` already is turns it round,
-    /// except on a saved order, which is taken as it was saved every time.
+    /// except on a saved order, which is taken as it was saved every time. The reset row
+    /// takes the base order.
     pub fn pick(&mut self, row: usize, order: &Order) -> Option<Picked> {
+        if self.reset_row() == Some(row) {
+            let base = self.base.clone()?;
+            self.on_hand = None;
+            self.on_field = None;
+            self.astray = false;
+            self.reset = false;
+            self.block = Block::Orders;
+            self.cursor = self.row_of(&base);
+
+            return Some(Picked::Order(base));
+        }
+
+        let picked = self.pick_row(row, order);
+        self.rebase(picked.as_ref());
+
+        picked
+    }
+
+    fn pick_row(&mut self, row: usize, order: &Order) -> Option<Picked> {
         if row >= self.rows() {
             return None;
         }
@@ -977,6 +1079,26 @@ impl Picker {
 
         Some(Picked::Group(group))
     }
+}
+
+/// An order as a pick hands it on. A list that keeps its place as listed spells base order
+/// out, since base order there is the place's own.
+fn settle(kind: Kind, listed: bool, order: Order) -> Order {
+    match listed {
+        true => order.spelled(kind),
+
+        false => order.settled(kind),
+    }
+}
+
+/// `order` with its leading sort turned round, as a pick hands it on.
+fn turned(kind: Kind, listed: bool, order: &Order) -> Order {
+    settle(kind, listed, order.flipped(kind))
+}
+
+/// Whether `order` is `base` either way round.
+fn on_base(kind: Kind, order: &Order, base: &Order) -> bool {
+    order == base || order.flipped(kind).settled(kind) == *base
 }
 
 /// Whether a list that sorts by the keys `runs` takes can run every sort of `saved`.
@@ -1161,7 +1283,7 @@ impl OrderControl {
         &mut self,
         order: &Order,
         group: Option<Option<Kind>>,
-        by_hand: Option<String>,
+        off: OffList,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1170,7 +1292,7 @@ impl OrderControl {
         }
 
         self.return_to = window.focused(cx);
-        self.opened(Site::Panel, order, group, by_hand, None, cx);
+        self.opened(Site::Panel, order, group, off, Order::default(), cx);
         self.focus.focus(window);
     }
 
@@ -1179,19 +1301,20 @@ impl OrderControl {
         site: Site,
         order: &Order,
         group: Option<Option<Kind>>,
-        by_hand: Option<String>,
-        field: Option<(String, bool)>,
+        off: OffList,
+        base: Order,
         cx: &mut Context<Self>,
     ) {
         let picker = Picker::new(self.kind, order, group)
             .leaving_out(self.without, order)
-            .offering(self.offer.clone(), field, order)
+            .offering(self.offer.clone(), off.field, order)
             .with_saved(self.saved(), order);
         let picker = match self.hands {
-            true => picker.by_hand(by_hand, order),
+            true => picker.by_hand(off.by_hand, order),
 
             false => picker,
         };
+        let picker = picker.resetting(base, off.outside, order);
 
         self.open = Some(site);
         self.picker = match site {
@@ -1563,8 +1686,13 @@ struct Listing {
     by_hand: Option<String>,
     /// The place's own field the list is sorted by, and whether it descends.
     field: Option<(String, bool)>,
-    /// Whether the button names the order, or shows only its arrow.
+    /// Whether the button has room to name the order, or shows only its arrow.
     named: bool,
+    /// The order the reset row goes back to.
+    base: Order,
+    /// Whether the head the button sits in names the base order, so the button shows only
+    /// its arrow while on it.
+    base_named: bool,
 }
 
 fn list<P: Ordered>(
@@ -1582,6 +1710,8 @@ fn list<P: Ordered>(
         by_hand: panel.by_hand(cx),
         field: None,
         named: true,
+        base: Order::default(),
+        base_named: false,
     };
 
     list_of(
@@ -1595,6 +1725,8 @@ fn list<P: Ordered>(
 
             Picked::Group(group) => panel.set_grouping(group, cx),
 
+            Picked::Outside => panel.turn_outside(cx),
+
             Picked::NewByHand | Picked::Settings | Picked::Field { .. } => {}
         },
         window,
@@ -1603,10 +1735,12 @@ fn list<P: Ordered>(
 }
 
 /// The button that opens the list of `control`'s orders, in the head of one of a panel's
-/// lists, naming `order` when `named`. `set` keeps the order picked.
+/// lists. The head names `base`, so the button names `order` only off it, and only when
+/// `named`. `set` keeps the order picked.
 pub fn column_button<P: PanelSettings>(
     control: &Entity<OrderControl>,
     order: Order,
+    base: Order,
     named: bool,
     set: impl Fn(&mut P, Order, &mut Context<P>) + 'static,
     window: &mut Window,
@@ -1620,6 +1754,8 @@ pub fn column_button<P: PanelSettings>(
         by_hand: None,
         field: None,
         named,
+        base,
+        base_named: true,
     };
 
     list_of(
@@ -1656,6 +1792,8 @@ pub fn place_button<P: PanelSettings>(
         by_hand: None,
         field,
         named: true,
+        base: Order::default(),
+        base_named: false,
     };
 
     list_of(
@@ -1690,6 +1828,8 @@ fn list_of<P: PanelSettings>(
         by_hand,
         field,
         named,
+        base,
+        base_named,
     } = listing;
     let take = Rc::new(take);
     let host = cx.entity().downgrade();
@@ -1723,7 +1863,12 @@ fn list_of<P: PanelSettings>(
                     });
                 }
 
-                Some(picked @ (Picked::ByHand(_) | Picked::Group(_) | Picked::Field { .. })) => {
+                Some(
+                    picked @ (Picked::ByHand(_)
+                    | Picked::Group(_)
+                    | Picked::Field { .. }
+                    | Picked::Outside),
+                ) => {
                     host.update(cx, |panel, cx| take(panel, picked, cx)).ok();
                 }
 
@@ -1741,6 +1886,11 @@ fn list_of<P: PanelSettings>(
         }
     };
 
+    let off = OffList {
+        by_hand: by_hand.clone(),
+        field: field.clone(),
+        outside: outside.is_some(),
+    };
     let popover = Popover::new(site.id())
         .appearance(false)
         .anchor(Corner::TopRight)
@@ -1749,12 +1899,11 @@ fn list_of<P: PanelSettings>(
         .on_open_change({
             let control = control.clone();
             let order = order.clone();
-            let by_hand = by_hand.clone();
-            let field = field.clone();
+            let base = base.clone();
             move |open, window, cx| {
                 control.update(cx, |control, cx| {
                     if *open {
-                        control.opened(site, &order, group, by_hand.clone(), field.clone(), cx);
+                        control.opened(site, &order, group, off.clone(), base.clone(), cx);
                     } else {
                         control.closed(window);
                     }
@@ -1769,28 +1918,62 @@ fn list_of<P: PanelSettings>(
     });
     let as_listed = state.offer.listed && order.is_base() && field.is_none();
 
+    // A head that names the base order leaves the button its arrow while the list is on
+    // that order, either way round. A saved order of the same sorts goes by its name.
+    let named = named
+        && !(base_named && on_base(kind, &order, &base) && orders::name_of(kind, &order).is_none());
+
+    let (label, icon) = match (&outside, &by_hand, &field_label) {
+        (Some((name, descending)), _, _) => (name.clone(), arrow_for(*descending)),
+
+        (None, Some(name), _) => (name.clone().into(), BY_HAND_ICON),
+
+        (None, None, Some((name, descending))) => (name.clone(), arrow_for(*descending)),
+
+        (None, None, None) if as_listed => (rox_i18n::t!("order-as-listed"), icons::LIST_ORDERED),
+
+        (None, None, None) if named => (order_label(kind, cut, &order), arrow(leading)),
+
+        (None, None, None) => (SharedString::default(), arrow(leading)),
+    };
+
+    // What the arrow beside the button turns round. An order by hand and the place as
+    // listed run one way, and have no arrow to turn.
+    let turn = match (
+        &outside,
+        &by_hand,
+        field.as_ref().filter(|_| field_label.is_some()),
+    ) {
+        (Some(_), _, _) => Some(Picked::Outside),
+
+        (None, Some(_), _) => None,
+
+        (None, None, Some((id, descending))) => Some(Picked::Field {
+            id: id.clone(),
+            descending: !descending,
+        }),
+
+        (None, None, None) if as_listed || leading.is_none() => None,
+
+        (None, None, None) => Some(Picked::Order(turned(kind, state.offer.listed, &order))),
+    }
+    .filter(|_| button);
+
     let popover = if button {
-        let (label, icon) = match (&outside, &by_hand, &field_label) {
-            (Some((name, descending)), _, _) => (name.clone(), arrow_for(*descending)),
+        let trigger = menu_button("order-trigger", label, icon)
+            .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("order-pick-tip")).build(window, cx));
 
-            (None, Some(name), _) => (name.clone().into(), BY_HAND_ICON),
+        match turn {
+            // As tall as the arrow beside it, which a caret alone isn't.
+            Some(_) => popover.trigger(trigger.without_icon().rounded_l(px(0.)).min_h(TURN_H)),
 
-            (None, None, Some((name, descending))) => (name.clone(), arrow_for(*descending)),
-
-            (None, None, None) if as_listed => {
-                (rox_i18n::t!("order-as-listed"), icons::LIST_ORDERED)
-            }
-
-            (None, None, None) if named => (order_label(kind, cut, &order), arrow(leading)),
-
-            (None, None, None) => (SharedString::default(), arrow(leading)),
-        };
-
-        popover.trigger(menu_button("order-trigger", label, icon))
+            None => popover.trigger(trigger),
+        }
     } else {
         popover.trigger(Anchor)
     };
     let outside = outside.is_some();
+    let turn = turn.map(|turn| (turn, apply.clone()));
 
     popover
         .content(move |_, window, cx| {
@@ -1812,6 +1995,7 @@ fn list_of<P: PanelSettings>(
             let own_fields = state.picker.fields().to_vec();
             let first_field = state.picker.first_field_row();
             let field_row = state.picker.field_row();
+            let reset_row = state.picker.reset_row();
 
             let list_w = state.list_w.unwrap_or(LIST_MIN_W);
             let fits = window.viewport_size().width >= list_w + PREVIEW_W;
@@ -1847,7 +2031,7 @@ fn list_of<P: PanelSettings>(
                     .child(div().flex().flex_row().gap(px(2.)).children(segments))
             });
 
-            let order_row = |row: usize, label: SharedString, mark: Option<&'static str>| {
+            let on_row = |row: usize, el: gpui::Div| {
                 let pick = {
                     let control = control.clone();
                     let order = order.clone();
@@ -1868,12 +2052,17 @@ fn list_of<P: PanelSettings>(
                     }
                 };
 
-                list_row(label, mark, block == Block::Orders && row == cursor)
-                    .on_mouse_move(move |_, _, cx| point(cx))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                el.on_mouse_move(move |_, _, cx| point(cx)).on_mouse_down(
+                    MouseButton::Left,
+                    move |_, window, cx| {
                         window.prevent_default();
                         pick(cx);
-                    })
+                    },
+                )
+            };
+            let on_cursor = |row: usize| block == Block::Orders && row == cursor;
+            let order_row = |row: usize, label: SharedString, mark: Option<&'static str>| {
+                on_row(row, list_row(label, mark, on_cursor(row)))
             };
 
             let as_listed = listed.then(|| {
@@ -1954,27 +2143,35 @@ fn list_of<P: PanelSettings>(
                     .children(saved_rows)
             });
 
-            let foot = (site == Site::Panel).then(|| {
+            let reset = reset_row.map(|row| {
+                let label = rox_i18n::t!("order-reset");
+
+                on_row(row, foot_row(icons::RESET, label, on_cursor(row)))
+            });
+            let settings = (site == Site::Panel).then(|| {
                 let point = control.clone();
                 let apply = apply.clone();
+                let label = rox_i18n::t!("order-settings");
 
+                foot_row(icons::SETTINGS, label, block == Block::Foot)
+                    .on_mouse_move(move |_, _, cx| {
+                        if point.update(cx, |control, _| control.picker.point_foot()) {
+                            cx.notify(view);
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        apply(Some(Picked::Settings), cx);
+                    })
+            });
+            let foot = (reset.is_some() || settings.is_some()).then(|| {
                 div()
                     .mt(tokens::SPACE_XS)
                     .pt(tokens::SPACE_XS)
                     .border_t_1()
                     .border_color(palette::border_light())
-                    .child(
-                        foot_row(rox_i18n::t!("order-settings"), block == Block::Foot)
-                            .on_mouse_move(move |_, _, cx| {
-                                if point.update(cx, |control, _| control.picker.point_foot()) {
-                                    cx.notify(view);
-                                }
-                            })
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                apply(Some(Picked::Settings), cx);
-                            }),
-                    )
+                    .children(reset)
+                    .children(settings)
             });
 
             let list = div()
@@ -2046,7 +2243,52 @@ fn list_of<P: PanelSettings>(
                 .children(preview)
                 .child(list)
         })
+        .map(|popover| beside_turn(popover, turn, icon))
+}
+
+/// The button with its arrow as a button of its own beside it, that turns the order round.
+fn beside_turn(
+    popover: impl IntoElement,
+    turn: Option<(Picked, impl Fn(Option<Picked>, &mut App) + 'static)>,
+    icon: &'static str,
+) -> AnyElement {
+    let Some((turn, apply)) = turn else {
+        return popover.into_any_element();
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .gap(px(1.))
+        .child(turn_half(icon).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            apply(Some(turn.clone()), cx);
+        }))
+        .child(popover)
         .into_any_element()
+}
+
+fn turn_half(icon: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("order-turn")
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(6.))
+        .min_h(TURN_H)
+        .rounded_l(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .hover(|d| d.bg(palette::bg_control_hover()))
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(icon)
+                .size(px(14.))
+                .flex_none()
+                .text_color(palette::text()),
+        )
+        .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("order-turn-tip")).build(window, cx))
 }
 
 /// Reports how wide the list drew, from inside it.
@@ -2125,7 +2367,7 @@ fn list_row(label: SharedString, direction: Option<&'static str>, cursor: bool) 
         )
 }
 
-fn foot_row(label: SharedString, cursor: bool) -> gpui::Div {
+fn foot_row(icon: &'static str, label: SharedString, cursor: bool) -> gpui::Div {
     div()
         .h(ROW_H)
         .flex()
@@ -2138,7 +2380,7 @@ fn foot_row(label: SharedString, cursor: bool) -> gpui::Div {
         .when(cursor, |d| d.bg(palette::bg_menu_hover()))
         .child(
             svg()
-                .path(icons::SETTINGS)
+                .path(icon)
                 .size(px(12.))
                 .flex_none()
                 .text_color(palette::text_muted()),
@@ -2926,6 +3168,122 @@ mod tests {
         assert!(
             !runs_all(&base, Kind::Album, runs(&[SortKey::Added])),
             "base order is read as the keys it sorts by"
+        );
+    }
+
+    #[test]
+    fn the_reset_row_shows_only_off_the_base_order_and_takes_it() {
+        let base = Order::default();
+        let at_base = Picker::new(Kind::Album, &base, None).resetting(base.clone(), false, &base);
+        assert_eq!(at_base.reset_row(), None);
+
+        let order = by(SortKey::Year, true);
+        let mut picker =
+            Picker::new(Kind::Album, &order, None).resetting(base.clone(), false, &order);
+        let row = choices(Kind::Album).len();
+        assert_eq!(picker.reset_row(), Some(row), "under the kind's own orders");
+
+        picker.point_row(row);
+        assert_eq!(picker.pointed(&order), base.spelled(Kind::Album));
+
+        assert_eq!(order_of(picker.pick(row, &order)), base);
+        assert_eq!(picker.reset_row(), None);
+        assert_eq!(picker.cursor(), 0, "on the base order's row");
+    }
+
+    #[test]
+    fn turning_onto_the_base_order_takes_the_reset_row_away() {
+        let base = Order::default();
+        let mut picker =
+            Picker::new(Kind::Album, &base, None).resetting(base.clone(), false, &base);
+
+        let order = order_of(picker.press(Press::Left, &base));
+        assert_eq!(order, by(SortKey::AlbumArtist, true));
+        assert!(
+            picker.reset_row().is_some(),
+            "base order descending is off it"
+        );
+
+        let order = order_of(picker.press(Press::Right, &order));
+        assert_eq!(order, base);
+        assert_eq!(picker.reset_row(), None);
+    }
+
+    #[test]
+    fn a_reset_takes_a_panel_off_its_order_by_hand_and_its_outside_sort() {
+        let base = Order::default();
+        let mut picker = Picker::new(Kind::Artist, &base, None)
+            .with_saved(artist_orders(), &base)
+            .by_hand(Some("Mine".into()), &base)
+            .resetting(base.clone(), false, &base);
+        let row = picker
+            .reset_row()
+            .expect("an order by hand is off the base");
+
+        assert_eq!(order_of(picker.pick(row, &base)), base);
+        assert_eq!(picker.saved_row(&base), None, "off the order by hand");
+
+        let outside = Picker::new(Kind::Track, &base, None).resetting(base.clone(), true, &base);
+        assert!(
+            outside.reset_row().is_some(),
+            "a sort by likeness is off the base"
+        );
+    }
+
+    #[test]
+    fn a_column_resets_to_its_own_base_order() {
+        let by_name = by(SortKey::Album, false);
+        let order = by(SortKey::Year, false);
+        let mut picker =
+            Picker::new(Kind::Album, &order, None).resetting(by_name.clone(), false, &order);
+        let row = picker.reset_row().expect("off the column's base");
+
+        assert_eq!(order_of(picker.pick(row, &order)), by_name);
+
+        let on_it =
+            Picker::new(Kind::Album, &by_name, None).resetting(by_name.clone(), false, &by_name);
+        assert_eq!(
+            on_it.reset_row(),
+            None,
+            "the kind's own base order is not this one"
+        );
+    }
+
+    #[test]
+    fn a_list_that_keeps_its_place_as_listed_has_no_reset() {
+        let order = by(SortKey::Plays, true);
+        let picker = on_place(&order, None).resetting(Order::default(), false, &order);
+
+        assert_eq!(picker.reset_row(), None);
+    }
+
+    #[test]
+    fn the_base_order_reads_as_base_either_way_round() {
+        let base = Order::default();
+        assert!(on_base(Kind::Artist, &base, &base));
+        assert!(on_base(
+            Kind::Artist,
+            &by(SortKey::AlbumArtist, true),
+            &base
+        ));
+        assert!(!on_base(Kind::Artist, &by(SortKey::Year, false), &base));
+
+        let by_name = by(SortKey::Album, false);
+        assert!(on_base(Kind::Album, &by(SortKey::Album, true), &by_name));
+        assert!(!on_base(Kind::Album, &base, &by_name));
+    }
+
+    #[test]
+    fn the_arrow_turns_the_order_round_and_back() {
+        let base = Order::default();
+        let down = turned(Kind::Artist, false, &base);
+        assert_eq!(down, by(SortKey::AlbumArtist, true));
+        assert_eq!(turned(Kind::Artist, false, &down), base);
+
+        let release = by(SortKey::Year, false);
+        assert_eq!(
+            turned(Kind::Artist, false, &release),
+            by(SortKey::Year, true)
         );
     }
 }

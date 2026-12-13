@@ -2776,7 +2776,7 @@ fn the_sort_button_shows_in_the_shipped_panels_that_have_a_row_for_it() {
         ("Default", "album grid", false),
         ("Default", "art view", false),
         ("Default", "library", false),
-        ("Default", "library", false),
+        ("Default", "library", true),
         ("Diffuse", "library", true),
         ("Foobar", "library", false),
         ("Llama", "library", true),

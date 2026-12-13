@@ -1198,6 +1198,16 @@ pub(crate) fn flyout_side(d: Div, leftward: bool) -> Div {
     }
 }
 
+/// `menu_section` in a gpui-component menu, or `first_section` while the menu is still empty.
+/// The row is a heading, so hover and the keyboard pass over it.
+pub(crate) fn popup_section(menu: PopupMenu, label: &'static str) -> PopupMenu {
+    let first = menu.is_empty();
+    menu.heading(move |_, _| match first {
+        true => first_section(label),
+        false => menu_section(label),
+    })
+}
+
 /// A heading at the top of a list, with no rule above it.
 pub(crate) fn first_section(label: &'static str) -> Div {
     menu_section(label).mt_0().pt_0().border_t_0()

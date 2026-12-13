@@ -96,7 +96,7 @@ pub(crate) fn fits(preset: &PanelPreset, level: usize) -> bool {
 /// A picker opens on Built-in Panels like the Panels menu. Composition is a window, so a picker
 /// that places a panel has no row for it.
 pub(crate) fn built_in_heading(menu: PopupMenu) -> PopupMenu {
-    menu.label(rox_i18n::t!(crate::workspace::BUILT_IN_PANELS))
+    crate::workspace::popup_section(menu, crate::workspace::BUILT_IN_PANELS)
 }
 
 /// The rest of a picker in the Panels menu's order: Add-on Panels over Plugins and Renderers,
@@ -110,17 +110,13 @@ pub(crate) fn add_ons_and_saved(
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     if crate::workspace::addons_show() {
-        menu = menu
-            .separator()
-            .label(rox_i18n::t!(crate::workspace::ADD_ON_PANELS));
+        menu = crate::workspace::popup_section(menu, crate::workspace::ADD_ON_PANELS);
     }
     menu = plugins_submenu(menu, dock.clone(), level, window, cx, on_pick.clone());
     menu = renderers_submenu(menu, dock.clone(), level, window, cx, on_pick.clone());
 
     if !saved().is_empty() {
-        menu = menu
-            .separator()
-            .label(rox_i18n::t!(crate::workspace::SAVED_PANELS));
+        menu = crate::workspace::popup_section(menu, crate::workspace::SAVED_PANELS);
     }
     pick_submenu(menu, dock, level, window, cx, on_pick)
 }

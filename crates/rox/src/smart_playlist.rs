@@ -488,7 +488,7 @@ impl SmartPlaylistWindow {
 
             let saved = orders::saved_of(Kind::Track);
             if !saved.is_empty() {
-                menu = menu.separator().label(rox_i18n::t!("order-saved"));
+                menu = crate::workspace::popup_section(menu, "order-saved");
             }
             for saved in saved {
                 menu = menu.item(start(saved.name.into(), saved.sorts.sorts().to_vec()));

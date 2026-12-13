@@ -1,0 +1,76 @@
+A menu can hold a heading drawn by the caller, edge to edge.
+
+rox heads the groups in its own menus with a muted caption over a rule
+that spans the menu. A gpui-component menu offers a label row, which sits
+inside a row's padding, height and icon slot and draws in a row's text
+size, so a heading there could not look the same.
+
+PopupMenuItem::Heading takes an element and draws it with none of that:
+no padding, no rounding, bled out to the menu's edges like a separator.
+It is not clickable, so hover and the keyboard pass over it as they pass
+over a label. rox-specific, not for upstream.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/menu/popup_menu.rs
++++ b/src/menu/popup_menu.rs
+@@ -36,6 +36,9 @@
+     Separator,
+     /// A non-interactive label item.
+     Label(SharedString),
++    /// rox patch: a non-interactive row drawn edge to edge, with none of a row's padding,
++    /// height or icon slot, so a caller can draw a heading exactly as its own menus do.
++    Heading(Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>),
+     /// A standard menu item.
+     Item {
+         icon: Option<Icon>,
+@@ -123,6 +126,18 @@
+         PopupMenuItem::Label(label.into())
+     }
+ 
++    /// Creates a heading row drawn edge to edge by `builder`.
++    #[inline]
++    pub fn heading<F, E>(builder: F) -> Self
++    where
++        F: Fn(&mut Window, &mut App) -> E + 'static,
++        E: IntoElement,
++    {
++        PopupMenuItem::Heading(Box::new(move |window, cx| {
++            builder(window, cx).into_any_element()
++        }))
++    }
++
+     /// Set the icon for the menu item.
+     ///
+     /// Only works for [`PopupMenuItem::Item`], [`PopupMenuItem::ElementItem`] and [`PopupMenuItem::Submenu`].
+@@ -408,6 +423,16 @@
+         self
+     }
+ 
++    /// Add a heading row drawn edge to edge by `builder`.
++    pub fn heading<F, E>(mut self, builder: F) -> Self
++    where
++        F: Fn(&mut Window, &mut App) -> E + 'static,
++        E: IntoElement,
++    {
++        self.menu_items.push(PopupMenuItem::heading(builder));
++        self
++    }
++
+     /// Add Menu to open link
+     pub fn link(self, label: impl Into<SharedString>, href: impl Into<String>) -> Self {
+         self.link_with_disabled(label, href, false)
+@@ -1141,6 +1166,13 @@
+                 .h(px(1.))
+                 .bg(cx.theme().border)
+                 .disabled(true),
++            PopupMenuItem::Heading(render) => this
++                .disabled(true)
++                .cursor_default()
++                .p_0()
++                .mx_neg_1()
++                .rounded_none()
++                .child(div().flex_1().flex().flex_col().child((render)(window, cx))),
+             PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
+                 h_flex()
+                     .cursor_default()

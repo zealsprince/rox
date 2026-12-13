@@ -410,17 +410,18 @@ impl PickerWindow {
             );
         }
 
-        let note = |line: gpui::SharedString| {
+        let block = || {
             div()
                 .max_w(EMPTY_W)
                 .text_center()
                 .text_xs()
                 .text_color(palette::text_muted())
-                .child(line)
         };
+        let note = |line: gpui::SharedString| block().child(line);
+
         body.child(div().child(rox_i18n::t!("milkdrop-empty")))
             .child(note(rox_i18n::t!("milkdrop-empty-picker")))
-            .child(note(rox_i18n::t!("milkdrop-packs-hint")))
+            .child(block().child(rox_panels::milkdrop::packs_hint("milkdrop-packs-hint")))
             .children(self.skipped().into_iter().map(note))
             .child(self.folder_buttons(cx))
     }

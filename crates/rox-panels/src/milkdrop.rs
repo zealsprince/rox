@@ -4,9 +4,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, MouseButton,
-    SharedString, Subscription, UserShaderChain, UserShaderId, UserShaderPass, UserTextureId,
-    WeakEntity, Window, canvas, deferred, div, prelude::*, px,
+    AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
+    InteractiveText, MouseButton, SharedString, StyledText, Subscription, UnderlineStyle,
+    UserShaderChain, UserShaderId, UserShaderPass, UserTextureId, WeakEntity, Window, canvas,
+    deferred, div, prelude::*, px,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -76,6 +77,39 @@ const PACKS: [(&str, &str); 3] = [
         "https://github.com/projectM-visualizer/presets-milkdrop-texture-pack",
     ),
 ];
+
+/// The packs hint with each pack's name as a link to where it's kept. A locale that words a
+/// name its own way leaves that name as plain text.
+pub fn packs_hint(id: &'static str) -> InteractiveText {
+    let text: SharedString = rox_i18n::t!("milkdrop-packs-hint");
+
+    let mut links: Vec<_> = PACKS
+        .iter()
+        .filter_map(|(name, url)| {
+            let at = text.find(name)?;
+            Some((at..at + name.len(), *url))
+        })
+        .collect();
+    links.sort_by_key(|(range, _)| range.start);
+
+    let link = HighlightStyle {
+        color: Some(palette::accent().into()),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ranges: Vec<_> = links.iter().map(|(range, _)| range.clone()).collect();
+    let styled =
+        StyledText::new(text).with_highlights(ranges.iter().map(|range| (range.clone(), link)));
+
+    InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| {
+        if let Some((_, url)) = links.get(ix) {
+            rox_core::desktop::open_url(cx, "milkdrop: open presets link", url)
+        }
+    })
+}
 
 /// The fade rides `signals[0].x` as premultiplied alpha, the contract every user shader writes
 /// under. The `Rgba8UnormSrgb` texture samples as the linear light the Oklab tint expects.
@@ -1290,7 +1324,7 @@ impl MilkdropPanel {
         let packs = div()
             .text_xs()
             .text_color(palette::text_muted())
-            .child(rox_i18n::t!("milkdrop-packs-hint"));
+            .child(packs_hint("milkdrop-packs-hint"));
 
         let total = self.library().presets().len();
         let scanned = self.library.is_some();

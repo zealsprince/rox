@@ -1625,7 +1625,7 @@
                                                     "stage": 0.8
                                                   },
                                                   {
-                                                    "units": 120
+                                                    "units": 100
                                                   }
                                                 ],
                                                 "max_size": [
@@ -1665,7 +1665,7 @@
                                                                 "source": "playing",
                                                                 "align": "center",
                                                                 "bold": true,
-                                                                "font_size": 24.0,
+                                                                "font_size": 20.0,
                                                                 "line_spacing": 1.9,
                                                                 "follow": true,
                                                                 "pre_scroll": true,

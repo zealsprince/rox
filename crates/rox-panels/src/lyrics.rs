@@ -38,6 +38,9 @@ const FONT_MIN: f32 = 8.0;
 const FONT_MAX: f32 = 34.0;
 
 const FADE_SECS: f32 = 0.35;
+
+/// The share of a one-line turn left when it lands: about the list's 1 px snap on a 40 px line.
+const GLIDE_LANDED: f32 = 0.025;
 const FADE_FLOOR: f32 = 0.15;
 
 const WORD_RISE_SECS: f32 = 0.25;
@@ -242,6 +245,7 @@ pub struct LyricsPanel {
     active_line: Option<usize>,
     faded_line: Option<usize>,
     active_fade: f32,
+    turn: Turn,
     head: Option<usize>,
     risen: Vec<Option<Instant>>,
     rise_line: Option<usize>,
@@ -314,6 +318,7 @@ impl LyricsPanel {
             active_line: None,
             faded_line: None,
             active_fade: 1.0,
+            turn: Turn::default(),
             head: None,
             risen: Vec::new(),
             rise_line: None,
@@ -492,6 +497,8 @@ impl LyricsPanel {
             self.config.gap_secs as f64,
         );
         self.display = Some((key, woven.clone()));
+        // A line index from the last sheet means nothing in this one.
+        self.turn = Turn::default();
         woven
     }
 
@@ -1627,12 +1634,34 @@ impl LyricsPanel {
         }
 
         let pad = self.pad;
-        let only = one_line.then(|| {
-            one_line_shown(active, self.positioned, lyrics.lines.len())
-                .map_or(0..0, |ix| ix..ix + 1)
-        });
-        let rows = self.line_rows(only, cx);
+        let now = Instant::now();
+        let progress = match one_line {
+            true => {
+                let shown = one_line_shown(active, self.positioned, lyrics.lines.len());
+                self.turn.show(shown, now, still);
+                self.turn.progress(now)
+            }
+            false => None,
+        };
+        if progress.is_some() {
+            window.request_animation_frame();
+        }
+
+        let only = one_line.then(|| self.turn.shown.map_or(0..0, |ix| ix..ix + 1));
+        let rows = self.line_rows(only, false, cx);
         let lines = if one_line {
+            // A new line rises into place and fades in while the last one rises out, by the
+            // distance and on the curve the scrolling list moves a line.
+            let travel = px(line_height(self.config.font_size, self.config.line_spacing));
+            let p = progress.unwrap_or(1.0);
+            let leaving = match (progress, self.turn.from) {
+                (Some(_), Some(from)) if from < lyrics.lines.len() => {
+                    Some(self.line_rows(Some(from..from + 1), true, cx))
+                }
+
+                _ => None,
+            };
+
             div()
                 .size_full()
                 .relative()
@@ -1640,7 +1669,29 @@ impl LyricsPanel {
                 .flex_col()
                 .justify_center()
                 .overflow_hidden()
-                .children(rows)
+                .when_some(leaving, |d, rows| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .top(-travel * p)
+                            .opacity(1.0 - p)
+                            .children(rows),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .top(travel * (1.0 - p))
+                        .opacity(p)
+                        .children(rows),
+                )
                 .child(self.line_box_probe(cx))
                 .into_any_element()
         } else {
@@ -1793,7 +1844,14 @@ impl LyricsPanel {
         (first <= last).then_some(first..last + 1)
     }
 
-    fn line_rows(&mut self, only: Option<Range<usize>>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// `outgoing` draws the one-line face's leaving line as it last showed: active, whole and
+    /// past its fade, with no word head, since the head belongs to the line coming in.
+    fn line_rows(
+        &mut self,
+        only: Option<Range<usize>>,
+        outgoing: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(lyrics) = self.display_arc().cloned() else {
             return Vec::new();
         };
@@ -1812,15 +1870,18 @@ impl LyricsPanel {
                 )
             }
         };
-        let active = self.active_line;
+        let active = match outgoing {
+            true => Some(range.start),
+            false => self.active_line,
+        };
         let align = self.config.align;
         let text_align = text_align(align);
         let font = self.config.font_size;
         let line_h = line_height(font, spacing);
         let clamp = line_box.and_then(|height| fitting_rows(height, line_h));
-        let fade = self.active_fade;
+        let fade = if outgoing { 1.0 } else { self.active_fade };
         let fade_lines = self.config.fade_lines;
-        let head = self.head;
+        let head = if outgoing { None } else { self.head };
         let word_by_word = self.config.word_by_word;
         let word_style = self.config.word_style;
         let word_dim = self.config.word_dim;
@@ -2093,6 +2154,47 @@ fn fitting_rows(height: Pixels, line_h: f32) -> Option<usize> {
     (height > px(0.)).then(|| ((f32::from(height) / line_h).floor() as usize).max(1))
 }
 
+/// One Line at a Time's change of line: the line shown, the one leaving and when it began.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Turn {
+    shown: Option<usize>,
+    from: Option<usize>,
+    at: Option<Instant>,
+}
+
+impl Turn {
+    /// Moves to `next`. Under Reduce Motion the change is a cut.
+    fn show(&mut self, next: Option<usize>, now: Instant, still: bool) {
+        if next == self.shown {
+            return;
+        }
+
+        self.from = if still { None } else { self.shown };
+        self.at = (!still).then_some(now);
+        self.shown = next;
+    }
+
+    /// How far the change has come, or None once it has landed.
+    fn progress(&mut self, now: Instant) -> Option<f32> {
+        let at = self.at?;
+        let p = glide(now.saturating_duration_since(at).as_secs_f32());
+        if p >= 1.0 {
+            self.at = None;
+            self.from = None;
+            return None;
+        }
+
+        Some(p)
+    }
+}
+
+/// `glide_step_axis` as a curve over time: each frame covers the same share of what's left, so
+/// after `elapsed` seconds `0.08^(10 * elapsed)` remains. It lands where the list would snap.
+fn glide(elapsed: f32) -> f32 {
+    let left = 0.08_f32.powf(elapsed.max(0.0) * 10.0);
+    if left < GLIDE_LANDED { 1.0 } else { 1.0 - left }
+}
+
 fn one_line_shown(active: Option<usize>, positioned: bool, count: usize) -> Option<usize> {
     match active {
         Some(ix) => Some(ix),
@@ -2222,6 +2324,7 @@ fn loading() -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn builtin_presets_round_trip_through_the_dump() {
@@ -2304,6 +2407,65 @@ mod tests {
             stamp_rise(&mut risen, &spans, 1, now),
             "still moving with motion on"
         );
+    }
+
+    #[test]
+    fn a_one_line_turn_rises_the_new_line_in_and_lets_the_last_go() {
+        let start = Instant::now();
+        let mut turn = Turn::default();
+
+        turn.show(Some(0), start, false);
+        assert_eq!(
+            (turn.shown, turn.from),
+            (Some(0), None),
+            "the first line rises from nothing"
+        );
+        assert_eq!(turn.progress(start), Some(0.0));
+
+        let landed = start + Duration::from_millis(400);
+        assert_eq!(turn.progress(landed), None);
+        assert_eq!(turn.from, None);
+
+        turn.show(Some(1), landed, false);
+        assert_eq!((turn.shown, turn.from), (Some(1), Some(0)));
+
+        let mut last = 0.0;
+        for ms in [16, 33, 50, 83, 116] {
+            let p = turn
+                .progress(landed + Duration::from_millis(ms))
+                .expect("still turning");
+            assert!(p > last && p < 1.0, "{ms} ms: {p}");
+            last = p;
+        }
+        assert_eq!(turn.progress(landed + Duration::from_millis(400)), None);
+
+        turn.show(Some(1), landed, false);
+        assert_eq!(turn.at, None, "the same line again is no turn");
+    }
+
+    #[test]
+    fn a_one_line_turn_cuts_under_reduce_motion() {
+        let now = Instant::now();
+        let mut turn = Turn::default();
+
+        turn.show(Some(0), now, true);
+        turn.show(Some(1), now, true);
+        assert_eq!((turn.shown, turn.from), (Some(1), None));
+        assert_eq!(turn.progress(now), None);
+    }
+
+    #[test]
+    fn a_one_line_turn_lands_where_the_list_glide_snaps() {
+        assert_eq!(glide(0.0), 0.0);
+        assert_eq!(glide(1.0), 1.0);
+
+        // The list's glide, stepped at 60 fps, against the curve at the same moment.
+        let mut left = 1.0_f32;
+        for frame in 1..=6 {
+            left *= 0.08_f32.powf(10.0 / 60.0);
+            let t = frame as f32 / 60.0;
+            assert!((glide(t) - (1.0 - left)).abs() < 1e-4, "frame {frame}");
+        }
     }
 
     #[test]

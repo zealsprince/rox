@@ -444,20 +444,8 @@ fn by_place(places: &[u64], a: u32, b: u32) -> Ordering {
 /// The first `count` of `rows` under `order`, as a list of tracks shows them: each by its
 /// title, with what it has under the order's other keys.
 pub fn head_rows(p: &Projection, rows: &[u32], order: &Order, count: usize) -> Vec<Shown> {
-    let compare = p.row_order(order);
-    let mut rows: Vec<u32> = rows
-        .iter()
-        .copied()
-        .filter(|&row| !p.is_dead(row))
-        .collect();
-
-    if count < rows.len() {
-        rows.select_nth_unstable_by(count, |&a, &b| compare(a, b));
-        rows.truncate(count);
-    }
-    rows.sort_unstable_by(|&a, &b| compare(a, b));
-
-    rows.into_iter()
+    p.first_rows(rows, order, count)
+        .into_iter()
         .map(|row| {
             let view = p.resolve(row);
             let last_played = p.last_played[row as usize].load(Atomic::Relaxed);

@@ -1837,15 +1837,6 @@ impl Library {
         self.listen_query(|conn| listens::top_tracks(conn, since, until, limit))
     }
 
-    pub fn never_played(
-        &self,
-        order: listens::NeverOrder,
-        descending: bool,
-        limit: usize,
-    ) -> Vec<listens::TrackPlays> {
-        self.listen_query(|conn| listens::never_played(conn, order, descending, limit))
-    }
-
     pub fn listen_rollup(
         &self,
         by: listens::Rollup,

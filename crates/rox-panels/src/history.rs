@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Modifiers,
-    MouseButton, MouseDownEvent, ScrollStrategy, SharedString, Stateful, Subscription,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString, Stateful, Subscription,
     UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::Icon;
@@ -15,9 +15,12 @@ use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ago;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
-use rox_library::listens::{Cursor, NeverOrder, TrackPlays};
-use rox_library::projection::{FilterSet, parse_query};
-use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
+use rox_library::listens::{Cursor, TrackPlays};
+use rox_library::order::{Kind, Order};
+use rox_library::projection::{FilterSet, SortKey, parse_query};
+use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder};
+use rox_panel_api::order::{OrderControl, Ordered};
+use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -70,46 +73,27 @@ impl HistoryView {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NeverSort {
-    #[default]
-    Browse,
-    Title,
-    Artist,
-    Album,
-    Year,
-    Duration,
-    Rating,
-    Added,
-}
+/// The order one of the fixed sorts gave, by the name a config holds it under.
+fn named_order(name: &str, descending: bool) -> Order {
+    let key = match name {
+        "title" => SortKey::Title,
 
-impl NeverSort {
-    fn order(self) -> NeverOrder {
-        match self {
-            NeverSort::Browse => NeverOrder::Browse,
-            NeverSort::Title => NeverOrder::Title,
-            NeverSort::Artist => NeverOrder::Artist,
-            NeverSort::Album => NeverOrder::Album,
-            NeverSort::Year => NeverOrder::Year,
-            NeverSort::Duration => NeverOrder::Duration,
-            NeverSort::Rating => NeverOrder::Rating,
-            NeverSort::Added => NeverOrder::Added,
-        }
-    }
-}
+        "artist" => SortKey::Artist,
 
-fn never_sorts() -> Vec<(SharedString, NeverSort)> {
-    vec![
-        (rox_i18n::t!("history-sort-browse"), NeverSort::Browse),
-        (rox_i18n::t!("info-item-title"), NeverSort::Title),
-        (rox_i18n::t!("head-piece-artist"), NeverSort::Artist),
-        (rox_i18n::t!("head-piece-album"), NeverSort::Album),
-        (rox_i18n::t!("head-piece-year"), NeverSort::Year),
-        (rox_i18n::t!("info-item-duration"), NeverSort::Duration),
-        (rox_i18n::t!("info-item-rating"), NeverSort::Rating),
-        (rox_i18n::t!("history-sort-date-added"), NeverSort::Added),
-    ]
+        "album" => SortKey::Album,
+
+        "year" => SortKey::Year,
+
+        "duration" => SortKey::Duration,
+
+        "rating" => SortKey::Rating,
+
+        "added" => SortKey::Added,
+
+        _ => SortKey::AlbumArtist,
+    };
+
+    Order::by(key, descending).settled(Kind::Track)
 }
 
 fn views() -> Vec<(SharedString, HistoryView)> {
@@ -235,26 +219,87 @@ fn group_track(t: &TrackPlays) -> GroupTrack<'_> {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Stored")]
 pub struct HistoryConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub view: HistoryView,
     pub headers: Headers,
-    #[serde(default)]
-    pub never_sort: NeverSort,
-    #[serde(default)]
-    pub never_desc: bool,
+
+    /// The order of the never-played list. Recent and Most Played each run their own.
+    #[serde(skip_serializing_if = "Order::is_base")]
+    pub order: Order,
+
+    #[serde(skip_serializing_if = "is_true")]
+    pub sort_button: bool,
     pub columns: Vec<String>,
     pub stripes: bool,
-
-    #[serde(default)]
     pub search: bool,
-    #[serde(default)]
     pub query_source: QuerySource,
-
-    #[serde(default)]
     pub query: String,
+}
+
+/// A config as it is read. One holding no `order` can name a fixed sort under
+/// `never_sort`, with its direction under `never_desc`, and reads as the order that sort
+/// gave.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Stored {
+    #[serde(flatten)]
+    chrome: PanelChrome,
+    view: HistoryView,
+    headers: Headers,
+    order: Option<Order>,
+    never_sort: String,
+    never_desc: bool,
+    sort_button: bool,
+    columns: Vec<String>,
+    stripes: bool,
+    search: bool,
+    query_source: QuerySource,
+    query: String,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        let config = HistoryConfig::default();
+
+        Stored {
+            chrome: config.chrome,
+            view: config.view,
+            headers: config.headers,
+            order: None,
+            never_sort: String::new(),
+            never_desc: false,
+            sort_button: config.sort_button,
+            columns: config.columns,
+            stripes: config.stripes,
+            search: config.search,
+            query_source: config.query_source,
+            query: config.query,
+        }
+    }
+}
+
+impl From<Stored> for HistoryConfig {
+    fn from(stored: Stored) -> Self {
+        let order = stored
+            .order
+            .unwrap_or_else(|| named_order(&stored.never_sort, stored.never_desc));
+
+        HistoryConfig {
+            chrome: stored.chrome,
+            view: stored.view,
+            headers: stored.headers,
+            order,
+            sort_button: stored.sort_button,
+            columns: stored.columns,
+            stripes: stored.stripes,
+            search: stored.search,
+            query_source: stored.query_source,
+            query: stored.query,
+        }
+    }
 }
 
 // Hand-written so the columns default to the registry set.
@@ -264,8 +309,8 @@ impl Default for HistoryConfig {
             chrome: PanelChrome::default(),
             view: HistoryView::default(),
             headers: Headers::Off,
-            never_sort: NeverSort::default(),
-            never_desc: false,
+            order: Order::default(),
+            sort_button: true,
             columns: track_columns::default_columns(&columns()),
             stripes: true,
             search: false,
@@ -303,8 +348,7 @@ pub fn builtin_presets() -> Vec<(&'static str, HistoryConfig)> {
             "history-preset-discover",
             HistoryConfig {
                 view: HistoryView::Never,
-                never_sort: NeverSort::Added,
-                never_desc: true,
+                order: Order::by(SortKey::Added, true),
                 columns: [
                     "cover", "name", "artist", "album", "year", "genre", "duration",
                 ]
@@ -333,6 +377,7 @@ pub struct HistoryPanel {
     cursor: Option<Cursor>,
     paging: bool,
     reads: Reads,
+    order_control: Entity<OrderControl>,
     finding: Option<SharedString>,
     finding_gen: u64,
     picker: Picker,
@@ -449,6 +494,10 @@ impl HistoryPanel {
                 this.on_selection_changed(event.source, cx);
             },
         );
+        let order_control =
+            cx.new(|cx| OrderControl::new(Kind::Track, None, state.library.clone(), cx));
+        rox_panel_api::order::enlist(cx);
+
         let mut this = HistoryPanel {
             state,
             config,
@@ -466,6 +515,7 @@ impl HistoryPanel {
             cursor: None,
             paging: false,
             reads: Reads::default(),
+            order_control,
             finding: None,
             finding_gen: 0,
             picker: Picker::default(),
@@ -523,19 +573,20 @@ impl HistoryPanel {
         // The Recent view filters as it reads, so the query goes first.
         self.refresh_query(cx);
 
-        let ask = self.ask(depth);
+        let ask = self.ask(depth, cx);
         let library = self.state.library.clone();
         self.reads.refresh(&library, ask, cx);
     }
 
-    fn ask(&self, depth: usize) -> Ask {
+    fn ask(&self, depth: usize, cx: &App) -> Ask {
         Ask {
             view: self.config.view,
             query: self.applied_query.clone(),
             filter: self.applied_filter.clone(),
             fold: crate::settings::fold_case(),
             depth,
-            never: (self.config.never_sort.order(), self.config.never_desc),
+            order: self.config.order.clone(),
+            projection: self.state.library.read(cx).projection().cloned(),
         }
     }
 
@@ -545,7 +596,7 @@ impl HistoryPanel {
             return;
         };
 
-        let ask = self.ask(ROWS_CAP);
+        let ask = self.ask(ROWS_CAP, cx);
         let library = self.state.library.clone();
         self.reads.more(&library, ask, after, cx);
     }
@@ -654,22 +705,23 @@ impl HistoryPanel {
         }
         self.config.view = view;
         self.reread(cx);
+        panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
-    fn set_never_sort(&mut self, sort: NeverSort, cx: &mut Context<Self>) {
-        if self.config.never_sort == sort {
-            return;
-        }
-        self.config.never_sort = sort;
-        self.refresh(cx);
+    /// Whether the list on show is the one the order sorts. Recent and Most Played each
+    /// run their own.
+    fn shows_order(&self) -> bool {
+        self.config.view == HistoryView::Never
     }
 
-    fn set_never_desc(&mut self, desc: bool, cx: &mut Context<Self>) {
-        if self.config.never_desc == desc {
-            return;
-        }
-        self.config.never_desc = desc;
-        self.refresh(cx);
+    fn shown_order_button(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.shows_order()
+            .then(|| self.order_button(window, cx))
+            .flatten()
     }
 
     fn playing_row(&self) -> Option<(usize, usize)> {
@@ -1248,38 +1300,11 @@ impl HistoryPanel {
                 rox_i18n::t!("panel-headings"),
                 track_columns::headings_submenu(window, cx),
             )),
-            HistoryView::Never => menu.item(PopupMenuItem::submenu(
-                rox_i18n::t!("history-sort-menu"),
-                self.sort_submenu(window, cx),
-            )),
+
+            HistoryView::Never => rox_panel_api::order::shown_item(menu, &cx.entity()),
+
             HistoryView::Most => menu,
         }
-    }
-
-    fn sort_submenu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
-        let panel = cx.entity();
-        PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-            panel::follow_panel(&panel, cx);
-            for (label, sort) in never_sorts() {
-                submenu = submenu.item(panel::check_row(
-                    label,
-                    None,
-                    move |this: &Self| this.config.never_sort == sort,
-                    move |this, cx| this.set_never_sort(sort, cx),
-                    &panel,
-                ));
-            }
-            submenu.separator().item(panel::check_row(
-                rox_i18n::t!("history-descending"),
-                None,
-                |this: &Self| this.config.never_desc,
-                |this, cx| {
-                    let desc = this.config.never_desc;
-                    this.set_never_desc(!desc, cx);
-                },
-                &panel,
-            ))
-        })
     }
 }
 
@@ -1384,8 +1409,6 @@ impl PanelSettings for HistoryPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let recent = self.config.view == HistoryView::Recent;
-        let never = self.config.view == HistoryView::Never;
-        let desc = self.config.never_desc;
         PageBody::new().section(Section::bare(q, |rows| {
             rows.keyed(
                 "history-view-row",
@@ -1397,27 +1420,6 @@ impl PanelSettings for HistoryPanel {
                     cx,
                 ),
             )
-            .when(never, |rows| {
-                rows.keyed(
-                    "history-sort-menu",
-                    &["order", "date added", "browse"],
-                    panel::choices_shared(
-                        &never_sorts(),
-                        self.config.never_sort,
-                        |this: &mut Self, sort, cx| this.set_never_sort(sort, cx),
-                        cx,
-                    ),
-                )
-                .keyed(
-                    "history-descending",
-                    &["reverse", "order", "sort"],
-                    panel::toggle(
-                        desc,
-                        |this: &mut Self, on, cx| this.set_never_desc(on, cx),
-                        cx,
-                    ),
-                )
-            })
             .labelled(
                 &rox_i18n::t!("library-columns"),
                 &["columns", "fields"],
@@ -1465,10 +1467,10 @@ impl PanelSettings for HistoryPanel {
     fn behavior_section(
         &mut self,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
-        vec![Section::new(
+        let search = Section::new(
             q,
             icons::SEARCH,
             rox_i18n::t!("query-search"),
@@ -1483,7 +1485,47 @@ impl PanelSettings for HistoryPanel {
                     cx,
                 )
             },
-        )]
+        );
+        if !self.shows_order() {
+            return vec![search];
+        }
+
+        vec![search, rox_panel_api::order::section(self, q, window, cx)]
+    }
+}
+
+impl Ordered for HistoryPanel {
+    fn order(&self, _: &App) -> Order {
+        self.config.order.clone()
+    }
+
+    fn order_control(&self) -> &Entity<OrderControl> {
+        &self.order_control
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        if self.config.order == order {
+            return;
+        }
+
+        self.config.order = order;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
+
+        if self.shows_order() {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.reread(cx);
+        }
+    }
+
+    fn order_shown(&self) -> bool {
+        self.config.sort_button
+    }
+
+    fn show_order(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.sort_button = on;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
     }
 }
 
@@ -1513,10 +1555,11 @@ impl Panel for HistoryPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        grid_core::search_suffix(self.config.search, &self.search, cx)
+        let order = self.shown_order_button(window, cx);
+        grid_core::header_suffix(self.config.search, &self.search, order, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -1635,7 +1678,18 @@ impl HistoryPanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
+
+        let own_header = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
+        let order = own_header
+            .then(|| self.shown_order_button(window, cx))
+            .flatten();
+        let order_anchor = self
+            .shows_order()
+            .then(|| self.order_anchor(window, cx))
+            .flatten();
+
         let root = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1645,18 +1699,26 @@ impl HistoryPanel {
                 crate::query::search::focus_own(this.config.search, &this.search, window, cx)
             }))
             .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
+            .on_action(cx.listener(|this, _: &PickOrder, window, cx| {
+                if this.shows_order() {
+                    this.pick_order(window, cx);
+                    panel::refresh_tab_panel(&this.tab_panel, cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if !this.search.read(cx).is_focused(window, cx) {
                     this.on_key(event, cx);
                 }
             }))
-            .children(grid_core::search_row(
+            .children(grid_core::header_row(
                 self.config.search,
                 &self.tab_panel,
                 cx.entity_id(),
                 &self.search,
+                order,
                 cx,
-            ));
+            ))
+            .children(order_anchor);
         let content = if self.rows.is_empty() && !self.reads.landed() {
             div().flex_1()
         } else if self.rows.is_empty() {
@@ -1845,10 +1907,78 @@ mod tests {
             assert_eq!(back.columns, config.columns, "{key}");
             assert!(back.view == config.view, "{key}");
             assert!(back.headers == config.headers, "{key}");
-            assert!(back.never_sort == config.never_sort, "{key}");
-            assert_eq!(back.never_desc, config.never_desc, "{key}");
+            assert_eq!(back.order, config.order, "{key}");
+            assert_eq!(back.sort_button, config.sort_button, "{key}");
             assert_eq!(back.stripes, config.stripes, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_fixed_sort_reads_as_the_order_it_gave() {
+        let read = |config: serde_json::Value| -> Order {
+            serde_json::from_value::<HistoryConfig>(config)
+                .unwrap()
+                .order
+        };
+
+        let names = [
+            ("title", SortKey::Title),
+            ("artist", SortKey::Artist),
+            ("album", SortKey::Album),
+            ("year", SortKey::Year),
+            ("duration", SortKey::Duration),
+            ("rating", SortKey::Rating),
+            ("added", SortKey::Added),
+        ];
+        for (name, key) in names {
+            assert_eq!(
+                read(serde_json::json!({ "never_sort": name })),
+                Order::by(key, false),
+                "{name}"
+            );
+            assert_eq!(
+                read(serde_json::json!({ "never_sort": name, "never_desc": true })),
+                Order::by(key, true),
+                "{name}, descending"
+            );
+        }
+
+        assert!(read(serde_json::json!({ "never_sort": "browse" })).is_base());
+        assert!(read(serde_json::json!({})).is_base());
+        assert_eq!(
+            read(serde_json::json!({ "never_sort": "browse", "never_desc": true })),
+            Order::by(SortKey::AlbumArtist, true),
+            "browse order backwards runs the album artists backwards"
+        );
+
+        let newest = serde_json::json!([{ "key": "Added", "descending": true }]);
+        assert_eq!(
+            read(serde_json::json!({ "order": newest, "never_sort": "title" })),
+            Order::by(SortKey::Added, true),
+            "an order is read ahead of a fixed sort"
+        );
+    }
+
+    #[test]
+    fn the_order_is_written_and_no_fixed_sort() {
+        let config: HistoryConfig = serde_json::from_value(serde_json::json!({
+            "view": "never",
+            "never_sort": "added",
+            "never_desc": true,
+        }))
+        .unwrap();
+        let written = serde_json::to_value(&config).unwrap();
+
+        assert_eq!(
+            written["order"],
+            serde_json::json!([{ "key": "Added", "descending": true }])
+        );
+        assert!(written.get("never_sort").is_none());
+        assert!(written.get("never_desc").is_none());
+
+        let base = serde_json::to_value(HistoryConfig::default()).unwrap();
+        assert!(base.get("order").is_none(), "base order writes nothing");
+        assert!(base.get("sort_button").is_none());
     }
 }

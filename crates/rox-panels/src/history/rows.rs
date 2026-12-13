@@ -1,9 +1,13 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui::{Context, Entity};
-use rox_library::listens::{self, Cursor, NeverOrder, TrackPlays};
+use rox_library::listens::{self, Cursor, TrackPlays};
+use rox_library::order::Order;
 use rox_library::playlists;
-use rox_library::projection::{FilterSet, Term, TrackFields, parse_query, track_matches};
+use rox_library::projection::{
+    FilterSet, Projection, Term, TrackFields, parse_query, track_matches,
+};
 use rox_library::rusqlite::{self, Connection};
 use rox_panel_api::library_read::LibraryRead;
 use rox_services::catalog::Library;
@@ -18,7 +22,9 @@ pub(super) struct Ask {
     pub filter: FilterSet,
     pub fold: bool,
     pub depth: usize,
-    pub never: (NeverOrder, bool),
+    /// The order of the never-played list, and the projection it is read from.
+    pub order: Order,
+    pub projection: Option<Arc<Projection>>,
 }
 
 pub(super) struct Listing {
@@ -57,8 +63,10 @@ impl Ask {
             HistoryView::Recent => self.recent(conn, Cursor::START, self.depth)?,
             HistoryView::Most => (listens::most_played(conn, self.depth)?, None),
             HistoryView::Never => {
-                let (order, desc) = self.never;
-                (listens::never_played(conn, order, desc, self.depth)?, None)
+                let projection = self.projection.as_deref();
+                let tracks = listens::never_played(conn, projection, &self.order, self.depth)?;
+
+                (tracks, None)
             }
         };
 
@@ -277,7 +285,8 @@ mod tests {
             filter: FilterSet::default(),
             fold: true,
             depth,
-            never: (NeverOrder::default(), false),
+            order: Order::default(),
+            projection: None,
         }
     }
 

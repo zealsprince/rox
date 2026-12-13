@@ -195,13 +195,17 @@ impl OrderForm {
         self.reach.take();
     }
 
-    fn reach(&self, cx: &mut App) -> Reach {
-        if let Some((kind, reach)) = self.reach.get()
-            && kind == self.kind
-        {
-            return reach;
-        }
+    /// The panels that hold an order for the kind being built, when they have been counted.
+    fn counted(&self) -> Option<Reach> {
+        self.reach
+            .get()
+            .filter(|(kind, _)| *kind == self.kind)
+            .map(|(_, reach)| reach)
+    }
 
+    /// Counts the panels that hold an order for the kind being built. The count reads every
+    /// open workspace, so it can't be taken while one of them is being updated.
+    fn count(&self, cx: &mut App) -> Reach {
         let reach = crate::workspace::order_reach(self.kind, cx);
         self.reach.set(Some((self.kind, reach)));
 
@@ -489,8 +493,7 @@ impl SettingsWindow {
 
         // The button is drawn from a cached count, so the click counts again. With
         // nothing to write into there is no confirm, and the redraw shows it inert.
-        self.order_form.forget_reach();
-        let reach = self.order_form.reach(cx);
+        let reach = self.order_form.count(cx);
         if reach == Reach::default() {
             cx.notify();
             return;
@@ -785,7 +788,27 @@ impl SettingsWindow {
     /// Apply to All, inert with the reason on it while no panel holds an order for the
     /// kind being built.
     fn apply_all_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let nowhere = self.order_form.reach(cx) == Reach::default();
+        let reach = self.order_form.counted();
+
+        // A window draws once as it opens, inside the update of the workspace whose action
+        // opened it, and a count there would read that workspace mid-update. So the count
+        // waits for the update to end, and the builder draws again with it.
+        if reach.is_none() {
+            let settings = cx.entity().downgrade();
+
+            cx.defer(move |cx| {
+                settings
+                    .update(cx, |this, cx| {
+                        if this.order_form.counted().is_none() {
+                            this.order_form.count(cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            });
+        }
+
+        let nowhere = reach == Some(Reach::default());
         let button = small_button(
             rox_i18n::t!("order-apply-all"),
             icons::LAYOUT_GRID,

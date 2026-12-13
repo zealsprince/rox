@@ -1,8 +1,8 @@
 # ADR 41: One order model, held per panel, changed through one control
 
 **Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
-list's labels and preview, saved orders and the order by hand set by its amendments of
-the same date
+list's labels and preview, saved orders, the order by hand and the never-played list's
+order set by its amendments of the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -275,3 +275,19 @@ option had:
   asks first. Needs a new confirm string in ten locales." It is the settings window's
   confirm for a destructive action, where Enter is Cancel. For an order by hand it says
   the names go with the order and the panels sorted by it go back to name order.
+
+**Amended 2026-12-12: the never-played list sorts through the model.** The History
+panel's Never Played view keeps an order of tracks and shows the control. Recent and Most
+Played show none, since each is its order. The list is the first 500 never-played tracks
+under the order, as it was the first 500 under one of eight fixed sorts. A config that
+names one of those sorts reads as the order it gave.
+
+Asked whether Apply to All should reach this list and the filter panel's columns, Andrew
+chose "Yes, both (Recommended)". Apply to All for tracks writes the order into every
+History panel, on screen or stored, whichever of its lists is on show, and the confirm
+counts them.
+
+Trade: names in the list collate the library's way where they compared byte by byte
+under a case fold. A track with no year or no rating is last in both directions where it
+was first ascending. Browse order backwards ran every part of it backwards, and it reads
+as the album artists backwards with each one's albums and tracks in their own order.

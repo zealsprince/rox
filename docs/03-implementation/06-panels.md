@@ -319,6 +319,16 @@ A config that holds `sort_key` and `sort_desc` is read by `fold_sorting`: a colu
 keeps each group whole becomes that kind's order, and any other column becomes the
 tracks' order with the headings off.
 
+The History panel keeps one order, of tracks, for its never-played list. Recent and Most
+Played are each defined by an order of their own, so the button, the keymap command, the
+panel menu's switch and the Sorting section show in the Never Played view only. The read
+runs off the UI thread (`Ask::read`, `crates/rox-panels/src/history/rows.rs`):
+`listens::never_played` takes the ids of the local tracks with no listen from SQLite,
+sorts their rows in the projection by the order (`Projection::first_rows`), and reads the
+first 500 back as the list's rows. A config that names one of the eight fixed sorts under
+`never_sort`, with `never_desc` for its direction, reads as the order that sort gave
+(`named_order`, `crates/rox-panels/src/history.rs`).
+
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
 by hand, a list of names, kept in `saved_orders` in settings.json
@@ -380,7 +390,8 @@ builder's kind (`workspace::order_all`). The open panels in every window take it
 The panels in the live look's saved layouts take it in their saved dumps and in the
 working copies the look holds (`rox_panels::orders::reordered`, which reads and writes a
 saved config the way the panel does). No working copy is made. A grid keeps an order for
-its own kind. A table keeps one for every kind in `orders`, so every table takes the
+its own kind. A History panel keeps one for tracks and takes it whichever of its lists
+is on show. A table keeps one for every kind in `orders`, so every table takes the
 order, whatever its list shows (`Ordered::keep_order`). A table sorted by likeness to a
 track goes back to its groups only when the order written is for the kind it's showing.
 An artist grid on an order by hand goes onto the order written. The confirm gives two

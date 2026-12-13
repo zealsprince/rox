@@ -7,7 +7,8 @@ use serde_json::Value;
 use super::{denoise_f32, persist_open_workspaces, typed_workspace};
 
 /// How many panels an order written into every panel that holds one for a kind lands in.
-/// A grid holds the order of what it lists, and a table one for every kind.
+/// A grid holds the order of what it lists, a history panel the order of its never-played
+/// tracks, and a table one for every kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reach {
     /// Open panels, in every window.

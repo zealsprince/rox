@@ -224,6 +224,24 @@ impl Projection {
         idx
     }
 
+    /// The first `count` live rows of `view` under `order`, in that order.
+    pub fn first_rows(&self, view: &[u32], order: &Order, count: usize) -> Vec<u32> {
+        let compare = self.row_order(order);
+        let mut rows: Vec<u32> = view
+            .iter()
+            .copied()
+            .filter(|&row| !self.is_dead(row))
+            .collect();
+
+        if count < rows.len() {
+            rows.select_nth_unstable_by(count, |&a, &b| compare(a, b));
+            rows.truncate(count);
+        }
+        rows.sort_unstable_by(|&a, &b| compare(a, b));
+
+        rows
+    }
+
     /// Compares two rows by `order`, a tie falling to their canonical places.
     pub fn row_order<'a>(&'a self, order: &Order) -> impl Fn(u32, u32) -> Ordering + Sync + 'a {
         let levels: Vec<(Level<'a>, bool)> = order

@@ -1,6 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
+
+use crate::order::Order;
+use crate::projection::Projection;
 
 /// No foreign key: deleting a track keeps its history.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -605,60 +608,75 @@ pub fn top_tracks(
     rows.collect()
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub enum NeverOrder {
-    #[default]
-    Browse,
-    Title,
-    Artist,
-    Album,
-    Year,
-    Duration,
-    Rating,
-    Added,
-}
-
-const BROWSE_ORDER: &str = "album_artist, album, disc_no, track_no";
-
-impl NeverOrder {
-    fn column(self) -> &'static str {
-        match self {
-            NeverOrder::Browse => BROWSE_ORDER,
-            NeverOrder::Title => "title COLLATE NOCASE",
-            NeverOrder::Artist => "artist COLLATE NOCASE",
-            NeverOrder::Album => "album COLLATE NOCASE",
-            NeverOrder::Year => "year",
-            NeverOrder::Duration => "duration_ms",
-            NeverOrder::Rating => "rating",
-            NeverOrder::Added => "added",
-        }
-    }
-}
-
+/// The local tracks with no listen, the first `limit` of them under `order`, which is read
+/// from `p`. A track `p` has no live row for follows the ones it has, by its id, and with
+/// no `p` every track does.
 pub fn never_played(
     conn: &Connection,
-    order: NeverOrder,
-    descending: bool,
+    p: Option<&Projection>,
+    order: &Order,
     limit: usize,
 ) -> rusqlite::Result<Vec<TrackPlays>> {
-    let dir = if descending { " DESC" } else { "" };
-    // The fragments come from the match above, never from a caller's string.
-    let by = match order {
-        NeverOrder::Browse if descending => {
-            "album_artist DESC, album DESC, disc_no DESC, track_no DESC".to_string()
-        }
-        NeverOrder::Browse => BROWSE_ORDER.to_string(),
-        other => format!("{}{dir}, {BROWSE_ORDER}", other.column()),
+    let unheard = never_played_ids(conn)?;
+
+    let first = match p {
+        Some(p) => first_under(p, &unheard, order, limit),
+
+        None => unheard.into_iter().take(limit).collect(),
     };
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT id, 0, 0, title, artist, album,
-                album_artist, year, genre, duration_ms, codec, bitrate,
-                sample_rate, bit_depth, rating, path, 0, source
-         FROM tracks
+
+    unplayed(conn, &first)
+}
+
+fn never_played_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM tracks
          WHERE source = 'local' AND id NOT IN (SELECT track_id FROM listens)
-         ORDER BY {by} LIMIT ?1"
-    ))?;
-    let rows = stmt.query_map([limit as i64], track_plays_row)?;
+         ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
+/// The first `limit` of `ids` under `order`, then the ones `p` has no live row for, as
+/// they came.
+fn first_under(p: &Projection, ids: &[i64], order: &Order, limit: usize) -> Vec<i64> {
+    let wanted: HashSet<i64> = ids.iter().copied().collect();
+    let rows: Vec<u32> = (0..p.len() as u32)
+        .filter(|&row| wanted.contains(&p.db_id[row as usize]))
+        .collect();
+
+    let mut first: Vec<i64> = p
+        .first_rows(&rows, order, limit)
+        .into_iter()
+        .map(|row| p.db_id[row as usize])
+        .collect();
+
+    // Short of the limit, `first` is every id with a live row.
+    if first.len() < limit {
+        let placed: HashSet<i64> = first.iter().copied().collect();
+        let rowless = ids.iter().copied().filter(|id| !placed.contains(id));
+
+        first.extend(rowless.take(limit - first.len()));
+    }
+
+    first
+}
+
+/// The tracks with these ids as rows with no plays, in the order the ids come.
+fn unplayed(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<TrackPlays>> {
+    let picked = format!(
+        "[{}]",
+        ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+    );
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.id, 0, 0, t.title, t.artist, t.album,
+                t.album_artist, t.year, t.genre, t.duration_ms, t.codec, t.bitrate,
+                t.sample_rate, t.bit_depth, t.rating, t.path, 0, t.source
+         FROM json_each(?1) AS picked JOIN tracks t ON t.id = picked.value
+         ORDER BY picked.key",
+    )?;
+    let rows = stmt.query_map([picked], track_plays_row)?;
     rows.collect()
 }
 
@@ -972,6 +990,7 @@ pub fn clear(conn: &Connection, what: Clear) -> rusqlite::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projection::SortKey;
     use crate::{TrackRow, store};
 
     fn track(path: &str, title: &str, artist: &str, album: &str, genre: &str) -> TrackRow {
@@ -1169,7 +1188,7 @@ mod tests {
         let most = most_played(&conn, 10).unwrap();
         assert_eq!((most[0].title.as_str(), most[0].plays), ("One", 2));
 
-        let never = never_played(&conn, NeverOrder::Browse, false, 10).unwrap();
+        let never = never_played(&conn, None, &Order::default(), 10).unwrap();
         assert_eq!(never.len(), 1);
         assert_eq!(never[0].title, "Two");
 
@@ -1348,7 +1367,7 @@ mod tests {
     }
 
     #[test]
-    fn never_played_takes_a_sort() {
+    fn never_played_takes_an_order() {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
         let mut zebra = track("/m/1.mp3", "Zebra", "A", "First", "rock");
@@ -1358,38 +1377,79 @@ mod tests {
         mango.year = 1999;
         let mut apple = track("/m/3.mp3", "apple", "B", "Second", "rock");
         apple.year = 1999;
-        store::insert_batch(&mut conn, &[zebra, mango, apple]).unwrap();
+        let undated = track("/m/4.mp3", "Undated", "C", "Third", "rock");
+        store::insert_batch(&mut conn, &[zebra, mango, apple, undated]).unwrap();
+        let p = Projection::load_serial(&conn, true).unwrap();
 
-        let titles = |order, desc, limit| {
-            never_played(&conn, order, desc, limit)
+        let titles = |order: Order, limit| {
+            never_played(&conn, Some(&p), &order, limit)
                 .unwrap()
                 .iter()
                 .map(|t| t.title.clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            titles(NeverOrder::Browse, false, 10),
-            ["Zebra", "Mango", "apple"]
+            titles(Order::default(), 10),
+            ["Zebra", "Mango", "apple", "Undated"]
         );
         assert_eq!(
-            titles(NeverOrder::Browse, true, 10),
-            ["apple", "Mango", "Zebra"],
-            "descending browse reverses every part of the order"
+            titles(Order::by(SortKey::AlbumArtist, true), 10),
+            ["Undated", "apple", "Zebra", "Mango"],
+            "an artist's tracks keep their own order when the artists run backwards"
         );
         assert_eq!(
-            titles(NeverOrder::Title, false, 10),
-            ["apple", "Mango", "Zebra"],
+            titles(Order::by(SortKey::Title, false), 10),
+            ["apple", "Mango", "Undated", "Zebra"],
             "a title sort folds case, so a lowercase name lands among its peers"
         );
         assert_eq!(
-            titles(NeverOrder::Year, false, 10),
-            ["Mango", "apple", "Zebra"],
-            "equal years keep the browse order between them"
+            titles(Order::by(SortKey::Year, false), 10),
+            ["Mango", "apple", "Zebra", "Undated"],
+            "equal years keep the base order between them, and no year is last"
         );
         assert_eq!(
-            titles(NeverOrder::Title, false, 1),
+            titles(Order::by(SortKey::Year, true), 10),
+            ["Zebra", "Mango", "apple", "Undated"],
+            "in both directions"
+        );
+        assert_eq!(
+            titles(Order::by(SortKey::Title, false), 1),
             ["apple"],
             "the limit cuts after the sort, not before it"
+        );
+    }
+
+    #[test]
+    fn a_track_with_no_row_follows_the_ones_that_have_one() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let zebra = track("/m/1.mp3", "Zebra", "A", "First", "rock");
+        let mango = track("/m/2.mp3", "Mango", "A", "First", "rock");
+        store::insert_batch(&mut conn, &[zebra, mango]).unwrap();
+        let p = Projection::load_serial(&conn, true).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[track("/m/3.mp3", "Apple", "A", "First", "rock")],
+        )
+        .unwrap();
+
+        let titles = |p: Option<&Projection>, limit| {
+            never_played(&conn, p, &Order::by(SortKey::Title, false), limit)
+                .unwrap()
+                .iter()
+                .map(|t| t.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(Some(&p), 10), ["Mango", "Zebra", "Apple"]);
+        assert_eq!(
+            titles(Some(&p), 2),
+            ["Mango", "Zebra"],
+            "the limit fills from the sorted rows first"
+        );
+        assert_eq!(
+            titles(None, 10),
+            ["Zebra", "Mango", "Apple"],
+            "with no projection the tracks come by id"
         );
     }
 
@@ -1406,7 +1466,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            never_played(&conn, NeverOrder::Browse, false, 10)
+            never_played(&conn, None, &Order::default(), 10)
                 .unwrap()
                 .iter()
                 .map(|t| t.title.clone())
@@ -1469,7 +1529,7 @@ mod tests {
         let most = most_played(&conn, 10).unwrap();
         assert_eq!((most[0].track_id, most[0].plays), (new_id, 2));
         assert!(
-            never_played(&conn, NeverOrder::Browse, false, 10)
+            never_played(&conn, None, &Order::default(), 10)
                 .unwrap()
                 .iter()
                 .all(|t| t.track_id != new_id),

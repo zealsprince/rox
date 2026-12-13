@@ -7,11 +7,13 @@ use crate::art::ArtConfig;
 use crate::artist_grid::ArtistGridConfig;
 use crate::genre_grid::GenreGridConfig;
 use crate::grid::GridConfig;
+use crate::history::HistoryConfig;
 use crate::library::LibraryConfig;
 
 /// The saved config of the panel named `panel` with `order` as its order for lists of
-/// `kind`, when that panel holds one. A grid holds the order of what it lists, and a table
-/// one for every kind its list can show. The config is read and written the way an open
+/// `kind`, when that panel holds one. A grid holds the order of what it lists, a history
+/// panel the order of its never-played tracks, whichever of its lists is on show, and a
+/// table one for every kind its list can show. The config is read and written the way an open
 /// panel reads and dumps it, so what comes back is what the panel would have saved had it
 /// been given the order while open.
 pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Option<Value> {
@@ -37,6 +39,11 @@ pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Opti
         ("genre grid", Kind::Genre) => rewritten(config, |grid: GenreGridConfig| GenreGridConfig {
             order: order.clone(),
             ..grid
+        }),
+
+        ("history", Kind::Track) => rewritten(config, |history: HistoryConfig| HistoryConfig {
+            order: order.clone(),
+            ..history
         }),
 
         ("library", _) => rewritten(config, |table: LibraryConfig| table.ordered(kind, order)),
@@ -137,6 +144,35 @@ mod tests {
         let written = reordered("album grid", &config, Kind::Album, &newest()).unwrap();
 
         assert!(written.get("sort").is_none());
+        assert_eq!(
+            written["order"],
+            json!([{ "key": "Added", "descending": true }])
+        );
+    }
+
+    #[test]
+    fn a_history_panel_takes_an_order_for_tracks_on_any_of_its_lists() {
+        let recent = saved(HistoryConfig::default());
+
+        let written = reordered("history", &recent, Kind::Track, &newest()).unwrap();
+        assert_eq!(
+            written["order"],
+            json!([{ "key": "Added", "descending": true }])
+        );
+
+        let back = reordered("history", &written, Kind::Track, &Order::default()).unwrap();
+        assert_eq!(back, recent, "base order is the config it began as");
+
+        assert_eq!(
+            reordered("history", &recent, Kind::Album, &newest()),
+            None,
+            "it lists no albums"
+        );
+
+        let mut fixed = recent.clone();
+        fixed["never_sort"] = json!("title");
+        let written = reordered("history", &fixed, Kind::Track, &newest()).unwrap();
+        assert!(written.get("never_sort").is_none());
         assert_eq!(
             written["order"],
             json!([{ "key": "Added", "descending": true }])

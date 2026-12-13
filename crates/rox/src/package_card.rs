@@ -634,12 +634,12 @@ pub(crate) fn icons_line(count: usize) -> SharedString {
     rox_i18n::t!("workspace-apply-icons", count = count as u64)
 }
 
-/// Each built-in icon beside what the workspace draws in its place. The card sits inside the
-/// dialog's built-in scope, so the left one is always rox's own.
+/// Each built-in icon beside what the workspace draws in its place. Draw it inside a built-in
+/// scope (the dialog card's, or `builtin_icons`), so the left one is always rox's own.
 #[derive(IntoElement)]
-struct IconPairs {
-    pairs: Vec<IconPair>,
-    key: SharedString,
+pub(crate) struct IconPairs {
+    pub(crate) pairs: Vec<IconPair>,
+    pub(crate) key: SharedString,
 }
 
 impl RenderOnce for IconPairs {

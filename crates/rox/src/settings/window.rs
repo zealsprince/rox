@@ -439,7 +439,6 @@ struct SettingsWindow {
     ffmpeg_path: Entity<InputState>,
     ffmpeg_test: Option<Result<String, String>>,
     program_folders: plugins_page::ProgramFolders,
-    icon_editor: icon_editor::IconEditor,
     addons_address: application_page::AddonsAddress,
     cjk_fonts_missing: bool,
     threshold_scrub: ScrubState,
@@ -879,7 +878,6 @@ impl SettingsWindow {
         });
         let program_folders =
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
-        let icon_editor = icon_editor::IconEditor::new(window, cx);
         let addons_address =
             application_page::AddonsAddress::new(&settings.addons_origin, window, cx);
 
@@ -1095,7 +1093,6 @@ impl SettingsWindow {
             ffmpeg_path,
             ffmpeg_test: None,
             program_folders,
-            icon_editor,
             addons_address,
             cjk_fonts_missing: false,
             threshold_scrub: ScrubState::default(),
@@ -1391,7 +1388,7 @@ impl SettingsWindow {
             Page::Radio => self.radio_page(q, cx),
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
-            Page::Workspace => self.workspace_page(q, window, cx),
+            Page::Workspace => self.workspace_page(q, cx),
             Page::Layout => self.layout_page(q, cx),
         }
     }

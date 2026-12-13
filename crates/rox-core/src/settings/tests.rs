@@ -188,6 +188,22 @@ fn milkdrop_picker_state_reads_size_only_entry() {
     assert!(state.nested);
 }
 
+#[test]
+fn the_icons_window_opens_as_a_list_until_it_was_left_as_a_grid() {
+    let state: IconsWindowState =
+        serde_json::from_str(r#"{"width": 640.0, "height": 600.0}"#).unwrap();
+    assert_eq!(state.view, IconsView::List);
+
+    let state: IconsWindowState = serde_json::from_str(r#"{"view": "grid"}"#).unwrap();
+    assert_eq!(state.view, IconsView::Grid);
+
+    let windows: WindowsState = serde_json::from_str(r#"{"icons": {"view": "tiles"}}"#).unwrap();
+    assert!(
+        windows.icons.is_none(),
+        "an unknown view reads as no saved state"
+    );
+}
+
 fn dressed() -> Settings {
     let mut src = Settings {
         theme: Theme::Light,

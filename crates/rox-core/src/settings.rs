@@ -279,6 +279,8 @@ pub struct WindowsState {
     #[serde(deserialize_with = "lenient::option")]
     pub milkdrop_picker: Option<MilkdropPickerWindowState>,
     #[serde(deserialize_with = "lenient::option")]
+    pub icons: Option<IconsWindowState>,
+    #[serde(deserialize_with = "lenient::option")]
     pub signals: Option<SignalsWindowState>,
     #[serde(deserialize_with = "lenient::option")]
     pub composition: Option<LayoutSize>,
@@ -1485,6 +1487,22 @@ impl Default for MilkdropPickerWindowState {
             nested: true,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconsView {
+    #[default]
+    List,
+    Grid,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IconsWindowState {
+    pub width: f32,
+    pub height: f32,
+    pub view: IconsView,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]

@@ -944,43 +944,65 @@ workspace holds at most one replacement per built-in icon. Adding an asset by ha
 (Settings, Workspace, Assets, or `assets.import`) refuses an SVG, which only comes in as a
 replacement.
 
-Settings, Workspace, Icons edits the live look's set (`settings/window/icon_editor.rs`).
-It lists the 195 names with a filter on the name, the replaced ones in a group of their
-own above the rest. Each cell draws the built-in icon inside `builtin_icons`, then the
-replacement from `assets::replacement_path`, which finds it whether the switch is on or
-off. Replace picks one `.svg` file. `icons::read_svg` reads it no further than one byte
-past the cap, and `icons::replace` holds those bytes to `icons::check`, writes the same
-bytes into the asset store and names them in `look.bundle.icons`, so the file can't
-change between the check and the copy. Reset takes the name out. Either way an `svg`
-asset nothing names any longer leaves the table and the folder, and two icons given the
-same file share one asset. Both write the asset table and the icons together through
-`Settings::update`, the way every other edit on the page lands in the live look, and
-`workspace_icons::show` puts the change on screen. Saving the workspace, or exporting it,
-carries the set. A refused file leaves the icon as it was and says why under the cell,
-in the plugin icon errors' words where the rule is the same: not an `.svg`, over 64 KiB,
-embeds an image, doesn't parse, couldn't be read or couldn't be kept. A replacement the
-live look already holds that fails as it loads says why under its cell in the same words,
-with Reset beside it: `icons::live` gives each one dropped as an `icons::Broken`, and
-`workspace_icons::show` keeps them for the page (`workspace_icons::broken`).
+Settings, Workspace, Icons (`settings/window/icon_editor.rs`) holds the general part: the
+hint, the switch-off note, how many icons the live look replaces and each pair drawn the
+way the apply card draws them (`package_card::IconPairs`, inside `builtin_icons`). A
+replacement that fell back draws its built-in on both sides, which is what rox shows, with
+the reason under the pairs. Edit Icons opens the Icons window (`icons_window.rs`), where
+the live look's set is edited. It opens the way the Signals window and the Milkdrop picker
+do: one at a time through a global, raised if it's already open, its size read from
+`windows.icons` and centred, saved again on close. It closes with the settings window that
+opened it (`observe_release` on that window's view).
 
-A grid with more rows than fit in 420 px scrolls in a gpui `list` of that height, the
-console's long-list pattern, which builds only the rows in view. Rows differ in height when
-a cell carries a note, so `uniform_list` doesn't fit. A shorter grid, one the filter
-narrowed, lays out in place. Measured 2026-12-13 on a Ryzen 9 5950X, in a headless sway,
-the settings window 1600x1000 on the Workspace page, with `roxctl --window <id> frames 3000
---redraw` (which asks for a frame each frame so an idle window keeps drawing), three runs
-each, means in ms:
+The window lists the 195 names with a filter on the name, which takes focus on open, the
+replaced ones in a group of their own above the rest. A list shows one icon a row with a
+divider under each, and a grid shows tiles with the name under the icon. The toggle is
+`choices_icons`, the one the Milkdrop picker's preset browser switches its tree and grid
+with, and the window keeps the choice in `windows.icons.view`. Each row or tile draws the
+built-in icon inside `builtin_icons`, then the replacement from `assets::replacement_path`,
+which finds it whether the switch is on or off. Up and Down move the selection a row,
+keeping the column in the grid, and Enter replaces the selected icon. The window takes the
+arrows and Enter on the way down to the filter, as the preset browser does. In the grid,
+Left and Right move through the tiles too, so they don't move the filter's text cursor
+there. A tile's Replace and Reset show on hover or selection.
 
-| Build | Grid in view | Filtered to nothing | Appearance page |
-|---|---|---|---|
-| debug, every cell built | 31.1 to 31.7 | 11.1 to 11.9 | 8.0 to 8.1 |
-| release, every cell built | 30.3 to 30.9 | 11.2 to 11.6 | 6.8 to 7.0 |
-| debug, the list | 16.0 to 16.4 | 12.7 to 15.9 | 9.3 to 11.9 |
-| release, the list | 13.8 to 14.5 | 10.1 to 10.7 | 5.7 to 6.2 |
+Replace picks one `.svg` file. `icons::read_svg` reads it no further than one byte past
+the cap, and `icons::replace` holds those bytes to `icons::check`, writes the same bytes
+into the asset store and names them in `look.bundle.icons`, so the file can't change
+between the check and the copy. Reset takes the name out. Either way an `svg` asset
+nothing names any longer leaves the table and the folder, and two icons given the same
+file share one asset. Both write the asset table and the icons together through
+`Settings::update`, the way every edit on the settings pages lands in the live look, and
+`workspace_icons::show` puts the change on screen and refreshes every window, the settings
+section with it. Saving the workspace, or exporting it, carries the set. A refused file
+leaves the icon as it was and says why, in the plugin icon errors' words where the rule is
+the same: not an `.svg`, over 64 KiB, embeds an image, doesn't parse, couldn't be read or
+couldn't be kept. A replacement the live look already holds that fails as it loads says
+why in the same words, with Reset beside it: `icons::live` gives each one dropped as an
+`icons::Broken`, and `workspace_icons::show` keeps them for the page
+(`workspace_icons::broken`). A list row says why under the name. A tile has no room, so
+it takes a red edge and a tooltip, and the selected tile's reason reads in a line under
+the grid.
 
-The release build kept debug assertions so the drive verbs stayed in. Another tree was
-compiling during the list runs, at a load near 7 against near 2 before. The rest of the
-Workspace page holds about 4 ms over the Appearance page whatever the grid does.
+Both modes scroll once, in a gpui `list`, the console's long-list pattern, which builds only
+the rows in view. Rows differ in height when a list row carries a note, so `uniform_list`
+doesn't fit. Built all at once, the 195 cells cost about 30 ms a frame. A
+screen of tiles is most of the 195, so only the tile under the pointer or the selection
+builds its buttons. Measured 2026-12-13 on a Ryzen 9 5950X, in a headless sway, with
+`roxctl --window <id> frames 3000 --redraw` (which asks for a frame each frame so an idle
+window keeps drawing), three runs each, means in ms:
+
+| Build, window | List, top | List, scrolled | Grid, top | Grid, scrolled | Filtered to nothing |
+|---|---|---|---|---|---|
+| debug, 640x640 | 3.8 to 4.0 | 3.8 to 4.0 | 3.1 to 3.2 | 3.3 to 3.4 | 0.9 to 4.7 |
+| debug, 1600x1000 | 5.4 to 5.6 | 5.7 to 5.9 | 7.8 to 8.5 | 10.0 to 10.2 | 0.7 to 0.9 |
+| release, 1600x1000 | 3.7 to 3.9 | 4.0 to 4.1 | 5.7 to 6.0 | 6.7 to 7.0 | 0.5 to 0.6 |
+
+At 1600x1000 the grid has about 130 tiles in view. Built with every tile's buttons, hidden
+until hover, it ran 13.8 to 14.2 ms at the top and 16.0 to 19.1 ms scrolled in debug.
+Another tree was compiling during the 640x640 runs, at a load near 8 for the last two
+filtered ones, and the release runs began as a load near 17 fell to 5. The release build
+kept debug assertions so the drive verbs stayed in.
 
 A workspace's apply card, from the settings page or the front window, import included,
 says how many icons it replaces and draws each beside the built-in, eight at a time
@@ -2015,7 +2037,7 @@ and `theme_ease`), and
 `crates/rox-core/src/settings/icons.rs` (an icon replacement's check, `keep_known`,
 `live`, `replace`, `reset`), `crates/rox/src/workspace_icons.rs` (the live set at launch
 and on a look change), `crates/rox/src/settings/window/icon_editor.rs` (the Icons
-section), `crates/rox/src/package_card.rs` (`IconPairs`), `crates/rox-package/src/svg.rs` (the rules an outside SVG meets),
+section), `crates/rox/src/icons_window.rs` (the Icons window), `crates/rox/src/package_card.rs` (`IconPairs`), `crates/rox-package/src/svg.rs` (the rules an outside SVG meets),
 `patches/gpui/g2-svg-path-resolver.patch` (the path resolver at paint),
 `crates/rox-package/src/lib.rs` (the zip rules), `crates/rox-design/src/assets.rs`
 (`shipped_workspaces`, `shipped_workspace_asset`, `replace_icons`, `builtin_icons`,

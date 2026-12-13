@@ -519,10 +519,7 @@ impl VolumePanel {
             (icons::VOLUME_2, palette::text())
         };
 
-        // The pop-out shows the level, so the tooltip doesn't repeat it.
-        let shows_level =
-            self.config.items.contains(&VolumeItem::Percent) || self.config.hover_slider;
-        let tip = match (muted, shows_level) {
+        let tip = match (muted, self.config.items.contains(&VolumeItem::Percent)) {
             (true, true) => rox_i18n::t!("volume-tip-unmute").to_string(),
             (true, false) => {
                 rox_i18n::t!("volume-tip-unmute-level", level = level.clone()).to_string()
@@ -532,22 +529,27 @@ impl VolumePanel {
                 rox_i18n::t!("volume-tip-mute-level", level = level.clone()).to_string()
             }
         };
-        let icon = panel::Tip::keyed("volume-icon", tip).apply(
-            div()
-                .p(tokens::ICON_PAD)
-                .rounded(tokens::RADIUS)
-                .hover(|d| d.bg(palette::bg_control()))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.state
-                            .player
-                            .update(cx, |player, cx| player.toggle_mute(cx));
-                    }),
-                )
-                .child(svg().path(speaker).size(px(16.)).text_color(speaker_color)),
-        );
+        let icon = div()
+            .p(tokens::ICON_PAD)
+            .rounded(tokens::RADIUS)
+            .hover(|d| d.bg(palette::bg_control()))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.state
+                        .player
+                        .update(cx, |player, cx| player.toggle_mute(cx));
+                }),
+            )
+            .child(svg().path(speaker).size(px(16.)).text_color(speaker_color));
+
+        // A tooltip would sit over the pop-out the hover opens.
+        let icon = if self.config.hover_slider {
+            icon.id("volume-icon")
+        } else {
+            panel::Tip::keyed("volume-icon", tip).apply(icon)
+        };
 
         let scrub = self.scrub.clone();
         let player = self.state.player.clone();

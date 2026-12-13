@@ -1250,6 +1250,9 @@
                       "children": [],
                       "info": {
                         "panel": {
+                          "locked": true,
+                          "max_width": 52.0,
+                          "max_height": 24.0,
                           "align": "center",
                           "stretch": false,
                           "percent_db": false,
@@ -1478,8 +1481,8 @@
                   "sizes": [
                     48.0,
                     40.0,
-                    1554.5,
-                    287.5,
+                    1790.0,
+                    52.0,
                     107.0,
                     40.0,
                     55.0,

@@ -451,3 +451,42 @@ fn builtin_presets_round_trip_through_the_dump() {
         assert!(back.chrome.title.is_none(), "{key}");
     }
 }
+
+#[test]
+fn the_preview_lists_a_folder_as_the_tree_does() {
+    let projection = sample();
+    let rows: Vec<u32> = (0..projection.len() as u32).collect();
+    let names = |order: &Order, count: usize| -> Vec<String> {
+        folder_head(&projection, &rows, order, count)
+            .into_iter()
+            .map(|shown| match shown.name {
+                Some(ShownValue::Name(name)) => name,
+                other => panic!("a file is named by its file name, not {other:?}"),
+            })
+            .collect()
+    };
+
+    // The base order's tiebreaks hold, and the cue image stands once.
+    assert_eq!(
+        names(&Order::default(), 10),
+        [
+            "track2.flac",
+            "Live.flac",
+            "Track10.flac",
+            "Bonus.flac",
+            "intro.flac",
+            "alpha.flac",
+        ]
+    );
+    assert_eq!(
+        names(&Order::by(SortKey::FileName, false), 3),
+        ["alpha.flac", "Bonus.flac", "intro.flac"]
+    );
+
+    let rated = folder_head(&projection, &rows, &Order::by(SortKey::Rating, true), 2);
+    assert_eq!(
+        rated[0].values,
+        [Some(ShownValue::Rating(5))],
+        "with what it has under the order's keys"
+    );
+}

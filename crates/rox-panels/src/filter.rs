@@ -16,7 +16,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Index, Kind, Order, Units};
 use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
 use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
-use rox_panel_api::order::{Holding, OrderControl};
+use rox_panel_api::order::{Holding, OrderControl, PreviewValue};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -175,6 +175,29 @@ struct Value {
     value: String,
     count: u32,
     selected: bool,
+    /// What the value shows in place of its count while its column is sorted by a figure.
+    figure: Option<Figure>,
+}
+
+/// A value's figure under the key its column is sorted by. One with nothing there shows
+/// the mark a jump rail gives it.
+#[derive(Clone, Debug, PartialEq)]
+enum Figure {
+    Of(rox_library::order::Value),
+    Unrated,
+    Unknown,
+}
+
+impl Figure {
+    fn draw(&self) -> gpui::AnyElement {
+        match self {
+            Figure::Of(value) => PreviewValue::of(Some(value)).draw(),
+
+            Figure::Unrated => "-".into_any_element(),
+
+            Figure::Unknown => "?".into_any_element(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -935,9 +958,14 @@ impl FilterPanel {
                                 .flex_none()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(SharedString::from(rox_i18n::format::format_int(
-                                    value.count as i64,
-                                ))),
+                                .child(match &value.figure {
+                                    Some(figure) => figure.draw(),
+
+                                    None => SharedString::from(rox_i18n::format::format_int(
+                                        value.count as i64,
+                                    ))
+                                    .into_any_element(),
+                                }),
                         ),
                 )
             })
@@ -1354,16 +1382,18 @@ fn order_values(
     units: &Units,
     order: &Order,
     name: impl Fn(u32) -> String,
-    values: &mut [Value],
+    values: &mut Vec<Value>,
 ) {
     let mut ranked: Vec<u32> = (0..units.len() as u32).collect();
-    if !order.sorts().is_empty() {
-        units.sort_by(projection, order, &mut ranked, |&unit| unit);
-    }
+    let figures = match order.sorts().is_empty() {
+        true => None,
+        false => units.sort_by_figure(projection, order, &mut ranked, |&unit| unit),
+    };
 
-    let mut place: HashMap<String, u32> = HashMap::with_capacity(ranked.len());
+    // A name stands at the place of its first unit, and shows that unit's figure.
+    let mut place: HashMap<String, (u32, u32)> = HashMap::with_capacity(ranked.len());
     for (at, &unit) in ranked.iter().enumerate() {
-        place.entry(name(unit)).or_insert(at as u32);
+        place.entry(name(unit)).or_insert((at as u32, unit));
     }
 
     let by_count = order
@@ -1372,21 +1402,37 @@ fn order_values(
         .filter(|sort| sort.key == SortKey::Tracks)
         .map(|sort| sort.descending);
 
-    values.sort_by_cached_key(|value| {
-        let count = match by_count {
-            Some(true) => u32::MAX - value.count,
+    let mut keyed: Vec<((u32, u32), Value)> = values
+        .drain(..)
+        .map(|mut value| {
+            let count = match by_count {
+                Some(true) => u32::MAX - value.count,
 
-            Some(false) => value.count,
+                Some(false) => value.count,
 
-            None => 0,
-        };
-        let at = place
-            .get(&value.value.to_lowercase())
-            .copied()
-            .unwrap_or(u32::MAX);
+                None => 0,
+            };
+            let first = place.get(&value.value.to_lowercase()).copied();
 
-        (count, at)
-    });
+            if let Some(figures) = &figures {
+                let figure = first.and_then(|(_, unit)| units.figure(projection, figures, unit));
+
+                value.figure = Some(match figure {
+                    Some(figure) => Figure::Of(figure),
+
+                    None if figures.key == SortKey::Rating => Figure::Unrated,
+
+                    None => Figure::Unknown,
+                });
+            }
+
+            let at = first.map_or(u32::MAX, |(at, _)| at);
+            ((count, at), value)
+        })
+        .collect();
+
+    keyed.sort_by_key(|&(key, _)| key);
+    values.extend(keyed.into_iter().map(|(_, value)| value));
 }
 
 fn column_values(
@@ -1410,6 +1456,7 @@ fn column_values(
                         selected: picks.iter().any(|p| p == &value),
                         value,
                         count,
+                        figure: None,
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1466,6 +1513,7 @@ fn column_values(
                     selected: picks.iter().any(|p| p == &value),
                     value,
                     count,
+                    figure: None,
                 })
                 .collect()
         }
@@ -1483,6 +1531,7 @@ fn column_values(
                         label: sym_label(&value),
                         selected: picks.iter().any(|p| p == &value),
                         count: counts[sym as usize],
+                        figure: None,
                         value,
                     }
                 })
@@ -1504,6 +1553,7 @@ fn column_values(
                 label,
                 value: pick.clone(),
                 count: 0,
+                figure: None,
                 selected: true,
             });
         }
@@ -1564,6 +1614,7 @@ fn list_values(
             selected: picks.iter().any(|p| rox_library::value_eq(p, &value, fold)),
             value,
             count,
+            figure: None,
         })
         .collect()
 }
@@ -1633,6 +1684,7 @@ fn move_slot<T>(slots: &mut Vec<T>, from: usize, dest: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rox_library::order::Value as LibraryValue;
     use rox_library::{TrackRow, store};
 
     fn track(path: &str, artist: &str, year: u16) -> TrackRow {
@@ -1814,6 +1866,7 @@ mod tests {
             label: name.to_string().into(),
             value: name.to_string(),
             count,
+            figure: None,
             selected,
         };
         let (kept, dropped) = cap_values(
@@ -1877,6 +1930,7 @@ mod tests {
             label: name.to_string().into(),
             value: name.to_string(),
             count,
+            figure: None,
             selected,
         };
         let (kept, dropped) = cap_values(
@@ -1935,6 +1989,63 @@ mod tests {
         let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
         order_columns(&p, &index, &kinds, &[Order::default()], &mut built);
         assert_eq!(names(&built), ["Aster", "Birch", "Cedar"], "by name");
+    }
+
+    #[test]
+    fn a_column_by_a_figure_shows_the_figure_each_value_was_placed_by() {
+        let rated = |path: &str, artist: &str, album: &str, rating: u8| TrackRow {
+            album: album.into(),
+            rating,
+            ..track(path, artist, 2000)
+        };
+        let p = projection(&[
+            rated("/x1", "Aster", "Shared", 100),
+            rated("/x2", "Birch", "Shared", 40),
+            rated("/x3", "Cedar", "Solo", 60),
+            rated("/x4", "Cedar", "Plain", 0),
+        ]);
+        let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
+        let kinds = [ColumnKind::Album];
+        let shown = |built: &[(Vec<Value>, usize)]| -> Vec<(String, Option<Figure>)> {
+            built[0]
+                .0
+                .iter()
+                .map(|value| (value.value.clone(), value.figure.clone()))
+                .collect()
+        };
+
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
+        order_columns(
+            &p,
+            &index,
+            &kinds,
+            &[Order::by(SortKey::Rating, true)],
+            &mut built,
+        );
+        // Two artists' "Shared" are one value, placed and shown by the better rated.
+        assert_eq!(
+            shown(&built),
+            [
+                ("Shared".into(), Some(Figure::Of(LibraryValue::Rating(100)))),
+                ("Solo".into(), Some(Figure::Of(LibraryValue::Rating(60)))),
+                ("Plain".into(), Some(Figure::Unrated)),
+            ]
+        );
+
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
+        order_columns(
+            &p,
+            &index,
+            &kinds,
+            &[Order::by(SortKey::Album, false)],
+            &mut built,
+        );
+        assert!(shown(&built).iter().all(|(_, figure)| figure.is_none()));
+        assert_eq!(
+            read(&built[0].0)[1],
+            ("Shared".into(), 2),
+            "the count stays"
+        );
     }
 
     #[test]

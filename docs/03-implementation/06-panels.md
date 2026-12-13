@@ -352,7 +352,11 @@ are `TrackArtist`, `Artist`, `Album`, `GenreTerm`, `Year` and `Composer`, so the
 and the units are named alike. A value with no unit goes last. An album name some artists
 share takes the place of its first album. A column counts the tracks the search and the
 columns before it leave, and a unit counts the whole library, so an order led by Tracks
-goes by the column's own counts and the units break ties. The button names the order when
+goes by the column's own counts and the units break ties. While an order leads with a
+figure, anything but a name or Tracks, each value shows its first unit's figure under the
+leading key in place of its count (`Units::sort_by_figure`, `Units::figure`), drawn as the
+order list's preview draws a value, with "-" for unrated and "?" for nothing. The count
+still decides what a click filters. The button names the order when
 the columns are at least 170 pixels wide on average, and shows only its arrow below that
 (`NAMED_ORDER_W`) or while the column is on its name order.
 
@@ -369,7 +373,12 @@ projection's `file_name` column through a place among the folded, number-aware n
 that is built the first time something sorts by it (`Projection::file_name_ranks`). A
 config that names `song_order` and holds no `order` reads `track` as base order and
 `filename` as File Name ascending. An order led by plays or a listen sorts again when
-the plays are read again (`LibraryEvent::PlaysReloaded`).
+the plays are read again (`LibraryEvent::PlaysReloaded`). The sort list's preview reads
+one open folder's songs (`OrderControl::read_among` with `Among::shown` set to
+`folder_head`): the cursor's folder, then the playing track's, then the first open folder
+with songs, or the whole library when none has any. `folder_head` sorts through
+`sorted_songs` and names each song or cue image once by its file name. The tree reads it
+again when the cursor, the playing track or its rows change.
 
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order

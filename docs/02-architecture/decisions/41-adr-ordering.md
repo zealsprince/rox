@@ -444,5 +444,27 @@ the open ones, so a closed folder plays in the order it shows when opened. Two f
 whose names differ only in case fall to the track number under File Name, where they
 kept the library's row order. The projection holds each track's file name, about 31
 bytes a track with its offset on a synthetic library of 60,000, and four bytes a track
-for its place among the names once a list sorts by them. The list's preview shows the first tracks of
-the whole library, not of a folder.
+for its place among the names once a list sorts by them.
+
+**Amended 2026-12-13: the tree's preview reads an open folder.** The sort list's preview
+beside the tree showed the library's first tracks. Andrew's answer was "Show the open
+folder's songs (Recommended)": "The preview lists the first songs of an open folder in
+that order, so it matches what the tree will show." The folder is the one holding the
+tree's cursor, then the one holding the playing track, then the first open folder with
+songs. With no open folder holding songs the preview reads the whole library as it did.
+It sorts the folder as the tree does, base order and cue images included, and names each
+song by its file name the way the tree draws it.
+
+**Amended 2026-12-13: a filter column shows the figure it's sorted by.** A column sorted
+by plays, albums or a date kept the track count beside each value, so the numbers didn't
+run in order. Andrew's answer was "The sorted-by value (Recommended)": "While a column is
+sorted by Plays, Albums, Rating or a date, the number beside each value is that figure
+instead of the track count, so the list reads in order. Name order and Tracks order keep
+the track count." The figure is the one the value was placed by, its first unit's under
+the order's leading key, drawn as the preview draws it. Length shows the total length the
+same way. A value with nothing under the key shows the rail's mark, a dash for unrated and
+a question mark otherwise. Filtering still goes by the tracks the value counts.
+
+Trade: a name some units share, an album two artists made, shows the figure of the one
+placed first. The other's figure is in no row, so the column reads in order and the
+number belongs to one of the units behind the name.

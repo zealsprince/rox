@@ -74,6 +74,7 @@ impl Ask {
                 unheard = Some(Among {
                     rows: Arc::new(read.rows),
                     generation: self.generation,
+                    shown: None,
                 });
 
                 (read.tracks, None)

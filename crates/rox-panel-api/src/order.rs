@@ -15,7 +15,7 @@ use rox_design::{palette, tokens};
 use rox_library::order::{
     Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows,
 };
-use rox_library::projection::SortKey;
+use rox_library::projection::{Projection, SortKey};
 use rox_panel_kit::ui::{Query, Rows, Section, menu_button, small_button};
 use rox_services::catalog::Library;
 
@@ -835,7 +835,13 @@ pub struct Among {
     pub rows: Arc<Vec<u32>>,
     /// The projection the rows are of, as `Library::projection_gen` numbers it.
     pub generation: u64,
+    /// The first things the list shows of `rows` under an order, for a list that doesn't
+    /// show its tracks one by one in the library's order. `None` lists the tracks.
+    pub shown: Option<ShowRows>,
 }
+
+/// The first `count` things a list shows of some tracks' rows under an order.
+pub type ShowRows = fn(&Projection, &[u32], &Order, usize) -> Vec<Shown>;
 
 pub struct OrderControl {
     kind: Kind,
@@ -933,6 +939,11 @@ impl OrderControl {
     /// Has the preview read only the tracks the panel's list holds.
     pub fn read_among(&mut self, among: Among) {
         self.among = Some(among);
+    }
+
+    /// Has the preview read the whole library again.
+    pub fn read_library(&mut self) {
+        self.among = None;
     }
 
     pub fn kind(&self) -> Kind {
@@ -1056,7 +1067,7 @@ impl OrderControl {
                 match &self.among {
                     // Rows of a projection the library has since replaced name other tracks.
                     Some(among) if among.generation == library.projection_gen() => {
-                        preview_among(&among.rows, &order, count, library)
+                        preview_among(among, &order, count, library)
                     }
 
                     Some(_) => Vec::new(),
@@ -1111,12 +1122,16 @@ pub fn preview(
 }
 
 /// The first `count` of the tracks on `rows` under `order`.
-fn preview_among(rows: &[u32], order: &Order, count: usize, library: &Library) -> Vec<PreviewRow> {
+fn preview_among(among: &Among, order: &Order, count: usize, library: &Library) -> Vec<PreviewRow> {
     let Some(projection) = library.projection() else {
         return Vec::new();
     };
 
-    preview_rows(head_rows(projection, rows, order, count))
+    preview_rows(match among.shown {
+        Some(shown) => shown(projection, &among.rows, order, count),
+
+        None => head_rows(projection, &among.rows, order, count),
+    })
 }
 
 fn preview_rows(shown: Vec<Shown>) -> Vec<PreviewRow> {

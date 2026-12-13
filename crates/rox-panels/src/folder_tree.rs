@@ -19,11 +19,11 @@ use rox_core::fmt::{fmt_ms, fmt_track_no_as};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::folders::{Node, build_roots, node_at, sum_counts};
-use rox_library::order::{Kind, Order};
+use rox_library::order::{Kind, Order, Shown, Value as ShownValue, row_values};
 use rox_library::projection::{FilterField, Projection, SortKey};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
-use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_api::order::{Among, OrderControl, Ordered, by_listens};
 use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
@@ -355,6 +355,45 @@ fn sorted_songs(
     out
 }
 
+/// The first `count` files of a folder's songs `rows` under `order`, as the tree lists
+/// them: each by its file name, a cue image once, with what its first track has under the
+/// order's keys.
+fn folder_head(projection: &Projection, rows: &[u32], order: &Order, count: usize) -> Vec<Shown> {
+    let sorts = projection.sort_levels(order);
+    let keys: Vec<SortKey> = order
+        .sorts()
+        .iter()
+        .map(|sort| sort.key)
+        .filter(|&key| key != SortKey::FileName)
+        .collect();
+
+    let mut shown = Vec::with_capacity(count);
+    let mut image = None;
+    for row in sorted_songs(projection, rows.to_vec(), &sorts) {
+        let name = projection.file_name.get(row as usize);
+        let sub = projection.sub[row as usize];
+
+        if sub > 0 && image == Some(name) {
+            continue;
+        }
+        image = (sub > 0).then_some(name);
+
+        if shown.len() == count {
+            break;
+        }
+        let name = match name {
+            "" => projection.title.get(row as usize),
+            name => name,
+        };
+        shown.push(Shown {
+            name: (!name.is_empty()).then(|| ShownValue::Name(name.to_string())),
+            values: row_values(projection, row, keys.iter().copied()),
+        });
+    }
+
+    shown
+}
+
 struct SongGroup {
     label: SharedString,
     cue: Option<PathBuf>,
@@ -488,6 +527,9 @@ pub struct FolderTreePanel {
     playing: Option<i64>,
     drag_keys: HashMap<i64, Option<TrackKey>>,
     drag_gen: u64,
+    /// The cursor, the playing track and the `drag_gen` the sort list's preview was last
+    /// read for. `drag_gen` moves on every flatten and selection change.
+    previewed: Option<(Option<usize>, Option<i64>, u64)>,
     drag_set: Option<DragSet>,
     hover_folder: Option<String>,
     folder_drag: Option<FolderDrag>,
@@ -597,6 +639,7 @@ impl FolderTreePanel {
             playing: None,
             drag_keys: HashMap::new(),
             drag_gen: 0,
+            previewed: None,
             drag_set: None,
             hover_folder: None,
             folder_drag: None,
@@ -620,6 +663,84 @@ impl FolderTreePanel {
 
         this.sync_playing(cx);
         this
+    }
+
+    /// The open folder whose songs the sort list previews: the one the cursor is in, then
+    /// the playing track's, then the first one the tree shows songs of. `None` when no
+    /// open folder has songs.
+    fn previewed_folder(&self, cx: &App) -> Option<String> {
+        let open =
+            |path: &String| self.expanded.contains(path) && self.folder_tracks.contains_key(path);
+
+        let at_cursor = self.cursor.and_then(|ix| {
+            let row = self.visible.get(ix)?;
+
+            match &row.kind {
+                RowKind::Track { folder, .. } => Some(folder.clone()),
+
+                RowKind::Folder { path, .. } => Some(path.clone()),
+
+                // A cue image's row belongs to the folder row above it one level out.
+                RowKind::Cue { .. } => {
+                    self.visible[..ix]
+                        .iter()
+                        .rev()
+                        .find_map(|above| match &above.kind {
+                            RowKind::Folder { path, .. } if above.depth < row.depth => {
+                                Some(path.clone())
+                            }
+
+                            _ => None,
+                        })
+                }
+            }
+        });
+        if let Some(folder) = at_cursor.filter(open) {
+            return Some(folder);
+        }
+
+        let playing = self.playing.and_then(|id| {
+            let library = self.state.library.read(cx);
+            let projection = library.projection()?;
+
+            self.folder_tracks
+                .iter()
+                .filter(|(path, _)| self.expanded.contains(*path))
+                .find(|(_, rows)| rows.iter().any(|&row| projection.db_id[row as usize] == id))
+                .map(|(path, _)| path.clone())
+        });
+        if playing.is_some() {
+            return playing;
+        }
+
+        self.visible.iter().find_map(|row| match &row.kind {
+            RowKind::Track { folder, .. } => Some(folder.clone()),
+
+            _ => None,
+        })
+    }
+
+    /// Gives the sort list's preview the songs of the folder it previews, when what decides
+    /// that folder has moved.
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        let now = (self.cursor, self.playing, self.drag_gen);
+        if self.previewed == Some(now) {
+            return;
+        }
+        self.previewed = Some(now);
+
+        let among = self.previewed_folder(cx).and_then(|folder| {
+            Some(Among {
+                rows: Arc::new(self.folder_tracks.get(&folder)?.clone()),
+                generation: self.state.library.read(cx).projection_gen(),
+                shown: Some(folder_head),
+            })
+        });
+        self.order_control.update(cx, |control, _| match among {
+            Some(among) => control.read_among(among),
+
+            None => control.read_library(),
+        });
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -2135,6 +2256,8 @@ impl Render for FolderTreePanel {
 
 impl FolderTreePanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_preview(cx);
+
         if self.resync_box {
             self.resync_box = false;
             self.sync_query_box(window, cx);

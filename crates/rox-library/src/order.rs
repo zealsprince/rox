@@ -427,6 +427,12 @@ impl Cut {
 /// The sorts of an order a cut has values for, each with every unit's number under it.
 struct Levels(Vec<(Sort, Vec<u64>)>);
 
+/// Every unit's value under the key a sort was led by, by unit number.
+pub struct Figures {
+    pub key: SortKey,
+    column: Vec<u64>,
+}
+
 impl Levels {
     /// A tie on every sort falls to the unit numbers, which run in base order.
     fn compare(&self, a: u32, b: u32) -> Ordering {
@@ -814,6 +820,39 @@ impl Units {
         let levels = self.levels(p, order);
 
         items.par_sort_unstable_by(|a, b| levels.compare(unit(a), unit(b)));
+    }
+
+    /// Sorts as `sort_by` does, and hands back what the sort is led by when that is a
+    /// figure each unit has: not its name, its album artist's or its count of tracks.
+    pub fn sort_by_figure<T: Send>(
+        &self,
+        p: &Projection,
+        order: &Order,
+        items: &mut [T],
+        unit: impl Fn(&T) -> u32 + Sync,
+    ) -> Option<Figures> {
+        let levels = self.levels(p, order);
+
+        items.par_sort_unstable_by(|a, b| levels.compare(unit(a), unit(b)));
+
+        let (sort, column) = levels.0.into_iter().next()?;
+        let named =
+            self.names_by(sort.key) || (self.cut, sort.key) == (Cut::Album, SortKey::AlbumArtist);
+        if named || sort.key == SortKey::Tracks {
+            return None;
+        }
+
+        Some(Figures {
+            key: sort.key,
+            column,
+        })
+    }
+
+    /// What `unit` has under the key `figures` holds, `None` where it has nothing there.
+    pub fn figure(&self, p: &Projection, figures: &Figures, unit: u32) -> Option<Value> {
+        let raw = figures.column[unit as usize];
+
+        (raw != UNKNOWN).then(|| self.value(p, figures.key, unit, raw))
     }
 
     fn levels(&self, p: &Projection, order: &Order) -> Levels {

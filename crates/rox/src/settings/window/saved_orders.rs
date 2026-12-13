@@ -1,13 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
-use gpui::{ScrollAnchor, relative};
+use gpui::{Axis, DragMoveEvent, ScrollAnchor, ScrollHandle, relative};
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_library::fold::fold;
-use rox_library::order::{Cut, Kind, Order, Sort, choices, descends_first, keys};
+use rox_library::order::{Cut, Kind, Order, Sort, choices, keys};
 use rox_panel_api::order::{self as order_ui, PreviewRow, SAVED_SECTION};
-use rox_panel_api::panel::{ArrangeEntry, Captions, arrange_editor_captioned};
-use rox_panel_kit::Tip;
+use rox_panel_api::panel::{Captions, arrange_editor_captioned};
+use rox_panel_kit::{EdgeScroll, Tip};
 
 use super::*;
 use crate::workspace::Reach;
@@ -145,6 +145,9 @@ pub(super) struct OrderForm {
     /// How many panels hold an order for the kind, as last counted. The count reads every
     /// layout the settings hold.
     reach: Cell<Option<(Kind, Reach)>>,
+    names_scroll: ScrollHandle,
+    /// Scrolls the names of an order by hand under one held near the list's edge.
+    names_edge: EdgeScroll,
     _submit: Subscription,
     _activated: Subscription,
 }
@@ -179,6 +182,8 @@ impl OrderForm {
             preview: RefCell::new(None),
             missing: RefCell::new(None),
             reach: Cell::new(None),
+            names_scroll: ScrollHandle::new(),
+            names_edge: EdgeScroll::default(),
             _submit,
             _activated,
         }
@@ -271,30 +276,6 @@ impl OrderForm {
 
         rows
     }
-}
-
-/// Every key the kind sorts by as an entry of the editor, with a direction to pick on each.
-fn key_entries(kind: Kind) -> Vec<ArrangeEntry<Sort>> {
-    let cut = Cut::of(kind);
-
-    keys(kind)
-        .into_iter()
-        .map(|key| {
-            let toward = |descending| Sort { key, descending };
-
-            ArrangeEntry {
-                id: format!("{key:?}").into(),
-                label: order_ui::key_label(kind, cut, key),
-                icon: None,
-                value: toward(descends_first(key)),
-                repeats: false,
-                variants: vec![
-                    (rox_i18n::t!("order-ascending"), toward(false)),
-                    (rox_i18n::t!("order-descending"), toward(true)),
-                ],
-            }
-        })
-        .collect()
 }
 
 /// The kind of an order by hand and how many names it has.
@@ -541,6 +522,15 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Section {
+        let form = &self.order_form;
+        let placing = cx.active_drag_is::<NameDrag>();
+        if form
+            .names_edge
+            .step(&form.names_scroll, Axis::Vertical, placing)
+        {
+            window.request_animation_frame();
+        }
+
         let section = Section::new(
             q,
             icons::LIST_ORDERED,
@@ -831,7 +821,7 @@ impl SettingsWindow {
 
         let editor = arrange_editor_captioned(
             "order-sorts",
-            key_entries(form.kind),
+            order_ui::sort_entries(form.kind, keys(form.kind)),
             &form.sorts,
             Captions {
                 placed: rox_i18n::t!("order-sort-by"),
@@ -983,6 +973,17 @@ impl SettingsWindow {
             .id("order-hand-names")
             .max_h(NAMES_MAX_H)
             .overflow_y_scroll()
+            .track_scroll(&form.names_scroll)
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<NameDrag>, _, cx| {
+                let at = moved.event.position;
+                if this
+                    .order_form
+                    .names_edge
+                    .aim(at, moved.bounds, Axis::Vertical)
+                {
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
             .rounded(tokens::RADIUS)
@@ -1118,7 +1119,7 @@ mod tests {
     #[test]
     fn every_kind_has_a_name_and_keys_to_build_from() {
         for kind in KINDS {
-            let entries = key_entries(kind);
+            let entries = order_ui::sort_entries(kind, keys(kind));
 
             assert_eq!(entries.len(), keys(kind).len(), "{kind:?}");
             assert!(

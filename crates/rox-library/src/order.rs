@@ -236,6 +236,7 @@ const COMPOSER_CHOICES: &[Choice] = &[
 
 const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::AlbumArtist]),
+    choice(&[SortKey::Artist]),
     choice(&[SortKey::Title]),
     choice(&[SortKey::Album]),
     choice(&[SortKey::Year]),
@@ -446,20 +447,36 @@ fn by_place(places: &[u64], a: u32, b: u32) -> Ordering {
 pub fn head_rows(p: &Projection, rows: &[u32], order: &Order, count: usize) -> Vec<Shown> {
     p.first_rows(rows, order, count)
         .into_iter()
-        .map(|row| {
-            let view = p.resolve(row);
-            let last_played = p.last_played[row as usize].load(Atomic::Relaxed);
+        .map(|row| shown_row(p, row, order))
+        .collect()
+}
 
-            Shown {
-                name: named(view.title),
-                values: order
-                    .sorts()
-                    .iter()
-                    .filter(|sort| sort.key != SortKey::Title)
-                    .map(|sort| row_value(&view, last_played, sort.key))
-                    .collect(),
-            }
-        })
+/// A track as a list of tracks under `order` shows it: by its title, with what it has under
+/// the order's other keys.
+fn shown_row(p: &Projection, row: u32, order: &Order) -> Shown {
+    let others = order
+        .sorts()
+        .iter()
+        .map(|sort| sort.key)
+        .filter(|key| *key != SortKey::Title);
+
+    Shown {
+        name: named(p.resolve(row).title),
+        values: row_values(p, row, others),
+    }
+}
+
+/// What the track on `row` has under each of `keys`, `None` where it has nothing.
+pub fn row_values(
+    p: &Projection,
+    row: u32,
+    keys: impl IntoIterator<Item = SortKey>,
+) -> Vec<Option<Value>> {
+    let view = p.resolve(row);
+    let last_played = p.last_played[row as usize].load(Atomic::Relaxed);
+
+    keys.into_iter()
+        .map(|key| row_value(&view, last_played, key))
         .collect()
 }
 
@@ -493,6 +510,8 @@ fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value
         SortKey::Duration => {
             (view.duration_ms > 0).then_some(Value::Milliseconds(view.duration_ms as u64))
         }
+
+        SortKey::Genre => named(view.genre),
 
         _ => None,
     }

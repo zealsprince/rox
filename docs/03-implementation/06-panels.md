@@ -308,7 +308,7 @@ The list on that page has no such entry.
 `order::key_label` and `order::group_label` name the keys and the groupings. The album
 artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid
 of album artists, and the grouping that gathers by it. "Artist" alone is a track's own,
-which a grid of track artists sorts by.
+which a list of tracks offers after Album Artist and a grid of track artists sorts by.
 
 The library table keeps an order per kind in `orders` and sorts the one its list shows:
 the groups' order under headings, the tracks' with the headings off. The headings gather
@@ -327,7 +327,12 @@ runs off the UI thread (`Ask::read`, `crates/rox-panels/src/history/rows.rs`):
 sorts their rows in the projection by the order (`Projection::first_rows`), and reads the
 first 500 back as the list's rows. A config that names one of the eight fixed sorts under
 `never_sort`, with `never_desc` for its direction, reads as the order that sort gave
-(`named_order`, `crates/rox-panels/src/history.rs`).
+(`named_order`, `crates/rox-panels/src/history.rs`). Every never-played track is the same
+under Last played and under Plays, so the control leaves both out of its list
+(`OrderControl::leaving_out`). The read hands back the row of every never-played track
+with the projection generation it read (`Unheard::rows`, `order::Among`), and the list's
+preview sorts those rows in place of the whole library (`OrderControl::read_among`). Rows
+of a generation the library has replaced give an empty preview until the next read lands.
 
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
@@ -356,7 +361,13 @@ watches, so a change made in one grid or in settings shows in the others.
 In a grid on an order by hand a drag that starts on a tile moves that artist
 (`ArtistGridPanel::place`). Dropped on a placed tile it goes in front of it, and dropped on
 an unplaced tile or on the grid's empty area it goes after the last placed one. A drag
-that starts between tiles scrolls the grid. A placed tile shows its number, and its menu
+that starts between tiles scrolls the grid. A dragged tile held near an edge the grid
+scrolls along scrolls it toward that edge (`EdgeScroll`,
+`crates/rox-panel-kit/src/edge_scroll.rs`). The scroll starts 56 pixels in from the edge,
+or a third of the way in a list shorter than 168 pixels, and quickens with the square of
+the depth to 1,800 pixels a second at the edge. `on_drag_move` aims it from where the
+pointer is, with no speed outside the list, and the panel's render steps it once a frame
+while it has a speed and the drag is held. A placed tile shows its number, and its menu
 has an entry that takes it out of the order. The grid has no letter rail while it's on
 one. The grid's list has a By Hand row under the kind's own orders while no order by hand
 is saved: picking it saves an empty one (`orders::save_by_hand`) and puts the grid on it.
@@ -370,7 +381,9 @@ Settings > Library has the Saved Orders section
 (`crates/rox/src/settings/window/saved_orders.rs`): the saved orders, and a builder that
 holds a kind, that kind's keys in turn with a direction on each, the first rows of the
 library under those keys, and a name. The keys are edited in the arrange editor under its
-own captions (`arrange_editor_captioned`). Start From loads one of the kind's own orders.
+own captions (`arrange_editor_captioned`, with `order::sort_entries` for the chips). The
+plus on an unused key puts it last, since the sequence of the keys is the order. Start
+From loads one of the kind's own orders.
 Save stores the order and empties the builder for a new one of the same kind. A saved
 order's pencil loads it into the builder, where Save writes it back under the name in the
 box and Done leaves it as it was. Its delete button asks first (`Pending::DeleteOrder`),
@@ -379,7 +392,8 @@ and Enter in that confirm is Cancel.
 A new Artists order is built By Fields or By Hand. By Hand saves a name with no artists
 in it. The builder on a saved order by hand lists its names in sequence, each with a
 remove button and a tag when no artist in the library has that name. Dragging a name onto
-another moves it there. Those changes are written as they're made
+another moves it there, and a name held near the top or the bottom of the list scrolls it
+as a tile scrolls the grid. Those changes are written as they're made
 (`orders::edit_by_hand`), and Save is for the order's name. Saving it under a new name
 renames it in the open grids and in the live look's saved layouts and working copies
 (`workspace::rename_by_hand`). Other saved workspaces keep the old name.
@@ -399,6 +413,20 @@ counts from `workspace::order_reach`: the open panels, and the panels in layouts
 window is on, read from a layout's working copy where it has one. With both at zero the
 button is inert and its tooltip says why. Other saved workspaces are not written. Apply
 to All isn't offered for an order by hand.
+
+A smart playlist's definition holds an `Order` (`SmartDef::sort`,
+`crates/rox-library/src/playlists.rs`), and its matched tracks run in it. The editor
+(`crates/rox/src/smart_playlist.rs`) builds the order in the arrange editor the Saved
+Orders builder uses, from the Tracks keys, the genre and any other key the order has
+(`sort_keys`). Start From loads one of the Tracks choices or a saved Tracks order, and
+its first entry empties the order, which leaves the library's own. A matched row shows
+the track's values under the order's keys, as many of them as the window has room for
+(`values_shown`). `stored_sort` writes no order as `null`, one sort as the pair
+`["Rating", true]` and several as a list of sorts. It reads all three and refuses a key
+it doesn't know, so `Stored::of` takes such a definition for one from a newer rox, and
+the editor shows its rules and saves only its name. No panel keeps an order for a smart
+playlist: the Playlists panel lists its tracks in the definition's order, backwards when
+the playlist is reversed, and queueing reads the same order.
 
 The Sorting section of a panel's Behavior page has a Saved Orders button on its header
 row, which opens Settings > Library at that section (`panel_settings::open_app_section`),

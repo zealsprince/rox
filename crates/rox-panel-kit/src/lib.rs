@@ -40,6 +40,9 @@ pub use language_picker::language_picker;
 mod search_picker;
 pub use search_picker::{PickRow, search_picker};
 
+mod edge_scroll;
+pub use edge_scroll::EdgeScroll;
+
 mod gesture;
 pub use gesture::*;
 

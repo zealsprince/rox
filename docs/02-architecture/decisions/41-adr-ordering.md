@@ -1,8 +1,9 @@
 # ADR 41: One order model, held per panel, changed through one control
 
 **Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
-list's labels and preview, saved orders, the order by hand and the never-played list's
-order set by its amendments of the same date
+list's labels and preview, saved orders, the order by hand, the never-played list's
+order, the scroll under a held drag and a smart playlist's order set by its amendments of
+the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -291,3 +292,60 @@ Trade: names in the list collate the library's way where they compared byte by b
 under a case fold. A track with no year or no rating is last in both directions where it
 was first ascending. Browse order backwards ran every part of it backwards, and it reads
 as the album artists backwards with each one's albums and tracks in their own order.
+
+**Amended 2026-12-12: a drag held at an edge scrolls the list.** Andrew was asked about
+two limits of the order by hand: the tile drag takes the place of the drag that scrolls,
+and a drag held at the grid's edge didn't scroll it. Of a scroll at the edge, a menu
+entry that puts an artist in the order, a rearrange mode, and leaving it as built, he
+chose "Scroll at the edge", which read "Holding a dragged tile near the grid's top or
+bottom edge scrolls it, so one drag reaches anywhere." This corrects "a drag held at the
+grid's edge doesn't scroll it" in the trade of the amendment on orders by hand. The tile
+drag stays as it is, and the menu entry and the rearrange mode aren't built.
+
+A dragged tile within 56 pixels of an edge the grid scrolls along scrolls the grid toward
+that edge, or within a third of the grid where the grid is shorter than 168 pixels. The
+speed rises with the square of the depth into that band, to 1,800 pixels a second at the
+edge. It runs while the pointer is inside the grid and stops when the pointer leaves it
+or the drag ends. The list of an order's names in Settings > Library scrolls the same way
+under a dragged name.
+
+**Amended 2026-12-12: a smart playlist's order is of the model.** A smart playlist's
+definition holds an order, where it held one key and a direction. The editor builds it as
+the Saved Orders builder builds one: the keys in turn with a direction on each, the
+unused keys beside them, and Start From, which loads one of the Tracks choices or a saved
+Tracks order. Its keys are the Tracks keys and the genre, and any other key the order
+being edited has. An empty order is the library's own. Each matched track shows what it
+has under the order's keys. In both builders the plus on an unused key puts it last,
+since the sequence of the keys is the order.
+
+The definition's `sort` is stored three ways. No order is `null` and one sort is the pair
+`["Rating", true]`. Those are the two shapes a rox 2 build without this amendment reads,
+so a playlist with one sort or none is stored the same by both. An order of several sorts
+is a list, `[{"key":"Rating","descending":true},{"key":"Year"}]`. A rox 2 build that
+reads only the pair takes that playlist for one from a newer rox: it shows the stored
+rules, saves only the name, and queues nothing from it. This build reads a list that
+names a key it lacks the same way.
+
+Nothing else orders a smart playlist. No table lists one, the Playlists panel shows its
+tracks in the definition's order and can run them backwards, and queueing reads the
+definition. No panel order competes with it.
+
+Alternatives: keeping the pair and putting the further sorts under a new key of the
+definition. A rox 2 build that reads only the pair carries an unknown key through a save,
+so it would show and queue the playlist by its first sort alone and say nothing.
+
+Trade: a playlist given a second sort is locked in a rox 2 build that reads only the
+pair, where it can be renamed or deleted and nothing else. The editor's keys go by the model's
+names, so the year reads Release date, the arrival Date added and the duration Length.
+
+**Amended 2026-12-12: the never-played list leaves out two orders, and Artist joins the
+Tracks choices.** No never-played track has a listen, so Last played and Plays each leave
+that list in base order, and its control doesn't offer them. An order on one of those
+keys, which Apply to All can write, still applies: the button names it and no row of the
+list is marked. The preview beside the list reads the never-played tracks, where it read
+the whole library.
+
+The Tracks choices gain Artist, a track's own artist, after Album Artist. The never-played
+list offered it among its eight fixed sorts, and no choice gave it once that list sorted
+through the model. The library table's list, the Saved Orders builder and the smart
+playlist editor offer it with the rest, and a saved Tracks order keeps an Artist sort.

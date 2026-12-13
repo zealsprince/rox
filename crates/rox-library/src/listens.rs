@@ -608,6 +608,14 @@ pub fn top_tracks(
     rows.collect()
 }
 
+/// The local tracks with no listen.
+pub struct Unheard {
+    /// The first of them under the order asked for.
+    pub tracks: Vec<TrackPlays>,
+    /// The row of every one of them the projection has a live row for.
+    pub rows: Vec<u32>,
+}
+
 /// The local tracks with no listen, the first `limit` of them under `order`, which is read
 /// from `p`. A track `p` has no live row for follows the ones it has, by its id, and with
 /// no `p` every track does.
@@ -616,16 +624,32 @@ pub fn never_played(
     p: Option<&Projection>,
     order: &Order,
     limit: usize,
-) -> rusqlite::Result<Vec<TrackPlays>> {
+) -> rusqlite::Result<Unheard> {
     let unheard = never_played_ids(conn)?;
 
-    let first = match p {
-        Some(p) => first_under(p, &unheard, order, limit),
+    let (first, rows) = match p {
+        Some(p) => {
+            let rows = rows_of(p, &unheard);
 
-        None => unheard.into_iter().take(limit).collect(),
+            (first_under(p, &unheard, &rows, order, limit), rows)
+        }
+
+        None => (unheard.into_iter().take(limit).collect(), Vec::new()),
     };
 
-    unplayed(conn, &first)
+    Ok(Unheard {
+        tracks: unplayed(conn, &first)?,
+        rows,
+    })
+}
+
+/// The live rows `p` has for `ids`.
+fn rows_of(p: &Projection, ids: &[i64]) -> Vec<u32> {
+    let wanted: HashSet<i64> = ids.iter().copied().collect();
+
+    (0..p.len() as u32)
+        .filter(|&row| !p.is_dead(row) && wanted.contains(&p.db_id[row as usize]))
+        .collect()
 }
 
 fn never_played_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
@@ -638,16 +662,11 @@ fn never_played_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     rows.collect()
 }
 
-/// The first `limit` of `ids` under `order`, then the ones `p` has no live row for, as
-/// they came.
-fn first_under(p: &Projection, ids: &[i64], order: &Order, limit: usize) -> Vec<i64> {
-    let wanted: HashSet<i64> = ids.iter().copied().collect();
-    let rows: Vec<u32> = (0..p.len() as u32)
-        .filter(|&row| wanted.contains(&p.db_id[row as usize]))
-        .collect();
-
+/// The first `limit` of `ids` under `order`, `rows` being the rows `p` has for them, then
+/// the ones it has no live row for, as they came.
+fn first_under(p: &Projection, ids: &[i64], rows: &[u32], order: &Order, limit: usize) -> Vec<i64> {
     let mut first: Vec<i64> = p
-        .first_rows(&rows, order, limit)
+        .first_rows(rows, order, limit)
         .into_iter()
         .map(|row| p.db_id[row as usize])
         .collect();
@@ -1188,7 +1207,9 @@ mod tests {
         let most = most_played(&conn, 10).unwrap();
         assert_eq!((most[0].title.as_str(), most[0].plays), ("One", 2));
 
-        let never = never_played(&conn, None, &Order::default(), 10).unwrap();
+        let never = never_played(&conn, None, &Order::default(), 10)
+            .unwrap()
+            .tracks;
         assert_eq!(never.len(), 1);
         assert_eq!(never[0].title, "Two");
 
@@ -1384,6 +1405,7 @@ mod tests {
         let titles = |order: Order, limit| {
             never_played(&conn, Some(&p), &order, limit)
                 .unwrap()
+                .tracks
                 .iter()
                 .map(|t| t.title.clone())
                 .collect::<Vec<_>>()
@@ -1420,6 +1442,32 @@ mod tests {
     }
 
     #[test]
+    fn the_never_played_rows_are_the_ones_of_tracks_with_no_listen() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let zebra = track("/m/1.mp3", "Zebra", "A", "First", "rock");
+        let mango = track("/m/2.mp3", "Mango", "A", "First", "rock");
+        let apple = track("/m/3.mp3", "Apple", "A", "First", "rock");
+        store::insert_batch(&mut conn, &[zebra, mango, apple]).unwrap();
+        let p = Projection::load_serial(&conn, true).unwrap();
+        listen(&conn, "/m/2.mp3", 100);
+
+        let unheard = never_played(&conn, Some(&p), &Order::default(), 1).unwrap();
+        let mut titles: Vec<&str> = unheard
+            .rows
+            .iter()
+            .map(|&row| p.resolve(row).title)
+            .collect();
+        titles.sort_unstable();
+
+        assert_eq!(unheard.tracks.len(), 1, "the limit cuts the tracks alone");
+        assert_eq!(titles, ["Apple", "Zebra"]);
+
+        let unread = never_played(&conn, None, &Order::default(), 10).unwrap();
+        assert!(unread.rows.is_empty(), "no projection, no rows of one");
+    }
+
+    #[test]
     fn a_track_with_no_row_follows_the_ones_that_have_one() {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
@@ -1436,6 +1484,7 @@ mod tests {
         let titles = |p: Option<&Projection>, limit| {
             never_played(&conn, p, &Order::by(SortKey::Title, false), limit)
                 .unwrap()
+                .tracks
                 .iter()
                 .map(|t| t.title.clone())
                 .collect::<Vec<_>>()
@@ -1468,6 +1517,7 @@ mod tests {
         assert_eq!(
             never_played(&conn, None, &Order::default(), 10)
                 .unwrap()
+                .tracks
                 .iter()
                 .map(|t| t.title.clone())
                 .collect::<Vec<_>>(),
@@ -1531,6 +1581,7 @@ mod tests {
         assert!(
             never_played(&conn, None, &Order::default(), 10)
                 .unwrap()
+                .tracks
                 .iter()
                 .all(|t| t.track_id != new_id),
             "the returned file is not a stranger to its own history"

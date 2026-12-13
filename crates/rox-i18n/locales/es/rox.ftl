@@ -3609,7 +3609,6 @@ tag-genres-writing = Escribiendo { $done } de { $total }...
 
 ## Smart playlists
 smart-playlist-damaged = Las reglas guardadas de esta lista están dañadas y no se pueden leer ni editar.
-smart-playlist-descending = Descendente
 smart-playlist-edit-title = Editar lista inteligente
 smart-playlist-limit-label = Límite
 smart-playlist-limit-placeholder = Sin límite

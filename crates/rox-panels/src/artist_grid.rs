@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    Along, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Image, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels,
-    ScrollStrategy, ScrollWheelEvent, SharedString, Size, Stateful, Subscription, WeakEntity,
-    Window, canvas, div, img, prelude::*, px, size, svg,
+    Along, AnyElement, App, Axis, Context, Div, DragMoveEvent, Entity, EventEmitter, FocusHandle,
+    Focusable, Image, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ObjectFit, Pixels, ScrollStrategy, ScrollWheelEvent, SharedString, Size, Stateful,
+    Subscription, WeakEntity, Window, canvas, div, img, prelude::*, px, size, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -23,6 +23,7 @@ use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTa
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_kit::EdgeScroll;
 use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, TILE_LABEL_H, WallLayout, default_dim, default_gap};
 use serde::{Deserialize, Serialize};
@@ -324,6 +325,8 @@ pub struct ArtistGridPanel {
     placed: usize,
     /// Whether the press being handled landed on a tile that can be dragged to a place.
     tile_pressed: bool,
+    /// Scrolls the grid under a tile held near the edge.
+    edge_scroll: EdgeScroll,
     search: Entity<SearchBox>,
     order_control: Entity<OrderControl>,
     face_fading: bool,
@@ -422,6 +425,7 @@ impl ArtistGridPanel {
             cells: Vec::new(),
             placed: 0,
             tile_pressed: false,
+            edge_scroll: EdgeScroll::default(),
             search,
             order_control,
             face_fading: false,
@@ -1771,6 +1775,13 @@ impl ArtistGridPanel {
             base.set_offset(offset);
             window.request_animation_frame();
         }
+
+        let placing = cx.active_drag_is::<ArtistDrag>();
+        let base = self.core.scroll.base_handle();
+        if self.edge_scroll.step(base, axis, placing) {
+            window.request_animation_frame();
+        }
+
         if let Some(line) = self.core.glide_to {
             let handle = self.core.scroll.base_handle().clone();
             let arrived = match panel::glide_target_axis(&handle, axis, line, line_count) {
@@ -1950,6 +1961,14 @@ impl ArtistGridPanel {
                     d.on_drop(cx.listener(|this, drag: &ArtistDrag, _, cx| {
                         this.place(&drag.name, None, cx);
                     }))
+                    .on_drag_move(cx.listener(
+                        move |this, moved: &DragMoveEvent<ArtistDrag>, _, cx| {
+                            let at = moved.event.position;
+                            if this.edge_scroll.aim(at, moved.bounds, axis) {
+                                cx.notify();
+                            }
+                        },
+                    ))
                 })
                 .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                     this.core.letter_hold = None;

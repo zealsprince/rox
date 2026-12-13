@@ -10,6 +10,7 @@ use rox_library::projection::{
 };
 use rox_library::rusqlite::{self, Connection};
 use rox_panel_api::library_read::LibraryRead;
+use rox_panel_api::order::Among;
 use rox_services::catalog::Library;
 
 use super::HistoryView;
@@ -22,14 +23,18 @@ pub(super) struct Ask {
     pub filter: FilterSet,
     pub fold: bool,
     pub depth: usize,
-    /// The order of the never-played list, and the projection it is read from.
+    /// The order of the never-played list, and the projection it is read from with the
+    /// number the library has it under.
     pub order: Order,
     pub projection: Option<Arc<Projection>>,
+    pub generation: u64,
 }
 
 pub(super) struct Listing {
     pub tracks: Vec<TrackPlays>,
     pub cursor: Option<Cursor>,
+    /// Every never-played track's row, from a read of that list.
+    pub unheard: Option<Among>,
     /// None when a favourites read asked after this listing has already landed.
     pub favourites: Option<HashSet<i64>>,
 }
@@ -59,20 +64,26 @@ impl Ask {
     /// Most played groups every listen, and a filtered Recent walks back through all of them
     /// to fill its depth: about 200 ms each on 100,000 listens.
     pub fn read(&self, conn: &Connection) -> rusqlite::Result<Listing> {
+        let mut unheard = None;
         let (tracks, cursor) = match self.view {
             HistoryView::Recent => self.recent(conn, Cursor::START, self.depth)?,
             HistoryView::Most => (listens::most_played(conn, self.depth)?, None),
             HistoryView::Never => {
                 let projection = self.projection.as_deref();
-                let tracks = listens::never_played(conn, projection, &self.order, self.depth)?;
+                let read = listens::never_played(conn, projection, &self.order, self.depth)?;
+                unheard = Some(Among {
+                    rows: Arc::new(read.rows),
+                    generation: self.generation,
+                });
 
-                (tracks, None)
+                (read.tracks, None)
             }
         };
 
         Ok(Listing {
             tracks,
             cursor,
+            unheard,
             favourites: Some(favourites(conn)?),
         })
     }
@@ -287,6 +298,7 @@ mod tests {
             depth,
             order: Order::default(),
             projection: None,
+            generation: 0,
         }
     }
 

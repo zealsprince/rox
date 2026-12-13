@@ -3,7 +3,8 @@ use std::sync::Arc;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::projection::{FilterSet, Filterable, Projection, SortKey, TrackFields};
+use crate::order::Order;
+use crate::projection::{FilterSet, Filterable, Projection, TrackFields};
 
 /// No foreign key or uniqueness on (playlist, track): dead tracks keep rows, repeats are allowed.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -162,11 +163,52 @@ impl PlaylistKind {
 pub struct SmartDef {
     pub query: String,
     pub filter: FilterSet,
-    pub sort: Option<(SortKey, bool)>,
+    /// The order the matched tracks run in, which is the library's own when empty.
+    #[serde(with = "stored_sort")]
+    pub sort: Order,
     pub limit: Option<u32>,
     /// Top-level keys a newer rox wrote, carried through an edit so saving here keeps them.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// How a definition's order is stored: null for the library's own, one sort as the pair of
+/// its key and whether it descends, and more than one as a list of sorts. A build that
+/// reads only the pair can't read a list, so it locks the playlist and loses none of the
+/// sorts. A key this build doesn't have fails the read the same way, where an `Order` read
+/// on its own would drop the sort.
+mod stored_sort {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::order::{Order, Sort};
+    use crate::projection::SortKey;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Pair(SortKey, bool),
+        List(Vec<Sort>),
+    }
+
+    pub fn serialize<S: Serializer>(order: &Order, serializer: S) -> Result<S::Ok, S::Error> {
+        match order.sorts() {
+            [] => serializer.serialize_none(),
+
+            [one] => (one.key, one.descending).serialize(serializer),
+
+            many => many.serialize(serializer),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Order, D::Error> {
+        Ok(match Option::<Stored>::deserialize(deserializer)? {
+            None => Order::default(),
+
+            Some(Stored::Pair(key, descending)) => Order::by(key, descending),
+
+            Some(Stored::List(sorts)) => sorts.into_iter().collect(),
+        })
+    }
 }
 
 /// What a playlist row holds in its definition column.
@@ -227,10 +269,7 @@ impl SmartDef {
                 query: &self.query,
                 filter: &self.filter,
                 similar: None,
-                tracks: &self
-                    .sort
-                    .map(|(key, descending)| crate::order::Order::by(key, descending))
-                    .unwrap_or_default(),
+                tracks: &self.sort,
                 grouping: None,
             },
         );
@@ -834,6 +873,8 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::order::Sort;
+    use crate::projection::SortKey;
     use crate::{TrackRow, store};
 
     fn track(path: &str, title: &str, artist: &str, album: &str) -> TrackRow {
@@ -918,7 +959,7 @@ mod tests {
                 )],
                 ids: None,
             },
-            sort: Some((SortKey::Rating, true)),
+            sort: Order::by(SortKey::Rating, true),
             limit: Some(50),
             ..SmartDef::default()
         };
@@ -961,7 +1002,7 @@ mod tests {
                 )],
                 ids: None,
             },
-            sort: Some((SortKey::Rating, true)),
+            sort: Order::by(SortKey::Rating, true),
             limit: Some(50),
             ..SmartDef::default()
         };
@@ -1016,7 +1057,7 @@ mod tests {
 
         let capped = SmartDef {
             query: "rating:>=4".into(),
-            sort: Some((SortKey::Title, true)),
+            sort: Order::by(SortKey::Title, true),
             limit: Some(2),
             ..SmartDef::default()
         };
@@ -1027,6 +1068,93 @@ mod tests {
             ..SmartDef::default()
         };
         assert_eq!(everything.ids(&projection, order).len(), 1);
+    }
+
+    fn sorted_by(sorts: &[(SortKey, bool)]) -> SmartDef {
+        SmartDef {
+            sort: sorts
+                .iter()
+                .map(|&(key, descending)| Sort { key, descending })
+                .collect(),
+            ..SmartDef::default()
+        }
+    }
+
+    #[test]
+    fn an_order_of_several_sorts_is_stored_as_a_list_and_one_sort_as_the_pair() {
+        let one = sorted_by(&[(SortKey::Year, true)]);
+        let two = sorted_by(&[(SortKey::Rating, true), (SortKey::Title, false)]);
+
+        assert_eq!(
+            encode(&one),
+            r#"{"query":"","filter":{"fields":[],"ids":null},"sort":["Year",true],"limit":null}"#
+        );
+        assert_eq!(
+            encode(&two),
+            r#"{"query":"","filter":{"fields":[],"ids":null},"sort":[{"key":"Rating","descending":true},{"key":"Title"}],"limit":null}"#
+        );
+
+        for def in [SmartDef::default(), one, two] {
+            assert_eq!(Stored::of(encode(&def)), Stored::Readable(def));
+        }
+    }
+
+    /// The pair is all a build with one sort to a definition reads. Its read of a list has
+    /// to fail, which is what locks the playlist there.
+    #[test]
+    fn a_list_of_sorts_does_not_read_as_the_pair() {
+        #[derive(Deserialize)]
+        struct OneSort {
+            #[allow(dead_code)]
+            sort: Option<(SortKey, bool)>,
+        }
+
+        let pair = encode(&sorted_by(&[(SortKey::Year, true)]));
+        let two = encode(&sorted_by(&[
+            (SortKey::Rating, true),
+            (SortKey::Year, false),
+        ]));
+        let three = encode(&sorted_by(&[
+            (SortKey::Rating, true),
+            (SortKey::Year, false),
+            (SortKey::Title, false),
+        ]));
+
+        assert!(serde_json::from_str::<OneSort>(&pair).is_ok());
+        assert!(serde_json::from_str::<OneSort>(&two).is_err());
+        assert!(serde_json::from_str::<OneSort>(&three).is_err());
+    }
+
+    #[test]
+    fn a_list_naming_a_key_this_build_lacks_is_from_a_newer_rox() {
+        let newer = r#"{"query":"","sort":[{"key":"Rating","descending":true},{"key":"Mood"}]}"#;
+
+        assert_eq!(Stored::of(newer.into()), Stored::Newer(newer.into()));
+    }
+
+    #[test]
+    fn the_matched_tracks_run_in_every_sort_of_the_order() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let mut first = track("/m/1.mp3", "Beta", "A", "First");
+        first.rating = 80;
+        let mut second = track("/m/2.mp3", "Alpha", "B", "Second");
+        second.rating = 80;
+        let mut third = track("/m/3.mp3", "Gamma", "C", "Third");
+        third.rating = 100;
+        store::insert_batch(&mut conn, &[first, second, third]).unwrap();
+        let projection = Projection::load_serial(&conn, false).unwrap();
+        let order = Arc::new(projection.sort_canonical());
+
+        let by_rating = sorted_by(&[(SortKey::Rating, true)]);
+        let then_title = sorted_by(&[(SortKey::Rating, true), (SortKey::Title, false)]);
+
+        assert_eq!(
+            by_rating.ids(&projection, order.clone()),
+            [3, 1, 2],
+            "equal ratings stay in the library's order"
+        );
+        assert_eq!(then_title.ids(&projection, order), [3, 2, 1]);
     }
 
     fn composed_library() -> (Projection, Arc<Vec<u32>>) {

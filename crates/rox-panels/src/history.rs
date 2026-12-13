@@ -54,6 +54,9 @@ const ROWS_CAP: usize = 500;
 
 const PAGE_AHEAD: usize = 50;
 
+/// The keys every never-played track has the same value under.
+const UNHEARD: &[SortKey] = &[SortKey::LastPlayed, SortKey::Plays];
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HistoryView {
@@ -414,6 +417,11 @@ impl Listed for HistoryPanel {
         self.cursor = listing.cursor;
         self.paging = false;
 
+        if let Some(unheard) = listing.unheard {
+            self.order_control
+                .update(cx, |control, _| control.read_among(unheard));
+        }
+
         self.readings.clear();
         self.locals.clear();
         self.sources.clear();
@@ -494,8 +502,9 @@ impl HistoryPanel {
                 this.on_selection_changed(event.source, cx);
             },
         );
-        let order_control =
-            cx.new(|cx| OrderControl::new(Kind::Track, None, state.library.clone(), cx));
+        let order_control = cx.new(|cx| {
+            OrderControl::new(Kind::Track, None, state.library.clone(), cx).leaving_out(UNHEARD)
+        });
         rox_panel_api::order::enlist(cx);
 
         let mut this = HistoryPanel {
@@ -579,6 +588,8 @@ impl HistoryPanel {
     }
 
     fn ask(&self, depth: usize, cx: &App) -> Ask {
+        let library = self.state.library.read(cx);
+
         Ask {
             view: self.config.view,
             query: self.applied_query.clone(),
@@ -586,7 +597,8 @@ impl HistoryPanel {
             fold: crate::settings::fold_case(),
             depth,
             order: self.config.order.clone(),
-            projection: self.state.library.read(cx).projection().cloned(),
+            projection: library.projection().cloned(),
+            generation: library.projection_gen(),
         }
     }
 

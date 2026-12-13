@@ -3570,7 +3570,6 @@ tag-genres-writing = Запись { $done } из { $total }...
 
 ## Smart playlists
 smart-playlist-damaged = Сохранённые правила этого плейлиста повреждены, поэтому их нельзя прочитать или изменить.
-smart-playlist-descending = По убыванию
 smart-playlist-edit-title = Правка умного плейлиста
 smart-playlist-limit-label = Лимит
 smart-playlist-limit-placeholder = Без лимита

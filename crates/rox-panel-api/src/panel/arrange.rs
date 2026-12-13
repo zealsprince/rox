@@ -767,11 +767,20 @@ pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
     apply: impl Fn(&mut P, Vec<V>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    arrange_editor_captioned(id, registry, items, Captions::default(), apply, cx)
+    rows_editor(
+        id,
+        registry,
+        &[items.to_vec()],
+        Some(1),
+        Manner::shown(),
+        move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
+        cx,
+    )
 }
 
 /// [`arrange_editor`] for a list whose entries aren't shown or hidden, under its own
-/// captions.
+/// captions. Such a list is built in the order it's meant, so the plus on a tray entry
+/// puts it last.
 pub fn arrange_editor_captioned<P: 'static, V: PartialEq + Copy + 'static>(
     id: &'static str,
     registry: impl Into<Arrangement<V>>,
@@ -785,7 +794,7 @@ pub fn arrange_editor_captioned<P: 'static, V: PartialEq + Copy + 'static>(
         registry,
         &[items.to_vec()],
         Some(1),
-        captions,
+        Manner::sequence(captions),
         move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
         cx,
     )
@@ -799,7 +808,39 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    rows_editor(id, registry, rows, max_rows, Captions::default(), apply, cx)
+    rows_editor(id, registry, rows, max_rows, Manner::shown(), apply, cx)
+}
+
+/// Where the plus on a tray entry puts it in its row.
+#[derive(Clone, Copy, PartialEq)]
+enum Plus {
+    /// Where the registry has it among the entries placed.
+    InStockPlace,
+    Last,
+}
+
+/// What an editor's two blocks are called and where its plus puts an entry.
+struct Manner {
+    captions: Captions,
+    plus: Plus,
+}
+
+impl Manner {
+    /// An editor of what is shown and hidden, in the registry's sequence.
+    fn shown() -> Self {
+        Self {
+            captions: Captions::default(),
+            plus: Plus::InStockPlace,
+        }
+    }
+
+    /// An editor of a sequence the user builds, under its own captions.
+    fn sequence(captions: Captions) -> Self {
+        Self {
+            captions,
+            plus: Plus::Last,
+        }
+    }
 }
 
 fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
@@ -807,10 +848,11 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     registry: impl Into<Arrangement<V>>,
     rows: &[Vec<V>],
     max_rows: Option<usize>,
-    captions: Captions,
+    manner: Manner,
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
+    let Manner { captions, plus } = manner;
     let rows: Vec<Vec<V>> = if rows.is_empty() {
         vec![Vec::new()]
     } else {
@@ -1084,7 +1126,13 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                             .iter()
                             .position(|row| !show_registry.holds(row, value))
                             .unwrap_or(0);
-                        rows[target] = insert_stock(&show_registry, &rows[target], value);
+                        match plus {
+                            Plus::InStockPlace => {
+                                rows[target] = insert_stock(&show_registry, &rows[target], value);
+                            }
+
+                            Plus::Last => rows[target].push(value),
+                        }
                         show_apply(this, rows, cx);
                     }),
                 )),

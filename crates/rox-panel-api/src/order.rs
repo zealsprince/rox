@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Context, Corner, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent,
     MouseButton, Pixels, SharedString, WeakEntity, Window, actions, canvas, div, prelude::*, px,
@@ -9,12 +11,14 @@ use gpui_component::popover::Popover;
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_library::order::{Cut, Kind, Order, Shown, Sort, Value, choices, head_rows};
+use rox_library::order::{
+    Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows,
+};
 use rox_library::projection::SortKey;
 use rox_panel_kit::ui::{Query, Rows, Section, menu_button, small_button};
 use rox_services::catalog::Library;
 
-use crate::panel::{self, PanelSettings};
+use crate::panel::{self, ArrangeEntry, PanelSettings};
 use crate::panel_settings;
 
 actions!(order_list, [NextBlock, PreviousBlock]);
@@ -397,6 +401,8 @@ pub enum Picked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picker {
     kind: Kind,
+    /// Keys the list leaves out: a choice that sorts by one of them isn't offered.
+    without: &'static [SortKey],
     saved: Vec<SavedOrder>,
     /// Whether the panel can go onto an order by hand.
     hands: bool,
@@ -415,6 +421,7 @@ impl Picker {
     pub fn new(kind: Kind, order: &Order, group: Option<Option<Kind>>) -> Self {
         Self {
             kind,
+            without: &[],
             saved: Vec::new(),
             hands: false,
             on_hand: None,
@@ -428,6 +435,29 @@ impl Picker {
     pub fn footed(mut self) -> Self {
         self.foot = true;
         self
+    }
+
+    /// Leaves out every choice that sorts by one of `keys`, for a list whose things all
+    /// have the same value under them. `order` is the panel's.
+    pub fn leaving_out(mut self, keys: &'static [SortKey], order: &Order) -> Self {
+        self.without = keys;
+        self.cursor = self.row_of(order);
+        self
+    }
+
+    /// The kind's choices the list offers, a row each from the first.
+    pub fn offered(&self) -> Vec<&'static Choice> {
+        choices(self.kind)
+            .iter()
+            .filter(|choice| !choice.keys.iter().any(|key| self.without.contains(key)))
+            .collect()
+    }
+
+    /// The row of the choice `order`'s keys are, when the list offers it.
+    fn offered_row(&self, order: &Order) -> Option<usize> {
+        let choice = choices(self.kind).get(order.choice(self.kind)?)?;
+
+        self.offered().iter().position(|offered| *offered == choice)
     }
 
     /// Lists `saved` under the kind's own orders, `order` being the panel's.
@@ -454,12 +484,12 @@ impl Picker {
     pub fn new_by_hand_row(&self) -> Option<usize> {
         let offered = self.hands && self.saved.iter().all(|saved| saved.by_hand.is_none());
 
-        offered.then(|| choices(self.kind).len())
+        offered.then(|| self.offered().len())
     }
 
     /// The row the first saved order is on.
     pub fn first_saved_row(&self) -> usize {
-        choices(self.kind).len() + usize::from(self.new_by_hand_row().is_some())
+        self.offered().len() + usize::from(self.new_by_hand_row().is_some())
     }
 
     fn rows(&self) -> usize {
@@ -475,7 +505,7 @@ impl Picker {
     /// sorts `order` runs, or the choice its keys are.
     fn row_of(&self, order: &Order) -> usize {
         self.saved_row(order)
-            .or(order.choice(self.kind))
+            .or(self.offered_row(order))
             .unwrap_or(0)
     }
 
@@ -493,7 +523,7 @@ impl Picker {
 
     /// The choice the panel's order is, which no panel on an order by hand has.
     pub fn choice_row(&self, order: &Order) -> Option<usize> {
-        order.choice(self.kind).filter(|_| self.on_hand.is_none())
+        self.offered_row(order).filter(|_| self.on_hand.is_none())
     }
 
     pub fn cursor(&self) -> usize {
@@ -655,7 +685,7 @@ impl Picker {
 
         let on_it = self.choice_row(order) == Some(self.cursor);
 
-        let pointed = match choices(self.kind).get(self.cursor) {
+        let pointed = match self.offered().get(self.cursor) {
             Some(choice) if !on_it => Order::of(choice),
 
             _ => order.clone(),
@@ -731,8 +761,8 @@ impl Picker {
             return Some(Picked::Order(saved.sorts.clone().settled(self.kind)));
         }
 
-        let choice = choices(self.kind).get(row)?;
-        let turned = was_on_hand.is_none() && order.choice(self.kind) == Some(row);
+        let choice = *self.offered().get(row)?;
+        let turned = was_on_hand.is_none() && self.offered_row(order) == Some(row);
 
         Some(Picked::Order(if turned {
             self.flipped(order)
@@ -751,9 +781,20 @@ impl Picker {
     }
 }
 
+/// The rows of the library's tracks a list holds, for one that holds only some of them.
+#[derive(Clone)]
+pub struct Among {
+    pub rows: Arc<Vec<u32>>,
+    /// The projection the rows are of, as `Library::projection_gen` numbers it.
+    pub generation: u64,
+}
+
 pub struct OrderControl {
     kind: Kind,
     cut: Option<Cut>,
+    without: &'static [SortKey],
+    /// What a list of tracks holds, when that isn't the whole library.
+    among: Option<Among>,
     /// Whether the panel can go onto an order by hand, which its list then offers.
     hands: bool,
     library: Entity<Library>,
@@ -786,6 +827,8 @@ impl OrderControl {
         Self {
             kind,
             cut,
+            without: &[],
+            among: None,
             hands: false,
             library,
             focus: cx.focus_handle(),
@@ -801,6 +844,18 @@ impl OrderControl {
     pub fn offering_by_hand(mut self) -> Self {
         self.hands = true;
         self
+    }
+
+    /// Has the list leave out every choice that sorts by one of `keys`, for a panel whose
+    /// things all have the same value under them.
+    pub fn leaving_out(mut self, keys: &'static [SortKey]) -> Self {
+        self.without = keys;
+        self
+    }
+
+    /// Has the preview read only the tracks the panel's list holds.
+    pub fn read_among(&mut self, among: Among) {
+        self.among = Some(among);
     }
 
     pub fn kind(&self) -> Kind {
@@ -860,7 +915,9 @@ impl OrderControl {
         by_hand: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let picker = Picker::new(self.kind, order, group).with_saved(self.saved(), order);
+        let picker = Picker::new(self.kind, order, group)
+            .leaving_out(self.without, order)
+            .with_saved(self.saved(), order);
         let picker = match self.hands {
             true => picker.by_hand(by_hand, order),
 
@@ -916,7 +973,20 @@ impl OrderControl {
         self.preview = match self.picker.pointed_by_hand() {
             Some(names) => preview_by_hand(self.cut, &names, count, library),
 
-            None => preview(self.cut, &self.picker.pointed(order), count, library),
+            None => {
+                let order = self.picker.pointed(order);
+
+                match &self.among {
+                    // Rows of a projection the library has since replaced name other tracks.
+                    Some(among) if among.generation == library.projection_gen() => {
+                        preview_among(&among.rows, &order, count, library)
+                    }
+
+                    Some(_) => Vec::new(),
+
+                    None => preview(self.cut, &order, count, library),
+                }
+            }
         };
     }
 }
@@ -961,6 +1031,15 @@ pub fn preview(
     };
 
     preview_rows(shown)
+}
+
+/// The first `count` of the tracks on `rows` under `order`.
+fn preview_among(rows: &[u32], order: &Order, count: usize, library: &Library) -> Vec<PreviewRow> {
+    let Some(projection) = library.projection() else {
+        return Vec::new();
+    };
+
+    preview_rows(head_rows(projection, rows, order, count))
 }
 
 fn preview_rows(shown: Vec<Shown>) -> Vec<PreviewRow> {
@@ -1083,6 +1162,33 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
 
         Some(Kind::Composer) => rox_i18n::t!("tags-field-composer"),
     }
+}
+
+/// `keys` as entries of an editor that builds an order for a list of `kind`, each with a
+/// direction to pick.
+pub fn sort_entries(
+    kind: Kind,
+    keys: impl IntoIterator<Item = SortKey>,
+) -> Vec<ArrangeEntry<Sort>> {
+    let cut = Cut::of(kind);
+
+    keys.into_iter()
+        .map(|key| {
+            let toward = |descending| Sort { key, descending };
+
+            ArrangeEntry {
+                id: format!("{key:?}").into(),
+                label: key_label(kind, cut, key),
+                icon: None,
+                value: toward(descends_first(key)),
+                repeats: false,
+                variants: vec![
+                    (rox_i18n::t!("order-ascending"), toward(false)),
+                    (rox_i18n::t!("order-descending"), toward(true)),
+                ],
+            }
+        })
+        .collect()
 }
 
 pub fn keys_label(
@@ -1339,8 +1445,10 @@ fn list<P: Ordered>(
                     })
             };
 
-            let rows: Vec<gpui::Div> = choices(kind)
-                .iter()
+            let rows: Vec<gpui::Div> = state
+                .picker
+                .offered()
+                .into_iter()
                 .enumerate()
                 .map(|(row, choice)| {
                     order_row(
@@ -1777,6 +1885,55 @@ mod tests {
         assert_eq!(picker.cursor(), 3, "the row of the new kind's order");
         assert_eq!(picker.block(), Block::Groups);
         assert_eq!(picker.pick_group(9), None);
+    }
+
+    #[test]
+    fn a_list_leaves_out_the_choices_that_sort_by_a_key_it_was_told_to() {
+        const UNHEARD: &[SortKey] = &[SortKey::LastPlayed, SortKey::Plays];
+        let base = Order::default();
+        let all = choices(Kind::Track).len();
+
+        let mut picker = Picker::new(Kind::Track, &base, None).leaving_out(UNHEARD, &base);
+        assert_eq!(picker.offered().len(), all - 2);
+        assert_eq!(picker.first_saved_row(), all - 2);
+        assert!(
+            picker
+                .offered()
+                .iter()
+                .all(|choice| !choice.keys.contains(&SortKey::Plays))
+        );
+
+        // Rating is the row Last Played has in the whole list.
+        let rating = picker
+            .offered()
+            .iter()
+            .position(|choice| choice.keys == [SortKey::Rating])
+            .unwrap();
+        assert_eq!(
+            choices(Kind::Track)[rating].keys,
+            [SortKey::LastPlayed],
+            "the rows after a choice left out move up"
+        );
+        assert_eq!(
+            order_of(picker.pick(rating, &base)),
+            by(SortKey::Rating, true)
+        );
+
+        let rated = by(SortKey::Rating, true);
+        let on_it = Picker::new(Kind::Track, &rated, None).leaving_out(UNHEARD, &rated);
+        assert_eq!(on_it.cursor(), rating);
+        assert_eq!(on_it.choice_row(&rated), Some(rating));
+    }
+
+    #[test]
+    fn an_order_on_a_key_left_out_is_no_row_of_the_list() {
+        const UNHEARD: &[SortKey] = &[SortKey::LastPlayed, SortKey::Plays];
+        let plays = by(SortKey::Plays, true);
+
+        let picker = Picker::new(Kind::Track, &plays, None).leaving_out(UNHEARD, &plays);
+
+        assert_eq!(picker.choice_row(&plays), None);
+        assert_eq!(picker.cursor(), 0);
     }
 
     #[test]

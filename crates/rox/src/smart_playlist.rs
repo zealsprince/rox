@@ -1,24 +1,25 @@
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
-    MouseDownEvent, Pixels, SharedString, Subscription, UniformListScrollHandle, Window, actions,
-    div, prelude::*, px, size, svg, uniform_list,
+    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
+    SharedString, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px,
+    relative, size, svg, uniform_list,
 };
-use gpui_component::Sizable;
-use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 
+use rox_core::settings::orders;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_library::order::{Kind, Order, Sort, choices, keys, row_values};
 use rox_library::playlists::{SmartDef, Stored};
 use rox_library::projection::{QUERY_FIELDS, SortKey};
-use rox_panel_api::panel::AppState;
+use rox_panel_api::order as order_ui;
+use rox_panel_api::panel::{AppState, Captions, arrange_editor_captioned};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::suggest;
 use rox_panel_kit::PlaceholderKey as _;
-use rox_panel_kit::ui::{self as settings_ui, Seg, checkbox, kbd_line, section, small_button};
+use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
 const CONTROLS_W: Pixels = px(340.);
@@ -27,30 +28,41 @@ const LABEL_W: Pixels = px(64.);
 
 const ROW_H: Pixels = px(22.);
 
-fn sorts() -> Vec<(SharedString, Option<SortKey>)> {
-    vec![
-        (rox_i18n::t!("smart-playlist-sort-default"), None),
-        (rox_i18n::t!("info-item-title"), Some(SortKey::Title)),
-        (rox_i18n::t!("head-piece-artist"), Some(SortKey::Artist)),
-        (rox_i18n::t!("head-piece-album"), Some(SortKey::Album)),
-        (rox_i18n::t!("head-piece-genre"), Some(SortKey::Genre)),
-        (rox_i18n::t!("head-piece-year"), Some(SortKey::Year)),
-        (rox_i18n::t!("info-item-duration"), Some(SortKey::Duration)),
-        (rox_i18n::t!("info-item-rating"), Some(SortKey::Rating)),
-        (rox_i18n::t!("status-item-plays"), Some(SortKey::Plays)),
-        (
-            rox_i18n::t!("smart-playlist-sort-added"),
-            Some(SortKey::Added),
-        ),
-    ]
+/// The width a matched row keeps for one of the order's values.
+const VALUE_W: Pixels = px(72.);
+
+/// How many of the order's values a matched row shows in a window `width` wide: those that
+/// fit in under half the row, and one at the least.
+fn values_shown(width: Pixels) -> usize {
+    let row = width - CONTROLS_W - tokens::SPACE_MD * 2.;
+
+    usize::max((row * 0.45 / VALUE_W) as usize, 1)
 }
 
-fn sort_label(sort: Option<SortKey>) -> SharedString {
-    sorts()
-        .into_iter()
-        .find(|(_, key)| *key == sort)
-        .map(|(label, _)| label)
-        .unwrap_or_else(|| rox_i18n::t!("smart-playlist-sort-default"))
+/// The keys the editor builds an order from: the ones a list of tracks sorts by and a
+/// track's genre, then any other key the order being edited has, so a sort this window
+/// doesn't offer still shows and can be taken out.
+fn sort_keys(placed: &[Sort]) -> Vec<SortKey> {
+    let mut all = keys(Kind::Track);
+    let others = placed.iter().map(|sort| sort.key);
+
+    for key in std::iter::once(SortKey::Genre).chain(others) {
+        if !all.contains(&key) {
+            all.push(key);
+        }
+    }
+
+    all
+}
+
+/// The keys a matched track shows its values under: the order's, less the two every row
+/// shows anyway.
+fn value_keys(sorts: &[Sort]) -> Vec<SortKey> {
+    sorts
+        .iter()
+        .map(|sort| sort.key)
+        .filter(|key| !matches!(key, SortKey::Title | SortKey::Artist))
+        .collect()
 }
 
 actions!(smart_playlist, [Save]);
@@ -151,8 +163,8 @@ struct SmartPlaylistWindow {
     name: Entity<InputState>,
     query: Entity<SearchBox>,
     limit: Entity<InputState>,
-    sort: Option<SortKey>,
-    descending: bool,
+    /// The order of the matched tracks, the library's own when empty.
+    sorts: Vec<Sort>,
     filter: rox_library::projection::FilterSet,
     extra: serde_json::Map<String, serde_json::Value>,
     /// The stored definition when this build can't read it: the editor shows it and saves
@@ -162,6 +174,7 @@ struct SmartPlaylistWindow {
     /// One Enter can reach [`Self::commit`] twice, and a second save files a second playlist.
     saved: bool,
     scroll: UniformListScrollHandle,
+    fields_scroll: ScrollHandle,
     backdrop: WindowBackdrop,
     _query_events: Subscription,
     _name_events: Subscription,
@@ -245,14 +258,14 @@ impl SmartPlaylistWindow {
             name,
             query,
             limit,
-            sort: def.sort.map(|(key, _)| key),
-            descending: def.sort.is_some_and(|(_, descending)| descending),
+            sorts: def.sort.sorts().to_vec(),
             filter: def.filter,
             extra: def.extra,
             locked,
             matched: Vec::new(),
             saved: false,
             scroll: UniformListScrollHandle::new(),
+            fields_scroll: ScrollHandle::new(),
             backdrop: WindowBackdrop::default(),
             _query_events,
             _name_events,
@@ -268,7 +281,7 @@ impl SmartPlaylistWindow {
         SmartDef {
             query: self.query.read(cx).query().to_string(),
             filter: self.filter.clone(),
-            sort: self.sort.map(|key| (key, self.descending)),
+            sort: self.sorts.iter().copied().collect(),
             limit: limit.filter(|&n| n > 0),
             extra: self.extra.clone(),
         }
@@ -284,13 +297,8 @@ impl SmartPlaylistWindow {
         cx.notify();
     }
 
-    fn set_sort(&mut self, sort: Option<SortKey>, cx: &mut Context<Self>) {
-        self.sort = sort;
-        self.requery(cx);
-    }
-
-    fn toggle_descending(&mut self, cx: &mut Context<Self>) {
-        self.descending = !self.descending;
+    fn set_sorts(&mut self, sorts: Vec<Sort>, cx: &mut Context<Self>) {
+        self.sorts = sorts;
         self.requery(cx);
     }
 
@@ -360,9 +368,6 @@ impl SmartPlaylistWindow {
     }
 
     fn controls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let weak = cx.entity().downgrade();
-        let sort = self.sort;
-        let descending = self.descending;
         let note = query_note(self.query.read(cx).query());
         let heading = if self.id.is_some() {
             rox_i18n::t!("smart-playlist-edit-title")
@@ -378,7 +383,8 @@ impl SmartPlaylistWindow {
                 Input::new(&self.name).w_full(),
             ));
         if let Some(lock) = &self.locked {
-            return Self::column(heading, fields.child(Self::locked_rules(lock, window, cx)));
+            let fields = fields.child(Self::locked_rules(lock, window, cx));
+            return self.column(heading, fields);
         }
 
         let fields = fields
@@ -397,77 +403,125 @@ impl SmartPlaylistWindow {
                         .child(note),
                 )
             })
-            .child(Self::field(
-                rox_i18n::t!("smart-playlist-sort-label"),
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(
-                        Button::new("smart-sort")
-                            .label(sort_label(sort))
-                            .small()
-                            .outline()
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for (label, key) in sorts() {
-                                    let this = weak.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new(label).checked(sort == key).on_click(
-                                            move |_, _, cx| {
-                                                if let Some(this) = this.upgrade() {
-                                                    this.update(cx, |this, cx| {
-                                                        this.set_sort(key, cx)
-                                                    });
-                                                }
-                                            },
-                                        ),
-                                    );
-                                }
-                                menu
-                            }),
-                    )
-                    .when(sort.is_some(), |d| {
-                        d.child(
-                            div()
-                                .id("smart-descending")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(tokens::SPACE_XS)
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                                        this.toggle_descending(cx)
-                                    }),
-                                )
-                                .child(checkbox(descending))
-                                .child(
-                                    div()
-                                        .text_color(palette::text_muted())
-                                        .child(rox_i18n::t!("smart-playlist-descending")),
-                                ),
-                        )
-                    }),
-            ))
+            .child(self.sort_block(cx))
             .child(Self::field(
                 rox_i18n::t!("smart-playlist-limit-label"),
                 Input::new(&self.limit).w_full(),
             ));
-        Self::column(heading, fields)
+        self.column(heading, fields)
     }
 
-    fn column(heading: SharedString, fields: Div) -> Div {
+    /// The order of the matched tracks: its sorts as chips, and a menu that starts it from
+    /// one of the orders a list of tracks offers or from a saved one.
+    fn sort_block(&self, cx: &mut Context<Self>) -> Div {
+        let head = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(
+                div()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("smart-playlist-sort-label")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(palette::text_faint())
+                    .when(self.sorts.is_empty(), |d| {
+                        d.child(rox_i18n::t!("smart-playlist-sort-default"))
+                    }),
+            )
+            .child(self.start_from(cx));
+
+        let editor = arrange_editor_captioned(
+            "smart-sorts",
+            order_ui::sort_entries(Kind::Track, sort_keys(&self.sorts)),
+            &self.sorts,
+            Captions {
+                placed: rox_i18n::t!("order-sort-by"),
+                tray: rox_i18n::t!("order-unused"),
+            },
+            Self::set_sorts,
+            cx,
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .child(head)
+            .child(editor)
+    }
+
+    fn start_from(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+
+        settings_ui::menu_button(
+            "smart-start",
+            rox_i18n::t!("order-start-from"),
+            icons::LIST_ORDERED,
+        )
+        .dropdown_menu(move |mut menu, _, _| {
+            let start = |label: SharedString, sorts: Vec<Sort>| {
+                let this = this.clone();
+
+                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    this.update(cx, |this, cx| this.set_sorts(sorts.clone(), cx))
+                        .ok();
+                })
+            };
+
+            // A kind's first choice is the library's own order, which a definition keeps
+            // as no sorts at all.
+            menu = menu.item(start(
+                rox_i18n::t!("smart-playlist-sort-default"),
+                Vec::new(),
+            ));
+            for choice in choices(Kind::Track).iter().skip(1) {
+                let label = order_ui::keys_label(Kind::Track, None, choice.keys.iter().copied());
+                menu = menu.item(start(label, Order::of(choice).sorts().to_vec()));
+            }
+
+            let saved = orders::saved_of(Kind::Track);
+            if !saved.is_empty() {
+                menu = menu.separator().label(rox_i18n::t!("order-saved"));
+            }
+            for saved in saved {
+                menu = menu.item(start(saved.name.into(), saved.sorts.sorts().to_vec()));
+            }
+
+            menu
+        })
+    }
+
+    /// The fields under their heading, scrolling when the window is too short for them.
+    fn column(&self, heading: SharedString, fields: Div) -> Div {
         div()
             .w(CONTROLS_W)
             .flex_none()
             .h_full()
-            .flex()
-            .flex_col()
-            .p(tokens::SPACE_MD)
-            .child(section(heading, None, fields))
+            .relative()
+            .child(
+                div()
+                    .id("smart-playlist-fields")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .p(tokens::SPACE_MD)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.fields_scroll)
+                    .child(section(heading, None, fields)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&self.fields_scroll)),
+            )
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) -> Div {
@@ -500,11 +554,19 @@ impl SmartPlaylistWindow {
                 .child(rox_i18n::t!("smart-playlist-no-matches"))
                 .into_any_element()
         } else {
-            uniform_list("smart-matches", self.matched.len(), move |range, _, cx| {
-                this.upgrade()
-                    .map(|this| this.update(cx, |this, cx| this.preview_rows(range, cx)))
-                    .unwrap_or_default()
-            })
+            uniform_list(
+                "smart-matches",
+                self.matched.len(),
+                move |range, window, cx| {
+                    let values = values_shown(window.viewport_size().width);
+
+                    this.upgrade()
+                        .map(|this| {
+                            this.update(cx, |this, cx| this.preview_rows(range, values, cx))
+                        })
+                        .unwrap_or_default()
+                },
+            )
             .track_scroll(self.scroll.clone())
             .size_full()
             .into_any_element()
@@ -541,20 +603,29 @@ impl SmartPlaylistWindow {
             )
     }
 
-    fn preview_rows(&self, range: std::ops::Range<usize>, cx: &App) -> Vec<Div> {
+    /// The matched tracks of `range`, each with its values under the first `values` of the
+    /// order's keys that show one.
+    fn preview_rows(&self, range: std::ops::Range<usize>, values: usize, cx: &App) -> Vec<Div> {
         let library = self.state.library.read(cx);
         let Some(projection) = library.projection() else {
             return Vec::new();
         };
+        let mut keys = value_keys(&self.sorts);
+        keys.truncate(values);
+
         range
             .filter_map(|i| {
-                let row = *self.matched.get(i)? as usize;
+                let row = *self.matched.get(i)?;
 
-                if row >= projection.len() || projection.is_dead(row as u32) {
+                if row as usize >= projection.len() || projection.is_dead(row) {
                     return None;
                 }
-                let view = projection.resolve(row as u32);
-                Some(preview_row(view.title, view.artist))
+                let view = projection.resolve(row);
+                let values = row_values(projection, row, keys.iter().copied())
+                    .into_iter()
+                    .map(|value| value.as_ref().map(order_ui::value_text).unwrap_or_default());
+
+                Some(preview_row(view.title, view.artist, values))
             })
             .collect()
     }
@@ -609,15 +680,29 @@ impl SmartPlaylistWindow {
     }
 }
 
-fn preview_row(title: &str, artist: &str) -> Div {
+/// A matched track: its title and artist, then what it has under the order's other keys.
+fn preview_row(title: &str, artist: &str, values: impl IntoIterator<Item = SharedString>) -> Div {
+    let values = values
+        .into_iter()
+        .map(|value| div().flex_none().child(value));
+
     div()
+        .w_full()
         .h(ROW_H)
         .flex()
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_MD)
         .text_xs()
-        .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+        // A title of one width on every row keeps the artists in a column, whatever the
+        // values after them take.
+        .child(
+            div()
+                .flex_none()
+                .w(relative(0.42))
+                .truncate()
+                .child(title.to_string()),
+        )
         .child(
             div()
                 .flex_1()
@@ -625,6 +710,15 @@ fn preview_row(title: &str, artist: &str) -> Div {
                 .truncate()
                 .text_color(palette::text_muted())
                 .child(artist.to_string()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .gap(tokens::SPACE_MD)
+                .text_color(palette::text_faint())
+                .children(values),
         )
 }
 
@@ -666,6 +760,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_editor_offers_the_track_keys_the_genre_and_whatever_the_order_has() {
+        let offered = sort_keys(&[]);
+        assert_eq!(&offered[..keys(Kind::Track).len()], keys(Kind::Track));
+        assert!(offered.contains(&SortKey::Artist));
+        assert_eq!(offered.last(), Some(&SortKey::Genre));
+
+        let tempo = Sort {
+            key: SortKey::Bpm,
+            descending: true,
+        };
+        let genre = Sort {
+            key: SortKey::Genre,
+            descending: false,
+        };
+        let with_tempo = sort_keys(&[genre, tempo]);
+        assert_eq!(with_tempo.len(), offered.len() + 1, "each key once");
+        assert_eq!(with_tempo.last(), Some(&SortKey::Bpm));
+    }
+
+    #[test]
+    fn a_matched_row_shows_the_values_that_fit_and_one_at_the_least() {
+        assert_eq!(values_shown(settings_ui::MIN_SIZE.width), 1);
+        assert_eq!(values_shown(px(900.)), 3);
+        assert_eq!(values_shown(CONTROLS_W), 1);
+    }
+
+    #[test]
+    fn a_matched_row_shows_no_value_for_the_title_or_the_artist() {
+        let sorts: Vec<Sort> = [
+            SortKey::Artist,
+            SortKey::Rating,
+            SortKey::Title,
+            SortKey::Year,
+        ]
+        .into_iter()
+        .map(|key| Sort {
+            key,
+            descending: false,
+        })
+        .collect();
+
+        assert_eq!(value_keys(&sorts), [SortKey::Rating, SortKey::Year]);
+    }
+
+    #[test]
     fn an_unknown_prefix_says_it_reads_as_text() {
         let note = query_note("ac:dc").expect("an unknown prefix earns a note");
         assert!(note.contains("ac:"), "{note}");
@@ -682,9 +821,9 @@ mod tests {
 
     #[test]
     fn the_sort_list_offers_the_optional_columns_as_it_offers_the_comment() {
-        let keys: Vec<Option<SortKey>> = sorts().into_iter().map(|(_, key)| key).collect();
-        assert!(!keys.contains(&Some(SortKey::Comment)));
-        assert!(!keys.contains(&Some(SortKey::Composer)));
+        let keys = sort_keys(&[]);
+        assert!(!keys.contains(&SortKey::Comment));
+        assert!(!keys.contains(&SortKey::Composer));
     }
 
     #[test]

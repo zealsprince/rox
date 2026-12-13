@@ -1,0 +1,38 @@
+A pointer move over an open menu or popover stops there.
+
+A menu or a popover is drawn over the window, often past the edges of the
+panel that opened it. A listener for pointer moves on the window still ran
+for a move over one, and rox's hover drawer read such a move as the pointer
+leaving it: it closed, and the menu went with it.
+
+The menu's and the popover's own surface stop a pointer move they are
+under, so only what is drawn above them hears it. rox-specific, not for
+upstream.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/menu/popup_menu.rs
++++ b/src/menu/popup_menu.rs
+@@ -1350,6 +1350,9 @@
+             .on_action(cx.listener(Self::select_right))
+             .on_action(cx.listener(Self::confirm))
+             .on_action(cx.listener(Self::cancel))
++            // rox patch: a pointer move over the menu stays with the menu, so a listener
++            // under it doesn't read the move as the pointer leaving the menu's owner.
++            .on_mouse_move(|_, _, cx| cx.stop_propagation())
+             .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                 // Do not dismiss, if click inside the parent menu
+                 if let Some(parent) = this.parent_menu.as_ref() {
+--- a/src/popover.rs
++++ b/src/popover.rs
+@@ -416,6 +416,10 @@
+                             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
+                             .size_full()
+                             .occlude()
++                            // rox patch: a pointer move over the popover stays with it, so a
++                            // listener under it doesn't read the move as the pointer leaving
++                            // the popover's owner.
++                            .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                             .tab_group()
+                             .when(self.appearance, |this| this.popover_style(cx).p_3())
+                             .map(|this| match self.anchor {

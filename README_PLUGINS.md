@@ -838,7 +838,8 @@ the panel: a track kept in the library holds its tags and nothing from a field.
 When `hello` listed `sort`, a place's first page can say what your service can order it
 by: `sorts`, a list of key names, and `"sorts": true` on any of the page's fields. The key
 names are `album_artist`, `artist`, `title`, `album`, `year`, `added`, `last_played`,
-`plays`, `rating` and `duration`. rox drops a name it doesn't know and keeps the rest, so
+`plays`, `rating`, `duration` and `track_number`. `track_number` is disc, then track
+number, and a track with no number goes last whichever way the level runs. rox drops a name it doesn't know and keeps the rest, so
 you can name a key a later rox reads.
 
 ```

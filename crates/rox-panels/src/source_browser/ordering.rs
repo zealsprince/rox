@@ -14,92 +14,93 @@ use super::*;
 /// were sorted loses its order.
 pub(super) const REMEMBERED_PLACES: usize = 24;
 
-/// One level of a place's order: one the plugin wire spells, or a key rox sorts by and
-/// never sends.
+/// One level of a place's order, as the plugin wire spells it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Kept", into = "SortLevel")]
+pub(super) struct Level(pub(super) SortLevel);
+
+/// A remembered level as config holds it. A Track number level kept as
+/// `{"own": "track_number"}` reads as the wire's `track_number`.
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum Level {
+enum Kept {
     Wire(SortLevel),
     Own(OwnLevel),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct OwnLevel {
-    own: OwnKey,
+struct OwnLevel {
+    #[serde(rename = "own")]
+    _own: OwnKey,
     #[serde(default)]
     descending: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum OwnKey {
-    /// Disc, then track.
     TrackNumber,
+}
+
+impl From<Kept> for Level {
+    fn from(kept: Kept) -> Level {
+        match kept {
+            Kept::Wire(level) => Level(level),
+
+            Kept::Own(level) => Level(SortLevel {
+                by: SortBy::Key(SortName::TrackNumber),
+                descending: level.descending,
+            }),
+        }
+    }
+}
+
+impl From<Level> for SortLevel {
+    fn from(level: Level) -> SortLevel {
+        level.0
+    }
 }
 
 impl Level {
     pub(super) fn field(id: String, descending: bool) -> Level {
-        Level::Wire(SortLevel {
+        Level(SortLevel {
             by: SortBy::Field(id),
             descending,
         })
     }
 
     fn descending(&self) -> bool {
-        match self {
-            Level::Wire(level) => level.descending,
-
-            Level::Own(level) => level.descending,
-        }
+        self.0.descending
     }
 
     /// The key this level sorts by, if it sorts by a key.
     fn key(&self) -> Option<SortKey> {
-        match self {
-            Level::Wire(SortLevel {
-                by: SortBy::Key(name),
-                ..
-            }) => Some(key_of(*name)),
+        match self.0.by {
+            SortBy::Key(name) => Some(key_of(name)),
 
-            Level::Wire(_) => None,
-
-            Level::Own(OwnLevel {
-                own: OwnKey::TrackNumber,
-                ..
-            }) => Some(SortKey::TrackNo),
+            SortBy::Field(_) => None,
         }
     }
 
     /// The field this level sorts by, if it sorts by one.
     pub(super) fn field_id(&self) -> Option<&str> {
-        match self {
-            Level::Wire(SortLevel {
-                by: SortBy::Field(id),
-                ..
-            }) => Some(id),
+        match &self.0.by {
+            SortBy::Field(id) => Some(id),
 
-            _ => None,
+            SortBy::Key(_) => None,
         }
     }
 }
 
-/// The levels of `order` a service could be asked for: the run from its start the wire
-/// spells. The rest is rox's to sort.
+/// `order` as a service is asked for it.
 pub(super) fn wire(order: &[Level]) -> Vec<SortLevel> {
-    order
-        .iter()
-        .map_while(|level| match level {
-            Level::Wire(level) => Some(level.clone()),
-
-            Level::Own(_) => None,
-        })
-        .collect()
+    order.iter().map(|level| level.0.clone()).collect()
 }
 
 /// The levels a service applied, as levels of an order.
 pub(super) fn levels(applied: &[SortLevel]) -> Vec<Level> {
-    applied.iter().cloned().map(Level::Wire).collect()
+    applied.iter().cloned().map(Level).collect()
 }
 
 /// The order a place was last sorted by in one panel.
@@ -182,6 +183,7 @@ fn key_of(name: SortName) -> SortKey {
         SortName::Plays => SortKey::Plays,
         SortName::Rating => SortKey::Rating,
         SortName::Duration => SortKey::Duration,
+        SortName::TrackNumber => SortKey::TrackNo,
     }
 }
 
@@ -198,16 +200,11 @@ pub(super) fn levels_of(order: &Order) -> Vec<Level> {
     order
         .sorts()
         .iter()
-        .filter_map(|sort| match sort.key {
-            SortKey::TrackNo => Some(Level::Own(OwnLevel {
-                own: OwnKey::TrackNumber,
+        .filter_map(|sort| {
+            Some(Level(SortLevel {
+                by: SortBy::Key(name_of(sort.key)?),
                 descending: sort.descending,
-            })),
-
-            key => Some(Level::Wire(SortLevel {
-                by: SortBy::Key(name_of(key)?),
-                descending: sort.descending,
-            })),
+            }))
         })
         .collect()
 }
@@ -306,6 +303,12 @@ fn key_cell(name: SortName, entry: &Entry, heard: Option<&Heard>) -> Option<Cell
         SortName::LastPlayed => Cell::number(heard?.last_played),
 
         SortName::Added => Cell::number(heard?.added as f64),
+
+        SortName::TrackNumber if track.track_no > 0 => {
+            Cell::number(f64::from(track.disc_no) * 65536. + f64::from(track.track_no))
+        }
+
+        SortName::TrackNumber => None,
     }
 }
 
@@ -326,32 +329,11 @@ pub(super) struct Row<'a> {
 
 impl Row<'_> {
     fn cell(&self, level: &Level) -> Option<Cell> {
-        match level {
-            Level::Wire(SortLevel {
-                by: SortBy::Key(name),
-                ..
-            }) => key_cell(*name, self.entry, self.heard),
+        match &level.0.by {
+            SortBy::Key(name) => key_cell(*name, self.entry, self.heard),
 
-            Level::Wire(SortLevel {
-                by: SortBy::Field(id),
-                ..
-            }) => field_cell(value_of(self.values, id)),
-
-            Level::Own(OwnLevel {
-                own: OwnKey::TrackNumber,
-                ..
-            }) => track_number_cell(self.entry),
+            SortBy::Field(id) => field_cell(value_of(self.values, id)),
         }
-    }
-}
-
-fn track_number_cell(entry: &Entry) -> Option<Cell> {
-    match entry {
-        Entry::Track(track) if track.track_no > 0 => {
-            Cell::number(f64::from(track.disc_no) * 65536. + f64::from(track.track_no))
-        }
-
-        _ => None,
     }
 }
 
@@ -416,19 +398,14 @@ pub(super) fn finished(rows: &[Row], applied: &[SortLevel], rest: &[Level]) -> V
 
 /// The keys rox can sort `rows` by itself: those it holds a value for on at least one.
 pub(super) fn answerable(rows: &[Row]) -> Vec<SortKey> {
-    let named = SortName::ALL.iter().map(|name| {
-        Level::Wire(SortLevel {
-            by: SortBy::Key(*name),
-            descending: false,
+    SortName::ALL
+        .iter()
+        .map(|name| {
+            Level(SortLevel {
+                by: SortBy::Key(*name),
+                descending: false,
+            })
         })
-    });
-    let own = Level::Own(OwnLevel {
-        own: OwnKey::TrackNumber,
-        descending: false,
-    });
-
-    named
-        .chain([own])
         .filter(|level| rows.iter().any(|row| row.cell(level).is_some()))
         .filter_map(|level| level.key())
         .collect()

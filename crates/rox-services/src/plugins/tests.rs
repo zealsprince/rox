@@ -1331,7 +1331,10 @@ fn a_running_plugin_is_sent_an_order_once_its_place_offered_one(cx: &mut gpui::T
         first.sorted.is_empty(),
         "nothing is sent to a place rox hasn't read"
     );
-    assert_eq!(first.sortable.keys, [SortName::Title, SortName::Duration]);
+    assert_eq!(
+        first.sortable.keys,
+        [SortName::Title, SortName::Duration, SortName::TrackNumber]
+    );
     assert_eq!(first.sortable.fields, ["hertz"]);
     assert_eq!(titles(&first)[0], "A3, 220 Hz");
 
@@ -1350,6 +1353,11 @@ fn a_running_plugin_is_sent_an_order_once_its_place_offered_one(cx: &mut gpui::T
     );
     assert_eq!(titles(&unsent)[0], "A3, 220 Hz");
 
+    let last_track = vec![level(SortBy::Key(SortName::TrackNumber), true)];
+    let numbered = browse_tones(cx, "tones", last_track.clone());
+    assert_eq!(numbered.sorted, last_track);
+    assert_eq!(titles(&numbered)[0], "E5, 659 Hz");
+
     let asked = vec![
         level(SortBy::Key(SortName::Title), true),
         level(SortBy::Field("hertz".into()), false),
@@ -1364,6 +1372,13 @@ fn a_running_plugin_is_sent_an_order_once_its_place_offered_one(cx: &mut gpui::T
     assert_eq!(
         titles(&chords),
         ["G major", "F major", "C major", "A minor"]
+    );
+
+    let chords = browse_tones(cx, "chords", last_track.clone());
+    assert_eq!(chords.sorted, last_track);
+    assert_eq!(
+        titles(&chords),
+        ["G major", "F major", "A minor", "C major"]
     );
 
     host.stop("test over");

@@ -306,7 +306,7 @@ fn a_place_says_what_it_sorts_by_and_echoes_what_it_applied() {
     };
 
     let (listed, titles) = sorted_page(&host, "tones", &[]);
-    assert_eq!(listed.sorts, ["title", "duration"]);
+    assert_eq!(listed.sorts, ["title", "duration", "track_number"]);
     let hertz = &listed.fields[0];
     assert_eq!((hertz.id.as_str(), hertz.sorts), ("hertz", true));
     assert_eq!(listed.applied(&[]), Ok(Vec::new()));
@@ -330,6 +330,15 @@ fn a_place_says_what_it_sorts_by_and_echoes_what_it_applied() {
         next.applied(&highest),
         Ok(highest.to_vec()),
         "a later page echoes the same"
+    );
+
+    let last_track = [level(json!({"key": "track_number"}), true)];
+    let (page, titles) = sorted_page(&host, "tones", &last_track);
+    assert_eq!(page.applied(&last_track), Ok(last_track.to_vec()));
+    assert_eq!(
+        titles,
+        ["E5, 659 Hz", "C5, 523 Hz", "A4, 440 Hz", "E4, 330 Hz"],
+        "disc, then track, last first"
     );
 
     host.stop("test over");

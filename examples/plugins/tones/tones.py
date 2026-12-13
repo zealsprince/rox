@@ -120,7 +120,7 @@ BY_KEY = {t["key"]: (t, freqs, secs) for node in CATALOG.values() for t, freqs, 
 HERTZ = {"id": "hertz", "label": "Hertz", "kind": "count"}
 
 # The track keys each collection can be ordered by, named as rox names them.
-SORTS = ["title", "duration"]
+SORTS = ["title", "duration", "track_number"]
 
 # Chords sorts by the first level of an order only, to show a service that
 # takes less than it's asked for.
@@ -235,6 +235,12 @@ def sort_value(t, level):
 
     if level.get("key") == "duration":
         return t["duration_ms"]
+
+    if level.get("key") == "track_number":
+        # Disc, then track. A track with no number goes last whichever way
+        # the level runs, as it does in rox.
+        unnumbered = t["track_no"] == 0
+        return (unnumbered != bool(level.get("descending")), t["disc_no"], t["track_no"])
 
     return t["title"].lower()
 

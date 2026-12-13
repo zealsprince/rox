@@ -559,7 +559,7 @@ use rox_services::catalog::Heard;
 use rox_services::plugins::{SortBy, SortName};
 
 fn level(name: SortName, descending: bool) -> ordering::Level {
-    ordering::Level::Wire(key(name, descending))
+    ordering::Level(key(name, descending))
 }
 
 fn levels(keys: &[SortLevel]) -> Vec<ordering::Level> {
@@ -836,7 +836,7 @@ fn a_node_rox_sorts_whole_plays_the_first_rows_it_would_show() {
 }
 
 #[test]
-fn a_place_sorts_by_track_number_where_its_tracks_have_one_and_never_sends_it() {
+fn track_number_goes_to_a_place_that_takes_it_and_rox_sorts_it_elsewhere() {
     let numbered = |key: &str, disc: u16, track_no: u16| {
         Entry::Track(PluginTrack {
             key: key.to_string(),
@@ -859,10 +859,40 @@ fn a_place_sorts_by_track_number_where_its_tracks_have_one_and_never_sends_it() 
     assert!(!ordering::answerable(&rows[1..2]).contains(&SortKey::TrackNo));
 
     let picked = ordering::levels_of(&rox_library::order::Order::by(SortKey::TrackNo, false));
-    assert!(
-        ordering::wire(&picked).is_empty(),
-        "no service is asked for it"
+    assert_eq!(ordering::wire(&picked), [key(SortName::TrackNumber, false)]);
+
+    let takes = Sortable {
+        keys: vec![SortName::TrackNumber],
+        fields: Vec::new(),
+    };
+    assert_eq!(
+        takes.sendable(&ordering::wire(&picked)),
+        ordering::wire(&picked)
     );
+    assert!(
+        Sortable::default()
+            .sendable(&ordering::wire(&picked))
+            .is_empty(),
+        "a place that doesn't declare it isn't sent it"
+    );
+    assert!(
+        ordering::offer(&Sortable::default(), &ordering::answerable(&rows), &[])
+            .runs
+            .unwrap()
+            .contains(&SortKey::TrackNo),
+        "rox offers it where the tracks have numbers"
+    );
+    assert_eq!(
+        ordering::offer(&takes, &[SortKey::TrackNo], &[])
+            .runs
+            .unwrap()
+            .iter()
+            .filter(|key| **key == SortKey::TrackNo)
+            .count(),
+        1,
+        "the declared key and the one rox answers are one choice"
+    );
+
     assert_eq!(
         ordering::shown(&picked).0,
         rox_library::order::Order::by(SortKey::TrackNo, false)
@@ -878,7 +908,7 @@ fn a_place_sorts_by_track_number_where_its_tracks_have_one_and_never_sends_it() 
         .collect();
     assert_eq!(order, ["d1t2", "d1t10", "d2t1", "none"]);
 
-    // Remembered beside the wire's levels, and readable back.
+    // Remembered as the wire spells it, and readable back.
     let mut orders = Vec::new();
     let mut both = vec![level(SortName::Artist, false)];
     both.extend(picked);
@@ -890,10 +920,32 @@ fn a_place_sorts_by_track_number_where_its_tracks_have_one_and_never_sends_it() 
     let saved = serde_json::to_value(&config).unwrap();
     assert_eq!(
         saved["orders"][0]["order"][1],
-        serde_json::json!({ "own": "track_number", "descending": false })
+        serde_json::json!({ "key": "track_number", "descending": false })
     );
 
     let back: SourceBrowserConfig = serde_json::from_value(saved).unwrap();
     assert_eq!(ordering::recall(&back.orders, "tones", &at("liked")), both);
-    assert_eq!(ordering::wire(&both), [key(SortName::Artist, false)]);
+}
+
+#[test]
+fn an_older_remembered_track_number_level_reads_as_the_wire_key() {
+    let config: SourceBrowserConfig = serde_json::from_value(serde_json::json!({
+        "orders": [{
+            "source": "tones",
+            "node": "liked",
+            "order": [
+                { "key": "artist", "descending": false },
+                { "own": "track_number", "descending": true },
+            ],
+        }],
+    }))
+    .unwrap();
+
+    assert_eq!(
+        ordering::recall(&config.orders, "tones", &at("liked")),
+        [
+            level(SortName::Artist, false),
+            level(SortName::TrackNumber, true)
+        ]
+    );
 }

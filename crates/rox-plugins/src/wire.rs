@@ -299,10 +299,12 @@ pub enum SortName {
     Plays,
     Rating,
     Duration,
+    /// Disc, then track number, a track with no number last.
+    TrackNumber,
 }
 
 impl SortName {
-    pub const ALL: [SortName; 10] = [
+    pub const ALL: [SortName; 11] = [
         SortName::AlbumArtist,
         SortName::Artist,
         SortName::Title,
@@ -313,6 +315,7 @@ impl SortName {
         SortName::Plays,
         SortName::Rating,
         SortName::Duration,
+        SortName::TrackNumber,
     ];
 
     pub fn name(self) -> &'static str {
@@ -327,6 +330,7 @@ impl SortName {
             SortName::Plays => "plays",
             SortName::Rating => "rating",
             SortName::Duration => "duration",
+            SortName::TrackNumber => "track_number",
         }
     }
 

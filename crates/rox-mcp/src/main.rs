@@ -20,12 +20,13 @@ const PLUGIN_TOOLS: &[&str] = &["plugins", "plugin_browse", "plugin_search", "pl
 
 const SORT_TEXT: &str = "sort asks the service for an order, a list of up to 8 levels, \
                          each a key (title, artist, album_artist, album, year, added, \
-                         last_played, plays, rating, duration) or a field id, with \
-                         descending. It reaches only a place whose first page offered \
-                         sorting: sorts lists the keys it takes and a field's sorts says \
-                         whether it takes that one. List a place once without sort to \
-                         learn them. sorted is the levels the service applied, the start \
-                         of what was asked, and the rest stay unapplied.";
+                         last_played, plays, rating, duration, track_number) or a \
+                         field id, with descending. It reaches only a place whose first \
+                         page offered sorting: sorts lists the keys it takes and a \
+                         field's sorts says whether it takes that one. List a place once \
+                         without sort to learn them. sorted is the levels the service \
+                         applied, the start of what was asked, and the rest stay \
+                         unapplied.";
 
 fn main() {
     let mut socket: Option<PathBuf> = None;

@@ -313,7 +313,8 @@ that stops reading is dropped rather than allowed to block the sender.
 `plugins.browse` and `plugins.search` take `sort`, an order of up to 8 levels, each
 `{"key": .., "descending": bool}` or `{"field": .., "descending": bool}`, with `descending`
 false when left out. The keys are `album_artist`, `artist`, `title`, `album`, `year`,
-`added`, `last_played`, `plays`, `rating` and `duration`. A level that doesn't parse, an
+`added`, `last_played`, `plays`, `rating`, `duration` and `track_number` (disc, then
+track). A level that doesn't parse, an
 unknown key, a key or field named twice, or more than 8 levels is `invalid_params`.
 
 The plugin gets the order only for a place whose first page said it can sort, so list a

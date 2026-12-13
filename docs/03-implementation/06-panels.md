@@ -300,13 +300,14 @@ order's name and, on the order in use, its arrow. Beside the list a preview show
 first things of the library under the row the pointer or the keyboard is on
 (`Units::head`, or `head_rows` for tracks), each with its name and its value under the
 order's keys. A rating there draws the way the panels draw one (`rating_ui::shown`,
-through `order::PreviewValue`): whole stars in the stars style, stars to the nearest half
-in the half stars style and the number in the numeric one. The preview reads that one
-order when the cursor reaches the row, and it has as many lines as the list is tall. A
-window narrower than the list and the preview together gets the list alone. The entry at
-the foot of a panel's list opens the customize window on the Behavior page, scrolled to
-the Sorting section (`panel_settings::open_section`). The list on that page has no such
-entry.
+through `order::PreviewValue`): stars in the stars style, half stars in the half stars
+style and the number in the numeric one. Both star styles round up, to the fewest stars
+or half stars that cover the rating (`rating::stars`, `rating::halves`), so 0.5 shows as
+one whole star and 9.1 as five. The preview reads that one order when the cursor reaches
+the row, and it has as many lines as the list is tall. A window narrower than the list
+and the preview together gets the list alone. The entry at the foot of a panel's list
+opens the customize window on the Behavior page, scrolled to the Sorting section
+(`panel_settings::open_section`). The list on that page has no such entry.
 
 `order::key_label` and `order::group_label` name the keys and the groupings. The album
 artist is "Album Artist" wherever it's the one meant: an album's orders, an artist grid
@@ -319,10 +320,10 @@ whichever way it runs (`Projection::level`). The preview shows the number, with 
 before it from the second disc on, so a one-disc album reads as plain numbers. The
 library table's "#" header sorts by the same key. A jump rail marks nothing under it,
 since numbers that start again on every album name no place in a list. In the source
-browser rox sorts by it wherever a loaded track has a number, and never sends it: the
-plugin wire has no name for it. A place remembers it as `{"own": "track_number"}` beside
-the wire's levels (`ordering::Level`), and the levels before it are the ones a service
-can be asked for.
+browser it is the wire's `track_number`: a place that declares it is asked for it, and
+elsewhere rox sorts by it wherever a loaded track has a number. A place's order offers
+it once either way (`ordering::offer`). A remembered `{"own": "track_number"}` level
+reads as the wire's key (`ordering::Level`).
 
 The library table keeps an order per kind in `orders` and sorts the one its list shows:
 the groups' order under headings, the tracks' with the headings off. The headings gather
@@ -546,9 +547,10 @@ it comes first and under the letter before it anywhere else. A release date is m
 year, and by decade once the tiles hold more than 30 years. A date added or last played
 is marked by year in local time (`rox_core::fmt::year_month`). Tiles within two years are
 marked by month, each year's first month under the year, so the rail reads 2024, 11, 10,
-2023, 12. A rating is marked by whole stars. Tiles with no date come last under "?" and
-unrated ones under "-". An order led by plays, a count or a length has no rail, and
-neither has an order by hand. `grid_core::rail` turns the marks into the rail's labels.
+2023, 12. A rating is marked by whole stars, counted as the stars style shows them. Tiles
+with no date come last under "?" and unrated ones under "-". An order led by plays, a
+count or a length has no rail, and neither has an order by hand. `grid_core::rail` turns
+the marks into the rail's labels.
 The rail drops no mark that doesn't fit: it wraps onto further lines, or scrolls on one
 line in its compact form. The library table has no rail.
 

@@ -545,6 +545,9 @@ mod tests {
         assert_eq!(asked[1].by, SortBy::Field("pop".into()));
         assert!(!asked[1].descending, "descending defaults to false");
 
+        let numbered = sort(&json!({ "sort": [{ "key": "track_number" }] })).unwrap();
+        assert_eq!(numbered[0].by, SortBy::Key(SortName::TrackNumber));
+
         let nine: Vec<Value> = ["title", "artist", "album", "album_artist", "year", "added"]
             .iter()
             .chain(&["last_played", "plays", "rating"])

@@ -653,7 +653,8 @@ it first reads the rest of the place, up to `SORT_CAP` (1,000) rows.
 With `sort` listed, a first page may say what the service can order the place by:
 `sorts`, a list of key names, and `"sorts": true` on a field. The names are `SortName`'s:
 `album_artist`, `artist`, `title`, `album`, `year`, `added`, `last_played`, `plays`,
-`rating` and `duration`. A page naming more than `MAX_SORT_NAMES` (32) fails. A name this
+`rating`, `duration` and `track_number`, the last meaning disc, then track number, a
+track with no number last whichever way it runs. A page naming more than `MAX_SORT_NAMES` (32) fails. A name this
 host doesn't know drops out when the page is read (`Sortable::of`,
 `rox-services/src/plugins/sorting.rs`), so a plugin can offer keys a later host reads, and
 so does a name given twice. File name isn't one of them, since a plugin's tracks have no

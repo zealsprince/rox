@@ -9,9 +9,11 @@ use crate::genre_grid::GenreGridConfig;
 use crate::grid::GridConfig;
 use crate::library::LibraryConfig;
 
-/// The saved config of the panel named `panel` with `order` as its order, when that panel
-/// lists `kind`. The config is read and written the way an open panel reads and dumps it,
-/// so what comes back is what the panel would have saved had the order been picked in it.
+/// The saved config of the panel named `panel` with `order` as its order for lists of
+/// `kind`, when that panel holds one. A grid holds the order of what it lists, and a table
+/// one for every kind its list can show. The config is read and written the way an open
+/// panel reads and dumps it, so what comes back is what the panel would have saved had it
+/// been given the order while open.
 pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Option<Value> {
     match (panel, kind) {
         ("album grid", Kind::Album) => rewritten(config, |grid: GridConfig| GridConfig {
@@ -27,6 +29,7 @@ pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Opti
         ("artist grid", Kind::Artist) => {
             rewritten(config, |grid: ArtistGridConfig| ArtistGridConfig {
                 order: order.clone(),
+                by_hand: None,
                 ..grid
             })
         }
@@ -36,14 +39,29 @@ pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Opti
             ..grid
         }),
 
-        ("library", _) => {
-            let table: LibraryConfig = serde_json::from_value(config.clone()).ok()?;
-
-            serde_json::to_value(table.ordered(kind, order)?).ok()
-        }
+        ("library", _) => rewritten(config, |table: LibraryConfig| table.ordered(kind, order)),
 
         _ => None,
     }
+}
+
+/// The saved config of the panel named `panel` on the order by hand `to`, when it is on
+/// the one called `from`.
+pub fn renamed_by_hand(panel: &str, config: &Value, from: &str, to: &str) -> Option<Value> {
+    if panel != "artist grid" {
+        return None;
+    }
+
+    let grid: ArtistGridConfig = serde_json::from_value(config.clone()).ok()?;
+    if grid.by_hand.as_deref() != Some(from) {
+        return None;
+    }
+
+    serde_json::to_value(ArtistGridConfig {
+        by_hand: Some(to.to_string()),
+        ..grid
+    })
+    .ok()
 }
 
 fn rewritten<C: DeserializeOwned + Serialize>(
@@ -126,13 +144,8 @@ mod tests {
     }
 
     #[test]
-    fn a_table_takes_the_order_of_its_groups_or_of_its_tracks() {
+    fn a_table_keeps_an_order_for_every_kind_its_list_can_show() {
         let grouped = saved(LibraryConfig::default());
-        assert_eq!(
-            reordered("library", &grouped, Kind::Track, &newest()),
-            None,
-            "a table with headings by album lists albums"
-        );
 
         let written = reordered("library", &grouped, Kind::Album, &newest()).unwrap();
         assert_eq!(
@@ -143,14 +156,23 @@ mod tests {
         let back = reordered("library", &written, Kind::Album, &Order::default()).unwrap();
         assert!(back.get("orders").is_none(), "base order keeps no entry");
 
+        let both = reordered("library", &written, Kind::Track, &newest()).unwrap();
+        assert_eq!(
+            both["orders"],
+            json!({
+                "track": [{ "key": "Added", "descending": true }],
+                "album": [{ "key": "Added", "descending": true }],
+            }),
+            "with headings by album it keeps the tracks' order for when they are off"
+        );
+
         let mut flat = grouped.clone();
         flat["headers"] = json!("off");
-        assert_eq!(reordered("library", &flat, Kind::Album, &newest()), None);
-
-        let written = reordered("library", &flat, Kind::Track, &newest()).unwrap();
+        let written = reordered("library", &flat, Kind::Genre, &newest()).unwrap();
         assert_eq!(
             written["orders"],
-            json!({ "track": [{ "key": "Added", "descending": true }] })
+            json!({ "genre": [{ "key": "Added", "descending": true }] }),
+            "and with them off, an order for headings it could show"
         );
     }
 
@@ -159,8 +181,61 @@ mod tests {
         let mut config = saved(LibraryConfig::default());
         config["similar"] = json!(true);
 
-        let written = reordered("library", &config, Kind::Album, &newest()).unwrap();
+        let kept = reordered("library", &config, Kind::Genre, &newest()).unwrap();
+        assert_eq!(
+            kept["similar"],
+            json!(true),
+            "an order for a kind it isn't gathering leaves the sort on"
+        );
 
+        let written = reordered("library", &config, Kind::Album, &newest()).unwrap();
         assert!(written.get("similar").is_none());
+    }
+
+    #[test]
+    fn an_artist_grid_given_sorts_is_off_its_order_by_hand() {
+        let on_hand = saved(ArtistGridConfig {
+            by_hand: Some("Mine".into()),
+            ..ArtistGridConfig::default()
+        });
+        assert_eq!(on_hand["by_hand"], json!("Mine"));
+
+        let written = reordered("artist grid", &on_hand, Kind::Artist, &newest()).unwrap();
+        assert!(written.get("by_hand").is_none());
+        assert_eq!(
+            written["order"],
+            json!([{ "key": "Added", "descending": true }])
+        );
+    }
+
+    #[test]
+    fn a_renamed_order_by_hand_keeps_the_grids_that_are_on_it() {
+        let on_hand = saved(ArtistGridConfig {
+            by_hand: Some("Mine".into()),
+            ..ArtistGridConfig::default()
+        });
+
+        let renamed = renamed_by_hand("artist grid", &on_hand, "Mine", "Favourites").unwrap();
+        assert_eq!(renamed["by_hand"], json!("Favourites"));
+
+        assert_eq!(
+            renamed_by_hand("artist grid", &on_hand, "Other", "Favourites"),
+            None,
+            "a grid on another order"
+        );
+        assert_eq!(
+            renamed_by_hand(
+                "artist grid",
+                &saved(ArtistGridConfig::default()),
+                "Mine",
+                "Favourites"
+            ),
+            None,
+            "a grid on none"
+        );
+        assert_eq!(
+            renamed_by_hand("album grid", &on_hand, "Mine", "Favourites"),
+            None
+        );
     }
 }

@@ -538,12 +538,17 @@ impl TrackTable {
     }
 
     /// Keeps `order` for `kind`. Base order keeps nothing.
-    fn set_order(&mut self, kind: Kind, order: Order) {
+    fn keep_order(&mut self, kind: Kind, order: Order) {
         if order.is_base() {
             self.orders.remove(&kind);
         } else {
             self.orders.insert(kind, order);
         }
+    }
+
+    /// Keeps `order` for `kind` and sorts by it, which ends a sort by likeness.
+    fn set_order(&mut self, kind: Kind, order: Order) {
+        self.keep_order(kind, order);
         self.similar_desc = None;
         self.mark_sorts();
     }
@@ -3957,6 +3962,15 @@ impl LibraryPanel {
 
     /// Has the sort list hold the orders of what the list shows: its groups', or its
     /// tracks' when it shows none.
+    /// Shows the table under the orders its delegate holds, and has the layout saved.
+    fn order_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_order_control(cx);
+        self.refresh_view(cx);
+        cx.notify();
+        self.refresh_title_bar(cx);
+        self.request_layout_save(cx);
+    }
+
     fn sync_order_control(&mut self, cx: &mut Context<Self>) {
         let delegate = self.table.read(cx).delegate();
         let listed = delegate.listed();
@@ -4538,11 +4552,28 @@ impl Ordered for LibraryPanel {
             delegate.set_order(listed, order);
             table.refresh(cx);
         });
-        self.sync_order_control(cx);
-        self.refresh_view(cx);
-        cx.notify();
-        self.refresh_title_bar(cx);
-        self.request_layout_save(cx);
+        self.order_changed(cx);
+    }
+
+    fn keeps(&self, _: Kind, _: &App) -> bool {
+        true
+    }
+
+    fn keep_order(&mut self, kind: Kind, order: Order, cx: &mut Context<Self>) {
+        // An order for what the headings gather ends a sort by likeness, as picking one
+        // in the panel does. Any other is kept for when the table lists that kind.
+        let grouped = columns::grouping(self.headers, self.group_by).unwrap_or(Kind::Track);
+
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            if kind == grouped {
+                delegate.similar_desc = None;
+            }
+            delegate.keep_order(kind, order);
+            delegate.mark_sorts();
+            table.refresh(cx);
+        });
+        self.order_changed(cx);
     }
 
     fn order_shown(&self) -> bool {

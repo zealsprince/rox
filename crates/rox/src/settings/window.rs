@@ -273,6 +273,12 @@ enum Pending {
         label: SharedString,
         reach: crate::workspace::Reach,
     },
+    DeleteOrder {
+        kind: rox_library::order::Kind,
+        name: String,
+        /// An order by hand, which the panels on it stop following.
+        by_hand: bool,
+    },
 }
 
 impl Pending {
@@ -294,7 +300,8 @@ impl Pending {
             | Pending::RemoveAsset { .. }
             | Pending::DeleteDictionary(_)
             | Pending::DeleteModel(_)
-            | Pending::ApplyOrder { .. } => true,
+            | Pending::ApplyOrder { .. }
+            | Pending::DeleteOrder { .. } => true,
 
             Pending::EnablePlugin(card) => card.cautious(),
 
@@ -1312,6 +1319,7 @@ impl SettingsWindow {
 
         self.page = page;
         self.landing.set(None);
+        self.order_form.forget_reach();
         if !self.search_scoped {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -1904,6 +1912,11 @@ mod tests {
                 order: Default::default(),
                 label: "a".into(),
                 reach: Default::default(),
+            },
+            Pending::DeleteOrder {
+                kind: rox_library::order::Kind::Album,
+                name: "a".into(),
+                by_hand: false,
             },
         ] {
             assert!(pending.destructive());

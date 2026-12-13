@@ -987,7 +987,7 @@ order-kind-artists = Artisti
 order-kind-genres = Generi
 order-kind-years = Anni
 order-kind-composers = Compositori
-order-saved-intro = Un ordinamento salvato qui viene proposto in ogni elenco di ordinamento del suo tipo. Il pannello che lo prende ne tiene una copia propria, quindi modificare o eliminare un ordinamento salvato non cambia alcun pannello.
+order-saved-intro = Un ordinamento salvato qui viene proposto in ogni elenco di ordinamento del suo tipo. Il pannello che lo prende ne tiene una copia propria, quindi modificare o eliminare un ordinamento salvato non cambia alcun pannello. Un ordinamento a mano viene letto da qui da ogni pannello che lo segue, quindi una modifica si vede in tutti.
 order-saved-none = Nessun ordinamento salvato
 order-new = Nuovo ordinamento
 order-editing = Modifica di { $name }
@@ -998,10 +998,23 @@ order-descending = Decrescente
 order-name = Nome
 order-apply-all = Applica a tutti
 order-apply-title = Applicare "{ $order }" a tutti?
-order-apply-body = L'ordinamento viene scritto in ogni pannello con questo tipo di elenco, anche nei layout salvati. Gli ordinamenti che avevano quei pannelli non vengono conservati.
+order-apply-body = L'ordinamento viene scritto in ogni pannello che ha questo tipo di elenco, anche nei layout salvati. Un pannello Libreria tiene un ordinamento per ogni tipo di elenco che può mostrare, quindi lo ricevono tutti. Gli ordinamenti che quei pannelli avevano per questo tipo non vengono conservati.
 order-apply-kind = Elenco: { $kind }
 order-apply-open = Pannelli sullo schermo: { $count }
 order-apply-stored = Pannelli nei layout non aperti: { $count }
+order-apply-none = Nessun pannello sullo schermo o in un layout ha un elenco di questo tipo
+order-delete-body = Questo elimina l'ordinamento salvato e lascia ogni pannello com'è.
+order-delete-by-hand-body = Questo elimina l'ordinamento e i nomi che contiene. Ogni pannello che lo segue torna a ordinare per nome.
+order-by-hand = A mano
+order-by-fields = Per campi
+order-by-hand-names = { $count ->
+    [one] { $count } nome
+   *[other] { $count } nomi
+}
+order-by-hand-intro = Ordina un pannello Artisti con questo ordinamento, poi trascina un artista su un altro per metterlo in quel posto. Gli artisti senza posto seguono in ordine di nome.
+order-by-hand-hint = Trascina un artista su un altro per metterlo in quel posto
+order-by-hand-missing = Non presente nella libreria
+order-by-hand-take-out = Togli da "{ $order }"
 order-button = Pulsante di ordinamento
     .description = Mostra il pulsante di ordinamento nell'intestazione del pannello; l'ordinamento vale in ogni caso
 grid-letter-rail = Barra delle lettere

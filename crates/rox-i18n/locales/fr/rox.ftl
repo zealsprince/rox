@@ -995,7 +995,7 @@ order-kind-artists = Artistes
 order-kind-genres = Genres
 order-kind-years = Années
 order-kind-composers = Compositeurs
-order-saved-intro = Un tri enregistré ici est proposé dans toutes les listes de tri de son type. Le panneau qui le prend en garde sa propre copie : modifier ou supprimer un tri enregistré ne change aucun panneau.
+order-saved-intro = Un tri enregistré ici est proposé dans toutes les listes de tri de son type. Le panneau qui le prend en garde sa propre copie : modifier ou supprimer un tri enregistré ne change aucun panneau. Un tri à la main est lu ici par chaque panneau trié selon lui, donc une modification se voit dans tous.
 order-saved-none = Aucun tri enregistré
 order-new = Nouveau tri
 order-editing = Modification de { $name }
@@ -1006,10 +1006,23 @@ order-descending = Décroissant
 order-name = Nom
 order-apply-all = Appliquer à tous
 order-apply-title = Appliquer « { $order } » à tous ?
-order-apply-body = Le tri est écrit dans chaque panneau qui a ce type de liste, y compris dans les dispositions enregistrées. Les tris qu'avaient ces panneaux ne sont pas conservés.
+order-apply-body = Le tri est écrit dans chaque panneau qui a ce type de liste, y compris dans les dispositions enregistrées. Un panneau Bibliothèque garde un tri pour chaque type de liste qu'il peut afficher, donc chacun le reçoit. Les tris qu'avaient ces panneaux pour ce type ne sont pas conservés.
 order-apply-kind = Liste : { $kind }
 order-apply-open = Panneaux à l'écran : { $count }
 order-apply-stored = Panneaux dans les dispositions non ouvertes : { $count }
+order-apply-none = Aucun panneau à l'écran ni dans une disposition n'a de liste de ce type
+order-delete-body = Ceci supprime le tri enregistré et laisse chaque panneau tel quel.
+order-delete-by-hand-body = Ceci supprime le tri et les noms qu'il contient. Chaque panneau trié selon lui revient au tri par nom.
+order-by-hand = À la main
+order-by-fields = Par champs
+order-by-hand-names = { $count ->
+    [one] { $count } nom
+   *[other] { $count } noms
+}
+order-by-hand-intro = Trie un panneau Artistes selon ce tri, puis fais glisser un artiste sur un autre pour le mettre à cette place. Les artistes sans place suivent par ordre de nom.
+order-by-hand-hint = Fais glisser un artiste sur un autre pour le mettre à cette place
+order-by-hand-missing = Absent de la bibliothèque
+order-by-hand-take-out = Retirer de « { $order } »
 order-button = Bouton de tri
     .description = Afficher le bouton de tri dans l'en-tête du panneau ; le tri s'applique dans les deux cas
 grid-letter-rail = Rail de lettres

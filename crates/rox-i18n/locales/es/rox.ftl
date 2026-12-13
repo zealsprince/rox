@@ -994,7 +994,7 @@ order-kind-artists = Artistas
 order-kind-genres = Géneros
 order-kind-years = Años
 order-kind-composers = Compositores
-order-saved-intro = Un orden guardado aquí se ofrece en todas las listas de orden de su tipo. El panel que lo toma se queda con su propia copia, así que cambiar o eliminar un orden guardado no cambia ningún panel.
+order-saved-intro = Un orden guardado aquí se ofrece en todas las listas de orden de su tipo. El panel que lo toma se queda con su propia copia, así que cambiar o eliminar un orden guardado no cambia ningún panel. Un orden a mano lo lee de aquí cada panel ordenado por él, así que un cambio se ve en todos.
 order-saved-none = No hay órdenes guardados
 order-new = Orden nuevo
 order-editing = Editando { $name }
@@ -1005,10 +1005,23 @@ order-descending = Descendente
 order-name = Nombre
 order-apply-all = Aplicar a todos
 order-apply-title = ¿Aplicar "{ $order }" a todos?
-order-apply-body = El orden se escribe en cada panel con este tipo de lista, también en las disposiciones guardadas. Los órdenes que tenían esos paneles no se conservan.
+order-apply-body = El orden se escribe en cada panel que tiene este tipo de lista, también en las disposiciones guardadas. Un panel Biblioteca guarda un orden para cada tipo de lista que puede mostrar, así que todos lo reciben. Los órdenes que esos paneles tenían para este tipo no se conservan.
 order-apply-kind = Lista: { $kind }
 order-apply-open = Paneles en pantalla: { $count }
 order-apply-stored = Paneles en disposiciones que no están abiertas: { $count }
+order-apply-none = Ningún panel en pantalla ni en una disposición tiene una lista de este tipo
+order-delete-body = Esto elimina el orden guardado y deja cada panel como está.
+order-delete-by-hand-body = Esto elimina el orden y los nombres que contiene. Cada panel ordenado por él vuelve a ordenarse por nombre.
+order-by-hand = A mano
+order-by-fields = Por campos
+order-by-hand-names = { $count ->
+    [one] { $count } nombre
+   *[other] { $count } nombres
+}
+order-by-hand-intro = Ordena un panel Artistas por este orden y luego arrastra un artista sobre otro para ponerlo en ese lugar. Los artistas sin lugar siguen por orden de nombre.
+order-by-hand-hint = Arrastra un artista sobre otro para ponerlo en ese lugar
+order-by-hand-missing = No está en la biblioteca
+order-by-hand-take-out = Quitar de "{ $order }"
 order-button = Botón de orden
     .description = Muestra el botón de orden en la cabecera del panel; el orden se aplica igualmente
 grid-letter-rail = Barra de letras

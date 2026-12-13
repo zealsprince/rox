@@ -320,9 +320,10 @@ keeps each group whole becomes that kind's order, and any other column becomes t
 tracks' order with the headings off.
 
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
-Orders label. A saved order is a name, a kind and a list of sorts, kept in `saved_orders`
-in settings.json (`rox_core::settings::orders`). Picking one copies its sorts into the
-panel's config, which holds no name. The button shows a saved order's name while the
+Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
+by hand, a list of names, kept in `saved_orders` in settings.json
+(`rox_core::settings::orders`). Picking one made of sorts copies them into the panel's
+config, which holds no name. The button shows a saved order's name while the
 panel's order runs the same sorts (`orders::name_of`), and the order's keys otherwise.
 Picking the saved row in use takes the order again as it was saved, with no turn. The
 arrow of the order in use is on the saved row while the panel runs a saved order's sorts,
@@ -332,22 +333,61 @@ While the keyboard is off the rows of orders the preview is of the order in use.
 preview shows where the window is at least as wide as the list drew and the preview
 together.
 
+An order by hand puts artists in a sequence of the user's own. It is a saved order of the
+Artists kind (`orders::hand_ordered`) whose `by_hand` is the artists' names in that
+sequence. An artist grid on one holds the order's name in `by_hand` in its config, beside
+a base `order`, and reads the names from settings each time it builds its tiles
+(`Units::sort_by_hand`). The artists the names place come first, in the names' sequence,
+and every other artist follows in name order. Names compare folded, so case and accents
+don't count. A grid whose order by hand isn't saved shows name order and writes no
+`by_hand` again. `orders::SavedChanged` is the global every grid on an order by hand
+watches, so a change made in one grid or in settings shows in the others.
+
+In a grid on an order by hand a drag that starts on a tile moves that artist
+(`ArtistGridPanel::place`). Dropped on a placed tile it goes in front of it, and dropped on
+an unplaced tile or on the grid's empty area it goes after the last placed one. A drag
+that starts between tiles scrolls the grid. A placed tile shows its number, and its menu
+has an entry that takes it out of the order. The grid has no letter rail while it's on
+one. The grid's list has a By Hand row under the kind's own orders while no order by hand
+is saved: picking it saves an empty one (`orders::save_by_hand`) and puts the grid on it.
+A saved one is a row under Saved Orders, marked with the move icon when it's in use, and
+the button shows its name beside that icon. It runs one way, so Left and Right do nothing
+on its row. The preview of its row is the names it places and then the artists after
+them (`order::preview_by_hand`). Only the artist grid offers these rows
+(`OrderControl::offering_by_hand`).
+
 Settings > Library has the Saved Orders section
 (`crates/rox/src/settings/window/saved_orders.rs`): the saved orders, and a builder that
 holds a kind, that kind's keys in turn with a direction on each, the first rows of the
 library under those keys, and a name. The keys are edited in the arrange editor under its
 own captions (`arrange_editor_captioned`). Start From loads one of the kind's own orders.
+Save stores the order and empties the builder for a new one of the same kind. A saved
+order's pencil loads it into the builder, where Save writes it back under the name in the
+box and Done leaves it as it was. Its delete button asks first (`Pending::DeleteOrder`),
+and Enter in that confirm is Cancel.
 
-Apply to All writes the builder's order into every panel that lists the builder's kind
-(`workspace::order_all`). The open panels in every window take it through
+A new Artists order is built By Fields or By Hand. By Hand saves a name with no artists
+in it. The builder on a saved order by hand lists its names in sequence, each with a
+remove button and a tag when no artist in the library has that name. Dragging a name onto
+another moves it there. Those changes are written as they're made
+(`orders::edit_by_hand`), and Save is for the order's name. Saving it under a new name
+renames it in the open grids and in the live look's saved layouts and working copies
+(`workspace::rename_by_hand`). Other saved workspaces keep the old name.
+
+Apply to All writes the builder's order into every panel that keeps an order for the
+builder's kind (`workspace::order_all`). The open panels in every window take it through
 `order::set_all`, which reaches each panel that called `order::enlist` when it was built.
 The panels in the live look's saved layouts take it in their saved dumps and in the
 working copies the look holds (`rox_panels::orders::reordered`, which reads and writes a
-saved config the way the panel does). No working copy is made. A table is of the kind its
-list shows: its grouping's with headings on, tracks with them off. The confirm gives two
+saved config the way the panel does). No working copy is made. A grid keeps an order for
+its own kind. A table keeps one for every kind in `orders`, so every table takes the
+order, whatever its list shows (`Ordered::keep_order`). A table sorted by likeness to a
+track goes back to its groups only when the order written is for the kind it's showing.
+An artist grid on an order by hand goes onto the order written. The confirm gives two
 counts from `workspace::order_reach`: the open panels, and the panels in layouts no
-window is on, read from a layout's working copy where it has one. Other saved workspaces
-are not written.
+window is on, read from a layout's working copy where it has one. With both at zero the
+button is inert and its tooltip says why. Other saved workspaces are not written. Apply
+to All isn't offered for an order by hand.
 
 The Sorting section of a panel's Behavior page has a Saved Orders button on its header
 row, which opens Settings > Library at that section (`panel_settings::open_app_section`),

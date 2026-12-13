@@ -9,7 +9,7 @@ use gpui_component::popover::Popover;
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_library::order::{Cut, Kind, Order, Sort, Value, choices, head_rows};
+use rox_library::order::{Cut, Kind, Order, Shown, Sort, Value, choices, head_rows};
 use rox_library::projection::SortKey;
 use rox_panel_kit::ui::{Query, Rows, Section, menu_button, small_button};
 use rox_services::catalog::Library;
@@ -37,6 +37,9 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 const ROW_H: Pixels = px(22.);
+
+/// What stands where an order's arrow does for an order by hand, which runs one way.
+pub const BY_HAND_ICON: &str = icons::MOVE;
 
 const LIST_MIN_W: Pixels = px(220.);
 const PREVIEW_W: Pixels = px(280.);
@@ -103,6 +106,30 @@ pub trait Ordered: PanelSettings {
         None
     }
 
+    /// The saved order by hand the panel is on, by its name, while one of that name is
+    /// saved. A panel on one lists what it lists in the order the saved names run.
+    fn by_hand(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    /// Goes onto the order by hand saved as `name`. A panel that lists nothing by hand
+    /// ignores it.
+    fn set_by_hand(&mut self, _name: String, _cx: &mut Context<Self>) {}
+
+    /// The saved order by hand called `from` goes by `to`. A panel on it stays on it.
+    fn by_hand_renamed(&mut self, _from: &str, _to: &str, _cx: &mut Context<Self>) {}
+
+    /// Whether the panel holds an order for lists of `kind`. A panel with one list holds
+    /// the order of what that list shows.
+    fn keeps(&self, kind: Kind, cx: &App) -> bool {
+        self.order_control().read(cx).kind() == kind
+    }
+
+    /// Keeps `order` for its lists of `kind`, and sorts by it where one is showing.
+    fn keep_order(&mut self, _kind: Kind, order: Order, cx: &mut Context<Self>) {
+        self.set_order(order, cx);
+    }
+
     /// The button that names the order and opens the list of them.
     fn order_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.order_shown()
@@ -126,9 +153,10 @@ pub trait Ordered: PanelSettings {
     fn pick_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let order = self.order(cx);
         let group = self.grouping(cx);
-        self.order_control()
-            .clone()
-            .update(cx, |control, cx| control.open(&order, group, window, cx));
+        let by_hand = self.by_hand(cx);
+        self.order_control().clone().update(cx, |control, cx| {
+            control.open(&order, group, by_hand, window, cx)
+        });
         cx.notify();
     }
 }
@@ -215,9 +243,11 @@ pub fn by_listens(order: &Order) -> bool {
 trait Reach {
     fn open(&self) -> bool;
 
-    fn lists(&self, cx: &App) -> Option<Kind>;
+    fn keeps(&self, kind: Kind, cx: &App) -> bool;
 
-    fn take(&self, order: &Order, cx: &mut App);
+    fn take(&self, kind: Kind, order: &Order, cx: &mut App);
+
+    fn renamed(&self, from: &str, to: &str, cx: &mut App);
 }
 
 impl<P: Ordered> Reach for WeakEntity<P> {
@@ -225,12 +255,18 @@ impl<P: Ordered> Reach for WeakEntity<P> {
         self.is_upgradable()
     }
 
-    fn lists(&self, cx: &App) -> Option<Kind> {
-        Some(self.upgrade()?.read(cx).order_control().read(cx).kind())
+    fn keeps(&self, kind: Kind, cx: &App) -> bool {
+        self.upgrade()
+            .is_some_and(|panel| panel.read(cx).keeps(kind, cx))
     }
 
-    fn take(&self, order: &Order, cx: &mut App) {
-        self.update(cx, |panel, cx| panel.set_order(order.clone(), cx))
+    fn take(&self, kind: Kind, order: &Order, cx: &mut App) {
+        self.update(cx, |panel, cx| panel.keep_order(kind, order.clone(), cx))
+            .ok();
+    }
+
+    fn renamed(&self, from: &str, to: &str, cx: &mut App) {
+        self.update(cx, |panel, cx| panel.by_hand_renamed(from, to, cx))
             .ok();
     }
 }
@@ -240,7 +276,7 @@ struct Reached(Vec<Box<dyn Reach>>);
 
 impl Global for Reached {}
 
-/// Puts the panel within reach of [`listing`] and [`set_all`]. A panel that sorts calls
+/// Puts the panel within reach of [`keeping`] and [`set_all`]. A panel that sorts calls
 /// this as it is built. The panels closed since the last call are forgotten here.
 pub fn enlist<P: Ordered>(cx: &mut Context<P>) {
     let panel = cx.weak_entity();
@@ -250,33 +286,48 @@ pub fn enlist<P: Ordered>(cx: &mut Context<P>) {
     reached.push(Box::new(panel));
 }
 
-/// Runs `visit` over the open panels that list `kind`, and returns how many there are.
-fn each_listing(kind: Kind, cx: &mut App, mut visit: impl FnMut(&dyn Reach, &mut App)) -> usize {
+/// Runs `visit` over every open panel within reach.
+fn each_reached(cx: &mut App, mut visit: impl FnMut(&dyn Reach, &mut App)) {
     let reached = std::mem::take(&mut cx.default_global::<Reached>().0);
 
-    let mut count = 0;
     for reach in &reached {
-        if reach.lists(cx) == Some(kind) {
-            visit(reach.as_ref(), cx);
-            count += 1;
-        }
+        visit(reach.as_ref(), cx);
     }
 
     // A panel built by a visit enlisted itself in the emptied list.
     let built = std::mem::replace(&mut cx.default_global::<Reached>().0, reached);
     cx.default_global::<Reached>().0.extend(built);
+}
+
+/// Runs `visit` over the open panels that hold an order for lists of `kind`, and returns
+/// how many there are.
+fn each_keeping(kind: Kind, cx: &mut App, mut visit: impl FnMut(&dyn Reach, &mut App)) -> usize {
+    let mut count = 0;
+
+    each_reached(cx, |reach, cx| {
+        if reach.keeps(kind, cx) {
+            visit(reach, cx);
+            count += 1;
+        }
+    });
 
     count
 }
 
-/// How many open panels list `kind`, in every window.
-pub fn listing(kind: Kind, cx: &mut App) -> usize {
-    each_listing(kind, cx, |_, _| {})
+/// Tells every open panel that the saved order by hand called `from` goes by `to`.
+pub fn rename_by_hand(from: &str, to: &str, cx: &mut App) {
+    each_reached(cx, |reach, cx| reach.renamed(from, to, cx));
 }
 
-/// Has every open panel that lists `kind` take `order`, in every window. How many did.
+/// How many open panels hold an order for lists of `kind`, in every window.
+pub fn keeping(kind: Kind, cx: &mut App) -> usize {
+    each_keeping(kind, cx, |_, _| {})
+}
+
+/// Has every open panel that holds an order for lists of `kind` keep `order`, in every
+/// window. How many did.
 pub fn set_all(kind: Kind, order: &Order, cx: &mut App) -> usize {
-    each_listing(kind, cx, |reach, cx| reach.take(order, cx))
+    each_keeping(kind, cx, |reach, cx| reach.take(kind, order, cx))
 }
 
 /// A key the open list takes.
@@ -330,16 +381,27 @@ pub enum Block {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picked {
     Order(Order),
+    /// The saved order by hand of this name.
+    ByHand(String),
+    /// An order by hand, where none is saved for the kind. Picking it saves one.
+    NewByHand,
     Group(Option<Kind>),
     Settings,
 }
 
 /// The open list: which kind's orders it holds and where the keyboard is. The saved orders
 /// of the kind are rows under its own.
+///
+/// A list that offers orders by hand has one more row after the kind's own while no order
+/// by hand is saved, which saves the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picker {
     kind: Kind,
     saved: Vec<SavedOrder>,
+    /// Whether the panel can go onto an order by hand.
+    hands: bool,
+    /// The saved order by hand the panel is on.
+    on_hand: Option<String>,
     cursor: usize,
     /// The keyboard's place on the row of groupings, in a list that has the row.
     group: Option<usize>,
@@ -354,6 +416,8 @@ impl Picker {
         Self {
             kind,
             saved: Vec::new(),
+            hands: false,
+            on_hand: None,
             cursor: order.choice(kind).unwrap_or(0),
             group: group.map(|group| GROUPS.iter().position(|g| *g == group).unwrap_or(0)),
             foot: false,
@@ -373,34 +437,63 @@ impl Picker {
         self
     }
 
+    /// Offers orders by hand, `on` being the saved one the panel is on. `order` is the
+    /// panel's otherwise.
+    pub fn by_hand(mut self, on: Option<String>, order: &Order) -> Self {
+        self.hands = true;
+        self.on_hand = on;
+        self.cursor = self.row_of(order);
+        self
+    }
+
     pub fn saved(&self) -> &[SavedOrder] {
         &self.saved
     }
 
+    /// The row that saves the kind's first order by hand, in a list that has it.
+    pub fn new_by_hand_row(&self) -> Option<usize> {
+        let offered = self.hands && self.saved.iter().all(|saved| saved.by_hand.is_none());
+
+        offered.then(|| choices(self.kind).len())
+    }
+
+    /// The row the first saved order is on.
+    pub fn first_saved_row(&self) -> usize {
+        choices(self.kind).len() + usize::from(self.new_by_hand_row().is_some())
+    }
+
     fn rows(&self) -> usize {
-        choices(self.kind).len() + self.saved.len()
+        self.first_saved_row() + self.saved.len()
     }
 
     /// The saved order on `row`.
     fn saved_at(&self, row: usize) -> Option<&SavedOrder> {
-        self.saved.get(row.checked_sub(choices(self.kind).len())?)
+        self.saved.get(row.checked_sub(self.first_saved_row())?)
     }
 
-    /// The row `order` is: the saved order whose sorts it runs, or the choice its keys are.
+    /// The row the panel's order is: the order by hand it is on, or the saved order whose
+    /// sorts `order` runs, or the choice its keys are.
     fn row_of(&self, order: &Order) -> usize {
         self.saved_row(order)
             .or(order.choice(self.kind))
             .unwrap_or(0)
     }
 
-    /// The row a saved order whose sorts `order` runs is on.
+    /// The row of the saved order the panel is on: the one by hand, or the one whose sorts
+    /// `order` runs.
     pub fn saved_row(&self, order: &Order) -> Option<usize> {
-        let at = self
-            .saved
-            .iter()
-            .position(|saved| saved.is(self.kind, order))?;
+        let at = self.saved.iter().position(|saved| match &self.on_hand {
+            Some(name) => saved.by_hand.is_some() && saved.name == *name,
 
-        Some(choices(self.kind).len() + at)
+            None => saved.is(self.kind, order),
+        })?;
+
+        Some(self.first_saved_row() + at)
+    }
+
+    /// The choice the panel's order is, which no panel on an order by hand has.
+    pub fn choice_row(&self, order: &Order) -> Option<usize> {
+        order.choice(self.kind).filter(|_| self.on_hand.is_none())
     }
 
     pub fn cursor(&self) -> usize {
@@ -431,6 +524,14 @@ impl Picker {
     fn relist(&mut self, kind: Kind, saved: Vec<SavedOrder>, order: &Order) {
         self.kind = kind;
         self.saved = saved;
+        self.cursor = self.row_of(order);
+    }
+
+    /// Takes the saved orders as they are after one was saved, the panel being on the
+    /// order by hand `on`.
+    fn resaved(&mut self, saved: Vec<SavedOrder>, on: Option<String>, order: &Order) {
+        self.saved = saved;
+        self.on_hand = on;
         self.cursor = self.row_of(order);
     }
 
@@ -511,9 +612,12 @@ impl Picker {
 
             Press::Last => self.cursor = last,
 
+            // An order by hand runs one way.
+            Press::Left | Press::Right if self.on_hand.is_some() => {}
+
             Press::Left | Press::Right => return Some(Picked::Order(self.flipped(order))),
 
-            Press::Apply => return self.pick(self.cursor, order).map(Picked::Order),
+            Press::Apply => return self.pick(self.cursor, order),
 
             Press::Next | Press::Previous => {}
         }
@@ -549,7 +653,7 @@ impl Picker {
             return saved.sorts.clone();
         }
 
-        let on_it = order.choice(self.kind) == Some(self.cursor);
+        let on_it = self.choice_row(order) == Some(self.cursor);
 
         let pointed = match choices(self.kind).get(self.cursor) {
             Some(choice) if !on_it => Order::of(choice),
@@ -581,26 +685,60 @@ impl Picker {
         true
     }
 
-    /// Picking a row takes its order. Picking the row `order` already is turns it round,
-    /// except on a saved order, which is taken as it was saved every time.
-    pub fn pick(&mut self, row: usize, order: &Order) -> Option<Order> {
-        if let Some(saved) = self.saved_at(row) {
-            let sorts = saved.sorts.clone();
-            self.cursor = row;
-            self.block = Block::Orders;
+    /// The names the row under the cursor puts first, on a row that is an order by hand.
+    /// Off the rows of orders it is the names of the one the panel is on.
+    pub fn pointed_by_hand(&self) -> Option<Vec<String>> {
+        if self.block != Block::Orders {
+            let on = self.on_hand.as_ref()?;
 
-            return Some(sorts.settled(self.kind));
+            return self
+                .saved
+                .iter()
+                .find(|saved| saved.name == *on)
+                .and_then(|saved| saved.by_hand.clone());
         }
 
-        let choice = choices(self.kind).get(row)?;
+        if self.new_by_hand_row() == Some(self.cursor) {
+            return Some(Vec::new());
+        }
+
+        self.saved_at(self.cursor)?.by_hand.clone()
+    }
+
+    /// Picking a row takes its order. Picking the row `order` already is turns it round,
+    /// except on a saved order, which is taken as it was saved every time.
+    pub fn pick(&mut self, row: usize, order: &Order) -> Option<Picked> {
+        if row >= self.rows() {
+            return None;
+        }
+
+        let was_on_hand = self.on_hand.take();
         self.cursor = row;
         self.block = Block::Orders;
 
-        if order.choice(self.kind) == Some(row) {
-            Some(self.flipped(order))
-        } else {
-            Some(Order::of(choice).settled(self.kind))
+        if self.new_by_hand_row() == Some(row) {
+            return Some(Picked::NewByHand);
         }
+
+        if let Some(saved) = self.saved_at(row) {
+            if saved.by_hand.is_some() {
+                let name = saved.name.clone();
+                self.on_hand = Some(name.clone());
+
+                return Some(Picked::ByHand(name));
+            }
+
+            return Some(Picked::Order(saved.sorts.clone().settled(self.kind)));
+        }
+
+        let choice = choices(self.kind).get(row)?;
+        let turned = was_on_hand.is_none() && order.choice(self.kind) == Some(row);
+
+        Some(Picked::Order(if turned {
+            self.flipped(order)
+        } else {
+            Order::of(choice).settled(self.kind)
+        }))
     }
 
     /// Picking a grouping puts the keyboard on it.
@@ -616,6 +754,8 @@ impl Picker {
 pub struct OrderControl {
     kind: Kind,
     cut: Option<Cut>,
+    /// Whether the panel can go onto an order by hand, which its list then offers.
+    hands: bool,
     library: Entity<Library>,
     focus: FocusHandle,
     picker: Picker,
@@ -646,6 +786,7 @@ impl OrderControl {
         Self {
             kind,
             cut,
+            hands: false,
             library,
             focus: cx.focus_handle(),
             picker: Picker::new(kind, &Order::default(), None),
@@ -656,19 +797,40 @@ impl OrderControl {
         }
     }
 
+    /// Has the list offer the saved orders by hand, for a panel that can go onto one.
+    pub fn offering_by_hand(mut self) -> Self {
+        self.hands = true;
+        self
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    /// The saved orders the list offers: those of its kind, the ones by hand among them
+    /// only for a panel that can go onto one.
+    fn saved(&self) -> Vec<SavedOrder> {
+        let mut saved = orders::saved_of(self.kind);
+        saved.retain(|saved| self.hands || saved.by_hand.is_none());
+
+        saved
     }
 
     /// Lists another kind's orders, `order` being the panel's order for it.
     pub fn relist(&mut self, kind: Kind, cut: Option<Cut>, order: &Order, cx: &mut Context<Self>) {
         self.kind = kind;
         self.cut = cut;
-        self.picker.relist(kind, orders::saved_of(kind), order);
+        self.picker.relist(kind, self.saved(), order);
 
         if self.open.is_some() {
             self.refresh(order, cx);
         }
+    }
+
+    /// Reads the saved orders again, the panel having gone onto the order by hand `on`.
+    fn resaved(&mut self, on: Option<String>, order: &Order, cx: &mut Context<Self>) {
+        self.picker.resaved(self.saved(), on, order);
+        self.refresh(order, cx);
     }
 
     // The popover moves focus only when its trigger is clicked. Opened by a key, the list
@@ -677,6 +839,7 @@ impl OrderControl {
         &mut self,
         order: &Order,
         group: Option<Option<Kind>>,
+        by_hand: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -685,7 +848,7 @@ impl OrderControl {
         }
 
         self.return_to = window.focused(cx);
-        self.opened(Site::Panel, order, group, cx);
+        self.opened(Site::Panel, order, group, by_hand, cx);
         self.focus.focus(window);
     }
 
@@ -694,10 +857,15 @@ impl OrderControl {
         site: Site,
         order: &Order,
         group: Option<Option<Kind>>,
+        by_hand: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let picker =
-            Picker::new(self.kind, order, group).with_saved(orders::saved_of(self.kind), order);
+        let picker = Picker::new(self.kind, order, group).with_saved(self.saved(), order);
+        let picker = match self.hands {
+            true => picker.by_hand(by_hand, order),
+
+            false => picker,
+        };
 
         self.open = Some(site);
         self.picker = match site {
@@ -742,11 +910,32 @@ impl OrderControl {
     }
 
     fn refresh(&mut self, order: &Order, cx: &mut Context<Self>) {
-        let pointed = self.picker.pointed(order);
         let count = self.picker.lines().max(PREVIEW_ROWS);
+        let library = self.library.read(cx);
 
-        self.preview = preview(self.cut, &pointed, count, self.library.read(cx));
+        self.preview = match self.picker.pointed_by_hand() {
+            Some(names) => preview_by_hand(self.cut, &names, count, library),
+
+            None => preview(self.cut, &self.picker.pointed(order), count, library),
+        };
     }
+}
+
+/// The first `count` units of `cut` in the order by hand `names` puts them in.
+pub fn preview_by_hand(
+    cut: Option<Cut>,
+    names: &[String],
+    count: usize,
+    library: &Library,
+) -> Vec<PreviewRow> {
+    let (Some(projection), Some(cut)) = (library.projection(), cut) else {
+        return Vec::new();
+    };
+    let Some(units) = library.units(cut) else {
+        return Vec::new();
+    };
+
+    preview_rows(units.head_by_hand(projection, names, count))
 }
 
 /// The first `count` things of the library under `order`: units of `cut`, or tracks with
@@ -771,6 +960,10 @@ pub fn preview(
         None => head_rows(projection, &library.order(), order, count),
     };
 
+    preview_rows(shown)
+}
+
+fn preview_rows(shown: Vec<Shown>) -> Vec<PreviewRow> {
     shown
         .into_iter()
         .map(|shown| PreviewRow {
@@ -980,6 +1173,7 @@ fn list<P: Ordered>(
     let order = panel.order(cx);
     let group = panel.grouping(cx);
     let outside = panel.sort_outside(cx);
+    let by_hand = panel.by_hand(cx);
     let host = cx.entity().downgrade();
     let view = window.current_view();
 
@@ -997,6 +1191,20 @@ fn list<P: Ordered>(
                 Some(Picked::Order(next)) => {
                     control.update(cx, |control, cx| control.refresh(&next, cx));
                     host.update(cx, |panel, cx| panel.set_order(next, cx)).ok();
+                }
+
+                Some(Picked::ByHand(name)) => {
+                    host.update(cx, |panel, cx| panel.set_by_hand(name, cx))
+                        .ok();
+                }
+
+                Some(Picked::NewByHand) => {
+                    let name = orders::save_by_hand(kind, &rox_i18n::t!("order-by-hand"), cx);
+                    host.update(cx, |panel, cx| panel.set_by_hand(name.clone(), cx))
+                        .ok();
+                    control.update(cx, |control, cx| {
+                        control.resaved(Some(name), &Order::default(), cx)
+                    });
                 }
 
                 Some(Picked::Group(group)) => {
@@ -1026,10 +1234,11 @@ fn list<P: Ordered>(
         .on_open_change({
             let control = control.clone();
             let order = order.clone();
+            let by_hand = by_hand.clone();
             move |open, window, cx| {
                 control.update(cx, |control, cx| {
                     if *open {
-                        control.opened(site, &order, group, cx);
+                        control.opened(site, &order, group, by_hand.clone(), cx);
                     } else {
                         control.closed(window);
                     }
@@ -1038,10 +1247,12 @@ fn list<P: Ordered>(
             }
         });
     let popover = if button {
-        let (label, icon) = match &outside {
-            Some((name, descending)) => (name.clone(), arrow_for(*descending)),
+        let (label, icon) = match (&outside, &by_hand) {
+            (Some((name, descending)), _) => (name.clone(), arrow_for(*descending)),
 
-            None => (order_label(kind, cut, &order), arrow(leading)),
+            (None, Some(name)) => (name.clone().into(), BY_HAND_ICON),
+
+            (None, None) => (order_label(kind, cut, &order), arrow(leading)),
         };
 
         popover.trigger(menu_button("order-trigger", label, icon))
@@ -1057,10 +1268,13 @@ fn list<P: Ordered>(
             let block = state.picker.block();
             let group_cursor = state.picker.group_cursor();
             let picked_saved = state.picker.saved_row(&order).filter(|_| !outside);
-            let picked = order
-                .choice(kind)
+            let picked = state
+                .picker
+                .choice_row(&order)
                 .filter(|_| !outside && picked_saved.is_none());
             let saved = state.picker.saved().to_vec();
+            let new_by_hand = state.picker.new_by_hand_row();
+            let first_saved = state.picker.first_saved_row();
 
             let list_w = state.list_w.unwrap_or(LIST_MIN_W);
             let fits = window.viewport_size().width >= list_w + PREVIEW_W;
@@ -1096,15 +1310,15 @@ fn list<P: Ordered>(
                     .child(div().flex().flex_row().gap(px(2.)).children(segments))
             });
 
-            let order_row = |row: usize, label: SharedString, in_use: bool| {
+            let order_row = |row: usize, label: SharedString, mark: Option<&'static str>| {
                 let pick = {
                     let control = control.clone();
                     let order = order.clone();
                     let apply = apply.clone();
                     move |cx: &mut App| {
-                        let next =
+                        let picked =
                             control.update(cx, |control, _| control.picker.pick(row, &order));
-                        apply(next.map(Picked::Order), cx);
+                        apply(picked, cx);
                     }
                 };
                 let point = {
@@ -1117,19 +1331,14 @@ fn list<P: Ordered>(
                     }
                 };
 
-                list_row(
-                    label,
-                    in_use.then(|| arrow(leading)),
-                    block == Block::Orders && row == cursor,
-                )
-                .on_mouse_move(move |_, _, cx| point(cx))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    pick(cx);
-                })
+                list_row(label, mark, block == Block::Orders && row == cursor)
+                    .on_mouse_move(move |_, _, cx| point(cx))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        pick(cx);
+                    })
             };
 
-            let built_in = choices(kind).len();
             let rows: Vec<gpui::Div> = choices(kind)
                 .iter()
                 .enumerate()
@@ -1137,18 +1346,24 @@ fn list<P: Ordered>(
                     order_row(
                         row,
                         keys_label(kind, cut, choice.keys.iter().copied()),
-                        picked == Some(row),
+                        (picked == Some(row)).then(|| arrow(leading)),
                     )
                 })
+                .chain(new_by_hand.map(|row| order_row(row, rox_i18n::t!("order-by-hand"), None)))
                 .collect();
 
             let saved_rows: Vec<gpui::Div> = saved
                 .iter()
                 .enumerate()
                 .map(|(at, saved)| {
-                    let row = built_in + at;
+                    let row = first_saved + at;
+                    let mark = (picked_saved == Some(row)).then(|| match saved.by_hand {
+                        Some(_) => BY_HAND_ICON,
 
-                    order_row(row, saved.name.clone().into(), picked_saved == Some(row))
+                        None => arrow(leading),
+                    });
+
+                    order_row(row, saved.name.clone().into(), mark)
                 })
                 .collect();
             let saved_block = (!saved_rows.is_empty()).then(|| {
@@ -1451,11 +1666,11 @@ mod tests {
         order = order_of(picker.press(Press::Apply, &order));
         assert_eq!(order, by(SortKey::Year, true));
 
-        order = picker.pick(4, &order).unwrap();
+        order = order_of(picker.pick(4, &order));
         assert_eq!(order, by(SortKey::Added, true), "newest first on a pick");
         assert_eq!(picker.cursor(), 4);
 
-        order = picker.pick(4, &order).unwrap();
+        order = order_of(picker.pick(4, &order));
         assert_eq!(order, by(SortKey::Added, false));
 
         assert_eq!(picker.pick(99, &order), None);
@@ -1465,13 +1680,13 @@ mod tests {
     fn the_first_row_is_base_order_and_turns_round_and_back() {
         let mut picker = Picker::new(Kind::Album, &by(SortKey::Plays, true), None);
 
-        let order = picker.pick(0, &by(SortKey::Plays, true)).unwrap();
+        let order = order_of(picker.pick(0, &by(SortKey::Plays, true)));
         assert!(order.is_base(), "the first row ascending is base order");
 
-        let order = picker.pick(0, &order).unwrap();
+        let order = order_of(picker.pick(0, &order));
         assert_eq!(order, by(SortKey::AlbumArtist, true));
 
-        let order = picker.pick(0, &order).unwrap();
+        let order = order_of(picker.pick(0, &order));
         assert!(order.is_base());
     }
 
@@ -1694,11 +1909,7 @@ mod tests {
     }
 
     fn saved_order(name: &str, sorts: Order) -> SavedOrder {
-        SavedOrder {
-            name: name.into(),
-            kind: Kind::Album,
-            sorts,
-        }
+        SavedOrder::sorted(name, Kind::Album, sorts)
     }
 
     fn two_saved() -> Vec<SavedOrder> {
@@ -1764,9 +1975,9 @@ mod tests {
         let mut picker =
             Picker::new(Kind::Album, &Order::default(), None).with_saved(saved, &Order::default());
 
-        let picked = picker.pick(built_in, &Order::default()).unwrap();
+        let picked = order_of(picker.pick(built_in, &Order::default()));
         assert_eq!(picked, newest);
-        assert_eq!(picker.pick(built_in, &picked).unwrap(), newest, "no turn");
+        assert_eq!(order_of(picker.pick(built_in, &picked)), newest, "no turn");
 
         let opened = Picker::new(Kind::Album, &newest, None).with_saved(two_saved(), &newest);
         assert_eq!(opened.cursor(), built_in, "on the saved order in use");
@@ -1778,6 +1989,98 @@ mod tests {
             on_both.cursor(),
             built_in + 1,
             "a saved order comes before the choice of the same keys"
+        );
+    }
+
+    fn artist_orders() -> Vec<SavedOrder> {
+        vec![
+            SavedOrder::sorted("Busiest", Kind::Artist, by(SortKey::Tracks, true)),
+            SavedOrder::by_hand("Mine", Kind::Artist, vec!["Beta".into(), "Alpha".into()]),
+        ]
+    }
+
+    #[test]
+    fn an_order_by_hand_is_a_saved_row_that_runs_one_way() {
+        let base = Order::default();
+        let built_in = choices(Kind::Artist).len();
+        let mut picker = Picker::new(Kind::Artist, &base, None)
+            .with_saved(artist_orders(), &base)
+            .by_hand(None, &base);
+
+        assert_eq!(picker.new_by_hand_row(), None, "one is saved");
+        assert_eq!(picker.cursor(), 0);
+        assert_eq!(picker.choice_row(&base), Some(0));
+        assert_eq!(picker.pointed_by_hand(), None);
+
+        assert_eq!(
+            picker.pick(built_in + 1, &base),
+            Some(Picked::ByHand("Mine".into()))
+        );
+        assert_eq!(picker.saved_row(&base), Some(built_in + 1));
+        assert_eq!(
+            picker.choice_row(&base),
+            None,
+            "the first choice is not in use under it"
+        );
+        assert_eq!(
+            picker.pointed_by_hand(),
+            Some(vec!["Beta".to_string(), "Alpha".to_string()])
+        );
+        assert_eq!(picker.press(Press::Left, &base), None, "nothing to turn");
+        assert_eq!(
+            picker.press(Press::Apply, &base),
+            Some(Picked::ByHand("Mine".into()))
+        );
+
+        assert_eq!(
+            order_of(picker.pick(0, &base)),
+            base,
+            "the first choice is taken as it is, with no turn"
+        );
+        assert_eq!(picker.saved_row(&base), None);
+        assert_eq!(picker.choice_row(&base), Some(0));
+
+        let opened = Picker::new(Kind::Artist, &base, None)
+            .with_saved(artist_orders(), &base)
+            .by_hand(Some("Mine".into()), &base);
+        assert_eq!(opened.cursor(), built_in + 1, "on the order by hand in use");
+    }
+
+    #[test]
+    fn a_list_with_no_order_by_hand_saved_has_a_row_that_saves_one() {
+        let base = Order::default();
+        let built_in = choices(Kind::Artist).len();
+        let sorted = vec![artist_orders().remove(0)];
+        let mut picker = Picker::new(Kind::Artist, &base, None)
+            .with_saved(sorted.clone(), &base)
+            .by_hand(None, &base);
+
+        assert_eq!(picker.new_by_hand_row(), Some(built_in));
+        assert_eq!(picker.first_saved_row(), built_in + 1);
+        assert_eq!(
+            order_of(picker.pick(built_in + 1, &base)),
+            by(SortKey::Tracks, true),
+            "the saved orders follow the row"
+        );
+
+        assert_eq!(picker.pick(built_in, &base), Some(Picked::NewByHand));
+        assert_eq!(
+            picker.pointed_by_hand(),
+            Some(Vec::new()),
+            "with no names yet it shows base order"
+        );
+
+        let mut saved = sorted.clone();
+        saved.push(SavedOrder::by_hand("By Hand", Kind::Artist, Vec::new()));
+        picker.resaved(saved, Some("By Hand".into()), &base);
+        assert_eq!(picker.new_by_hand_row(), None);
+        assert_eq!(picker.cursor(), built_in + 1, "on the order it saved");
+
+        let plain = Picker::new(Kind::Artist, &base, None).with_saved(sorted, &base);
+        assert_eq!(
+            plain.new_by_hand_row(),
+            None,
+            "a panel that lists nothing by hand has no such row"
         );
     }
 

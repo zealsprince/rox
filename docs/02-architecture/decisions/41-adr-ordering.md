@@ -1,7 +1,8 @@
 # ADR 41: One order model, held per panel, changed through one control
 
 **Status:** Decided 2026-12-12; where a missing name sorts, the control's switch, the
-list's labels and preview, and saved orders set by its amendments of the same date
+list's labels and preview, saved orders and the order by hand set by its amendments of
+the same date
 
 Decision: every list that sorts uses one model. An order is a list of sorts, each a key
 and a direction, applied in turn. Whatever the list leaves tied stays in base order, and
@@ -199,3 +200,78 @@ declined in the words above. Apply to All over the open panels alone. Making a w
 copy for every layout and leaving the saved copies alone, which would let each layout go
 back to what was saved and would leave a new window on a saved layout with the earlier
 order.
+
+**Amended 2026-12-12: artists can be put in an order by hand.** This builds "Full drag
+order." on Andrew's answer to where it is kept, "By name, in settings (Recommended)", the
+option that read: "Stored once in settings.json beside the other saved orders, panels
+refer to it by name, and an exported workspace carries no artist names." It corrects "It
+isn't built." in that bullet and answers the three questions the bullet left open.
+
+An order by hand is a saved order of the Artists kind that holds a list of artist names
+in place of sorts. This corrects "A saved order is a name, a kind and a list of sorts" in
+the amendment above: a saved order has one or the other. More than one can be saved, and
+a name is taken once per kind across both.
+
+An artist grid on an order by hand holds the order's name in its config and nothing else
+of it. The amendment above declined a panel bound to a saved order by name. An order by
+hand is bound that way, as the answer asks: every grid on the order shows one sequence,
+and a tile moved in one grid moves in all of them. A grid whose order by hand is no
+longer saved shows name order and drops the name from its config. Renaming one in
+settings renames it in the open grids and in the live look's saved layouts and working
+copies. Other saved workspaces and exported files keep the old name and open in name
+order.
+
+An artist is identified by name, compared folded, so case and accents don't count. A
+retag that changes the name loses the place, and the old name stays in the list until it
+is removed in settings, where it's marked as not in the library. The artists the list
+names come first, in its sequence. Every other artist follows in name order, which is
+where a new artist arrives.
+
+In a grid on an order by hand, a drag that starts on a tile moves that artist. Dropped on
+a placed artist it goes in front of it. Dropped on an artist with no place, or on the
+grid's empty area, it goes after the last placed one. A drag that starts between tiles
+scrolls the grid as it does under any other order, and the wheel and the scrollbar are
+unchanged. A placed tile shows its number, and its menu has an entry that takes it out of
+the order. Settings > Library lists the order's names, where they can be dragged into
+another sequence or removed.
+
+The grid's sort list has a By Hand row while no order by hand is saved. Picking it saves
+an empty one and puts the grid on it. A saved one is listed with the other saved orders.
+It runs one way: the button shows no arrow, and Left and Right do nothing on its row.
+
+The artist grid is the one panel that follows an order by hand. A table grouped by artist
+doesn't offer one, and Apply to All isn't offered for one. Apply to All of an Artists
+order made of sorts takes a grid off its order by hand.
+
+Alternatives: keeping the sequence in each panel's config, the other option put to him,
+which would put artist names into an exported workspace. A modifier key or a rearrange
+mode for the drag, in place of a tile drag that moves the artist. An identifier from the
+tags in place of the name.
+
+Trade: a grid on an order by hand can't be scrolled by a drag that starts on a tile. The
+keyboard doesn't move a tile, one drag moves one artist, a drag held at the grid's edge
+doesn't scroll it, and a name can't be typed into the list in settings.
+
+**Amended 2026-12-12: Andrew's answers on four points of saved orders.** Each was put to
+him with options once the saved orders were built. His choice on each, with the text the
+option had:
+
+- What Save leaves in the builder: "Save resets to a new order", which read "Save stores
+  the order and clears the builder, ready for the next one. Editing a saved order goes
+  through its pencil, and Done disappears from the new-order state." The builder keeps
+  its kind. Done shows while a saved order is being edited and leaves it as it was.
+- What a table takes: "Write every stored order", which read "Apply to All for albums
+  also sets the album order a table would use when it next groups by album. The count in
+  the confirm includes those tables." A table keeps one order for each kind its list can
+  show, and Apply to All writes the order into every table, on screen, in a saved layout
+  or in a working copy, whatever that table's list shows. This corrects "A table is of
+  the kind its list shows." A table sorted by likeness to a track goes back to its
+  groups only when the order is for the kind it's showing.
+- Apply to All with nothing to write into: "Disable Apply to All at 0", which read "The
+  button goes inert with a tooltip when no panel on screen or in a layout lists that
+  kind. Needs one new string in ten locales." Every table counts for every kind, so the
+  button is inert in a look that has no table and no grid of the kind.
+- Deleting a saved order: "Confirm before delete", which read "Deleting a saved order
+  asks first. Needs a new confirm string in ten locales." It is the settings window's
+  confirm for a destructive action, where Enter is Cancel. For an order by hand it says
+  the names go with the order and the panels sorted by it go back to name order.

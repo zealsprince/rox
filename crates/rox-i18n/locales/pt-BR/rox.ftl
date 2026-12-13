@@ -986,7 +986,7 @@ order-kind-artists = Artistas
 order-kind-genres = Gêneros
 order-kind-years = Anos
 order-kind-composers = Compositores
-order-saved-intro = Uma ordenação salva aqui aparece em todas as listas de ordenação do seu tipo. O painel que a adota fica com uma cópia própria, então alterar ou excluir uma ordenação salva não muda nenhum painel.
+order-saved-intro = Uma ordenação salva aqui aparece em todas as listas de ordenação do seu tipo. O painel que a adota fica com uma cópia própria, então alterar ou excluir uma ordenação salva não muda nenhum painel. Uma ordenação à mão é lida daqui por todo painel ordenado por ela, então uma alteração aparece em todos.
 order-saved-none = Nenhuma ordenação salva
 order-new = Nova ordenação
 order-editing = Editando { $name }
@@ -997,10 +997,23 @@ order-descending = Decrescente
 order-name = Nome
 order-apply-all = Aplicar a todos
 order-apply-title = Aplicar "{ $order }" a todos?
-order-apply-body = A ordenação é gravada em cada painel com esse tipo de lista, também nos layouts salvos. As ordenações que esses painéis tinham não são mantidas.
+order-apply-body = A ordenação é gravada em cada painel que tem esse tipo de lista, também nos layouts salvos. Um painel Biblioteca guarda uma ordenação para cada tipo de lista que pode mostrar, então todos a recebem. As ordenações que esses painéis tinham para esse tipo não são mantidas.
 order-apply-kind = Lista: { $kind }
 order-apply-open = Painéis na tela: { $count }
 order-apply-stored = Painéis em layouts que não estão abertos: { $count }
+order-apply-none = Nenhum painel na tela ou em um layout tem uma lista desse tipo
+order-delete-body = Isto exclui a ordenação salva e deixa cada painel como está.
+order-delete-by-hand-body = Isto exclui a ordenação e os nomes que ela contém. Cada painel ordenado por ela volta a ordenar por nome.
+order-by-hand = À mão
+order-by-fields = Por campos
+order-by-hand-names = { $count ->
+    [one] { $count } nome
+   *[other] { $count } nomes
+}
+order-by-hand-intro = Ordene um painel Artistas por esta ordenação e depois arraste um artista sobre outro para colocá-lo naquele lugar. Os artistas sem lugar seguem em ordem de nome.
+order-by-hand-hint = Arraste um artista sobre outro para colocá-lo naquele lugar
+order-by-hand-missing = Não está na biblioteca
+order-by-hand-take-out = Tirar de "{ $order }"
 order-button = Botão de ordenação
     .description = Mostrar o botão de ordenação no cabeçalho do painel; a ordenação vale de qualquer forma
 grid-letter-rail = Barra de letras

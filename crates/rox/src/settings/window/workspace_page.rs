@@ -1036,6 +1036,16 @@ impl SettingsWindow {
                 rox_i18n::t!("order-apply-all"),
                 None,
             ),
+            Pending::DeleteOrder { name, by_hand, .. } => (
+                rox_i18n::t!("workspace-dialog-delete-title", name = name.as_str()),
+                match by_hand {
+                    true => rox_i18n::t!("order-delete-by-hand-body"),
+
+                    false => rox_i18n::t!("order-delete-body"),
+                },
+                rox_i18n::t!("settings-common-delete"),
+                None,
+            ),
             Pending::ClearListens => (
                 rox_i18n::t!("listens-clear-title"),
                 rox_i18n::t!(
@@ -1192,8 +1202,10 @@ impl SettingsWindow {
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ApplyOrder { kind, order, .. }) => {
                 crate::workspace::order_all(kind, &order, cx);
+                self.order_form.forget_reach();
                 cx.notify();
             }
+            Some(Pending::DeleteOrder { kind, name, .. }) => self.delete_order(kind, &name, cx),
             Some(Pending::ClearListens) => {
                 let split = self.listens().imported > 0;
                 self.clear_listens(

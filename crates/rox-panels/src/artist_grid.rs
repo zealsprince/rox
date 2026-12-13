@@ -8,14 +8,15 @@ use std::time::Instant;
 use gpui::{
     Along, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     Image, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels,
-    ScrollStrategy, ScrollWheelEvent, SharedString, Size, Subscription, WeakEntity, Window, canvas,
-    div, img, prelude::*, px, size, svg,
+    ScrollStrategy, ScrollWheelEvent, SharedString, Size, Stateful, Subscription, WeakEntity,
+    Window, canvas, div, img, prelude::*, px, size, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, h_virtual_list, v_virtual_list};
 use rox_core::QUEUE_CAP;
+use rox_core::settings::orders;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
@@ -117,6 +118,10 @@ pub struct ArtistGridConfig {
 
     #[serde(default, skip_serializing_if = "Order::is_base")]
     pub order: Order,
+    /// The saved order by hand the grid is on, by its name. The names it puts first are
+    /// read from the saved orders, and `order` is base order beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<String>,
 
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub sort_button: bool,
@@ -179,6 +184,7 @@ impl Default for ArtistGridConfig {
             query_source: QuerySource::default(),
             group: ArtistGroup::default(),
             order: Order::default(),
+            by_hand: None,
             sort_button: true,
             vertical: true,
             letters: false,
@@ -274,6 +280,28 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtistGridConfig)> {
     ]
 }
 
+/// An artist's tile on its way to another place in an order by hand.
+#[derive(Clone)]
+struct ArtistDrag {
+    name: SharedString,
+}
+
+struct ArtistDragPreview {
+    name: SharedString,
+}
+
+impl Render for ArtistDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(tokens::SPACE_SM)
+            .py(tokens::SPACE_XS)
+            .rounded(tokens::RADIUS)
+            .bg(palette::bg_control())
+            .text_color(palette::text())
+            .child(self.name.clone())
+    }
+}
+
 struct Cell {
     unit: u32,
     sym: u32,
@@ -292,12 +320,17 @@ pub struct ArtistGridPanel {
     core: GridCore,
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
+    /// How many of the first cells the order by hand places. The rest follow in base order.
+    placed: usize,
+    /// Whether the press being handled landed on a tile that can be dragged to a place.
+    tile_pressed: bool,
     search: Entity<SearchBox>,
     order_control: Entity<OrderControl>,
     face_fading: bool,
     focus: FocusHandle,
     wait: Entity<LibraryWait>,
     _library_changed: Subscription,
+    _orders_changed: Subscription,
     _thumbs_changed: Subscription,
     _portraits_changed: Subscription,
     _search_events: Subscription,
@@ -332,6 +365,12 @@ impl ArtistGridPanel {
                 }
             },
         );
+        let _orders_changed = cx.observe_global::<orders::SavedChanged>(|this: &mut Self, cx| {
+            if this.config.by_hand.is_some() {
+                this.rebuild(cx);
+                this.core.refresh_title_bar(cx);
+            }
+        });
         let _thumbs_changed = cx.observe(&state.thumbs, |_, _, cx| cx.notify());
         let _portraits_changed = cx.observe(&state.portraits, |_, _, cx| cx.notify());
         let initial = match config.query_source {
@@ -371,7 +410,7 @@ impl ArtistGridPanel {
         });
         let order_control = cx.new(|cx| {
             let cut = config.group.cut();
-            OrderControl::new(Kind::Artist, Some(cut), state.library.clone(), cx)
+            OrderControl::new(Kind::Artist, Some(cut), state.library.clone(), cx).offering_by_hand()
         });
         rox_panel_api::order::enlist(cx);
 
@@ -381,12 +420,15 @@ impl ArtistGridPanel {
             core: GridCore::new(cx.entity_id(), restore, selection_ids),
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
+            placed: 0,
+            tile_pressed: false,
             search,
             order_control,
             face_fading: false,
             focus,
             wait,
             _library_changed,
+            _orders_changed,
             _thumbs_changed,
             _portraits_changed,
             _search_events,
@@ -489,11 +531,25 @@ impl ArtistGridPanel {
         self.rebuild(cx);
     }
 
+    /// The names the saved order by hand the grid is on puts first. With no order by hand
+    /// saved under that name the grid is taken off it.
+    fn hand_names(&mut self) -> Option<Vec<String>> {
+        let names = orders::by_hand(Kind::Artist, self.config.by_hand.as_deref()?);
+        if names.is_none() {
+            self.config.by_hand = None;
+        }
+
+        names
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
+        self.placed = 0;
         self.core.selected.clear();
         self.core.letters.clear();
         self.view = Arc::new(Vec::new());
+
+        let by_hand = self.hand_names();
 
         let query = self.effective_query(cx);
         let filter = self.browse_filter(cx);
@@ -524,17 +580,25 @@ impl ArtistGridPanel {
                 .collect();
             self.view = view;
 
-            artists.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
-                cell.unit
-            });
+            match &by_hand {
+                Some(names) => {
+                    self.placed =
+                        artists.sort_by_hand(projection, names, &mut self.cells, |cell| cell.unit);
+                }
+
+                None => artists.sort_by(projection, &self.config.order, &mut self.cells, |cell| {
+                    cell.unit
+                }),
+            }
 
             // The rail follows the names in the order the tiles run, so only an order led
             // by the name has one.
-            let by_name = self
-                .config
-                .order
-                .leading(Kind::Artist)
-                .is_some_and(|sort| sort.key == SortKey::AlbumArtist);
+            let by_name = by_hand.is_none()
+                && self
+                    .config
+                    .order
+                    .leading(Kind::Artist)
+                    .is_some_and(|sort| sort.key == SortKey::AlbumArtist);
             let table = self.config.group.names(projection);
             for (ix, cell) in self.cells.iter().enumerate().filter(|_| by_name) {
                 let name = table.sort_key(cell.sym as usize);
@@ -637,6 +701,51 @@ impl ArtistGridPanel {
             }
             None => String::new(),
         }
+    }
+
+    /// Puts the artist called `name` in the place of the tile at `onto` in the order by
+    /// hand the grid is on, the tile and all after it moving one along. Onto a tile the
+    /// order doesn't place, or onto none, it goes after the last one placed.
+    fn place(&mut self, name: &str, onto: Option<usize>, cx: &mut Context<Self>) {
+        let Some(order) = self.config.by_hand.clone() else {
+            return;
+        };
+
+        let before = onto
+            .filter(|&ix| ix < self.placed)
+            .map(|ix| self.cell_name(ix, cx));
+        if before
+            .as_deref()
+            .is_some_and(|before| orders::same_name(before, name))
+        {
+            return;
+        }
+
+        orders::edit_by_hand(
+            Kind::Artist,
+            &order,
+            |names| orders::placed(names, name, before.as_deref()),
+            cx,
+        );
+    }
+
+    /// Takes the artists of the tiles at `ixs` out of the order by hand the grid is on.
+    /// They go back among the rest, in base order.
+    fn unplace(&mut self, ixs: &[usize], cx: &mut Context<Self>) {
+        let Some(order) = self.config.by_hand.clone() else {
+            return;
+        };
+        let gone: Vec<String> = ixs.iter().map(|&ix| self.cell_name(ix, cx)).collect();
+
+        orders::edit_by_hand(
+            Kind::Artist,
+            &order,
+            |names| {
+                gone.iter()
+                    .fold(names.to_vec(), |names, name| orders::without(&names, name))
+            },
+            cx,
+        );
     }
 
     fn ids_for(&self, ix: usize, cx: &App) -> Vec<i64> {
@@ -1038,6 +1147,8 @@ impl ArtistGridPanel {
         let content = content.into_any_element();
         let labels = self.config.labels;
         let picked = self.core.selected.contains(&ix);
+        let by_hand = self.config.by_hand.is_some();
+        let place = (ix < self.placed).then(|| place_badge(ix + 1));
         let face_square = div()
             .w(side)
             .h(side)
@@ -1077,7 +1188,8 @@ impl ArtistGridPanel {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                    if this.core.flick.scrolled() {
+                    // A tile let go of anywhere but on a place is still being dragged here.
+                    if this.core.flick.scrolled() || cx.has_active_drag() {
                         return;
                     }
                     this.focus.focus(window);
@@ -1088,9 +1200,60 @@ impl ArtistGridPanel {
                     }
                 }),
             )
-            .child(face_square)
+            .when(by_hand, |d| self.placeable(d, ix, cx))
+            .child(div().relative().child(face_square).children(place))
             .when(labels, |d| d.child(self.caption(ix, side, picked, cx)))
             .into_any_element()
+    }
+
+    /// A tile of a grid on an order by hand: it drags to another tile to take that one's
+    /// place. A press on it is kept from the drag that scrolls the grid.
+    fn placeable(&self, tile: Stateful<Div>, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let name: SharedString = self.cell_name(ix, cx).into();
+        if name.is_empty() {
+            return tile;
+        }
+
+        let lead = palette::accent();
+        let rows = self.config.vertical;
+        let places = ix <= self.placed;
+
+        tile.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.tile_pressed = true),
+        )
+        .on_drag(ArtistDrag { name }, |drag, _, _, cx| {
+            cx.new(|_| ArtistDragPreview {
+                name: drag.name.clone(),
+            })
+        })
+        // The bar is on the side the dragged tile lands on. A tile past the first one the
+        // order doesn't place has no such side, since the tile lands before all of those.
+        .drag_over::<ArtistDrag>(move |style, _, _, _| match (places, rows) {
+            (true, true) => style.border_l_2().border_color(lead),
+
+            (true, false) => style.border_t_2().border_color(lead),
+
+            (false, _) => style.bg(palette::alpha(lead, 0x1a)),
+        })
+        .on_drop(cx.listener(move |this, drag: &ArtistDrag, _, cx| {
+            this.place(&drag.name, Some(ix), cx);
+        }))
+    }
+
+    /// The line over a grid on an order by hand that places nothing, saying how to place.
+    fn hand_hint(&self) -> Option<Div> {
+        let empty = self.config.by_hand.is_some() && self.placed == 0 && !self.cells.is_empty();
+
+        empty.then(|| {
+            div()
+                .flex_none()
+                .px(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("order-by-hand-hint"))
+        })
     }
 
     fn cell_labels(&self, ix: usize, cx: &App) -> (SharedString, SharedString, SharedString) {
@@ -1269,15 +1432,42 @@ impl Ordered for ArtistGridPanel {
     }
 
     fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
-        if self.config.order == order {
+        if self.config.order == order && self.config.by_hand.is_none() {
             return;
         }
 
         self.config.order = order;
+        self.config.by_hand = None;
         self.core.glide_to = None;
         self.core.restore = None;
         self.rebuild(cx);
         self.core.refresh_title_bar(cx);
+    }
+
+    fn by_hand(&self, _: &App) -> Option<String> {
+        self.config
+            .by_hand
+            .clone()
+            .filter(|name| orders::by_hand(Kind::Artist, name).is_some())
+    }
+
+    fn set_by_hand(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.config.by_hand.as_deref() == Some(name.as_str()) {
+            return;
+        }
+
+        self.config.by_hand = Some(name);
+        self.config.order = Order::default();
+        self.core.glide_to = None;
+        self.core.restore = None;
+        self.rebuild(cx);
+        self.core.refresh_title_bar(cx);
+    }
+
+    fn by_hand_renamed(&mut self, from: &str, to: &str, _: &mut Context<Self>) {
+        if self.config.by_hand.as_deref() == Some(from) {
+            self.config.by_hand = Some(to.to_string());
+        }
     }
 
     fn order_shown(&self) -> bool {
@@ -1747,11 +1937,19 @@ impl ArtistGridPanel {
                         this.core.glide_to = None;
                         this.core.restore = None;
                         this.core.letter_hold = None;
-                        this.core.flick.begin(event.position.along(axis));
+                        // A tile's own handler ran first. A drag from one moves the tile.
+                        if !std::mem::take(&mut this.tile_pressed) {
+                            this.core.flick.begin(event.position.along(axis));
+                        }
                         this.touch_resume(cx);
                         cx.notify();
                     }),
                 )
+                .when(self.config.by_hand.is_some(), |d| {
+                    d.on_drop(cx.listener(|this, drag: &ArtistDrag, _, cx| {
+                        this.place(&drag.name, None, cx);
+                    }))
+                })
                 .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                     this.core.letter_hold = None;
                     this.touch_resume(cx);
@@ -1834,6 +2032,7 @@ impl ArtistGridPanel {
                         });
                         let panel = weak.clone();
                         let state = this.read(cx).state.clone();
+                        let played = ixs.clone();
                         let menu = panel::track_actions(
                             menu,
                             state,
@@ -1843,10 +2042,38 @@ impl ArtistGridPanel {
                             cx,
                             move |_, cx| {
                                 if let Some(this) = panel.upgrade() {
-                                    this.update(cx, |this, cx| this.play_many(ixs.clone(), cx));
+                                    this.update(cx, |this, cx| this.play_many(played.clone(), cx));
                                 }
                             },
                         );
+
+                        let grid = this.read(cx);
+                        let placed: Vec<usize> =
+                            ixs.into_iter().filter(|&ix| ix < grid.placed).collect();
+                        let menu = match grid.config.by_hand.clone() {
+                            Some(order) if !placed.is_empty() => {
+                                let panel = weak.clone();
+
+                                menu.separator().item(
+                                    PopupMenuItem::new(rox_i18n::t!(
+                                        "order-by-hand-take-out",
+                                        order = order
+                                    ))
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            if let Some(this) = panel.upgrade() {
+                                                this.update(cx, |this, cx| {
+                                                    this.unplace(&placed, cx)
+                                                });
+                                            }
+                                        },
+                                    ),
+                                )
+                            }
+
+                            _ => menu,
+                        };
+
                         this.update(cx, |this, cx| {
                             this.dropdown_menu(menu.separator(), window, cx)
                         })
@@ -1875,8 +2102,9 @@ impl ArtistGridPanel {
             }
             None => content,
         };
-        root.child(content)
-            .when_some(self.core.error.clone(), |d, error| {
+        root.children(self.hand_hint()).child(content).when_some(
+            self.core.error.clone(),
+            |d, error| {
                 d.child(
                     div()
                         .px(tokens::SPACE_SM)
@@ -1886,8 +2114,28 @@ impl ArtistGridPanel {
                         .text_color(palette::text_muted())
                         .child(error),
                 )
-            })
+            },
+        )
     }
+}
+
+/// Where a tile comes in an order by hand, in its corner.
+fn place_badge(place: usize) -> Div {
+    div()
+        .absolute()
+        .top(px(2.))
+        .left(px(2.))
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(palette::bg_menu_opaque())
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(place.to_string())
 }
 
 #[cfg(test)]

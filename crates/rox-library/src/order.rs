@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering as Atomic;
@@ -434,6 +435,12 @@ impl Levels {
     }
 }
 
+/// Two units by their places in a list of names. A unit with no place comes after every
+/// one with a place, and the placeless keep base order, which the unit numbers run in.
+fn by_place(places: &[u64], a: u32, b: u32) -> Ordering {
+    compare(places[a as usize], places[b as usize], false).then(a.cmp(&b))
+}
+
 /// The first `count` of `rows` under `order`, as a list of tracks shows them: each by its
 /// title, with what it has under the order's other keys.
 pub fn head_rows(p: &Projection, rows: &[u32], order: &Order, count: usize) -> Vec<Shown> {
@@ -807,17 +814,8 @@ impl Units {
     /// cut has no value for is skipped, as it is when the units are sorted.
     pub fn head(&self, p: &Projection, order: &Order, count: usize) -> Vec<Shown> {
         let levels = self.levels(p, order);
-        let mut units: Vec<u32> = (0..self.len() as u32).collect();
 
-        // Picking the first few out is linear, where sorting every unit to read them off
-        // is not.
-        if count < units.len() {
-            units.select_nth_unstable_by(count, |&a, &b| levels.compare(a, b));
-            units.truncate(count);
-        }
-        units.sort_unstable_by(|&a, &b| levels.compare(a, b));
-
-        units
+        self.first(count, |a, b| levels.compare(a, b))
             .into_iter()
             .map(|unit| Shown {
                 name: self.shown_name(p, unit),
@@ -831,6 +829,92 @@ impl Units {
                         (raw != UNKNOWN).then(|| self.value(p, sort.key, unit, raw))
                     })
                     .collect(),
+            })
+            .collect()
+    }
+
+    /// The first `count` units as `compare` orders them.
+    fn first(&self, count: usize, compare: impl Fn(u32, u32) -> Ordering) -> Vec<u32> {
+        let mut units: Vec<u32> = (0..self.len() as u32).collect();
+
+        // Picking the first few out is linear, where sorting every unit to read them off
+        // is not.
+        if count < units.len() {
+            units.select_nth_unstable_by(count, |&a, &b| compare(a, b));
+            units.truncate(count);
+        }
+        units.sort_unstable_by(|&a, &b| compare(a, b));
+
+        units
+    }
+
+    /// Every unit's place in `names`, by unit number: `UNKNOWN` for a unit `names` doesn't
+    /// have. Names are compared folded, as a search compares them, so a unit keeps its
+    /// place when the spelling its tracks agree on changes case or loses an accent. Of two
+    /// names that fold alike the first one counts.
+    pub fn places(&self, p: &Projection, names: &[String]) -> Vec<u64> {
+        let mut place: HashMap<String, u64> = HashMap::with_capacity(names.len());
+        for (at, name) in names.iter().enumerate() {
+            place.entry(crate::fold::fold(name)).or_insert(at as u64);
+        }
+
+        (0..self.len() as u32)
+            .map(|unit| {
+                let name = self.folded_name(p, unit);
+                if name.is_empty() {
+                    return UNKNOWN;
+                }
+
+                place.get(name.as_ref()).copied().unwrap_or(UNKNOWN)
+            })
+            .collect()
+    }
+
+    /// The unit's own name folded. The projection holds the folded names of the cuts that
+    /// gather by one of its symbols.
+    fn folded_name<'a>(&'a self, p: &'a Projection, unit: u32) -> Cow<'a, str> {
+        let key = self.key(unit);
+
+        match self.cut {
+            Cut::Album => Cow::Borrowed(&p.albums.lower[key as u32 as usize]),
+
+            Cut::Artist => Cow::Borrowed(&p.album_artists.lower[key as usize]),
+
+            Cut::TrackArtist => Cow::Borrowed(&p.artists.lower[key as usize]),
+
+            Cut::Genre => Cow::Borrowed(&p.genres.lower[key as usize]),
+
+            Cut::GenreTerm | Cut::Composer | Cut::Year => {
+                Cow::Owned(crate::fold::fold(self.name(p, unit)))
+            }
+        }
+    }
+
+    /// Sorts whatever names a unit into an order put together by hand: the units `names`
+    /// has, in the order it has them, then every other unit in base order. Returns how
+    /// many of the items `names` places, which are the first that many.
+    pub fn sort_by_hand<T: Send>(
+        &self,
+        p: &Projection,
+        names: &[String],
+        items: &mut [T],
+        unit: impl Fn(&T) -> u32 + Sync,
+    ) -> usize {
+        let places = self.places(p, names);
+
+        items.par_sort_unstable_by(|a, b| by_place(&places, unit(a), unit(b)));
+        items.partition_point(|item| places[unit(item) as usize] != UNKNOWN)
+    }
+
+    /// The first `count` units of an order put together by hand, each by its name alone.
+    pub fn head_by_hand(&self, p: &Projection, names: &[String], count: usize) -> Vec<Shown> {
+        let places = self.places(p, names);
+
+        self.first(count, |a, b| by_place(&places, a, b))
+            .into_iter()
+            .map(|unit| Shown {
+                name: self.shown_name(p, unit),
+                values: Vec::new(),
             })
             .collect()
     }
@@ -1488,6 +1572,109 @@ mod tests {
 
     fn named(text: &str) -> Option<Value> {
         Some(Value::Name(text.into()))
+    }
+
+    fn by_hand(p: &Projection, index: &Index, cut: Cut, names: &[&str]) -> Vec<String> {
+        let held = index.units(p, cut);
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        let mut units: Vec<u32> = (0..held.len() as u32).collect();
+        held.sort_by_hand(p, &names, &mut units, |&unit| unit);
+
+        self::names(p, index, cut, &units)
+    }
+
+    #[test]
+    fn sorting_by_hand_counts_what_the_names_place() {
+        let conn = library(&[
+            song("Alpha", "One", 1),
+            song("Beta", "Two", 1),
+            song("Gamma", "Three", 1),
+        ]);
+        let (p, index) = indexed(&conn);
+        let artists = index.units(&p, Cut::Artist);
+        let names = vec!["Gamma".to_string(), "Gone".to_string(), "Alpha".to_string()];
+
+        let mut all: Vec<u32> = (0..artists.len() as u32).collect();
+        assert_eq!(artists.sort_by_hand(&p, &names, &mut all, |&unit| unit), 2);
+
+        let mut some: Vec<u32> = vec![1];
+        assert_eq!(
+            artists.sort_by_hand(&p, &names, &mut some, |&unit| unit),
+            0,
+            "a list narrowed to the placeless"
+        );
+    }
+
+    #[test]
+    fn an_order_by_hand_puts_its_names_first_and_the_rest_in_base_order() {
+        let conn = library(&[
+            song("Alpha", "One", 1),
+            song("Beta", "Two", 1),
+            song("Gamma", "Three", 1),
+            song("Zoé", "Four", 1),
+            song("", "Five", 1),
+        ]);
+        let (p, index) = indexed(&conn);
+
+        assert_eq!(
+            by_hand(&p, &index, Cut::Artist, &[]),
+            base(&p, &index, Cut::Artist),
+            "with no names it is base order"
+        );
+        assert_eq!(
+            by_hand(&p, &index, Cut::Artist, &["Gamma", "Gone", "Alpha"]),
+            ["Gamma", "Alpha", "Beta", "Zoé", ""],
+            "a name no unit has takes no place"
+        );
+        assert_eq!(
+            by_hand(&p, &index, Cut::Artist, &["zoe", "BETA", "Zoé", "Alpha"]),
+            ["Zoé", "Beta", "Alpha", "Gamma", ""],
+            "names are compared folded, and the first of two alike counts"
+        );
+        assert_eq!(
+            by_hand(&p, &index, Cut::Artist, &["", "Beta"]),
+            ["Beta", "Alpha", "Gamma", "Zoé", ""],
+            "a unit with no name has no place to take"
+        );
+        assert_eq!(
+            by_hand(&p, &index, Cut::TrackArtist, &["Beta"])[..2],
+            ["Beta", "Alpha"],
+            "the artists of tracks are placed the same way"
+        );
+    }
+
+    #[test]
+    fn the_head_of_an_order_by_hand_is_its_first_names() {
+        let conn = library(&[
+            song("Alpha", "One", 1),
+            song("Beta", "Two", 1),
+            song("Gamma", "Three", 1),
+        ]);
+        let (p, index) = indexed(&conn);
+        let artists = index.units(&p, Cut::Artist);
+        let names = vec!["Gamma".to_string(), "Beta".to_string()];
+
+        assert_eq!(
+            artists.head_by_hand(&p, &names, 2),
+            [
+                Shown {
+                    name: named("Gamma"),
+                    values: Vec::new(),
+                },
+                Shown {
+                    name: named("Beta"),
+                    values: Vec::new(),
+                },
+            ],
+        );
+        assert_eq!(artists.head_by_hand(&p, &names, 99).len(), 3);
+        assert_eq!(
+            artists.head_by_hand(&p, &[], 1),
+            [Shown {
+                name: named("Alpha"),
+                values: Vec::new(),
+            }],
+        );
     }
 
     #[test]

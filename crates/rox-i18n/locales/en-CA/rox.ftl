@@ -1012,7 +1012,7 @@ order-kind-artists = Artists
 order-kind-genres = Genres
 order-kind-years = Years
 order-kind-composers = Composers
-order-saved-intro = An order saved here is offered in every sort list of its kind. A panel that takes one keeps its own copy, so changing or deleting a saved order changes no panel.
+order-saved-intro = An order saved here is offered in every sort list of its kind. A panel that takes one keeps its own copy, so changing or deleting a saved order changes no panel. An order by hand is read from here by every panel sorted by it, so a change to it shows in all of them.
 order-saved-none = No saved orders
 order-new = New Order
 order-editing = Editing { $name }
@@ -1023,10 +1023,23 @@ order-descending = Descending
 order-name = Name
 order-apply-all = Apply to All
 order-apply-title = Apply "{ $order }" to All?
-order-apply-body = The order is written into every panel with this kind of list, in saved layouts too. The orders those panels had are not kept.
+order-apply-body = The order is written into every panel that has this kind of list, in saved layouts too. A Library panel keeps an order for each kind of list it can show, so every one of them takes it. The orders those panels had for this kind are not kept.
 order-apply-kind = List: { $kind }
 order-apply-open = Panels on screen: { $count }
 order-apply-stored = Panels in layouts that aren't open: { $count }
+order-apply-none = No panel on screen or in a layout has a list of this kind
+order-delete-body = This deletes the saved order and leaves every panel as it is.
+order-delete-by-hand-body = This deletes the order and the names in it. Every panel sorted by it goes back to sorting by name.
+order-by-hand = By Hand
+order-by-fields = By Fields
+order-by-hand-names = { $count ->
+    [one] { $count } name
+   *[other] { $count } names
+}
+order-by-hand-intro = Sort an Artists panel by this order, then drag an artist onto another to put it in that place. Artists with no place follow in name order.
+order-by-hand-hint = Drag an artist onto another to put it in that place
+order-by-hand-missing = Not in the library
+order-by-hand-take-out = Take Out of "{ $order }"
 order-button = Sort Button
     .description = Show the sort button in the panel's header; the order applies either way
 grid-letter-rail = Letter Rail

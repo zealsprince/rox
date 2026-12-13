@@ -980,7 +980,7 @@ order-kind-artists = Interpreten
 order-kind-genres = Genres
 order-kind-years = Jahre
 order-kind-composers = Komponisten
-order-saved-intro = Eine hier gespeicherte Sortierung steht in jeder Sortierliste ihrer Art zur Wahl. Ein Panel, das sie übernimmt, behält eine eigene Kopie. Wird eine gespeicherte Sortierung geändert oder gelöscht, ändert sich kein Panel.
+order-saved-intro = Eine hier gespeicherte Sortierung steht in jeder Sortierliste ihrer Art zur Wahl. Ein Panel, das sie übernimmt, behält eine eigene Kopie. Wird eine gespeicherte Sortierung geändert oder gelöscht, ändert sich kein Panel. Eine Sortierung von Hand liest jedes Panel, das nach ihr sortiert ist, von hier, also zeigt sich eine Änderung in allen.
 order-saved-none = Keine gespeicherten Sortierungen
 order-new = Neue Sortierung
 order-editing = { $name } bearbeiten
@@ -991,10 +991,23 @@ order-descending = Absteigend
 order-name = Name
 order-apply-all = Auf alle anwenden
 order-apply-title = „{ $order }“ auf alle anwenden?
-order-apply-body = Die Sortierung wird in jedes Panel mit dieser Art von Liste geschrieben, auch in gespeicherten Layouts. Die bisherigen Sortierungen dieser Panels bleiben nicht erhalten.
+order-apply-body = Die Sortierung wird in jedes Panel geschrieben, das diese Art von Liste hat, auch in gespeicherten Layouts. Ein Bibliothek-Panel behält für jede Art von Liste, die es zeigen kann, eine Sortierung, also übernimmt sie jedes davon. Die bisherigen Sortierungen dieser Panels für diese Art bleiben nicht erhalten.
 order-apply-kind = Liste: { $kind }
 order-apply-open = Panels auf dem Bildschirm: { $count }
 order-apply-stored = Panels in nicht geöffneten Layouts: { $count }
+order-apply-none = Kein Panel auf dem Bildschirm oder in einem Layout hat eine Liste dieser Art
+order-delete-body = Das löscht die gespeicherte Sortierung und lässt jedes Panel, wie es ist.
+order-delete-by-hand-body = Das löscht die Sortierung und die Namen darin. Jedes Panel, das nach ihr sortiert ist, sortiert wieder nach Namen.
+order-by-hand = Von Hand
+order-by-fields = Nach Feldern
+order-by-hand-names = { $count ->
+    [one] { $count } Name
+   *[other] { $count } Namen
+}
+order-by-hand-intro = Sortiere ein Interpreten-Panel nach dieser Sortierung und zieh dann einen Interpreten auf einen anderen, um ihn an dessen Stelle zu setzen. Interpreten ohne Platz folgen nach Namen.
+order-by-hand-hint = Zieh einen Interpreten auf einen anderen, um ihn an dessen Stelle zu setzen
+order-by-hand-missing = Nicht in der Bibliothek
+order-by-hand-take-out = Aus „{ $order }“ herausnehmen
 order-button = Sortierschaltfläche
     .description = Die Sortierschaltfläche im Kopf des Panels anzeigen; die Sortierung gilt in beiden Fällen
 grid-letter-rail = Buchstabenleiste

@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use super::{denoise_f32, persist_open_workspaces, typed_workspace};
 
-/// How many panels an order written into every panel of a kind lands in.
+/// How many panels an order written into every panel that holds one for a kind lands in.
+/// A grid holds the order of what it lists, and a table one for every kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reach {
     /// Open panels, in every window.
@@ -52,7 +53,7 @@ fn shown(cx: &App) -> Shown {
     }
 }
 
-/// How many panels under `dump` list `kind`.
+/// How many panels under `dump` hold an order for lists of `kind`.
 fn count(dump: &Value, kind: Kind) -> usize {
     let probe = Order::default();
     let mut found = 0;
@@ -78,17 +79,18 @@ fn count(dump: &Value, kind: Kind) -> usize {
     found
 }
 
-/// Writes `order` into every panel under `dump` that lists `kind`.
-fn write(dump: &mut Value, kind: Kind, order: &Order) {
+/// What a panel's saved config becomes, by the panel's name, or `None` to leave it.
+type Rewrite<'a> = &'a dyn Fn(&str, &Value) -> Option<Value>;
+
+/// Runs the saved config of every panel under `dump` through `rewrite`.
+fn rewrite(dump: &mut Value, with: Rewrite) {
     match dump {
         Value::Object(map) => {
             let panel = map.get("panel_name").and_then(Value::as_str);
             let config = map.get("info").and_then(|info| info.get("panel"));
 
             let written = match (panel, config) {
-                (Some(panel), Some(config)) => {
-                    rox_panels::orders::reordered(panel, config, kind, order)
-                }
+                (Some(panel), Some(config)) => with(panel, config),
 
                 _ => None,
             };
@@ -97,18 +99,19 @@ fn write(dump: &mut Value, kind: Kind, order: &Order) {
                 map["info"]["panel"] = written;
             }
 
-            map.values_mut().for_each(|child| write(child, kind, order));
+            map.values_mut().for_each(|child| rewrite(child, with));
         }
 
-        Value::Array(items) => items.iter_mut().for_each(|item| write(item, kind, order)),
+        Value::Array(items) => items.iter_mut().for_each(|item| rewrite(item, with)),
 
         _ => {}
     }
 }
 
-/// How many panels that list `kind` are in the layouts `shown` names none of: in a layout's
-/// working copy where it has one, which is what arriving on it shows, and in its saved dump
-/// otherwise. With no window open the look's live layout counts here too.
+/// How many panels that hold an order for `kind` are in the layouts `shown` names none
+/// of: in a layout's working copy where it has one, which is what arriving on it shows,
+/// and in its saved dump otherwise. With no window open the look's live layout counts
+/// here too.
 fn stored(look: &LookState, kind: Kind, shown: &Shown) -> usize {
     let off_screen: usize = look
         .bundle
@@ -134,39 +137,47 @@ fn stored(look: &LookState, kind: Kind, shown: &Shown) -> usize {
     off_screen + live
 }
 
-/// Writes `order` into the panels that list `kind` in every saved layout of the look and
-/// every working copy it holds. No working copy is made, so a layout that had none keeps
-/// opening from its saved dump. With no window open the live layout is written too. An
-/// open window writes its own when it saves.
-fn write_stored(look: &mut LookState, kind: Kind, order: &Order, shown: &Shown) {
+/// Runs the panels through `with` in every saved layout of the look and every working
+/// copy it holds. No working copy is made, so a layout that had none keeps opening from
+/// its saved dump. With no window open the live layout is run through too. An open window
+/// writes its own when it saves.
+fn rewrite_stored(look: &mut LookState, shown: &Shown, with: Rewrite) {
     for layout in &mut look.bundle.layouts {
-        write(&mut layout.dump, kind, order);
+        rewrite(&mut layout.dump, with);
     }
 
     for edit in look.layout_edits.values_mut() {
-        write(&mut edit.dump, kind, order);
+        rewrite(&mut edit.dump, with);
     }
 
     if let Some(live) = look.layout.as_mut()
         && !shown.windows
     {
-        write(live, kind, order);
+        rewrite(live, with);
     }
 }
 
-/// How many panels list `kind`, on screen and in the layouts no window shows.
+/// Writes `order` into the stored panels that hold one for lists of `kind`.
+fn write_stored(look: &mut LookState, kind: Kind, order: &Order, shown: &Shown) {
+    rewrite_stored(look, shown, &|panel, config| {
+        rox_panels::orders::reordered(panel, config, kind, order)
+    });
+}
+
+/// How many panels hold an order for lists of `kind`, on screen and in the layouts no
+/// window shows.
 pub(crate) fn order_reach(kind: Kind, cx: &mut App) -> Reach {
     let shown = shown(cx);
 
     Reach {
-        open: rox_panel_api::order::listing(kind, cx),
+        open: rox_panel_api::order::keeping(kind, cx),
         stored: stored(&Settings::load().look, kind, &shown),
     }
 }
 
-/// Writes `order` into every panel that lists `kind`: the open ones in every window, and
-/// the ones in the live look's saved layouts and their working copies. Each panel keeps
-/// the order as its own from there.
+/// Writes `order` into every panel that holds one for lists of `kind`: the open ones in
+/// every window, and the ones in the live look's saved layouts and their working copies.
+/// Each panel keeps the order as its own from there.
 pub(crate) fn order_all(kind: Kind, order: &Order, cx: &mut App) -> Reach {
     let order = order.clone().settled(kind);
     let shown = shown(cx);
@@ -186,6 +197,21 @@ pub(crate) fn order_all(kind: Kind, order: &Order, cx: &mut App) -> Reach {
     }
 }
 
+/// Keeps every panel that is on the order by hand called `from` on it under the name `to`:
+/// the open ones in every window, and the ones in the live look's saved layouts and their
+/// working copies.
+pub(crate) fn rename_by_hand(from: &str, to: &str, cx: &mut App) {
+    let shown = shown(cx);
+
+    rox_panel_api::order::rename_by_hand(from, to, cx);
+    Settings::update(|s| {
+        rewrite_stored(&mut s.look, &shown, &|panel, config| {
+            rox_panels::orders::renamed_by_hand(panel, config, from, to)
+        });
+    });
+    persist_open_workspaces(cx);
+}
+
 #[cfg(test)]
 mod tests {
     use rox_core::settings::{LayoutEdit, NamedLayout};
@@ -196,6 +222,12 @@ mod tests {
 
     fn newest() -> Order {
         Order::by(SortKey::Added, true)
+    }
+
+    fn write(dump: &mut Value, kind: Kind, order: &Order) {
+        rewrite(dump, &|panel, config| {
+            rox_panels::orders::reordered(panel, config, kind, order)
+        });
     }
 
     fn panel(name: &str, config: Value) -> Value {
@@ -251,10 +283,22 @@ mod tests {
     }
 
     #[test]
-    fn panels_are_counted_by_what_they_list() {
+    fn panels_are_counted_by_the_orders_they_hold() {
         assert_eq!(count(&dock(), Kind::Album), 2);
-        assert_eq!(count(&dock(), Kind::Track), 0);
-        assert_eq!(count(&dock(), Kind::Genre), 0);
+        assert_eq!(
+            count(&dock(), Kind::Track),
+            1,
+            "the table, for when its headings are off"
+        );
+        assert_eq!(
+            count(&dock(), Kind::Genre),
+            1,
+            "the table, for when its headings gather by genre"
+        );
+        assert_eq!(
+            count(&json!({ "center": panel("queue", json!({})) }), Kind::Track),
+            0
+        );
         assert_eq!(
             count(&json!({ "panel_name": "album grid" }), Kind::Album),
             0
@@ -276,7 +320,57 @@ mod tests {
 
         let mut other = dock();
         write(&mut other, Kind::Genre, &newest());
-        assert_eq!(other, dock(), "no panel lists genres");
+        let children = &other["center"]["children"];
+        assert_eq!(
+            children[1]["info"]["panel"]["orders"],
+            json!({ "genre": [{ "key": "Added", "descending": true }] }),
+            "the table keeps it for when its headings gather by genre"
+        );
+        assert_eq!(
+            children[0],
+            dock()["center"]["children"][0],
+            "a grid of albums holds no order for genres"
+        );
+    }
+
+    #[test]
+    fn a_renamed_order_by_hand_is_followed_in_every_stored_layout() {
+        let on_hand = |name: &str| {
+            let grid = rox_panels::artist_grid::ArtistGridConfig {
+                by_hand: Some(name.into()),
+                ..Default::default()
+            };
+
+            json!({ "center": panel("artist grid", serde_json::to_value(grid).unwrap()) })
+        };
+        let mut look = LookState::default();
+        look.bundle.layouts.push(NamedLayout {
+            name: "Wide".into(),
+            dump: on_hand("Mine"),
+            size: None,
+        });
+        look.layout_edits.insert(
+            "Wide".into(),
+            LayoutEdit {
+                dump: on_hand("Other"),
+                size: None,
+            },
+        );
+        let shown = Shown {
+            layouts: vec!["Wide".into()],
+            windows: true,
+        };
+
+        rewrite_stored(&mut look, &shown, &|panel, config| {
+            rox_panels::orders::renamed_by_hand(panel, config, "Mine", "Favourites")
+        });
+
+        assert_eq!(look.bundle.layouts[0].dump, on_hand("Favourites"));
+        assert_eq!(
+            look.layout_edits["Wide"].dump,
+            on_hand("Other"),
+            "a grid on another order is left on it"
+        );
     }
 
     #[test]

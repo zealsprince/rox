@@ -495,15 +495,15 @@ impl LibraryConfig {
         self
     }
 
-    /// The config with `order` as the order of what its list holds, when that is `kind`:
-    /// its groups with headings on, its tracks with them off. Taking an order ends a sort
-    /// by likeness, as picking one in the panel does.
-    pub fn ordered(self, kind: Kind, order: &Order) -> Option<Self> {
+    /// The config with `order` as its order for lists of `kind`. A table holds an order
+    /// for every kind its list can show, and sorts by the one of the kind showing. An
+    /// order for what the headings gather, or for the tracks with headings off, ends a
+    /// sort by likeness, as picking one in the panel does.
+    pub fn ordered(self, kind: Kind, order: &Order) -> Self {
         let mut config = self.folded();
-        config.similar = None;
 
-        if grouping(config.headers, config.group_by).unwrap_or(Kind::Track) != kind {
-            return None;
+        if grouping(config.headers, config.group_by).unwrap_or(Kind::Track) == kind {
+            config.similar = None;
         }
 
         if order.is_base() {
@@ -512,7 +512,7 @@ impl LibraryConfig {
             config.orders.insert(kind, order.clone());
         }
 
-        Some(config)
+        config
     }
 }
 

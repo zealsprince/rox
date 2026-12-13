@@ -643,6 +643,7 @@
                             "cover"
                           ],
                           "search": false,
+                          "sort_button": false,
                           "query_source": "global",
                           "query": ""
                         }

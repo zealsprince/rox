@@ -4838,6 +4838,8 @@ seek-preset-stacked = Empilé
 seek-preset-pill = Pilule
 
 ## Volume panel
+volume-hover-slider = Curseur au survol
+    .description = Sortir le curseur de la rangée et l'ouvrir à la verticale sous le panneau tant que le pointeur le survole, pour que la rangée se réduise au haut-parleur
 volume-pieces = Éléments
     .description = Fais glisser le long de la barre pour réordonner ; fais glisser entre les rangées, ou utilise le x et le plus d'une pastille, pour masquer et afficher. Avec le pourcentage masqué, l'infobulle du haut-parleur l'affiche
 volume-readout = Relevé
@@ -4852,6 +4854,7 @@ volume-tip-unmute = Réactiver le son
 volume-tip-unmute-level = Réactiver le son, { $level }
 volume-preset-fader = Fader
 volume-preset-icon-only = Icône seule
+volume-preset-hover = Curseur au survol
 
 ## Shared panel content
 content-filter = Filtre

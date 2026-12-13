@@ -4824,6 +4824,8 @@ seek-preset-stacked = В два ряда
 seek-preset-pill = Капсула
 
 ## Volume panel
+volume-hover-slider = Ползунок при наведении
+    .description = Вынести ползунок из строки и открывать его вертикально под панелью, пока указатель над ней, чтобы в строке остался один динамик
 volume-pieces = Части
     .description = Тяните вдоль полосы, чтобы менять порядок; тяните между строками либо жмите x и плюс на плашке, чтобы скрывать и показывать. Если проценты скрыты, их показывает подсказка динамика
 volume-readout = Показания
@@ -4838,6 +4840,7 @@ volume-tip-unmute = Включить звук
 volume-tip-unmute-level = Включить звук, { $level }
 volume-preset-fader = Фейдер
 volume-preset-icon-only = Только значок
+volume-preset-hover = Всплывающий ползунок
 
 ## Shared panel content
 content-filter = Фильтр

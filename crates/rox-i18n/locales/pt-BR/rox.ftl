@@ -4774,6 +4774,8 @@ seek-preset-stacked = Empilhado
 seek-preset-pill = Pílula
 
 ## Volume panel
+volume-hover-slider = Barra ao passar o mouse
+    .description = Tirar a barra da linha e abri-la na vertical abaixo do painel enquanto o ponteiro está sobre ele, para a linha poder ser só o alto-falante
 volume-pieces = Peças
     .description = Arraste ao longo da barra para reordenar; arraste entre as linhas, ou use o x e o mais de um chip, para esconder e mostrar. Com a porcentagem escondida, a dica do alto-falante a mostra
 volume-readout = Leitura
@@ -4788,6 +4790,7 @@ volume-tip-unmute = Tirar o mudo
 volume-tip-unmute-level = Tirar o mudo, { $level }
 volume-preset-fader = Fader
 volume-preset-icon-only = Só ícone
+volume-preset-hover = Barra suspensa
 
 ## Shared panel content
 content-filter = Filtro

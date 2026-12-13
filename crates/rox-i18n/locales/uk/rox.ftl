@@ -4846,6 +4846,8 @@ seek-preset-stacked = У два ряди
 seek-preset-pill = Капсула
 
 ## Volume panel
+volume-hover-slider = Повзунок при наведенні
+    .description = Винести повзунок із рядка й відкривати його вертикально під панеллю, поки вказівник над нею, щоб у рядку лишився сам динамік
 volume-pieces = Частини
     .description = Тягніть уздовж смуги, щоб змінити порядок; тягніть між рядками або беріть x і плюс на позначці, щоб ховати й показувати. Коли відсоток приховано, його показує підказка динаміка
 volume-readout = Показник
@@ -4860,6 +4862,7 @@ volume-tip-unmute = Увімкнути звук
 volume-tip-unmute-level = Увімкнути звук, { $level }
 volume-preset-fader = Фейдер
 volume-preset-icon-only = Лише значок
+volume-preset-hover = Спливний повзунок
 
 ## Shared panel content
 content-filter = Фільтр

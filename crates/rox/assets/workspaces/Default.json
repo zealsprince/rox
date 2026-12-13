@@ -1250,13 +1250,12 @@
                       "children": [],
                       "info": {
                         "panel": {
-                          "align": "left",
+                          "align": "center",
                           "stretch": false,
                           "percent_db": false,
+                          "hover_slider": true,
                           "items": [
-                            "icon",
-                            "slider",
-                            "percent"
+                            "icon"
                           ]
                         }
                       }

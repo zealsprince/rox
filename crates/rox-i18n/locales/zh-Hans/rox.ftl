@@ -4602,6 +4602,8 @@ seek-preset-stacked = 堆叠
 seek-preset-pill = 胶囊
 
 ## Volume panel
+volume-hover-slider = 悬停显示滑块
+    .description = 把滑块移出这一行，指针停在面板上时在面板下方竖着弹出，这样这一行可以只留喇叭
 volume-pieces = 组件
     .description = 沿着这条栏拖动可以重排；在两行之间拖动，或者用小标签上的 x 和 +，来隐藏和显示。百分比隐藏时，喇叭的悬停提示里会显示它
 volume-readout = 读数
@@ -4616,6 +4618,7 @@ volume-tip-unmute = 取消静音
 volume-tip-unmute-level = 取消静音，{ $level }
 volume-preset-fader = 推子
 volume-preset-icon-only = 仅图标
+volume-preset-hover = 悬停滑块
 
 ## Shared panel content
 content-filter = 筛选

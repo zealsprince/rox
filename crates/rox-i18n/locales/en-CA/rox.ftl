@@ -4851,6 +4851,8 @@ seek-preset-pill = Pill
 
 ## Volume panel
 
+volume-hover-slider = Slider on Hover
+    .description = Take the slider out of the row and open it upright under the panel while the pointer is on it, so the row can be just the speaker
 volume-pieces = Pieces
     .description = Drag along the bar to reorder; drag between the rows, or use a chip's x and plus, to hide and show. With the percent hidden the speaker's tooltip shows it
 volume-readout = Readout
@@ -4865,6 +4867,7 @@ volume-tip-unmute = Unmute
 volume-tip-unmute-level = Unmute, { $level }
 volume-preset-fader = Fader
 volume-preset-icon-only = Icon Only
+volume-preset-hover = Hover Slider
 
 ## Shared panel content
 

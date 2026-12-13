@@ -4603,6 +4603,8 @@ seek-preset-stacked = 2段
 seek-preset-pill = ピル
 
 ## Volume panel
+volume-hover-slider = ホバーでスライダー
+    .description = スライダーを行から出し、ポインターがパネルに乗っている間だけパネルの下に縦向きで開く。行はスピーカーだけにできる
 volume-pieces = 構成要素
     .description = バーに沿ってドラッグして並べ替え。行をまたいでドラッグするか、チップの x と + で表示と非表示を切り替える。パーセントを隠すと、スピーカーのツールチップがそれを伝える
 volume-readout = 表示
@@ -4617,6 +4619,7 @@ volume-tip-unmute = ミュート解除
 volume-tip-unmute-level = ミュート解除、{ $level }
 volume-preset-fader = フェーダー
 volume-preset-icon-only = アイコンのみ
+volume-preset-hover = ホバースライダー
 
 ## Shared panel content
 content-filter = フィルター

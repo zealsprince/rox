@@ -1,6 +1,11 @@
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, Corner, Div, EventEmitter, FocusHandle, Focusable,
+    MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -76,6 +81,8 @@ pub struct VolumeConfig {
     pub align: Align,
     pub stretch: bool,
     pub percent_db: bool,
+    /// The slider leaves the row and opens as a vertical pop-out while the panel is hovered.
+    pub hover_slider: bool,
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<VolumeItem>,
 }
@@ -87,6 +94,7 @@ impl Default for VolumeConfig {
             align: Align::default(),
             stretch: false,
             percent_db: false,
+            hover_slider: false,
             items: vec![VolumeItem::Icon, VolumeItem::Slider, VolumeItem::Percent],
         }
     }
@@ -107,6 +115,15 @@ pub fn builtin_presets() -> Vec<(&'static str, VolumeConfig)> {
             "volume-preset-icon-only",
             VolumeConfig {
                 align: Align::Center,
+                items: vec![VolumeItem::Icon],
+                ..VolumeConfig::default()
+            },
+        ),
+        (
+            "volume-preset-hover",
+            VolumeConfig {
+                align: Align::Center,
+                hover_slider: true,
                 items: vec![VolumeItem::Icon],
                 ..VolumeConfig::default()
             },
@@ -141,6 +158,8 @@ struct VolumeConfigDump {
     stretch: bool,
     #[serde(default)]
     percent_db: bool,
+    #[serde(default)]
+    hover_slider: bool,
     #[serde(default)]
     items: Option<Vec<panel::SavedItem<VolumeItem>>>,
     #[serde(default)]
@@ -198,8 +217,34 @@ impl From<VolumeConfigDump> for VolumeConfig {
             align: dump.align,
             stretch: dump.stretch,
             percent_db: dump.percent_db,
+            hover_slider: dump.hover_slider,
             items,
         }
+    }
+}
+
+/// How long the pop-out stays once the pointer has left both the panel and the pop-out.
+const POP_LINGER: Duration = Duration::from_millis(300);
+
+const POP_SLIDER_H: f32 = 120.0;
+
+/// The pop-out's height past its slider: padding, the gap and the readout.
+const POP_CHROME_H: f32 = 52.0;
+
+#[derive(Default)]
+struct PopOut {
+    open: bool,
+    over_panel: bool,
+    over_card: bool,
+    /// Bumped on every hover change, so a pending close that finds it moved stands down.
+    generation: u64,
+    scrub: ScrubState,
+    panel_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl PopOut {
+    fn held(&self) -> bool {
+        self.over_panel || self.over_card || self.scrub.is_dragging()
     }
 }
 
@@ -207,6 +252,7 @@ pub struct VolumePanel {
     state: AppState,
     config: VolumeConfig,
     scrub: ScrubState,
+    pop: PopOut,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     items_stash: Option<Vec<VolumeItem>>,
@@ -220,11 +266,59 @@ impl VolumePanel {
             state,
             config,
             scrub: ScrubState::default(),
+            pop: PopOut::default(),
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             items_stash: None,
             _player_changed,
         }
+    }
+
+    fn pop_hover(&mut self, card: bool, hovered: bool, cx: &mut Context<Self>) {
+        if card {
+            self.pop.over_card = hovered;
+        } else {
+            self.pop.over_panel = hovered;
+        }
+
+        if !hovered {
+            self.pop_linger(cx);
+            return;
+        }
+
+        self.pop.generation += 1;
+        if !self.pop.open {
+            self.pop.open = true;
+            cx.notify();
+        }
+    }
+
+    fn pop_linger(&mut self, cx: &mut Context<Self>) {
+        self.pop.generation += 1;
+        let generation = self.pop.generation;
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(POP_LINGER).await;
+            this.update(cx, |this, cx| {
+                if this.pop.generation != generation {
+                    return;
+                }
+
+                // A drag released outside the window sends no release, so keep checking until
+                // the scrub notices it ended.
+                if this.pop.held() {
+                    if this.pop.scrub.is_dragging() {
+                        this.pop_linger(cx);
+                    }
+                    return;
+                }
+
+                this.pop.open = false;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn config_menu(
@@ -307,7 +401,7 @@ impl PanelSettings for VolumePanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        let stretch = self.config.items.contains(&VolumeItem::Slider);
+        let stretch = self.config.items.contains(&VolumeItem::Slider) && !self.config.hover_slider;
         let readout = self.config.items.contains(&VolumeItem::Percent);
         PageBody::new().section(Section::bare(q, |rows| {
             align_rows(
@@ -328,6 +422,18 @@ impl PanelSettings for VolumePanel {
                     &self.config.items,
                     |this: &mut Self, items, cx| {
                         this.config.items = items;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "volume-hover-slider",
+                &["hover", "pop", "popup", "vertical", "slider"],
+                panel::toggle(
+                    self.config.hover_slider,
+                    |this: &mut Self, hover_slider, cx| {
+                        this.config.hover_slider = hover_slider;
                         cx.notify();
                     },
                     cx,
@@ -387,15 +493,15 @@ fn volume_scroll(
 }
 
 impl Render for VolumePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body(cx).track_focus(&focus))
+        panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
     }
 }
 
 impl VolumePanel {
-    fn body(&mut self, cx: &mut Context<Self>) -> Div {
+    fn body(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let player = self.state.player.read(cx);
         let volume = player.volume();
         let muted = player.muted();
@@ -413,7 +519,10 @@ impl VolumePanel {
             (icons::VOLUME_2, palette::text())
         };
 
-        let tip = match (muted, self.config.items.contains(&VolumeItem::Percent)) {
+        // The pop-out shows the level, so the tooltip doesn't repeat it.
+        let shows_level =
+            self.config.items.contains(&VolumeItem::Percent) || self.config.hover_slider;
+        let tip = match (muted, shows_level) {
             (true, true) => rox_i18n::t!("volume-tip-unmute").to_string(),
             (true, false) => {
                 rox_i18n::t!("volume-tip-unmute-level", level = level.clone()).to_string()
@@ -489,10 +598,10 @@ impl VolumePanel {
             .whitespace_nowrap()
             .text_center()
             .text_color(palette::text_muted())
-            .child(level);
+            .child(level.clone());
 
         let mut icon = Some(icon);
-        let mut slider = Some(slider);
+        let mut slider = (!self.config.hover_slider).then_some(slider);
         let mut readout = Some(readout);
         let pieces: Vec<AnyElement> = self
             .config
@@ -509,7 +618,7 @@ impl VolumePanel {
             })
             .collect();
 
-        div()
+        let row = div()
             .size_full()
             .bg(palette::bg_root())
             .flex()
@@ -518,7 +627,187 @@ impl VolumePanel {
             .gap(tokens::SPACE_SM)
             .px(tokens::SPACE_MD)
             .on_scroll_wheel(cx.listener(volume_scroll))
-            .children(pieces)
+            .children(pieces);
+
+        if !self.config.hover_slider {
+            return row;
+        }
+
+        let panel_bounds = self.pop.panel_bounds.clone();
+        let pop_out = self
+            .pop
+            .open
+            .then(|| self.pop_out(volume, muted, level, window, cx))
+            .flatten();
+
+        div().size_full().child(
+            row.id("volume-row")
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.pop_hover(false, *hovered, cx);
+                }))
+                .child(
+                    canvas(
+                        move |bounds, _, _| panel_bounds.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .children(pop_out),
+        )
+    }
+
+    /// The vertical slider and its readout, anchored to the panel.
+    fn pop_out(
+        &self,
+        volume: f32,
+        muted: bool,
+        level: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // A deferred draw would paint over an open inspector.
+        if panel::under_inspector(cx.entity_id()) {
+            return None;
+        }
+
+        let panel = self.pop.panel_bounds.get()?;
+        let scale = palette::row_scale();
+        let card_w =
+            px(if self.config.percent_db { 64. } else { 40. }) * scale + tokens::SPACE_SM * 2.;
+
+        // Under the panel when it fits there, otherwise over it, and on whichever side has more
+        // room when it fits on neither.
+        let need = px((POP_SLIDER_H + POP_CHROME_H) * scale);
+        let room_below = window.viewport_size().height - panel.bottom();
+        let below = room_below >= need || room_below >= panel.top();
+        let (corner, y) = if below {
+            (Corner::TopLeft, panel.bottom())
+        } else {
+            (Corner::BottomLeft, panel.top())
+        };
+        let at = point(panel.center().x - card_w / 2., y);
+
+        let scrub = self.pop.scrub.clone();
+        let player = self.state.player.clone();
+        let look = tokens::slider_look();
+        let ceiling = rox_core::settings::volume_ceiling();
+        let weak = cx.entity().downgrade();
+
+        let slider = div()
+            .w(tokens::CONTROL_H)
+            .h(px(POP_SLIDER_H) * scale)
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.pop.scrub.begin();
+                    if let Some(fraction) = this.pop.scrub.fraction_vertical(event.position.y) {
+                        let volume = panel::fraction_volume(fraction, ceiling);
+                        this.state
+                            .player
+                            .update(cx, |player, cx| player.set_volume(volume, cx));
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                canvas(
+                    {
+                        let scrub = scrub.clone();
+                        move |bounds, _, _| scrub.set_bounds(bounds)
+                    },
+                    move |bounds, _, window, _| {
+                        panel::paint_volume_slider_vertical(
+                            volume, ceiling, muted, look, bounds, window,
+                        );
+                        panel::scrub_on_paint_vertical(&scrub, window, {
+                            let player = player.clone();
+                            move |fraction, cx| {
+                                let volume = panel::fraction_volume(fraction, ceiling);
+                                player.update(cx, |player, cx| player.set_volume(volume, cx))
+                            }
+                        });
+
+                        if !scrub.is_dragging() {
+                            return;
+                        }
+
+                        // A release away from the panel and the pop-out has to start the close
+                        // itself, since no hover change follows it.
+                        window.on_mouse_event({
+                            let scrub = scrub.clone();
+                            let weak = weak.clone();
+                            move |_: &MouseUpEvent, phase, _, cx| {
+                                if !phase.bubble() {
+                                    return;
+                                }
+
+                                scrub.end();
+                                weak.update(cx, |this, cx| {
+                                    if !this.pop.held() {
+                                        this.pop_linger(cx);
+                                    }
+                                })
+                                .ok();
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            );
+
+        let card = div()
+            .w(card_w)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .p(tokens::SPACE_SM)
+            .rounded(tokens::RADIUS)
+            .bg(palette::bg_menu())
+            .border_1()
+            .border_color(palette::border())
+            .shadow_md()
+            .child(slider)
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .text_color(palette::text_muted())
+                    .child(level),
+            );
+
+        // The gap between the panel and the card belongs to the pop-out, so crossing it keeps
+        // the pop-out open.
+        let hold = div()
+            .id("volume-pop-out")
+            .occlude()
+            .map(|d| {
+                if below {
+                    d.pt(tokens::SPACE_XS)
+                } else {
+                    d.pb(tokens::SPACE_XS)
+                }
+            })
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.pop_hover(true, *hovered, cx);
+            }))
+            .on_scroll_wheel(cx.listener(volume_scroll))
+            .child(card);
+
+        Some(
+            deferred(
+                anchored()
+                    .anchor(corner)
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(hold),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 }
 
@@ -543,6 +832,17 @@ mod tests {
     fn missing_toggles_default_on() {
         let config: VolumeConfig = serde_json::from_str("{}").unwrap();
         assert!(config.items == VolumeConfig::default().items);
+    }
+
+    #[test]
+    fn a_config_without_the_hover_slider_keeps_the_slider_in_the_row() {
+        let config: VolumeConfig =
+            serde_json::from_str(r#"{"align": "left", "items": ["icon", "slider"]}"#).unwrap();
+        assert!(!config.hover_slider);
+
+        let config: VolumeConfig =
+            serde_json::from_str(r#"{"hover_slider": true, "items": ["icon"]}"#).unwrap();
+        assert!(config.hover_slider);
     }
 
     #[test]
@@ -584,6 +884,7 @@ mod tests {
             assert!(back.align == config.align, "{key}");
             assert_eq!(back.stretch, config.stretch, "{key}");
             assert_eq!(back.percent_db, config.percent_db, "{key}");
+            assert_eq!(back.hover_slider, config.hover_slider, "{key}");
             assert!(back.items == config.items, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }

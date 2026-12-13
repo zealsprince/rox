@@ -4752,6 +4752,8 @@ seek-preset-stacked = Gestapelt
 seek-preset-pill = Pille
 
 ## Volume panel
+volume-hover-slider = Schieber beim Überfahren
+    .description = Den Schieber aus der Zeile nehmen und ihn aufrecht unter dem Panel öffnen, solange der Zeiger darauf ist, damit die Zeile nur den Lautsprecher zeigen kann
 volume-pieces = Teile
     .description = Entlang der Leiste ziehen zum Umordnen; zwischen die Zeilen ziehen, oder x und Plus eines Chips nutzen, zum Aus- und Einblenden. Bei ausgeblendetem Prozentwert zeigt ihn der Hinweis am Lautsprecher
 volume-readout = Anzeige
@@ -4766,6 +4768,7 @@ volume-tip-unmute = Ton an
 volume-tip-unmute-level = Ton an, { $level }
 volume-preset-fader = Fader
 volume-preset-icon-only = Nur Symbol
+volume-preset-hover = Aufklappschieber
 
 ## Shared panel content
 content-filter = Filter

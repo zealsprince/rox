@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Along, App, Axis, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
+    Along, App, Axis, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollHandle, UniformListScrollHandle, Window, fill, point, px, size,
 };
 use rox_design::{palette, tokens};
@@ -70,6 +70,16 @@ impl ScrubState {
         Some((f32::from(x - bounds.origin.x) / w).clamp(0.0, 1.0))
     }
 
+    /// The fraction on a vertical track, which fills from the bottom: the top edge is 1.
+    pub fn fraction_vertical(&self, y: Pixels) -> Option<f32> {
+        let bounds = (*self.bounds.lock().unwrap())?;
+        let h = f32::from(bounds.size.height);
+        if h <= 0.0 {
+            return None;
+        }
+        Some((1.0 - f32::from(y - bounds.origin.y) / h).clamp(0.0, 1.0))
+    }
+
     pub fn set_hover(&self, fraction: Option<f32>) -> bool {
         let mut current = self.hover.lock().unwrap();
         if *current == fraction {
@@ -91,7 +101,15 @@ pub fn paint_slider(
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    paint_slider_marked(fraction, None, dimmed, look, bounds, window);
+    paint_slider_marked(
+        fraction,
+        None,
+        dimmed,
+        look,
+        bounds,
+        Axis::Horizontal,
+        window,
+    );
 }
 
 /// Where 100% sits on a volume slider that reaches past it.
@@ -139,34 +157,84 @@ pub fn paint_volume_slider(
 ) {
     let unity = (ceiling > 1.0).then_some(VOLUME_UNITY);
     let fraction = volume_fraction(volume, ceiling);
-    paint_slider_marked(fraction, unity, dimmed, look, bounds, window);
+    paint_slider_marked(
+        fraction,
+        unity,
+        dimmed,
+        look,
+        bounds,
+        Axis::Horizontal,
+        window,
+    );
 }
 
+/// `paint_volume_slider` on an upright track that fills from the bottom.
+pub fn paint_volume_slider_vertical(
+    volume: f32,
+    ceiling: f32,
+    dimmed: bool,
+    look: tokens::SliderLook,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let unity = (ceiling > 1.0).then_some(VOLUME_UNITY);
+    let fraction = volume_fraction(volume, ceiling);
+    paint_slider_marked(
+        fraction,
+        unity,
+        dimmed,
+        look,
+        bounds,
+        Axis::Vertical,
+        window,
+    );
+}
+
+/// Measures run along the track from its start and across it from its near edge. A vertical
+/// track starts at the bottom.
 fn paint_slider_marked(
     fraction: f32,
     unity: Option<f32>,
     dimmed: bool,
     look: tokens::SliderLook,
     bounds: Bounds<Pixels>,
+    axis: Axis,
     window: &mut Window,
 ) {
     let track_h = tokens::SLIDER_TRACK_H;
     let knob = if look.knob { tokens::SLIDER_KNOB } else { 0.0 };
 
-    let w = f32::from(bounds.size.width);
-    let h = f32::from(bounds.size.height);
+    let (w, h) = match axis {
+        Axis::Horizontal => (bounds.size.width, bounds.size.height),
+        Axis::Vertical => (bounds.size.height, bounds.size.width),
+    };
+    let (w, h) = (f32::from(w), f32::from(h));
     if w <= knob || h <= 0.0 {
         return;
     }
 
+    let rect = |along: f32, across: f32, length: f32, thickness: f32| match axis {
+        Axis::Horizontal => Bounds::new(
+            point(bounds.origin.x + px(along), bounds.origin.y + px(across)),
+            size(px(length), px(thickness)),
+        ),
+        Axis::Vertical => Bounds::new(
+            point(
+                bounds.origin.x + px(across),
+                bounds.origin.y + px(w - along - length),
+            ),
+            size(px(thickness), px(length)),
+        ),
+    };
+
     let at = |fraction: f32| knob / 2.0 + fraction.clamp(0.0, 1.0) * (w - knob);
     let knob_x = at(fraction);
-    let track_y = bounds.origin.y + px((h - track_h) / 2.0);
+    let track_y = (h - track_h) / 2.0;
     let track_r = px(look.rounding.min(track_h / 2.0));
 
     window.paint_quad(
         fill(
-            Bounds::new(point(bounds.origin.x, track_y), size(px(w), px(track_h))),
+            rect(0.0, track_y, w, track_h),
             palette::alpha(palette::accent(), 0x33),
         )
         .corner_radii(track_r),
@@ -178,14 +246,8 @@ fn paint_slider_marked(
         false => color,
     };
     window.paint_quad(
-        fill(
-            Bounds::new(
-                point(bounds.origin.x, track_y),
-                size(px(knob_x), px(track_h)),
-            ),
-            tone(palette::accent()),
-        )
-        .corner_radii(track_r.min(px(knob_x / 2.0))),
+        fill(rect(0.0, track_y, knob_x, track_h), tone(palette::accent()))
+            .corner_radii(track_r.min(px(knob_x / 2.0))),
     );
 
     if let Some(unity) = unity {
@@ -196,10 +258,7 @@ fn paint_slider_marked(
             let boost_w = knob_x - unity_x;
             window.paint_quad(
                 fill(
-                    Bounds::new(
-                        point(bounds.origin.x + px(unity_x), track_y),
-                        size(px(boost_w), px(track_h)),
-                    ),
+                    rect(unity_x, track_y, boost_w, track_h),
                     tone(palette::tone_bad()),
                 )
                 .corner_radii(track_r.min(px(boost_w / 2.0))),
@@ -209,13 +268,7 @@ fn paint_slider_marked(
         let tick_w = 2.0;
         let tick_h = (track_h * 3.0).min(h);
         window.paint_quad(fill(
-            Bounds::new(
-                point(
-                    bounds.origin.x + px(unity_x - tick_w / 2.0),
-                    bounds.origin.y + px((h - tick_h) / 2.0),
-                ),
-                size(px(tick_w), px(tick_h)),
-            ),
+            rect(unity_x - tick_w / 2.0, (h - tick_h) / 2.0, tick_w, tick_h),
             palette::text_muted(),
         ));
     }
@@ -226,13 +279,7 @@ fn paint_slider_marked(
 
     window.paint_quad(
         fill(
-            Bounds::new(
-                point(
-                    bounds.origin.x + px(knob_x - knob / 2.0),
-                    bounds.origin.y + px((h - knob) / 2.0),
-                ),
-                size(px(knob), px(knob)),
-            ),
+            rect(knob_x - knob / 2.0, (h - knob) / 2.0, knob, knob),
             if dimmed {
                 palette::text_dim()
             } else {
@@ -510,6 +557,29 @@ pub fn scrub_on_paint(
     window: &mut Window,
     apply: impl Fn(f32, &mut App) + 'static,
 ) {
+    scrub_on_paint_by(scrub, window, |scrub, at| scrub.fraction(at.x), apply);
+}
+
+/// `scrub_on_paint` for a vertical track, read through `ScrubState::fraction_vertical`.
+pub fn scrub_on_paint_vertical(
+    scrub: &ScrubState,
+    window: &mut Window,
+    apply: impl Fn(f32, &mut App) + 'static,
+) {
+    scrub_on_paint_by(
+        scrub,
+        window,
+        |scrub, at| scrub.fraction_vertical(at.y),
+        apply,
+    );
+}
+
+fn scrub_on_paint_by(
+    scrub: &ScrubState,
+    window: &mut Window,
+    fraction: fn(&ScrubState, Point<Pixels>) -> Option<f32>,
+    apply: impl Fn(f32, &mut App) + 'static,
+) {
     if !scrub.is_dragging() {
         return;
     }
@@ -524,7 +594,7 @@ pub fn scrub_on_paint(
                 scrub.end();
                 return;
             }
-            if let Some(fraction) = scrub.fraction(event.position.x) {
+            if let Some(fraction) = fraction(&scrub, event.position) {
                 apply(fraction, cx);
             }
         }

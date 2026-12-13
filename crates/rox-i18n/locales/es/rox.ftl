@@ -4845,6 +4845,8 @@ seek-preset-stacked = Apilado
 seek-preset-pill = Píldora
 
 ## Volume panel
+volume-hover-slider = Deslizador al pasar el puntero
+    .description = Saca el deslizador de la fila y lo abre en vertical bajo el panel mientras el puntero está encima, para que la fila pueda quedarse solo con el altavoz
 volume-pieces = Piezas
     .description = Arrastra a lo largo de la barra para reordenar; arrastra entre las filas, o usa la x y el más de una ficha, para ocultar y mostrar. Con el porcentaje oculto lo muestra la ayuda emergente del altavoz
 volume-readout = Lectura
@@ -4859,6 +4861,7 @@ volume-tip-unmute = Quitar el silencio
 volume-tip-unmute-level = Quitar el silencio, { $level }
 volume-preset-fader = Fader
 volume-preset-icon-only = Solo icono
+volume-preset-hover = Deslizador emergente
 
 ## Shared panel content
 content-filter = Filtro

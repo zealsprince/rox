@@ -3,7 +3,7 @@ use gpui::{
     MouseDownEvent, Pixels, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, div,
     prelude::*, px, svg,
 };
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use rox_core::settings::ChromeStyle;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_kit::{icon_controls, traffic_lights};
@@ -217,7 +217,6 @@ pub struct WindowControlsPanel {
     workspace: WeakEntity<Workspace>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    items_stash: Option<Vec<ControlItem>>,
     _workspace_changed: Option<Subscription>,
 }
 
@@ -245,7 +244,6 @@ impl WindowControlsPanel {
             workspace,
             focus: cx.focus_handle(),
             tab_panel: None,
-            items_stash: None,
             _workspace_changed,
         }
     }
@@ -254,46 +252,6 @@ impl WindowControlsPanel {
         self.config.items = restyled(&self.config.items, self.config.style, style);
         self.config.style = style;
         cx.notify();
-    }
-
-    fn config_menu(&self, menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
-        let mut menu = menu;
-        for spec in ITEMS.iter().filter(|spec| !spec.value.furniture()) {
-            let value = spec.value;
-            let weak = cx.entity().downgrade();
-            menu = menu.item(
-                PopupMenuItem::new(rox_i18n::t!(spec.key))
-                    .checked(self.config.items.contains(&value))
-                    .on_click(move |_, _, cx| {
-                        let Some(this) = weak.upgrade() else { return };
-                        this.update(cx, |this, cx| {
-                            this.config.items = panel::toggled_stashed(
-                                ITEMS,
-                                &this.config.items,
-                                &mut this.items_stash,
-                                &[value],
-                            );
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-
-        let weak = cx.entity().downgrade();
-        menu.separator().item(
-            PopupMenuItem::new(rox_i18n::t!("window-controls-traffic-lights"))
-                .checked(self.config.style == ChromeStyle::Traffic)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        let style = match this.config.style {
-                            ChromeStyle::Icons => ChromeStyle::Traffic,
-                            ChromeStyle::Traffic => ChromeStyle::Icons,
-                        };
-                        this.set_style(style, cx);
-                    });
-                }),
-        )
     }
 
     fn mini_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -610,7 +568,6 @@ impl Panel for WindowControlsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let menu = self.config_menu(menu, cx);
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),

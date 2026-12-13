@@ -8,7 +8,7 @@ use gpui::{
     WeakEntity, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
     px, relative, size,
 };
-use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, PopupMenu};
 use gpui_component::tooltip::Tooltip;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::bookmarks::Bookmark;
@@ -50,8 +50,6 @@ impl panel::ArrangeItem for SeekItem {
         ITEMS
     }
 }
-
-const CLOCKS: [SeekItem; 2] = [SeekItem::Elapsed, SeekItem::Ending];
 
 const ITEMS: &[panel::ArrangeSpec<SeekItem>] = &[
     panel::ArrangeSpec {
@@ -281,7 +279,6 @@ pub struct SeekStripPanel {
     value_edit: ValueEdit,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    timings_stash: Option<Vec<SeekItem>>,
     marks: Vec<Bookmark>,
     marks_key: Option<TrackKey>,
     hover_mark: Option<i64>,
@@ -351,7 +348,6 @@ impl SeekStripPanel {
             value_edit: ValueEdit::default(),
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
-            timings_stash: None,
             marks: Vec::new(),
             marks_key: None,
             hover_mark: None,
@@ -450,61 +446,14 @@ impl SeekStripPanel {
         }
     }
 
-    fn timings_shown(&self) -> bool {
-        self.config
-            .items
-            .iter()
-            .any(|i| matches!(i, SeekItem::Elapsed | SeekItem::Ending))
-    }
-
-    fn toggle_timings(&mut self) {
-        self.config.items =
-            panel::toggled_stashed(ITEMS, &self.config.items, &mut self.timings_stash, &CLOCKS);
-    }
-
+    /// The pieces and marks are set on the panel's settings page only.
     fn config_menu(
         &self,
         menu: PopupMenu,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let weak = cx.entity().downgrade();
-        let timings = self.timings_shown();
-        let menu = menu.item(
-            PopupMenuItem::new(rox_i18n::t!("seek-show-timings"))
-                .checked(timings)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        this.toggle_timings();
-                        cx.notify();
-                    });
-                }),
-        );
-        let weak = cx.entity().downgrade();
-        let menu = menu.item(
-            PopupMenuItem::new(rox_i18n::t!("seek-scrobble-marker"))
-                .checked(self.config.scrobble_marker)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        this.config.scrobble_marker = !this.config.scrobble_marker;
-                        cx.notify();
-                    });
-                }),
-        );
-        let weak = cx.entity().downgrade();
-        menu.item(
-            PopupMenuItem::new(rox_i18n::t!("seek-bookmarks"))
-                .checked(self.config.bookmarks)
-                .on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| {
-                        this.config.bookmarks = !this.config.bookmarks;
-                        cx.notify();
-                    });
-                }),
-        )
+        menu
     }
 }
 

@@ -5,7 +5,7 @@ use gpui::{
     Pixels, Rgba, ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity, Window,
     canvas, div, point, prelude::*, px, rems, svg,
 };
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
 use serde::{Deserialize, Serialize};
@@ -861,7 +861,6 @@ impl TrackInfoPanel {
         }
     }
 
-    /// Flat checked items: a nested `.checked()` shows a stale tick until it's reopened.
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -876,40 +875,10 @@ impl TrackInfoPanel {
             Rc::new(move |cx: &App| panel::CopyText::playing(&state, cx).into_iter().collect()),
         );
         let playing = self.state.player.read(cx).now_playing();
-        let menu = match playing.and_then(|now| panel::plugin_item(&now.key)) {
+        match playing.and_then(|now| panel::plugin_item(&now.key)) {
             Some((source, item)) => panel::link_items(menu, &source, item),
             None => menu,
-        };
-        let mut menu = menu
-            .separator()
-            .label(rox_i18n::t!("track-info-menu-overflow"));
-        for (name, mode) in [
-            (
-                rox_i18n::t!("track-info-overflow-truncate"),
-                MarqueeMode::Off,
-            ),
-            (
-                rox_i18n::t!("track-info-overflow-scroll"),
-                MarqueeMode::Scroll,
-            ),
-            (rox_i18n::t!("track-info-overflow-loop"), MarqueeMode::Loop),
-        ] {
-            let weak = cx.entity().downgrade();
-            menu = menu.item(
-                PopupMenuItem::new(name)
-                    .checked(self.config.marquee == mode)
-                    .on_click(move |_, _, cx| {
-                        let Some(this) = weak.upgrade() else { return };
-                        this.update(cx, |this, cx| {
-                            this.config.marquee = mode;
-
-                            this.reset_marquees();
-                            cx.notify();
-                        });
-                    }),
-            );
         }
-        menu
     }
 
     fn reset_marquees(&mut self) {

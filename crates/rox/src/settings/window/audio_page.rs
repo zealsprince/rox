@@ -7,6 +7,7 @@ const PERIODS_MS: &[f64] = &[2.5, 5.0, 10.0, 20.0, 40.0];
 impl SettingsWindow {
     pub(super) fn audio_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new()
+            .section(self.output_section(q, cx))
             .section(Section::new(
                 q,
                 icons::AUDIO_LINES,
@@ -18,13 +19,6 @@ impl SettingsWindow {
                         &["play", "pause", "seek", "random", "preview"],
                         panel::transport_strip(&self.playback, &self.library, cx),
                     )
-                    .custom(
-                        &["crossfade", "fade", "gapless", "overlap", "transition"],
-                        || self.crossfade_row(cx).into_any_element(),
-                    )
-                    .custom(&["crossfade", "fade", "gapless", "album", "splice"], || {
-                        self.crossfade_albums_row(cx).into_any_element()
-                    })
                     .toggle(&declared::VOLUME_BOOST, cx)
                 },
             ))
@@ -52,54 +46,6 @@ impl SettingsWindow {
                     })
                 },
             ))
-            .section(self.output_section(q, cx))
-    }
-
-    fn crossfade_row(&self, cx: &mut Context<Self>) -> Div {
-        panel::setting_row(
-            rox_i18n::t!("settings-audio-crossfade"),
-            Some(rox_i18n::t!("settings-audio-crossfade.description")),
-            settings_ui::scalar(
-                &self.crossfade_scrub,
-                &self.value_edit,
-                self.playback.read(cx).crossfade_secs(),
-                settings_ui::span(0., engine::CROSSFADE_MAX_SECS, " s")
-                    .decimals(1)
-                    .hard(),
-                |this: &mut Self, secs, cx| {
-                    this.playback
-                        .update(cx, |player, cx| player.set_crossfade_secs(secs, cx));
-                    cx.notify();
-                },
-                cx,
-            ),
-        )
-    }
-
-    fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
-        let player = self.playback.read(cx);
-        let on = player.crossfade_albums();
-        let control: AnyElement = if player.crossfade_secs() > 0.0 {
-            panel::toggle(
-                on,
-                |this: &mut Self, on, cx| {
-                    this.playback
-                        .update(cx, |player, cx| player.set_crossfade_albums(on, cx));
-                    cx.notify();
-                },
-                cx,
-            )
-            .into_any_element()
-        } else {
-            panel::toggle_locked(on).into_any_element()
-        };
-        panel::setting_row(
-            rox_i18n::t!("settings-audio-fade-inside-albums"),
-            Some(rox_i18n::t!(
-                "settings-audio-fade-inside-albums.description"
-            )),
-            control,
-        )
     }
 
     fn replay_gain_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {

@@ -308,100 +308,6 @@ impl SettingsWindow {
                 },
             ))
             .section(self.icecast_section(q, cx))
-            .section(Section::new(
-                q,
-                icons::AUDIO_LINES,
-                rox_i18n::t!("settings-integrations-section-conversion"),
-                None,
-                |rows| {
-                    let flatpak = rox_core::install::kind() == rox_core::install::Kind::Flatpak;
-                    rows.keyed(
-                        plugins_page::PROGRAM_FOLDERS_KEY,
-                        plugins_page::PROGRAM_FOLDERS_KEYWORDS,
-                        plugins_page::ProgramFolders::field(&self.program_folders.convert),
-                    )
-                    .keyed(
-                        "settings-integrations-ffmpeg-binary",
-                        &["ffmpeg", "convert", "encoder", "binary", "test"],
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(tokens::SPACE_SM)
-                            .child(Input::new(&self.ffmpeg_path).w(px(240.)))
-                            .child(small_button(
-                                rox_i18n::t!("settings-integrations-ffmpeg-test"),
-                                icons::FLASK,
-                                false,
-                                cx.listener(|this, _, _, cx| this.test_ffmpeg(cx)),
-                            )),
-                    )
-                    .when_some(self.ffmpeg_test.as_ref(), |rows, answer| {
-                        rows.custom(&["ffmpeg", "convert", "test", "version"], || {
-                            match answer {
-                                Ok(version) => panel::banner(
-                                    panel::Tone::Good,
-                                    version.clone(),
-                                    vec![rox_i18n::t!("settings-integrations-ffmpeg-ok-note")],
-                                ),
-                                Err(reason) => panel::banner(
-                                    panel::Tone::Bad,
-                                    rox_i18n::t!("settings-integrations-ffmpeg-fail-title"),
-                                    vec![
-                                        reason.clone().into(),
-                                        rox_i18n::t!("settings-integrations-ffmpeg-fail-note"),
-                                    ],
-                                ),
-                            }
-                            .into_any_element()
-                        })
-                    })
-                    .when(
-                        !convert::available() && self.ffmpeg_test.is_none(),
-                        |rows| {
-                            // In a Flatpak the host's binary can't run; `convert::binary()`
-                            // checks the data folder.
-                            let note = if flatpak {
-                                rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
-                            } else {
-                                rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
-                            };
-                            rows.custom(&["ffmpeg", "convert", "missing"], || {
-                                panel::banner(
-                                    panel::Tone::Warn,
-                                    rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
-                                    vec![note],
-                                )
-                                .into_any_element()
-                            })
-                        },
-                    )
-                    .when(flatpak, |rows| {
-                        rows.custom(
-                            &["ffmpeg", "convert", "flatpak", "data", "folder", "reveal"],
-                            || {
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .child(small_button(
-                                        rox_i18n::t!("settings-integrations-ffmpeg-reveal"),
-                                        icons::FOLDER,
-                                        false,
-                                        move |_, _, cx| {
-                                            rox_core::desktop::reveal_path(
-                                                cx,
-                                                "settings integrations: reveal data folder",
-                                                &settings::data_dir(),
-                                            );
-                                        },
-                                    ))
-                                    .into_any_element()
-                            },
-                        )
-                    })
-                },
-            ))
     }
 
     fn destination_section(
@@ -975,22 +881,6 @@ impl SettingsWindow {
                 cx,
             ),
         )
-    }
-
-    fn test_ffmpeg(&mut self, cx: &mut Context<Self>) {
-        self.commit_typed(cx);
-        cx.spawn(async move |this, cx| {
-            let answer = cx
-                .background_executor()
-                .spawn(async { convert::test() })
-                .await;
-            this.update(cx, |this, cx| {
-                this.ffmpeg_test = Some(answer);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 }
 

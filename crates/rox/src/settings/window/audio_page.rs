@@ -11,7 +11,7 @@ impl SettingsWindow {
             .section(Section::new(
                 q,
                 icons::AUDIO_LINES,
-                rox_i18n::t!("settings-audio-section-playback"),
+                rox_i18n::t!("settings-audio-section-listening"),
                 None,
                 |rows| {
                     rows.keyed(

@@ -2,7 +2,6 @@ use gpui::Focusable as _;
 use rox_net::sources::addons::Origin;
 
 use super::*;
-use crate::integrations::notifications;
 
 pub(super) struct AddonsAddress {
     pub(super) input: Entity<InputState>,
@@ -117,11 +116,6 @@ impl SettingsWindow {
                 )
             })
             .into_any_element()
-    }
-
-    fn set_track_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
-        declared::TRACK_NOTIFICATIONS.set(on, cx);
-        cx.notify();
     }
 
     fn set_mini_pinned(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -286,13 +280,6 @@ impl SettingsWindow {
             ))
             .section(Section::new(
                 q,
-                icons::LAYOUT_DASHBOARD,
-                rox_i18n::t!("settings-application-section-layout"),
-                None,
-                |rows| rows.toggle(&declared::RESIZE_LOCK, cx),
-            ))
-            .section(Section::new(
-                q,
                 icons::APP_WINDOW,
                 rox_i18n::t!("settings-application-section-window"),
                 None,
@@ -310,33 +297,6 @@ impl SettingsWindow {
                                         .into_any_element()
                                 })
                             })
-                    })
-                    .when(notifications::supported(), |rows| {
-                        let key = "settings-application-track-notifications";
-                        let keywords = [
-                            "notification",
-                            "notify",
-                            "popup",
-                            "now playing",
-                            "track change",
-                        ];
-                        let toggle = panel::toggle(
-                            settings::track_notifications(),
-                            Self::set_track_notifications,
-                            cx,
-                        );
-
-                        match notifications::blocked() {
-                            true => rows.row_dyn(
-                                &keywords,
-                                rox_i18n::t!(key),
-                                Some(rox_i18n::t!(
-                                    "settings-application-track-notifications-blocked"
-                                )),
-                                toggle,
-                            ),
-                            false => rows.keyed(key, &keywords, toggle),
-                        }
                     })
                     .when_some(mini_pin, |rows, pinned| {
                         rows.keyed(

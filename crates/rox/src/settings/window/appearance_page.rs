@@ -682,76 +682,93 @@ impl SettingsWindow {
                         ),
                     )
                     .toggle(&declared::DESIGN_MODE, cx)
+                    .toggle(&declared::RESIZE_LOCK, cx)
                     .toggle(&declared::HIDE_MENUBAR, cx)
                     .keyed(
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],
                         motion,
                     )
-                    .toggle(&declared::OS_DECORATIONS, cx)
-                    .keyed(
-                        "settings-appearance-bare-child-windows",
-                        &["title bar", "chrome", "frameless", "settings", "popout"],
-                        panel::toggle(
-                            settings::bare_child_windows(),
-                            Self::set_bare_child_windows,
-                            cx,
-                        ),
-                    )
-                    .when(settings::bare_child_windows(), |rows| {
-                        rows.keyed(
-                            "settings-appearance-child-titlebar",
-                            &["title bar", "chrome", "frameless", "close"],
-                            panel::toggle(settings::child_titlebar(), Self::set_child_titlebar, cx),
+                },
+            ))
+            .section(Section::new(
+                q,
+                icons::APP_WINDOW,
+                rox_i18n::t!("settings-appearance-section-window"),
+                None,
+                |rows| {
+                    rows.toggle(&declared::OS_DECORATIONS, cx)
+                        .keyed(
+                            "settings-appearance-bare-child-windows",
+                            &["title bar", "chrome", "frameless", "settings", "popout"],
+                            panel::toggle(
+                                settings::bare_child_windows(),
+                                Self::set_bare_child_windows,
+                                cx,
+                            ),
                         )
-                    })
-                    .when(
-                        cfg!(target_os = "linux")
-                            || (settings::bare_child_windows() && settings::child_titlebar()),
-                        |rows| {
+                        .when(settings::bare_child_windows(), |rows| {
                             rows.keyed(
-                                "settings-appearance-chrome-style",
-                                &["title bar", "buttons", "close", "traffic lights"],
-                                panel::choices_shared(
-                                    &[
-                                        (
-                                            rox_i18n::t!("window-controls-style-icons"),
-                                            ChromeStyle::Icons,
-                                        ),
-                                        (
-                                            rox_i18n::t!("window-controls-traffic-lights"),
-                                            ChromeStyle::Traffic,
-                                        ),
-                                    ],
-                                    settings::chrome_style(),
-                                    Self::set_chrome_style,
+                                "settings-appearance-child-titlebar",
+                                &["title bar", "chrome", "frameless", "close"],
+                                panel::toggle(
+                                    settings::child_titlebar(),
+                                    Self::set_child_titlebar,
                                     cx,
                                 ),
                             )
-                            .keyed(
-                                "settings-appearance-chrome-side",
-                                &["title bar", "buttons", "align", "left", "right"],
-                                panel::choices_shared(
-                                    &[
-                                        (
-                                            rox_i18n::t!("settings-appearance-chrome-side-left"),
-                                            ChromeSide::Left,
-                                        ),
-                                        (
-                                            rox_i18n::t!("settings-appearance-chrome-side-right"),
-                                            ChromeSide::Right,
-                                        ),
-                                    ],
-                                    settings::chrome_side(),
-                                    Self::set_chrome_side,
-                                    cx,
-                                ),
-                            )
-                        },
-                    )
-                    .when(cfg!(target_os = "windows"), |rows| {
-                        rows.toggle(&declared::RESIZE_BORDER, cx)
-                    })
+                        })
+                        .when(
+                            cfg!(target_os = "linux")
+                                || (settings::bare_child_windows() && settings::child_titlebar()),
+                            |rows| {
+                                rows.keyed(
+                                    "settings-appearance-chrome-style",
+                                    &["title bar", "buttons", "close", "traffic lights"],
+                                    panel::choices_shared(
+                                        &[
+                                            (
+                                                rox_i18n::t!("window-controls-style-icons"),
+                                                ChromeStyle::Icons,
+                                            ),
+                                            (
+                                                rox_i18n::t!("window-controls-traffic-lights"),
+                                                ChromeStyle::Traffic,
+                                            ),
+                                        ],
+                                        settings::chrome_style(),
+                                        Self::set_chrome_style,
+                                        cx,
+                                    ),
+                                )
+                                .keyed(
+                                    "settings-appearance-chrome-side",
+                                    &["title bar", "buttons", "align", "left", "right"],
+                                    panel::choices_shared(
+                                        &[
+                                            (
+                                                rox_i18n::t!(
+                                                    "settings-appearance-chrome-side-left"
+                                                ),
+                                                ChromeSide::Left,
+                                            ),
+                                            (
+                                                rox_i18n::t!(
+                                                    "settings-appearance-chrome-side-right"
+                                                ),
+                                                ChromeSide::Right,
+                                            ),
+                                        ],
+                                        settings::chrome_side(),
+                                        Self::set_chrome_side,
+                                        cx,
+                                    ),
+                                )
+                            },
+                        )
+                        .when(cfg!(target_os = "windows"), |rows| {
+                            rows.toggle(&declared::RESIZE_BORDER, cx)
+                        })
                 },
             ))
             .section(Section::new(

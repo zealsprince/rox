@@ -1,4 +1,5 @@
 use super::*;
+use crate::integrations::notifications;
 
 fn shuffle_modes() -> Vec<panel::ModeSpec<ShuffleMode>> {
     vec![
@@ -89,6 +90,41 @@ impl SettingsWindow {
                     )
                     .custom(&["crossfade", "fade", "gapless", "album", "splice"], || {
                         self.crossfade_albums_row(cx).into_any_element()
+                    })
+                },
+            ))
+            .section(Section::new(
+                q,
+                icons::MESSAGES,
+                rox_i18n::t!("settings-playback-section-notifications"),
+                None,
+                |rows| {
+                    rows.when(notifications::supported(), |rows| {
+                        let key = "settings-application-track-notifications";
+                        let keywords = [
+                            "notification",
+                            "notify",
+                            "popup",
+                            "now playing",
+                            "track change",
+                        ];
+                        let toggle = panel::toggle(
+                            settings::track_notifications(),
+                            Self::set_track_notifications,
+                            cx,
+                        );
+
+                        match notifications::blocked() {
+                            true => rows.row_dyn(
+                                &keywords,
+                                rox_i18n::t!(key),
+                                Some(rox_i18n::t!(
+                                    "settings-application-track-notifications-blocked"
+                                )),
+                                toggle,
+                            ),
+                            false => rows.keyed(key, &keywords, toggle),
+                        }
                     })
                 },
             ))
@@ -222,6 +258,11 @@ impl SettingsWindow {
             )),
             control,
         )
+    }
+
+    fn set_track_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
+        declared::TRACK_NOTIFICATIONS.set(on, cx);
+        cx.notify();
     }
 
     fn step_row(&self, cx: &mut Context<Self>) -> Div {

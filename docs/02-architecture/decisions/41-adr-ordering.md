@@ -390,3 +390,27 @@ a panel's config stays `letters`.
 Trade: the rail of a name-led order treats a nameless tile as it did, under "#" when
 first and under the letter before it otherwise, while every other scale gives the tiles
 with no value their own mark. Months are numbers, so the rail needs no month names.
+
+**Amended 2026-12-12: a filter column sorts by the order of its kind.** A Filter panel's
+columns listed their values by name, a year's by the year. The Artist, Album Artist,
+Album, Genre, Year and Composer columns each keep an order of the kind they list, with a
+button in the column's head that opens the same list the grids use, saved orders of the
+kind included. Source and Comment have no kind and stay by name. A column on its name
+order lists as it did and a saved column list with no orders loads that way.
+
+Andrew's answer on Apply to All was "Yes, both (Recommended)", which read: Apply to All
+"for Artists, Albums, Genres, Years or Composers also sets the matching filter column.
+The confirm's counts include them." It writes the order into every such column of a
+Filter panel, on screen or stored, and the confirm counts the panel once. Artists reach
+both the Artist and the Album Artist column.
+
+A column's values are names, where the grids list units. Each value takes the place the
+order gives the first unit of its name. An album name some artists share is one value,
+placed by its first album, so an Albums order led by the album artist puts each name
+where its first album falls.
+
+Trade: a column counts the tracks the search and the columns before it leave, and the
+other orders read the whole library's units. Release date, plays or albums rank a value
+by all its tracks while the column shows how many are left. An order led by Tracks is the
+exception, going by the column's own counts so the numbers run down the list. A narrow
+column's button shows only the order's arrow.

@@ -336,6 +336,26 @@ with the projection generation it read (`Unheard::rows`, `order::Among`), and th
 preview sorts those rows in place of the whole library (`OrderControl::read_among`). Rows
 of a generation the library has replaced give an empty preview until the next read lands.
 
+A Filter panel keeps an order for each kind of column in `orders`, keyed by the column's
+kind, so a column taken out and put back has the order it had
+(`crates/rox-panels/src/filter.rs`). The Artist, Album Artist, Album, Genre, Year and
+Composer columns have one, and Source and Comment list by name. Each of those columns has
+a button in its head with its own `OrderControl` (`order::column_button`), whose list
+holds the kind's orders and saved orders and has no foot. Artist and Album Artist offer
+the Artists orders, Album the Albums orders, Genre, Year and Composer their own. A column
+on its name order writes nothing and reads no units. The Album column's name order is by
+album name, where the Albums base order goes by album artist. A config with no `orders`
+loads every column on its name order. Any other order runs after the counts, off the UI
+thread: each value takes the place of the first unit of its name in the canonical units of
+the column's cut, sorted by the order (`order_columns`, with `Units::sort_by`). The cuts
+are `TrackArtist`, `Artist`, `Album`, `GenreTerm`, `Year` and `Composer`, so the values
+and the units are named alike. A value with no unit goes last. An album name some artists
+share takes the place of its first album. A column counts the tracks the search and the
+columns before it leave, and a unit counts the whole library, so an order led by Tracks
+goes by the column's own counts and the units break ties. The button names the order when
+the columns are at least 170 pixels wide on average, and shows only its arrow below that
+(`NAMED_ORDER_W`) or while the column is on its name order.
+
 Under a kind's own orders the list has the saved orders of that kind, under a Saved
 Orders label. A saved order is a name, a kind and either a list of sorts or, for an order
 by hand, a list of names, kept in `saved_orders` in settings.json
@@ -411,13 +431,15 @@ working copies the look holds (`rox_panels::orders::reordered`, which reads and 
 saved config the way the panel does). No working copy is made. A grid keeps an order for
 its own kind. A History panel keeps one for tracks and takes it whichever of its lists
 is on show. A table keeps one for every kind in `orders`, so every table takes the
-order, whatever its list shows (`Ordered::keep_order`). A table sorted by likeness to a
-track goes back to its groups only when the order written is for the kind it's showing.
-An artist grid on an order by hand goes onto the order written. The confirm gives two
-counts from `workspace::order_reach`: the open panels, and the panels in layouts no
-window is on, read from a layout's working copy where it has one. With both at zero the
-button is inert and its tooltip says why. Other saved workspaces are not written. Apply
-to All isn't offered for an order by hand.
+order, whatever its list shows (`Ordered::keep_order`). A Filter panel takes it for
+each of its columns of the kind and counts once, however many it has. It holds no one
+order, so it comes within reach through `order::enlist_holding` and the `Holding` trait.
+A table sorted by likeness to a track goes back to its groups only when the order
+written is for the kind it's showing. An artist grid on an order by hand goes onto the
+order written. The confirm gives two counts from `workspace::order_reach`: the open
+panels, and the panels in layouts no window is on, read from a layout's working copy
+where it has one. With both at zero the button is inert and its tooltip says why. Other
+saved workspaces are not written. Apply to All isn't offered for an order by hand.
 
 The album, artist and genre grids and the art view can show a jump rail along the wall's
 edge (`panel::letter_rail`, behind each panel's `letters` setting). Its marks come from

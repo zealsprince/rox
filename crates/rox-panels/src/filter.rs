@@ -1,20 +1,22 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    WeakEntity, Window, div, prelude::*, px, svg, uniform_list,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
+    WeakEntity, Window, canvas, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::projection::{FilterField, FilterSet, Projection, SymTable};
+use rox_library::order::{Cut, Index, Kind, Order, Units};
+use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
 use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::order::{Holding, OrderControl};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -28,13 +30,16 @@ const ROW_H: f32 = 26.;
 
 const VALUE_CAP: usize = 5000;
 
+/// How wide a column has to be for its order button to name the order.
+const NAMED_ORDER_W: Pixels = px(170.);
+
 const COUNT_CHUNK: usize = 256 * 1024;
 
 const REBUILD_DEBOUNCE: Duration = Duration::from_millis(100);
 
 const TYPE_AHEAD: Duration = Duration::from_millis(1000);
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColumnKind {
     Artist,
@@ -84,6 +89,29 @@ impl ColumnKind {
             ColumnKind::Composer => FilterField::Composer,
         }
     }
+
+    /// The kind of list whose orders the column offers, and the cut whose units carry the
+    /// column's values. Source and comment have no order and list by name.
+    fn sorted_as(self) -> Option<(Kind, Cut)> {
+        match self {
+            ColumnKind::Artist => Some((Kind::Artist, Cut::TrackArtist)),
+            ColumnKind::AlbumArtist => Some((Kind::Artist, Cut::Artist)),
+            ColumnKind::Album => Some((Kind::Album, Cut::Album)),
+            ColumnKind::Genre => Some((Kind::Genre, Cut::GenreTerm)),
+            ColumnKind::Year => Some((Kind::Year, Cut::Year)),
+            ColumnKind::Composer => Some((Kind::Composer, Cut::Composer)),
+            ColumnKind::Source | ColumnKind::Comment => None,
+        }
+    }
+
+    /// The column's order until another is picked: by name, a year's being the year. The
+    /// base order of albums goes by their artist, so the album column names its own.
+    fn by_name(self) -> Order {
+        match self {
+            ColumnKind::Album => Order::by(SortKey::Album, false),
+            _ => Order::default(),
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -92,6 +120,9 @@ pub struct FilterConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub columns: Vec<ColumnKind>,
+    /// The order of each kind's column, for a kind that isn't listed by name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub orders: BTreeMap<ColumnKind, Order>,
 }
 
 impl Default for FilterConfig {
@@ -99,7 +130,43 @@ impl Default for FilterConfig {
         FilterConfig {
             chrome: PanelChrome::default(),
             columns: vec![ColumnKind::Artist, ColumnKind::Album],
+            orders: BTreeMap::new(),
         }
+    }
+}
+
+impl FilterConfig {
+    fn order(&self, kind: ColumnKind) -> Order {
+        self.orders
+            .get(&kind)
+            .cloned()
+            .unwrap_or_else(|| kind.by_name())
+    }
+
+    fn set_order(&mut self, kind: ColumnKind, order: Order) {
+        if order == kind.by_name() {
+            self.orders.remove(&kind);
+        } else {
+            self.orders.insert(kind, order);
+        }
+    }
+
+    /// Whether one of its columns lists things of `kind`.
+    pub fn keeps(&self, kind: Kind) -> bool {
+        self.columns
+            .iter()
+            .any(|column| column.sorted_as().is_some_and(|(of, _)| of == kind))
+    }
+
+    /// The config with `order` for each of its columns of `kind`.
+    pub fn ordered(mut self, kind: Kind, order: &Order) -> Self {
+        for column in self.columns.clone() {
+            if column.sorted_as().is_some_and(|(of, _)| of == kind) {
+                self.set_order(column, order.clone());
+            }
+        }
+
+        self
     }
 }
 
@@ -141,6 +208,10 @@ pub struct FilterPanel {
     rebuild_gen: u64,
     applied_text: String,
     scrolls: Vec<UniformListScrollHandle>,
+    /// A control for each kind of column that has orders.
+    controls: Vec<(ColumnKind, Entity<OrderControl>)>,
+    /// How wide the columns last drew, all of them together.
+    width: Option<Pixels>,
     active_col: usize,
     cursor: Option<usize>,
     type_ahead: String,
@@ -184,6 +255,21 @@ impl FilterPanel {
                 })
                 .ok();
         });
+
+        let controls = ColumnKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                let (of, cut) = kind.sorted_as()?;
+                let library = state.library.clone();
+
+                Some((
+                    kind,
+                    cx.new(|cx| OrderControl::new(of, Some(cut), library, cx)),
+                ))
+            })
+            .collect();
+        rox_panel_api::order::enlist_holding(cx);
+
         let mut this = FilterPanel {
             state,
             config,
@@ -193,6 +279,8 @@ impl FilterPanel {
             rebuild_gen: 0,
             applied_text: String::new(),
             scrolls: Vec::new(),
+            controls,
+            width: None,
             active_col: 0,
             cursor: None,
             type_ahead: String::new(),
@@ -354,12 +442,14 @@ impl FilterPanel {
         let generation = self.rebuild_gen;
         self.applied_text = text.clone();
         let kinds = self.config.columns.clone();
+        let orders: Vec<Order> = kinds.iter().map(|&kind| self.config.order(kind)).collect();
 
         self.scrolls
             .resize_with(kinds.len(), UniformListScrollHandle::new);
         self.columns.resize_with(kinds.len(), Vec::new);
         self.over_cap.resize(kinds.len(), 0);
         self.pending.resize(kinds.len(), true);
+        let index = self.state.library.read(cx).index();
         let Some(projection) = self.state.library.read(cx).projection().cloned() else {
             self.columns = kinds.iter().map(|_| Vec::new()).collect();
             self.over_cap = kinds.iter().map(|_| 0).collect();
@@ -380,7 +470,14 @@ impl FilterPanel {
             }
             let built = cx
                 .background_executor()
-                .spawn(async move { build_columns(&projection, &kinds, &text, &filter) })
+                .spawn(async move {
+                    let mut built = build_columns(&projection, &kinds, &text, &filter);
+                    if let Some(index) = &index {
+                        order_columns(&projection, index, &kinds, &orders, &mut built);
+                    }
+
+                    built
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.rebuild_gen != generation {
@@ -556,12 +653,52 @@ impl FilterPanel {
         });
     }
 
+    fn set_column_order(&mut self, kind: ColumnKind, order: Order, cx: &mut Context<Self>) {
+        if self.config.order(kind) == order {
+            return;
+        }
+
+        self.config.set_order(kind, order);
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        self.refresh(cx);
+    }
+
+    /// The button that opens a column's orders, for a kind that has any.
+    fn order_button(
+        &self,
+        kind: ColumnKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (_, control) = self.controls.iter().find(|(of, _)| *of == kind)?;
+        let order = self.config.order(kind);
+
+        // A column by name says what it sorts by in its own label. A narrow one has no
+        // room to name another order, so the arrow stands alone.
+        let shown = self.config.columns.len().max(1) as f32;
+        let wide = self
+            .width
+            .is_some_and(|width| width / shown >= NAMED_ORDER_W);
+        let named = wide && order != kind.by_name();
+
+        Some(rox_panel_api::order::column_button(
+            control,
+            order,
+            named,
+            move |this: &mut Self, order, cx| this.set_column_order(kind, order, cx),
+            window,
+            cx,
+        ))
+    }
+
     fn header(
         &self,
         col: usize,
         kind: ColumnKind,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let order = self.order_button(kind, window, cx);
         let weak = cx.entity().downgrade();
         let picked = !self
             .state
@@ -632,6 +769,7 @@ impl FilterPanel {
                             )
                     }),
             )
+            .children(order)
             .child(
                 div()
                     .id(("filter-grip", col))
@@ -846,6 +984,18 @@ impl PanelSettings for FilterPanel {
     }
 }
 
+impl Holding for FilterPanel {
+    fn keeps(&self, kind: Kind) -> bool {
+        self.config.keeps(kind)
+    }
+
+    fn keep_order(&mut self, kind: Kind, order: Order, cx: &mut Context<Self>) {
+        self.config = std::mem::take(&mut self.config).ordered(kind, &order);
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        self.refresh(cx);
+    }
+}
+
 impl EventEmitter<PanelEvent> for FilterPanel {}
 
 impl Focusable for FilterPanel {
@@ -950,14 +1100,14 @@ impl Panel for FilterPanel {
 }
 
 impl Render for FilterPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        panel::themed(&chrome, || self.body(cx))
+        panel::themed(&chrome, || self.body(window, cx))
     }
 }
 
 impl FilterPanel {
-    fn body(&mut self, cx: &mut Context<Self>) -> Div {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let root = div()
             .size_full()
             .flex()
@@ -1006,7 +1156,7 @@ impl FilterPanel {
                     .flex()
                     .flex_col()
                     .when(col > 0, |d| d.border_l_1().border_color(palette::border()))
-                    .child(self.header(col, kind, cx))
+                    .child(self.header(col, kind, window, cx))
                     .child(self.all_row(col, cx))
                     .child(
                         div()
@@ -1057,10 +1207,31 @@ impl FilterPanel {
                         .child(self.add_button(false, cx)),
                 ),
         );
-        root.child(cols.relative().children(panel::type_ahead_overlay(
-            &self.type_ahead,
-            self.type_ahead_at,
-        )))
+        let this = cx.entity().downgrade();
+        let ruler = canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                this.update(cx, |this, cx| {
+                    if this.width != Some(width) {
+                        this.width = Some(width);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        root.child(
+            cols.relative()
+                .child(ruler)
+                .children(panel::type_ahead_overlay(
+                    &self.type_ahead,
+                    self.type_ahead_at,
+                )),
+        )
     }
 }
 
@@ -1143,6 +1314,79 @@ fn build_columns(
         }
     }
     out
+}
+
+/// Puts each column's values in the column's order, where that isn't by name.
+fn order_columns(
+    projection: &Projection,
+    index: &Index,
+    kinds: &[ColumnKind],
+    orders: &[Order],
+    built: &mut [(Vec<Value>, usize)],
+) {
+    for ((&kind, order), (values, _)) in kinds.iter().zip(orders).zip(built) {
+        let Some((_, cut)) = kind.sorted_as() else {
+            continue;
+        };
+        if *order == kind.by_name() {
+            continue;
+        }
+
+        let units = index.units(projection, cut);
+        let name = |unit| match kind {
+            ColumnKind::Year => units.key(unit).to_string(),
+
+            _ => units.name(projection, unit).to_lowercase(),
+        };
+
+        order_values(projection, units, order, name, values);
+    }
+}
+
+/// Sorts `values` the way `order` sorts the units `name` gives the same name, the first
+/// of them where several share one. A value no unit has goes last.
+///
+/// The column counts only the tracks the search and the columns before it leave, where a
+/// unit's own count is the whole library's. A leading sort by tracks goes by the column's
+/// count, so the numbers run the way the list does.
+fn order_values(
+    projection: &Projection,
+    units: &Units,
+    order: &Order,
+    name: impl Fn(u32) -> String,
+    values: &mut [Value],
+) {
+    let mut ranked: Vec<u32> = (0..units.len() as u32).collect();
+    if !order.sorts().is_empty() {
+        units.sort_by(projection, order, &mut ranked, |&unit| unit);
+    }
+
+    let mut place: HashMap<String, u32> = HashMap::with_capacity(ranked.len());
+    for (at, &unit) in ranked.iter().enumerate() {
+        place.entry(name(unit)).or_insert(at as u32);
+    }
+
+    let by_count = order
+        .sorts()
+        .first()
+        .filter(|sort| sort.key == SortKey::Tracks)
+        .map(|sort| sort.descending);
+
+    values.sort_by_cached_key(|value| {
+        let count = match by_count {
+            Some(true) => u32::MAX - value.count,
+
+            Some(false) => value.count,
+
+            None => 0,
+        };
+        let at = place
+            .get(&value.value.to_lowercase())
+            .copied()
+            .unwrap_or(u32::MAX);
+
+        (count, at)
+    });
 }
 
 fn column_values(
@@ -1645,5 +1889,79 @@ mod tests {
         );
         assert_eq!(dropped, 1);
         assert_eq!(read(&kept), vec![("a".into(), 1), ("b".into(), 9)]);
+    }
+
+    #[test]
+    fn a_saved_column_list_with_no_orders_lists_by_name() {
+        let config: FilterConfig = serde_json::from_str(r#"{"columns":["album","year"]}"#).unwrap();
+
+        assert_eq!(
+            config.order(ColumnKind::Album),
+            Order::by(SortKey::Album, false)
+        );
+        assert_eq!(config.order(ColumnKind::Year), Order::default());
+        assert!(
+            serde_json::to_value(&config)
+                .unwrap()
+                .get("orders")
+                .is_none(),
+            "a config by name writes no orders"
+        );
+    }
+
+    #[test]
+    fn a_column_lists_its_values_in_the_order_of_their_units() {
+        let p = projection(&[
+            track("/a1", "Aster", 2001),
+            track("/b1", "Birch", 1990),
+            track("/c1", "Cedar", 2010),
+        ]);
+        let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
+        let kinds = [ColumnKind::Artist];
+        let names = |built: &[(Vec<Value>, usize)]| -> Vec<String> {
+            built[0].0.iter().map(|value| value.value.clone()).collect()
+        };
+
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
+        order_columns(
+            &p,
+            &index,
+            &kinds,
+            &[Order::by(SortKey::Year, false)],
+            &mut built,
+        );
+        assert_eq!(names(&built), ["Birch", "Aster", "Cedar"], "oldest first");
+
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
+        order_columns(&p, &index, &kinds, &[Order::default()], &mut built);
+        assert_eq!(names(&built), ["Aster", "Birch", "Cedar"], "by name");
+    }
+
+    #[test]
+    fn a_column_by_tracks_goes_by_the_counts_it_shows() {
+        let p = projection(&[
+            track("/a1", "Aster", 1990),
+            track("/a2", "Aster", 1990),
+            track("/a3", "Aster", 2001),
+            track("/a4", "Aster", 2001),
+            track("/a5", "Aster", 2001),
+            track("/b1", "Birch", 1990),
+            track("/b2", "Birch", 1990),
+            track("/b3", "Birch", 1990),
+        ]);
+        let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
+        let kinds = [ColumnKind::Year, ColumnKind::Artist];
+        let orders = [Order::default(), Order::by(SortKey::Tracks, true)];
+
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Year, "1990");
+        let mut built = build_columns(&p, &kinds, "", &filter);
+        order_columns(&p, &index, &kinds, &orders, &mut built);
+
+        assert_eq!(
+            read(&built[1].0),
+            vec![("Birch".into(), 3), ("Aster".into(), 2)],
+            "Aster has more tracks in all, and fewer in 1990"
+        );
     }
 }

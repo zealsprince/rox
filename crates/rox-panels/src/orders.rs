@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::art::ArtConfig;
 use crate::artist_grid::ArtistGridConfig;
+use crate::filter::FilterConfig;
 use crate::genre_grid::GenreGridConfig;
 use crate::grid::GridConfig;
 use crate::history::HistoryConfig;
@@ -12,10 +13,10 @@ use crate::library::LibraryConfig;
 
 /// The saved config of the panel named `panel` with `order` as its order for lists of
 /// `kind`, when that panel holds one. A grid holds the order of what it lists, a history
-/// panel the order of its never-played tracks, whichever of its lists is on show, and a
-/// table one for every kind its list can show. The config is read and written the way an open
-/// panel reads and dumps it, so what comes back is what the panel would have saved had it
-/// been given the order while open.
+/// panel the order of its never-played tracks, whichever of its lists is on show, a filter
+/// panel one for each of its columns, and a table one for every kind its list can show.
+/// The config is read and written the way an open panel reads and dumps it, so what comes
+/// back is what the panel would have saved had it been given the order while open.
 pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Option<Value> {
     match (panel, kind) {
         ("album grid", Kind::Album) => rewritten(config, |grid: GridConfig| GridConfig {
@@ -45,6 +46,15 @@ pub fn reordered(panel: &str, config: &Value, kind: Kind, order: &Order) -> Opti
             order: order.clone(),
             ..history
         }),
+
+        ("filter", _) => {
+            let filter: FilterConfig = serde_json::from_value(config.clone()).ok()?;
+            if !filter.keeps(kind) {
+                return None;
+            }
+
+            serde_json::to_value(filter.ordered(kind, order)).ok()
+        }
 
         ("library", _) => rewritten(config, |table: LibraryConfig| table.ordered(kind, order)),
 
@@ -176,6 +186,30 @@ mod tests {
         assert_eq!(
             written["order"],
             json!([{ "key": "Added", "descending": true }])
+        );
+    }
+
+    #[test]
+    fn a_filter_panel_takes_an_order_for_each_column_of_the_kind() {
+        let columns = json!({ "columns": ["artist", "albumartist", "album", "source"] });
+
+        let written = reordered("filter", &columns, Kind::Artist, &newest()).unwrap();
+        assert_eq!(
+            written["orders"],
+            json!({
+                "artist": [{ "key": "Added", "descending": true }],
+                "albumartist": [{ "key": "Added", "descending": true }],
+            }),
+            "both artist columns, and not the album's"
+        );
+
+        let back = reordered("filter", &written, Kind::Artist, &Order::default()).unwrap();
+        assert!(back.get("orders").is_none(), "base order lists by name");
+
+        assert_eq!(
+            reordered("filter", &columns, Kind::Year, &newest()),
+            None,
+            "it has no year column"
         );
     }
 

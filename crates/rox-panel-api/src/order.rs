@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -62,11 +63,13 @@ pub const GROUPS: [Option<Kind>; 6] = [
 ];
 
 /// Where a control's list is drawn: in the panel, or on the panel's customize page. One
-/// control serves both, and its list opens in the one that asked.
+/// control serves both, and its list opens in the one that asked. A list of a panel that
+/// holds an order per list it shows opens from that list's head, with no foot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Site {
     Panel,
     Page,
+    Column,
 }
 
 impl Site {
@@ -75,6 +78,8 @@ impl Site {
             Site::Panel => "order",
 
             Site::Page => "order-page",
+
+            Site::Column => "order-column",
         }
     }
 }
@@ -243,6 +248,15 @@ pub fn by_listens(order: &Order) -> bool {
         .any(|sort| matches!(sort.key, SortKey::Plays | SortKey::LastPlayed))
 }
 
+/// A panel that holds an order for each of several lists, each of them of one kind.
+pub trait Holding: Sized + 'static {
+    /// Whether one of the panel's lists is of `kind`.
+    fn keeps(&self, kind: Kind) -> bool;
+
+    /// Keeps `order` for every one of its lists of `kind`.
+    fn keep_order(&mut self, kind: Kind, order: Order, cx: &mut Context<Self>);
+}
+
 /// An open panel that sorts, as an order written into every panel reaches it.
 trait Reach {
     fn open(&self) -> bool;
@@ -275,6 +289,29 @@ impl<P: Ordered> Reach for WeakEntity<P> {
     }
 }
 
+/// A [`Holding`] panel within reach.
+struct Held<P>(WeakEntity<P>);
+
+impl<P: Holding> Reach for Held<P> {
+    fn open(&self) -> bool {
+        self.0.is_upgradable()
+    }
+
+    fn keeps(&self, kind: Kind, cx: &App) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|panel| panel.read(cx).keeps(kind))
+    }
+
+    fn take(&self, kind: Kind, order: &Order, cx: &mut App) {
+        self.0
+            .update(cx, |panel, cx| panel.keep_order(kind, order.clone(), cx))
+            .ok();
+    }
+
+    fn renamed(&self, _from: &str, _to: &str, _cx: &mut App) {}
+}
+
 #[derive(Default)]
 struct Reached(Vec<Box<dyn Reach>>);
 
@@ -285,9 +322,20 @@ impl Global for Reached {}
 pub fn enlist<P: Ordered>(cx: &mut Context<P>) {
     let panel = cx.weak_entity();
 
+    reach(Box::new(panel), cx);
+}
+
+/// [`enlist`] for a panel that holds an order per list.
+pub fn enlist_holding<P: Holding>(cx: &mut Context<P>) {
+    let panel = Held(cx.weak_entity());
+
+    reach(Box::new(panel), cx);
+}
+
+fn reach(panel: Box<dyn Reach>, cx: &mut App) {
     let reached = &mut cx.default_global::<Reached>().0;
     reached.retain(|reach| reach.open());
-    reached.push(Box::new(panel));
+    reached.push(panel);
 }
 
 /// Runs `visit` over every open panel within reach.
@@ -958,7 +1006,7 @@ impl OrderControl {
             Site::Panel => picker.footed(),
 
             // The page's own list is in the window the entry would open.
-            Site::Page => picker,
+            Site::Page | Site::Column => picker,
         };
         self.refresh(order, cx);
     }
@@ -1297,6 +1345,17 @@ impl RenderOnce for Anchor {
     }
 }
 
+/// What a list opens on: the control, and the order, grouping and sorts it starts from.
+struct Listing {
+    control: Entity<OrderControl>,
+    order: Order,
+    group: Option<Option<Kind>>,
+    outside: Option<(SharedString, bool)>,
+    by_hand: Option<String>,
+    /// Whether the button names the order, or shows only its arrow.
+    named: bool,
+}
+
 fn list<P: Ordered>(
     panel: &P,
     site: Site,
@@ -1304,11 +1363,85 @@ fn list<P: Ordered>(
     window: &mut Window,
     cx: &mut Context<P>,
 ) -> AnyElement {
-    let control = panel.order_control().clone();
-    let order = panel.order(cx);
-    let group = panel.grouping(cx);
-    let outside = panel.sort_outside(cx);
-    let by_hand = panel.by_hand(cx);
+    let listing = Listing {
+        control: panel.order_control().clone(),
+        order: panel.order(cx),
+        group: panel.grouping(cx),
+        outside: panel.sort_outside(cx),
+        by_hand: panel.by_hand(cx),
+        named: true,
+    };
+
+    list_of(
+        listing,
+        site,
+        button,
+        |panel: &mut P, picked, cx| match picked {
+            Picked::Order(next) => panel.set_order(next, cx),
+
+            Picked::ByHand(name) => panel.set_by_hand(name, cx),
+
+            Picked::Group(group) => panel.set_grouping(group, cx),
+
+            Picked::NewByHand | Picked::Settings => {}
+        },
+        window,
+        cx,
+    )
+}
+
+/// The button that opens the list of `control`'s orders, in the head of one of a panel's
+/// lists, naming `order` when `named`. `set` keeps the order picked.
+pub fn column_button<P: PanelSettings>(
+    control: &Entity<OrderControl>,
+    order: Order,
+    named: bool,
+    set: impl Fn(&mut P, Order, &mut Context<P>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<P>,
+) -> AnyElement {
+    let listing = Listing {
+        control: control.clone(),
+        order,
+        group: None,
+        outside: None,
+        by_hand: None,
+        named,
+    };
+
+    list_of(
+        listing,
+        Site::Column,
+        true,
+        move |panel: &mut P, picked, cx| {
+            if let Picked::Order(next) = picked {
+                set(panel, next, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
+
+/// The list itself. `take` hands the panel what was picked, an order by hand saved by the
+/// pick coming to it as the name it was saved under.
+fn list_of<P: PanelSettings>(
+    listing: Listing,
+    site: Site,
+    button: bool,
+    take: impl Fn(&mut P, Picked, &mut Context<P>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<P>,
+) -> AnyElement {
+    let Listing {
+        control,
+        order,
+        group,
+        outside,
+        by_hand,
+        named,
+    } = listing;
+    let take = Rc::new(take);
     let host = cx.entity().downgrade();
     let view = window.current_view();
 
@@ -1325,26 +1458,23 @@ fn list<P: Ordered>(
             match picked {
                 Some(Picked::Order(next)) => {
                     control.update(cx, |control, cx| control.refresh(&next, cx));
-                    host.update(cx, |panel, cx| panel.set_order(next, cx)).ok();
-                }
-
-                Some(Picked::ByHand(name)) => {
-                    host.update(cx, |panel, cx| panel.set_by_hand(name, cx))
+                    host.update(cx, |panel, cx| take(panel, Picked::Order(next), cx))
                         .ok();
                 }
 
                 Some(Picked::NewByHand) => {
                     let name = orders::save_by_hand(kind, &rox_i18n::t!("order-by-hand"), cx);
-                    host.update(cx, |panel, cx| panel.set_by_hand(name.clone(), cx))
-                        .ok();
+                    host.update(cx, |panel, cx| {
+                        take(panel, Picked::ByHand(name.clone()), cx)
+                    })
+                    .ok();
                     control.update(cx, |control, cx| {
                         control.resaved(Some(name), &Order::default(), cx)
                     });
                 }
 
-                Some(Picked::Group(group)) => {
-                    host.update(cx, |panel, cx| panel.set_grouping(group, cx))
-                        .ok();
+                Some(picked @ (Picked::ByHand(_) | Picked::Group(_))) => {
+                    host.update(cx, |panel, cx| take(panel, picked, cx)).ok();
                 }
 
                 Some(Picked::Settings) => {
@@ -1387,7 +1517,9 @@ fn list<P: Ordered>(
 
             (None, Some(name)) => (name.clone().into(), BY_HAND_ICON),
 
-            (None, None) => (order_label(kind, cut, &order), arrow(leading)),
+            (None, None) if named => (order_label(kind, cut, &order), arrow(leading)),
+
+            (None, None) => (SharedString::default(), arrow(leading)),
         };
 
         popover.trigger(menu_button("order-trigger", label, icon))

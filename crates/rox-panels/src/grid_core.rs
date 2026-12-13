@@ -126,7 +126,11 @@ impl GridCore {
         self.glide_to = None;
         self.restore = None;
         let line = ix / lanes;
-        self.scroll.scroll_to_item(line, strategy);
+
+        // A plain scroll to Top only brings a line into view, so a line below the view
+        // lands on the bottom edge. The strict one pins it to the top, and centers the
+        // same either way.
+        self.scroll.scroll_to_item_strict(line, strategy);
         cx.notify(self.entity);
     }
 

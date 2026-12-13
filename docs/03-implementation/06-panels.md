@@ -843,8 +843,13 @@ itself to `rename_item`. In design mode that section holds Replace
 swaps in its slot (`replace_hosted`); a tab swaps at its index in its tab group, shown if
 it was showing (`TabPanel::replace_panel`). The picks are the ones a new panel there would
 get, at the panel's own nesting level. An arrangement that holds panels asks first and
-says how many go with it (the workspace's delete confirm, where Enter cancels). Neither
-swap records the old panel as closed, so it doesn't come back with Undo. A locked panel
+says how many go with it (the workspace's delete confirm, where Enter cancels). Both
+swaps go through `composite::replace_in_place`, which keeps the old panel's dump in the
+closed list (`closed::replaced`) with the replacement's id. Undo swaps it back: it's
+rebuilt from the dump, an arrangement with its children and their configs, and takes the
+replacement's place, which is dropped unrecorded. When the replacement has left that
+place, a tab comes back the way a closed tab does, from the capture `replace_panel` hands
+back, and a slot's panel goes where Dock Back would take it. A locked panel
 offers no Replace, and neither does a panel alone in a pop-out, which has no tab group to
 swap in.
 

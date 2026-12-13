@@ -368,26 +368,28 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Puts `new` in `old`'s place, shown if `old` was. `old` leaves unrecorded, so Undo
-    /// doesn't bring it back.
+    /// Puts `new` in `old`'s place, shown if `old` was. Hands back what a close of `old` would
+    /// record, without reporting it: the caller decides how Undo treats a swap.
     pub fn replace_panel(
         &mut self,
         old: EntityId,
         new: Arc<dyn PanelView>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(ix) = self.panels.iter().position(|p| p.view().entity_id() == old) else {
-            return false;
-        };
+    ) -> Option<crate::Closed> {
+        let ix = self
+            .panels
+            .iter()
+            .position(|p| p.view().entity_id() == old)?;
         if self
             .panels
             .iter()
             .any(|p| p.view().entity_id() == new.view().entity_id())
         {
-            return false;
+            return None;
         }
 
+        let closed = self.capture_close(&self.panels[ix], cx.entity().downgrade(), window, cx)?;
         let showing = ix == self.active_ix;
         let had_focus = self.panels[ix]
             .focus_handle(cx)
@@ -405,7 +407,7 @@ impl TabPanel {
 
         cx.emit(PanelEvent::LayoutChanged);
         cx.notify();
-        true
+        Some(closed)
     }
 
     /// Looser than upstream, which refused a section's last panel: the View menu recovers an empty

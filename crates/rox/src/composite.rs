@@ -17,6 +17,7 @@ use rox_dock::{DockArea, Panel, PanelEvent, PanelRegistry, PanelState, PanelView
 use crate::panel_catalog::{self as catalog, PanelDef};
 use crate::panel_settings;
 use crate::workspace::Workspace;
+use crate::workspace::closed::Swapped;
 use rox_core::settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -482,6 +483,44 @@ pub fn replace_hosted(child: EntityId, new: Arc<dyn PanelView>, cx: &mut App) ->
     replaced
 }
 
+/// Swaps `old` for `new` in its slot or at its tab, and keeps `old` so Undo swaps it back.
+pub fn replace_in_place(
+    old: &Arc<dyn PanelView>,
+    new: Arc<dyn PanelView>,
+    tab_panel: Option<&WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let (id, by) = (old.view().entity_id(), new.view().entity_id());
+    let handle = window.window_handle();
+
+    let swapped = if hosts(id, cx) {
+        let state = old.dump(cx);
+        let dock = movable_host(id, cx)
+            .and_then(|(_, _, source)| source(cx))
+            .and_then(|(_, workspace)| workspace.upgrade())
+            .map(|workspace| workspace.read(cx).dock().downgrade())
+            .unwrap_or_else(WeakEntity::new_invalid);
+        if !replace_hosted(id, new, cx) {
+            return false;
+        }
+        Swapped::Hosted(state, dock)
+    } else {
+        let Some(tabs) = tab_panel.and_then(|tabs| tabs.upgrade()) else {
+            return false;
+        };
+        let weak = tabs.downgrade();
+        let Some(closed) = tabs.update(cx, |tabs, cx| tabs.replace_panel(id, new, window, cx))
+        else {
+            return false;
+        };
+        Swapped::Tab(weak, closed)
+    };
+
+    crate::workspace::closed::replaced(by, handle, swapped, cx);
+    true
+}
+
 pub fn remove_hosted(child: EntityId, leaving: Leaving, window: &mut Window, cx: &mut App) -> bool {
     let remove = cx
         .try_global::<Hosts>()
@@ -569,14 +608,9 @@ pub fn replace_item(
         return menu;
     };
 
+    let old = panel.clone();
     let swap = move |new: Arc<dyn PanelView>, window: &mut Window, cx: &mut App| {
-        if hosted {
-            replace_hosted(id, new, cx);
-            return;
-        }
-        if let Some(tabs) = tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
-            tabs.update(cx, |tabs, cx| tabs.replace_panel(id, new, window, cx));
-        }
+        replace_in_place(&old, new, tab_panel.as_ref(), window, cx);
     };
     let on_pick = move |new: Arc<dyn PanelView>, window: &mut Window, cx: &mut App| {
         let held = held_count(&panel, cx);
@@ -1818,6 +1852,134 @@ mod tests {
 
             note_locks(&[(child, false)], cx);
             assert!(movable_host(child, cx).is_some(), "unlocked again");
+        });
+    }
+
+    fn tab_names(tabs: &Entity<TabPanel>, cx: &App) -> Vec<&'static str> {
+        tabs.read(cx)
+            .panels()
+            .iter()
+            .map(|panel| panel.panel_name(cx))
+            .collect()
+    }
+
+    #[gpui::test]
+    fn undo_swaps_a_replaced_tab_back_into_its_place(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        let (_area, tabs) = cx.update(|window, cx| {
+            register_volume(cx);
+            let area = cx.new(|cx| DockArea::new("area", None, window, cx));
+            let weak = area.downgrade();
+            let tabs = DockItem::tabs(
+                vec![leaf("volume", cx), leaf("queue", cx)],
+                &weak,
+                window,
+                cx,
+            );
+            let DockItem::Tabs { view, .. } = &tabs else {
+                unreachable!("tabs builds a tab group");
+            };
+            let view = view.clone();
+            let center = DockItem::split(Axis::Vertical, vec![tabs], &weak, window, cx);
+            area.update(cx, |area, cx| area.set_center(center, window, cx));
+            (area, view)
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let volume = tabs.read(cx).panels()[0].clone();
+            let weak = tabs.downgrade();
+            assert!(replace_in_place(
+                &volume,
+                leaf("lyrics", cx),
+                Some(&weak),
+                window,
+                cx
+            ));
+            assert_eq!(tab_names(&tabs, cx), ["lyrics", "queue"]);
+            assert_eq!(crate::workspace::closed::len(cx), 1, "kept for Undo");
+        });
+
+        cx.cx.update(crate::workspace::closed::reopen_last);
+        cx.update(|_, cx| {
+            assert_eq!(tab_names(&tabs, cx), ["volume", "queue"], "swapped back");
+            assert_eq!(
+                crate::workspace::closed::len(cx),
+                0,
+                "the replacement isn't kept"
+            );
+        });
+
+        // With the replacement gone from its tab, the old panel comes back at its own index.
+        cx.update(|window, cx| {
+            let volume = tabs.read(cx).panels()[0].clone();
+            let weak = tabs.downgrade();
+            let lyrics = leaf("lyrics", cx);
+            assert!(replace_in_place(
+                &volume,
+                lyrics.clone(),
+                Some(&weak),
+                window,
+                cx
+            ));
+            tabs.update(cx, |tabs, cx| {
+                rox_dock::unrecorded(|| tabs.remove_panel(lyrics, window, cx))
+            });
+        });
+        cx.cx.update(crate::workspace::closed::reopen_last);
+        cx.update(|_, cx| assert_eq!(tab_names(&tabs, cx), ["volume", "queue"]));
+    }
+
+    #[gpui::test]
+    fn undo_swaps_a_replaced_child_back_into_its_slot(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|_, cx| register_volume(cx));
+
+        let (holder, lyrics) = cx.update(|window, cx| {
+            let kids = [leaf("queue", cx), leaf("volume", cx)];
+            let holder = holder("drawer", &kids, cx);
+
+            // The host's own render registers whatever fills a slot; this stands in for it.
+            let weak = holder.downgrade();
+            let replace: Replace = Rc::new(move |old, new, cx| {
+                weak.upgrade().is_some_and(|holder| {
+                    holder.update(cx, |holder, _| swap_slot(&mut holder.slots, old, Some(new)))
+                })
+            });
+            let table = &mut cx.default_global::<Hosts>().0;
+            for kid in &kids {
+                if let Some(entry) = table.get_mut(&kid.view().entity_id()) {
+                    entry.replace = replace.clone();
+                }
+            }
+
+            let lyrics = leaf("lyrics", cx);
+            assert!(replace_in_place(&kids[1], lyrics.clone(), None, window, cx));
+            let mut entry = host_entry(holder.entity_id(), Rc::default());
+            entry.replace = replace;
+            cx.default_global::<Hosts>()
+                .0
+                .insert(lyrics.view().entity_id(), entry);
+            (holder, lyrics)
+        });
+
+        cx.update(|_, cx| {
+            assert_eq!(held(&holder, cx), [Some("queue"), Some("lyrics")]);
+            assert_eq!(crate::workspace::closed::len(cx), 1, "kept for Undo");
+        });
+
+        cx.cx.update(crate::workspace::closed::reopen_last);
+        cx.update(|_, cx| {
+            assert_eq!(
+                held(&holder, cx),
+                [Some("queue"), Some("volume")],
+                "swapped back"
+            );
+            assert!(
+                !hosts(lyrics.view().entity_id(), cx),
+                "the replacement is gone"
+            );
+            assert_eq!(crate::workspace::closed::len(cx), 0);
         });
     }
 

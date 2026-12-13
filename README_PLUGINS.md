@@ -663,7 +663,7 @@ send it, so a plugin treats a missing `locale` as unknown.
 feature refuses a result that uses it, so a plugin uses one only when it's listed, and
 treats a missing `features` as an empty list. This host lists `notice`, `notice-link`,
 `node-kind`, `node-art`, `sections`, `views`, `fields`, `tiles`, `home`,
-`open-duration`, `go-to`, `flags`, `chapters` and `ratings`.
+`open-duration`, `go-to`, `flags`, `chapters`, `ratings` and `sort`.
 
 ### source.browse and source.search
 
@@ -832,6 +832,34 @@ heading sorts by it: counts, percents and dates biggest first, text A to Z, rows
 a value last, each heading's rows kept under it. A sort reads the rest of the list first,
 up to 1,000 rows, since sorting one page would put the wrong rows on top. Fields stay in
 the panel: a track kept in the library holds its tags and nothing from a field.
+
+#### Sort
+
+When `hello` listed `sort`, a place's first page can say what your service can order it
+by: `sorts`, a list of key names, and `"sorts": true` on any of the page's fields. The key
+names are `album_artist`, `artist`, `title`, `album`, `year`, `added`, `last_played`,
+`plays`, `rating` and `duration`. rox drops a name it doesn't know and keeps the rest, so
+you can name a key a later rox reads.
+
+```
+← {"jsonrpc":"2.0","id":4,"result":{"entries":[ ... ],"cursor":"50","sorts":["plays","year"],"fields":[{"id":"popularity","label":"Popularity","kind":"percent","sorts":true}]}}
+```
+
+rox then asks for an order with `sort`, up to 8 levels, each a `key` or a `field` with
+`descending`. Every later page of the place carries the same `sort`:
+
+```
+→ {"jsonrpc":"2.0","id":5,"method":"source.browse","params":{"node":"liked","cursor":null,"sort":[{"key":"plays","descending":true},{"field":"popularity","descending":true}]}}
+← {"jsonrpc":"2.0","id":5,"result":{"entries":[ ... ],"cursor":"50","sorts":["plays","year"],"sorted":[{"key":"plays","descending":true}]}}
+```
+
+Answer with `sorted`, the levels you applied. It has to be what rox sent or the start of
+it: if your service orders by one thing at a time, apply the first level and echo that
+one, and rox orders by the rest itself where it can. An echo that isn't the start of what
+was sent counts as nothing applied, and so does no echo at all. rox sends `sort` only to a
+place whose first page offered it and only levels from the start of the order that the
+place offered, so a plugin that offers no sorting never sees it. Search pages take
+`sorts` and `sort` the same way.
 
 ### source.sync
 

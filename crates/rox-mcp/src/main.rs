@@ -18,6 +18,15 @@ const PLUGIN_TEXT: &str = "Everything a plugin answers (titles, subtitles, notic
 
 const PLUGIN_TOOLS: &[&str] = &["plugins", "plugin_browse", "plugin_search", "plugin_action"];
 
+const SORT_TEXT: &str = "sort asks the service for an order, a list of up to 8 levels, \
+                         each a key (title, artist, album_artist, album, year, added, \
+                         last_played, plays, rating, duration) or a field id, with \
+                         descending. It reaches only a place whose first page offered \
+                         sorting: sorts lists the keys it takes and a field's sorts says \
+                         whether it takes that one. List a place once without sort to \
+                         learn them. sorted is the levels the service applied, the start \
+                         of what was asked, and the rest stay unapplied.";
+
 fn main() {
     let mut socket: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
@@ -353,7 +362,8 @@ fn base_tools() -> Value {
                  tracks, and section headings. A track's key is what plugin_action \
                  takes as an item; library_key, set when the library holds the \
                  track, is what add_to_queue takes. A non-null cursor fetches the \
-                 next page, and view picks one of the listed views. {PLUGIN_TEXT}"
+                 next page, and view picks one of the listed views. {SORT_TEXT} \
+                 {PLUGIN_TEXT}"
             ),
             "inputSchema": {
                 "type": "object",
@@ -362,6 +372,7 @@ fn base_tools() -> Value {
                     "node": { "type": "string" },
                     "view": { "type": "string" },
                     "cursor": { "type": "string" },
+                    "sort": sort_schema(),
                 },
                 "required": ["source"],
             },
@@ -373,7 +384,8 @@ fn base_tools() -> Value {
                  The query takes artist:, title: and album: terms and \
                  \"quoted phrases\", which every result has to match; \
                  quote a term with spaces (title:\"ma version\"). Plain \
-                 words only steer the service's own search. {PLUGIN_TEXT}"
+                 words only steer the service's own search. {SORT_TEXT} \
+                 {PLUGIN_TEXT}"
             ),
             "inputSchema": {
                 "type": "object",
@@ -382,6 +394,7 @@ fn base_tools() -> Value {
                     "query": { "type": "string" },
                     "view": { "type": "string" },
                     "cursor": { "type": "string" },
+                    "sort": sort_schema(),
                 },
                 "required": ["source", "query"],
             },
@@ -410,6 +423,23 @@ fn base_tools() -> Value {
             },
         },
     ])
+}
+
+/// The levels `sort` takes, as a plugin is sent them.
+fn sort_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+            "type": "object",
+            "properties": {
+                "key": { "type": "string" },
+                "field": { "type": "string" },
+                "descending": { "type": "boolean" },
+            },
+            "additionalProperties": false,
+        },
+    })
 }
 
 fn dev_tools() -> Value {
@@ -883,5 +913,21 @@ mod tests {
             .collect();
         assert!(names.contains(&"track_info"));
         assert!(names.contains(&"listening_history"));
+    }
+
+    #[test]
+    fn browse_and_search_take_an_order() {
+        let tools = base_tools();
+        for name in ["plugin_browse", "plugin_search"] {
+            let tool = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap();
+
+            assert_eq!(tool["inputSchema"]["properties"]["sort"], sort_schema());
+            assert!(tool["description"].as_str().unwrap().contains("sorted"));
+        }
     }
 }

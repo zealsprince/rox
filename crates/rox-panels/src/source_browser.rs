@@ -892,13 +892,16 @@ impl SourceBrowserPanel {
 
         let view = place.view.clone();
         let task = match &place.query {
-            Some(query) => plugins::search(self.source(), query.clone(), view, None, cx),
+            Some(query) => {
+                plugins::search(self.source(), query.clone(), view, None, Vec::new(), cx)
+            }
 
             None => plugins::browse(
                 self.source(),
                 place.node().map(|node| node.id.clone()),
                 view,
                 None,
+                Vec::new(),
                 cx,
             ),
         };
@@ -921,15 +924,20 @@ impl SourceBrowserPanel {
             None => place.view.clone(),
         };
         let task = match (&place.query, home) {
-            (Some(query), _) => plugins::search(self.source(), query.clone(), view, cursor, cx),
+            (Some(query), _) => {
+                plugins::search(self.source(), query.clone(), view, cursor, Vec::new(), cx)
+            }
 
-            (None, Some(home)) => plugins::browse(self.source(), Some(home), view, cursor, cx),
+            (None, Some(home)) => {
+                plugins::browse(self.source(), Some(home), view, cursor, Vec::new(), cx)
+            }
 
             (None, None) => plugins::browse(
                 self.source(),
                 place.node().map(|node| node.id.clone()),
                 view,
                 cursor,
+                Vec::new(),
                 cx,
             ),
         };

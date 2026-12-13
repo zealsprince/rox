@@ -631,6 +631,62 @@ A double click on an Unknown row in that state opens the Play From list at the p
 instead (`unknown_play::Picker`). The
 Unknown row is handed to the found track (`unknown::adopt`) once that track is audible.
 
+### Views, fields and sort
+
+Three parts of a page are read from a place's first page only, each behind its feature.
+
+With `views` listed, a first page may offer `views`, up to `MAX_VIEWS` (12), each an `id`
+and a `label`, and name the one it is under `view`, which has to be one of them
+(`Page::check`, `wire.rs`). `page` copies both into the services `Page`. rox sends
+`params.view` only for a place that offered views (`with_view`,
+`rox-services/src/plugins.rs`), and every later page of the place carries the same one.
+
+With `fields` listed, a page may declare up to `MAX_FIELDS` (4) columns, each an `id`, a
+`label` and a `kind` (`count`, `percent`, `date` or `text`). Tracks and nodes carry their
+values under `values` by field id, each a number or a string, and a value for a field the
+page didn't declare fails the page. `page` lines the values up with the entries in
+`Page::values`. The source browser draws a column per field and sorts the rows under each
+heading by it itself (`apply_sort`, `rox-panels/src/source_browser.rs`), first reading the
+rest of the place up to `SORT_CAP` (1,000) rows.
+
+With `sort` listed, a first page may say what the service can order the place by:
+`sorts`, a list of key names, and `"sorts": true` on a field. The names are `SortName`'s:
+`album_artist`, `artist`, `title`, `album`, `year`, `added`, `last_played`, `plays`,
+`rating` and `duration`. A page naming more than `MAX_SORT_NAMES` (32) fails. A name this
+host doesn't know drops out when the page is read (`Sortable::of`,
+`rox-services/src/plugins/sorting.rs`), so a plugin can offer keys a later host reads, and
+so does a name given twice. File name isn't one of them, since a plugin's tracks have no
+file.
+
+```json
+< {"jsonrpc":"2.0","id":4,"result":{"entries":[ ... ],"cursor":"50","sorts":["plays","year"],"fields":[{"id":"popularity","label":"Popularity","kind":"percent","sorts":true}]}}
+> {"jsonrpc":"2.0","id":5,"method":"source.browse","params":{"node":"liked","cursor":null,"sort":[{"key":"plays","descending":true},{"field":"popularity","descending":true}]}}
+< {"jsonrpc":"2.0","id":5,"result":{"entries":[ ... ],"cursor":"50","sorts":["plays","year"],"sorted":[{"key":"plays","descending":true}]}}
+```
+
+`params.sort` is an order of up to `MAX_SORT` (8) levels, each `{"key", "descending"}` or
+`{"field", "descending"}` (`SortLevel`, `wire.rs`). Every later page of the place carries
+the same `sort`. rox never sends one blind. `browse` and `search` look up what the place's
+first page said (`sorting::declared`) and send the run of levels from the start of the
+order the place can take (`Sortable::sendable`). A level after one it can't take stays out,
+since sent alone it would lead. A place rox hasn't read a first page of gets no `sort`,
+and neither does one whose first page offered nothing, so a plugin that never offers
+sorting sees the same params it always did. Places are remembered by source, node or
+typed search, and view, the newest 64 across every plugin, and a plugin's are forgotten
+when `reconcile` stops or restarts it (`sorting::forget`).
+
+The answer's `sorted` echoes the levels the service applied. It has to be what was sent or
+the start of it (`wire::Page::applied`): a service that can only order by the first of two
+levels echoes that one. An echo that isn't the start of what was sent, or that answers a
+page sent no `sort`, is logged and read as nothing applied, so the page still lists and
+rox orders every level itself. No echo is nothing applied too. `settle_sort` puts both on
+the services `Page`: `sortable`, what the place's first page offered, and `sorted`.
+
+A search is a place too, keyed by what was typed. The pages the criteria walk past
+(`CRITERIA_PAGES`) carry the same `sort`, and what the place offers and what it applied
+come from the first answer. `search_text`, History's search for a song by name, and
+`list_node`, playing a node's tracks, send no `sort`.
+
 ### `source.sync`
 
 Pages through one collection for the library.

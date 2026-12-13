@@ -234,6 +234,45 @@ pub struct Page {
     pub view: Option<String>,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// The keys the place can be sorted by. A name this host doesn't know is dropped, not
+    /// refused, so a plugin can name keys a later host reads.
+    #[serde(default)]
+    pub sorts: Vec<String>,
+    /// The levels of the asked order the service applied, read by `applied`.
+    #[serde(default)]
+    pub sorted: Option<Vec<Value>>,
+}
+
+impl Page {
+    /// The levels of `sent` the service says it applied. Its echo has to be `sent` or the
+    /// start of it, and one that isn't, or that answers no `sort`, is an error the host reads
+    /// as nothing applied. No echo is nothing applied.
+    pub fn applied(&self, sent: &[SortLevel]) -> Result<Vec<SortLevel>, String> {
+        let Some(echo) = &self.sorted else {
+            return Ok(Vec::new());
+        };
+
+        if echo.len() > sent.len() {
+            return Err(format!(
+                "sorted echoes {} levels of the {} sent",
+                echo.len(),
+                sent.len()
+            ));
+        }
+
+        echo.iter()
+            .zip(sent)
+            .map(|(level, asked)| {
+                let level = SortLevel::deserialize(level)
+                    .map_err(|e| format!("sorted holds a level that doesn't parse: {e}"))?;
+
+                match level == *asked {
+                    true => Ok(level),
+                    false => Err("sorted isn't the start of the order sent".to_string()),
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -242,6 +281,124 @@ pub struct Field {
     pub id: String,
     pub label: String,
     pub kind: FieldKind,
+    #[serde(default)]
+    pub sorts: bool,
+}
+
+/// A track key a service can sort by, named as `source.browse` and `source.search` name it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum SortName {
+    AlbumArtist,
+    Artist,
+    Title,
+    Album,
+    Year,
+    Added,
+    LastPlayed,
+    Plays,
+    Rating,
+    Duration,
+}
+
+impl SortName {
+    pub const ALL: [SortName; 10] = [
+        SortName::AlbumArtist,
+        SortName::Artist,
+        SortName::Title,
+        SortName::Album,
+        SortName::Year,
+        SortName::Added,
+        SortName::LastPlayed,
+        SortName::Plays,
+        SortName::Rating,
+        SortName::Duration,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SortName::AlbumArtist => "album_artist",
+            SortName::Artist => "artist",
+            SortName::Title => "title",
+            SortName::Album => "album",
+            SortName::Year => "year",
+            SortName::Added => "added",
+            SortName::LastPlayed => "last_played",
+            SortName::Plays => "plays",
+            SortName::Rating => "rating",
+            SortName::Duration => "duration",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<SortName> {
+        SortName::ALL.into_iter().find(|key| key.name() == name)
+    }
+}
+
+/// What one level of an order sorts by: a key rox names, or a field the place declared.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SortBy {
+    Key(SortName),
+    Field(String),
+}
+
+/// One level of an order, as `params.sort` sends it and `sorted` echoes it:
+/// `{"key": name, "descending": bool}` or `{"field": id, "descending": bool}`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "LevelOnWire", into = "LevelOnWire")]
+pub struct SortLevel {
+    pub by: SortBy,
+    pub descending: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LevelOnWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
+    #[serde(default)]
+    descending: bool,
+}
+
+impl TryFrom<LevelOnWire> for SortLevel {
+    type Error = String;
+
+    fn try_from(wire: LevelOnWire) -> Result<Self, String> {
+        let by = match (wire.key, wire.field) {
+            (Some(key), None) => SortBy::Key(
+                SortName::named(&key).ok_or_else(|| format!("no sort key is named {key:?}"))?,
+            ),
+
+            (None, Some(field)) if !field.is_empty() && field.len() <= MAX_STRING => {
+                SortBy::Field(field)
+            }
+
+            _ => return Err("a sort level names one key or one field".into()),
+        };
+
+        Ok(SortLevel {
+            by,
+            descending: wire.descending,
+        })
+    }
+}
+
+impl From<SortLevel> for LevelOnWire {
+    fn from(level: SortLevel) -> Self {
+        let (key, field) = match level.by {
+            SortBy::Key(key) => (Some(key.name().to_string()), None),
+
+            SortBy::Field(field) => (None, Some(field)),
+        };
+
+        LevelOnWire {
+            key,
+            field,
+            descending: level.descending,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -290,6 +447,7 @@ pub const FEATURES: &[&str] = &[
     "flags",
     "chapters",
     "ratings",
+    "sort",
 ];
 
 pub const MAX_CHAPTERS: usize = 500;
@@ -308,6 +466,12 @@ pub const MAX_RATING: u8 = 100;
 pub const MAX_VIEWS: usize = 12;
 
 pub const MAX_FIELDS: usize = 4;
+
+/// The most levels an order sends a service.
+pub const MAX_SORT: usize = 8;
+
+/// The most key names a page's `sorts` holds, room for names a later host adds.
+pub const MAX_SORT_NAMES: usize = 32;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -384,6 +548,13 @@ impl Checked for Page {
             string("field id", &field.id)?;
             string("field label", &field.label)?;
         }
+
+        if self.sorts.len() > MAX_SORT_NAMES {
+            return Err(format!("a page names more than {MAX_SORT_NAMES} sort keys"));
+        }
+        self.sorts
+            .iter()
+            .try_for_each(|name| string("sort key", name))?;
 
         let declared = |row: &Values| {
             row.keys()
@@ -1460,6 +1631,80 @@ mod tests {
         ] {
             assert!(decode::<Page>(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_page_says_what_it_sorts_by_and_echoes_what_it_applied() {
+        let page: Page = decode(json!({
+            "entries": [],
+            "sorts": ["plays", "year", "loudness"],
+            "fields": [{"id": "pop", "label": "Popularity", "kind": "percent", "sorts": true}],
+        }))
+        .unwrap();
+        assert_eq!(
+            page.sorts,
+            ["plays", "year", "loudness"],
+            "a name rox doesn't know stays raw"
+        );
+        assert!(page.fields[0].sorts);
+
+        let names: Vec<String> = (0..=MAX_SORT_NAMES).map(|i| i.to_string()).collect();
+        assert!(decode::<Page>(json!({"entries": [], "sorts": names})).is_err());
+        assert!(decode::<Page>(json!({"entries": [], "sorts": "plays"})).is_err());
+
+        let sent = [
+            SortLevel {
+                by: SortBy::Key(SortName::Plays),
+                descending: true,
+            },
+            SortLevel {
+                by: SortBy::Field("pop".into()),
+                descending: false,
+            },
+        ];
+        assert_eq!(
+            serde_json::to_value(&sent).unwrap(),
+            json!([{"key": "plays", "descending": true}, {"field": "pop", "descending": false}])
+        );
+
+        let echo = |sorted: Value| -> Result<Vec<SortLevel>, String> {
+            decode::<Page>(json!({"entries": [], "sorted": sorted}))
+                .unwrap()
+                .applied(&sent)
+        };
+        assert_eq!(echo(json!([])).unwrap(), []);
+        assert_eq!(
+            echo(json!([{"key": "plays", "descending": true}])).unwrap(),
+            sent[..1]
+        );
+        assert_eq!(echo(serde_json::to_value(&sent).unwrap()).unwrap(), sent);
+
+        for bad in [
+            json!([{"key": "plays", "descending": false}]),
+            json!([{"field": "pop", "descending": false}]),
+            json!([{"key": "loudness"}]),
+            json!([{"key": "plays", "field": "pop", "descending": true}]),
+            json!([{"key": "plays", "descending": true, "extra": 1}]),
+            json!([sent[0].clone(), sent[1].clone(), sent[1].clone()]),
+        ] {
+            let bad = serde_json::to_value(&bad).unwrap();
+            assert!(echo(bad.clone()).is_err(), "{bad}");
+        }
+
+        let unasked: Page =
+            decode(json!({"entries": [], "sorted": [{"key": "plays", "descending": true}]}))
+                .unwrap();
+        assert!(
+            unasked.applied(&[]).is_err(),
+            "an echo of a sort never sent"
+        );
+        assert_eq!(
+            decode::<Page>(json!({"entries": []}))
+                .unwrap()
+                .applied(&sent)
+                .unwrap(),
+            []
+        );
     }
 
     #[test]

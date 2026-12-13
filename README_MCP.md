@@ -69,6 +69,10 @@ Two flags cover the non-default socket, and a third opens the drive tools:
 | `get_tasks`      |                                                               | the analysis passes: switch state, tracks to do, progress while running |
 | `start_task`     | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` `recordings` | starts the pass; answers with count, workers, estimate, and save mode |
 | `stop_task`      | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` `recordings` | asks the pass to stop at the next file, keeping what's done           |
+| `plugins`        |                                                               | the running plugins, each with its source and the actions it declares |
+| `plugin_browse`  | `source`, optional `node`, `view`, `cursor`, `sort`            | one page of a plugin's catalog, with what the place can sort by (`sorts`) and what it applied (`sorted`) |
+| `plugin_search`  | `source`, `query`, optional `view`, `cursor`, `sort`           | one page of results, as `plugin_browse` answers                       |
+| `plugin_action`  | `source`, `action`, optional `items`, `params`                | runs an action the plugin declares, or starts it as a job             |
 
 The socket does everything the tools do and more. Queue edits, seeking, volume, and
 artwork stay socket-only, reachable through `roxctl` or any JSON-RPC client. `--dev`
@@ -76,6 +80,9 @@ lifts part of the debug scope into MCP as the `ui_` tools, which proxy `debug.wi
 `debug.panels`, `debug.actions`, `debug.action` (debug builds only), and the synthetic
 input methods (debug builds only); the
 rest of the debug scope stays on the socket.
+
+`sort` on `plugin_browse` and `plugin_search` is the socket's: see [Sorting a plugin's
+listing](README_IPC.md#sorting-a-plugins-listing).
 
 ## Protocol
 

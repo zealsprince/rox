@@ -74,8 +74,8 @@ did without a second round trip.
 | `workspace.export`                                         | `{"name": "..", "path": "..", "capture"?: "current"/"both"}` | `{"path", "bytes", "previews"}`, a saved or shipped workspace written as a `.roxw`, with a screenshot of the front window in this theme or in both |
 | `assets.import`                                            | `{"path": ".."}`                              | `{"id", "file", "kind", "bytes"}`, the asset the live workspace now holds |
 | `plugins.list`                                             |                                               | `{"enabled": bool, "plugins": [..]}`, each plugin that answers searches with its `source`, `label`, and `actions` (`id`, `label`, `on`, `params`, `when`) |
-| `plugins.browse`                                           | `{"source": "..", "node"?, "view"?, "cursor"?}` | one page: `entries` (nodes, tracks and sections), `cursor`, `notice`, `fields`, `views`, `view` |
-| `plugins.search`                                           | `{"source": "..", "query": "..", "view"?, "cursor"?}` | one page, as `plugins.browse` answers |
+| `plugins.browse`                                           | `{"source": "..", "node"?, "view"?, "cursor"?, "sort"?}` | one page: `entries` (nodes, tracks and sections), `cursor`, `notice`, `fields` (each with `sorts`), `views`, `view`, `sorts`, `sorted` |
+| `plugins.search`                                           | `{"source": "..", "query": "..", "view"?, "cursor"?, "sort"?}` | one page, as `plugins.browse` answers |
 | `plugins.action`                                           | `{"source": "..", "action": "..", "items": [..]?, "params": {..}?}` | `{"done": true, "message", "link", "reveal"}`, or `{"done": false, "job", "message"}` for an action that runs on as a job |
 | `plugins.install`                                          | `{"path": ".."}`                              | `{"id": ".."}`, the plugin it listed                                    |
 | `plugins.pack`                                             | `{"id": "..", "path": ".."}`                  | `{"path", "previews"}`, an installed plugin folder written as a `.roxp`, with each screenshot's `file`, `bytes`, `width` and `height` |
@@ -307,6 +307,21 @@ server instead of the compiled-in `https://addons.rox.music`.
 connection as `event.track`, `event.playback`, and `event.queue` objects with a
 `method` but no `id`, which is what tells a push apart from a response. A subscriber
 that stops reading is dropped rather than allowed to block the sender.
+
+## Sorting a plugin's listing
+
+`plugins.browse` and `plugins.search` take `sort`, an order of up to 8 levels, each
+`{"key": .., "descending": bool}` or `{"field": .., "descending": bool}`, with `descending`
+false when left out. The keys are `album_artist`, `artist`, `title`, `album`, `year`,
+`added`, `last_played`, `plays`, `rating` and `duration`. A level that doesn't parse, an
+unknown key, a key or field named twice, or more than 8 levels is `invalid_params`.
+
+The plugin gets the order only for a place whose first page said it can sort, so list a
+place once without `sort` first. The answer's `sorts` names the keys the place takes, and
+each field's `sorts` says whether it takes that field. rox sends the levels from the start
+of the order that the place takes and stops at the first one it doesn't. `sorted` is what
+the plugin says it applied, the start of what was sent. Levels past it come back
+unapplied, since the socket hands the page over as the plugin sent it.
 
 ## Errors
 

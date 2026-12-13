@@ -33,6 +33,11 @@ use crate::catalog::Library;
 use crate::player::Player;
 use crate::plugin_criteria::Criteria;
 
+mod sorting;
+
+pub use rox_plugins::wire::{MAX_SORT, SortBy, SortLevel, SortName};
+pub use sorting::{Place, Sortable};
+
 const NO_HOST: &str = "no plugin host";
 
 const PREOPEN_KEEP: Duration = Duration::from_secs(60);
@@ -62,6 +67,10 @@ pub struct Page {
     pub values: Vec<Values>,
     pub go_to: HashMap<String, GoTo>,
     pub flags: HashMap<String, Vec<String>>,
+    /// What the place can be sorted by, as its first page said.
+    pub sortable: Sortable,
+    /// The levels of the asked order the service applied, the start of what was sent.
+    pub sorted: Vec<SortLevel>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +103,7 @@ pub struct Field {
     pub id: String,
     pub label: String,
     pub kind: FieldKind,
+    pub sorts: bool,
 }
 
 pub use rox_plugins::wire::{FieldKind, MAX_FIELDS};
@@ -587,6 +597,7 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         });
         if !keep {
             stopping.push(running.host.clone());
+            sorting::forget(source);
         }
 
         keep
@@ -2002,11 +2013,14 @@ fn page(wire: wire::Page) -> Page {
                 id: field.id,
                 label: field.label,
                 kind: field.kind,
+                sorts: field.sorts,
             })
             .collect(),
         values,
         go_to,
         flags,
+        sortable: Sortable::default(),
+        sorted: Vec::new(),
     }
 }
 
@@ -2071,17 +2085,44 @@ fn listing(
     })
 }
 
+/// Lists a place, asking the service for `sort` where the place said it can take it.
 pub fn browse(
     source: &str,
     node: Option<String>,
     view: Option<String>,
     cursor: Option<String>,
+    sort: Vec<SortLevel>,
     cx: &App,
 ) -> Task<Result<Page, String>> {
-    let mut params = json!({ "node": node, "cursor": cursor });
-    with_view(&mut params, view);
+    let source = source.to_string();
+    let place = Place::Browse {
+        node: node.clone(),
+        view: view.clone(),
+    };
 
-    listing(source, "source.browse", params, cx)
+    cx.background_executor().spawn(async move {
+        await_first_apply(&source);
+        let host = host_for(&source)?;
+        let timeout = host.timeouts().listing;
+
+        let first = cursor.is_none();
+        let sent = sent_sort(&source, &place, &sort);
+        let mut params = json!({ "node": node, "cursor": cursor });
+        with_view(&mut params, view);
+        with_sort(&mut params, &sent);
+
+        let wire = host
+            .call("source.browse", params, timeout)
+            .and_then(wire::decode::<wire::Page>)?;
+        let (sortable, sorted) = settle_sort(&source, place, first, &wire, &sent);
+
+        let mut listed = page(wire);
+        listed.sortable = sortable;
+        listed.sorted = sorted;
+
+        crate::plugin_actions::note(&source, &listed.flags);
+        Ok(listed)
+    })
 }
 
 pub fn search(
@@ -2089,28 +2130,39 @@ pub fn search(
     typed: String,
     view: Option<String>,
     cursor: Option<String>,
+    sort: Vec<SortLevel>,
     cx: &App,
 ) -> Task<Result<Page, String>> {
     let criteria = Criteria::parse(&typed);
     let source = source.to_string();
+    let place = Place::Search {
+        typed,
+        view: view.clone(),
+    };
 
     cx.background_executor().spawn(async move {
         await_first_apply(&source);
         let host = host_for(&source)?;
         let timeout = host.timeouts().listing;
 
+        let opening = cursor.is_none();
+        let sent = sent_sort(&source, &place, &sort);
         let ask = |cursor: Option<String>| {
             let mut params = json!({ "query": criteria.text, "cursor": cursor });
             with_view(&mut params, view.clone());
             if let (Some(wire), Some(params)) = (criteria.wire(), params.as_object_mut()) {
                 params.insert("criteria".into(), wire);
             }
+            with_sort(&mut params, &sent);
 
             host.call("source.search", params, timeout)
                 .and_then(wire::decode::<wire::Page>)
         };
 
+        // The pages the criteria walk past only lend their entries and cursor, so what the
+        // place sorts by and what it applied come from the first answer.
         let mut first = ask(cursor)?;
+        let (sortable, sorted) = settle_sort(&source, place, opening, &first, &sent);
         first.entries = criteria.keep(first.entries);
         let mut walked = 1;
         while !Criteria::any_rows(&first.entries)
@@ -2123,10 +2175,59 @@ pub fn search(
             walked += 1;
         }
 
-        let listed = page(first);
+        let mut listed = page(first);
+        listed.sortable = sortable;
+        listed.sorted = sorted;
+
         crate::plugin_actions::note(&source, &listed.flags);
         Ok(listed)
     })
+}
+
+/// The levels of `sort` to send `place`: none to a place rox hasn't read a first page of,
+/// since a plugin that never offered sorting must never see `sort`.
+fn sent_sort(source: &str, place: &Place, sort: &[SortLevel]) -> Vec<SortLevel> {
+    match sort.is_empty() {
+        true => Vec::new(),
+
+        false => sorting::declared(source, place)
+            .map(|sortable| sortable.sendable(sort))
+            .unwrap_or_default(),
+    }
+}
+
+fn with_sort(params: &mut Value, sent: &[SortLevel]) {
+    if let (false, Some(params)) = (sent.is_empty(), params.as_object_mut()) {
+        params.insert("sort".into(), json!(sent));
+    }
+}
+
+/// What `place` can sort by and what the page applied of `sent`. A first page says anew what
+/// the place sorts by, and a later one goes by what the first said. An echo that isn't the
+/// start of `sent` reads as nothing applied, so rox sorts every level itself.
+fn settle_sort(
+    source: &str,
+    place: Place,
+    first: bool,
+    page: &wire::Page,
+    sent: &[SortLevel],
+) -> (Sortable, Vec<SortLevel>) {
+    let sorted = page.applied(sent).unwrap_or_else(|e| {
+        log::warn!("{source}: {e}");
+        Vec::new()
+    });
+
+    let sortable = match first {
+        true => {
+            let sortable = Sortable::of(page);
+            sorting::declare(source, place, sortable.clone());
+            sortable
+        }
+
+        false => sorting::declared(source, &place).unwrap_or_default(),
+    };
+
+    (sortable, sorted)
 }
 
 fn search_text(source: &str, query: String, cx: &App) -> Task<Result<Page, String>> {

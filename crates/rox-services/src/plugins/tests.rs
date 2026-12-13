@@ -1105,3 +1105,150 @@ fn a_failed_trash_leaves_the_files_and_says_why() {
     assert_eq!(err, "no trash on this volume");
     assert!(folder.is_dir());
 }
+
+fn level(by: SortBy, descending: bool) -> SortLevel {
+    SortLevel { by, descending }
+}
+
+fn first_page(page: Value) -> wire::Page {
+    wire::decode(page).unwrap()
+}
+
+#[test]
+fn a_place_takes_the_sorts_its_first_page_offered() {
+    let page = first_page(json!({
+        "entries": [],
+        "sorts": ["plays", "loudness", "plays", "year"],
+        "fields": [
+            {"id": "pop", "label": "Popularity", "kind": "percent", "sorts": true},
+            {"id": "note", "label": "Note", "kind": "text"},
+        ],
+    }));
+    let sortable = Sortable::of(&page);
+    assert_eq!(
+        sortable.keys,
+        [SortName::Plays, SortName::Year],
+        "unknown and doubled names drop"
+    );
+    assert_eq!(sortable.fields, ["pop"]);
+
+    let plays = level(SortBy::Key(SortName::Plays), true);
+    let pop = level(SortBy::Field("pop".into()), false);
+    let title = level(SortBy::Key(SortName::Title), false);
+    let note = level(SortBy::Field("note".into()), false);
+
+    assert_eq!(
+        sortable.sendable(&[plays.clone(), pop.clone()]),
+        [plays.clone(), pop.clone()]
+    );
+    assert_eq!(
+        sortable.sendable(&[plays.clone(), title.clone(), pop.clone()]),
+        vec![plays.clone()],
+        "a level after one the place can't take stays with rox"
+    );
+    assert!(sortable.sendable(&[title, plays.clone()]).is_empty());
+    assert!(
+        sortable.sendable(&[note]).is_empty(),
+        "a field that doesn't sort"
+    );
+
+    let nine: Vec<SortLevel> = std::iter::repeat_n(plays, MAX_SORT + 1).collect();
+    assert_eq!(sortable.sendable(&nine).len(), MAX_SORT);
+}
+
+#[test]
+fn a_sort_goes_only_to_a_place_that_offered_one() {
+    let source = "plugin:sort-blind-test";
+    let place = Place::Browse {
+        node: Some("n".into()),
+        view: None,
+    };
+    let plays = vec![level(SortBy::Key(SortName::Plays), true)];
+
+    assert!(
+        sent_sort(source, &place, &plays).is_empty(),
+        "a place never listed"
+    );
+
+    let mut params = json!({"node": "n", "cursor": null});
+    with_sort(&mut params, &[]);
+    assert_eq!(
+        params,
+        json!({"node": "n", "cursor": null}),
+        "no sort sent leaves no key"
+    );
+
+    let silent = first_page(json!({"entries": []}));
+    let (sortable, sorted) = settle_sort(source, place.clone(), true, &silent, &[]);
+    assert!(sortable.is_empty() && sorted.is_empty());
+    assert!(
+        sent_sort(source, &place, &plays).is_empty(),
+        "a place that offered nothing"
+    );
+
+    let offers = first_page(json!({"entries": [], "sorts": ["plays"]}));
+    settle_sort(source, place.clone(), true, &offers, &[]);
+    assert_eq!(sent_sort(source, &place, &plays), plays);
+
+    with_sort(&mut params, &plays);
+    assert_eq!(
+        params["sort"],
+        json!([{"key": "plays", "descending": true}])
+    );
+
+    let elsewhere = Place::Browse {
+        node: Some("n".into()),
+        view: Some("albums".into()),
+    };
+    assert!(
+        sent_sort(source, &elsewhere, &plays).is_empty(),
+        "each view is its own place"
+    );
+
+    sorting::forget(source);
+    assert!(
+        sent_sort(source, &place, &plays).is_empty(),
+        "a restarted plugin starts over"
+    );
+}
+
+#[test]
+fn an_echo_that_isnt_the_start_of_the_order_reads_as_nothing_applied() {
+    let source = "plugin:sort-echo-test";
+    let place = Place::Search {
+        typed: "minor".into(),
+        view: None,
+    };
+    let sent = vec![
+        level(SortBy::Key(SortName::Plays), true),
+        level(SortBy::Key(SortName::Year), false),
+    ];
+
+    let honest = first_page(json!({
+        "entries": [],
+        "sorts": ["plays", "year"],
+        "sorted": [{"key": "plays", "descending": true}],
+    }));
+    let (_, sorted) = settle_sort(source, place.clone(), true, &honest, &sent);
+    assert_eq!(sorted, sent[..1]);
+
+    let skewed = first_page(json!({
+        "entries": [],
+        "sorts": ["plays", "year"],
+        "sorted": [{"key": "year", "descending": false}],
+    }));
+    let (sortable, sorted) = settle_sort(source, place.clone(), true, &skewed, &sent);
+    assert!(sorted.is_empty());
+    assert_eq!(
+        sortable.keys,
+        [SortName::Plays, SortName::Year],
+        "the page still lists"
+    );
+
+    // A later page goes by what the first said, whatever it carries itself.
+    let later = first_page(json!({"entries": [], "sorts": []}));
+    let (sortable, _) = settle_sort(source, place, false, &later, &sent);
+    assert_eq!(sortable.keys, [SortName::Plays, SortName::Year]);
+
+    sorting::forget(source);
+}

@@ -130,6 +130,7 @@ fn a_sort_keeps_values_with_their_rows_and_rows_under_their_heading() {
                 id: "pop".into(),
                 label: "Popularity".into(),
                 kind: FieldKind::Percent,
+                sorts: false,
             }],
             values: vec![
                 vec![],

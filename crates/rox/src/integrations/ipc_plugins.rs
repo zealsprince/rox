@@ -10,7 +10,7 @@ use rox_library::cue::{PLUGIN_PREFIX, TrackKey, source_id};
 use rox_panel_api::panel::AppState;
 use rox_services::catalog::Library;
 use rox_services::plugin_actions::{self, ActionDecl, Started};
-use rox_services::plugins::{self, Entry, FieldValue, Page, Unavailable};
+use rox_services::plugins::{self, Entry, FieldValue, MAX_SORT, Page, SortLevel, Unavailable};
 
 pub fn list() -> Value {
     let plugins: Vec<Value> = plugins::searchable_sources()
@@ -38,8 +38,8 @@ pub fn list() -> Value {
 
 pub fn browse(state: &AppState, request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
-    let source = match source(&params) {
-        Ok(source) => source,
+    let (source, sort) = match source(&params).and_then(|source| Ok((source, sort(&params)?))) {
+        Ok(asked) => asked,
         Err(e) => return responder.respond(Err(e)),
     };
 
@@ -48,6 +48,7 @@ pub fn browse(state: &AppState, request: Request, cx: &mut App) {
         text(&params, "node"),
         text(&params, "view"),
         text(&params, "cursor"),
+        sort,
         cx,
     );
     answer_page(state, source, task, responder, cx);
@@ -55,13 +56,13 @@ pub fn browse(state: &AppState, request: Request, cx: &mut App) {
 
 pub fn search(state: &AppState, request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
-    let source = match source(&params) {
-        Ok(source) => source,
+    let (source, sort) = match source(&params).and_then(|source| Ok((source, sort(&params)?))) {
+        Ok(asked) => asked,
         Err(e) => return responder.respond(Err(e)),
     };
     let Some(query) = text(&params, "query") else {
         return responder.respond(Err(RpcError::invalid_params(
-            "search takes {\"source\", \"query\", \"view\"?, \"cursor\"?}",
+            "search takes {\"source\", \"query\", \"view\"?, \"cursor\"?, \"sort\"?}",
         )));
     };
 
@@ -70,6 +71,7 @@ pub fn search(state: &AppState, request: Request, cx: &mut App) {
         query,
         text(&params, "view"),
         text(&params, "cursor"),
+        sort,
         cx,
     );
     answer_page(state, source, task, responder, cx);
@@ -168,6 +170,35 @@ fn text(params: &Value, key: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// The order a browse or search asks for, in the shape a plugin is sent it. A level that
+/// doesn't parse or a list past `MAX_SORT` is refused, so the client learns of it.
+fn sort(params: &Value) -> Result<Vec<SortLevel>, RpcError> {
+    let Some(asked) = params.get("sort").filter(|sort| !sort.is_null()) else {
+        return Ok(Vec::new());
+    };
+
+    let levels: Vec<SortLevel> = serde_json::from_value(asked.clone()).map_err(|e| {
+        RpcError::invalid_params(format!(
+            "sort is a list of {{\"key\" or \"field\", \"descending\"}}: {e}"
+        ))
+    })?;
+
+    if levels.len() > MAX_SORT {
+        return Err(RpcError::invalid_params(format!(
+            "sort takes at most {MAX_SORT} levels"
+        )));
+    }
+    if levels
+        .iter()
+        .enumerate()
+        .any(|(at, level)| levels[..at].iter().any(|before| before.by == level.by))
+    {
+        return Err(RpcError::invalid_params("sort names a key or field twice"));
+    }
+
+    Ok(levels)
 }
 
 fn source(params: &Value) -> Result<String, RpcError> {
@@ -313,8 +344,15 @@ fn page_json(source: &str, page: Page, library: &Library) -> Value {
         "fields": page
             .fields
             .iter()
-            .map(|field| json!({ "id": field.id, "label": field.label }))
+            .map(|field| json!({ "id": field.id, "label": field.label, "sorts": field.sorts }))
             .collect::<Vec<_>>(),
+        "sorts": page
+            .sortable
+            .keys
+            .iter()
+            .map(|key| key.name())
+            .collect::<Vec<_>>(),
+        "sorted": page.sorted,
         "views": page
             .views
             .iter()
@@ -489,6 +527,41 @@ mod tests {
 
         assert_eq!(action_params(&action, None).unwrap(), json!({}));
         assert!(action_params(&action, Some(&json!({ "x": 1 }))).is_err());
+    }
+
+    #[test]
+    fn a_browse_takes_an_order_in_the_shape_a_plugin_is_sent_it() {
+        use rox_services::plugins::{SortBy, SortName};
+
+        assert!(sort(&json!({})).unwrap().is_empty());
+        assert!(sort(&json!({ "sort": null })).unwrap().is_empty());
+
+        let asked = sort(&json!({
+            "sort": [{ "key": "plays", "descending": true }, { "field": "pop" }],
+        }))
+        .unwrap();
+        assert_eq!(asked[0].by, SortBy::Key(SortName::Plays));
+        assert!(asked[0].descending);
+        assert_eq!(asked[1].by, SortBy::Field("pop".into()));
+        assert!(!asked[1].descending, "descending defaults to false");
+
+        let nine: Vec<Value> = ["title", "artist", "album", "album_artist", "year", "added"]
+            .iter()
+            .chain(&["last_played", "plays", "rating"])
+            .map(|key| json!({ "key": key }))
+            .collect();
+
+        for bad in [
+            json!({ "sort": "plays" }),
+            json!({ "sort": [{ "key": "loudness" }] }),
+            json!({ "sort": [{ "key": "plays", "field": "pop" }] }),
+            json!({ "sort": [{}] }),
+            json!({ "sort": [{ "key": "plays", "up": true }] }),
+            json!({ "sort": [{ "key": "plays" }, { "key": "plays", "descending": true }] }),
+            json!({ "sort": nine }),
+        ] {
+            assert!(sort(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

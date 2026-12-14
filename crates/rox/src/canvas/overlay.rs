@@ -725,7 +725,7 @@ fn item_rows(
     ));
 
     if !matches!(item.content, Content::Grid { .. }) {
-        rows = rows.child(command_row(item, cx));
+        rows = rows.child(command_row(panel, item, window, cx));
     }
     rows = rows.children(looks::rows(panel, item, cx));
     rows = rows.children(motion_rows::hit_row(item, cx));
@@ -750,7 +750,12 @@ fn command_choices() -> Arc<Vec<PickRow>> {
     })
 }
 
-fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+fn command_row(
+    panel: &CanvasPanel,
+    item: &CanvasItem,
+    window: &Window,
+    cx: &mut Context<CanvasPanel>,
+) -> AnyElement {
     let (id_part, arg) = keymap::split(&item.action);
     let command = keymap::global_commands().find(|command| command.id == id_part);
     let label = command.map_or_else(
@@ -790,16 +795,32 @@ fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
         Some(rox_i18n::t!("canvas-item-on-click.description")),
         picker,
     );
-    if !controls::takes_layout(&item.action) {
+    let (key, label, description, options) = if controls::takes_layout(&item.action) {
+        (
+            "canvas-item-layout",
+            rox_i18n::t!("button-editor-layout"),
+            rox_i18n::t!("button-editor-layout.description"),
+            controls::layout_options(arg),
+        )
+    } else if controls::takes_view(&item.action) {
+        let here = panel.here(cx);
+        let names = crate::panels::navigation::steer::view_names(window, cx, Some(&here));
+        (
+            "canvas-item-view",
+            rox_i18n::t!("button-editor-view"),
+            rox_i18n::t!("button-editor-view.description"),
+            controls::view_options(arg, &names),
+        )
+    } else {
         return row.into_any_element();
-    }
+    };
 
     let id = item.id.clone();
     let command = id_part.to_string();
-    let layouts = rox_panel_kit::picker(
-        "canvas-item-layout",
+    let named = rox_panel_kit::picker(
+        key,
         arg.unwrap_or_default().to_string(),
-        controls::layout_options(arg),
+        options,
         false,
         move |this: &mut CanvasPanel, name: String, cx| {
             let id = id.clone();
@@ -825,11 +846,7 @@ fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
         .flex_col()
         .gap(tokens::SPACE_SM)
         .child(row)
-        .child(setting_row(
-            rox_i18n::t!("button-editor-layout"),
-            Some(rox_i18n::t!("button-editor-layout.description")),
-            layouts,
-        ))
+        .child(setting_row(label, Some(description), named))
         .into_any_element()
 }
 

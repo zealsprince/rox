@@ -5,8 +5,8 @@ use gpui::App;
 #[cfg(debug_assertions)]
 use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, point,
-    px,
+    MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent,
+    TouchPhase, point, px,
 };
 use serde_json::{Value, json};
 
@@ -299,8 +299,10 @@ fn button(params: &Value) -> Result<Option<MouseButton>, RpcError> {
         Some("left") => Ok(Some(MouseButton::Left)),
         Some("right") => Ok(Some(MouseButton::Right)),
         Some("middle") => Ok(Some(MouseButton::Middle)),
+        Some("back") => Ok(Some(MouseButton::Navigate(NavigationDirection::Back))),
+        Some("forward") => Ok(Some(MouseButton::Navigate(NavigationDirection::Forward))),
         Some(other) => Err(RpcError::invalid_params(format!(
-            "unknown button {other:?}: left, right, or middle"
+            "unknown button {other:?}: left, right, middle, back, or forward"
         ))),
     }
 }

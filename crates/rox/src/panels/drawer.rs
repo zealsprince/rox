@@ -203,6 +203,16 @@ impl DrawerPanel {
         cx.notify();
     }
 
+    /// Opens the drawer when `child` is the panel in it.
+    pub fn reveal(&mut self, child: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slots[1]
+            .as_ref()
+            .is_some_and(|drawer| drawer.view().entity_id() == child)
+        {
+            self.set_open(true, window, cx);
+        }
+    }
+
     fn on_selection(
         &mut self,
         selection: &Entity<rox_services::selection::Selection>,

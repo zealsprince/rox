@@ -18,6 +18,9 @@ use crate::panels::canvas::{
     DeleteItem, GroupItem, NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight,
     NudgeRightFar, NudgeUp, NudgeUpFar, Redo, SelectAllItems, StepOut, Undo, UngroupItem,
 };
+use crate::panels::navigation::steer::{
+    NextView, PrevView, ShowView, ToggleNavigationFold, ViewBack, ViewForward,
+};
 
 use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
@@ -131,6 +134,8 @@ pub struct Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Takes {
     Layout,
+    /// A Navigation's view, by its name.
+    View,
 }
 
 /// Builds a command's action around its argument, for a press and for a key.
@@ -166,6 +171,10 @@ pub fn action_label(action: &str) -> SharedString {
     match (command.takes, arg) {
         (Some(Takes::Layout), Some(name)) => {
             rox_i18n::t!("keymap-switch-layout-to", name = name.to_string())
+        }
+
+        (Some(Takes::View), Some(name)) => {
+            rox_i18n::t!("keymap-show-view-to", name = name.to_string())
         }
 
         _ => command.label(),
@@ -316,6 +325,8 @@ mod defaults {
     pub const CANVAS_GROUP: &[&str] = &["cmd-g"];
     pub const CANVAS_UNGROUP: &[&str] = &["cmd-shift-g"];
     pub const CANVAS_SELECT_ALL: &[&str] = &["cmd-a"];
+    pub const VIEW_BACK: &[&str] = &["cmd-["];
+    pub const VIEW_FORWARD: &[&str] = &["cmd-]"];
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -356,6 +367,8 @@ mod defaults {
     pub const CANVAS_GROUP: &[&str] = &["ctrl-g"];
     pub const CANVAS_UNGROUP: &[&str] = &["ctrl-shift-g"];
     pub const CANVAS_SELECT_ALL: &[&str] = &["ctrl-a"];
+    pub const VIEW_BACK: &[&str] = &["alt-left"];
+    pub const VIEW_FORWARD: &[&str] = &["alt-right"];
 }
 
 pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
@@ -1401,6 +1414,67 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             }),
         },
         command!(
+            "view_back",
+            "keymap-view-back",
+            Group::View,
+            WORKSPACE,
+            defaults::VIEW_BACK,
+            ViewBack,
+            "keymap-view-back.description"
+        ),
+        command!(
+            "view_forward",
+            "keymap-view-forward",
+            Group::View,
+            WORKSPACE,
+            defaults::VIEW_FORWARD,
+            ViewForward,
+            "keymap-view-forward.description"
+        ),
+        command!(
+            "next_view",
+            "keymap-next-view",
+            Group::View,
+            WORKSPACE,
+            &[],
+            NextView,
+            "keymap-next-view.description"
+        ),
+        command!(
+            "prev_view",
+            "keymap-prev-view",
+            Group::View,
+            WORKSPACE,
+            &[],
+            PrevView,
+            "keymap-prev-view.description"
+        ),
+        command!(
+            "toggle_navigation_fold",
+            "keymap-toggle-navigation-fold",
+            Group::View,
+            WORKSPACE,
+            &[],
+            ToggleNavigationFold,
+            "keymap-toggle-navigation-fold.description"
+        ),
+        Command {
+            id: "show_view",
+            label_key: "keymap-show-view",
+            description_key: "keymap-show-view.description",
+            group: Group::View,
+            context: WORKSPACE,
+            defaults: &[],
+            reach: Reach::Global,
+            action_name: Action::name(&ShowView::default()),
+            build: |keys, ctx| KeyBinding::new(keys, ShowView::default(), ctx),
+            takes: Some(Takes::View),
+            carry: Some(Carry {
+                action: |name| Box::new(ShowView { name }),
+                bind: |keys, ctx, name| KeyBinding::new(keys, ShowView { name }, ctx),
+            }),
+        },
+        command!(
             "stamp_line",
             "keymap-stamp-line",
             Group::Editing,
@@ -2126,6 +2200,125 @@ mod tests {
         assert!(bound[0].action().partial_eq(&SwitchLayout {
             name: "Cinema".to_string()
         }));
+    }
+
+    #[test]
+    fn a_view_switch_runs_only_with_its_view() {
+        assert!(dispatches("show_view:Lyrics"));
+        assert!(!dispatches("show_view"));
+        assert!(!dispatches("show_view:"));
+
+        assert_eq!(
+            split("show_view:Now: Live"),
+            ("show_view", Some("Now: Live"))
+        );
+        assert_eq!(with_arg("show_view", "Lyrics"), "show_view:Lyrics");
+        assert_eq!(
+            command("show_view").and_then(|c| c.takes),
+            Some(Takes::View)
+        );
+
+        for id in [
+            "view_back",
+            "view_forward",
+            "next_view",
+            "prev_view",
+            "toggle_navigation_fold",
+        ] {
+            assert!(dispatches(id), "{id} runs bare");
+            assert!(!dispatches(&with_arg(id, "Lyrics")), "{id} takes nothing");
+        }
+    }
+
+    #[test]
+    fn a_view_switch_is_labelled_by_its_view() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert_eq!(action_label("show_view:Lyrics").as_ref(), "Show Lyrics");
+        assert_eq!(
+            action_label("show_view"),
+            command("show_view").unwrap().label()
+        );
+    }
+
+    #[test]
+    fn a_key_binds_a_view_switch_by_name() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "show_view:Lyrics".to_string(),
+            vec!["ctrl-alt-y".to_string()],
+        );
+        overrides.insert("show_view".to_string(), vec!["ctrl-alt-u".to_string()]);
+
+        let bound = carried_bindings(&overrides);
+        assert_eq!(bound.len(), 1);
+        assert!(bound[0].action().partial_eq(&ShowView {
+            name: "Lyrics".to_string()
+        }));
+    }
+
+    #[test]
+    fn only_the_view_steps_ship_with_keys() {
+        let keyed = |id: &str| !command(id).expect("a view command").defaults.is_empty();
+
+        assert!(keyed("view_back") && keyed("view_forward"));
+        for id in [
+            "show_view",
+            "next_view",
+            "prev_view",
+            "toggle_navigation_fold",
+        ] {
+            assert!(!keyed(id), "{id} ships with a key");
+        }
+    }
+
+    /// A keymap file that binds a view step's chord to another command keeps that binding, and
+    /// the Keymap page shows the two as a clash.
+    #[gpui::test]
+    fn the_view_steps_take_their_chords_and_a_saved_keymap_keeps_its_own(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&BTreeMap::new(), cx);
+
+            let back = defaults::VIEW_BACK[0];
+            let workspace = [KeyContext::parse("Workspace").unwrap()];
+            let first = |cx: &App, chord: &str| {
+                let stroke = Keystroke::parse(chord).unwrap();
+                cx.key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &workspace)
+                    .0
+                    .first()
+                    .map(|binding| binding.action().boxed_clone())
+            };
+            assert!(
+                first(cx, back).is_some_and(|action| action.partial_eq(&ViewBack)),
+                "{back} steps back"
+            );
+
+            let mut saved = BTreeMap::new();
+            saved.insert("seek_backward".to_string(), vec![back.to_string()]);
+            rebuild(&saved, cx);
+            let bound: Vec<Box<dyn Action>> = {
+                let stroke = Keystroke::parse(back).unwrap();
+                cx.key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &workspace)
+                    .0
+                    .iter()
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect()
+            };
+            assert!(bound.iter().any(|action| action.partial_eq(&SeekBackward)));
+            assert!(bound.iter().any(|action| action.partial_eq(&ViewBack)));
+
+            let seek = command("seek_backward").unwrap();
+            assert_eq!(
+                clash(seek, back, &saved),
+                Some(command("view_back").unwrap().label()),
+                "the Keymap page names the clash"
+            );
+        });
     }
 
     #[test]

@@ -133,7 +133,8 @@ drive commands (the debug scope: work the UI without OS input tools):
   key <keystrokes...>        send keystrokes, e.g. ctrl-comma escape
   type <text...>             type into the focused element
   click <x> <y>              click at window-local logical pixels
-                             (--right, --middle, --double)
+                             (--right, --middle, --back, --forward,
+                             --double)
   hover <x> <y>              move the mouse to a point
   scroll <x> <y> <dy> [dx]   scroll at a point, wheel lines, signed
   panels                     the frontmost workspace's dock tree
@@ -393,6 +394,8 @@ fn run(
                 match arg.as_str() {
                     "--right" => params["button"] = json!("right"),
                     "--middle" => params["button"] = json!("middle"),
+                    "--back" => params["button"] = json!("back"),
+                    "--forward" => params["button"] = json!("forward"),
                     "--double" => params["count"] = json!(2),
                     other => coords.push(other),
                 }

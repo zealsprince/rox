@@ -22,6 +22,7 @@
     clippy::unwrap_or_default
 )]
 
+mod arranged;
 mod closed;
 mod dock;
 mod invalid_panel;
@@ -50,6 +51,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use arranged::{HeldIn, Reveal, on_arranged};
 pub use closed::*;
 pub use dock::*;
 pub use panel::*;
@@ -1484,9 +1486,19 @@ impl DockArea {
         {
             roots.push(dock.read(cx).panel.view());
         }
-        for root in roots {
-            if let Some((tabs, panel)) = Self::find_panel_named(&root, name, cx) {
+        for root in &roots {
+            if let Some((tabs, panel)) = Self::find_panel_named(root, name, cx) {
                 tabs.update(cx, |tabs, cx| tabs.focus_panel(&panel, window, cx));
+                return true;
+            }
+        }
+        for root in &roots {
+            if let Some((tabs, path)) = Self::find_arranged(root, name, cx) {
+                tabs.update(cx, |tabs, cx| tabs.focus_panel(&path[0], window, cx));
+                arranged::reveal_path(&path, window, cx);
+                if let Some(found) = path.last() {
+                    found.focus_handle(cx).focus(window);
+                }
                 return true;
             }
         }
@@ -1504,6 +1516,11 @@ impl DockArea {
         roots
             .iter()
             .find_map(|root| Self::find_panel_named(root, name, cx).map(|(_, panel)| panel))
+            .or_else(|| {
+                roots.iter().find_map(|root| {
+                    Self::find_arranged(root, name, cx).and_then(|(_, path)| path.last().cloned())
+                })
+            })
     }
 
     fn find_panel_named(
@@ -1533,6 +1550,38 @@ impl DockArea {
                 .panels()
                 .iter()
                 .find_map(|item| Self::find_panel_named(&item.panel, name, cx));
+        }
+        None
+    }
+
+    /// A panel named `name` held inside an arrangement in a tab group, with the way down to it:
+    /// the tab group's own panel first and the found panel last.
+    fn find_arranged(
+        view: &Arc<dyn PanelView>,
+        name: &str,
+        cx: &App,
+    ) -> Option<(Entity<TabPanel>, Vec<Arc<dyn PanelView>>)> {
+        let any = view.view();
+        if let Ok(stack) = any.clone().downcast::<StackPanel>() {
+            return stack
+                .read(cx)
+                .panels()
+                .iter()
+                .find_map(|child| Self::find_arranged(child, name, cx));
+        }
+        if let Ok(tabs) = any.clone().downcast::<TabPanel>() {
+            return tabs.read(cx).panels().iter().find_map(|panel| {
+                let mut path = arranged::path_to(panel, name, cx)?;
+                path.insert(0, panel.clone());
+                Some((tabs.clone(), path))
+            });
+        }
+        if let Ok(tiles) = any.downcast::<Tiles>() {
+            return tiles
+                .read(cx)
+                .panels()
+                .iter()
+                .find_map(|item| Self::find_arranged(&item.panel, name, cx));
         }
         None
     }

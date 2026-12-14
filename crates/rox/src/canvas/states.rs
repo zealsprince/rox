@@ -202,6 +202,14 @@ pub(crate) fn follows(canvas: &CanvasState) -> bool {
     found
 }
 
+pub(crate) fn needs_views(canvas: &CanvasState) -> bool {
+    let mut found = false;
+    canvas.walk(&mut |item, _| {
+        found |= followed(item).is_some_and(|spec| buttons::needs_views(spec.id))
+    });
+    found
+}
+
 pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| {
@@ -212,7 +220,9 @@ pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
 
 fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
     match (spec.id, keymap::split(&item.action).1) {
-        (buttons::LAYOUT_STATE, Some(arg)) => Cow::Owned(keymap::with_arg(spec.id, arg)),
+        (buttons::LAYOUT_STATE | buttons::VIEW_STATE, Some(arg)) => {
+            Cow::Owned(keymap::with_arg(spec.id, arg))
+        }
         _ => Cow::Borrowed(spec.id),
     }
 }
@@ -600,6 +610,33 @@ mod tests {
         let play = play_button();
         let playback = followed(&play).expect("playback is known");
         assert_eq!(case_key(playback, &play), "player.playback");
+    }
+
+    #[test]
+    fn view_items_hold_a_case_each_and_ask_for_the_views() {
+        let view = |name: &str| {
+            item(json!({
+                "id": name,
+                "state": buttons::VIEW_STATE,
+                "action": keymap::with_arg("show_view", name),
+                "content": { "kind": "image", "asset": "play" },
+            }))
+        };
+        let (lyrics, songs) = (view("Lyrics"), view("Songs"));
+        let spec = followed(&lyrics).expect("the view state is known");
+        assert_ne!(case_key(spec, &lyrics), case_key(spec, &songs));
+
+        let mut canvas = CanvasState::default();
+        assert!(!needs_views(&canvas));
+        canvas.items.push(lyrics);
+        assert!(needs_views(&canvas));
+        assert!(
+            picker_groups()[3]
+                .1
+                .iter()
+                .any(|spec| spec.id == buttons::VIEW_STATE),
+            "the inspector lists it with the app states"
+        );
     }
 
     #[test]

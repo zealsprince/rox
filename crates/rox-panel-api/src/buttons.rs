@@ -28,10 +28,16 @@ pub struct Shell {
     pub mini: bool,
     /// The layout the window shows, when it's one of the look's saved layouts.
     pub layout: Option<SharedString>,
+    /// The view each Navigation in the window shows. Read only for a button following
+    /// [`VIEW_STATE`], since finding them walks the window's panels.
+    pub views: Vec<SharedString>,
 }
 
 /// The state a button follows for its own layout.
 pub const LAYOUT_STATE: &str = "app.layout";
+
+/// The state a button follows for its own view.
+pub const VIEW_STATE: &str = "app.view";
 
 pub struct StateSpec {
     /// Stable forever: a saved layout holds it.
@@ -519,6 +525,26 @@ pub const STATES: &[StateSpec] = &[
         ],
     },
     StateSpec {
+        id: VIEW_STATE,
+        label_key: "button-state-view",
+        action: "show_view",
+        read: read_view,
+        cases: &[
+            StateCase {
+                id: "inactive",
+                label_key: "button-state-view-inactive",
+                icon: icons::PANEL_LEFT,
+                color: "text",
+            },
+            StateCase {
+                id: "active",
+                label_key: "button-state-view-active",
+                icon: icons::PANEL_LEFT,
+                color: "accent",
+            },
+        ],
+    },
+    StateSpec {
         id: "app.menubar",
         label_key: "button-state-menubar",
         action: "toggle_menubar",
@@ -877,6 +903,11 @@ pub fn needs_marks(id: &str) -> bool {
     MARKED.contains(&id)
 }
 
+/// Whether a state reads the views showing, which [`Shell::views`] only holds when asked.
+pub fn needs_views(id: &str) -> bool {
+    id == VIEW_STATE
+}
+
 fn read_playback(live: &Live) -> &'static str {
     if live.player.is_playing() {
         "playing"
@@ -1051,6 +1082,19 @@ fn layout_case(
     }
 }
 
+fn read_view(live: &Live) -> &'static str {
+    view_case(live.arg, &live.shell.views)
+}
+
+/// A view's name only keys it within its own Navigation, so the button lights while any
+/// Navigation in the window shows a view by that name.
+fn view_case(arg: Option<&str>, showing: &[SharedString]) -> &'static str {
+    match arg {
+        Some(name) if showing.iter().any(|shown| shown.as_ref() == name) => "active",
+        _ => "inactive",
+    }
+}
+
 fn read_menubar(_live: &Live) -> &'static str {
     if settings::hide_menubar() {
         "hidden"
@@ -1181,6 +1225,27 @@ mod tests {
         assert_eq!(layout_case(Some("Cinema"), None, known), "inactive");
         assert_eq!(layout_case(Some("Gone"), Some("Default"), known), "missing");
         assert_eq!(layout_case(None, Some("Cinema"), known), "missing");
+    }
+
+    #[test]
+    fn a_view_button_lights_while_its_view_shows() {
+        let showing = |names: &[&'static str]| -> Vec<SharedString> {
+            names.iter().map(|name| SharedString::from(*name)).collect()
+        };
+
+        assert_eq!(view_case(Some("Lyrics"), &showing(&["Lyrics"])), "active");
+        assert_eq!(view_case(Some("Lyrics"), &showing(&["Songs"])), "inactive");
+        assert_eq!(
+            view_case(Some("Lyrics"), &showing(&["Songs", "Lyrics"])),
+            "active",
+            "a second Navigation showing it counts"
+        );
+        assert_eq!(view_case(Some("Lyrics"), &[]), "inactive", "no Navigation");
+        assert_eq!(view_case(None, &showing(&["Lyrics"])), "inactive");
+
+        assert!(needs_views(VIEW_STATE));
+        assert!(!needs_views(LAYOUT_STATE));
+        assert_eq!(spec(VIEW_STATE).map(|spec| spec.action), Some("show_view"));
     }
 
     #[test]

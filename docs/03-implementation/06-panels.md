@@ -282,7 +282,8 @@ a colon: `switch_layout:Cinema`. No command id holds a colon, so every stored ac
 as it did. Canvas items and the keymap file use the same form (`keymap::split`,
 `keymap::with_arg`), and a command runs only with exactly the argument it takes. The
 button editor and the canvas inspector show a layout picker under a command that takes a
-layout. The `app.layout` state reads the button's own argument: `active` while that layout
+layout, and a view picker under `show_view:<name>`, which takes a Navigation's view (see
+Navigation). The `app.layout` state reads the button's own argument: `active` while that layout
 shows, `inactive` while it doesn't, and `missing` when the look has no layout by that
 name, which also sets the button's tip to say so. The shipped Default carries one such
 button, Cinema, left of the window controls in both Default and Cinema:
@@ -295,7 +296,7 @@ button, Cinema, left of the window controls in both Default and Cinema:
 ```
 
 A key binds to a layout the same way, by hand in the keymap file:
-`"switch_layout:Cinema": ["ctrl-alt-c"]`. The Keymap page lists only the commands that take
+`"switch_layout:Cinema": ["ctrl-alt-c"]`, and to a view as `"show_view:Lyrics": ["ctrl-alt-l"]`. The Keymap page lists only the commands that take
 no argument, so it neither shows nor checks clashes for these, and its Reset All clears
 them with the rest.
 
@@ -1381,13 +1382,92 @@ the settings page at its Views section), a Count submenu, Move Up, Move Down, Hi
 Strip, Replace, Panel Settings and Remove. A heading or a divider offers the moves and
 Remove. A right-click on empty strip space offers Add Heading, Add Divider, Show on Strip
 for a view kept off it, and Add End Slot while there's none. The settings page holds the
-strip's edge, rail width, the fold, Fold Below, the fold button, counts, letter case, the
-active mark and the end slot's size, and a Views section with each view's name, icon,
+strip's edge, rail width, the fold, Fold Below, the fold button, Back and Forward, counts,
+letter case, the active mark and the end slot's size, and a Views section with each view's name, icon,
 count and strip switch and each heading's label.
+
+Folded, the rail draws the end slot as one more square entry at its end: the end panel's
+catalogue icon, with the panel's name in a tooltip (`NavigationConfig::end_as_icon`). A
+click on it under a saved fold unfolds the rail and moves the focus into the end panel. A
+width fold can't be clicked open, since the rail would fold again on the next draw, so
+there the click floats the end panel beside the rail, as wide as the unfolded rail and as
+tall as the end slot, with the focus in it (`end_click`). A press outside it or Escape
+puts it away, and widening past `fold_below` closes it.
 
 Whatever steps through the views calls `NavigationPanel::show_view` with a name, or
 `request_view` when it has no window at hand, and reads the change from
 `NavigationEvent::ViewChanged`. `toggle_fold` flips the saved fold.
+
+#### History and the view commands
+
+Each Navigation keeps a history of the views it showed, in memory and never saved
+(`navigation/history.rs`). Every switch is recorded, from the strip, a command, a search
+or a caller, and a step back or forward lands on an entry without recording one. A switch
+after a step back drops the entries ahead of it, as a browser does. The history holds 100
+entries and drops the oldest past that. A step passes over a view closed since, and drops
+it, and never lands on the view already showing. A rename carries the history with it. An
+entry is a struct so the subject a view shows can sit beside its name.
+
+`header` takes `back` and `forward` beside `fold`. On an open rail they sit at the header's
+outer corner and the fold button at the inner one, folded they stack above the entries,
+and on tabs they lead the strip. Each greys out while its way is empty. The settings
+switch Back and Forward adds or removes both.
+
+The commands live in `navigation/steer.rs` and the keymap's View group:
+
+| Command | Default | Does |
+|---|---|---|
+| `view_back` | `alt-left`, `cmd-[` on macOS | Steps the history back |
+| `view_forward` | `alt-right`, `cmd-]` on macOS | Steps it forward |
+| `next_view`, `prev_view` | none | Shows the next or previous view along the strip, round the ends |
+| `toggle_navigation_fold` | none | Flips the saved fold |
+| `show_view:<name>` | none | Shows the view by that name |
+
+Each runs in the front window. A window can hold several Navigations, so the keyboard
+commands go to the one last used: the last to switch views, take a press anywhere inside
+it, or hold the focus in its strip, its showing view or its end slot. With none used yet,
+it's the first in dock order, a nested one after its host. `show_view` tries the last used
+Navigation, then the first in dock order with a view by that name, and does nothing when
+none has one. The mouse's back and forward buttons step the Navigation under the pointer,
+the innermost first. One with nowhere to go lets the press through to the Navigation
+around it.
+
+gpui reports the side buttons as `MouseButton::Navigate`. Wayland reads `BTN_SIDE` and
+`BTN_BACK` as back and `BTN_EXTRA` and `BTN_FORWARD` as forward, X11 buttons 8 and 9,
+Windows `XBUTTON1` and `XBUTTON2`, and macOS buttons 3 and 4. macOS also turns a finished
+horizontal swipe into a back or forward press with no release, and the Navigation acts on
+the press. In a text field on macOS, `cmd-[` and `cmd-]` indent and outdent, since the
+field's context is deeper. `alt-left` and `alt-right` move by word in a field only on
+macOS, where the view steps use the `cmd` chords.
+
+`show_view` takes its argument after a colon, as `switch_layout` does, through the
+`Takes::View` kind. The button editor and the canvas inspector show a picker of the
+window's view names under it, with a name no Navigation holds kept and marked missing. The
+`app.view` state reads the button's own view: `active` while any Navigation in the window
+shows a view by that name, `inactive` otherwise. A button that picks `show_view` with no
+state follows `app.view`. A view switch sets the `ViewsChanged` global, which Custom
+Controls and canvases observe to relight. Reading the views walks the window's panels, so
+`Shell::views` is filled only for a button or item that follows `app.view`, and a canvas
+walking from its own update passes itself as `steer::Here` with its grids, since it can't
+read itself.
+
+#### Finding a panel inside an arrangement
+
+The dock's `focus_panel_named` and `panel_named` look in its tab groups first, then inside
+the arrangements those hold (`rox-dock/src/arranged.rs`). The dock doesn't know the
+arrangements, so rox installs two hooks at start (`composite::init`): what an arrangement
+holds, from `hosted_children`, and how it brings a child up. A panel straight in an
+arrangement wins over a deeper one, and the walk stops 16 arrangements down. Focusing a
+found panel activates the outermost host's tab and then reveals each host from the outside
+in: a Navigation shows the view holding it, a Slide moves to its slide and a Drawer opens
+when the panel is its drawer. A Group or an Overlay draws every child already. The focus
+then moves into the panel.
+
+Every caller looks inside arrangements: the `focus_search` command over each of the
+window's docks, the debug driver's Milkdrop calls and the canvas document calls over the
+socket. The queue widget's click tries a Queue tab straight in a tab group first, then the
+window's docks, which finds a Queue held in a Navigation and shows
+its view, and only then opens the queue modal.
 
 ## Canvases
 

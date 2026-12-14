@@ -115,6 +115,8 @@ pub(crate) struct SwitchLayout {
 
 pub fn init(cx: &mut App) {
     closed::init(cx);
+    crate::composite::init(cx);
+    crate::panels::navigation::steer::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {

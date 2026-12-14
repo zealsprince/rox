@@ -5,9 +5,12 @@
 //! entries, and an end slot holds one more panel at the strip's far end.
 //!
 //! A view's name is its key: the strip, and any caller that switches views, refer to it by
-//! name, so reordering the children never breaks a reference. History, commands, pins and
-//! subjects live outside this module. They reach it through [`NavigationPanel::show_view`],
+//! name, so reordering the children never breaks a reference. Commands, pins and subjects live
+//! outside this module. They reach it through [`NavigationPanel::show_view`],
 //! [`NavigationPanel::toggle_fold`] and [`NavigationEvent`].
+
+mod history;
+pub mod steer;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,15 +18,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, FontWeight, KeyDownEvent, Pixels, SharedString, Subscription, TextRun, WeakEntity,
-    Window, canvas, div, prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Context, Corner, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, NavigationDirection, Pixels,
+    SharedString, Subscription, TextRun, WeakEntity, Window, anchored, canvas, div, point,
+    prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{self, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, Sizable as _};
+use gpui_component::{Disableable as _, Icon, Sizable as _};
 use rox_dock::{Panel, PanelEvent, PanelState, PanelView, TabPanel};
 use rox_library::order::Cut;
 use serde::de::DeserializeOwned;
@@ -34,6 +38,7 @@ use crate::panel_catalog as catalog;
 use crate::workspace::Workspace;
 use rox_core::settings;
 use rox_design::assets::icons;
+use rox_design::palette::deferred;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
 use rox_panel_api::panel_settings;
@@ -55,6 +60,10 @@ const TAB_GAP: f32 = 12.;
 const CHEVRON_W: f32 = 32.;
 const END_FLOOR: f32 = 28.;
 const BAR_W: Pixels = px(3.);
+/// A small icon button, which back and forward are.
+const STEP_W: f32 = 24.;
+/// The gap between a folded rail and the end slot's panel floating beside it.
+const FLYOUT_GAP: Pixels = px(6.);
 /// A small ghost button in the design-mode corners, with its gap.
 const CHROME_BUTTON: f32 = 28.;
 
@@ -133,6 +142,8 @@ pub enum ActiveMark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeaderButton {
+    Back,
+    Forward,
     Fold,
 }
 
@@ -246,10 +257,37 @@ impl Default for NavigationConfig {
     }
 }
 
+/// What a click on a folded rail's end slot icon does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndClick {
+    /// Unfolds the rail, so the end slot draws in place.
+    Unfold,
+    /// Floats the end slot's panel beside the rail. A width fold can't be clicked open: the
+    /// rail would fold again on the next draw.
+    Float,
+}
+
 impl NavigationConfig {
     /// Whether the rail draws folded in an arrangement `width` wide.
     pub fn folded_at(&self, width: f32) -> bool {
-        self.edge.rail() && (self.folded || (self.fold_below > 0. && width < self.fold_below))
+        self.edge.rail() && (self.folded || self.folded_by_width(width))
+    }
+
+    fn folded_by_width(&self, width: f32) -> bool {
+        self.edge.rail() && self.fold_below > 0. && width < self.fold_below
+    }
+
+    /// Whether the end slot draws as one more icon at the rail's end, its panel not drawn.
+    pub fn end_as_icon(&self, width: f32) -> bool {
+        self.end_slot && self.folded_at(width)
+    }
+
+    pub fn end_click(&self, width: f32) -> EndClick {
+        if self.folded_by_width(width) {
+            EndClick::Float
+        } else {
+            EndClick::Unfold
+        }
     }
 
     pub fn view_index(&self, name: &str) -> Option<usize> {
@@ -423,6 +461,18 @@ pub fn step(order: &[usize], at: Option<usize>, delta: isize) -> Option<usize> {
     Some(order[pos])
 }
 
+/// The next view along `order` from `at`, wrapping round at the ends.
+pub fn cycle(order: &[usize], at: Option<usize>, delta: isize) -> Option<usize> {
+    if order.is_empty() {
+        return None;
+    }
+    let Some(pos) = at.and_then(|at| order.iter().position(|ix| *ix == at)) else {
+        return order.first().copied();
+    };
+    let len = order.len() as isize;
+    Some(order[(pos as isize + delta).rem_euclid(len) as usize])
+}
+
 /// A view change, for whatever keeps a history or lights a button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NavigationEvent {
@@ -439,6 +489,7 @@ pub struct Deck {
     fade_at: Instant,
     /// A removed view's entry and strip place, for Undo to put back with the panel.
     removed: Vec<(usize, NavView, Option<usize>)>,
+    pub history: history::History,
 }
 
 impl Deck {
@@ -475,6 +526,7 @@ impl Deck {
             leaving: None,
             fade_at: past(),
             removed: Vec::new(),
+            history: history::History::default(),
         }
     }
 
@@ -533,10 +585,29 @@ impl Deck {
         self.config.active = target;
         self.views[target].set_active(true, window, cx);
 
-        Some(NavigationEvent::ViewChanged {
-            from,
-            to: self.config.views[target].name.clone(),
-        })
+        let to = self.config.views[target].name.clone();
+        self.history.record(from.as_deref(), &to);
+        Some(NavigationEvent::ViewChanged { from, to })
+    }
+
+    /// Steps the history back or forward and shows the view it lands on. A step adds no entry.
+    pub fn step(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<NavigationEvent> {
+        let config = &self.config;
+        let entry = self
+            .history
+            .step(back, |name| config.view_index(name).is_some())?;
+        let target = self.config.view_index(&entry.view)?;
+        self.show(target, window, cx)
+    }
+
+    /// The view `id` is, or None for the end slot or a panel this deck doesn't hold.
+    pub fn view_of(&self, id: EntityId) -> Option<usize> {
+        self.position(id)
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
@@ -708,6 +779,12 @@ pub struct NavigationPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     introduced: bool,
+    /// The end slot's panel floats beside a rail folded by width, since a click can't unfold it.
+    end_flyout: bool,
+    /// Moves focus into the end slot's panel once it draws.
+    focus_end: bool,
+    /// Where the end slot's icon drew, in window coordinates, for the flyout to sit beside.
+    end_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     _library: Subscription,
 }
 
@@ -762,6 +839,9 @@ impl NavigationPanel {
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             introduced: false,
+            end_flyout: false,
+            focus_end: false,
+            end_at: Rc::new(Cell::new(None)),
             _library,
         }
     }
@@ -780,20 +860,49 @@ impl NavigationPanel {
             .collect()
     }
 
-    // The seam for history and the view commands, which live outside this module.
-    #[allow(dead_code)]
     pub fn active_view(&self) -> Option<&str> {
         self.deck.active_name()
     }
 
     /// Shows the view named `name`. False when no view goes by it.
-    #[allow(dead_code)]
     pub fn show_view(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(ix) = self.deck.config.view_index(name) else {
             return false;
         };
         self.go(ix, window, cx);
         true
+    }
+
+    /// Steps the history back or forward. False when there's nowhere to go.
+    pub fn step_history(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(event) = self.deck.step(back, window, cx) else {
+            return false;
+        };
+        self.switched(event, window, cx);
+        true
+    }
+
+    /// Shows the next or previous view along the strip, round from the end to the start.
+    pub fn step_view(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let order = self.deck.config.strip_order();
+        let active = self.deck.config.active;
+        let Some(next) = cycle(&order, Some(active), delta).filter(|next| *next != active) else {
+            return false;
+        };
+        self.go(next, window, cx);
+        true
+    }
+
+    /// Shows the view holding `child`, for a search that found a panel there.
+    pub fn reveal(&mut self, child: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.deck.view_of(child) {
+            self.go(ix, window, cx);
+        }
     }
 
     /// [`Self::show_view`] for a caller with no window at hand: the switch lands on the next
@@ -812,15 +921,17 @@ impl NavigationPanel {
     }
 
     fn go(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.deck.config.active;
         let Some(event) = self.deck.show(ix, window, cx) else {
             return;
         };
+        self.switched(event, window, cx);
+    }
 
-        if before != self.deck.config.active {
-            composite::layout_changed(&self.tab_panel, cx);
-        }
-        self.cursor = Some(ix);
+    fn switched(&mut self, event: NavigationEvent, window: &mut Window, cx: &mut Context<Self>) {
+        composite::layout_changed(&self.tab_panel, cx);
+        self.cursor = Some(self.deck.config.active);
+        steer::note_used(&cx.entity(), window, cx);
+        steer::views_changed(cx);
         cx.emit(event);
         cx.notify();
     }
@@ -1037,12 +1148,42 @@ impl NavigationPanel {
             .map(|bounds| f32::from(bounds.size.width))
             .unwrap_or_else(|| self.width.get());
         let folded = self.deck.config.folded_at(width);
+        let end_icon = self.deck.config.end_as_icon(width);
+        if !end_icon || self.deck.config.end_click(width) != EndClick::Float {
+            self.end_flyout = false;
+        }
+
+        // The mouse's side buttons step the Navigation under the pointer, the innermost first.
+        // One with nowhere to go lets the press reach the Navigation around it.
+        let root = root
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| {
+                    if this.step_history(true, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| {
+                    if this.step_history(false, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .capture_any_mouse_down(cx.listener(|_, _, window, cx| {
+                steer::note_used(&cx.entity(), window, cx);
+            }));
+        if self.holds_focus(window, cx) {
+            steer::note_used(&cx.entity(), window, cx);
+        }
 
         let area = self.view_area(window, cx);
         let root = match placement(self.deck.config.edge) {
             None => root.track_focus(&self.focus).child(area),
             Some(place) => {
-                let strip = self.strip(folded, window, cx);
+                let strip = self.strip(folded, end_icon, window, cx);
                 let root = if place.row {
                     root.flex_row()
                 } else {
@@ -1055,6 +1196,13 @@ impl NavigationPanel {
                 }
             }
         };
+
+        if self.focus_end && (!end_icon || self.end_flyout) {
+            self.focus_end = false;
+            if let Some(end) = &self.deck.end {
+                window.focus(&end.focus_handle(cx));
+            }
+        }
 
         let root = root.child(self.width_probe(folded, cx));
         if self.deck.config.chrome.controls_hidden() {
@@ -1135,10 +1283,27 @@ impl NavigationPanel {
         }
     }
 
-    fn strip(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// Whether the focus sits on the strip, in the showing view or in the end slot.
+    fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+            || self
+                .deck
+                .active()
+                .into_iter()
+                .chain(self.deck.end.iter())
+                .any(|child| child.focus_handle(cx).contains_focused(window, cx))
+    }
+
+    fn strip(
+        &mut self,
+        folded: bool,
+        end_icon: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let edge = self.deck.config.edge;
         let strip = if edge.rail() {
-            self.rail(folded, window, cx)
+            self.rail(folded, end_icon, window, cx)
         } else {
             self.tabs(window, cx)
         };
@@ -1178,7 +1343,13 @@ impl NavigationPanel {
             .into_any_element()
     }
 
-    fn rail(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn rail(
+        &mut self,
+        folded: bool,
+        end_icon: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let config = &self.deck.config;
         let edge = config.edge;
         let width = if folded {
@@ -1186,7 +1357,7 @@ impl NavigationPanel {
         } else {
             px(config.rail_width.clamp(RAIL_MIN, RAIL_MAX))
         };
-        let header = config.header.contains(&HeaderButton::Fold).then(|| {
+        let fold = config.header.contains(&HeaderButton::Fold).then(|| {
             let weak = cx.entity().downgrade();
             let tip = if config.folded {
                 rox_i18n::t!("navigation-unfold")
@@ -1198,29 +1369,52 @@ impl NavigationPanel {
             } else {
                 icons::PANEL_RIGHT
             };
-            div()
+            Button::new("navigation-fold")
+                .icon(Icon::default().path(icon))
+                .small()
+                .ghost()
+                .tooltip(tip)
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = weak.upgrade() {
+                        this.update(cx, |this, cx| this.toggle_fold(cx));
+                    }
+                })
+        });
+        let steps = self.step_buttons(cx);
+
+        // The design-mode parent button floats over a left rail's top corner.
+        let parent = edge == NavEdge::Left && !config.chrome.controls_hidden();
+
+        let header = (fold.is_some() || !steps.is_empty()).then(|| {
+            if folded {
+                // A folded rail holds one small button across, so the buttons stack.
+                return div()
+                    .flex_none()
+                    .py(tokens::SPACE_XS)
+                    .when(parent, |d| d.pt(px(CHROME_BUTTON)))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(fold)
+                    .children(steps);
+            }
+
+            let steps = div().flex().flex_row().items_center().children(steps);
+            let row = div()
                 .flex_none()
                 .h(HEADER_H)
                 .px(tokens::SPACE_XS)
+                .when(parent, |d| d.pl(px(CHROME_BUTTON)))
                 .flex()
+                .flex_row()
                 .items_center()
-                .map(|d| match (folded, edge) {
-                    (true, _) => d.justify_center(),
-                    (false, NavEdge::Left) => d.justify_end(),
-                    _ => d.justify_start(),
-                })
-                .child(
-                    Button::new("navigation-fold")
-                        .icon(Icon::default().path(icon))
-                        .small()
-                        .ghost()
-                        .tooltip(tip)
-                        .on_click(move |_, _, cx| {
-                            if let Some(this) = weak.upgrade() {
-                                this.update(cx, |this, cx| this.toggle_fold(cx));
-                            }
-                        }),
-                )
+                .justify_between();
+            if edge == NavEdge::Left {
+                row.child(steps).children(fold)
+            } else {
+                row.children(fold).child(steps)
+            }
         });
 
         let rows = self.rows();
@@ -1239,7 +1433,11 @@ impl NavigationPanel {
             .p(tokens::SPACE_XS)
             .children(entries);
 
-        let end = self.end_cell(false, window, cx);
+        let end = if end_icon {
+            self.end_icon(window, cx)
+        } else {
+            self.end_cell(false, window, cx)
+        };
         div()
             .flex_none()
             .h_full()
@@ -1430,7 +1628,18 @@ impl NavigationPanel {
                 Row::Divider(_) => 1.,
             })
             .collect();
-        let room = self.strip_len.get() - end_w - f32::from(tokens::SPACE_SM) * 2. - pad_l - pad_r;
+        let steps = self.steps_shown();
+        let steps_w = if steps > 0 {
+            steps as f32 * STEP_W + TAB_GAP
+        } else {
+            0.
+        };
+        let room = self.strip_len.get()
+            - end_w
+            - steps_w
+            - f32::from(tokens::SPACE_SM) * 2.
+            - pad_l
+            - pad_r;
         let fit = if room > 0. {
             tabs_that_fit(&widths, TAB_GAP, room)
         } else {
@@ -1499,6 +1708,7 @@ impl NavigationPanel {
         .inset_0();
 
         let end = self.end_cell(true, window, cx);
+        let steps = self.step_buttons(cx);
         div()
             .relative()
             .flex_none()
@@ -1515,6 +1725,17 @@ impl NavigationPanel {
                 _ => d.border_b_1(),
             })
             .child(probe)
+            .when(!steps.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mr(px(TAB_GAP))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .children(steps),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -1650,6 +1871,217 @@ impl NavigationPanel {
             min.width
         };
         f32::from(self.deck.config.end_extent(along))
+    }
+
+    fn steps_shown(&self) -> usize {
+        let header = &self.deck.config.header;
+        usize::from(header.contains(&HeaderButton::Back))
+            + usize::from(header.contains(&HeaderButton::Forward))
+    }
+
+    /// Back and forward, the ones the author put in the header, each greyed while its way is
+    /// empty.
+    fn step_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let header = &self.deck.config.header;
+        let history = &self.deck.history;
+        let wanted = [
+            (true, HeaderButton::Back, history.can_back()),
+            (false, HeaderButton::Forward, history.can_forward()),
+        ];
+
+        wanted
+            .into_iter()
+            .filter(|(_, button, _)| header.contains(button))
+            .map(|(back, _, open)| {
+                let (id, icon, tip) = if back {
+                    (
+                        "navigation-back",
+                        icons::CHEVRON_LEFT,
+                        rox_i18n::t!("navigation-back"),
+                    )
+                } else {
+                    (
+                        "navigation-forward",
+                        icons::CHEVRON_RIGHT,
+                        rox_i18n::t!("navigation-forward"),
+                    )
+                };
+                let weak = cx.entity().downgrade();
+                Button::new(id)
+                    .icon(Icon::default().path(icon))
+                    .small()
+                    .ghost()
+                    .tooltip(tip)
+                    .disabled(!open)
+                    .on_click(move |_, window, cx| {
+                        if let Some(this) = weak.upgrade() {
+                            this.update(cx, |this, cx| this.step_history(back, window, cx));
+                        }
+                    })
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The end slot on a folded rail: its panel's catalogue icon as one more square entry, its
+    /// name in the tooltip.
+    fn end_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let end = self.deck.end.clone()?;
+        let icon =
+            catalog::def_for(end.panel_name(cx)).map_or(icons::SQUARE_DASHED, |def| def.icon);
+        let name = SharedString::from(composite::child_name(&end, cx));
+        let at = self.end_at.clone();
+        let weak = cx.entity().downgrade();
+
+        let entry = div()
+            .id("navigation-end-icon")
+            .relative()
+            .flex_none()
+            .h(FOLDED_W - px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(tokens::RADIUS)
+            .cursor_pointer()
+            .hover(|d| d.bg(palette::bg_control_hover()))
+            .when(self.end_flyout, |d| d.bg(palette::bg_control_hover()))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(palette::text()),
+            )
+            .child(
+                canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .on_click(move |_, _, cx| {
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, |this, cx| this.open_end(cx));
+                }
+            });
+
+        let flyout = self.end_flyout.then(|| self.flyout(end, window, cx));
+        Some(
+            div()
+                .flex_none()
+                .w_full()
+                .p(tokens::SPACE_XS)
+                .border_t_1()
+                .border_color(palette::border())
+                .child(entry)
+                .children(flyout),
+        )
+    }
+
+    fn open_end(&mut self, cx: &mut Context<Self>) {
+        match self.deck.config.end_click(self.width.get()) {
+            EndClick::Unfold => {
+                self.edit(cx, |config| config.folded = false);
+                self.focus_end = true;
+            }
+
+            EndClick::Float => {
+                self.end_flyout = !self.end_flyout;
+                self.focus_end = self.end_flyout;
+                cx.notify();
+            }
+        }
+    }
+
+    fn close_end(&mut self, cx: &mut Context<Self>) {
+        self.end_flyout = false;
+        self.focus_end = false;
+        cx.notify();
+    }
+
+    /// The end slot's panel floating beside a rail folded by width, as wide as the unfolded rail
+    /// and as tall as the end slot. A press outside it or Escape puts it away.
+    fn flyout(
+        &mut self,
+        end: Arc<dyn PanelView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let config = &self.deck.config;
+        let width = px(config.rail_width.clamp(RAIL_MIN, RAIL_MAX));
+        let height = px(self.end_width(cx));
+        let entry = self.end_at.get().unwrap_or_default();
+        let (spot, corner) = if config.edge == NavEdge::Right {
+            (
+                point(entry.left() - FLYOUT_GAP, entry.bottom()),
+                Corner::BottomRight,
+            )
+        } else {
+            (
+                point(entry.right() + FLYOUT_GAP, entry.bottom()),
+                Corner::BottomLeft,
+            )
+        };
+        let ix = self.deck.views.len();
+        let host = cx.entity_id();
+
+        let panel = div()
+            .id("navigation-end-flyout")
+            .relative()
+            .w(width)
+            .h(height)
+            .overflow_hidden()
+            .bg(palette::bg_root())
+            .border_1()
+            .border_color(palette::border())
+            .rounded(tokens::RADIUS)
+            .shadow_md()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_end(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            // A text field takes Escape as an action and never lets the key through, so the
+            // flyout hears the action on its way down and lets the field have it too.
+            .capture_action(cx.listener(|this, _: &input::Escape, _, cx| this.close_end(cx)))
+            .children(crate::composition_window::outline::probe(host, ix, cx))
+            .child(composite::menu_routed_slot(
+                &end,
+                &self.tab_panel,
+                window,
+                cx,
+            ));
+
+        // The layer takes the press that puts the panel away: a press-out listener doesn't
+        // reliably reach through a deferred draw.
+        let size = window.viewport_size();
+        deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .w(size.width)
+                    .h(size.height)
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_end(cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, cx| this.close_end(cx)),
+                    )
+                    .child(
+                        anchored()
+                            .position(spot)
+                            .anchor(corner)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(panel),
+                    ),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
     }
 
     fn end_cell(&mut self, tabs: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -1856,9 +2288,13 @@ impl NavigationPanel {
                 if typed == *name {
                     return;
                 }
+                let mut renamed = false;
                 self.edit(cx, |config| {
-                    config.rename_view(ix, &typed);
+                    renamed = config.rename_view(ix, &typed);
                 });
+                if renamed {
+                    self.deck.history.rename(name, &typed);
+                }
             }
 
             Field::Heading(at, label) => {
@@ -2408,6 +2844,27 @@ impl PanelSettings for NavigationPanel {
                     panel::toggle(
                         config.counts,
                         |this: &mut Self, on, cx| this.edit(cx, |config| config.counts = on),
+                        cx,
+                    ),
+                )
+            })
+            .when(config.edge != NavEdge::None, |rows| {
+                rows.keyed(
+                    "navigation-step-buttons",
+                    &["back", "forward", "history", "button", "header"],
+                    panel::toggle(
+                        config.header.contains(&HeaderButton::Back)
+                            || config.header.contains(&HeaderButton::Forward),
+                        |this: &mut Self, on, cx| {
+                            this.edit(cx, |config| {
+                                config.header.retain(|button| *button == HeaderButton::Fold);
+                                if on {
+                                    config
+                                        .header
+                                        .splice(0..0, [HeaderButton::Back, HeaderButton::Forward]);
+                                }
+                            })
+                        },
                         cx,
                     ),
                 )
@@ -2992,6 +3449,127 @@ mod tests {
             assert!(deck.refill(ix, end, cx));
             assert!(deck.config.end_slot && deck.end().is_some());
         });
+    }
+
+    #[gpui::test]
+    fn back_and_forward_retrace_the_switches_without_adding_any(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            deck.show_named("Songs", window, cx);
+            deck.show_named("Queue", window, cx);
+            assert_eq!(deck.history.views(), ["Albums", "Songs", "Queue"]);
+
+            let event = deck.step(true, window, cx);
+            assert_eq!(
+                event,
+                Some(NavigationEvent::ViewChanged {
+                    from: Some("Queue".into()),
+                    to: "Songs".into(),
+                }),
+                "a step says so like any switch"
+            );
+            assert_eq!(
+                deck.step(true, window, cx).map(|_| deck.config.active),
+                Some(1)
+            );
+            assert_eq!(deck.step(true, window, cx), None, "nothing further back");
+            assert_eq!(
+                deck.history.views(),
+                ["Albums", "Songs", "Queue"],
+                "stepping adds nothing"
+            );
+
+            assert!(deck.step(false, window, cx).is_some());
+            assert_eq!(deck.active_name(), Some("Songs"));
+
+            deck.show_named("Albums", window, cx);
+            assert_eq!(
+                deck.history.views(),
+                ["Albums", "Songs", "Albums"],
+                "a switch after a step back drops what was ahead"
+            );
+            assert_eq!(deck.step(false, window, cx), None);
+        });
+    }
+
+    #[gpui::test]
+    fn a_step_passes_over_a_view_closed_since(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            deck.show_named("Songs", window, cx);
+            deck.show_named("Queue", window, cx);
+
+            let songs = deck.views()[0].view().entity_id();
+            deck.take(songs);
+            assert!(deck.step(true, window, cx).is_some());
+            assert_eq!(deck.active_name(), Some("Albums"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_search_finds_which_view_holds_a_panel(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let deck = deck_from(&saved(), window, cx);
+            let queue = deck.views()[2].view().entity_id();
+            let end = deck.end().clone().expect("an end slot").view().entity_id();
+
+            assert_eq!(deck.view_of(queue), Some(2));
+            assert_eq!(deck.view_of(end), None, "the end slot shows already");
+        });
+    }
+
+    #[test]
+    fn next_and_previous_go_round_the_strip() {
+        let order = [0, 1, 3];
+        assert_eq!(cycle(&order, Some(1), 1), Some(3));
+        assert_eq!(
+            cycle(&order, Some(3), 1),
+            Some(0),
+            "the end wraps to the start"
+        );
+        assert_eq!(cycle(&order, Some(0), -1), Some(3));
+        assert_eq!(
+            cycle(&order, Some(2), 1),
+            Some(0),
+            "a view off the strip starts from the top"
+        );
+        assert_eq!(cycle(&[], Some(0), 1), None);
+        assert_eq!(cycle(&[4], Some(4), 1), Some(4));
+    }
+
+    #[test]
+    fn a_folded_rail_shows_its_end_slot_as_an_icon() {
+        let mut config = NavigationConfig {
+            end_slot: true,
+            fold_below: 760.,
+            ..NavigationConfig::default()
+        };
+        assert!(!config.end_as_icon(900.), "an open rail draws the panel");
+        assert!(config.end_as_icon(700.));
+        assert_eq!(
+            config.end_click(700.),
+            EndClick::Float,
+            "the width would fold it again"
+        );
+
+        config.folded = true;
+        assert!(config.end_as_icon(900.));
+        assert_eq!(config.end_click(900.), EndClick::Unfold);
+        assert_eq!(
+            config.end_click(700.),
+            EndClick::Float,
+            "unfolding the saved fold leaves the width fold"
+        );
+
+        config.end_slot = false;
+        assert!(!config.end_as_icon(900.), "no end slot, no icon");
+
+        config.end_slot = true;
+        config.edge = NavEdge::Top;
+        assert!(!config.end_as_icon(10.), "tabs never fold");
     }
 
     #[test]

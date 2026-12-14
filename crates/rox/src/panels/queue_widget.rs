@@ -87,6 +87,18 @@ impl QueueWidgetPanel {
         if let Some(workspace) =
             crate::workspace::workspace_for_window(window, cx).and_then(|ws| ws.upgrade())
         {
+            // A Queue held in an arrangement, a Navigation's view among them, is brought up
+            // where it sits.
+            if !always_modal {
+                let docks = workspace.read(cx).docks(cx);
+                let found = docks.iter().any(|dock| {
+                    dock.update(cx, |dock, cx| dock.focus_panel_named("queue", window, cx))
+                });
+                if found {
+                    return;
+                }
+            }
+
             workspace.update(cx, |ws, cx| ws.toggle_queue_modal(window, cx));
             return;
         }

@@ -183,6 +183,17 @@ impl SlidePanel {
         cx.notify();
     }
 
+    /// Moves to the slide that is `child`.
+    pub fn reveal(&mut self, child: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self
+            .slides
+            .iter()
+            .position(|slide| slide.view().entity_id() == child)
+        {
+            self.go(ix, window, cx);
+        }
+    }
+
     fn snap(&mut self, cx: &mut Context<Self>) {
         self.from = self.config.active as f32;
         self.slide_at = Instant::now() - std::time::Duration::from_secs_f32(tokens::EASE_SECS);

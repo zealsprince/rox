@@ -929,6 +929,45 @@ impl Render for Kept {
     }
 }
 
+/// Tells the dock what each arrangement holds and how it brings one up, so a search by name
+/// reaches inside them.
+pub fn init(cx: &mut App) {
+    rox_dock::on_arranged(cx, held_in, reveal);
+}
+
+fn held_in(panel: &Arc<dyn PanelView>, cx: &App) -> Vec<Arc<dyn PanelView>> {
+    hosted_children(panel, cx)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
+}
+
+/// A Group and an Overlay draw every child, so only the arrangements that hide some move.
+fn reveal(
+    host: &Arc<dyn PanelView>,
+    child: &Arc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = child.view().entity_id();
+    let view = host.view();
+    if let Ok(navigation) = view
+        .clone()
+        .downcast::<crate::panels::navigation::NavigationPanel>()
+    {
+        navigation.update(cx, |navigation, cx| navigation.reveal(id, window, cx));
+        return;
+    }
+    if let Ok(slide) = view.clone().downcast::<crate::panels::slide::SlidePanel>() {
+        slide.update(cx, |slide, cx| slide.reveal(id, window, cx));
+        return;
+    }
+    if let Ok(drawer) = view.downcast::<crate::panels::drawer::DrawerPanel>() {
+        drawer.update(cx, |drawer, cx| drawer.reveal(id, window, cx));
+    }
+}
+
 pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>> {
     let view = panel.view();
     if let Ok(group) = view.clone().downcast::<crate::panels::group::GroupPanel>() {

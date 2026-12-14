@@ -1,0 +1,261 @@
+//! The view commands, and how they find the Navigation they act on. A window can hold several:
+//! a key goes to the one last focused or used, a mouse button to the one under the pointer, and
+//! `show_view` to whichever holds a view by that name, the last used first.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{
+    AnyWindowHandle, App, Context, Entity, EntityId, Global, SharedString, Subscription,
+    WeakEntity, Window, actions,
+};
+use rox_dock::{DockArea, PanelView, StackPanel, TabPanel};
+
+use super::NavigationPanel;
+use crate::composite;
+
+actions!(
+    rox,
+    [
+        ViewBack,
+        ViewForward,
+        NextView,
+        PrevView,
+        ToggleNavigationFold
+    ]
+);
+
+/// Shows the view by that name, in whichever Navigation of the window holds one.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct ShowView {
+    pub(crate) name: String,
+}
+
+pub fn init(cx: &mut App) {
+    cx.on_action(|_: &ViewBack, cx| {
+        on_target(cx, |nav, window, cx| nav.step_history(true, window, cx))
+    });
+    cx.on_action(|_: &ViewForward, cx| {
+        on_target(cx, |nav, window, cx| nav.step_history(false, window, cx))
+    });
+    cx.on_action(|_: &NextView, cx| on_target(cx, |nav, window, cx| nav.step_view(1, window, cx)));
+    cx.on_action(|_: &PrevView, cx| on_target(cx, |nav, window, cx| nav.step_view(-1, window, cx)));
+    cx.on_action(|_: &ToggleNavigationFold, cx| {
+        on_target(cx, |nav, _, cx| {
+            nav.toggle_fold(cx);
+            true
+        })
+    });
+
+    cx.on_action(|show: &ShowView, cx| {
+        let name = show.name.clone();
+        in_front_window(cx, move |window, cx| {
+            show_view_named(&name, window, cx);
+        });
+    });
+}
+
+/// Deferred: a window already on the update stack refuses another update.
+fn in_front_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        let Some((handle, _)) = rox_panel_api::windows::front_workspace(cx) else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| f(window, cx));
+    });
+}
+
+fn on_target(
+    cx: &mut App,
+    f: impl FnOnce(&mut NavigationPanel, &mut Window, &mut Context<NavigationPanel>) -> bool + 'static,
+) {
+    in_front_window(cx, move |window, cx| {
+        if let Some(nav) = keyboard_target(window, cx) {
+            nav.update(cx, |nav, cx| f(nav, window, cx));
+        }
+    });
+}
+
+/// Shows `name` in the window's Navigations, the last used first. False when none holds it.
+pub(crate) fn show_view_named(name: &str, window: &mut Window, cx: &mut App) -> bool {
+    let Some(nav) = holding(name, window, cx) else {
+        return false;
+    };
+
+    nav.update(cx, |nav, cx| nav.show_view(name, window, cx))
+}
+
+fn holding(name: &str, window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
+    let navs = in_window(window, cx, None);
+    let holds = |nav: &Entity<NavigationPanel>| nav.read(cx).view_names().iter().any(|n| n == name);
+
+    last_used(&navs, window, cx)
+        .filter(|nav| holds(nav))
+        .or_else(|| navs.into_iter().find(|nav| holds(nav)))
+}
+
+fn keyboard_target(window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
+    let navs = in_window(window, cx, None);
+    last_used(&navs, window, cx).or_else(|| navs.into_iter().next())
+}
+
+/// A panel walking the window from inside its own update, where reading itself panics. The walk
+/// takes the docks it holds from here instead.
+pub(crate) struct Here {
+    pub(crate) id: EntityId,
+    pub(crate) docks: Vec<Entity<DockArea>>,
+}
+
+/// The window's Navigations in the order the docks hold them, nested ones after their host.
+pub(crate) fn in_window(
+    window: &Window,
+    cx: &App,
+    here: Option<&Here>,
+) -> Vec<Entity<NavigationPanel>> {
+    let Some(workspace) = crate::workspace::workspace_for_window(window, cx)
+        .and_then(|workspace| workspace.upgrade())
+    else {
+        return Vec::new();
+    };
+
+    let mut walk = Walk {
+        here,
+        docks: vec![workspace.read(cx).dock().clone()],
+        out: Vec::new(),
+    };
+    let mut ix = 0;
+    while ix < walk.docks.len() {
+        let root = walk.docks[ix].read(cx).items().view();
+        walk.node(&root, cx);
+        ix += 1;
+    }
+    walk.out
+}
+
+struct Walk<'a> {
+    here: Option<&'a Here>,
+    docks: Vec<Entity<DockArea>>,
+    out: Vec<Entity<NavigationPanel>>,
+}
+
+impl Walk<'_> {
+    fn node(&mut self, node: &Arc<dyn PanelView>, cx: &App) {
+        let view = node.view();
+        if let Ok(stack) = view.clone().downcast::<StackPanel>() {
+            for child in stack.read(cx).panels() {
+                self.node(child, cx);
+            }
+            return;
+        }
+
+        if let Ok(tabs) = view.downcast::<TabPanel>() {
+            for panel in tabs.read(cx).panels() {
+                self.panel(panel, cx);
+            }
+        }
+    }
+
+    /// A canvas holds whole docks, walked after this one.
+    fn panel(&mut self, panel: &Arc<dyn PanelView>, cx: &App) {
+        if let Some(here) = self.here.filter(|here| here.id == panel.view().entity_id()) {
+            self.docks.extend(here.docks.iter().cloned());
+            return;
+        }
+
+        if let Ok(nav) = panel.view().downcast::<NavigationPanel>() {
+            self.out.push(nav);
+        }
+        if let Some(docks) = composite::hosted_docks(panel, cx) {
+            self.docks.extend(docks.into_iter().map(|(_, dock)| dock));
+        }
+        for child in composite::hosted_children(panel, cx)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            self.panel(&child, cx);
+        }
+    }
+}
+
+/// The views showing in the window's Navigations, one per Navigation.
+pub(crate) fn showing(window: &Window, cx: &App, here: Option<&Here>) -> Vec<SharedString> {
+    in_window(window, cx, here)
+        .iter()
+        .filter_map(|nav| {
+            nav.read(cx)
+                .active_view()
+                .map(|name| SharedString::from(name.to_string()))
+        })
+        .collect()
+}
+
+/// Every view name the window's Navigations hold, once each, for a picker.
+pub(crate) fn view_names(window: &Window, cx: &App, here: Option<&Here>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for nav in in_window(window, cx, here) {
+        for name in nav.read(cx).view_names() {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+// ── Which Navigation a key reaches ──
+
+#[derive(Default)]
+struct LastUsed(HashMap<AnyWindowHandle, WeakEntity<NavigationPanel>>);
+
+impl Global for LastUsed {}
+
+/// Notes `nav` as the one a key reaches in its window.
+pub(crate) fn note_used(nav: &Entity<NavigationPanel>, window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let id = nav.entity_id();
+    let held = cx
+        .try_global::<LastUsed>()
+        .and_then(|used| used.0.get(&handle))
+        .is_some_and(|weak| weak.entity_id() == id);
+    if held {
+        return;
+    }
+
+    let used = &mut cx.default_global::<LastUsed>().0;
+    used.retain(|_, weak| weak.upgrade().is_some());
+    used.insert(handle, nav.downgrade());
+}
+
+/// The last used of `navs`. One closed since, though Undo keeps it alive, isn't among them.
+fn last_used(
+    navs: &[Entity<NavigationPanel>],
+    window: &Window,
+    cx: &App,
+) -> Option<Entity<NavigationPanel>> {
+    let weak = cx
+        .try_global::<LastUsed>()?
+        .0
+        .get(&window.window_handle())?;
+    navs.iter()
+        .find(|nav| nav.entity_id() == weak.entity_id())
+        .cloned()
+}
+
+// ── Telling buttons a view changed ──
+
+/// Taking the global mutably is the notification: gpui wakes the observers off the borrow.
+#[derive(Default)]
+pub(crate) struct ViewsChanged;
+
+impl Global for ViewsChanged {}
+
+pub(crate) fn views_changed(cx: &mut App) {
+    let _ = cx.default_global::<ViewsChanged>();
+}
+
+/// Redraws a panel whose buttons follow the view showing.
+pub(crate) fn observe_views<V: 'static>(cx: &mut Context<V>) -> Subscription {
+    cx.observe_global::<ViewsChanged>(|_, cx| cx.notify())
+}

@@ -1,6 +1,6 @@
 # ADR 42: Navigation, an arrangement that switches views from a strip
 
-**Status:** Decided 2026-12-13; history, the view commands, pins and subjects not built
+**Status:** Decided 2026-12-13; pins and subjects not built
 
 Decision: a look that switches between whole views, the way a music app's sidebar or a row
 of text tabs does, is built from one arrangement, `navigation`, titled Navigation. It
@@ -56,5 +56,13 @@ holds all of them at once. A view's icon draws only from the icon catalogue,
 because a layout can come from anyone. Two views can't share a name, so a restored layout
 with a duplicate gets a number after the second. Bold marks rely on the UI font having a
 bold face: a variable font whose weight axis the text system doesn't apply shows the
-active tab in its colour alone. A folded rail gives the end slot the folded width, so a
-wide panel there clips.
+active tab in its colour alone.
+
+**Amended 2026-12-14: a folded rail shows its end slot as an icon.** The folded width
+clipped a wide end panel, and Andrew's call was "Show its icon only": the end panel's
+catalogue icon as one more square entry, its name in a tooltip, and a click unfolds the rail
+with the focus in the panel. A width fold can't be clicked open, because the rail would
+fold again on the next draw, so there the click floats the end panel beside the rail at
+the unfolded rail's width until a press outside it or Escape. The alternatives were
+leaving the click inert, which strands the panel until the window widens, and overriding
+the width fold until the next resize, which fights the author's Fold Below.

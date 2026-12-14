@@ -28,6 +28,7 @@ use rox_panel_kit::{
 use rox_services::catalog::LibraryEvent;
 
 use crate::keymap::{self, Group};
+use crate::panels::navigation::steer;
 use rox_panel_kit::PlaceholderKey as _;
 
 const GLYPH: f32 = 16.0;
@@ -292,11 +293,34 @@ pub(crate) fn layout_options(current: Option<&str>) -> Vec<(String, SharedString
     options
 }
 
-/// The window's layout, for buttons that follow one.
+/// The views a view button can name: those the window's Navigations hold. One the window has
+/// lost stays listed, marked missing, so the picker still shows what the button holds.
+pub(crate) fn view_options(current: Option<&str>, names: &[String]) -> Vec<(String, SharedString)> {
+    let mut options = vec![(String::new(), rox_i18n::t!("button-editor-view-none"))];
+    if let Some(current) = current
+        && !names.iter().any(|name| name == current)
+    {
+        options.push((
+            current.to_string(),
+            rox_i18n::t!("button-view-missing", name = current.to_string()),
+        ));
+    }
+    options.extend(
+        names
+            .iter()
+            .map(|name| (name.clone(), SharedString::from(name.clone()))),
+    );
+
+    options
+}
+
+/// The window's layout, for buttons that follow one. The views showing are left for a caller
+/// with a button that follows one to fill in.
 pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
     buttons::Shell {
         mini: crate::workspace::mini_showing(window, cx),
         layout: crate::workspace::layout_showing(window, cx),
+        views: Vec::new(),
     }
 }
 
@@ -371,6 +395,11 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
 pub(crate) fn takes_layout(action: &str) -> bool {
     keymap::command(keymap::split(action).0)
         .is_some_and(|command| command.takes == Some(keymap::Takes::Layout))
+}
+
+pub(crate) fn takes_view(action: &str) -> bool {
+    keymap::command(keymap::split(action).0)
+        .is_some_and(|command| command.takes == Some(keymap::Takes::View))
 }
 
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
@@ -503,6 +532,7 @@ pub struct ControlsPanel {
     _discord_changed: Subscription,
     _eq_changed: Subscription,
     _library_changed: Subscription,
+    _views_changed: Subscription,
 }
 
 impl ControlsPanel {
@@ -516,6 +546,7 @@ impl ControlsPanel {
         let _discord_changed = cx.observe(&state.discord, |_, _, cx| cx.notify());
 
         let _eq_changed = rox_services::player::observe_eq(cx);
+        let _views_changed = steer::observe_views(cx);
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, library, event: &LibraryEvent, cx| {
@@ -538,6 +569,7 @@ impl ControlsPanel {
             _discord_changed,
             _eq_changed,
             _library_changed,
+            _views_changed,
         }
     }
 
@@ -548,13 +580,20 @@ impl ControlsPanel {
         window: &Window,
         cx: &App,
     ) -> Vec<Option<&'static str>> {
+        let views = placed
+            .iter()
+            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_views(&def.state)));
+        let mut shell = shell(window, cx);
+        if views {
+            shell.views = steer::showing(window, cx, None);
+        }
         let live = buttons::Live {
             player: self.state.player.read(cx),
             library: self.state.library.read(cx),
             scrobbler: self.state.scrobbler.read(cx),
             discord: self.state.discord.read(cx),
             marks,
-            shell: shell(window, cx),
+            shell,
             arg: None,
         };
         placed
@@ -648,8 +687,9 @@ impl ControlsPanel {
                     .child(rox_i18n::t!("button-editor-empty")),
             );
         }
+        let views = steer::view_names(window, cx, None);
         for index in 0..self.config.buttons.len() {
-            list = list.child(self.button_block(index, cx));
+            list = list.child(self.button_block(index, &views, cx));
         }
 
         PageBody::new().section(Section::new(
@@ -794,7 +834,12 @@ impl ControlsPanel {
         }
     }
 
-    fn button_block(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn button_block(
+        &self,
+        index: usize,
+        views: &[String],
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let def = &self.config.buttons[index];
         let id = def.id;
         let last = self.config.buttons.len() - 1;
@@ -886,6 +931,14 @@ impl ControlsPanel {
             ));
         }
 
+        if takes_view(&def.action) {
+            block = block.child(setting_row(
+                rox_i18n::t!("button-editor-view"),
+                Some(rox_i18n::t!("button-editor-view.description")),
+                self.view_field(id, def, views, cx),
+            ));
+        }
+
         block = block
             .child(setting_row(
                 rox_i18n::t!("button-editor-state"),
@@ -909,6 +962,35 @@ impl ControlsPanel {
             "button-layout",
             arg.unwrap_or_default().to_string(),
             layout_options(arg),
+            false,
+            move |this: &mut Self, name: String, cx| {
+                if let Some(def) = this.button_mut(id) {
+                    def.action = match name.is_empty() {
+                        true => command.clone(),
+                        false => keymap::with_arg(&command, &name),
+                    };
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn view_field(
+        &self,
+        id: u64,
+        def: &CustomButton,
+        views: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (command, arg) = keymap::split(&def.action);
+        let command = command.to_string();
+
+        picker(
+            "button-view",
+            arg.unwrap_or_default().to_string(),
+            view_options(arg, views),
             false,
             move |this: &mut Self, name: String, cx| {
                 if let Some(def) = this.button_mut(id) {
@@ -951,9 +1033,19 @@ impl ControlsPanel {
                         def.action = value;
                     }
 
-                    // A layout button lights for its layout unless it was told to follow another state.
-                    if takes_layout(&def.action) && def.state.is_empty() {
-                        def.state = buttons::LAYOUT_STATE.to_string();
+                    // A layout or view button lights for its own unless it was told to follow
+                    // another state.
+                    let own = if takes_layout(&def.action) {
+                        Some(buttons::LAYOUT_STATE)
+                    } else if takes_view(&def.action) {
+                        Some(buttons::VIEW_STATE)
+                    } else {
+                        None
+                    };
+                    if let Some(own) = own
+                        && def.state.is_empty()
+                    {
+                        def.state = own.to_string();
                         def.cases = seed_cases(state_spec(&def.state), &def.cases);
                     }
 
@@ -1373,6 +1465,47 @@ mod tests {
         assert!(
             !keymap::dispatches(&empty),
             "a switch with no layout runs nothing"
+        );
+    }
+
+    #[test]
+    fn a_view_button_keeps_its_view_and_lists_one_gone_missing() {
+        let lyrics = button(
+            5,
+            "show_view:Lyrics",
+            buttons::VIEW_STATE,
+            &[("active", icons::PANEL_LEFT, "accent")],
+        );
+        let json = serde_json::to_value(&lyrics).expect("the button serializes");
+        let back: CustomButton = serde_json::from_value(json).expect("and reads back");
+        assert!(back == lyrics);
+        assert!(takes_view(&back.action) && !takes_layout(&back.action));
+        assert!(keymap::dispatches(&back.action));
+
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let names = ["Songs".to_string(), "Lyrics".to_string()];
+        let held: Vec<String> = view_options(Some("Lyrics"), &names)
+            .into_iter()
+            .map(|(value, _)| value)
+            .collect();
+        assert_eq!(held, ["", "Songs", "Lyrics"]);
+
+        let lost = view_options(Some("Gone"), &names);
+        assert_eq!(lost[1].0, "Gone", "a view the window lost stays listed");
+        assert_eq!(lost.len(), 4);
+    }
+
+    #[test]
+    fn picking_the_view_state_prefills_the_bare_command() {
+        let view = state_spec(buttons::VIEW_STATE).expect("the view state is in the catalog");
+
+        let mut empty = String::new();
+        prefill_action(&mut empty, Some(view));
+        assert_eq!(empty, "show_view");
+        assert!(takes_view(&empty));
+        assert!(
+            !keymap::dispatches(&empty),
+            "a view button with no view runs nothing"
         );
     }
 

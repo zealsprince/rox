@@ -48,6 +48,7 @@ use crate::canvas::{self, Body, Placing};
 use crate::enable_card::EnableCard;
 use crate::objects;
 use crate::panels::controls;
+use crate::panels::navigation::steer::{self, ViewsChanged};
 use crate::workspace::{LAYOUT_VERSION, Workspace};
 use rox_core::settings;
 use rox_design::assets::icons;
@@ -479,7 +480,7 @@ pub struct CanvasPanel {
     _player_view: Subscription,
     _cover: Subscription,
     _library: Subscription,
-    _states: [Subscription; 6],
+    _states: [Subscription; 7],
 }
 
 impl CanvasPanel {
@@ -575,6 +576,9 @@ impl CanvasPanel {
             cx.observe_global_in::<EqChanged>(window, |this: &mut Self, window, cx| {
                 this.recheck_states(window, cx)
             }),
+            cx.observe_global_in::<ViewsChanged>(window, |this: &mut Self, window, cx| {
+                this.recheck_states(window, cx)
+            }),
             cx.observe_in(&state.library, window, |this: &mut Self, _, window, cx| {
                 this.recheck_states(window, cx)
             }),
@@ -638,6 +642,14 @@ impl CanvasPanel {
         };
         this.build(HashMap::new(), window, cx);
         this
+    }
+
+    /// This canvas for a walk of the window run while it's being updated, which can't read it.
+    pub(crate) fn here(&self, cx: &Context<Self>) -> steer::Here {
+        steer::Here {
+            id: cx.entity_id(),
+            docks: self.grids(),
+        }
     }
 
     pub fn grids(&self) -> Vec<Entity<DockArea>> {
@@ -1409,13 +1421,17 @@ impl CanvasPanel {
         let marks = controls::playing_marks(&mut self.marks, &self.state, wanted, cx);
         let values = self.values(cx);
 
+        let mut shell = controls::shell(window, cx);
+        if states::needs_views(&self.config.canvas) {
+            shell.views = steer::showing(window, cx, Some(&self.here(cx)));
+        }
         let live = buttons::Live {
             player: self.state.player.read(cx),
             library: self.state.library.read(cx),
             scrobbler: self.state.scrobbler.read(cx),
             discord: self.state.discord.read(cx),
             marks,
-            shell: controls::shell(window, cx),
+            shell,
             arg: None,
         };
         let sense = states::Sense {

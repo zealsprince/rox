@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use gpui::{
     Along, App, Axis, Bounds, Context, Div, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseMoveEvent, Pixels, SharedString, Subscription, WeakEntity, Window, canvas,
-    div, point, prelude::*, px, size,
+    KeyContext, MouseButton, MouseMoveEvent, Pixels, SharedString, Subscription, WeakEntity,
+    Window, canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu};
@@ -552,20 +552,25 @@ impl DrawerPanel {
                             if event.pressed_button.is_some() {
                                 return;
                             }
-                            if region.contains(&event.position) {
-                                if !entered && let Some(this) = weak.upgrade() {
-                                    this.update(cx, |this, cx| {
-                                        this.entered = true;
-                                        cx.notify();
-                                    });
+
+                            let inside = region.contains(&event.position);
+                            let floating =
+                                !inside && entered && floating_open(&window.context_stack());
+                            let Some(this) = weak.upgrade() else {
+                                return;
+                            };
+
+                            match pointer_move(inside, entered, floating) {
+                                Move::Enter => this.update(cx, |this, cx| {
+                                    this.entered = true;
+                                    cx.notify();
+                                }),
+
+                                Move::Leave => {
+                                    this.update(cx, |this, cx| this.set_open(false, window, cx))
                                 }
-                                return;
-                            }
-                            if !entered {
-                                return;
-                            }
-                            if let Some(this) = weak.upgrade() {
-                                this.update(cx, |this, cx| this.set_open(false, window, cx));
+
+                                Move::Stay => {}
                             }
                         });
                     },
@@ -626,6 +631,31 @@ impl DrawerPanel {
         root.child(controls)
             .child(composite::parent_controls(level).child(parent))
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Move {
+    Enter,
+    Leave,
+    Stay,
+}
+
+/// What a pointer move with no button held does to an open, unpinned drawer.
+fn pointer_move(inside: bool, entered: bool, floating: bool) -> Move {
+    match (inside, entered) {
+        (true, false) => Move::Enter,
+        (false, true) if !floating => Move::Leave,
+        _ => Move::Stay,
+    }
+}
+
+/// Whether focus sits in an open menu or popover, matched by gpui-component's key contexts.
+/// Both take focus when they open. A pointer crossing between a menu and its submenu can pass
+/// over neither, so while one is open a move outside the drawer isn't read as leaving it.
+fn floating_open(contexts: &[KeyContext]) -> bool {
+    contexts
+        .iter()
+        .any(|context| context.contains("PopupMenu") || context.contains("Popover"))
 }
 
 fn drawer_region(edge: DrawerEdge, extent: Pixels, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -1071,6 +1101,71 @@ mod tests {
             assert_eq!(slid_out["info"]["panel"]["query_source"], "selection");
         }
         assert_eq!(titles, ["Albums", "Artists", "Genres"]);
+    }
+
+    #[test]
+    fn a_move_out_closes_only_without_a_menu_up() {
+        assert_eq!(pointer_move(true, false, false), Move::Enter);
+        assert_eq!(pointer_move(true, true, false), Move::Stay);
+        assert_eq!(pointer_move(true, true, true), Move::Stay);
+
+        // Opened by a pick, the drawer waits for the pointer to come in first.
+        assert_eq!(pointer_move(false, false, false), Move::Stay);
+
+        assert_eq!(pointer_move(false, true, false), Move::Leave);
+        assert_eq!(pointer_move(false, true, true), Move::Stay);
+    }
+
+    struct Floating {
+        menu: Entity<PopupMenu>,
+        inside_popover: FocusHandle,
+        host: FocusHandle,
+    }
+
+    impl Render for Floating {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inside = self.inside_popover.clone();
+            div()
+                .track_focus(&self.host)
+                .size_full()
+                .child(self.menu.clone())
+                .child(
+                    gpui_component::popover::Popover::new("popover")
+                        .default_open(true)
+                        .track_focus(&self.inside_popover)
+                        .trigger(Button::new("trigger").label("Open"))
+                        .content(move |_, _, _| div().track_focus(&inside).child("Inside")),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn a_focused_menu_or_popover_reads_as_floating(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|window, cx| Floating {
+            menu: PopupMenu::build(window, cx, |menu, _, _| menu.label("Row")),
+            inside_popover: cx.focus_handle(),
+            host: cx.focus_handle(),
+        });
+        cx.run_until_parked();
+
+        let floating_with = |focus: fn(&Floating, &App) -> FocusHandle,
+                             cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |this, window, cx| {
+                    focus(this, cx).focus(window);
+                    window.refresh();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, _| floating_open(&window.context_stack()))
+                .unwrap()
+        };
+
+        assert!(floating_with(|this, cx| this.menu.focus_handle(cx), cx));
+        assert!(floating_with(|this, _| this.inside_popover.clone(), cx));
+        assert!(!floating_with(|this, _| this.host.clone(), cx));
     }
 
     #[test]

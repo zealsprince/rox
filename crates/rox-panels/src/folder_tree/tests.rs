@@ -533,3 +533,15 @@ fn the_preview_lists_a_folder_as_the_tree_does() {
         "with what it has under the order's keys"
     );
 }
+
+#[test]
+fn playing_label_reads_on_a_look_whose_highlight_is_a_pale_fill() {
+    // Phosphor light: `highlight` is #d6ffd0 on a #f1f5ec panel, so a label inked in it vanished.
+    let mut theme = palette::PanelTheme::default();
+    theme.set_color("highlight", palette::parse_hex("#d6ffd0"));
+    theme.set_color("accent", palette::parse_hex("#157a15"));
+    let scope = theme.scope().expect("a theme with colours scopes");
+
+    let ink = palette::scoped(&scope, playing_ink);
+    assert_eq!(ink, palette::parse_hex("#157a15").unwrap());
+}

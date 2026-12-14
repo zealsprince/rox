@@ -52,6 +52,13 @@ const INDENT: f32 = 14.;
 
 const DIM: f32 = 0.4;
 
+/// The playing track's label and icon. `highlight` is the faint fill behind the playing row, and
+/// a look can pick it close to its panel colour (Phosphor's light one does), so the ink is the
+/// accent the library draws its playing title in.
+fn playing_ink() -> gpui::Rgba {
+    palette::accent()
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CoverArt {
@@ -1867,7 +1874,7 @@ impl FolderTreePanel {
                             .size(px(12.))
                             .flex_none()
                             .text_color(if playing {
-                                palette::highlight()
+                                playing_ink()
                             } else {
                                 palette::text_muted()
                             })
@@ -1878,7 +1885,7 @@ impl FolderTreePanel {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(playing, |d| d.text_color(palette::highlight()))
+                            .when(playing, |d| d.text_color(playing_ink()))
                             .child(row.label.clone()),
                     )
                     .child(

@@ -182,6 +182,60 @@ paint callback on the UI thread, which is the
 windowed analysis: its cost is one window per frame however long the track runs. Only
 the whole-file decodes below, the waveform precompute among them, leave the UI thread.
 
+## Oscilloscope panel
+
+`OscilloscopePanel` (`crates/rox-panels/src/oscilloscope.rs`) draws the newest audio as
+a trace. `OscilloscopeConfig` carries `window_ms` (1 to 100, default 20), `gain`,
+`trigger` and `trigger_level`, `channels` (mono, overlay or split), `line_width`,
+`fill`, `grid`, the gradient fields, `persistence` (how many past frames trail behind)
+and `freeze`.
+
+On each frame with fresh audio, `Scope` pulls three windows' worth of the newest samples
+and draws one window of them, starting at the trigger. The stereo modes trigger on the
+left channel and draw the right from the same start.
+
+- **Off**: the newest window, so the trace scrolls.
+- **Rising** and **Falling**: the first whole sample where the signal crosses
+  `trigger_level` that way, within the older two windows. A tone whose period isn't a
+  whole number of samples starts up to a sample apart from one frame to the next, and
+  harmonics or hiss can put the crossing on a different part of the cycle.
+- **Pitch**: the trace locks to the fundamental. It's opt-in: `Rising` stays the
+  default, and a saved config loads with the trigger it had.
+
+Pitch runs in five steps:
+
+1. The pull grows to at least one window plus `pitch::window_for(rate)`, a power of two
+   that holds two periods of 50 Hz: 2048 samples at 44.1 and 48 kHz.
+2. `PitchTracker::period` (`crates/rox-viz/src/pitch.rs`) reads the period off the
+   oldest of those samples with McLeod's normalized square difference function: the
+   autocorrelation through two FFTs at twice the window, divided by the energy at each
+   lag. It takes the first key maximum within 0.9 of the highest, interpolates it with a
+   parabola, then re-reads the period at the largest multiple that fits (up to 8) and
+   divides back down, which cuts the interpolation error by that multiple. The function's
+   height at the period is the clarity: near 1 for a steady tone, under 0.5 for noise.
+3. The trace locks once the clarity reaches 0.8 and holds the lock down to 0.6, so a
+   wavering note doesn't flip between the lock and the crossing every frame.
+4. `pitch::rising_zero` reads the fundamental's phase with a Hann-weighted least-squares
+   fit of one sinusoid at the period, solving for its negative-frequency image too so a
+   short window doesn't bias a plain tone. It places the rising zero from that phase,
+   then reads the phase again over a window centred on that point and nudges it. The
+   centred reading sits on the same part of the waveform every frame, so the harmonics'
+   bias stays constant. It also never extrapolates with the period, which on a glide is
+   an average over the window.
+5. The drawn window starts at that fractional sample, each point interpolated between
+   its neighbours.
+
+With no clear pitch, a fundamental under a fifth of the waveform's level (a tone with
+its fundamental missing), or less than two periods of room around the zero, the frame
+takes the rising crossing at `trigger_level`. Silence and noise land there.
+
+On generated sines, a band-limited sawtooth, a tone with harmonics and a 220 to 247 Hz
+glide, the start moves under 0.002 samples between frames. Under hiss about 22 dB down
+it moves 0.35 samples, where the rising crossing jumps half a period. Release builds
+measure the period at 110 to 114 microseconds and the lock at 4.8 per frame for the
+2048-sample window (`pitch_cost`, ignored by default). rox-viz builds at opt-level 3 in
+the dev profile too.
+
 ## Frame pacing
 
 Two clocks drive redraws, so the panel animates while playing and settles cleanly when
@@ -701,10 +755,12 @@ cold on a 32-thread machine and cached after that.
 
 The shared analysis is in `crates/rox-viz`: `feed.rs` (`AudioFeed`, the tap-to-view
 seam and the shared spectrum), `analysis.rs` (`Analyzer`, the Hann-windowed FFT and
-`log_bands`), `signal.rs` (the signal hub), `lib.rs`
-(exports). The panels and the on-disk pieces are spread across three crates:
+`log_bands`), `pitch.rs` (`PitchTracker`, `rising_zero`), `signal.rs` (the signal hub),
+`lib.rs` (exports). The panels and the on-disk pieces are spread across three crates:
 `crates/rox-panels/src/spectrum.rs` (`SpectrumPanel`, `SpectrumConfig`, the `Bars` state
-machine), `crates/rox-panels/src/waveform.rs` (`WaveformPanel`, the peaks load and the
+machine), `crates/rox-panels/src/oscilloscope.rs` (`OscilloscopePanel`,
+`OscilloscopeConfig`, the `Scope` state and the triggers),
+`crates/rox-panels/src/waveform.rs` (`WaveformPanel`, the peaks load and the
 morphing strip), `crates/rox-library/src/peaks.rs` (the cache format), and
 `crates/rox-services/src/player.rs` (`drain_tap`, `prime_feed`). The tap producer and
 the offline decoders (`decode_peaks`, `decode_window`) are in `crates/rox-playback`:

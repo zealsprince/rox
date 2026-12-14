@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_viz::AudioFeed;
 use rox_viz::analysis::MAX_FFT_SIZE;
+use rox_viz::pitch::{self, PitchTracker};
 
 use crate::assets::icons;
 use crate::design::palette;
@@ -54,6 +55,12 @@ const MAX_COLS: usize = 4096;
 
 const SILENT_AFTER: f32 = 0.15;
 
+/// The clarity a pitch needs before the trace locks to it, and the lower one
+/// it may sag to while locked, so a wavering note doesn't flip the trace
+/// between the lock and the crossing from one frame to the next.
+const LOCK_ON: f32 = 0.8;
+const LOCK_HOLD: f32 = 0.6;
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Trigger {
@@ -61,6 +68,9 @@ pub enum Trigger {
     #[default]
     Rising,
     Falling,
+    /// Locks to the fundamental's period at a sub-sample offset, and takes
+    /// the rising crossing while there's no clear pitch.
+    Pitch,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -78,7 +88,7 @@ impl ScopeChannels {
     }
 }
 
-fn trigger_choices() -> [(SharedString, Trigger); 3] {
+fn trigger_choices() -> [(SharedString, Trigger); 4] {
     [
         (rox_i18n::t!("oscilloscope-trigger-off"), Trigger::Off),
         (rox_i18n::t!("oscilloscope-trigger-rising"), Trigger::Rising),
@@ -86,6 +96,7 @@ fn trigger_choices() -> [(SharedString, Trigger); 3] {
             rox_i18n::t!("oscilloscope-trigger-falling"),
             Trigger::Falling,
         ),
+        (rox_i18n::t!("oscilloscope-trigger-pitch"), Trigger::Pitch),
     ]
 }
 
@@ -259,15 +270,49 @@ fn trigger_at(samples: &[f32], slack: usize, trigger: Trigger, level: f32) -> Op
     (0..end).find(|&i| {
         let (a, b) = (samples[i], samples[i + 1]);
         match trigger {
-            Trigger::Rising => a <= level && b > level,
+            Trigger::Rising | Trigger::Pitch => a <= level && b > level,
             Trigger::Falling => a >= level && b < level,
             Trigger::Off => false,
         }
     })
 }
 
-fn resample(window: &[f32], cols: usize) -> Lane {
-    let n = window.len();
+/// Where the fundamental rises through zero, at a sub-sample offset below
+/// `slack`, or `None` while there's no pitch clear enough to lock to.
+fn pitch_lock(
+    tracker: &mut Option<PitchTracker>,
+    locked: &mut bool,
+    samples: &[f32],
+    slack: usize,
+    rate: u32,
+) -> Option<f64> {
+    let size = pitch::window_for(rate);
+    if tracker.as_ref().is_none_or(|t| t.size() != size) {
+        *tracker = Some(PitchTracker::new(size));
+    }
+    let found = tracker.as_mut()?.period(samples);
+
+    let clarity = found.map_or(0.0, |p| p.clarity);
+    *locked = clarity >= if *locked { LOCK_HOLD } else { LOCK_ON };
+    if !*locked {
+        return None;
+    }
+    pitch::rising_zero(samples, found?.period, slack)
+}
+
+/// Fits `n` samples starting `frac` of a sample into `samples` across
+/// `cols` columns. A fractional start reads the sample after the window.
+fn resample(samples: &[f32], n: usize, frac: f32, cols: usize) -> Lane {
+    let last = samples.len() - 1;
+    let at = |i: usize| {
+        let a = samples[i];
+        if frac == 0.0 {
+            a
+        } else {
+            a + (samples[(i + 1).min(last)] - a) * frac
+        }
+    };
+
     let mut lane = Vec::with_capacity(cols);
     if n >= cols {
         for c in 0..cols {
@@ -275,7 +320,7 @@ fn resample(window: &[f32], cols: usize) -> Lane {
             let to = ((c + 1) * n / cols).max(from + 1).min(n);
             let mut lo = f32::INFINITY;
             let mut hi = f32::NEG_INFINITY;
-            for &s in &window[from..to] {
+            for s in (from..to).map(at) {
                 lo = lo.min(s);
                 hi = hi.max(s);
             }
@@ -290,10 +335,10 @@ fn resample(window: &[f32], cols: usize) -> Lane {
         let span = (n - 1) as f32;
         let steps = (cols - 1) as f32;
         for c in 0..cols {
-            let pos = c as f32 * span / steps;
-            let i = (pos as usize).min(n - 1);
-            let next = window[(i + 1).min(n - 1)];
-            let v = window[i] + (next - window[i]) * (pos - i as f32);
+            let pos = frac + c as f32 * span / steps;
+            let i = (pos as usize).min(last);
+            let next = samples[(i + 1).min(last)];
+            let v = samples[i] + (next - samples[i]) * (pos - i as f32);
             let v = if v.is_finite() { v } else { 0.0 };
             lane.push((v, v));
         }
@@ -342,6 +387,8 @@ struct Scope {
     trail: VecDeque<Vec<Lane>>,
     silent: bool,
     alive: bool,
+    pitch: Option<PitchTracker>,
+    locked: bool,
 }
 
 impl Scope {
@@ -355,6 +402,8 @@ impl Scope {
             trail: VecDeque::new(),
             silent: true,
             alive: false,
+            pitch: None,
+            locked: false,
         }
     }
 
@@ -415,10 +464,41 @@ impl Scope {
     }
 
     fn sample(&mut self, feed: &AudioFeed, cols: usize, config: &OscilloscopeConfig) -> Vec<Lane> {
-        let rate = feed.sample_rate().clamp(8_000, 384_000) as f32;
-        let want = (config.window_ms() / 1000.0 * rate) as usize;
+        let Some((n, draw, rate)) = self.pull(feed, config) else {
+            return Vec::new();
+        };
+        if cols < 2 {
+            return Vec::new();
+        }
+
+        let start = self.trigger(n, draw, rate, config);
+        let at = start.floor();
+        let frac = (start - at) as f32;
+        let at = at as usize;
+
+        let mut lanes = vec![resample(&self.left[at..n], draw, frac, cols)];
+        if config.channels.stereo() {
+            lanes.push(resample(&self.right[at..n], draw, frac, cols));
+        }
+        lanes
+    }
+
+    /// Reads the newest audio into `left` and `right`, returning how much came
+    /// back, how much of it draws, and the rate.
+    fn pull(
+        &mut self,
+        feed: &AudioFeed,
+        config: &OscilloscopeConfig,
+    ) -> Option<(usize, usize, u32)> {
+        let rate = feed.sample_rate().clamp(8_000, 384_000);
+        let want = (config.window_ms() / 1000.0 * rate as f32) as usize;
         let want = want.clamp(2, MAX_PULL / SEARCH_SPAN);
-        let total = (want * SEARCH_SPAN).min(MAX_PULL);
+        let mut total = want * SEARCH_SPAN;
+        if config.trigger == Trigger::Pitch {
+            total = total.max(want + pitch::window_for(rate));
+        }
+        let total = total.min(MAX_PULL);
+
         let stereo = config.channels.stereo();
         if self.left.len() < total {
             self.left.resize(total, 0.0);
@@ -433,24 +513,25 @@ impl Scope {
             feed.latest_mono(&mut self.left[..total])
         };
         let draw = want.min(n);
-        if draw < 2 || cols < 2 {
-            return Vec::new();
-        }
+        (draw >= 2).then_some((n, draw, rate))
+    }
+
+    /// The trace's start in the pulled samples, fractional under a pitch lock.
+    fn trigger(&mut self, n: usize, draw: usize, rate: u32, config: &OscilloscopeConfig) -> f64 {
         let slack = n - draw;
+        let samples = &self.left[..n];
 
-        let start = trigger_at(
-            &self.left[..n],
-            slack,
-            config.trigger,
-            config.trigger_level(),
-        )
-        .unwrap_or(slack);
-
-        let mut lanes = vec![resample(&self.left[start..start + draw], cols)];
-        if stereo {
-            lanes.push(resample(&self.right[start..start + draw], cols));
+        if config.trigger == Trigger::Pitch {
+            let lock = pitch_lock(&mut self.pitch, &mut self.locked, samples, slack, rate);
+            if let Some(at) = lock {
+                return at;
+            }
+        } else {
+            self.locked = false;
         }
-        lanes
+
+        trigger_at(samples, slack, config.trigger, config.trigger_level())
+            .map_or(slack as f64, |at| at as f64)
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, config: &OscilloscopeConfig) {
@@ -1158,13 +1239,13 @@ mod tests {
 
     #[test]
     fn columns_keep_both_ends_of_what_they_cover() {
-        let lane = resample(&[0.0, -0.5, 1.0, 0.25], 2);
+        let lane = resample(&[0.0, -0.5, 1.0, 0.25], 4, 0.0, 2);
         assert_eq!(lane, vec![(-0.5, 0.0), (0.25, 1.0)]);
     }
 
     #[test]
     fn a_short_window_interpolates_instead_of_stepping() {
-        let lane = resample(&[0.0, 1.0], 3);
+        let lane = resample(&[0.0, 1.0], 2, 0.0, 3);
         assert_eq!(lane.len(), 3);
         assert_eq!(lane[0], (0.0, 0.0));
         assert_eq!(lane[1], (0.5, 0.5));
@@ -1172,8 +1253,19 @@ mod tests {
     }
 
     #[test]
+    fn a_fractional_start_reads_between_samples() {
+        let ramp = [0.0, 1.0, 2.0, 3.0];
+        assert_eq!(
+            resample(&ramp, 3, 0.5, 3),
+            vec![(0.5, 0.5), (1.5, 1.5), (2.5, 2.5)]
+        );
+        let lane = resample(&ramp, 2, 0.25, 3);
+        assert_eq!(lane, vec![(0.25, 0.25), (0.75, 0.75), (1.25, 1.25)]);
+    }
+
+    #[test]
     fn garbage_samples_flatten_rather_than_escaping() {
-        let lane = resample(&[f32::NAN, f32::NAN, f32::NAN, f32::NAN], 2);
+        let lane = resample(&[f32::NAN, f32::NAN, f32::NAN, f32::NAN], 4, 0.0, 2);
         assert!(lane.iter().all(|&(lo, hi)| lo == 0.0 && hi == 0.0));
     }
 
@@ -1223,5 +1315,192 @@ mod tests {
             assert_eq!(back.freeze, config.freeze, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    const RATE: u32 = 44_100;
+
+    /// Streams a stereo source into a feed a frame at a time, the way the
+    /// pump does, and returns where in the source's period each frame's
+    /// trace started, in samples.
+    fn trigger_positions(
+        config: &OscilloscopeConfig,
+        source: impl Fn(f64) -> f32,
+        period: f64,
+        frames: usize,
+    ) -> Vec<f64> {
+        let feed = AudioFeed::new();
+        feed.set_sample_rate(RATE);
+        let mut scope = Scope::new();
+        let mut cursor = 0usize;
+        let mut chunk = Vec::new();
+
+        (0..frames + 8)
+            .filter_map(|k| {
+                chunk.clear();
+                for _ in 0..735 + (k * 37) % 23 {
+                    let s = source(cursor as f64);
+                    chunk.extend([s, s]);
+                    cursor += 1;
+                }
+                feed.push(&chunk);
+
+                let (n, draw, rate) = scope.pull(&feed, config).unwrap();
+                let start = scope.trigger(n, draw, rate, config);
+                let t = (feed.written() / 2) as f64 - n as f64 + start;
+                (k >= 8).then_some(t.rem_euclid(period))
+            })
+            .collect()
+    }
+
+    /// The largest frame-to-frame move of the trace against its source, in
+    /// samples, wrapped to the nearest period.
+    fn jitter(positions: &[f64], period: f64) -> f64 {
+        positions
+            .windows(2)
+            .map(|pair| {
+                let d = (pair[1] - pair[0]).rem_euclid(period);
+                d.min(period - d)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    fn sine(hz: f64) -> impl Fn(f64) -> f32 {
+        move |t| (std::f64::consts::TAU * hz * t / RATE as f64).sin() as f32 * 0.5
+    }
+
+    fn with_trigger(trigger: Trigger) -> OscilloscopeConfig {
+        OscilloscopeConfig {
+            trigger,
+            ..OscilloscopeConfig::default()
+        }
+    }
+
+    #[test]
+    fn the_pitch_lock_holds_a_tone_the_crossing_jitters_on() {
+        for hz in [110.0, 220.0, 441.7, 1234.5] {
+            let period = RATE as f64 / hz;
+            let rising = jitter(
+                &trigger_positions(&with_trigger(Trigger::Rising), sine(hz), period, 60),
+                period,
+            );
+            let locked = jitter(
+                &trigger_positions(&with_trigger(Trigger::Pitch), sine(hz), period, 60),
+                period,
+            );
+            assert!(rising > 0.5, "{hz} Hz: the crossing moved only {rising}");
+            assert!(locked < 0.001, "{hz} Hz: the lock moved {locked}");
+        }
+    }
+
+    #[test]
+    fn the_pitch_lock_holds_at_every_window_length() {
+        let period = RATE as f64 / 196.0;
+        for window_ms in [1.0, 4.0, 20.0, 100.0] {
+            let config = OscilloscopeConfig {
+                window_ms,
+                ..with_trigger(Trigger::Pitch)
+            };
+            let locked = jitter(&trigger_positions(&config, sine(196.0), period, 30), period);
+            assert!(locked < 0.001, "{window_ms} ms: the lock moved {locked}");
+        }
+    }
+
+    #[test]
+    fn without_a_pitch_the_lock_takes_the_rising_crossing() {
+        let mut seed = 0x9e37_79b9u32;
+        let noise: Vec<f32> = (0..8192)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as f32 / u32::MAX as f32 - 0.5
+            })
+            .collect();
+
+        let feed = AudioFeed::new();
+        feed.set_sample_rate(RATE);
+        let stereo: Vec<f32> = noise.iter().flat_map(|&s| [s, s]).collect();
+        feed.push(&stereo);
+
+        let mut scope = Scope::new();
+        let pitch = with_trigger(Trigger::Pitch);
+        let (n, draw, rate) = scope.pull(&feed, &pitch).unwrap();
+        let locked = scope.trigger(n, draw, rate, &pitch);
+        assert!(!scope.locked);
+
+        let rising = trigger_at(&scope.left[..n], n - draw, Trigger::Rising, 0.0).unwrap();
+        assert_eq!(locked, rising as f64);
+        assert_eq!(scope.sample(&feed, 64, &pitch).len(), 1);
+    }
+
+    #[test]
+    fn silence_under_the_lock_draws_flat_without_panicking() {
+        let feed = AudioFeed::new();
+        feed.set_sample_rate(RATE);
+        feed.push(&vec![0.0; 16_384]);
+
+        let mut scope = Scope::new();
+        let config = OscilloscopeConfig {
+            channels: ScopeChannels::Split,
+            ..with_trigger(Trigger::Pitch)
+        };
+        let lanes = scope.sample(&feed, 64, &config);
+        assert_eq!(lanes.len(), 2);
+        assert!(
+            lanes
+                .iter()
+                .flatten()
+                .all(|&(lo, hi)| lo == 0.0 && hi == 0.0)
+        );
+
+        feed.push(&vec![f32::NAN; 16_384]);
+        let lanes = scope.sample(&feed, 64, &config);
+        assert!(
+            lanes
+                .iter()
+                .flatten()
+                .all(|&(lo, hi)| lo == 0.0 && hi == 0.0)
+        );
+    }
+
+    #[test]
+    fn a_short_feed_falls_back_instead_of_locking() {
+        let feed = AudioFeed::new();
+        feed.set_sample_rate(RATE);
+        let tone: Vec<f32> = (0..300).flat_map(|t| [sine(220.0)(t as f64); 2]).collect();
+        feed.push(&tone);
+
+        let mut scope = Scope::new();
+        let lanes = scope.sample(&feed, 64, &with_trigger(Trigger::Pitch));
+        assert_eq!(lanes.len(), 1);
+        assert!(!scope.locked);
+    }
+
+    #[test]
+    fn saved_configs_keep_their_trigger() {
+        for (saved, trigger) in [
+            (r#"{"trigger":"off"}"#, Trigger::Off),
+            (
+                r#"{"trigger":"rising","trigger_level":0.1}"#,
+                Trigger::Rising,
+            ),
+            (r#"{"trigger":"falling"}"#, Trigger::Falling),
+            (r#"{"window_ms":10.0}"#, Trigger::Rising),
+        ] {
+            let info = rox_dock::PanelInfo::panel(serde_json::from_str(saved).unwrap());
+            let config: OscilloscopeConfig = panel::config_from_info(&info);
+            assert!(config.trigger == trigger, "{saved}");
+        }
+        assert!(OscilloscopeConfig::default().trigger == Trigger::Rising);
+    }
+
+    #[test]
+    fn the_pitch_trigger_saves_as_pitch() {
+        let config = with_trigger(Trigger::Pitch);
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["trigger"], "pitch");
+
+        let back: OscilloscopeConfig = panel::config_from_info(&rox_dock::PanelInfo::panel(value));
+        assert!(back.trigger == Trigger::Pitch);
     }
 }

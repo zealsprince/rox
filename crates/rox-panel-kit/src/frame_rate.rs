@@ -104,7 +104,11 @@ pub fn chip(head: SharedString, detail: SharedString) -> Div {
         .px(tokens::SPACE_SM)
         .py(px(2.))
         .rounded(tokens::RADIUS)
-        .bg(palette::bg_control())
+        // Opaque and bordered, as the cue labels are: a panel's surface opacity would
+        // let a light frame show through and wash the chip out.
+        .bg(palette::bg_menu_opaque())
+        .border_1()
+        .border_color(palette::border())
         .text_xs()
         .text_color(palette::text())
         .child(head)

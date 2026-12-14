@@ -4,14 +4,13 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
+    App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
     InteractiveText, MouseButton, SharedString, StyledText, Subscription, UnderlineStyle,
     UserShaderChain, UserShaderId, UserShaderPass, UserTextureId, WeakEntity, Window, canvas, div,
     prelude::*, px,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
@@ -2395,15 +2394,6 @@ impl MilkdropPanel {
         let draw = self.draw.clone();
         let panel = cx.entity().entity_id();
 
-        // A deferred draw paints after the whole window, inspector included.
-        let over = move |element: AnyElement| {
-            if covered {
-                element
-            } else {
-                deferred(element).into_any_element()
-            }
-        };
-
         div().size_full().relative().bg(palette::bg_root()).child(
             div()
                 .id("milkdrop-body")
@@ -2437,34 +2427,30 @@ impl MilkdropPanel {
                     )
                 })
                 // Blade and DirectX both run the frame's shader region at its paint order, so
-                // a later plain child already draws over it.
+                // a later plain child already draws over it. Deferred, these would paint after the
+                // whole window, over a drawer or overlay slid across the panel.
                 .children(banner.map(|text| {
                     let pill = Self::pill().child(text);
                     if noted.is_empty() {
-                        return deferred(pill);
+                        return pill;
                     }
 
-                    deferred(
-                        pill.max_w(px(420.)).flex().flex_col().children(
-                            noted
-                                .into_iter()
-                                .map(|line| div().text_color(palette::text_muted()).child(line)),
-                        ),
+                    pill.max_w(px(420.)).flex().flex_col().children(
+                        noted
+                            .into_iter()
+                            .map(|line| div().text_color(palette::text_muted()).child(line)),
                     )
                 }))
                 .children(notice.map(|(headline, reason)| {
-                    over(
-                        Self::pill()
-                            .max_w(px(420.))
-                            .flex()
-                            .flex_col()
-                            .child(headline)
-                            .child(div().text_color(palette::text_muted()).child(reason))
-                            .into_any_element(),
-                    )
+                    Self::pill()
+                        .max_w(px(420.))
+                        .flex()
+                        .flex_col()
+                        .child(headline)
+                        .child(div().text_color(palette::text_muted()).child(reason))
                 }))
                 .when(no_presets, |body| {
-                    body.child(over(
+                    body.child(
                         Self::pill()
                             .id("milkdrop-no-presets")
                             .cursor_pointer()
@@ -2475,35 +2461,29 @@ impl MilkdropPanel {
                                     Box::new(PanelHost(choose.clone())),
                                     cx,
                                 );
-                            })
-                            .into_any_element(),
-                    ))
+                            }),
+                    )
                 })
-                .when(controls, |body| {
-                    body.child(deferred(self.controls(starred, cx)))
-                })
+                .when(controls, |body| body.child(self.controls(starred, cx)))
                 // A plain child, so a dialog's scrim still covers it.
                 .children(rate)
                 .children(overlay.map(|(headline, detail)| {
-                    over(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .p(tokens::SPACE_MD)
-                            .flex()
-                            .flex_col()
-                            .gap(tokens::SPACE_SM)
-                            .items_center()
-                            .justify_center()
-                            .text_center()
-                            .text_xs()
-                            .text_color(palette::text_muted())
-                            .child(headline)
-                            // Wrapped to a column, so a wide panel's message stays clear of
-                            // an inspector open at the canvas edge.
-                            .child(div().max_w(px(420.)).child(detail))
-                            .into_any_element(),
-                    )
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .p(tokens::SPACE_MD)
+                        .flex()
+                        .flex_col()
+                        .gap(tokens::SPACE_SM)
+                        .items_center()
+                        .justify_center()
+                        .text_center()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(headline)
+                        // Wrapped to a column, so a wide panel's message stays clear of
+                        // an inspector open at the canvas edge.
+                        .child(div().max_w(px(420.)).child(detail))
                 })),
         )
     }

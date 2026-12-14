@@ -9,6 +9,7 @@ pub mod eq_widget;
 pub mod filter;
 pub mod folder_tree;
 pub mod genre_grid;
+pub mod greeting;
 pub mod grid;
 mod grid_core;
 pub mod health_widget;

@@ -68,6 +68,7 @@ use rox_panels::eq_widget::EqWidgetPanel;
 use rox_panels::filter::{FilterConfig, FilterPanel};
 use rox_panels::folder_tree::FolderTreePanel;
 use rox_panels::genre_grid::{GenreGridConfig, GenreGridPanel};
+use rox_panels::greeting::GreetingPanel;
 use rox_panels::grid::{GridConfig, GridPanel};
 use rox_panels::health_widget::HealthWidgetPanel;
 use rox_panels::history::HistoryPanel;

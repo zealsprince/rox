@@ -2630,6 +2630,39 @@ stats-tooltip-listens = Écoutes
 stats-unknown-row = Absent de votre bibliothèque ; lisez-le depuis le panneau Historique
 stats-window-title = rox - Statistiques
 
+## Panneau d'accueil et cartes du widget de statistiques
+
+greeting-afternoon = Bon après-midi
+greeting-afternoon-from = Après-midi à partir de
+    .description = L'heure où commence le message de l'après-midi
+greeting-evening = Bonsoir
+greeting-evening-from = Soir à partir de
+    .description = L'heure où commence le message du soir
+greeting-hours-section = Heures
+greeting-morning = Bonjour
+greeting-morning-from = Matin à partir de
+    .description = L'heure, sur l'horloge de cet ordinateur, où commence le message du matin
+greeting-night = Encore debout ?
+greeting-night-from = Nuit à partir de
+    .description = L'heure où commence le message de la nuit. Deux messages réglés sur la même heure écartent le plus tôt
+greeting-show-totals = Afficher les totaux de la bibliothèque
+    .description = Une ligne sous le message avec les pistes, albums, artistes et la durée totale de la bibliothèque
+greeting-text-section = Texte
+greeting-text-size = Taille du texte
+greeting-title = Accueil
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Icônes des cartes
+    .description = Une icône à côté du libellé de chaque carte
+stats-card-none = Rien pour l'instant
+stats-card-plays = Écoutes
+stats-card-top-album = Top album
+stats-card-top-artist = Top artiste
+stats-cards-section = Cartes
+stats-layout = Disposition
+    .description = Compact met l'icône et le nombre sur une ligne ; Cartes dessine chaque statistique en carte, sur une rangée qui passe à la ligne
+stats-layout-cards = Cartes
+stats-layout-compact = Compact
+
 ## Effacer l'historique d'écoute : la confirmation que posent la fenêtre
 ## des statistiques et la page de stockage, et le compte de leurs lignes.
 
@@ -3219,6 +3252,7 @@ panel-catalog-eq-widget = Widget EQ
 panel-catalog-filter = Filtre
 panel-catalog-folder-tree = Arborescence de dossiers
 panel-catalog-genre-grid = Grille de genres
+panel-catalog-greeting = Accueil
 panel-catalog-health-widget = Widget Santé
 panel-catalog-group-application = Application
 panel-catalog-group-arrangement = Agencement

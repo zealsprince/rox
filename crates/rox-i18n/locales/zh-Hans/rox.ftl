@@ -2502,6 +2502,39 @@ stats-tooltip-listens = 收听
 stats-unknown-row = 不在你的资料库中；可从播放历史面板播放
 stats-window-title = rox - 统计
 
+## 问候面板和统计小部件的卡片
+
+greeting-afternoon = 下午好
+greeting-afternoon-from = 下午开始于
+    .description = 下午问候开始的小时
+greeting-evening = 晚上好
+greeting-evening-from = 晚上开始于
+    .description = 晚上问候开始的小时
+greeting-hours-section = 时间
+greeting-morning = 早上好
+greeting-morning-from = 早上开始于
+    .description = 按这台电脑的时钟，早上问候开始的小时
+greeting-night = 还没睡？
+greeting-night-from = 深夜开始于
+    .description = 深夜问候开始的小时。两个问候设在同一小时，较早的那个就不再出现
+greeting-show-totals = 显示资料库总计
+    .description = 在问候下方用一行列出资料库的曲目、专辑、艺术家数量和总时长
+greeting-text-section = 文字
+greeting-text-size = 文字大小
+greeting-title = 问候
+greeting-totals = { $tracks }，{ $albums }，{ $artists }，{ $time }
+stats-card-icons = 卡片图标
+    .description = 在每张卡片的标签旁显示图标
+stats-card-none = 暂无
+stats-card-plays = 播放次数
+stats-card-top-album = 最常听的专辑
+stats-card-top-artist = 最常听的艺术家
+stats-cards-section = 卡片
+stats-layout = 布局
+    .description = 紧凑把图标和数字放在一行；卡片把每项统计画成一张卡片，排成会换行的一行
+stats-layout-cards = 卡片
+stats-layout-compact = 紧凑
+
 ## 清除收听记录：统计窗口和存储页面都会弹出的确认框，以及其中的条数。
 
 listens-clear-body = { $total } 条收听记录里有 { $imported } 条来自 Last.fm 导入：知道时间的按原本的秒记下，只剩播放次数的则分散到各个年份。只清除导入的记录会留下 rox 亲眼看到的播放；全部清除则库里不会留下任何记录。
@@ -3085,6 +3118,7 @@ panel-catalog-eq-widget = 均衡器部件
 panel-catalog-filter = 筛选
 panel-catalog-folder-tree = 文件夹树
 panel-catalog-genre-grid = 流派墙
+panel-catalog-greeting = 问候
 panel-catalog-health-widget = 健康部件
 panel-catalog-group-application = 应用
 panel-catalog-group-arrangement = 排布

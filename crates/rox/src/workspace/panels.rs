@@ -475,6 +475,7 @@ pub(super) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>
     configured!("eq widget", EqWidgetPanel);
     configured!("stats widget", StatsWidgetPanel);
     configured!("health widget", HealthWidgetPanel);
+    configured!("greeting", GreetingPanel);
     // The retired rating and favourite panels restore as track info cards. [compat]
     for (name, piece) in [
         ("rating", rox_panels::transport::InfoPiece::Rating),

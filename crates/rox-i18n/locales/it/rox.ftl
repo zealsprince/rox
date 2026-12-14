@@ -2587,6 +2587,39 @@ stats-tooltip-listens = Ascolti
 stats-unknown-row = Non è nella tua libreria; riproducilo dal pannello Cronologia
 stats-window-title = rox - Statistiche
 
+## Pannello di benvenuto e schede del widget statistiche
+
+greeting-afternoon = Buon pomeriggio
+greeting-afternoon-from = Pomeriggio dalle
+    .description = L'ora in cui inizia il saluto del pomeriggio
+greeting-evening = Buonasera
+greeting-evening-from = Sera dalle
+    .description = L'ora in cui inizia il saluto della sera
+greeting-hours-section = Orari
+greeting-morning = Buongiorno
+greeting-morning-from = Mattina dalle
+    .description = L'ora, sull'orologio di questo computer, in cui inizia il saluto del mattino
+greeting-night = Ancora in piedi?
+greeting-night-from = Notte dalle
+    .description = L'ora in cui inizia il saluto della notte. Due saluti alla stessa ora lasciano fuori il precedente
+greeting-show-totals = Mostra i totali della libreria
+    .description = Una riga sotto il saluto con brani, album, artisti e durata totale della libreria
+greeting-text-section = Testo
+greeting-text-size = Dimensione testo
+greeting-title = Benvenuto
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Icone delle schede
+    .description = Un'icona accanto all'etichetta di ogni scheda
+stats-card-none = Ancora nulla
+stats-card-plays = Ascolti
+stats-card-top-album = Album principale
+stats-card-top-artist = Artista principale
+stats-cards-section = Schede
+stats-layout = Disposizione
+    .description = Compatto mette icona e numero su una riga; Schede disegna ogni statistica come una scheda, in una fila che va a capo
+stats-layout-cards = Schede
+stats-layout-compact = Compatto
+
 ## Cancellare la cronologia di ascolto: la conferma che alzano sia la
 ## finestra delle statistiche sia la pagina di archiviazione.
 
@@ -3176,6 +3209,7 @@ panel-catalog-eq-widget = Widget EQ
 panel-catalog-filter = Filtro
 panel-catalog-folder-tree = Albero delle cartelle
 panel-catalog-genre-grid = Griglia generi
+panel-catalog-greeting = Benvenuto
 panel-catalog-health-widget = Widget stato
 panel-catalog-group-application = Applicazione
 panel-catalog-group-arrangement = Disposizione

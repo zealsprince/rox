@@ -606,6 +606,35 @@ The Sorting section of a panel's Behavior page has a Saved Orders button on its 
 row, which opens Settings > Library at that section (`panel_settings::open_app_section`),
 and a line saying what Apply to All writes.
 
+The Greeting panel (`crates/rox-panels/src/greeting.rs`, registry name `greeting`, under
+Widgets) draws a line that follows the time of day, and under it an optional line of library
+totals. The hour comes from this computer's clock (`rox_core::fmt::local_hour`) and is read
+again every minute. The config holds the hour each of the four greetings starts at, and
+`GreetingConfig::period_at` picks the one whose start the hour passed most recently, wrapping
+at midnight, so the four starts need no order. Two greetings set to one hour leave the earlier
+one out. The totals count the projection the way the Status panel does: browsable rows only,
+an album by album artist and title, an artist by album artist. Total time reads in whole hours
+from an hour up and in minutes below. The count runs off the UI thread on every library update.
+
+```json
+{ "show_totals": true, "align": "left", "text_size": 28.0,
+  "morning_from": 5, "afternoon_from": 12, "evening_from": 17, "night_from": 22 }
+```
+
+The stats widget has two layouts. `compact`, the default, is the icon and the count on one
+line. `cards` draws each stat in `cards` as a card in a row that wraps: the value large, its
+label small, and an icon beside the label while `card_icons` is on. The cards are Plays, Top
+Artist and Top Album, all over the widget's range, and Plays carries the change chip when Show
+the Change is on. The top artist and album come from `listens::rollup` with a limit of one, read
+through `LibraryRead` only while a card shows them. `layout`, `cards` and `card_icons` are
+written only off their defaults, so a widget saved before the cards existed loads compact and
+saves the same bytes:
+
+```json
+{ "range": "week", "show_count": true, "show_change": true, "open_on_click": true,
+  "layout": "cards", "cards": ["plays", "top_album"], "card_icons": false }
+```
+
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
 `padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a

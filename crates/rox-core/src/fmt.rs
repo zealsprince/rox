@@ -105,6 +105,17 @@ pub fn year_month(unix_secs: i64) -> (u16, u8) {
     )
 }
 
+/// The hour of the day, 0 to 23, a time falls in on this computer's clock. Zero for a time
+/// out of range.
+pub fn local_hour(unix_secs: i64) -> u8 {
+    use chrono::Timelike;
+    let Some(utc) = chrono::DateTime::from_timestamp(unix_secs, 0) else {
+        return 0;
+    };
+
+    utc.with_timezone(&chrono::Local).hour() as u8
+}
+
 pub fn fmt_datetime(unix_secs: i64) -> String {
     if unix_secs <= 0 {
         return String::new();

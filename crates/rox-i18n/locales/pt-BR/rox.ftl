@@ -2576,6 +2576,39 @@ stats-tooltip-listens = Audições
 stats-unknown-row = Não está na sua biblioteca; toque pelo painel Histórico
 stats-window-title = rox - Estatísticas
 
+## Painel de saudação e cartões do widget de estatísticas
+
+greeting-afternoon = Boa tarde
+greeting-afternoon-from = Tarde a partir de
+    .description = A hora em que começa a saudação da tarde
+greeting-evening = Boa noite
+greeting-evening-from = Noite a partir de
+    .description = A hora em que começa a saudação da noite
+greeting-hours-section = Horários
+greeting-morning = Bom dia
+greeting-morning-from = Manhã a partir de
+    .description = A hora, no relógio deste computador, em que começa a saudação da manhã
+greeting-night = Ainda por aqui?
+greeting-night-from = Madrugada a partir de
+    .description = A hora em que começa a saudação da madrugada. Duas saudações na mesma hora deixam a anterior de fora
+greeting-show-totals = Mostrar os totais da biblioteca
+    .description = Uma linha abaixo da saudação com as faixas, álbuns, artistas e o tempo total da biblioteca
+greeting-text-section = Texto
+greeting-text-size = Tamanho do texto
+greeting-title = Saudação
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Ícones dos cartões
+    .description = Um ícone ao lado do rótulo de cada cartão
+stats-card-none = Nada ainda
+stats-card-plays = Reproduções
+stats-card-top-album = Álbum mais ouvido
+stats-card-top-artist = Artista mais ouvido
+stats-cards-section = Cartões
+stats-layout = Disposição
+    .description = Compacto põe o ícone e o número numa linha; Cartões desenha cada estatística como um cartão, numa fileira que quebra a linha
+stats-layout-cards = Cartões
+stats-layout-compact = Compacto
+
 ## Limpar o histórico de audição: a confirmação que a janela de
 ## estatísticas e a página de armazenamento levantam.
 
@@ -3165,6 +3198,7 @@ panel-catalog-eq-widget = Widget de EQ
 panel-catalog-filter = Filtro
 panel-catalog-folder-tree = Árvore de pastas
 panel-catalog-genre-grid = Grade de gêneros
+panel-catalog-greeting = Saudação
 panel-catalog-health-widget = Widget de saúde
 panel-catalog-group-application = Aplicativo
 panel-catalog-group-arrangement = Arranjo

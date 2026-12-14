@@ -2502,6 +2502,39 @@ stats-tooltip-listens = 再生数
 stats-unknown-row = ライブラリにありません。履歴パネルから再生できます
 stats-window-title = rox - 統計
 
+## あいさつパネルと統計ウィジェットのカード
+
+greeting-afternoon = こんにちは
+greeting-afternoon-from = 昼の開始
+    .description = 昼のあいさつが始まる時
+greeting-evening = こんばんは
+greeting-evening-from = 夕方の開始
+    .description = 夕方のあいさつが始まる時
+greeting-hours-section = 時刻
+greeting-morning = おはようございます
+greeting-morning-from = 朝の開始
+    .description = このコンピューターの時計で、朝のあいさつが始まる時
+greeting-night = まだ起きてる？
+greeting-night-from = 夜の開始
+    .description = 夜のあいさつが始まる時。同じ時に二つのあいさつを置くと、早いほうが外れる
+greeting-show-totals = ライブラリの合計を表示
+    .description = あいさつの下に、ライブラリの曲数、アルバム数、アーティスト数、合計時間を一行で出す
+greeting-text-section = テキスト
+greeting-text-size = 文字サイズ
+greeting-title = あいさつ
+greeting-totals = { $tracks }、{ $albums }、{ $artists }、{ $time }
+stats-card-icons = カードのアイコン
+    .description = 各カードのラベルの横にアイコンを出す
+stats-card-none = まだなし
+stats-card-plays = 再生回数
+stats-card-top-album = よく聴くアルバム
+stats-card-top-artist = よく聴くアーティスト
+stats-cards-section = カード
+stats-layout = レイアウト
+    .description = コンパクトはアイコンと数を一行に並べる。カードは各統計をカードにして、折り返す列に並べる
+stats-layout-cards = カード
+stats-layout-compact = コンパクト
+
 ## 再生履歴のクリア。統計ウィンドウとストレージページの両方が出す確認
 ## ダイアログと、その行に出る件数。
 
@@ -3086,6 +3119,7 @@ panel-catalog-eq-widget = EQ ウィジェット
 panel-catalog-filter = フィルター
 panel-catalog-folder-tree = フォルダーツリー
 panel-catalog-genre-grid = ジャンルグリッド
+panel-catalog-greeting = あいさつ
 panel-catalog-health-widget = 健全性ウィジェット
 panel-catalog-group-application = アプリケーション
 panel-catalog-group-arrangement = 配置

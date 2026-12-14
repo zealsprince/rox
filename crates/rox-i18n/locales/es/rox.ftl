@@ -2618,6 +2618,39 @@ stats-tooltip-listens = Escuchas
 stats-unknown-row = No está en tu biblioteca; reprodúcela desde el panel Historial
 stats-window-title = rox - Estadísticas
 
+## Panel de saludo y tarjetas del widget de estadísticas
+
+greeting-afternoon = Buenas tardes
+greeting-afternoon-from = Tarde desde
+    .description = La hora en que empieza el saludo de la tarde
+greeting-evening = Buenas noches
+greeting-evening-from = Noche desde
+    .description = La hora en que empieza el saludo de la noche
+greeting-hours-section = Horas
+greeting-morning = Buenos días
+greeting-morning-from = Mañana desde
+    .description = La hora, en el reloj de este equipo, en que empieza el saludo de la mañana
+greeting-night = ¿Aún en pie?
+greeting-night-from = Madrugada desde
+    .description = La hora en que empieza el saludo de la madrugada. Dos saludos en la misma hora dejan fuera el anterior
+greeting-show-totals = Mostrar los totales de la biblioteca
+    .description = Una línea bajo el saludo con las pistas, álbumes, artistas y el tiempo total de la biblioteca
+greeting-text-section = Texto
+greeting-text-size = Tamaño del texto
+greeting-title = Saludo
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Iconos de las tarjetas
+    .description = Un icono junto a la etiqueta de cada tarjeta
+stats-card-none = Nada todavía
+stats-card-plays = Reproducciones
+stats-card-top-album = Álbum más escuchado
+stats-card-top-artist = Artista más escuchado
+stats-cards-section = Tarjetas
+stats-layout = Disposición
+    .description = Compacto pone el icono y el número en una línea; Tarjetas dibuja cada estadística como una tarjeta, en una fila que salta de línea
+stats-layout-cards = Tarjetas
+stats-layout-compact = Compacto
+
 ## Borrar el historial de escucha: la confirmación que levantan la
 ## ventana de estadísticas y la página de almacenamiento.
 
@@ -3207,6 +3240,7 @@ panel-catalog-eq-widget = Widget de EQ
 panel-catalog-filter = Filtro
 panel-catalog-folder-tree = Árbol de carpetas
 panel-catalog-genre-grid = Cuadrícula de géneros
+panel-catalog-greeting = Saludo
 panel-catalog-health-widget = Widget de salud
 panel-catalog-group-application = Aplicación
 panel-catalog-group-arrangement = Organización

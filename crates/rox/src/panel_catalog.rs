@@ -28,6 +28,7 @@ use rox_panels::eq_widget::{EqWidgetConfig, EqWidgetPanel};
 use rox_panels::filter::{FilterConfig, FilterPanel};
 use rox_panels::folder_tree::{FolderTreeConfig, FolderTreePanel};
 use rox_panels::genre_grid::{GenreGridConfig, GenreGridPanel};
+use rox_panels::greeting::{GreetingConfig, GreetingPanel};
 use rox_panels::grid::{GridConfig, GridPanel};
 use rox_panels::health_widget::{HealthWidgetConfig, HealthWidgetPanel};
 use rox_panels::history::{HistoryConfig, HistoryPanel};
@@ -518,6 +519,17 @@ pub(crate) static WIDGETS: PanelSection = PanelSection {
                 Arc::new(cx.new(|cx| {
                     StatsWidgetPanel::new(state.clone(), StatsWidgetConfig::default(), cx)
                 }))
+            },
+        },
+        PanelDef {
+            label: "panel-catalog-greeting",
+            name: "greeting",
+            icon: icons::SUN,
+            placement: PanelPlacement::Top,
+            build: |state, _, _, cx| {
+                Arc::new(
+                    cx.new(|cx| GreetingPanel::new(state.clone(), GreetingConfig::default(), cx)),
+                )
             },
         },
     ],

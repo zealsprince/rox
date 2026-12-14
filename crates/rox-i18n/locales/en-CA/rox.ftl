@@ -2647,6 +2647,39 @@ stats-tooltip-listens = Listens
 stats-unknown-row = Not in your library; play it from the History panel
 stats-window-title = rox - Stats
 
+## Greeting panel and the stats widget's cards
+
+greeting-afternoon = Good afternoon
+greeting-afternoon-from = Afternoon From
+    .description = The hour the afternoon greeting starts
+greeting-evening = Good evening
+greeting-evening-from = Evening From
+    .description = The hour the evening greeting starts
+greeting-hours-section = Hours
+greeting-morning = Good morning
+greeting-morning-from = Morning From
+    .description = The hour on this computer's clock the morning greeting starts
+greeting-night = Still up?
+greeting-night-from = Night From
+    .description = The hour the night greeting starts. Two greetings set to one hour leave the earlier one out
+greeting-show-totals = Show Library Totals
+    .description = A line under the greeting with the library's tracks, albums, artists and total time
+greeting-text-section = Text
+greeting-text-size = Text Size
+greeting-title = Greeting
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Card Icons
+    .description = An icon beside each card's label
+stats-card-none = None yet
+stats-card-plays = Plays
+stats-card-top-album = Top Album
+stats-card-top-artist = Top Artist
+stats-cards-section = Cards
+stats-layout = Layout
+    .description = Compact puts the icon and the count on one line; Cards draws each stat as a card, in a row that wraps
+stats-layout-cards = Cards
+stats-layout-compact = Compact
+
 ## Clearing the listening record: the confirm the stats window and the
 ## storage page both raise, and the count their rows read out.
 
@@ -3243,6 +3276,7 @@ panel-catalog-eq-widget = EQ Widget
 panel-catalog-filter = Filter
 panel-catalog-folder-tree = Folder Tree
 panel-catalog-genre-grid = Genre Grid
+panel-catalog-greeting = Greeting
 panel-catalog-health-widget = Health Widget
 panel-catalog-group-application = Application
 panel-catalog-group-arrangement = Arrangement

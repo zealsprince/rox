@@ -2614,6 +2614,39 @@ stats-tooltip-listens = Прослушивания
 stats-unknown-row = Нет в вашей библиотеке; включите его из панели «История»
 stats-window-title = rox - Статистика
 
+## Панель приветствия и карточки виджета статистики
+
+greeting-afternoon = Добрый день
+greeting-afternoon-from = День с
+    .description = Час, с которого начинается дневное приветствие
+greeting-evening = Добрый вечер
+greeting-evening-from = Вечер с
+    .description = Час, с которого начинается вечернее приветствие
+greeting-hours-section = Часы
+greeting-morning = Доброе утро
+greeting-morning-from = Утро с
+    .description = Час по часам этого компьютера, с которого начинается утреннее приветствие
+greeting-night = Не спится?
+greeting-night-from = Ночь с
+    .description = Час, с которого начинается ночное приветствие. Два приветствия на один час убирают более раннее
+greeting-show-totals = Показывать итоги библиотеки
+    .description = Строка под приветствием с числом треков, альбомов, исполнителей и общим временем библиотеки
+greeting-text-section = Текст
+greeting-text-size = Размер текста
+greeting-title = Приветствие
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Значки карточек
+    .description = Значок рядом с подписью каждой карточки
+stats-card-none = Пока ничего
+stats-card-plays = Прослушивания
+stats-card-top-album = Главный альбом
+stats-card-top-artist = Главный исполнитель
+stats-cards-section = Карточки
+stats-layout = Вид
+    .description = Компактно ставит значок и число в одну строку; Карточки рисует каждый показатель карточкой в ряду с переносом
+stats-layout-cards = Карточки
+stats-layout-compact = Компактно
+
 ## Очистка истории прослушиваний: подтверждение, которое показывают окно
 ## статистики и страница хранилища, и число в их строках.
 
@@ -3213,6 +3246,7 @@ panel-catalog-eq-widget = Виджет эквалайзера
 panel-catalog-filter = Фильтр
 panel-catalog-folder-tree = Дерево папок
 panel-catalog-genre-grid = Сетка жанров
+panel-catalog-greeting = Приветствие
 panel-catalog-health-widget = Виджет состояния
 panel-catalog-group-application = Приложение
 panel-catalog-group-arrangement = Расстановка

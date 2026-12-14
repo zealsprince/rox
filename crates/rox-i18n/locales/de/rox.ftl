@@ -2567,6 +2567,39 @@ stats-tooltip-listens = Hörvorgänge
 stats-unknown-row = Nicht in deiner Bibliothek; spiele es im Verlauf-Panel ab
 stats-window-title = rox - Statistik
 
+## Begrüßungs-Panel und die Karten des Statistik-Widgets
+
+greeting-afternoon = Guten Tag
+greeting-afternoon-from = Nachmittag ab
+    .description = Die Stunde, ab der die Nachmittagsbegrüßung gilt
+greeting-evening = Guten Abend
+greeting-evening-from = Abend ab
+    .description = Die Stunde, ab der die Abendbegrüßung gilt
+greeting-hours-section = Uhrzeiten
+greeting-morning = Guten Morgen
+greeting-morning-from = Morgen ab
+    .description = Die Stunde auf der Uhr dieses Computers, ab der die Morgenbegrüßung gilt
+greeting-night = Noch wach?
+greeting-night-from = Nacht ab
+    .description = Die Stunde, ab der die Nachtbegrüßung gilt. Zwei Begrüßungen auf derselben Stunde lassen die frühere aus
+greeting-show-totals = Bibliothekssummen anzeigen
+    .description = Eine Zeile unter der Begrüßung mit den Titeln, Alben, Interpreten und der Gesamtdauer der Bibliothek
+greeting-text-section = Text
+greeting-text-size = Textgröße
+greeting-title = Begrüßung
+greeting-totals = { $tracks }, { $albums }, { $artists }, { $time }
+stats-card-icons = Kartensymbole
+    .description = Ein Symbol neben der Beschriftung jeder Karte
+stats-card-none = Noch nichts
+stats-card-plays = Wiedergaben
+stats-card-top-album = Top-Album
+stats-card-top-artist = Top-Interpret
+stats-cards-section = Karten
+stats-layout = Anordnung
+    .description = Kompakt zeigt Symbol und Zahl in einer Zeile; Karten zeichnet jeden Wert als Karte in einer Reihe, die umbricht
+stats-layout-cards = Karten
+stats-layout-compact = Kompakt
+
 ## Den Hörverlauf leeren: die Rückfrage, die sowohl das Statistikfenster
 ## als auch die Speicherseite stellen, und die Zahl in ihren Zeilen.
 
@@ -3156,6 +3189,7 @@ panel-catalog-eq-widget = EQ-Widget
 panel-catalog-filter = Filter
 panel-catalog-folder-tree = Ordnerbaum
 panel-catalog-genre-grid = Genre-Raster
+panel-catalog-greeting = Begrüßung
 panel-catalog-health-widget = Zustands-Widget
 panel-catalog-group-application = Anwendung
 panel-catalog-group-arrangement = Anordnung

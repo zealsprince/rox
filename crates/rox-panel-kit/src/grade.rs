@@ -353,6 +353,16 @@ fn on_ground(lit: vec3<f32>) -> vec3<f32> {
     return mix(glowing, print(light, params.signals[1].xyz), paper);
 }
 
+// The frame samples as linear light, but the window's surface isn't sRGB, so
+// what leaves the pass has to be encoded, as gpui's own image sprites are.
+// Left linear, every grey reads darker and a dark theme's ground reads black.
+fn encode(linear: vec3<f32>) -> vec3<f32> {
+    let c = clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0));
+    let low = c * 12.92;
+    let high = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(high, low, c <= vec3<f32>(0.0031308));
+}
+
 // Slot 3 is the colours, 4-6 the paper, 7 how far it's printed, 8-10 the dark
 // ground; 1 and 2 are the album tint's hue and amount. A ramp mode reads its
 // colours from `ramp`.
@@ -360,9 +370,9 @@ fn grade(rgb: vec3<f32>) -> vec3<f32> {
     let mode = params.signals[0].w;
     let lit = turn_hue(rgb, params.signals[0].y, clamp(params.signals[0].z, 0.0, 1.0));
     if (mode < 0.5) {
-        return on_ground(lit);
+        return encode(on_ground(lit));
     }
-    return on_ground(recolour(lit));
+    return encode(on_ground(recolour(lit)));
 }
 ";
 
@@ -442,6 +452,22 @@ mod tests {
         assert!(gl <= DARK_GROUND.0 + 1e-3, "{gl}");
         assert!(gc <= DARK_GROUND.1 + 1e-3 && gc < c, "{gc}");
         assert!((gh - h).abs() < 0.05, "{gh} against {h}");
+    }
+
+    #[test]
+    fn the_grade_hands_the_surface_srgb_and_not_linear_light() {
+        // The window surface is Bgra8Unorm: a linear #121212 ground wrote out as #020202.
+        let exits: Vec<&str> = WGSL
+            .split("fn grade(")
+            .nth(1)
+            .expect("the grade")
+            .lines()
+            .filter(|line| line.trim_start().starts_with("return"))
+            .collect();
+        assert!(!exits.is_empty());
+        for exit in exits {
+            assert!(exit.contains("encode("), "{exit}");
+        }
     }
 
     #[test]

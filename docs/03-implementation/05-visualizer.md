@@ -490,7 +490,10 @@ grey stop its lightness lands on. A cover with no colour in it paints every pixe
 greys by lightness, and one with no greys gives its grey pixels the colours by lightness.
 The pixel's lightness then darkens its stop toward black or, past the knee, pales it
 toward white. A new ramp, from a track change or a theme change, eases in over a second,
-and Cover with no cover playing paints as Palette.
+and Cover with no cover playing paints as Palette. The grade works in linear light, since the
+frame's texture samples that way, and encodes to sRGB on the way out: the window surface
+isn't an sRGB format, so linear values written as they are show too dark, and a dark
+theme's ground comes out black.
 
 **Parking.** What a pause or a stop does to the picture is the config's `fade` switch,
 hold by default in the panel. Under hold the panel sends `Command::Pause` and keeps the

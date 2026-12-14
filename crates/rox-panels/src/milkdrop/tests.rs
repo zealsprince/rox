@@ -324,12 +324,24 @@ fn a_saved_color_reads_as_the_colors_and_ground_that_look_the_same() {
 }
 
 #[test]
-fn a_dark_ground_leaves_the_frame_raw_and_a_theme_ground_follows_the_theme() {
-    assert_eq!(ground_for(MilkdropGround::Dark), Ground::dark());
-    assert_eq!(
-        ground_for(MilkdropGround::Theme),
-        Ground::of(palette::settled().bg_root)
+fn the_theme_ground_is_the_background_the_panel_draws_with() {
+    // A cover-tinted window reaches the panel the same way a panel theme does: through the
+    // palette in scope while it renders.
+    let teal = gpui::rgb(0x0f2a2c);
+    let mut theme = palette::PanelTheme::default();
+    theme.set_color("bg_root", Some(teal));
+    let scope = theme.scope().expect("a colour makes a scope");
+
+    let ground = palette::scoped(&scope, || ground_for(MilkdropGround::Theme));
+    assert_eq!(ground, Ground::of(teal));
+    assert!(
+        ground.back[2] > ground.back[0] && ground.back[1] > 0.01,
+        "a teal ground, not black: {:?}",
+        ground.back
     );
+
+    let dark = palette::scoped(&scope, || ground_for(MilkdropGround::Dark));
+    assert_eq!(dark, Ground::dark(), "Dark ignores the theme");
 }
 
 #[test]

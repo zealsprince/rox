@@ -312,9 +312,9 @@ impl DrawerPanel {
         self.edit(cx, |config| config.dim = fraction);
     }
 
-    fn main_content(&self, cx: &mut Context<Self>) -> Div {
+    fn main_content(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         match &self.slots[0] {
-            Some(child) => composite::cached_slot(child, &self.tab_panel),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, window, cx),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -332,7 +332,13 @@ impl DrawerPanel {
         }
     }
 
-    fn drawer_box(&self, child: Arc<dyn PanelView>, u: f32, cx: &mut Context<Self>) -> Div {
+    fn drawer_box(
+        &self,
+        child: Arc<dyn PanelView>,
+        u: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let edge = self.config.edge;
         let axis = edge.axis();
         let extent = px(self.extent(u));
@@ -412,9 +418,12 @@ impl DrawerPanel {
             .min_w_0()
             .overflow_hidden()
             .when(u > 0.001, |d| {
-                // Cached, so a main slot that redraws every frame doesn't rebuild an open library
-                // with it. Cinema at 50k tracks, release build: 15 ms a frame uncached, 5 cached.
-                d.child(composite::cached_slot(&child, &self.tab_panel))
+                d.child(composite::menu_routed_slot(
+                    &child,
+                    &self.tab_panel,
+                    window,
+                    cx,
+                ))
             });
 
         let boxed = div()
@@ -522,7 +531,7 @@ impl DrawerPanel {
                         0,
                         cx,
                     ))
-                    .child(self.main_content(cx))
+                    .child(self.main_content(window, cx))
             });
 
         let dim = self.config.dim.clamp(0.0, 1.0) * u;
@@ -592,7 +601,7 @@ impl DrawerPanel {
 
         let root = match self.slots[1].clone() {
             Some(_) if handle_dropped(&self.config, self.primed) && u <= 0.001 => root,
-            Some(drawer) => root.child(self.drawer_box(drawer, u, cx)),
+            Some(drawer) => root.child(self.drawer_box(drawer, u, window, cx)),
             None => root,
         };
 

@@ -1,11 +1,14 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use gpui::{
     AnyElement, App, Bounds, Deferred, Element, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, Pixels, Window,
 };
 
 use super::{
-    BACKDROPPED, REM_SCALES, SCOPES, Scope, TINT_STACK, Tint, backdropped, rem_scaled, scoped,
-    tinted,
+    BACKDROPPED, REM_SCALES, SCOPES, Scope, ScopeColor, TINT_STACK, Tint, backdropped, rem_scaled,
+    scoped, tinted,
 };
 
 /// The palette a draw is built under: the window's tint, the panel's scope, and the two flags
@@ -42,6 +45,30 @@ impl Held {
             None => f(),
         };
         backdropped(self.backdropped, f)
+    }
+
+    /// Differs whenever the scope, font scale or backdrop flag differ, so a cached view can tell
+    /// it's drawn under different ones. The tint is left out: it moves by refreshing every window.
+    pub fn key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        if let Some(scope) = &self.scope {
+            for (role, color) in scope.colors.iter() {
+                role.hash(&mut hasher);
+                match color {
+                    ScopeColor::Literal(c) => {
+                        [c.r, c.g, c.b, c.a].map(f32::to_bits).hash(&mut hasher)
+                    }
+                    ScopeColor::Reference(get) => (*get as usize).hash(&mut hasher),
+                }
+            }
+            scope.surface_opacity.map(f32::to_bits).hash(&mut hasher);
+            scope.slider_rounding.map(f32::to_bits).hash(&mut hasher);
+            scope.slider_knob.hash(&mut hasher);
+        }
+        self.scope.is_some().hash(&mut hasher);
+        self.backdropped.hash(&mut hasher);
+        self.rem_scale.map(f32::to_bits).hash(&mut hasher);
+        hasher.finish()
     }
 }
 

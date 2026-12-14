@@ -1,13 +1,14 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    Along, AnyElement, App, Axis, Bounds, Context, Div, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, Global, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, StyleRefinement, WeakEntity, Window, div, prelude::*, px, svg,
+    Along, AnyElement, AnyWeakView, App, Axis, Bounds, Context, Div, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Global, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, SharedString, StyleRefinement, WeakEntity, Window, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -104,21 +105,64 @@ pub fn lead_strip<P: 'static>(lead: Option<&Arc<dyn PanelView>>, cx: &mut Contex
     rox_dock::set_strip_lead(cx.entity().downgrade().into(), lead, cx);
 }
 
+/// A slot whose child replays its last frame until something inside it changes or its bounds
+/// move, the way the dock draws a docked panel. Every redraw of the host leaves the child alone.
+/// Cinema's drawer at 50k tracks, release build: 15 ms a frame uncached, 5 cached.
 pub fn menu_routed_slot(
     child: &Arc<dyn PanelView>,
     tab_panel: &Option<WeakEntity<TabPanel>>,
+    window: &Window,
+    cx: &mut App,
 ) -> Div {
-    routed_slot(child.view().into_any_element(), child, tab_panel)
+    let view = child.view();
+    let view = if inherits_as_before(child, tab_panel, window, cx) {
+        view.cached(StyleRefinement::default().size_full())
+            .into_any_element()
+    } else {
+        view.into_any_element()
+    };
+
+    routed_slot(view, child, tab_panel)
 }
 
-/// A slot whose child replays its last frame until something inside it changes or its bounds
-/// move, the way the dock draws a docked panel. Every redraw of the host leaves the child alone.
-pub fn cached_slot(child: &Arc<dyn PanelView>, tab_panel: &Option<WeakEntity<TabPanel>>) -> Div {
-    let view = child
-        .view()
-        .cached(StyleRefinement::default().size_full())
-        .into_any_element();
-    routed_slot(view, child, tab_panel)
+/// What a child takes from its host without being notified when it changes, per child, as of the
+/// host's last render.
+#[derive(Default)]
+struct Inherited(HashMap<EntityId, (AnyWeakView, u64)>);
+
+impl Global for Inherited {}
+
+/// False when the host's palette scope, font scale, the strip carrying the child's title, or its
+/// nesting changed since the child last drew here. A cached child would replay its old frame
+/// through any of those, so it draws uncached for that frame instead. The tint refreshes every
+/// window and the text style is part of the cache key, so neither needs a look here.
+fn inherits_as_before(
+    child: &Arc<dyn PanelView>,
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    let id = child.view().entity_id();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    palette::Held::here().key().hash(&mut hasher);
+    f32::from(window.rem_size()).to_bits().hash(&mut hasher);
+    rox_panel_api::panel::draws_own_header(tab_panel, id, cx).hash(&mut hasher);
+    level(id, cx).hash(&mut hasher);
+    let key = hasher.finish();
+
+    let held = cx
+        .try_global::<Inherited>()
+        .and_then(|inherited| inherited.0.get(&id))
+        .map(|(_, key)| *key);
+    if held == Some(key) {
+        return true;
+    }
+
+    let inherited = &mut cx.default_global::<Inherited>().0;
+    inherited.retain(|_, (view, _)| view.upgrade().is_some());
+    inherited.insert(id, (child.view().downgrade(), key));
+    // A child seen for the first time has no frame to replay.
+    held.is_none()
 }
 
 fn routed_slot(
@@ -2250,10 +2294,10 @@ mod tests {
     }
 
     impl Render for PoppedOut {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
                 .size_full()
-                .child(menu_routed_slot(&self.child, &None))
+                .child(menu_routed_slot(&self.child, &None, window, cx))
         }
     }
 
@@ -2330,16 +2374,16 @@ mod tests {
     }
 
     impl Render for Pair {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
                 .size_full()
                 .flex()
-                .child(
-                    div()
-                        .w(px(200.))
-                        .h_full()
-                        .child(menu_routed_slot(&self.child, &self.tab_panel)),
-                )
+                .child(div().w(px(200.)).h_full().child(menu_routed_slot(
+                    &self.child,
+                    &self.tab_panel,
+                    window,
+                    cx,
+                )))
                 .child(
                     div()
                         .w(px(200.))
@@ -2572,20 +2616,28 @@ mod tests {
         }
     }
 
-    /// A drawer's shape: a main slot and a slid-out one, side by side.
+    /// A drawer's shape: a main slot and a slid-out one, side by side, under the host's theme.
     struct TwoSlots {
         main: Arc<dyn PanelView>,
         drawer: Arc<dyn PanelView>,
+        theme: palette::PanelTheme,
     }
 
     impl Render for TwoSlots {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            let cell = |child| div().w(px(200.)).h_full().child(cached_slot(child, &None));
-            div()
-                .size_full()
-                .flex()
-                .child(cell(&self.main))
-                .child(cell(&self.drawer))
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let cells = |window: &mut Window, cx: &mut Context<Self>| {
+                [&self.main, &self.drawer].map(|child| {
+                    div()
+                        .w(px(200.))
+                        .h_full()
+                        .child(menu_routed_slot(child, &None, window, cx))
+                })
+            };
+            let cells = match self.theme.scope() {
+                Some(scope) => palette::scoped(&scope, || cells(window, cx)),
+                None => cells(window, cx),
+            };
+            div().size_full().flex().children(cells)
         }
     }
 
@@ -2604,6 +2656,7 @@ mod tests {
         let (host, cx) = cx.add_window_view(|_, _| TwoSlots {
             main: Arc::new(main.clone()),
             drawer: Arc::new(drawer.clone()),
+            theme: palette::PanelTheme::default(),
         });
         cx.run_until_parked();
         assert_eq!((main_renders.get(), drawer_renders.get()), (1, 1));
@@ -2630,5 +2683,45 @@ mod tests {
         drawer.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         assert_eq!((main_renders.get(), drawer_renders.get()), (6, 2));
+    }
+
+    #[gpui::test]
+    fn a_slot_redraws_under_its_hosts_new_colours(cx: &mut TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let child = cx.update(|cx| {
+            let renders = renders.clone();
+            cx.new(|cx| Counted {
+                renders,
+                focus: cx.focus_handle(),
+            })
+        });
+        let other = cx.update(|cx| {
+            cx.new(|cx| Counted {
+                renders: Rc::new(Cell::new(0)),
+                focus: cx.focus_handle(),
+            })
+        });
+        let (host, cx) = cx.add_window_view(|_, _| TwoSlots {
+            main: Arc::new(child.clone()),
+            drawer: Arc::new(other),
+            theme: palette::PanelTheme::default(),
+        });
+        cx.run_until_parked();
+        assert_eq!(renders.get(), 1);
+
+        // A group's own colours cascade into its children's palette, which nothing notifies.
+        host.update(cx, |host, cx| {
+            host.theme.set_color("accent", Some(gpui::rgb(0x336699)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(renders.get(), 2, "the child drew under the new scope");
+
+        // The next frame rebuilds the cache, and from there the host's redraws leave it alone.
+        for _ in 0..3 {
+            host.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert_eq!(renders.get(), 3);
     }
 }

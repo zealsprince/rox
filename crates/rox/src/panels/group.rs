@@ -208,7 +208,7 @@ impl GroupPanel {
 
     fn cell(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match &self.slots[ix] {
-            Some(child) => composite::menu_routed_slot(child, &self.tab_panel),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, window, cx),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(

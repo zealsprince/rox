@@ -309,7 +309,12 @@ impl SlidePanel {
                         cx,
                     ))
                     .overflow_hidden()
-                    .child(composite::menu_routed_slot(child, &self.tab_panel)),
+                    .child(composite::menu_routed_slot(
+                        child,
+                        &self.tab_panel,
+                        window,
+                        cx,
+                    )),
             )
         });
         let root = root.children(strip);

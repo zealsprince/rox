@@ -167,9 +167,9 @@ impl OverlayPanel {
         cx.notify();
     }
 
-    fn slot_content(&self, ix: usize, cx: &mut Context<Self>) -> Div {
+    fn slot_content(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> Div {
         match &self.slots[ix] {
-            Some(child) => composite::menu_routed_slot(child, &self.tab_panel),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, window, cx),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -249,7 +249,7 @@ impl OverlayPanel {
                         0,
                         cx,
                     ))
-                    .child(self.slot_content(0, cx)),
+                    .child(self.slot_content(0, window, cx)),
             );
 
         let root = if overlay_alpha > 0.001 {
@@ -279,7 +279,7 @@ impl OverlayPanel {
                                 .when(self.slots[1].is_none(), |d| d.bg(palette::bg_root()))
                                 .shadow_md()
                                 .occlude()
-                                .child(self.slot_content(1, cx)),
+                                .child(self.slot_content(1, window, cx)),
                         ),
                     ),
             )

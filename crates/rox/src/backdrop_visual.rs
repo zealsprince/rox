@@ -9,7 +9,7 @@ use gpui::{
     UserTextureId, Window, canvas, div, prelude::*, px,
 };
 
-use rox_core::settings::{self, BackdropVisualConfig, MilkdropColor, Settings};
+use rox_core::settings::{self, BackdropVisualConfig, Settings};
 use rox_design::assets::icons;
 use rox_design::palette;
 use rox_milkdrop::library::Shuffle;
@@ -238,15 +238,6 @@ impl BackdropRotation {
                 config.rotation_folder = Some(folder);
             }
         }
-    }
-}
-
-fn grade_mode(color: MilkdropColor) -> GradeMode {
-    match color {
-        MilkdropColor::Preset => GradeMode::Preset,
-        MilkdropColor::Theme => GradeMode::Theme,
-        MilkdropColor::Palette => GradeMode::Palette,
-        MilkdropColor::Cover => GradeMode::Cover,
     }
 }
 
@@ -781,12 +772,12 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
             }
         }
     }
-    let mode = grade_mode(config.color);
+    let mode = rox_panels::milkdrop::grade_mode(config.tone.colors);
     let seed = player
         .as_ref()
         .and_then(|player| palette::seed(player.entity_id()));
     let texels = step_ramp(visual, mode, seed.as_ref(), now);
-    let ground = step_ground(visual, now);
+    let ground = step_ground(visual, config.tone.ground, now);
     let easing = visual.ramp.easing() || visual.ground.easing();
 
     let Some(target) = visual.targets.get_mut(&id) else {
@@ -900,9 +891,9 @@ fn step_ramp(
     visual.texels.as_ref().map(|(_, texels)| texels.clone())
 }
 
-/// Ember's ground, eased toward the one the theme is heading for.
-fn step_ground(visual: &mut Visual, now: Instant) -> Ground {
-    let target = Ground::of(palette::settled().bg_root);
+/// The ground the setting asks for, eased like the panel's.
+fn step_ground(visual: &mut Visual, ground: settings::MilkdropGround, now: Instant) -> Ground {
+    let target = rox_panels::milkdrop::ground_for(ground);
     visual.ground.aim(target);
 
     let elapsed = visual

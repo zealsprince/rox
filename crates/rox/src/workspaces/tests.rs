@@ -434,6 +434,69 @@ fn the_shipped_cinema_button_switches_to_cinema() {
     }
 }
 
+/// Every Milkdrop panel's config under a node, however deep a drawer or canvas holds it.
+fn milkdrop_configs(node: &serde_json::Value, out: &mut Vec<rox_panels::milkdrop::MilkdropConfig>) {
+    match node {
+        serde_json::Value::Object(map) => {
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some("milkdrop") {
+                let info = map["info"]["panel"].clone();
+                out.push(serde_json::from_value(info).expect("a Milkdrop config reads"));
+            }
+            map.values().for_each(|value| milkdrop_configs(value, out));
+        }
+
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| milkdrop_configs(item, out))
+        }
+
+        _ => {}
+    }
+}
+
+#[test]
+fn a_workspace_saved_with_the_old_milkdrop_color_loads_to_the_same_look() {
+    use rox_core::settings::{LookState, MilkdropColors, MilkdropGround, MilkdropTone};
+
+    let theme = MilkdropTone {
+        colors: MilkdropColors::Preset,
+        ground: MilkdropGround::Theme,
+    };
+
+    // Default as 21b03593 shipped it, with the one `color` field the split replaced.
+    let text = include_str!("../../tests/fixtures/Default-21b03593.json");
+    assert!(
+        text.contains(r#""color": "theme""#),
+        "the fixture carries the old field"
+    );
+    let old: WorkspaceBundle = serde_json::from_str(text).unwrap();
+    let mut panels = Vec::new();
+    for layout in &old.layouts {
+        milkdrop_configs(&layout.dump, &mut panels);
+    }
+    assert!(!panels.is_empty(), "Cinema's Milkdrop panel");
+    assert!(panels.iter().all(|config| config.tone == theme));
+
+    let (shipped, _) = shipped_bundle("(Default)").expect("Default ships");
+    let mut panels = Vec::new();
+    for layout in &shipped.layouts {
+        milkdrop_configs(&layout.dump, &mut panels);
+    }
+    assert!(!panels.is_empty());
+    assert!(
+        panels.iter().all(|config| config.tone == theme),
+        "the shipped Default looks as it did"
+    );
+
+    let look: LookState = serde_json::from_str(include_str!(
+        "../../tests/fixtures/look-1.36.5-default.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        look.bundle.appearance.milkdrop.tone, theme,
+        "the backdrop's look"
+    );
+}
+
 #[test]
 fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
     use rox_canvas::{Anchor, Content, Length};

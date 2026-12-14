@@ -14,7 +14,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use rox_core::settings::{self as core_settings, MilkdropColor};
+use rox_core::settings::{self as core_settings, MilkdropColors, MilkdropGround, MilkdropTone};
 use rox_milkdrop::{
     Command, Engine, EngineOptions, Event, NoteKind, PresetLibrary, Rotation, Status,
 };
@@ -175,7 +175,8 @@ pub struct MilkdropConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_folder: Option<String>,
     pub favorites_only: bool,
-    pub color: MilkdropColor,
+    #[serde(flatten)]
+    pub tone: MilkdropTone,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_frame_rate: bool,
 }
@@ -202,7 +203,7 @@ impl Default for MilkdropConfig {
             tint_strength: TINT_DEFAULT,
             rotation_folder: None,
             favorites_only: false,
-            color: MilkdropColor::default(),
+            tone: MilkdropTone::default(),
             show_frame_rate: false,
         }
     }
@@ -231,7 +232,10 @@ pub fn builtin_presets() -> Vec<(&'static str, MilkdropConfig)> {
                 beat_sensitivity: 2.0,
                 hard_cuts: true,
                 show_controls: false,
-                color: MilkdropColor::Preset,
+                tone: MilkdropTone {
+                    colors: MilkdropColors::Preset,
+                    ground: MilkdropGround::Dark,
+                },
                 tint_strength: 0.0,
                 ..MilkdropConfig::default()
             },
@@ -267,12 +271,20 @@ enum RotationChoice {
     Folder(PathBuf),
 }
 
-fn grade_mode(color: MilkdropColor) -> GradeMode {
-    match color {
-        MilkdropColor::Preset => GradeMode::Preset,
-        MilkdropColor::Theme => GradeMode::Theme,
-        MilkdropColor::Palette => GradeMode::Palette,
-        MilkdropColor::Cover => GradeMode::Cover,
+pub fn grade_mode(colors: MilkdropColors) -> GradeMode {
+    match colors {
+        MilkdropColors::Preset => GradeMode::Preset,
+        MilkdropColors::Palette => GradeMode::Palette,
+        MilkdropColors::Cover => GradeMode::Cover,
+    }
+}
+
+/// The theme's ground is read off the settled palette, as Ember reads it, so a theme flip swaps
+/// it in its own time.
+pub fn ground_for(ground: MilkdropGround) -> Ground {
+    match ground {
+        MilkdropGround::Theme => Ground::of(palette::settled().bg_root),
+        MilkdropGround::Dark => Ground::dark(),
     }
 }
 
@@ -985,7 +997,7 @@ impl MilkdropPanel {
         let settled = palette::settled();
         let seed = palette::seed(self.state.player.entity_id());
         self.ramp.aim(grade::ramp::source(
-            grade_mode(self.config.color),
+            grade_mode(self.config.tone.colors),
             seed.as_ref(),
             palette::art_theming(),
             settled.accent,
@@ -1007,10 +1019,10 @@ impl MilkdropPanel {
         self.texels.as_ref().map(|(_, texels)| texels.clone())
     }
 
-    /// Eases toward the ground the theme is heading for. Read off the settled palette, as Ember
-    /// reads it, so a theme flip swaps the ground in its own time.
+    /// Eases toward the ground the setting asks for, so a theme flip or a switch of Ground both
+    /// cross-fade.
     fn step_ground(&mut self) -> Ground {
-        let target = Ground::of(palette::settled().bg_root);
+        let target = ground_for(self.config.tone.ground);
         self.ground.aim(target);
 
         let elapsed = self.ground_at.elapsed();
@@ -1856,19 +1868,34 @@ impl MilkdropPanel {
             cx,
         );
 
-        let color = panel::choices_shared(
+        let colors = panel::choices_shared(
             &[
-                (rox_i18n::t!("milkdrop-color-preset"), MilkdropColor::Preset),
-                (rox_i18n::t!("milkdrop-color-theme"), MilkdropColor::Theme),
+                (
+                    rox_i18n::t!("milkdrop-color-preset"),
+                    MilkdropColors::Preset,
+                ),
                 (
                     rox_i18n::t!("milkdrop-color-palette"),
-                    MilkdropColor::Palette,
+                    MilkdropColors::Palette,
                 ),
-                (rox_i18n::t!("milkdrop-color-cover"), MilkdropColor::Cover),
+                (rox_i18n::t!("milkdrop-color-cover"), MilkdropColors::Cover),
             ],
-            config.color,
-            |this: &mut Self, color, cx| {
-                this.config.color = color;
+            config.tone.colors,
+            |this: &mut Self, colors, cx| {
+                this.config.tone.colors = colors;
+                cx.notify();
+            },
+            cx,
+        );
+
+        let ground = panel::choices_shared(
+            &[
+                (rox_i18n::t!("milkdrop-ground-theme"), MilkdropGround::Theme),
+                (rox_i18n::t!("milkdrop-ground-dark"), MilkdropGround::Dark),
+            ],
+            config.tone.ground,
+            |this: &mut Self, ground, cx| {
+                this.config.tone.ground = ground;
                 cx.notify();
             },
             cx,
@@ -1927,11 +1954,15 @@ impl MilkdropPanel {
                 )
                 .keyed("milkdrop-fps", &["frame rate", "speed"], fps)
                 .keyed("milkdrop-scale", &["zoom", "size"], scale)
-                .keyed("milkdrop-color", &["palette", "tint", "hue"], color)
-                .when(
-                    matches!(config.color, MilkdropColor::Preset | MilkdropColor::Theme),
-                    |rows| rows.keyed("milkdrop-tint", &["strength", "blend"], tint),
+                .keyed("milkdrop-color", &["palette", "cover", "hue"], colors)
+                .keyed(
+                    "milkdrop-ground",
+                    &["background", "light", "dark", "theme", "print"],
+                    ground,
                 )
+                .when(config.tone.colors == MilkdropColors::Preset, |rows| {
+                    rows.keyed("milkdrop-tint", &["strength", "blend"], tint)
+                })
                 .keyed("milkdrop-idle", &["hold", "fade"], idle)
                 .when(config.fade, |rows| {
                     rows.keyed("milkdrop-fade-duration", &["seconds", "transition"], fade)
@@ -2309,7 +2340,7 @@ impl MilkdropPanel {
         let opacity = self.opacity();
         let show = opacity > 0.0 || fading;
 
-        let grade = Grade::new(grade_mode(self.config.color), ground, ramp.is_some());
+        let grade = Grade::new(grade_mode(self.config.tone.colors), ground, ramp.is_some());
         let look = Look {
             fade: fade::mix(opacity),
             hue: self.tint.hue,

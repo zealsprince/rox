@@ -2649,28 +2649,85 @@ fn the_backdrop_visual_look_lives_in_the_bundle_not_the_machine_file() {
     let config = BackdropVisualConfig {
         enabled: true,
         strength: 0.8,
-        color: MilkdropColor::Cover,
+        tone: MilkdropTone {
+            colors: MilkdropColors::Cover,
+            ground: MilkdropGround::Dark,
+        },
         locked: false,
         ..BackdropVisualConfig::default()
     };
     let machine = serde_json::to_value(&config).expect("serializes");
     assert!(machine.get("enabled").is_none());
     assert!(machine.get("strength").is_none());
-    assert!(machine.get("color").is_none());
+    assert!(machine.get("colors").is_none());
+    assert!(machine.get("ground").is_none());
     assert_eq!(machine["locked"], false);
 
     let look = config.look();
     let bundled = serde_json::to_value(look).expect("serializes");
     assert_eq!(bundled["enabled"], true);
-    assert_eq!(bundled["color"], "cover");
+    assert_eq!(bundled["colors"], "cover");
+    assert_eq!(bundled["ground"], "dark");
+    assert!(bundled.get("color").is_none(), "saving writes the new pair");
 
     let read: BackdropVisualConfig = serde_json::from_value(machine).expect("reads");
     assert!(!read.enabled, "the machine file says nothing about it");
     let merged = read.with_look(&look);
     assert!(merged.enabled);
     assert_eq!(merged.strength, 0.8);
-    assert_eq!(merged.color, MilkdropColor::Cover);
+    assert_eq!(merged.tone, look.tone);
     assert!(!merged.locked, "the machine's own field survives the merge");
+}
+
+#[test]
+fn a_saved_milkdrop_color_loads_as_the_colors_and_ground_that_look_the_same() {
+    let tone = |colors, ground| MilkdropTone { colors, ground };
+    for (word, want) in [
+        ("preset", tone(MilkdropColors::Preset, MilkdropGround::Dark)),
+        ("theme", tone(MilkdropColors::Preset, MilkdropGround::Theme)),
+        (
+            "palette",
+            tone(MilkdropColors::Palette, MilkdropGround::Theme),
+        ),
+        ("cover", tone(MilkdropColors::Cover, MilkdropGround::Theme)),
+    ] {
+        let look: MilkdropLook =
+            serde_json::from_value(serde_json::json!({ "enabled": true, "color": word }))
+                .expect("an old look reads");
+        assert_eq!(look.tone, want, "{word}");
+        assert!(look.enabled, "the fields beside it still read");
+    }
+
+    let nothing: MilkdropLook = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(
+        nothing.tone,
+        tone(MilkdropColors::Preset, MilkdropGround::Theme),
+        "the old default, Theme"
+    );
+
+    let both: MilkdropLook = serde_json::from_value(
+        serde_json::json!({ "color": "preset", "colors": "cover", "ground": "theme" }),
+    )
+    .unwrap();
+    assert_eq!(
+        both.tone,
+        tone(MilkdropColors::Cover, MilkdropGround::Theme),
+        "the new pair wins"
+    );
+
+    let written = serde_json::to_value(MilkdropLook {
+        tone: tone(MilkdropColors::Palette, MilkdropGround::Dark),
+        ..MilkdropLook::default()
+    })
+    .unwrap();
+    assert_eq!(written["colors"], "palette");
+    assert_eq!(written["ground"], "dark");
+    assert!(written.get("color").is_none());
+    let back: MilkdropLook = serde_json::from_value(written).unwrap();
+    assert_eq!(
+        back.tone,
+        tone(MilkdropColors::Palette, MilkdropGround::Dark)
+    );
 }
 
 // No notice checks here: the DataDir notice is once per process and would hush every

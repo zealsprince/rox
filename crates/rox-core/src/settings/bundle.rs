@@ -7,7 +7,7 @@ use rox_package::kind::Kind;
 use rox_viz::signal::Signal;
 
 use super::{
-    Asset, BACKDROP_VISUAL_STRENGTH, ChromeSide, ChromeStyle, Frame, MenubarButtons, MilkdropColor,
+    Asset, BACKDROP_VISUAL_STRENGTH, ChromeSide, ChromeStyle, Frame, MenubarButtons, MilkdropTone,
     NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, lenient,
 };
 
@@ -391,8 +391,9 @@ pub struct MilkdropLook {
     pub enabled: bool,
     /// The pass's alpha over the blurred cover, 0 to 1.
     pub strength: f32,
-    /// How the frame's colours meet the theme.
-    pub color: MilkdropColor,
+    /// What the frame is painted in and laid on.
+    #[serde(flatten)]
+    pub tone: MilkdropTone,
     /// Mirror the frame left to right.
     pub flip_horizontal: bool,
     /// Mirror the frame top to bottom.
@@ -404,7 +405,7 @@ impl Default for MilkdropLook {
         MilkdropLook {
             enabled: false,
             strength: BACKDROP_VISUAL_STRENGTH,
-            color: MilkdropColor::default(),
+            tone: MilkdropTone::default(),
             flip_horizontal: false,
             flip_vertical: false,
         }

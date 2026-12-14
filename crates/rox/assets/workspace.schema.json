@@ -152,7 +152,8 @@
         "milkdrop": {
           "enabled": false,
           "strength": 0.3499999940395355,
-          "color": "theme",
+          "colors": "preset",
+          "ground": "theme",
           "flip_horizontal": false,
           "flip_vertical": false
         },
@@ -936,7 +937,8 @@
           "default": {
             "enabled": false,
             "strength": 0.3499999940395355,
-            "color": "theme",
+            "colors": "preset",
+            "ground": "theme",
             "flip_horizontal": false,
             "flip_vertical": false
           }
@@ -1102,9 +1104,12 @@
           "format": "float",
           "default": 0.3499999940395355
         },
-        "color": {
-          "description": "How the frame's colours meet the theme.",
-          "$ref": "#/$defs/MilkdropColor",
+        "colors": {
+          "$ref": "#/$defs/MilkdropColors",
+          "default": "preset"
+        },
+        "ground": {
+          "$ref": "#/$defs/MilkdropGround",
           "default": "theme"
         },
         "flip_horizontal": {
@@ -1119,18 +1124,13 @@
         }
       }
     },
-    "MilkdropColor": {
-      "description": "How a Milkdrop frame's colours are treated before they reach the screen.",
+    "MilkdropColors": {
+      "description": "What a Milkdrop frame is painted in.",
       "oneOf": [
         {
-          "description": "The preset's own colours, whatever the theme.",
+          "description": "The preset's own colours.",
           "type": "string",
           "const": "preset"
-        },
-        {
-          "description": "The preset's own colours on the theme's background, printed like ink\non a light theme.",
-          "type": "string",
-          "const": "theme"
         },
         {
           "description": "Repainted in the theme's accent and highlight, with the cover's\ncolours under song theming.",
@@ -1141,6 +1141,21 @@
           "description": "Repainted in the playing cover's colours by the share each covers, or\nas Palette while nothing plays.",
           "type": "string",
           "const": "cover"
+        }
+      ]
+    },
+    "MilkdropGround": {
+      "description": "What a Milkdrop frame is laid on.",
+      "oneOf": [
+        {
+          "description": "The theme's background, held dark on a dark theme and printed on\nlike ink on a light one.",
+          "type": "string",
+          "const": "theme"
+        },
+        {
+          "description": "The preset's own dark ground, whatever the theme.",
+          "type": "string",
+          "const": "dark"
         }
       ]
     },

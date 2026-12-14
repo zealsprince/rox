@@ -1588,7 +1588,8 @@
                                                                 "run_focused": false,
                                                                 "tint_strength": 0.35,
                                                                 "favorites_only": false,
-                                                                "color": "theme"
+                                                                "colors": "preset",
+                                                                "ground": "theme"
                                                               }
                                                             }
                                                           }

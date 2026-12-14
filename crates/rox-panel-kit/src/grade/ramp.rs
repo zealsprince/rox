@@ -281,7 +281,7 @@ pub fn source(
     };
 
     match mode {
-        GradeMode::Preset | GradeMode::Theme => None,
+        GradeMode::Preset => None,
         GradeMode::Palette => palette(),
         GradeMode::Cover => seed
             .map(|seed| seed.parts)
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(Ramp::faithful(&[]), None);
         assert_eq!(
             source(
-                GradeMode::Theme,
+                GradeMode::Preset,
                 None,
                 true,
                 gpui::rgb(0xffb300),

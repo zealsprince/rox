@@ -462,15 +462,22 @@ the top. The three window calls it relies on (`register_dynamic_texture`,
 addition to the vendored gpui, on both the blade and DirectX backends.
 
 **The grade.** `crates/rox-panel-kit/src/grade.rs` is shared by the panel and the
-Milkdrop backdrop, and colours the frame by the `color` setting. Preset passes it through.
-Theme lays it on the theme's background: added to it on a dark theme, whose ground keeps
-its hue at no more than 0.25 lightness and 0.06 chroma, and printed like ink on a light
-one, where each channel the light lacks is soaked out of the background. Which of the two
-follows the Ember renderer's rule, read off the palette the theme is heading for: a
-background rox reads as light and at least 0.55 lightness is paper. When song theming
-flips the theme with the cover, the two looks cross-fade over 0.35 seconds. Palette and
-Cover repaint the frame from a ramp (`grade/ramp.rs`) built the way the Ember renderer
-builds its faithful look, and lay the repaint on the same ground. The parts it reads are a cover's pixels clustered in Oklab
+Milkdrop backdrop, and grades the frame by two settings split as the Ember renderer splits
+them: `colors`, what the frame is painted in, and `ground`, what it's laid on. Ground Theme
+lays it on the theme's background: added to it on a dark theme, whose ground keeps its hue
+at no more than 0.25 lightness and 0.06 chroma, and printed like ink on a light one, where
+each channel the light lacks is soaked out of the background. Which of the two follows
+Ember's rule, read off the palette the theme is heading for: a background rox reads as
+light and at least 0.55 lightness is paper. When song theming flips the theme with the
+cover, or Ground is switched, the two looks cross-fade over 0.35 seconds. Ground Dark adds
+the frame to black, which leaves the preset's own dark ground as it is on either theme.
+Ember's Dark lifts a light theme's ground to a neutral grey at 0.25 lightness instead, and
+Milkdrop keeps the raw black so a panel saved under the old Preset colour looks as it did.
+A config saved with the single `color` field loads as the pair that looks the same: Preset
+as Preset on Dark, Theme as Preset on Theme, Palette and Cover as themselves on Theme.
+
+Colors Preset keeps the frame's own colours. Palette and Cover repaint the frame from a
+ramp (`grade/ramp.rs`) built the way Ember builds its faithful look. The parts it reads are a cover's pixels clustered in Oklab
 (`rox_design::cover`, worked out with the seed when the cover is baked) or, for Palette,
 the theme's accent and highlight with the cover's two colours under song theming. Colours
 and greys each get a strip of twelve stops by the share they cover: colours in hue order

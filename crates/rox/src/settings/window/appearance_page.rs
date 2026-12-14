@@ -175,13 +175,23 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn set_backdrop_visual_color(
+    fn set_backdrop_visual_colors(
         &mut self,
-        color: settings::MilkdropColor,
+        colors: settings::MilkdropColors,
         cx: &mut Context<Self>,
     ) {
         let mut config = settings::backdrop_visual();
-        config.color = color;
+        config.tone.colors = colors;
+        self.backdrop_visual_switched(config, cx);
+    }
+
+    fn set_backdrop_visual_ground(
+        &mut self,
+        ground: settings::MilkdropGround,
+        cx: &mut Context<Self>,
+    ) {
+        let mut config = settings::backdrop_visual();
+        config.tone.ground = ground;
         self.backdrop_visual_switched(config, cx);
     }
 
@@ -1312,28 +1322,43 @@ impl SettingsWindow {
                     })
                     .keyed(
                         "settings-appearance-milkdrop-color",
-                        &["milkdrop", "light", "dark", "theme", "palette", "invert"],
+                        &["milkdrop", "palette", "cover", "hue"],
                         panel::choices_shared(
                             &[
                                 (
                                     rox_i18n::t!("milkdrop-color-preset"),
-                                    settings::MilkdropColor::Preset,
-                                ),
-                                (
-                                    rox_i18n::t!("milkdrop-color-theme"),
-                                    settings::MilkdropColor::Theme,
+                                    settings::MilkdropColors::Preset,
                                 ),
                                 (
                                     rox_i18n::t!("milkdrop-color-palette"),
-                                    settings::MilkdropColor::Palette,
+                                    settings::MilkdropColors::Palette,
                                 ),
                                 (
                                     rox_i18n::t!("milkdrop-color-cover"),
-                                    settings::MilkdropColor::Cover,
+                                    settings::MilkdropColors::Cover,
                                 ),
                             ],
-                            config.color,
-                            Self::set_backdrop_visual_color,
+                            config.tone.colors,
+                            Self::set_backdrop_visual_colors,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "settings-appearance-milkdrop-ground",
+                        &["milkdrop", "background", "light", "dark", "theme", "print"],
+                        panel::choices_shared(
+                            &[
+                                (
+                                    rox_i18n::t!("milkdrop-ground-theme"),
+                                    settings::MilkdropGround::Theme,
+                                ),
+                                (
+                                    rox_i18n::t!("milkdrop-ground-dark"),
+                                    settings::MilkdropGround::Dark,
+                                ),
+                            ],
+                            config.tone.ground,
+                            Self::set_backdrop_visual_ground,
                             cx,
                         ),
                     )

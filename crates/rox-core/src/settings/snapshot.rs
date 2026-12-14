@@ -1474,5 +1474,7 @@ mod tests {
         "workspace.json/bundle/version: 1 -> 2",
         "workspace.json/bundle/shaders/0/assets/0/data: \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ\
          AAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\" -> (gone)",
+        // Milkdrop's one colour setting splits into Colors and Ground, both read from it.
+        "workspace.json/bundle/appearance/milkdrop/color: \"theme\" -> (gone)",
     ];
 }

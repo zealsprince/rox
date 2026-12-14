@@ -19,12 +19,11 @@ pub const SLOT_BACK: usize = 8;
 /// The strip of colours a ramp mode paints with, bound beside the frame.
 pub const RAMP_ASSET: &str = "ramp";
 
-/// Mirrors rox-core's on-disk `MilkdropColor` one for one.
+/// Mirrors rox-core's on-disk `MilkdropColors` one for one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GradeMode {
-    Preset,
     #[default]
-    Theme,
+    Preset,
     Palette,
     Cover,
 }
@@ -66,6 +65,15 @@ impl Ground {
             paper: if prints { 1.0 } else { 0.0 },
             sheet: linear(bg),
             back: linear(back),
+        }
+    }
+
+    /// The preset's own ground: no print, and its light added to black, which leaves it as it is.
+    pub const fn dark() -> Ground {
+        Ground {
+            paper: 0.0,
+            sheet: [0.0; 3],
+            back: [0.0; 3],
         }
     }
 
@@ -144,11 +152,11 @@ pub struct Grade {
 }
 
 impl Grade {
-    /// A ramp mode with no ramp to read grades as Theme: the frame's own colours on the ground.
+    /// A ramp mode with no ramp to read keeps the preset's own colours.
     pub fn new(mode: GradeMode, ground: Ground, ramped: bool) -> Grade {
         Grade {
             mode: if mode.ramps() && !ramped {
-                GradeMode::Theme
+                GradeMode::Preset
             } else {
                 mode
             },
@@ -163,9 +171,8 @@ impl Grade {
     pub fn write(&self, signals: &mut [f32; 16]) {
         signals[SLOT_MODE] = match self.mode {
             GradeMode::Preset => 0.0,
-            GradeMode::Theme => 1.0,
-            GradeMode::Palette => 2.0,
-            GradeMode::Cover => 3.0,
+            GradeMode::Palette => 1.0,
+            GradeMode::Cover => 2.0,
         };
         signals[SLOT_SHEET..SLOT_SHEET + 3].copy_from_slice(&self.ground.sheet);
         signals[SLOT_PAPER] = self.ground.paper;
@@ -346,16 +353,13 @@ fn on_ground(lit: vec3<f32>) -> vec3<f32> {
     return mix(glowing, print(light, params.signals[1].xyz), paper);
 }
 
-// Slot 3 is the mode, 4-6 the paper, 7 how far it's printed, 8-10 the dark
+// Slot 3 is the colours, 4-6 the paper, 7 how far it's printed, 8-10 the dark
 // ground; 1 and 2 are the album tint's hue and amount. A ramp mode reads its
 // colours from `ramp`.
 fn grade(rgb: vec3<f32>) -> vec3<f32> {
     let mode = params.signals[0].w;
     let lit = turn_hue(rgb, params.signals[0].y, clamp(params.signals[0].z, 0.0, 1.0));
     if (mode < 0.5) {
-        return lit;
-    }
-    if (mode < 1.5) {
         return on_ground(lit);
     }
     return on_ground(recolour(lit));
@@ -366,7 +370,7 @@ fn grade(rgb: vec3<f32>) -> vec3<f32> {
 mod tests {
     use super::*;
 
-    fn dark() -> Ground {
+    fn night() -> Ground {
         Ground::of(gpui::rgb(0x121212))
     }
 
@@ -378,7 +382,7 @@ mod tests {
         assert_eq!(signals[SLOT_FADE], 0.5, "the fade is the caller's");
         assert_eq!(signals[SLOT_HUE], 0.5);
         assert_eq!(signals[SLOT_TINT], 0.5);
-        assert_eq!(signals[SLOT_MODE], 2.0);
+        assert_eq!(signals[SLOT_MODE], 1.0);
         assert_eq!(signals[SLOT_PAPER], 1.0);
         assert!(signals[SLOT_SHEET] > 0.8 && signals[SLOT_SHEET] < 0.86);
         assert_eq!(signals[SLOT_SHEET], signals[SLOT_SHEET + 1]);
@@ -390,26 +394,25 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_mode_is_the_default_and_the_ramps_drop_the_tint() {
-        assert_eq!(GradeMode::default(), GradeMode::Theme);
-        assert!(Grade::new(GradeMode::Theme, dark(), false).tints());
-        assert!(Grade::new(GradeMode::Preset, dark(), false).tints());
-        assert!(!Grade::new(GradeMode::Palette, dark(), true).tints());
-        assert!(!Grade::new(GradeMode::Cover, dark(), true).tints());
+    fn the_preset_s_own_colours_are_the_default_and_the_ramps_drop_the_tint() {
+        assert_eq!(GradeMode::default(), GradeMode::Preset);
+        assert!(Grade::new(GradeMode::Preset, night(), false).tints());
+        assert!(!Grade::new(GradeMode::Palette, night(), true).tints());
+        assert!(!Grade::new(GradeMode::Cover, night(), true).tints());
     }
 
     #[test]
-    fn a_ramp_mode_with_no_ramp_grades_as_theme() {
+    fn a_ramp_mode_with_no_ramp_keeps_the_preset_s_own_colours() {
         assert_eq!(
-            Grade::new(GradeMode::Cover, dark(), false).mode,
-            GradeMode::Theme
+            Grade::new(GradeMode::Cover, night(), false).mode,
+            GradeMode::Preset
         );
         assert_eq!(
-            Grade::new(GradeMode::Palette, dark(), false).mode,
-            GradeMode::Theme
+            Grade::new(GradeMode::Palette, night(), false).mode,
+            GradeMode::Preset
         );
         assert_eq!(
-            Grade::new(GradeMode::Preset, dark(), false).mode,
+            Grade::new(GradeMode::Preset, night(), false).mode,
             GradeMode::Preset
         );
     }
@@ -420,7 +423,7 @@ mod tests {
         assert_eq!(light.paper, 1.0);
         assert_eq!(light.sheet, linear(gpui::rgb(0xededed)));
 
-        let shipped = dark();
+        let shipped = night();
         assert_eq!(shipped.paper, 0.0);
         for (got, want) in shipped.back.iter().zip(linear(gpui::rgb(0x121212))) {
             assert!((got - want).abs() < 1e-3, "a dark enough ground is kept");
@@ -454,8 +457,8 @@ mod tests {
     fn a_swap_of_grounds_cross_fades_over_ember_s_time_and_the_first_lands_at_once() {
         let light = Ground::of(gpui::rgb(0xf3dde2));
         let mut ease = GroundEase::default();
-        ease.aim(dark());
-        assert_eq!(ease.now(), Some(dark()));
+        ease.aim(night());
+        assert_eq!(ease.now(), Some(night()));
         assert!(!ease.easing());
 
         ease.aim(light);
@@ -470,7 +473,7 @@ mod tests {
         assert_eq!(ease.step(GROUND_EASE.as_secs_f32()), Some(light));
         assert!(!ease.easing());
 
-        ease.aim(dark());
+        ease.aim(night());
         let leaving = ease.step(GROUND_EASE.as_secs_f32() / 2.0).unwrap();
         assert_eq!(
             leaving.sheet, light.sheet,
@@ -480,9 +483,32 @@ mod tests {
     }
 
     #[test]
+    fn the_dark_ground_leaves_the_frame_as_it_is() {
+        let mut signals = [0.5f32; 16];
+        Grade::new(GradeMode::Preset, Ground::dark(), false).write(&mut signals);
+        assert_eq!(signals[SLOT_PAPER], 0.0, "nothing is printed");
+        assert_eq!(
+            &signals[SLOT_BACK..SLOT_BACK + 3],
+            &[0.0; 3],
+            "light over black"
+        );
+    }
+
+    #[test]
+    fn a_change_of_ground_setting_eases_like_a_theme_flip() {
+        let mut ease = GroundEase::default();
+        ease.aim(Ground::of(gpui::rgb(0xededed)));
+        ease.aim(Ground::dark());
+        assert!(ease.easing());
+        let half = ease.step(GROUND_EASE.as_secs_f32() / 2.0).unwrap();
+        assert!(half.paper > 0.0 && half.paper < 1.0);
+        assert_eq!(ease.step(GROUND_EASE.as_secs_f32()).unwrap().paper, 0.0);
+    }
+
+    #[test]
     fn aiming_at_the_same_ground_again_leaves_the_ease_where_it_is() {
         let mut ease = GroundEase::default();
-        ease.aim(dark());
+        ease.aim(night());
         ease.aim(Ground::of(gpui::rgb(0xededed)));
         let part = ease.step(0.1).unwrap();
         ease.aim(Ground::of(gpui::rgb(0xededed)));

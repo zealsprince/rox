@@ -23,7 +23,7 @@ fn builtin_presets_round_trip_through_the_dump() {
         assert_eq!(back.fade, config.fade, "{key}");
         assert_eq!(back.fade_secs, config.fade_secs, "{key}");
         assert_eq!(back.tint_strength, config.tint_strength, "{key}");
-        assert_eq!(back.color, config.color, "{key}");
+        assert_eq!(back.tone, config.tone, "{key}");
         assert!(back.preset.is_none(), "{key}");
         assert!(back.rotation_folder.is_none(), "{key}");
         assert!(!back.locked, "{key}");
@@ -56,7 +56,10 @@ fn tuned() -> MilkdropConfig {
         tint_strength: 0.6,
         rotation_folder: Some("cream/Fractal".to_string()),
         favorites_only: true,
-        color: MilkdropColor::Palette,
+        tone: MilkdropTone {
+            colors: MilkdropColors::Palette,
+            ground: MilkdropGround::Dark,
+        },
         show_frame_rate: true,
     }
 }
@@ -68,7 +71,9 @@ fn config_round_trips_through_a_dump() {
     assert_eq!(dumped["locked"], true, "the dock pin keeps the shared key");
     assert_eq!(dumped["preset_locked"], true, "the preset lock is its own");
 
-    assert_eq!(dumped["color"], "palette");
+    assert_eq!(dumped["colors"], "palette");
+    assert_eq!(dumped["ground"], "dark");
+    assert!(dumped.get("color").is_none(), "saving writes the new pair");
     let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
 
     assert_eq!(read.chrome.title.as_deref(), Some("Wall"));
@@ -92,7 +97,7 @@ fn config_round_trips_through_a_dump() {
     assert_eq!(read.tint_strength, 0.6);
     assert_eq!(read.rotation_folder, config.rotation_folder);
     assert!(read.favorites_only);
-    assert_eq!(read.color, MilkdropColor::Palette);
+    assert_eq!(read.tone, config.tone);
     assert!(read.show_frame_rate);
 }
 
@@ -110,11 +115,19 @@ fn a_dump_without_favorites_or_a_color_reads_as_before() {
     let mut dumped = serde_json::to_value(tuned()).expect("dump");
     let object = dumped.as_object_mut().expect("object");
     object.remove("favorites_only").expect("written");
-    object.remove("color").expect("written");
+    object.remove("colors").expect("written");
+    object.remove("ground").expect("written");
 
     let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
     assert!(!read.favorites_only);
-    assert_eq!(read.color, MilkdropColor::Theme);
+    assert_eq!(
+        read.tone,
+        MilkdropTone {
+            colors: MilkdropColors::Preset,
+            ground: MilkdropGround::Theme,
+        },
+        "the old default, Theme"
+    );
     assert_eq!(read.rotation_folder, tuned().rotation_folder);
 }
 #[test]
@@ -287,21 +300,36 @@ fn the_frame_pass_compiles_with_the_grade_in_scope() {
 }
 
 #[test]
-fn every_saved_color_reads_as_the_mode_it_was_saved_as() {
-    for (word, color, mode) in [
-        ("preset", MilkdropColor::Preset, GradeMode::Preset),
-        ("theme", MilkdropColor::Theme, GradeMode::Theme),
-        ("palette", MilkdropColor::Palette, GradeMode::Palette),
-        ("cover", MilkdropColor::Cover, GradeMode::Cover),
+fn a_saved_color_reads_as_the_colors_and_ground_that_look_the_same() {
+    use MilkdropColors as C;
+    use MilkdropGround as G;
+
+    for (word, colors, ground, mode) in [
+        ("preset", C::Preset, G::Dark, GradeMode::Preset),
+        ("theme", C::Preset, G::Theme, GradeMode::Preset),
+        ("palette", C::Palette, G::Theme, GradeMode::Palette),
+        ("cover", C::Cover, G::Theme, GradeMode::Cover),
     ] {
         let mut dumped = serde_json::to_value(tuned()).expect("dump");
-        dumped["color"] = serde_json::Value::from(word);
+        let object = dumped.as_object_mut().expect("object");
+        object.remove("colors");
+        object.remove("ground");
+        object.insert("color".to_string(), serde_json::Value::from(word));
         let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
 
-        assert_eq!(read.color, color, "{word}");
-        assert_eq!(grade_mode(read.color), mode, "{word}");
-        assert_eq!(mode.ramps(), matches!(word, "palette" | "cover"), "{word}");
+        assert_eq!(read.tone, MilkdropTone { colors, ground }, "{word}");
+        assert_eq!(grade_mode(read.tone.colors), mode, "{word}");
+        assert_eq!(read.fps, 30, "{word}: the fields beside it still read");
     }
+}
+
+#[test]
+fn a_dark_ground_leaves_the_frame_raw_and_a_theme_ground_follows_the_theme() {
+    assert_eq!(ground_for(MilkdropGround::Dark), Ground::dark());
+    assert_eq!(
+        ground_for(MilkdropGround::Theme),
+        Ground::of(palette::settled().bg_root)
+    );
 }
 
 #[test]
@@ -343,7 +371,7 @@ fn a_cover_mode_paints_from_the_covers_parts_and_eases_to_the_next() {
     assert!(!ease.easing());
 
     ease.aim(grade::ramp::source(
-        GradeMode::Theme,
+        GradeMode::Preset,
         Some(&red),
         false,
         accent,
@@ -357,8 +385,8 @@ fn a_cover_mode_paints_from_the_covers_parts_and_eases_to_the_next() {
     );
     assert_eq!(
         grade.mode,
-        GradeMode::Theme,
-        "and a ramp mode without one grades as Theme"
+        GradeMode::Preset,
+        "and a ramp mode without one keeps the preset's own colours"
     );
 }
 

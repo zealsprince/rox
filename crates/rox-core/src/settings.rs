@@ -699,31 +699,95 @@ pub struct BackdropVisualConfig {
     pub locked: bool,
     pub duration_secs: f64,
     #[serde(skip)]
-    pub color: MilkdropColor,
+    pub tone: MilkdropTone,
     pub fade: bool,
     pub fade_secs: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<PathBuf>,
 }
 
-/// How a Milkdrop frame's colours are treated before they reach the screen.
+/// What a Milkdrop frame is painted in.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum MilkdropColor {
-    /// The preset's own colours, whatever the theme.
-    Preset,
-    /// The preset's own colours on the theme's background, printed like ink
-    /// on a light theme.
+pub enum MilkdropColors {
+    /// The preset's own colours.
     #[default]
-    Theme,
+    Preset,
     /// Repainted in the theme's accent and highlight, with the cover's
     /// colours under song theming.
     Palette,
     /// Repainted in the playing cover's colours by the share each covers, or
     /// as Palette while nothing plays.
     Cover,
+}
+
+/// What a Milkdrop frame is laid on.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MilkdropGround {
+    /// The theme's background, held dark on a dark theme and printed on
+    /// like ink on a light one.
+    #[default]
+    Theme,
+    /// The preset's own dark ground, whatever the theme.
+    Dark,
+}
+
+/// A Milkdrop frame's Colors and Ground, flattened into the configs that hold them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct MilkdropTone {
+    pub colors: MilkdropColors,
+    pub ground: MilkdropGround,
+}
+
+/// The one setting saved before Colors and Ground split. It loads as the pair that looks the
+/// same: Preset never touched the ground, and the rest all sat on the theme's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MilkdropColor {
+    Preset,
+    Theme,
+    Palette,
+    Cover,
+}
+
+impl From<MilkdropColor> for MilkdropTone {
+    fn from(color: MilkdropColor) -> MilkdropTone {
+        let (colors, ground) = match color {
+            MilkdropColor::Preset => (MilkdropColors::Preset, MilkdropGround::Dark),
+            MilkdropColor::Theme => (MilkdropColors::Preset, MilkdropGround::Theme),
+            MilkdropColor::Palette => (MilkdropColors::Palette, MilkdropGround::Theme),
+            MilkdropColor::Cover => (MilkdropColors::Cover, MilkdropGround::Theme),
+        };
+        MilkdropTone { colors, ground }
+    }
+}
+
+impl<'de> Deserialize<'de> for MilkdropTone {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default)]
+            colors: Option<MilkdropColors>,
+            #[serde(default)]
+            ground: Option<MilkdropGround>,
+            #[serde(default)]
+            color: Option<MilkdropColor>,
+        }
+
+        // The new pair wins over a saved `color` where both are there.
+        let saved = Saved::deserialize(deserializer)?;
+        let old = saved.color.map(MilkdropTone::from).unwrap_or_default();
+        Ok(MilkdropTone {
+            colors: saved.colors.unwrap_or(old.colors),
+            ground: saved.ground.unwrap_or(old.ground),
+        })
+    }
 }
 
 pub const BACKDROP_VISUAL_DURATION: f64 = 30.0;
@@ -762,7 +826,7 @@ impl Default for BackdropVisualConfig {
             favorites_only: false,
             locked: true,
             duration_secs: BACKDROP_VISUAL_DURATION,
-            color: MilkdropColor::default(),
+            tone: MilkdropTone::default(),
             fade: true,
             fade_secs: BACKDROP_VISUAL_FADE_SECS,
             preset: None,
@@ -774,7 +838,7 @@ impl BackdropVisualConfig {
     pub fn with_look(mut self, look: &MilkdropLook) -> BackdropVisualConfig {
         self.enabled = look.enabled;
         self.strength = look.strength;
-        self.color = look.color;
+        self.tone = look.tone;
         self.flip_horizontal = look.flip_horizontal;
         self.flip_vertical = look.flip_vertical;
         self.clamped()
@@ -784,7 +848,7 @@ impl BackdropVisualConfig {
         MilkdropLook {
             enabled: self.enabled,
             strength: self.strength,
-            color: self.color,
+            tone: self.tone,
             flip_horizontal: self.flip_horizontal,
             flip_vertical: self.flip_vertical,
         }

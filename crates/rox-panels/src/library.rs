@@ -2884,6 +2884,54 @@ impl LibraryPanel {
         cx.notify();
     }
 
+    /// Selects the rows showing `ids` and scrolls to the first, or to the folded head that
+    /// hides them. False when the list shows none of them.
+    pub fn reveal_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) -> bool {
+        let wanted: HashSet<i64> = ids.iter().copied().collect();
+        let (shown, hidden) = {
+            let delegate = self.table.read(cx).delegate();
+            let Some(projection) = delegate.projection(cx) else {
+                return false;
+            };
+
+            let shown: HashSet<usize> = (0..delegate.view.len())
+                .filter(|&ix| {
+                    delegate
+                        .track_at(ix)
+                        .is_some_and(|row| wanted.contains(&projection.db_id[row as usize]))
+                })
+                .collect();
+            let hidden = ids
+                .first()
+                .and_then(|&id| delegate.hidden_group(id, projection))
+                .and_then(|g| delegate.head_index(g));
+            (shown, hidden)
+        };
+
+        let Some(first) = shown.iter().min().copied() else {
+            return match hidden {
+                Some(head) => {
+                    self.set_cursor(head, false, cx);
+                    true
+                }
+                None => false,
+            };
+        };
+
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            delegate.cursor = Some(first);
+            delegate.anchor = Some(first);
+            delegate.selected = shown;
+            delegate.sel_gen += 1;
+            table.delegate().publish_selection(cx);
+            table.scroll_to_row(first, cx);
+            cx.notify();
+        });
+        cx.notify();
+        true
+    }
+
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let target = {
             let delegate = self.table.read(cx).delegate();

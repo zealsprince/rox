@@ -12,6 +12,7 @@ pub mod openers;
 pub mod order;
 pub mod panel;
 pub mod panel_settings;
+pub mod pin;
 pub mod plugin_actions;
 pub mod plugin_library;
 pub mod position_bound;

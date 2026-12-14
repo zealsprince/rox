@@ -944,7 +944,7 @@ fn held_in(panel: &Arc<dyn PanelView>, cx: &App) -> Vec<Arc<dyn PanelView>> {
 }
 
 /// A Group and an Overlay draw every child, so only the arrangements that hide some move.
-fn reveal(
+pub(crate) fn reveal(
     host: &Arc<dyn PanelView>,
     child: &Arc<dyn PanelView>,
     window: &mut Window,

@@ -1,6 +1,7 @@
 //! The view commands, and how they find the Navigation they act on. A window can hold several:
-//! a key goes to the one last focused or used, a mouse button to the one under the pointer, and
-//! `show_view` to whichever holds a view by that name, the last used first.
+//! a key goes to the one last focused or used, a mouse button to the one under the pointer,
+//! `show_view` to whichever holds a view by that name, the last used first, and a pin to the
+//! last used one with a Pinned block.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -206,8 +207,9 @@ pub(crate) fn view_names(window: &Window, cx: &App, here: Option<&Here>) -> Vec<
 
 // ── Which Navigation a key reaches ──
 
+/// Each window's Navigations by when they were last used, the latest first.
 #[derive(Default)]
-struct LastUsed(HashMap<AnyWindowHandle, WeakEntity<NavigationPanel>>);
+struct LastUsed(HashMap<AnyWindowHandle, Vec<WeakEntity<NavigationPanel>>>);
 
 impl Global for LastUsed {}
 
@@ -218,14 +220,20 @@ pub(crate) fn note_used(nav: &Entity<NavigationPanel>, window: &Window, cx: &mut
     let held = cx
         .try_global::<LastUsed>()
         .and_then(|used| used.0.get(&handle))
+        .and_then(|recent| recent.first())
         .is_some_and(|weak| weak.entity_id() == id);
     if held {
         return;
     }
 
     let used = &mut cx.default_global::<LastUsed>().0;
-    used.retain(|_, weak| weak.upgrade().is_some());
-    used.insert(handle, nav.downgrade());
+    used.retain(|_, recent| {
+        recent.retain(|weak| weak.upgrade().is_some());
+        !recent.is_empty()
+    });
+    let recent = used.entry(handle).or_default();
+    recent.retain(|weak| weak.entity_id() != id);
+    recent.insert(0, nav.downgrade());
 }
 
 /// The last used of `navs`. One closed since, though Undo keeps it alive, isn't among them.
@@ -237,10 +245,40 @@ fn last_used(
     let weak = cx
         .try_global::<LastUsed>()?
         .0
-        .get(&window.window_handle())?;
+        .get(&window.window_handle())?
+        .first()?;
     navs.iter()
         .find(|nav| nav.entity_id() == weak.entity_id())
         .cloned()
+}
+
+/// `navs` with the most recently used first, then the ones never used in dock order.
+fn by_use(
+    navs: Vec<Entity<NavigationPanel>>,
+    window: &Window,
+    cx: &App,
+) -> Vec<Entity<NavigationPanel>> {
+    let recent: Vec<EntityId> = cx
+        .try_global::<LastUsed>()
+        .and_then(|used| used.0.get(&window.window_handle()))
+        .map(|recent| recent.iter().map(|weak| weak.entity_id()).collect())
+        .unwrap_or_default();
+
+    let mut navs = navs;
+    navs.sort_by_key(|nav| {
+        recent
+            .iter()
+            .position(|id| *id == nav.entity_id())
+            .unwrap_or(usize::MAX)
+    });
+    navs
+}
+
+/// Where "Pin to Navigation" pins: the last used Navigation with a Pinned block.
+pub(crate) fn pin_target(window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
+    by_use(in_window(window, cx, None), window, cx)
+        .into_iter()
+        .find(|nav| nav.read(cx).deck.config.has_block(super::Block::Pins))
 }
 
 // ── Telling buttons a view changed ──

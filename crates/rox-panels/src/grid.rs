@@ -23,6 +23,7 @@ use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SortKey};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_api::pin::Pin;
 use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -746,6 +747,32 @@ impl GridPanel {
         let library = self.state.library.read(cx);
         let projection = library.projection()?;
         Some(projection.resolve(row).artist.to_string())
+    }
+
+    /// The album artist, empty for an album with none, and the title of the album at `ix`.
+    fn cell_album(&self, ix: usize, cx: &App) -> Option<(String, String)> {
+        let cell = self.cells.get(ix)?;
+        let row = *self.view.get(cell.start)?;
+        let library = self.state.library.read(cx);
+        let view = library.projection()?.resolve(row);
+        Some((view.album_artist.to_string(), view.album.to_string()))
+    }
+
+    /// Selects the album by `artist` called `title` and scrolls to it, as a click on its tile
+    /// would. False when the grid doesn't show it.
+    pub fn reveal_album(&mut self, artist: &str, title: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = (0..self.cells.len()).find(|&ix| {
+            self.cell_album(ix, cx)
+                .is_some_and(|(a, t)| a == artist && t == title)
+        }) else {
+            return false;
+        };
+
+        self.core.select_only(ix);
+        self.publish_selection(cx);
+        self.core.scroll_to_cell(ix, self.lanes(), cx);
+        cx.notify();
+        true
     }
 
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
@@ -2001,6 +2028,20 @@ impl GridPanel {
                                         }),
                                 )
                             }
+                            None => menu,
+                        };
+                        let album = this
+                            .read(cx)
+                            .cell_album(ix, cx)
+                            .filter(|_| single_tile)
+                            .filter(|(_, title)| !title.is_empty());
+                        let menu = match album {
+                            Some((artist, title)) => rox_panel_api::openers::pin_item(
+                                menu.separator(),
+                                Pin::Album { artist, title },
+                                window,
+                                cx,
+                            ),
                             None => menu,
                         };
                         this.update(cx, |this, cx| {

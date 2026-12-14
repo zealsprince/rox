@@ -1,6 +1,6 @@
 # ADR 42: Navigation, an arrangement that switches views from a strip
 
-**Status:** Decided 2026-12-13; pins and subjects not built
+**Status:** Decided 2026-12-13; subjects not built
 
 Decision: a look that switches between whole views, the way a music app's sidebar or a row
 of text tabs does, is built from one arrangement, `navigation`, titled Navigation. It
@@ -66,3 +66,16 @@ fold again on the next draw, so there the click floats the end panel beside the 
 the unfolded rail's width until a press outside it or Escape. The alternatives were
 leaving the click inert, which strands the panel until the window widens, and overriding
 the width fold until the next resize, which fights the author's Fold Below.
+
+**Amended 2026-12-14: a pin opens in the views its Navigation holds.** Pages and the
+subject come after 2.0, and Andrew's call was that clicking an album or playlist "opens it
+in the existing library views". A pin is saved in the Navigation's `pins` and names a playlist by id, an
+album by album artist and title, or an artist by name. A click shows the view holding a
+panel that fits the kind and opens the item through that panel: the Playlists panel opens
+the playlist, an album grid or a library list selects the album, and an artist grid
+selects the artist. The artist grid's tile click also filters every view sharing the query
+by the artist, and the pin leaves that filter alone, since it would outlast the visit. A
+pin whose item the library no longer holds stays on the strip, faded, until it's removed.
+The alternatives were opening through the shared query, which changes what every view
+beside it shows, and dropping a missing pin without a word, which leaves the user no way to
+tell it from one they removed.

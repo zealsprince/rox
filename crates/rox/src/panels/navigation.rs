@@ -5,11 +5,13 @@
 //! entries, and an end slot holds one more panel at the strip's far end.
 //!
 //! A view's name is its key: the strip, and any caller that switches views, refer to it by
-//! name, so reordering the children never breaks a reference. Commands, pins and subjects live
+//! name, so reordering the children never breaks a reference. Commands and subjects live
 //! outside this module. They reach it through [`NavigationPanel::show_view`],
-//! [`NavigationPanel::toggle_fold`] and [`NavigationEvent`].
+//! [`NavigationPanel::toggle_fold`] and [`NavigationEvent`]. A heading can carry a block, the
+//! user's pins or every playlist, drawn by [`pins`].
 
 mod history;
+pub mod pins;
 pub mod steer;
 
 use std::cell::Cell;
@@ -36,6 +38,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::composite::{self, Slot};
 use crate::panel_catalog as catalog;
 use crate::workspace::Workspace;
+use pins::{AddAction, Block, Pin};
 use rox_core::settings;
 use rox_design::assets::icons;
 use rox_design::palette::{self, LetterCase, deferred};
@@ -183,12 +186,49 @@ impl NavView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StripEntry {
-    View { view: String },
-    Heading { heading: String },
-    Divider { divider: bool },
+    View {
+        view: String,
+    },
+    Heading {
+        heading: String,
+        /// What the heading's + makes.
+        #[serde(
+            default,
+            deserialize_with = "pins::lenient_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        add: Option<AddAction>,
+        /// The list drawn under the heading.
+        #[serde(
+            default,
+            deserialize_with = "pins::lenient_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        block: Option<Block>,
+    },
+    Divider {
+        divider: bool,
+    },
 }
 
 impl StripEntry {
+    pub fn heading(label: impl Into<String>) -> Self {
+        StripEntry::Heading {
+            heading: label.into(),
+            add: None,
+            block: None,
+        }
+    }
+
+    /// A heading named for `block`, its + making a playlist.
+    pub fn block(block: Block) -> Self {
+        StripEntry::Heading {
+            heading: block.title().to_string(),
+            add: Some(AddAction::Playlist),
+            block: Some(block),
+        }
+    }
+
     fn names(&self, name: &str) -> bool {
         matches!(self, StripEntry::View { view } if view == name)
     }
@@ -226,6 +266,9 @@ pub struct NavigationConfig {
     pub views: Vec<NavView>,
     #[serde(deserialize_with = "lenient")]
     pub strip: Vec<StripEntry>,
+    /// What a Pinned block lists, in order. A pin whose target is gone stays, marked.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
 }
 
 impl Default for NavigationConfig {
@@ -245,6 +288,7 @@ impl Default for NavigationConfig {
             active: 0,
             views: Vec::new(),
             strip: Vec::new(),
+            pins: Vec::new(),
         }
     }
 }
@@ -403,6 +447,34 @@ impl NavigationConfig {
         };
         view.strip = shown;
         self.normalize();
+    }
+
+    pub fn has_block(&self, block: Block) -> bool {
+        self.strip
+            .iter()
+            .any(|entry| matches!(entry, StripEntry::Heading { block: Some(b), .. } if *b == block))
+    }
+
+    /// Adds `pin` at the end. False when it's pinned already.
+    pub fn pin(&mut self, pin: Pin) -> bool {
+        if self.pins.contains(&pin) {
+            return false;
+        }
+        self.pins.push(pin);
+        true
+    }
+
+    pub fn unpin(&mut self, pin: &Pin) -> bool {
+        let before = self.pins.len();
+        self.pins.retain(|kept| kept != pin);
+        self.pins.len() != before
+    }
+
+    pub fn move_pin(&mut self, at: usize, up: bool) {
+        let other = if up { at.wrapping_sub(1) } else { at + 1 };
+        if at < self.pins.len() && other < self.pins.len() {
+            self.pins.swap(at, other);
+        }
     }
 
     fn end_extent(&self, along: Pixels) -> Pixels {
@@ -735,7 +807,9 @@ struct Counts {
 #[derive(Clone)]
 enum Row {
     View(usize),
-    Heading(usize, SharedString),
+    Heading(usize, SharedString, Option<AddAction>),
+    /// The list a heading carries, drawn under it on a rail.
+    Block(Block),
     Divider(usize),
 }
 
@@ -777,7 +851,9 @@ pub struct NavigationPanel {
     focus_end: bool,
     /// Where the end slot's icon drew, in window coordinates, for the flyout to sit beside.
     end_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    shelf: pins::Shelf,
     _library: Subscription,
+    _thumbs: Subscription,
 }
 
 impl NavigationPanel {
@@ -804,15 +880,21 @@ impl NavigationPanel {
                 if matches!(event, LibraryEvent::PlaylistsChanged | LibraryEvent::Opened) {
                     this.playlists = None;
                 }
+                let blocks = this.shelf.on_library(event) && this.blocks_shown();
                 if matches!(
                     event,
                     LibraryEvent::Updated | LibraryEvent::Opened | LibraryEvent::PlaylistsChanged
-                ) && this.counts_shown()
+                ) && (this.counts_shown() || blocks)
                 {
                     cx.notify();
                 }
             },
         );
+        let _thumbs = cx.observe(&state.thumbs, |this: &mut Self, _, cx| {
+            if this.blocks_shown() {
+                cx.notify();
+            }
+        });
         NavigationPanel {
             state,
             workspace,
@@ -834,7 +916,9 @@ impl NavigationPanel {
             end_flyout: false,
             focus_end: false,
             end_at: Rc::new(Cell::new(None)),
+            shelf: pins::Shelf::default(),
             _library,
+            _thumbs,
         }
     }
 
@@ -1035,18 +1119,24 @@ impl NavigationPanel {
 
     fn rows(&self) -> Vec<Row> {
         let config = &self.deck.config;
-        config
-            .strip
-            .iter()
-            .enumerate()
-            .filter_map(|(at, entry)| match entry {
-                StripEntry::View { view } => config.view_index(view).map(Row::View),
-                StripEntry::Heading { heading } => {
-                    Some(Row::Heading(at, SharedString::from(heading.clone())))
+        let mut rows = Vec::new();
+        for (at, entry) in config.strip.iter().enumerate() {
+            match entry {
+                StripEntry::View { view } => rows.extend(config.view_index(view).map(Row::View)),
+
+                StripEntry::Heading {
+                    heading,
+                    add,
+                    block,
+                } => {
+                    rows.push(Row::Heading(at, SharedString::from(heading.clone()), *add));
+                    rows.extend(block.map(Row::Block));
                 }
-                StripEntry::Divider { .. } => Some(Row::Divider(at)),
-            })
-            .collect()
+
+                StripEntry::Divider { .. } => rows.push(Row::Divider(at)),
+            }
+        }
+        rows
     }
 
     fn on_key(
@@ -1454,7 +1544,7 @@ impl NavigationPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            Row::Heading(at, label) => {
+            Row::Heading(at, label, add) => {
                 let at = *at;
                 let body = if folded {
                     div()
@@ -1469,14 +1559,25 @@ impl NavigationPanel {
                         .pt(tokens::SPACE_SM)
                         .px(tokens::SPACE_SM)
                         .flex()
+                        .flex_row()
                         .items_end()
+                        .gap(tokens::SPACE_XS)
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette::text_muted())
-                        .child(div().truncate().child(label.to_uppercase()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(label.to_uppercase()),
+                        )
+                        .children(add.map(|add| self.add_button(at, add)))
                 };
                 self.with_menu(("navigation-heading", at), body, EntryMenu::Heading(at), cx)
             }
+
+            Row::Block(block) => self.block(*block, folded, cx),
 
             Row::Divider(at) => {
                 let at = *at;
@@ -1592,7 +1693,8 @@ impl NavigationPanel {
 
     fn tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let edge = self.deck.config.edge;
-        let rows = self.rows();
+        let mut rows = self.rows();
+        rows.retain(|row| !matches!(row, Row::Block(_)));
         let end_w = self.end_width(cx);
         let (pad_l, pad_r) = self.chrome_pad();
 
@@ -1622,8 +1724,8 @@ impl NavigationPanel {
                     let line = window.text_system().shape_line(text, size, &[run], None);
                     f32::from(line.width) + TAB_PAD * 2.
                 }
-                Row::Heading(_, label) => label.len() as f32 * 7. + TAB_PAD * 2.,
-                Row::Divider(_) => 1.,
+                Row::Heading(_, label, _) => label.len() as f32 * 7. + TAB_PAD * 2.,
+                Row::Divider(_) | Row::Block(_) => 1.,
             })
             .collect();
         let steps = self.steps_shown();
@@ -1752,7 +1854,9 @@ impl NavigationPanel {
 
     fn tab(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match row {
-            Row::Heading(at, label) => {
+            Row::Block(_) => div().into_any_element(),
+
+            Row::Heading(at, label, _) => {
                 let body = div()
                     .flex_none()
                     .px(px(TAB_PAD))
@@ -2233,7 +2337,7 @@ impl NavigationPanel {
                     .iter()
                     .enumerate()
                     .filter_map(|(at, entry)| match entry {
-                        StripEntry::Heading { heading } => {
+                        StripEntry::Heading { heading, .. } => {
                             Some(Field::Heading(at, heading.clone()))
                         }
                         _ => None,
@@ -2301,7 +2405,7 @@ impl NavigationPanel {
                 }
                 let at = *at;
                 self.edit(cx, |config| {
-                    if let Some(StripEntry::Heading { heading }) = config.strip.get_mut(at) {
+                    if let Some(StripEntry::Heading { heading, .. }) = config.strip.get_mut(at) {
                         *heading = typed;
                     }
                 });
@@ -2320,13 +2424,16 @@ impl NavigationPanel {
             .iter()
             .map(|child| composite::kind_label(child.panel_name(cx)))
             .collect();
-        let headings: Vec<usize> = self
+        let headings: Vec<(usize, Option<Block>, Option<AddAction>)> = self
             .deck
             .config
             .strip
             .iter()
             .enumerate()
-            .filter_map(|(at, entry)| matches!(entry, StripEntry::Heading { .. }).then_some(at))
+            .filter_map(|(at, entry)| match entry {
+                StripEntry::Heading { block, add, .. } => Some((at, *block, *add)),
+                _ => None,
+            })
             .collect();
         let count_options = count_options();
         let icons: Vec<&'static str> = (0..views.len()).map(|ix| self.icon_of(ix, cx)).collect();
@@ -2389,17 +2496,57 @@ impl NavigationPanel {
                         .child(div().flex_none().child(shown));
                     rows = rows.row(kinds[ix].clone(), None, control);
                 }
-                for (n, at) in headings.iter().enumerate() {
+                for (n, &(at, block, add)) in headings.iter().enumerate() {
                     let Some(input) = inputs.get(views.len() + n).cloned() else {
                         continue;
                     };
+                    let block = picker(
+                        "navigation-heading-block",
+                        block,
+                        block_options(),
+                        false,
+                        move |this: &mut Self, block, cx| {
+                            this.edit(cx, |config| {
+                                if let Some(StripEntry::Heading { block: kept, .. }) =
+                                    config.strip.get_mut(at)
+                                {
+                                    *kept = block;
+                                }
+                            });
+                        },
+                        cx,
+                    );
+                    let plus = panel::toggle(
+                        add.is_some(),
+                        move |this: &mut Self, on, cx| {
+                            this.edit(cx, |config| {
+                                if let Some(StripEntry::Heading { add, .. }) =
+                                    config.strip.get_mut(at)
+                                {
+                                    *add = on.then_some(AddAction::Playlist);
+                                }
+                            });
+                        },
+                        cx,
+                    );
+                    let control = div()
+                        .id(("navigation-heading-field", at))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(140.))
+                                .child(Input::new(&input).small()),
+                        )
+                        .child(div().flex_none().child(block))
+                        .child(div().flex_none().child(plus));
                     rows = rows.row(
                         rox_i18n::t!("navigation-heading"),
-                        None,
-                        div()
-                            .id(("navigation-heading-field", *at))
-                            .w(px(140.))
-                            .child(Input::new(&input).small()),
+                        Some(rox_i18n::t!("navigation-heading-row")),
+                        control,
                     );
                 }
                 rows
@@ -2407,6 +2554,14 @@ impl NavigationPanel {
         )
         .named("navigation-views")
     }
+}
+
+fn block_options() -> Vec<(Option<Block>, SharedString)> {
+    vec![
+        (None, rox_i18n::t!("navigation-count-none")),
+        (Some(Block::Pins), Block::Pins.title()),
+        (Some(Block::Playlists), Block::Playlists.title()),
+    ]
 }
 
 fn count_options() -> Vec<(Option<CountSource>, SharedString)> {
@@ -2639,8 +2794,12 @@ fn strip_menu(
     let Some(this) = weak.upgrade() else {
         return menu;
     };
-    let (hidden, has_end) = {
+    let (hidden, has_end, absent) = {
         let this = this.read(cx);
+        let absent: Vec<Block> = [Block::Pins, Block::Playlists]
+            .into_iter()
+            .filter(|block| !this.deck.config.has_block(*block))
+            .collect();
         let hidden: Vec<(usize, String)> = this
             .deck
             .config
@@ -2650,7 +2809,7 @@ fn strip_menu(
             .filter(|(_, view)| !view.strip)
             .map(|(ix, view)| (ix, view.name.clone()))
             .collect();
-        (hidden, this.deck.end.is_some())
+        (hidden, this.deck.end.is_some(), absent)
     };
 
     let heading = weak.clone();
@@ -2664,9 +2823,7 @@ fn strip_menu(
                     if let Some(this) = heading.upgrade() {
                         let label = rox_i18n::t!("navigation-heading").to_string();
                         this.update(cx, |this, cx| {
-                            this.edit(cx, |config| {
-                                config.strip.push(StripEntry::Heading { heading: label })
-                            })
+                            this.edit(cx, |config| config.strip.push(StripEntry::heading(label)))
                         });
                     }
                 }),
@@ -2684,6 +2841,25 @@ fn strip_menu(
                     }
                 }),
         );
+
+    for block in absent {
+        let (label, icon) = match block {
+            Block::Pins => (rox_i18n::t!("navigation-add-pins"), icons::PIN),
+            Block::Playlists => (rox_i18n::t!("navigation-add-playlists"), icons::LIST_MUSIC),
+        };
+        let adding = weak.clone();
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .icon(Icon::default().path(icon))
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = adding.upgrade() {
+                        this.update(cx, |this, cx| {
+                            this.edit(cx, |config| config.strip.push(StripEntry::block(block)))
+                        });
+                    }
+                }),
+        );
+    }
 
     if !hidden.is_empty() {
         let shown = weak.clone();
@@ -3210,7 +3386,14 @@ mod tests {
     fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let cx = cx.add_empty_window();
         cx.update(|_, cx| {
-            for name in ["library", "album grid", "search", "queue"] {
+            for name in [
+                "library",
+                "album grid",
+                "artist grid",
+                "playlists",
+                "search",
+                "queue",
+            ] {
                 register_panel(cx, name, move |_, _, info, _, cx| {
                     Box::new(cx.new(|cx| Leaf {
                         name,
@@ -3519,6 +3702,158 @@ mod tests {
         });
     }
 
+    /// `saved` with a Pinned block and a Playlists block, and three pins.
+    fn with_pins() -> Value {
+        let mut dump = saved();
+        let panel = &mut dump["info"]["panel"];
+        panel["strip"].as_array_mut().unwrap().extend([
+            json!({ "heading": "Pinned", "add": "playlist", "block": "pins" }),
+            json!({ "heading": "Playlists", "block": "playlists" }),
+        ]);
+        panel["pins"] = json!([
+            { "playlist": 12 },
+            { "album": { "artist": "Claude Debussy", "title": "Suite bergamasque" } },
+            { "artist": "Erik Satie" }
+        ]);
+        dump
+    }
+
+    #[gpui::test]
+    fn pins_and_blocks_round_trip_in_the_config(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let deck = deck_from(&with_pins(), window, cx);
+            assert_eq!(
+                deck.config.pins,
+                [
+                    Pin::Playlist(12),
+                    Pin::Album {
+                        artist: "Claude Debussy".into(),
+                        title: "Suite bergamasque".into(),
+                    },
+                    Pin::Artist("Erik Satie".into()),
+                ]
+            );
+            assert!(deck.config.has_block(Block::Pins));
+            assert!(deck.config.has_block(Block::Playlists));
+            assert_eq!(dumped(&deck, cx), with_pins());
+        });
+    }
+
+    #[gpui::test]
+    fn a_config_without_pins_saves_byte_identical(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let deck = deck_from(&saved(), window, cx);
+            assert_eq!(
+                serde_json::to_string(&dumped(&deck, cx)).unwrap(),
+                serde_json::to_string(&saved()).unwrap(),
+                "no pins key, and headings without blocks write no block keys"
+            );
+        });
+    }
+
+    #[test]
+    fn a_pin_goes_on_once_and_comes_off() {
+        let mut config = NavigationConfig::default();
+        let album = Pin::Album {
+            artist: String::new(),
+            title: "Untitled".into(),
+        };
+        assert!(config.pin(Pin::Playlist(3)));
+        assert!(config.pin(album.clone()));
+        assert!(!config.pin(Pin::Playlist(3)), "pinned already");
+        assert_eq!(config.pins, [Pin::Playlist(3), album.clone()]);
+
+        config.move_pin(1, true);
+        assert_eq!(config.pins, [album.clone(), Pin::Playlist(3)]);
+        config.move_pin(0, true);
+        assert_eq!(config.pins[0], album, "the first can't go higher");
+
+        assert!(config.unpin(&album));
+        assert!(!config.unpin(&album), "gone already");
+        assert_eq!(config.pins, [Pin::Playlist(3)]);
+    }
+
+    #[test]
+    fn unknown_blocks_and_pins_drop_alone() {
+        let config: NavigationConfig = serde_json::from_value(json!({
+            "strip": [
+                { "heading": "Later", "block": "stations", "add": "folder" },
+                { "heading": "Pinned", "block": "pins" }
+            ],
+            "pins": [{ "playlist": 1 }, { "station": 3 }, { "artist": "Erik Satie" }],
+        }))
+        .unwrap();
+
+        assert_eq!(
+            config.strip,
+            [
+                StripEntry::heading("Later"),
+                StripEntry::Heading {
+                    heading: "Pinned".into(),
+                    add: None,
+                    block: Some(Block::Pins),
+                },
+            ],
+            "the heading stays without what it couldn't read"
+        );
+        assert_eq!(
+            config.pins,
+            [Pin::Playlist(1), Pin::Artist("Erik Satie".into())]
+        );
+    }
+
+    #[gpui::test]
+    fn a_pin_click_finds_the_view_for_its_kind(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        let dump = json!({
+            "panel_name": "navigation",
+            "children": [
+                leaf_dump("library"),
+                leaf_dump("playlists"),
+                leaf_dump("artist grid"),
+                leaf_dump("album grid"),
+                leaf_dump("queue"),
+            ],
+            "info": { "panel": { "active": 0 } }
+        });
+        cx.update(|window, cx| {
+            let deck = deck_from(&dump, window, cx);
+            let find = |pin: &Pin, active: usize| {
+                pins::holder(deck.views(), active, pins::kinds(pin), cx).map(|(ix, path)| {
+                    assert_eq!(path.len(), 1, "a view that is the panel is the whole way");
+                    ix
+                })
+            };
+            let album = Pin::Album {
+                artist: "Claude Debussy".into(),
+                title: "Suite bergamasque".into(),
+            };
+
+            assert_eq!(find(&Pin::Playlist(1), 0), Some(1));
+            assert_eq!(find(&Pin::Artist("Erik Satie".into()), 0), Some(2));
+            assert_eq!(
+                find(&album, 0),
+                Some(3),
+                "an album grid over the library, though the library shows"
+            );
+            assert_eq!(find(&album, 4), Some(3));
+
+            let views = &deck.views()[..3];
+            assert_eq!(
+                pins::holder(views, 0, pins::kinds(&album), cx).map(|(ix, _)| ix),
+                Some(0),
+                "the library when no view holds an album grid"
+            );
+            let views = &deck.views()[4..];
+            assert!(
+                pins::holder(views, 0, pins::kinds(&Pin::Playlist(1)), cx).is_none(),
+                "no view fits"
+            );
+        });
+    }
+
     #[test]
     fn next_and_previous_go_round_the_strip() {
         let order = [0, 1, 3];
@@ -3623,12 +3958,7 @@ mod tests {
         let mut config = NavigationConfig::default();
         config.insert_view(0, NavView::named("Home"), None);
         config.insert_view(1, NavView::named("Search"), None);
-        config.strip.insert(
-            0,
-            StripEntry::Heading {
-                heading: "Go".into(),
-            },
-        );
+        config.strip.insert(0, StripEntry::heading("Go"));
 
         assert!(config.rename_view(0, "Start"));
         assert_eq!(

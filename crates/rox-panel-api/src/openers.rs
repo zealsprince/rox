@@ -16,6 +16,7 @@ use rox_services::plugins::Target;
 
 use crate::panel::AppState;
 use crate::panel::shader::edit::ShaderEditTarget;
+use crate::pin::Pin;
 use crate::preset_browser::PresetHost;
 
 pub type Rebuilt = Box<dyn FnOnce(Arc<dyn PanelView>, &mut App)>;
@@ -90,6 +91,7 @@ pub struct Openers {
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
     pub dock_back_home: fn(Arc<dyn PanelView>, &mut App),
     pub panel_window_closed: fn(PanelState, &mut App),
+    pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
@@ -376,6 +378,14 @@ pub fn dock_back_home(panel: Arc<dyn PanelView>, cx: &mut App) {
 pub fn panel_window_closed(state: PanelState, cx: &mut App) {
     if let Some(openers) = openers("the closed panel list") {
         (openers.panel_window_closed)(state, cx);
+    }
+}
+
+/// "Pin to Navigation" for `pin`, when the window holds a Navigation with a Pinned block.
+pub fn pin_item(menu: PopupMenu, pin: Pin, window: &mut Window, cx: &mut App) -> PopupMenu {
+    match openers("Pin to Navigation") {
+        Some(openers) => (openers.pin_item)(menu, pin, window, cx),
+        None => menu,
     }
 }
 

@@ -273,6 +273,7 @@ fn install_openers() {
         go_to_source: workspace::go_to_source,
         dock_back_home: workspace::dock_back_home,
         panel_window_closed: workspace::closed::window_closed,
+        pin_item: panels::navigation::pins::pin_item,
     });
 }
 

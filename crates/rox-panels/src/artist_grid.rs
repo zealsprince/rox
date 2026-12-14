@@ -23,6 +23,7 @@ use rox_library::projection::{FilterField, FilterSet, Projection, SymTable};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
+use rox_panel_api::pin::Pin;
 use rox_panel_kit::EdgeScroll;
 use rox_panel_kit::config::{default_true, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, TILE_LABEL_H, WallLayout, default_dim, default_gap};
@@ -823,6 +824,21 @@ impl ArtistGridPanel {
             cell.art = Some(path.clone());
         }
         path
+    }
+
+    /// Selects the artist called `name` and scrolls to it. False when the grid doesn't show one
+    /// by that name. A click on the tile would also filter the views sharing the query by the
+    /// artist, and those filters would outlast the visit, so this leaves the query alone.
+    pub fn reveal_artist(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = (0..self.cells.len()).find(|&ix| self.cell_name(ix, cx) == name) else {
+            return false;
+        };
+
+        self.core.select_only(ix);
+        self.publish_selection(cx);
+        self.core.scroll_to_cell(ix, self.lanes(), cx);
+        cx.notify();
+        true
     }
 
     fn portrait(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<Arc<Image>> {
@@ -2069,6 +2085,7 @@ impl ArtistGridPanel {
                             }
                             this.core.sorted_selection()
                         });
+                        let single = ixs.len() == 1;
                         let label = if ixs.len() > 1 {
                             rox_i18n::t!("artist-grid-play-artists", count = ixs.len() as u64)
                                 .to_string()
@@ -2123,6 +2140,18 @@ impl ArtistGridPanel {
                             }
 
                             _ => menu,
+                        };
+
+                        let name = this.read(cx).cell_name(ix, cx);
+                        let menu = if single && !name.is_empty() {
+                            rox_panel_api::openers::pin_item(
+                                menu.separator(),
+                                Pin::Artist(name),
+                                window,
+                                cx,
+                            )
+                        } else {
+                            menu
                         };
 
                         this.update(cx, |this, cx| {

@@ -17,6 +17,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use rox_panel_api::actions::{FocusSearch, PLAYLISTS_UNDO_CONTEXT, Redo, Undo};
+use rox_panel_api::pin::Pin;
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -1073,6 +1074,26 @@ impl PlaylistsPanel {
         self.refresh(cx);
     }
 
+    /// Opens the playlist `id` and scrolls its head to the top, as a click on a closed head
+    /// would. False when the panel doesn't list it.
+    pub fn open_playlist(&mut self, id: i64, cx: &mut Context<Self>) -> bool {
+        // Opening adds rows below the head only, so its place holds.
+        let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, Row::Head { id: head, .. } if *head == id))
+        else {
+            return false;
+        };
+        if !self.expanded.contains(&id) {
+            self.toggle(id, cx);
+        }
+
+        self.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+        cx.notify();
+        true
+    }
+
     fn is_reversed(&self, playlist_id: i64) -> bool {
         self.config.reversed.contains(&playlist_id)
     }
@@ -2002,6 +2023,12 @@ impl PlaylistsPanel {
                             }),
                     )
                 });
+                let menu = rox_panel_api::openers::pin_item(
+                    menu.separator(),
+                    Pin::Playlist(id),
+                    window,
+                    cx,
+                );
                 self.dropdown_menu(menu.separator(), window, cx)
             }
 

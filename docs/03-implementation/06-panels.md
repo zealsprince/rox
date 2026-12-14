@@ -1403,11 +1403,12 @@ and one for the end slot, as the other arrangements do. A top tab strip makes ro
 each end for them. A right-click on a view's entry offers Rename and Change Icon (both open
 the settings page at its Views section), a Count submenu, Move Up, Move Down, Hide from
 Strip, Replace, Panel Settings and Remove. A heading or a divider offers the moves and
-Remove. A right-click on empty strip space offers Add Heading, Add Divider, Show on Strip
-for a view kept off it, and Add End Slot while there's none. The settings page holds the
-strip's edge, rail width, the fold, Fold Below, the fold button, Back and Forward, counts,
-letter case, the active mark and the end slot's size, and a Views section with each view's name, icon,
-count and strip switch and each heading's label.
+Remove. A right-click on empty strip space offers Add Heading, Add Divider, Add Pinned and
+Add Playlists while the strip has no such block, Show on Strip for a view kept off it, and
+Add End Slot while there's none. The settings page holds the strip's edge, rail width, the
+fold, Fold Below, the fold button, Back and Forward, counts, letter case, the active mark
+and the end slot's size, and a Views section with each view's name, icon, count and strip
+switch and each heading's label, block and + switch.
 
 Folded, the rail draws the end slot as one more square entry at its end: the end panel's
 catalogue icon, with the panel's name in a tooltip (`NavigationConfig::end_as_icon`). A
@@ -1420,6 +1421,59 @@ puts it away, and widening past `fold_below` closes it.
 Whatever steps through the views calls `NavigationPanel::show_view` with a name, or
 `request_view` when it has no window at hand, and reads the change from
 `NavigationEvent::ViewChanged`. `toggle_fold` flips the saved fold.
+
+#### Blocks and pins
+
+A heading can carry a block, a list drawn under it on a rail (`navigation/pins.rs`). The
+Pinned block lists the pins saved in the config's `pins`, in order. The Playlists block
+lists every playlist the library holds, read again whenever its playlists change. A heading
+with `add` draws a + beside its label on an open rail, and `"add": "playlist"` runs the
+new playlist opener. Add Pinned and Add Playlists put in a heading with the block and the
++. Tabs show the heading alone.
+
+```json
+"strip": [
+  { "heading": "Pinned", "block": "pins" },
+  { "heading": "Playlists", "add": "playlist", "block": "playlists" }
+],
+"pins": [
+  { "playlist": 12 },
+  { "album": { "artist": "Claude Debussy", "title": "Suite bergamasque" } },
+  { "artist": "Erik Satie" }
+]
+```
+
+A pin names a playlist by its id, an album by its album artist (empty for an album with
+none) and title, or an artist by name. A block or a pin this build can't read is dropped
+alone, and a heading keeps its label when its block or `add` is unreadable. A config with
+no pins writes no `pins` key, and a heading with neither writes neither.
+
+Each pin draws the cover the grids use for it beside its name and a line naming its kind. A
+playlist's cover is its first track's, an album's its first track's, and an artist's the
+first of their tracks on an album, drawn round. Folded, a pin is its cover alone with its
+name in a tooltip. A pin whose playlist, album or artist the library no longer holds stays
+on the strip, faded, with "Not in the library" under it and an x that removes it. Its click
+does nothing. A playlist row draws its cover, its name and its track count.
+
+"Pin to Navigation" sits in the item menus of the album grid (one album), the artist grid
+(one artist) and the Playlists panel (a playlist's head), through the `pin_item` opener.
+It pins to the window's last used Navigation that has a Pinned block, by the same
+recency the view commands use, or the first in dock order when none has been used. With
+no Navigation holding a Pinned block the item doesn't show. Pinned already, it shows
+checked and greyed out. A pin's own menu offers Unpin, with Move Up and Move Down in
+design mode.
+
+A click on a pin shows the view that holds a panel fitting its kind and opens the pin's
+subject there: a playlist in a Playlists panel, an album in an album grid, or in a library
+list when no view holds a grid, and an artist in an artist grid. The showing view is
+tried first, then the others in the order of `views`, and a panel inside an arrangement in a view
+counts, revealed as a found panel is. The Playlists panel opens the playlist's section
+and scrolls it to the top. The album grid selects the album and scrolls to it, as a click
+on its tile does, and the library list selects the album's rows, or its folded group.
+The artist grid selects the artist and scrolls to it, but leaves the shared query alone:
+a click on the tile would also filter the views beside it by the artist. With no view
+fitting, the click does nothing. A click on a playlist row in the Playlists block opens
+it the same way.
 
 #### History and the view commands
 

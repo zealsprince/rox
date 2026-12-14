@@ -1705,6 +1705,86 @@
                                                   }
                                                 }
                                               }
+                                            },
+                                            {
+                                              "id": "cover",
+                                              "name": "Cover Art",
+                                              "place": {
+                                                "anchor": "center",
+                                                "position": [
+                                                  0.0,
+                                                  0.0,
+                                                  10.0
+                                                ],
+                                                "size": [
+                                                  {
+                                                    "stage": 0.22246094
+                                                  },
+                                                  {
+                                                    "stage": 0.0,
+                                                    "units": 570.078
+                                                  }
+                                                ],
+                                                "linked": true,
+                                                "rotation": [
+                                                  0.0,
+                                                  0.0,
+                                                  0.0
+                                                ],
+                                                "scale": 1.0
+                                              },
+                                              "visible": true,
+                                              "locked": false,
+                                              "opacity": 1.0,
+                                              "content": {
+                                                "kind": "grid",
+                                                "dock": {
+                                                  "version": 1,
+                                                  "center": {
+                                                    "panel_name": "StackPanel",
+                                                    "children": [
+                                                      {
+                                                        "panel_name": "TabPanel",
+                                                        "children": [
+                                                          {
+                                                            "panel_name": "cover art",
+                                                            "children": [],
+                                                            "info": {
+                                                              "panel": {
+                                                                "theme": {
+                                                                  "surface_opacity": 0.0,
+                                                                  "border": 2.0
+                                                                },
+                                                                "source": "playing",
+                                                                "art": "front",
+                                                                "align": "left",
+                                                                "fit": "letterbox",
+                                                                "spin": false,
+                                                                "spin_rpm": 10.0,
+                                                                "spin_ramp": 2.0,
+                                                                "disc_style": "off"
+                                                              }
+                                                            }
+                                                          }
+                                                        ],
+                                                        "info": {
+                                                          "tabs": {
+                                                            "active_index": 0
+                                                          }
+                                                        }
+                                                      }
+                                                    ],
+                                                    "info": {
+                                                      "stack": {
+                                                        "sizes": [
+                                                          40.0
+                                                        ],
+                                                        "axis": 1
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
                                             }
                                           ]
                                         }

@@ -360,6 +360,12 @@ const SHIPPED_BORDERS: &[(&str, &str, [f32; 4])] = &[
         "/center/children/1/children/1/children/0/children/0",
         [0.0, 0.0, 0.0, 1.0],
     ),
+    // Cinema's cover art on the canvas.
+    (
+        "Default.json",
+        "/center/children/1/children/0/children/0/children/0/children/0/children/0/children/0/info/panel/items/2/content/dock/center/children/0/children/0",
+        [2.0, 2.0, 2.0, 2.0],
+    ),
 ];
 
 #[test]

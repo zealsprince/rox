@@ -533,8 +533,8 @@ fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
     let ids: Vec<&str> = config.canvas.items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["milkdrop", "lyrics"],
-        "the lyrics paint over the visual"
+        ["milkdrop", "lyrics", "cover"],
+        "the lyrics and the cover paint over the visual"
     );
 
     // Each item is a grid holding one panel: dig it out and read its config.
@@ -559,6 +559,12 @@ fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
     assert!(read.one_line);
     assert_eq!(read.chrome.theme.surface_opacity, Some(0.));
     assert_eq!(read.chrome.theme.text_shadow, Some(true));
+
+    let (cover, info) = panel("cover", "cover art");
+    assert_eq!(cover.place.anchor, Anchor::Center);
+    assert!(cover.place.linked);
+    assert_eq!(info["source"], "playing");
+    assert_eq!(info["theme"]["surface_opacity"], 0.0);
 }
 
 fn staged() -> (WorkspaceBundle, serde_json::Value) {

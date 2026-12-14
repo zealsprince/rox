@@ -57,14 +57,23 @@ pub(super) fn length_value(
     id: &str,
     axis: Axis,
     length: Length,
+    viewport: Viewport,
     cx: &mut Context<CanvasPanel>,
 ) -> Div {
     let field = axis.field(id);
     let set = move |id: String, change: fn(Length, f32, Axis) -> Length| {
         move |canvas: &mut CanvasState, v: f32| {
-            if let Some(item) = canvas.find_mut(&id) {
-                let length = axis.of(item);
-                *length = change(*length, v, axis);
+            let parent = edit::parent_frame(canvas, &id, viewport);
+            let Some(item) = canvas.find_mut(&id) else {
+                return;
+            };
+
+            let length = change(*axis.of(item), v, axis);
+            match (axis, parent) {
+                (Axis::Size(side), Some(parent)) => {
+                    item.place.size = item.place.linked_size(side, length, parent.size);
+                }
+                _ => *axis.of(item) = length,
             }
         }
     };
@@ -192,7 +201,7 @@ pub(super) fn position_control(
         .items_center()
         .gap(tokens::SPACE_XS)
         .child(length_unit(id, axis, length, viewport, cx))
-        .child(length_value(panel, id, axis, length, cx))
+        .child(length_value(panel, id, axis, length, viewport, cx))
 }
 
 pub(super) fn limit_rows(
@@ -307,6 +316,49 @@ pub(super) fn aspect_row(
             rox_i18n::t!("canvas-place-aspect"),
             Some(rox_i18n::t!("canvas-place-aspect.description")),
             control.child(lock),
+        ))
+        .into_any_element()
+}
+
+/// Sits between Width and Height. While it's on, typing either side scales the other, and a
+/// handle drag keeps the shape unless Shift is held.
+pub(super) fn link_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let id = item.id.clone();
+    let toggle = panel::toggle(
+        item.place.linked,
+        move |this: &mut CanvasPanel, on, cx| {
+            let id = id.clone();
+            this.change_later(
+                "place.linked",
+                move |canvas| {
+                    if let Some(item) = canvas.find_mut(&id) {
+                        item.place.linked = on;
+                    }
+                },
+                cx,
+            )
+        },
+        cx,
+    );
+
+    div()
+        .id(SharedString::from(format!("canvas-link:{}", item.id)))
+        .child(panel::setting_row(
+            rox_i18n::t!("canvas-place-link"),
+            Some(rox_i18n::t!("canvas-place-link.description")),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .child(gpui::svg().path(icons::LINK).size(px(14.)).text_color(
+                    if item.place.linked {
+                        palette::accent()
+                    } else {
+                        palette::text_muted()
+                    },
+                ))
+                .child(toggle),
         ))
         .into_any_element()
 }

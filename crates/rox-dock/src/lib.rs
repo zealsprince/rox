@@ -173,6 +173,55 @@ pub(crate) fn nested_area_at(panel: EntityId, at: Point<Pixels>, cx: &App) -> bo
         })
 }
 
+/// Spots where a panel answers Alt and a left press itself, such as a canvas's resize handles.
+/// A tab group's Alt grab leaves a press there alone.
+#[derive(Default)]
+struct PressClaims(HashMap<EntityId, (AnyWeakEntity, Vec<Bounds<Pixels>>)>);
+
+impl Global for PressClaims {}
+
+/// Window coordinates. An empty list drops the host's claim.
+pub fn claim_presses(host: AnyWeakEntity, spots: Vec<Bounds<Pixels>>, cx: &mut App) {
+    let id = host.entity_id();
+    let unchanged = cx
+        .try_global::<PressClaims>()
+        .map_or(spots.is_empty(), |claims| match claims.0.get(&id) {
+            Some((_, held)) => *held == spots,
+            None => spots.is_empty(),
+        });
+    if unchanged {
+        return;
+    }
+
+    let claims = &mut cx.default_global::<PressClaims>().0;
+    claims.retain(|_, (host, _)| host.is_upgradable());
+    if spots.is_empty() {
+        claims.remove(&id);
+    } else {
+        claims.insert(id, (host, spots));
+    }
+}
+
+/// `area_host` hosts the area the grabbing tab group sits in. A claim holds for a group whose
+/// panel holds the claiming host, and for a group that sits inside it, such as a grid drawn
+/// under a canvas's handles.
+pub(crate) fn claimed_at(
+    panel: EntityId,
+    area_host: Option<EntityId>,
+    at: Point<Pixels>,
+    cx: &App,
+) -> bool {
+    let Some(claims) = cx.try_global::<PressClaims>() else {
+        return false;
+    };
+
+    claims.0.iter().any(|(id, (host, spots))| {
+        host.is_upgradable()
+            && spots.iter().any(|spot| spot.contains(&at))
+            && (lives_inside(panel, Some(*id), cx) || lives_inside(*id, area_host, cx))
+    })
+}
+
 /// The child each arrangement passes its title suffix up from, keyed by the arrangement.
 #[derive(Default)]
 struct StripLeads(HashMap<EntityId, (AnyWeakEntity, EntityId)>);
@@ -1971,6 +2020,40 @@ mod tests {
                 assert_eq!(items.len(), 1);
                 assert_eq!(items[0].panel_name(cx), "InvalidPanel");
                 assert_eq!(items[0].dump(cx), particles);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_press_claim_holds_for_a_tab_group_inside_its_host(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| Host {
+            focus: cx.focus_handle(),
+        });
+
+        window
+            .update(cx, |_, _, cx| {
+                let canvas = cx.new(|cx| Probe {
+                    focus: cx.focus_handle(),
+                });
+                let gridded = cx.new(|cx| Probe {
+                    focus: cx.focus_handle(),
+                });
+                let spot = Bounds::new(point(px(100.), px(100.)), gpui::size(px(10.), px(10.)));
+                claim_presses(canvas.downgrade().into(), vec![spot], cx);
+
+                let on = point(px(105.), px(105.));
+                let off = point(px(150.), px(105.));
+                let (panel, host) = (gridded.entity_id(), Some(canvas.entity_id()));
+
+                assert!(claimed_at(panel, host, on, cx));
+                assert!(!claimed_at(panel, host, off, cx));
+                assert!(
+                    !claimed_at(panel, None, on, cx),
+                    "a group outside the host keeps its grab"
+                );
+
+                claim_presses(canvas.downgrade().into(), Vec::new(), cx);
+                assert!(!claimed_at(panel, host, on, cx));
             })
             .unwrap();
     }

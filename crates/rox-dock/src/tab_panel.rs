@@ -1367,7 +1367,15 @@ impl TabPanel {
                         };
 
                         // Capture runs outermost first: a grid inside this panel takes its own grab.
-                        if crate::nested_area_at(panel.view().entity_id(), event.position, cx) {
+                        let id = panel.view().entity_id();
+                        let area_host = this
+                            .read(cx)
+                            .dock_area
+                            .upgrade()
+                            .and_then(|area| area.read(cx).nested);
+                        if crate::nested_area_at(id, event.position, cx)
+                            || crate::claimed_at(id, area_host, event.position, cx)
+                        {
                             return;
                         }
 

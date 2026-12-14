@@ -9,9 +9,9 @@ use std::time::Instant;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, CursorStyle, DismissEvent, Div,
     Entity, EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, HitboxBehavior,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathPromptOptions,
-    Pixels, Point, Rgba, SharedString, Size, Subscription, WeakEntity, Window, actions, anchored,
-    canvas, div, point, prelude::*, px,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    PathPromptOptions, Pixels, Point, Rgba, SharedString, Size, Subscription, WeakEntity, Window,
+    actions, anchored, canvas, div, point, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -128,6 +128,10 @@ pub(crate) struct Shape {
     pub locked: bool,
     pub hidden: bool,
     pub pictures: Option<Vec<image::Picture>>,
+    pub anchor: Anchor,
+    /// The item's own box. A group's outline goes around its children, but its anchor sits on
+    /// this.
+    pub own: [[f32; 2]; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,6 +203,7 @@ enum GestureKind {
         center: [f32; 2],
         radius: f32,
     },
+    Anchor([[f32; 2]; 4]),
 }
 
 /// `shader` and `owner` are the dump walkers' keys everywhere: nothing else here may use them.
@@ -1293,6 +1298,7 @@ impl CanvasPanel {
         if active {
             shader_item::absorb_hot(self, cx);
         }
+        self.claim_handles(design && active, cx);
         let chrome = design.then(|| self.chrome_layer(active, cx));
         let canvas = &self.config.canvas;
         let clicks = (!design && (has_commands(canvas) || target::holds_targets(canvas)))
@@ -1623,6 +1629,11 @@ impl CanvasPanel {
         let marquee = self.marquee_rect();
 
         let paint_selected = selected.clone();
+        let selected_for_marker = selected.clone();
+        let anchoring = self
+            .gesture
+            .as_ref()
+            .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Anchor(_)));
         let canvas = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, _| {
@@ -1667,7 +1678,7 @@ impl CanvasPanel {
 
                             if this.gesture.is_some() {
                                 if held {
-                                    this.drag_to(local, event.modifiers.shift, cx);
+                                    this.drag_to(local, event.modifiers, cx);
                                 } else {
                                     this.gesture = None;
                                     cx.notify();
@@ -1710,7 +1721,7 @@ impl CanvasPanel {
             .collect::<Vec<_>>();
 
         let handles = selected
-            .filter(|shape| shape.flat() && !shape.locked)
+            .and_then(|_| self.handled_shape().cloned())
             .map(|shape| self.resize_handles(&shape, cx))
             .unwrap_or_default();
 
@@ -1719,11 +1730,16 @@ impl CanvasPanel {
             .map(|(id, kind, at)| self.plus(id, kind, at, cx))
             .collect::<Vec<_>>();
 
+        // Eight of the nine spots sit under a resize handle, so the marker paints above them. It
+        // takes no hitbox, so a press there still reaches the handle.
+        let marker = selected_marker(selected_for_marker, anchoring);
+
         pinned(div())
             .child(canvas)
             .children(pluses)
             .children(strips)
             .children(handles)
+            .child(marker)
             .into_any_element()
     }
 
@@ -1905,29 +1921,52 @@ impl CanvasPanel {
             .into_any_element()
     }
 
+    fn handled_shape(&self) -> Option<&Shape> {
+        if self.selected.several() {
+            return None;
+        }
+        self.shape(self.selected.primary()?)
+            .filter(|shape| shape.flat() && !shape.locked)
+    }
+
+    /// A tab group grabs Alt and a left press to move its panel, so the handles claim theirs
+    /// for Alt's resize from the middle.
+    fn claim_handles(&self, editing: bool, cx: &mut Context<Self>) {
+        let origin = self.bounds.get().origin;
+        let spots = editing
+            .then(|| self.handled_shape())
+            .flatten()
+            .map(|shape| {
+                Edges::ALL
+                    .iter()
+                    .map(|&edges| {
+                        let [x, y] = handle_spot(shape.edges(), edges);
+                        Bounds {
+                            origin: point(
+                                origin.x + px(x - HANDLE / 2.),
+                                origin.y + px(y - HANDLE / 2.),
+                            ),
+                            size: Size {
+                                width: px(HANDLE),
+                                height: px(HANDLE),
+                            },
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        rox_dock::claim_presses(cx.entity().downgrade().into(), spots, cx);
+    }
+
     fn resize_handles(&self, shape: &Shape, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let [left, top, right, bottom] = shape.edges();
-        let mid = [(left + right) / 2., (top + bottom) / 2.];
         let held = edit::held_by_growth(&self.config.canvas, &shape.id);
 
         Edges::ALL
             .iter()
             .enumerate()
             .map(|(ix, &edges)| {
-                let x = if edges.left {
-                    left
-                } else if edges.right {
-                    right
-                } else {
-                    mid[0]
-                };
-                let y = if edges.top {
-                    top
-                } else if edges.bottom {
-                    bottom
-                } else {
-                    mid[1]
-                };
+                let [x, y] = handle_spot(shape.edges(), edges);
                 let cursor = match (edges.left || edges.right, edges.top || edges.bottom) {
                     (true, false) => CursorStyle::ResizeLeftRight,
                     (false, true) => CursorStyle::ResizeUpDown,
@@ -1965,7 +2004,11 @@ impl CanvasPanel {
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             let local = local_point(event.position, this.bounds.get().origin);
-                            this.begin(&id, local, Begin::Resize(edges), cx);
+                            let begin = match event.modifiers.control {
+                                true => Begin::Anchor,
+                                false => Begin::Resize(edges),
+                            };
+                            this.begin(&id, local, begin, cx);
                         }),
                     )
                     .into_any_element()
@@ -1987,6 +2030,19 @@ impl CanvasPanel {
             cx.stop_propagation();
             let id = self.selected.primary().unwrap_or_default().to_string();
             self.begin(&id, local, Begin::Turn(turn), cx);
+            return;
+        }
+
+        // Ctrl on the anchor of the selected item moves it. Ctrl elsewhere still adds to the
+        // selection.
+        if self.design
+            && event.button == MouseButton::Left
+            && event.modifiers.control
+            && self.is_active(cx)
+            && let Some(id) = self.anchor_spot_at(local)
+        {
+            cx.stop_propagation();
+            self.begin(&id, local, Begin::Anchor, cx);
             return;
         }
 
@@ -2038,6 +2094,19 @@ impl CanvasPanel {
 
         self.last_press = Some((local, chain.to_vec()));
         again
+    }
+
+    fn anchor_spot_at(&self, local: [f32; 2]) -> Option<String> {
+        if self.selected.several() {
+            return None;
+        }
+        let shape = self.shape(self.selected.primary()?)?;
+        let near = |p: [f32; 2]| (p[0] - local[0]).hypot(p[1] - local[1]) <= GRIP_REACH;
+
+        edit::anchor_spots(&shape.own)
+            .into_iter()
+            .any(|(_, spot)| near(spot))
+            .then(|| shape.id.clone())
     }
 
     fn turn_handle_at(&self, local: [f32; 2]) -> Option<usize> {
@@ -2098,6 +2167,7 @@ impl CanvasPanel {
                 edges,
                 floor: self.floor(id, cx),
             },
+            Begin::Anchor => GestureKind::Anchor(shape.own),
             Begin::Turn(axis) => {
                 let handles = TurnHandles::of(&shape);
                 let reach = if axis == 1 {
@@ -2201,7 +2271,7 @@ impl CanvasPanel {
         floor
     }
 
-    fn drag_to(&mut self, local: [f32; 2], shift: bool, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, local: [f32; 2], keys: Modifiers, cx: &mut Context<Self>) {
         let Some(gesture) = &mut self.gesture else {
             return;
         };
@@ -2267,8 +2337,15 @@ impl CanvasPanel {
                     *edges,
                     delta,
                     *floor,
+                    edit::Hold::of(&g.item.place, keys.shift, keys.alt),
                     g.flat,
                 );
+            }
+
+            GestureKind::Anchor(corners) => {
+                if let Some(anchor) = edit::nearest_anchor(corners, local) {
+                    place = edit::with_anchor(&g.item, &g.parent, anchor);
+                }
             }
 
             GestureKind::Turn {
@@ -2281,7 +2358,8 @@ impl CanvasPanel {
                     1 => edit::grip_turn(-delta[0], *radius),
                     _ => edit::grip_turn(delta[1], *radius),
                 };
-                place.rotation[*axis] = edit::snapped(g.item.place.rotation[*axis] + swept, shift);
+                place.rotation[*axis] =
+                    edit::snapped(g.item.place.rotation[*axis] + swept, keys.shift);
             }
         }
 
@@ -2916,6 +2994,7 @@ enum Begin {
     Move,
     Resize(Edges),
     Turn(usize),
+    Anchor,
 }
 
 struct TurnHandles {
@@ -3013,6 +3092,24 @@ fn local_point(position: Point<Pixels>, origin: Point<Pixels>) -> [f32; 2] {
     ]
 }
 
+fn handle_spot([left, top, right, bottom]: [f32; 4], edges: Edges) -> [f32; 2] {
+    let x = if edges.left {
+        left
+    } else if edges.right {
+        right
+    } else {
+        (left + right) / 2.
+    };
+    let y = if edges.top {
+        top
+    } else if edges.bottom {
+        bottom
+    } else {
+        (top + bottom) / 2.
+    };
+    [x, y]
+}
+
 fn at_origin(p: [f32; 2], origin: Point<Pixels>) -> Point<Pixels> {
     point(origin.x + px(p[0]), origin.y + px(p[1]))
 }
@@ -3051,6 +3148,52 @@ fn paint_outline(shape: &Shape, origin: Point<Pixels>, window: &mut Window) {
     };
     let points = shape.corners.map(|p| at_origin(p, origin));
     stroke(&points, 1.5, color, window);
+}
+
+fn selected_marker(shape: Option<Shape>, anchoring: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if let Some(shape) = &shape {
+                paint_anchor(shape, anchoring, bounds.origin, window);
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The selected item's anchor, and while it's being dragged the eight other spots it can take.
+fn paint_anchor(shape: &Shape, anchoring: bool, origin: Point<Pixels>, window: &mut Window) {
+    let accent = palette::accent();
+
+    if anchoring {
+        for (anchor, spot) in edit::anchor_spots(&shape.own) {
+            if anchor != shape.anchor {
+                disc(
+                    at_origin(spot, origin),
+                    3.5,
+                    palette::alpha(accent, 0x90),
+                    window,
+                );
+            }
+        }
+    }
+
+    let Some(at) = rox_canvas::quad_point(&shape.own, shape.anchor.fraction()) else {
+        return;
+    };
+    let reach = 9.;
+    for (from, to) in [
+        ([at[0] - reach, at[1]], [at[0] + reach, at[1]]),
+        ([at[0], at[1] - reach], [at[0], at[1] + reach]),
+    ] {
+        let line = [at_origin(from, origin), at_origin(to, origin)];
+        stroke(&line, 3., palette::bg_panel(), window);
+        stroke(&line, 1.5, accent, window);
+    }
+    disc(at_origin(at, origin), 5., palette::bg_panel(), window);
+    disc(at_origin(at, origin), 3.5, accent, window);
 }
 
 fn paint_turn_handles(shape: &Shape, origin: Point<Pixels>, window: &mut Window) {

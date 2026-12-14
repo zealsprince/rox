@@ -560,6 +560,8 @@ fn shape(id: &str, groups: &[&str], corners: [[f32; 2]; 4], kind: ShapeKind) -> 
         locked: false,
         hidden: false,
         pictures: None,
+        anchor: rox_canvas::Anchor::Center,
+        own: corners,
     }
 }
 

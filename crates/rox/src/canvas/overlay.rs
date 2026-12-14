@@ -499,7 +499,7 @@ fn item_rows(
         .child(content_rows(panel, item, window, cx))
         .child(setting_row(
             rox_i18n::t!("canvas-item-anchor"),
-            None,
+            Some(rox_i18n::t!("canvas-item-anchor.description")),
             anchor_picker(vec![id.clone()], Some(place.anchor), cx),
         ))
         .child(arrange_rows(panel, item, flat, cx));
@@ -573,6 +573,11 @@ fn item_rows(
         let limits = [place.min_size[axis], place.max_size[axis]];
         if hugged[axis] || place.size[axis].is_fraction() || limits.iter().any(Option::is_some) {
             rows = rows.child(place_rows::limit_rows(panel, &id, axis, limits, cx));
+        }
+
+        // A hugged side follows the group's items, so there's no second side to link to.
+        if axis == 0 && !hugged.contains(&true) {
+            rows = rows.child(place_rows::link_row(item, cx));
         }
     }
     rows = rows.child(place_rows::aspect_row(panel, item, viewport, cx));
@@ -1693,7 +1698,7 @@ fn length_row(
         rox_i18n::t!("canvas-item-height")
     };
     let side = place_rows::Axis::Size(axis);
-    let value = place_rows::length_value(panel, id, side, length, cx);
+    let value = place_rows::length_value(panel, id, side, length, viewport, cx);
     let unit = place_rows::length_unit(id, side, length, viewport, cx);
 
     setting_block(label, None, Some(unit.into_any_element()), value).into_any_element()

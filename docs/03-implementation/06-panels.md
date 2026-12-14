@@ -1410,19 +1410,46 @@ key. While locked the row shows the ratio as a number to type, and an image whos
 picture has decoded gets a From Picture press that takes the picture's own width over
 height. Each is one undo step.
 
+A place can also link its width and height with `"linked": true`, an editing aid that
+leaves the drawn box alone (`Place::linked_size`). The inspector's Link Width and Height
+row sits between the two sizes. While it's on, typing either side scales the other by the
+ratio the two have in the parent now. Each side keeps its unit, so two fractions or two
+unit lengths keep the ratio at any window size, and a fraction beside units keeps it at
+the window size it was typed in. A mixed side takes the change on its units, and a side
+at zero links nothing. The row hides while a stack hugs either side. A place that isn't
+linked writes no key, and grouping a single item hands its link to the new group with
+the rest of its box.
+
+An item's anchor is the point it's pinned by: the same fraction of its own box and of
+its parent's, with the position measured between the two. It isn't a pivot, since an
+item turns and scales about its centre whatever its anchor. In design mode the selected
+item shows its anchor as a marker on its drawn box, on a group's own box rather than the
+outline around its items. Ctrl and a left press on the marker, on any of the eight other
+spots or on a resize handle starts an anchor drag. The anchor follows the pointer to the
+nearest of the nine spots, and the position is rewritten with it (`edit::with_anchor`),
+so nothing moves on screen. The eight other spots show while the drag runs. A change of
+anchor measures a hugging group by the box it hugs. Ctrl elsewhere on an item still adds
+it to the selection.
+
 In the editor every axis keeps its unit. A drag works out the move in the parent's
 units at the item's depth and adds it to each axis in its own unit, so dragging a
 fractional axis writes a fraction, and so do a resize from a handle, an arrow-key nudge
 (one unit, ten with shift, divided by the parent's length on a fractional axis), the
 aligns (a zero on the aligned axis), a change of anchor, and grouping or moving into a group. Fill and Fit write
 fractions on every axis, whatever unit it had. A
-resize stops at a side's limits, measured from the edge not dragged. A locked item
-resizes by one factor (`edit::locked_box`): a corner by the drag along the box's diagonal,
+resize stops at a side's limits, measured from the edge not dragged. A locked or linked
+item resizes by one factor (`edit::ratio_box`): a corner by the drag along the box's diagonal,
 keeping the opposite corner, and an edge by the drag across it, keeping the opposite edge
 and the middle of the two beside it. Both sides of the space scale by that factor, each
 in its own unit, so the item answers a new window shape as it did before the drag. The
 factor stops where a side of the space meets a limit, and where the box would pass the
-floor. The inspector's x
+floor. Shift held through a drag flips the link for that drag (`edit::Hold`), and a
+locked shape keeps its factor whatever Shift says. Alt resizes from the middle: the
+opposite side moves by the same amount, linked or not, and a limit or the floor holds the
+box about its centre too. A tab group moves its panel on Alt and a left press, and that
+grab runs before the canvas sees the press, so the canvas names its handles' spots to the
+dock (`rox_dock::claim_presses`). The grab leaves those spots alone, both in a group that
+holds the canvas and in a grid's group drawn under the handles. The inspector's x
 and y rows carry the Units or Percent toggle the size rows have, which re-expresses the
 axis at the same place, and a fractional side, or one with a limit, shows its minimum
 and maximum under it, where an empty field clears the limit. A route on `x` or `y` keeps

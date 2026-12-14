@@ -275,6 +275,26 @@ impl Edges {
     }
 }
 
+/// What a resize holds beside the edges it drags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hold {
+    /// Width over height stays as it was.
+    pub ratio: bool,
+    /// The opposite side moves by the same amount, so the middle stays put.
+    pub middle: bool,
+}
+
+impl Hold {
+    /// Shift flips the item's link for the one drag. A locked shape holds its ratio whatever
+    /// the link says, since its box can't take another one.
+    pub(crate) fn of(place: &Place, shift: bool, alt: bool) -> Hold {
+        Hold {
+            ratio: place.aspect().is_some() || place.linked != shift,
+            middle: alt,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resized(
     item: &CanvasItem,
@@ -285,9 +305,12 @@ pub(crate) fn resized(
     edges: Edges,
     delta: [f32; 2],
     floor: [f32; 2],
+    hold: Hold,
     flat: bool,
 ) -> Place {
-    if let Some((next, target)) = locked_box(item, parent, start, edges, delta, floor) {
+    if hold.ratio
+        && let Some((next, target)) = ratio_box(item, parent, start, edges, delta, floor, hold)
+    {
         if parent.cell.is_some() {
             return next.place;
         }
@@ -295,17 +318,31 @@ pub(crate) fn resized(
     }
 
     let [mut left, mut top, mut right, mut bottom] = start;
-    if edges.left {
-        left = (left + delta[0]).min(right - floor[0]);
-    }
-    if edges.right {
-        right = (right + delta[0]).max(left + floor[0]);
-    }
-    if edges.top {
-        top = (top + delta[1]).min(bottom - floor[1]);
-    }
-    if edges.bottom {
-        bottom = (bottom + delta[1]).max(top + floor[1]);
+    if hold.middle {
+        let middle = [(left + right) / 2., (top + bottom) / 2.];
+        if edges.left || edges.right {
+            let by = if edges.left { -delta[0] } else { delta[0] };
+            let half = ((right - left) / 2. + by).max(floor[0] / 2.);
+            (left, right) = (middle[0] - half, middle[0] + half);
+        }
+        if edges.top || edges.bottom {
+            let by = if edges.top { -delta[1] } else { delta[1] };
+            let half = ((bottom - top) / 2. + by).max(floor[1] / 2.);
+            (top, bottom) = (middle[1] - half, middle[1] + half);
+        }
+    } else {
+        if edges.left {
+            left = (left + delta[0]).min(right - floor[0]);
+        }
+        if edges.right {
+            right = (right + delta[0]).max(left + floor[0]);
+        }
+        if edges.top {
+            top = (top + delta[1]).min(bottom - floor[1]);
+        }
+        if edges.bottom {
+            bottom = (bottom + delta[1]).max(top + floor[1]);
+        }
     }
 
     let k = if parent.k > 0. { parent.k } else { 1. };
@@ -314,6 +351,7 @@ pub(crate) fn resized(
         0,
         [edges.left, edges.right],
         [&mut left, &mut right],
+        hold.middle,
         k,
     );
     held_to_limits(
@@ -321,6 +359,7 @@ pub(crate) fn resized(
         1,
         [edges.top, edges.bottom],
         [&mut top, &mut bottom],
+        hold.middle,
         k,
     );
     let units = [(right - left) / k, (bottom - top) / k];
@@ -350,15 +389,15 @@ fn resized_length(length: Length, units: f32, parent_axis: f32) -> Length {
     }
 }
 
-fn locked_box(
+fn ratio_box(
     item: &CanvasItem,
     parent: &Frame,
     start: [f32; 4],
     edges: Edges,
     delta: [f32; 2],
     floor: [f32; 2],
+    hold: Hold,
 ) -> Option<(CanvasItem, [f32; 2])> {
-    item.place.aspect()?;
     let [left, top, right, bottom] = start;
     let (w0, h0) = (right - left, bottom - top);
     if !(w0 > 0. && h0 > 0.) {
@@ -367,9 +406,10 @@ fn locked_box(
 
     let horizontal = edges.left || edges.right;
     let vertical = edges.top || edges.bottom;
+    let sides = if hold.middle { 2. } else { 1. };
     let grow = |near: bool, far: bool, by: f32| match (near, far) {
-        (true, _) => -by,
-        (_, true) => by,
+        (true, _) => -by * sides,
+        (_, true) => by * sides,
         _ => 0.,
     };
     let w1 = w0 + grow(edges.left, edges.right, delta[0]);
@@ -403,6 +443,12 @@ fn locked_box(
 
     let (w, h) = (w0 * factor, h0 * factor);
     let (cx, cy) = ((left + right) / 2., (top + bottom) / 2.);
+    if hold.middle {
+        let mut next = item.clone();
+        next.place.size = scaled_sizes(item, parent, factor);
+        return Some((next, [cx, cy]));
+    }
+
     let x = if edges.left {
         right - w / 2.
     } else if edges.right {
@@ -419,14 +465,19 @@ fn locked_box(
     };
 
     let mut next = item.clone();
-    for axis in 0..2 {
-        next.place.size[axis] = resized_length(
+    next.place.size = scaled_sizes(item, parent, factor);
+    Some((next, [x, y]))
+}
+
+fn scaled_sizes(item: &CanvasItem, parent: &Frame, factor: f32) -> [Length; 2] {
+    let space = item.place.space_in(parent.size);
+    [0, 1].map(|axis| {
+        resized_length(
             item.place.size[axis],
             space[axis] * factor,
             parent.size[axis],
-        );
-    }
-    Some((next, [x, y]))
+        )
+    })
 }
 
 fn centred(
@@ -457,7 +508,14 @@ fn centred(
     next.place
 }
 
-fn held_to_limits(place: &Place, axis: usize, dragged: [bool; 2], ends: [&mut f32; 2], k: f32) {
+fn held_to_limits(
+    place: &Place,
+    axis: usize,
+    dragged: [bool; 2],
+    ends: [&mut f32; 2],
+    middle: bool,
+    k: f32,
+) {
     let limited = place.min_size[axis].is_some() || place.max_size[axis].is_some();
     if !limited || !(dragged[0] || dragged[1]) {
         return;
@@ -465,7 +523,10 @@ fn held_to_limits(place: &Place, axis: usize, dragged: [bool; 2], ends: [&mut f3
 
     let [near, far] = ends;
     let span = place.limited(axis, (*far - *near) / k) * k;
-    if dragged[0] {
+    if middle {
+        let at = (*near + *far) / 2.;
+        (*near, *far) = (at - span / 2., at + span / 2.);
+    } else if dragged[0] {
         *near = *far - span;
     } else {
         *far = *near + span;
@@ -473,7 +534,7 @@ fn held_to_limits(place: &Place, axis: usize, dragged: [bool; 2], ends: [&mut f3
 }
 
 pub(crate) fn with_anchor(item: &CanvasItem, parent: &Frame, anchor: Anchor) -> Place {
-    let size = item.place.size_in(parent.size);
+    let size = rox_canvas::box_size(item, parent);
     let from = item.place.anchor.fraction();
     let to = anchor.fraction();
 
@@ -489,6 +550,25 @@ pub(crate) fn with_anchor(item: &CanvasItem, parent: &Frame, anchor: Anchor) -> 
     }
 
     place
+}
+
+/// Where each of the nine anchors sits on a drawn box, its corners clockwise from top left.
+pub(crate) fn anchor_spots(corners: &[[f32; 2]; 4]) -> Vec<(Anchor, [f32; 2])> {
+    Anchor::ALL
+        .iter()
+        .filter_map(|&anchor| {
+            rox_canvas::quad_point(corners, anchor.fraction()).map(|spot| (anchor, spot))
+        })
+        .collect()
+}
+
+pub(crate) fn nearest_anchor(corners: &[[f32; 2]; 4], at: [f32; 2]) -> Option<Anchor> {
+    let reach = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[1]);
+
+    anchor_spots(corners)
+        .into_iter()
+        .min_by(|a, b| reach(a.1).total_cmp(&reach(b.1)))
+        .map(|(anchor, _)| anchor)
 }
 
 // ── Turning ──
@@ -1378,6 +1458,7 @@ mod tests {
             left,
             [-60., 0.],
             [10., 10.],
+            Hold::of(&item.place, false, false),
             is_flat(&item.content),
         );
         let (origin, extent) = super::super::bbox(&put(&next, &stage()).corners);
@@ -1418,6 +1499,7 @@ mod tests {
             edges,
             delta,
             [floor, floor],
+            Hold::of(&item.place, false, false),
             is_flat(&item.content),
         );
         next
@@ -1507,6 +1589,7 @@ mod tests {
             corner,
             [160., 20.],
             [10., 10.],
+            Hold::of(&item.place, false, false),
             is_flat(&item.content),
         );
 
@@ -1608,6 +1691,7 @@ mod tests {
                 edges,
                 delta,
                 [10., 10.],
+                Hold::of(&item.place, false, false),
                 true,
             );
             (
@@ -2144,6 +2228,7 @@ mod tests {
             edges,
             [-48., 0.],
             [10., 10.],
+            Hold::of(&item.place, false, false),
             true,
         );
         assert_eq!(place.size[0], mixed(1., 0.));
@@ -2211,6 +2296,7 @@ mod tests {
             edges,
             [40., 0.],
             [10., 10.],
+            Hold::of(&title.place, false, false),
             false,
         );
         assert_eq!(place.size[0], Length::Units(340.));
@@ -2396,6 +2482,7 @@ mod tests {
             },
             [-80., 0.],
             [10., 10.],
+            Hold::of(&cover.place, false, false),
             true,
         );
         assert_eq!(place.size, [Length::Stage(0.9), Length::Units(0.)]);
@@ -2421,5 +2508,308 @@ mod tests {
 
         assert_eq!(stack_slot(&middles, 0, 70.), 2);
         assert_eq!(stack_slot(&middles, 0, 95.), 3);
+    }
+
+    // ── Linking, resizing from the middle and moving the anchor ──
+
+    fn held(item: &CanvasItem, edges: Edges, delta: [f32; 2], hold: Hold) -> CanvasItem {
+        let mut next = item.clone();
+        next.place = resized(
+            item,
+            &stage(),
+            &camera(),
+            VIEW,
+            screen_box(item),
+            edges,
+            delta,
+            [10., 10.],
+            hold,
+            is_flat(&item.content),
+        );
+        next
+    }
+
+    fn drawn_ratio(item: &CanvasItem) -> f32 {
+        let [left, top, right, bottom] = screen_box(item);
+        (right - left) / (bottom - top)
+    }
+
+    fn middle_of(item: &CanvasItem) -> [f32; 2] {
+        let [left, top, right, bottom] = screen_box(item);
+        [(left + right) / 2., (top + bottom) / 2.]
+    }
+
+    const RIGHT: Edges = Edges::of(false, false, true, false);
+    const BOTTOM_RIGHT: Edges = Edges::of(false, false, true, true);
+    const TOP_LEFT: Edges = Edges::of(true, true, false, false);
+
+    fn linked_grid() -> CanvasItem {
+        let mut item = grid(
+            "g",
+            [60., -20., 0.],
+            [Length::Units(400.), Length::Units(200.)],
+        );
+        item.place.linked = true;
+        item
+    }
+
+    #[test]
+    fn a_linked_handle_keeps_the_ratio_and_shift_frees_it() {
+        let item = linked_grid();
+        assert!(near(drawn_ratio(&item), 2.));
+
+        for (edges, delta) in [
+            (RIGHT, [100., 0.]),
+            (BOTTOM_RIGHT, [100., 10.]),
+            (TOP_LEFT, [-40., -90.]),
+        ] {
+            let next = held(&item, edges, delta, Hold::of(&item.place, false, false));
+            assert!(
+                near(drawn_ratio(&next), 2.),
+                "{edges:?}: {}",
+                drawn_ratio(&next)
+            );
+        }
+
+        let freed = held(&item, RIGHT, [100., 0.], Hold::of(&item.place, true, false));
+        assert_eq!(freed.place.size[1], Length::Units(200.));
+        assert!(near(drawn_ratio(&freed), 2.5));
+
+        let mut loose = item.clone();
+        loose.place.linked = false;
+        let free = held(
+            &loose,
+            RIGHT,
+            [100., 0.],
+            Hold::of(&loose.place, false, false),
+        );
+        assert_eq!(free.place.size[1], Length::Units(200.));
+        let kept = held(
+            &loose,
+            RIGHT,
+            [100., 0.],
+            Hold::of(&loose.place, true, false),
+        );
+        assert!(near(drawn_ratio(&kept), 2.));
+    }
+
+    #[test]
+    fn a_locked_shape_holds_its_ratio_whatever_the_link_or_shift_say() {
+        let item = locked();
+        for (linked, shift) in [(false, false), (false, true), (true, true)] {
+            let mut place = item.place;
+            place.linked = linked;
+            let hold = Hold::of(&place, shift, false);
+            assert!(hold.ratio, "linked {linked} shift {shift}");
+        }
+    }
+
+    #[test]
+    fn a_linked_drag_keeps_each_side_in_its_own_kind() {
+        let mut item = grid("g", [0.; 3], [Length::Stage(0.25), Length::Units(200.)]);
+        item.place.linked = true;
+        let ratio = drawn_ratio(&item);
+
+        let next = held(
+            &item,
+            BOTTOM_RIGHT,
+            [80., 30.],
+            Hold::of(&item.place, false, false),
+        );
+        assert_eq!(next.place.size[0].kind(), LengthKind::Stage);
+        assert_eq!(next.place.size[1].kind(), LengthKind::Units);
+        assert!(
+            near(drawn_ratio(&next), ratio),
+            "{} {ratio}",
+            drawn_ratio(&next)
+        );
+    }
+
+    #[test]
+    fn alt_resizes_from_the_middle() {
+        let item = grid(
+            "g",
+            [60., -20., 0.],
+            [Length::Units(400.), Length::Units(200.)],
+        );
+        let middle = Hold {
+            ratio: false,
+            middle: true,
+        };
+        let at = middle_of(&item);
+        let start = screen_box(&item);
+
+        let next = held(&item, RIGHT, [50., 0.], middle);
+        let after = screen_box(&next);
+        assert!(near(after[2] - after[0], 500.), "{after:?}");
+        assert!(near(after[3] - after[1], 200.));
+        assert!(near(middle_of(&next)[0], at[0]) && near(middle_of(&next)[1], at[1]));
+        assert!(near(after[0], start[0] - 50.), "the left edge moved too");
+
+        let next = held(&item, TOP_LEFT, [-30., -20.], middle);
+        let after = screen_box(&next);
+        assert!(near(after[2] - after[0], 460.) && near(after[3] - after[1], 240.));
+        assert!(near(middle_of(&next)[0], at[0]) && near(middle_of(&next)[1], at[1]));
+
+        let squashed = held(&item, RIGHT, [-1000., 0.], middle);
+        let after = screen_box(&squashed);
+        assert!(near(after[2] - after[0], 10.), "the floor holds: {after:?}");
+        assert!(near(middle_of(&squashed)[0], at[0]));
+
+        let mut capped = item.clone();
+        capped.place.max_size = [Some(450.), None];
+        let next = held(&capped, RIGHT, [100., 0.], middle);
+        let after = screen_box(&next);
+        assert!(near(after[2] - after[0], 450.), "{after:?}");
+        assert!(near(middle_of(&next)[0], at[0]));
+    }
+
+    #[test]
+    fn alt_with_a_link_scales_about_the_middle_and_keeps_the_ratio() {
+        let item = linked_grid();
+        let at = middle_of(&item);
+
+        for (edges, delta) in [(BOTTOM_RIGHT, [60., 0.]), (RIGHT, [-40., 0.])] {
+            let next = held(&item, edges, delta, Hold::of(&item.place, false, true));
+            assert!(near(drawn_ratio(&next), 2.), "{edges:?}");
+            let now = middle_of(&next);
+            assert!(
+                near(now[0], at[0]) && near(now[1], at[1]),
+                "{edges:?}: {now:?}"
+            );
+        }
+
+        let next = held(&item, RIGHT, [50., 0.], Hold::of(&item.place, false, true));
+        let after = screen_box(&next);
+        assert!(near(after[2] - after[0], 500.), "{after:?}");
+    }
+
+    fn turned(anchor: Anchor, position: Position, size: [Length; 2]) -> CanvasItem {
+        let mut item = image("a", [0.; 3], [0., 0.]);
+        item.place.anchor = anchor;
+        item.place.position = position;
+        item.place.size = size;
+        item.place.rotation = [10., 25., -15.];
+        item.place.scale = 1.4;
+        item
+    }
+
+    #[test]
+    fn moving_the_anchor_snaps_to_the_nearest_spot_and_leaves_the_item_in_place() {
+        let places = [
+            (
+                Position::units([40., -30., -60.]),
+                [Length::Units(240.), Length::Units(120.)],
+            ),
+            (
+                Position {
+                    xy: [Length::Stage(0.1), mixed(-0.05, 12.)],
+                    z: 30.,
+                },
+                [Length::Stage(0.2), mixed(0.1, 40.)],
+            ),
+        ];
+
+        for (position, size) in places {
+            for from in Anchor::ALL {
+                let item = turned(from, position, size);
+                let before = put(&item, &stage());
+
+                for to in Anchor::ALL {
+                    let spot = rox_canvas::quad_point(&before.corners, to.fraction()).unwrap();
+                    let pointer = [spot[0] + 3., spot[1] - 2.];
+                    assert_eq!(nearest_anchor(&before.corners, pointer), Some(to));
+
+                    let mut moved = item.clone();
+                    moved.place = with_anchor(&item, &stage(), to);
+                    assert_eq!(moved.place.anchor, to);
+                    assert_eq!(moved.place.position.xy[0].kind(), position.xy[0].kind());
+                    assert!(
+                        same_corners(&before, &put(&moved, &stage())),
+                        "{from:?} to {to:?} with {size:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_groups_anchor_moves_without_moving_it_or_its_items() {
+        let mut pic = image("pic", [120., -40., -100.], [300., 200.]);
+        pic.place.rotation = [0., 20., 5.];
+        let mut canvas = CanvasState {
+            items: vec![pic],
+            ..CanvasState::default()
+        };
+        let id = group(&mut canvas, "pic", VIEW, MAX_DEPTH).expect("groups");
+        if let Some(group) = canvas.find_mut(&id) {
+            group.place.rotation = [0., 0., 12.];
+            group.place.scale = 0.8;
+        }
+        let before = on_screen(&canvas, "pic");
+
+        for anchor in Anchor::ALL {
+            let parent = parent_frame(&canvas, &id, VIEW).unwrap();
+            let place = with_anchor(canvas.find(&id).unwrap(), &parent, anchor);
+            canvas.find_mut(&id).unwrap().place = place;
+            assert!(
+                same_corners(&before, &on_screen(&canvas, "pic")),
+                "{anchor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hugging_groups_anchor_moves_by_the_box_it_hugs() {
+        let mut canvas = card();
+        if let Some(card) = canvas.find_mut("card") {
+            card.stack.as_mut().unwrap().hug = rox_canvas::StackHug::Both;
+        }
+        let before = on_screen(&canvas, "title");
+
+        for anchor in [Anchor::TopLeft, Anchor::BottomRight, Anchor::Right] {
+            let parent = parent_frame(&canvas, "card", VIEW).unwrap();
+            let place = with_anchor(canvas.find("card").unwrap(), &parent, anchor);
+            canvas.find_mut("card").unwrap().place = place;
+            assert!(
+                same_corners(&before, &on_screen(&canvas, "title")),
+                "{anchor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_size_typed_in_the_inspector_measures_in_its_parent() {
+        let mut pic = image("pic", [0.; 3], [200., 100.]);
+        pic.place.size[0] = Length::Stage(0.5);
+        pic.place.linked = true;
+        let mut canvas = CanvasState {
+            items: vec![pic],
+            ..CanvasState::default()
+        };
+        let id = group(&mut canvas, "pic", VIEW, MAX_DEPTH).expect("groups");
+        assert!(
+            canvas.find(&id).unwrap().place.linked,
+            "the group takes the item's box"
+        );
+
+        let inside = &mut canvas.find_mut("pic").unwrap().place;
+        inside.size = [Length::Stage(0.5), Length::Units(60.)];
+        inside.linked = true;
+
+        let parent = parent_frame(&canvas, "pic", VIEW).unwrap();
+        assert!(near(parent.size[0], 800.), "{:?}", parent.size);
+        let place = canvas.find("pic").unwrap().place;
+        let was = [0, 1].map(|axis| place.size[axis].resolve(parent.size[axis]));
+        let size = place.linked_size(0, Length::Stage(0.25), parent.size);
+        assert_eq!(size[1], Length::Units(was[1] / 2.));
+
+        // The group itself links the same way against the stage.
+        let mut group = canvas.find(&id).unwrap().place;
+        group.linked = true;
+        let stage = parent_frame(&canvas, &id, VIEW).unwrap();
+        let ratio = group.size[0].resolve(stage.size[0]) / group.size[1].resolve(stage.size[1]);
+        let size = group.linked_size(1, Length::Units(50.), stage.size);
+        assert!(near(size[0].resolve(stage.size[0]) / 50., ratio));
     }
 }

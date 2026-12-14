@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::place::{PlaceOverride, Position, no_growth, no_limits, no_margin};
+use crate::place::{PlaceOverride, Position, no_growth, no_limits, no_link, no_margin};
 use crate::stack::{Stack, StackAlign};
 
 pub const CANVAS_VERSION: u32 = 1;
@@ -373,6 +373,10 @@ pub struct Place {
     pub max_size: [Option<f32>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f32>,
+    /// Width and height edit together at their current ratio. An editing aid, unlike `aspect`,
+    /// which holds the drawn shape.
+    #[serde(skip_serializing_if = "no_link")]
+    pub linked: bool,
     pub rotation: [f32; 3],
     pub scale: f32,
     #[serde(skip_serializing_if = "no_growth")]
@@ -392,6 +396,7 @@ impl Default for Place {
             min_size: [None; 2],
             max_size: [None; 2],
             aspect: None,
+            linked: false,
             rotation: [0.; 3],
             scale: 1.,
             grow: 0.,
@@ -447,6 +452,18 @@ pub enum Anchor {
 }
 
 impl Anchor {
+    pub const ALL: [Anchor; 9] = [
+        Anchor::TopLeft,
+        Anchor::Top,
+        Anchor::TopRight,
+        Anchor::Left,
+        Anchor::Center,
+        Anchor::Right,
+        Anchor::BottomLeft,
+        Anchor::Bottom,
+        Anchor::BottomRight,
+    ];
+
     pub fn fraction(self) -> [f32; 2] {
         match self {
             Anchor::TopLeft => [0., 0.],

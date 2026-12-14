@@ -202,6 +202,28 @@ impl Place {
     pub fn offset_in(&self, parent: [f32; 2]) -> [f32; 3] {
         self.position.resolve(parent)
     }
+
+    /// The size with `axis` set to `length` and, while linked, the other side scaled to keep
+    /// the ratio the two lengths have in `parent` now. Each side keeps its own kind, so a ratio
+    /// between a fraction and units holds at this stage size only.
+    pub fn linked_size(&self, axis: usize, length: Length, parent: [f32; 2]) -> [Length; 2] {
+        let mut size = self.size;
+        size[axis] = length;
+        if !self.linked {
+            return size;
+        }
+
+        let other = 1 - axis;
+        let was = [0, 1].map(|axis| self.size[axis].resolve(parent[axis]));
+        if !(was[0] > 0. && was[1] > 0.) {
+            return size;
+        }
+
+        let now = length.resolve(parent[axis]);
+        let units = (was[other] * now / was[axis]).max(0.);
+        size[other] = self.size[other].with_units(units, parent[other]);
+        size
+    }
 }
 
 pub fn fitted(space: [f32; 2], aspect: f32) -> [f32; 2] {
@@ -227,6 +249,10 @@ pub(crate) fn no_growth(grow: &f32) -> bool {
 
 pub(crate) fn no_margin(margin: &[f32; 2]) -> bool {
     *margin == [0.; 2]
+}
+
+pub(crate) fn no_link(linked: &bool) -> bool {
+    !*linked
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -658,6 +684,104 @@ mod tests {
         assert_eq!(place.size_in([800., 600.]), [380., 380.]);
         assert_eq!(place.space_in([2000., 600.]), [500., 500.]);
         assert_eq!(place.size_in([2000., 400.]), [300., 300.]);
+    }
+
+    fn linked(size: [Length; 2]) -> Place {
+        Place {
+            size,
+            linked: true,
+            ..Place::default()
+        }
+    }
+
+    fn ratio(size: [Length; 2], parent: [f32; 2]) -> f32 {
+        size[0].resolve(parent[0]) / size[1].resolve(parent[1])
+    }
+
+    #[test]
+    fn a_linked_side_scales_the_other_by_the_current_ratio() {
+        let parent = [1600., 900.];
+        let place = linked([Length::Units(400.), Length::Units(100.)]);
+
+        assert_eq!(
+            place.linked_size(0, Length::Units(200.), parent),
+            [Length::Units(200.), Length::Units(50.)]
+        );
+        assert_eq!(
+            place.linked_size(1, Length::Units(300.), parent),
+            [Length::Units(1200.), Length::Units(300.)]
+        );
+
+        let free = Place {
+            linked: false,
+            ..place
+        };
+        assert_eq!(
+            free.linked_size(0, Length::Units(200.), parent),
+            [Length::Units(200.), Length::Units(100.)]
+        );
+    }
+
+    #[test]
+    fn a_link_keeps_each_side_in_its_own_kind() {
+        let parent = [1600., 900.];
+
+        // Both fractions: the ratio holds at any stage size.
+        let place = linked([Length::Stage(0.5), Length::Stage(0.25)]);
+        let size = place.linked_size(0, Length::Stage(0.25), parent);
+        assert_eq!(size[1].kind(), LengthKind::Stage);
+        for stage in [parent, [800., 800.], [1920., 1080.]] {
+            let want = ratio(place.size, stage);
+            assert!((ratio(size, stage) - want).abs() < 1e-4, "{stage:?}");
+        }
+
+        // A fraction beside units: the ratio holds at the stage size it was set at.
+        let place = linked([Length::Stage(0.5), Length::Units(300.)]);
+        let size = place.linked_size(0, Length::Stage(0.25), parent);
+        assert_eq!(size[1], Length::Units(150.));
+        assert!((ratio(size, parent) - ratio(place.size, parent)).abs() < 1e-4);
+
+        let place = linked([Length::Units(800.), Length::Stage(0.5)]);
+        let size = place.linked_size(0, Length::Units(400.), parent);
+        assert_eq!(size[1], Length::Stage(0.25));
+
+        // A mixed side moves its units and keeps its fraction.
+        let place = linked([
+            Length::Units(400.),
+            Length::Mixed {
+                stage: 0.5,
+                units: -50.,
+            },
+        ]);
+        let size = place.linked_size(0, Length::Units(800.), parent);
+        assert_eq!(
+            size[1],
+            Length::Mixed {
+                stage: 0.5,
+                units: 350.
+            }
+        );
+        assert!((ratio(size, parent) - ratio(place.size, parent)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_link_with_a_side_at_zero_sets_only_the_one_typed() {
+        let place = linked([Length::Units(0.), Length::Units(100.)]);
+        assert_eq!(
+            place.linked_size(0, Length::Units(50.), [800., 600.]),
+            [Length::Units(50.), Length::Units(100.)]
+        );
+    }
+
+    #[test]
+    fn a_link_saves_only_while_its_on() {
+        let saved = serde_json::to_value(Place::default()).unwrap();
+        assert!(saved.get("linked").is_none(), "{saved}");
+
+        let place = linked(Place::default().size);
+        let saved = serde_json::to_value(place).unwrap();
+        assert_eq!(saved["linked"], json!(true));
+        assert_eq!(serde_json::from_value::<Place>(saved).unwrap(), place);
     }
 
     #[test]

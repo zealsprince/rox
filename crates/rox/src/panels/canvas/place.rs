@@ -93,6 +93,8 @@ pub(super) fn place(
             locked: item.locked,
             hidden: ghost || through,
             pictures: None,
+            anchor: item.place.anchor,
+            own: corners,
         };
         let projected = || {
             project(
@@ -180,7 +182,13 @@ pub(super) fn place(
                         .map(|projected| projected.corners)
                 });
                 if let Some(bound) = bound {
-                    shapes.push(shape(bound, ShapeKind::Group));
+                    let mut group = shape(bound, ShapeKind::Group);
+                    if at.design
+                        && let Some(projected) = projected()
+                    {
+                        group.own = projected.corners;
+                    }
+                    shapes.push(group);
                 }
                 layers.push(Layer {
                     depth,

@@ -157,3 +157,19 @@ An empty grid or group shows a + in design mode. A group with no children has no
 of its own to draw from, so in design mode it draws the box its place gives it and the +
 sits there. Closing a grid's last panel keeps the grid and shows the +, rather than
 taking the item away, so the box the user placed survives a panel swap.
+
+**Amended 2026-12-13: linking sizes and moving the anchor by hand.** Andrew's product
+call. A place can link its width and height. Typing either side scales the other, and a
+handle drag keeps the ratio, with Shift flipping the link for one drag. The link is saved
+on the place, so it travels with the item. It's an editing aid beside the aspect lock,
+which holds the drawn shape, and each side keeps its own unit, so a ratio between a
+fraction and units holds at the window size it was set in. Alt on a handle resizes from
+the middle. The dock's Alt grab on a panel would take that press first, so a panel can
+claim spots the grab leaves alone.
+
+An item's anchor stays a pin, the matching point of the item's box and of its parent's,
+and not the pivot: an item still turns and scales about its centre. Ctrl and a drag on
+the anchor's marker or a handle moves it between the nine named points and rewrites the
+position with it, so the item doesn't move. A free pivot for turning and scaling, which
+is what Photoshop's reference point is, would be a new field on the place. It hasn't been
+built.

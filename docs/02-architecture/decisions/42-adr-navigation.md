@@ -1,0 +1,60 @@
+# ADR 42: Navigation, an arrangement that switches views from a strip
+
+**Status:** Decided 2026-12-13; history, the view commands, pins and subjects not built
+
+Decision: a look that switches between whole views, the way a music app's sidebar or a row
+of text tabs does, is built from one arrangement, `navigation`, titled Navigation. It
+holds its views as children and shows one at a time. A strip on one edge lists them: a
+rail of icons and names on the left or right, a row of text tabs on the top or bottom, or
+no strip at all, where only a command or another panel switches views. The strip is drawn
+by the arrangement, so folding a rail to icons moves the line between strip and view
+inside one dock slot, and the dock is unchanged.
+
+A view's name is its key. The strip, and anything that switches views, name a view, so
+reordering the children breaks no reference. The strip holds headings and dividers between
+the views, and a view can be kept off the strip and still be shown by name. One more
+hosted panel, the end slot, sits at the strip's far end: the search field at the end of a
+tab row, or a rail's footer.
+
+The design left questions to the owner. His answers that shape this arrangement:
+
+- The registry name: "`navigation`." It's saved in every layout that holds one, so it
+  doesn't change. The alternative was `views`.
+- The switch motion: "a short cross-fade that follows the reduce-motion setting." A
+  Navigation changes the view in place over 0.16 seconds, where a Slide slides, and the
+  reduce motion setting makes it a cut.
+- The side column a Navigation can sit in: "ships always open." A Navigation with no strip
+  takes no part in closing it, and the dock isn't patched for it.
+
+A rail folds from a button in its header, from the arrangement's menu, and on its own
+under a width the author sets. The width fold draws folded and leaves the saved fold as it
+was, so widening the window brings the names back. Tabs that don't fit go into a chevron
+menu before the end slot, which never moves into it. The active view is marked by a pill,
+a bar, or its name alone in bold. The strip uses the text, muted text, control hover and
+accent roles and no colours of its own, so one config reads in both themes.
+
+The strip is a focus stop. Arrow keys along the strip move a cursor over the views,
+Enter and Space show one and keep the focus on the strip, and Tab moves it into the view.
+
+What steps through the views lives outside the arrangement and reaches it by name: a
+method that shows a view by name, and an event when the view changes. History, back and
+forward, the `show_view` command, pinned items and the subject a page is about are built
+on those.
+
+Alternatives: a strip mode for Slide, which would reuse its children and its switching. The
+strip holds things that aren't children, and a slide's wheel, drag and edge chevrons would
+fight a strip of entries, so a Slide in that mode would be a second arrangement under one
+name. A standalone nav panel that drives an arrangement elsewhere, which needs an address
+for its target, a way to survive that target going, and a dock change to fold. A restyle
+of the dock's tab strip, which is vendored chrome tied to drag and drop and can't hold
+headings or fold. One layout per view, which rebuilds the whole dock on each switch and
+loses the state of everything around the view. Canvas states, which would make a
+streaming-app look a free canvas to author by hand.
+
+Trade: every view stays alive while it isn't showing, so a Navigation of many heavy views
+holds all of them at once. A view's icon draws only from the icon catalogue,
+because a layout can come from anyone. Two views can't share a name, so a restored layout
+with a duplicate gets a number after the second. Bold marks rely on the UI font having a
+bold face: a variable font whose weight axis the text system doesn't apply shows the
+active tab in its colour alone. A folded rail gives the end slot the folded width, so a
+wide panel there clips.

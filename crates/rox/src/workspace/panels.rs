@@ -513,6 +513,7 @@ pub(super) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>
     // "depth" was this panel's old name; saved layouts still use it.
     composite!("depth", OverlayPanel);
     composite!("slide", SlidePanel);
+    composite!("navigation", NavigationPanel);
 
     let s = state.clone();
     let ws = workspace.clone();

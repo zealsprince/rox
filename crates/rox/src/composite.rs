@@ -31,7 +31,15 @@ pub type Slot = Option<Arc<dyn PanelView>>;
 pub const MAX_NESTING: usize = 4;
 
 // "depth" is the overlay's old registry name, which still restores.
-const ARRANGEMENTS: &[&str] = &["drawer", "group", "overlay", "depth", "slide", "canvas"];
+const ARRANGEMENTS: &[&str] = &[
+    "drawer",
+    "group",
+    "overlay",
+    "depth",
+    "slide",
+    "navigation",
+    "canvas",
+];
 
 pub fn arranges(panel_name: &str) -> bool {
     ARRANGEMENTS.contains(&panel_name)
@@ -848,7 +856,7 @@ pub fn restore_slots(
         .collect()
 }
 
-fn kind_label(kind: &str) -> String {
+pub(crate) fn kind_label(kind: &str) -> String {
     match catalog::def_for(kind) {
         Some(def) => rox_i18n::t!(def.label).to_string(),
         None => rox_panel_kit::display_name(kind),
@@ -938,8 +946,11 @@ pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>
     {
         return Some(drawer.read(cx).slots().to_vec());
     }
-    if let Ok(slide) = view.downcast::<crate::panels::slide::SlidePanel>() {
+    if let Ok(slide) = view.clone().downcast::<crate::panels::slide::SlidePanel>() {
         return Some(slide.read(cx).slides().iter().cloned().map(Some).collect());
+    }
+    if let Ok(navigation) = view.downcast::<crate::panels::navigation::NavigationPanel>() {
+        return Some(navigation.read(cx).children());
     }
     None
 }
@@ -1188,7 +1199,7 @@ pub fn parent_button<P: Panel>(
     rox_panel_kit::menu_tip(tip, tooltip, button, window, cx)
 }
 
-fn child_name(child: &Arc<dyn PanelView>, cx: &App) -> String {
+pub(crate) fn child_name(child: &Arc<dyn PanelView>, cx: &App) -> String {
     match child.tab_name(cx) {
         Some(name) => name.to_string(),
         None => kind_label(child.panel_name(cx)),
@@ -1417,12 +1428,12 @@ mod tests {
         }))
     }
 
-    /// The four arrangements, each restoring its slots through the real `restore_slots`. Every
+    /// The five arrangements, each restoring its slots through the real `restore_slots`. Every
     /// other name falls through to the registry's InvalidPanel, which saves back what it read.
     fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let cx = cx.add_empty_window();
         cx.update(|_, cx| {
-            for name in ["drawer", "group", "overlay", "slide"] {
+            for name in KINDS {
                 register_panel(cx, name, move |dock, state, info, window, cx| {
                     let slots = restore_slots(&dock, state, window, cx);
                     Box::new(cx.new(|cx| Fake {
@@ -1467,7 +1478,7 @@ mod tests {
             .is_some_and(|panel| panel.view().downcast::<Kept>().is_ok())
     }
 
-    const KINDS: [&str; 4] = ["drawer", "group", "overlay", "slide"];
+    const KINDS: [&str; 5] = ["drawer", "group", "overlay", "slide", "navigation"];
 
     #[gpui::test]
     fn every_pair_of_arrangements_nests_and_round_trips(cx: &mut TestAppContext) {
@@ -1808,9 +1819,10 @@ mod tests {
         }
     }
 
-    /// A drawer and an overlay hold two slots, a group a row of cells, a slide a strip.
+    /// A drawer and an overlay hold two slots, a group a row of cells, a slide and a navigation
+    /// a strip.
     fn holder(kind: &str, kids: &[Arc<dyn PanelView>], cx: &mut App) -> Entity<Holder> {
-        let slide = kind == "slide";
+        let slide = matches!(kind, "slide" | "navigation");
         let mut slots: Vec<Slot> = kids.iter().cloned().map(Some).collect();
         if kind == "group" {
             slots.push(None);

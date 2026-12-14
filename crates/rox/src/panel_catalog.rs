@@ -10,6 +10,7 @@ use crate::panels::controls::{ControlsConfig, ControlsPanel};
 use crate::panels::drawer::{DrawerConfig, DrawerPanel};
 use crate::panels::group::{GroupConfig, GroupPanel};
 use crate::panels::menu::{MenuConfig, MenuPanel};
+use crate::panels::navigation::{NavigationConfig, NavigationPanel};
 use crate::panels::overlay::{OverlayConfig, OverlayPanel};
 use crate::panels::queue_widget::{QueueWidgetConfig, QueueWidgetPanel};
 use crate::panels::renderer::{RendererConfig, RendererPanel};
@@ -344,6 +345,17 @@ pub(crate) static ARRANGEMENT: PanelSection = PanelSection {
                 Arc::new(
                     cx.new(|cx| SlidePanel::new(state.clone(), ws, SlideConfig::default(), cx)),
                 )
+            },
+        },
+        PanelDef {
+            label: "panel-catalog-navigation",
+            name: "navigation",
+            icon: icons::PANEL_LEFT,
+            placement: PanelPlacement::Center,
+            build: |state, ws, _, cx| {
+                Arc::new(cx.new(|cx| {
+                    NavigationPanel::new(state.clone(), ws, NavigationConfig::default(), cx)
+                }))
             },
         },
         PanelDef {

@@ -1,0 +1,3113 @@
+//! The Navigation arrangement: views held as children with one shown at a time, and a strip on
+//! one edge that lists them. On a left or right edge the strip is a rail of icons and labels
+//! that folds to icons alone; on the top or bottom edge it's a row of text tabs; with no edge
+//! there's no strip and only a caller switches views. Headings and dividers sit between the
+//! entries, and an end slot holds one more panel at the strip's far end.
+//!
+//! A view's name is its key: the strip, and any caller that switches views, refer to it by
+//! name, so reordering the children never breaks a reference. History, commands, pins and
+//! subjects live outside this module. They reach it through [`NavigationPanel::show_view`],
+//! [`NavigationPanel::toggle_fold`] and [`NavigationEvent`].
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, Pixels, SharedString, Subscription, TextRun, WeakEntity,
+    Window, canvas, div, prelude::*, px, svg,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, Sizable as _};
+use rox_dock::{Panel, PanelEvent, PanelState, PanelView, TabPanel};
+use rox_library::order::Cut;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::composite::{self, Slot};
+use crate::panel_catalog as catalog;
+use crate::workspace::Workspace;
+use rox_core::settings;
+use rox_design::assets::icons;
+use rox_design::{palette, tokens};
+use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
+use rox_panel_api::panel_settings;
+use rox_panel_kit::ui as settings_ui;
+use rox_panel_kit::{ScrubState, choices_shared, icon_picker, picker};
+use rox_services::catalog::LibraryEvent;
+
+/// Short on purpose: a view change is a swap in place, and a long fade reads as lag.
+const FADE_SECS: f32 = 0.16;
+
+const FOLDED_W: Pixels = px(48.);
+const RAIL_MIN: f32 = 120.;
+const RAIL_MAX: f32 = 480.;
+const ENTRY_H: Pixels = px(32.);
+const HEADER_H: Pixels = px(32.);
+const TAB_H: Pixels = px(44.);
+const TAB_PAD: f32 = 8.;
+const TAB_GAP: f32 = 12.;
+const CHEVRON_W: f32 = 32.;
+const END_FLOOR: f32 = 28.;
+const BAR_W: Pixels = px(3.);
+/// A small ghost button in the design-mode corners, with its gap.
+const CHROME_BUTTON: f32 = 28.;
+
+/// The index `remove_child` hands back for the end slot, so Undo puts a panel back there and
+/// not among the views.
+const END_IX: usize = usize::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavEdge {
+    #[default]
+    Left,
+    Right,
+    Top,
+    Bottom,
+    None,
+}
+
+impl NavEdge {
+    pub fn rail(self) -> bool {
+        matches!(self, NavEdge::Left | NavEdge::Right)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn tabs(self) -> bool {
+        matches!(self, NavEdge::Top | NavEdge::Bottom)
+    }
+}
+
+/// Where the strip sits against the view: its axis and whether it comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub row: bool,
+    pub strip_first: bool,
+}
+
+pub fn placement(edge: NavEdge) -> Option<Placement> {
+    match edge {
+        NavEdge::Left => Some(Placement {
+            row: true,
+            strip_first: true,
+        }),
+        NavEdge::Right => Some(Placement {
+            row: true,
+            strip_first: false,
+        }),
+        NavEdge::Top => Some(Placement {
+            row: false,
+            strip_first: true,
+        }),
+        NavEdge::Bottom => Some(Placement {
+            row: false,
+            strip_first: false,
+        }),
+        NavEdge::None => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetterCase {
+    #[default]
+    AsWritten,
+    Upper,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveMark {
+    #[default]
+    Pill,
+    Bar,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeaderButton {
+    Fold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountSource {
+    Tracks,
+    Albums,
+    Artists,
+    Genres,
+    Playlists,
+}
+
+/// One child's entry: its name, which is also its key, and how the strip shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NavView {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<CountSource>,
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub strip: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
+}
+
+impl NavView {
+    pub fn named(name: impl Into<String>) -> Self {
+        NavView {
+            name: name.into(),
+            icon: None,
+            count: None,
+            strip: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StripEntry {
+    View { view: String },
+    Heading { heading: String },
+    Divider { divider: bool },
+}
+
+impl StripEntry {
+    fn names(&self, name: &str) -> bool {
+        matches!(self, StripEntry::View { view } if view == name)
+    }
+}
+
+/// An entry this build can't read is dropped, not the whole arrangement with it.
+fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect())
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NavigationConfig {
+    #[serde(flatten)]
+    pub chrome: PanelChrome,
+    pub edge: NavEdge,
+    pub rail_width: f32,
+    pub folded: bool,
+    /// Below this width the rail draws folded without touching `folded`. Zero never folds it.
+    pub fold_below: f32,
+    pub case: LetterCase,
+    pub active_mark: ActiveMark,
+    pub counts: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub header: Vec<HeaderButton>,
+    pub end_slot: bool,
+    /// The end slot's length along the strip. Zero fits it to its panel's minimum.
+    pub end_size: f32,
+    pub active: usize,
+    #[serde(deserialize_with = "lenient")]
+    pub views: Vec<NavView>,
+    #[serde(deserialize_with = "lenient")]
+    pub strip: Vec<StripEntry>,
+}
+
+impl Default for NavigationConfig {
+    fn default() -> Self {
+        NavigationConfig {
+            chrome: PanelChrome::default(),
+            edge: NavEdge::default(),
+            rail_width: 232.,
+            folded: false,
+            fold_below: 0.,
+            case: LetterCase::default(),
+            active_mark: ActiveMark::default(),
+            counts: true,
+            header: vec![HeaderButton::Fold],
+            end_slot: false,
+            end_size: 0.,
+            active: 0,
+            views: Vec::new(),
+            strip: Vec::new(),
+        }
+    }
+}
+
+impl NavigationConfig {
+    /// Whether the rail draws folded in an arrangement `width` wide.
+    pub fn folded_at(&self, width: f32) -> bool {
+        self.edge.rail() && (self.folded || (self.fold_below > 0. && width < self.fold_below))
+    }
+
+    pub fn view_index(&self, name: &str) -> Option<usize> {
+        self.views.iter().position(|view| view.name == name)
+    }
+
+    /// `base`, or `base` with the lowest number after it that no view has taken.
+    pub fn unique_name(&self, base: &str) -> String {
+        let base = base.trim();
+        let base = if base.is_empty() { "View" } else { base };
+        if self.view_index(base).is_none() {
+            return base.to_string();
+        }
+        (2..)
+            .map(|n| format!("{base} {n}"))
+            .find(|name| self.view_index(name).is_none())
+            .unwrap_or_default()
+    }
+
+    /// Settles the strip on the views: every reference names a view that's on the strip, once,
+    /// and every view on the strip has an entry. `active` stays inside the views.
+    pub fn normalize(&mut self) {
+        let mut seen: Vec<String> = Vec::new();
+        let views = &self.views;
+        self.strip.retain(|entry| match entry {
+            StripEntry::View { view } => {
+                let shown = views.iter().any(|v| v.name == *view && v.strip);
+                if !shown || seen.contains(view) {
+                    return false;
+                }
+                seen.push(view.clone());
+                true
+            }
+            _ => true,
+        });
+        for view in &self.views {
+            if view.strip && !seen.contains(&view.name) {
+                self.strip.push(StripEntry::View {
+                    view: view.name.clone(),
+                });
+            }
+        }
+        self.active = self.active.min(self.views.len().saturating_sub(1));
+    }
+
+    /// The views in the order the strip lists them.
+    pub fn strip_order(&self) -> Vec<usize> {
+        self.strip
+            .iter()
+            .filter_map(|entry| match entry {
+                StripEntry::View { view } => self.view_index(view),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Refuses a name another view holds, or an empty one.
+    pub fn rename_view(&mut self, ix: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || ix >= self.views.len() {
+            return false;
+        }
+        if let Some(other) = self.view_index(name) {
+            return other == ix;
+        }
+
+        let old = std::mem::replace(&mut self.views[ix].name, name.to_string());
+        for entry in self.strip.iter_mut() {
+            if let StripEntry::View { view } = entry
+                && *view == old
+            {
+                *view = name.to_string();
+            }
+        }
+        true
+    }
+
+    /// Drops the view and its strip entry. Returns them, with where the entry stood.
+    pub fn remove_view(&mut self, ix: usize) -> Option<(NavView, Option<usize>)> {
+        if ix >= self.views.len() {
+            return None;
+        }
+        let view = self.views.remove(ix);
+        let at = self.strip.iter().position(|entry| entry.names(&view.name));
+        if let Some(at) = at {
+            self.strip.remove(at);
+        }
+
+        if self.active > ix || self.active >= self.views.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some((view, at))
+    }
+
+    /// Puts a view in at `ix`, its strip entry at `at` or the strip's end.
+    pub fn insert_view(&mut self, ix: usize, mut view: NavView, at: Option<usize>) {
+        let ix = ix.min(self.views.len());
+        view.name = self.unique_name(&view.name);
+        if view.strip {
+            let entry = StripEntry::View {
+                view: view.name.clone(),
+            };
+            match at {
+                Some(at) => self.strip.insert(at.min(self.strip.len()), entry),
+                None => self.strip.push(entry),
+            }
+        }
+        self.views.insert(ix, view);
+    }
+
+    pub fn move_entry(&mut self, at: usize, up: bool) {
+        let other = if up { at.wrapping_sub(1) } else { at + 1 };
+        if at < self.strip.len() && other < self.strip.len() {
+            self.strip.swap(at, other);
+        }
+    }
+
+    pub fn set_on_strip(&mut self, ix: usize, shown: bool) {
+        let Some(view) = self.views.get_mut(ix) else {
+            return;
+        };
+        view.strip = shown;
+        self.normalize();
+    }
+
+    fn end_extent(&self, along: Pixels) -> Pixels {
+        if self.end_size > 0. {
+            px(self.end_size)
+        } else {
+            along.max(px(END_FLOOR))
+        }
+    }
+
+    fn label(&self, name: &str) -> SharedString {
+        match self.case {
+            LetterCase::AsWritten => SharedString::from(name.to_string()),
+            LetterCase::Upper => SharedString::from(name.to_uppercase()),
+        }
+    }
+}
+
+/// How many tabs of `widths` fit in `room`, leaving space for the overflow chevron when not
+/// all of them do.
+pub fn tabs_that_fit(widths: &[f32], gap: f32, room: f32) -> usize {
+    let total: f32 = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    if total <= room {
+        return widths.len();
+    }
+
+    let room = room - CHEVRON_W;
+    let mut used = 0.;
+    for (n, width) in widths.iter().enumerate() {
+        let next = used + width + if n > 0 { gap } else { 0. };
+        if next > room {
+            return n;
+        }
+        used = next;
+    }
+    widths.len()
+}
+
+/// The next view along `order` from `at`, clamped at the ends.
+pub fn step(order: &[usize], at: Option<usize>, delta: isize) -> Option<usize> {
+    if order.is_empty() {
+        return None;
+    }
+    let Some(pos) = at.and_then(|at| order.iter().position(|ix| *ix == at)) else {
+        return order.first().copied();
+    };
+    let pos = (pos as isize + delta).clamp(0, order.len() as isize - 1) as usize;
+    Some(order[pos])
+}
+
+/// A view change, for whatever keeps a history or lights a button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NavigationEvent {
+    ViewChanged { from: Option<String>, to: String },
+}
+
+/// The children and the switching between them, kept apart from the strip so the switching can
+/// be exercised without an app behind it.
+pub struct Deck {
+    pub config: NavigationConfig,
+    views: Vec<Arc<dyn PanelView>>,
+    end: Slot,
+    leaving: Option<usize>,
+    fade_at: Instant,
+    /// A removed view's entry and strip place, for Undo to put back with the panel.
+    removed: Vec<(usize, NavView, Option<usize>)>,
+}
+
+impl Deck {
+    /// Pairs the restored children with the saved entries: the views in order, then the end
+    /// slot when `end_slot` is set. A child with no entry gets one named for it.
+    pub fn restore(mut config: NavigationConfig, slots: Vec<Slot>, cx: &App) -> Self {
+        let mut slots = slots;
+        let end = match config.end_slot {
+            true => slots.pop().flatten(),
+            false => None,
+        };
+
+        let saved = std::mem::take(&mut config.views);
+        let mut views = Vec::new();
+        for (ix, slot) in slots.into_iter().enumerate() {
+            let Some(child) = slot else {
+                continue;
+            };
+            let entry = saved
+                .get(ix)
+                .cloned()
+                .unwrap_or_else(|| NavView::named(composite::child_name(&child, cx)));
+            let name = config.unique_name(&entry.name);
+            config.views.push(NavView { name, ..entry });
+            views.push(child);
+        }
+
+        config.end_slot = end.is_some();
+        config.normalize();
+        Deck {
+            config,
+            views,
+            end,
+            leaving: None,
+            fade_at: past(),
+            removed: Vec::new(),
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn views(&self) -> &[Arc<dyn PanelView>] {
+        &self.views
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn end(&self) -> &Slot {
+        &self.end
+    }
+
+    pub fn active(&self) -> Option<&Arc<dyn PanelView>> {
+        self.views.get(self.config.active)
+    }
+
+    pub fn active_name(&self) -> Option<&str> {
+        self.config
+            .views
+            .get(self.config.active)
+            .map(|view| view.name.as_str())
+    }
+
+    /// The views, then the end slot when there is one.
+    pub fn children(&self) -> impl Iterator<Item = &Arc<dyn PanelView>> {
+        self.views.iter().chain(self.end.iter())
+    }
+
+    pub fn dump_children(&self, cx: &App) -> Vec<PanelState> {
+        let mut slots: Vec<Slot> = self.views.iter().cloned().map(Some).collect();
+        if self.end.is_some() {
+            slots.push(self.end.clone());
+        }
+        composite::dump_slots(&slots, cx)
+    }
+
+    /// Shows view `target`, starting the fade from the one showing. Returns the change, or
+    /// `None` when `target` is already showing or isn't a view.
+    pub fn show(
+        &mut self,
+        target: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<NavigationEvent> {
+        if target >= self.views.len() || target == self.config.active {
+            return None;
+        }
+
+        let from = self.active_name().map(str::to_string);
+        if let Some(child) = self.views.get(self.config.active) {
+            child.set_active(false, window, cx);
+        }
+        self.leaving = Some(self.config.active);
+        self.fade_at = Instant::now();
+        self.config.active = target;
+        self.views[target].set_active(true, window, cx);
+
+        Some(NavigationEvent::ViewChanged {
+            from,
+            to: self.config.views[target].name.clone(),
+        })
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn show_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<NavigationEvent> {
+        let target = self.config.view_index(name)?;
+        self.show(target, window, cx)
+    }
+
+    /// The view fading out and how far the fade has come, while one is.
+    pub fn fade(&self) -> Option<(usize, f32)> {
+        let leaving = self.leaving?;
+        if leaving == self.config.active || leaving >= self.views.len() {
+            return None;
+        }
+        let u = settings::motion_progress(self.fade_at, FADE_SECS);
+        (u < 1.).then_some((leaving, u))
+    }
+
+    /// Drops any fade, for a change that moves the views under it.
+    fn settle(&mut self) {
+        self.leaving = None;
+    }
+
+    /// Adds a view named for `panel` at the end. Returns its index.
+    pub fn add(&mut self, panel: Arc<dyn PanelView>, cx: &App) -> usize {
+        let name = composite::child_name(&panel, cx);
+        let ix = self.views.len();
+        self.config.insert_view(ix, NavView::named(name), None);
+        self.views.push(panel);
+        self.settle();
+        ix
+    }
+
+    pub fn set_end(&mut self, panel: Slot) {
+        self.end = panel;
+        self.config.end_slot = self.end.is_some();
+    }
+
+    pub fn replace(&mut self, old: EntityId, new: Arc<dyn PanelView>) -> bool {
+        if self
+            .end
+            .as_ref()
+            .is_some_and(|end| end.view().entity_id() == old)
+        {
+            self.end = Some(new);
+            return true;
+        }
+        let Some(ix) = self.position(old) else {
+            return false;
+        };
+        self.views[ix] = new;
+        self.settle();
+        true
+    }
+
+    fn position(&self, id: EntityId) -> Option<usize> {
+        self.views
+            .iter()
+            .position(|view| view.view().entity_id() == id)
+    }
+
+    pub fn take(&mut self, old: EntityId) -> Option<(usize, Arc<dyn PanelView>)> {
+        if self
+            .end
+            .as_ref()
+            .is_some_and(|end| end.view().entity_id() == old)
+        {
+            let end = self.end.take()?;
+            self.config.end_slot = false;
+            return Some((END_IX, end));
+        }
+
+        let ix = self.position(old)?;
+        let child = self.views.remove(ix);
+        if let Some((entry, at)) = self.config.remove_view(ix) {
+            self.removed.push((ix, entry, at));
+        }
+        self.settle();
+        Some((ix, child))
+    }
+
+    /// Puts a closed child back where it was, with its entry when this deck still holds it.
+    pub fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &App) -> bool {
+        if ix == END_IX {
+            if self.end.is_some() {
+                return false;
+            }
+            self.set_end(Some(panel));
+            return true;
+        }
+
+        let ix = ix.min(self.views.len());
+        let kept = self
+            .removed
+            .iter()
+            .rposition(|(at, _, _)| *at == ix)
+            .map(|pos| self.removed.remove(pos));
+        let (entry, at) = match kept {
+            Some((_, entry, at)) => (entry, at),
+            None => (NavView::named(composite::child_name(&panel, cx)), None),
+        };
+        self.config.insert_view(ix, entry, at);
+        self.views.insert(ix, panel);
+        self.config.active = ix;
+        self.settle();
+        true
+    }
+
+    pub fn remove_view(&mut self, ix: usize) -> Option<Arc<dyn PanelView>> {
+        let id = self.views.get(ix)?.view().entity_id();
+        self.take(id).map(|(_, child)| child)
+    }
+}
+
+fn past() -> Instant {
+    Instant::now() - std::time::Duration::from_secs_f32(FADE_SECS)
+}
+
+#[derive(Clone, Copy, Default)]
+struct Counts {
+    tracks: usize,
+    albums: usize,
+    artists: usize,
+    genres: usize,
+}
+
+/// What a row on the strip is, resolved against the views.
+#[derive(Clone)]
+enum Row {
+    View(usize),
+    Heading(usize, SharedString),
+    Divider(usize),
+}
+
+/// A text field on the settings page and what it edits.
+#[derive(Clone, PartialEq)]
+enum Field {
+    View(String),
+    Heading(usize, String),
+}
+
+struct Fields {
+    window: AnyWindowHandle,
+    made_for: Vec<Field>,
+    inputs: Vec<Entity<InputState>>,
+    _events: Vec<Subscription>,
+}
+
+pub struct NavigationPanel {
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    deck: Deck,
+    pending: Option<usize>,
+    cursor: Option<usize>,
+    width: Rc<Cell<f32>>,
+    strip_len: Rc<Cell<f32>>,
+    counts: Option<(u64, Counts)>,
+    playlists: Option<usize>,
+    fields: Option<Fields>,
+    rail_scrub: ScrubState,
+    fold_scrub: ScrubState,
+    end_scrub: ScrubState,
+    value_edit: panel::ValueEdit,
+    focus: FocusHandle,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    introduced: bool,
+    _library: Subscription,
+}
+
+impl NavigationPanel {
+    pub fn new(
+        state: AppState,
+        workspace: WeakEntity<Workspace>,
+        config: NavigationConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::restore(state, workspace, config, Vec::new(), cx)
+    }
+
+    pub fn restore(
+        state: AppState,
+        workspace: WeakEntity<Workspace>,
+        config: NavigationConfig,
+        slots: Vec<Slot>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let deck = Deck::restore(config, slots, cx);
+        let _library = cx.subscribe(
+            &state.library,
+            |this: &mut Self, _, event: &LibraryEvent, cx| {
+                if matches!(event, LibraryEvent::PlaylistsChanged | LibraryEvent::Opened) {
+                    this.playlists = None;
+                }
+                if matches!(
+                    event,
+                    LibraryEvent::Updated | LibraryEvent::Opened | LibraryEvent::PlaylistsChanged
+                ) && this.counts_shown()
+                {
+                    cx.notify();
+                }
+            },
+        );
+        NavigationPanel {
+            state,
+            workspace,
+            deck,
+            pending: None,
+            cursor: None,
+            width: Rc::new(Cell::new(f32::MAX)),
+            strip_len: Rc::new(Cell::new(0.)),
+            counts: None,
+            playlists: None,
+            fields: None,
+            rail_scrub: ScrubState::default(),
+            fold_scrub: ScrubState::default(),
+            end_scrub: ScrubState::default(),
+            value_edit: panel::ValueEdit::default(),
+            focus: cx.focus_handle().tab_stop(true),
+            tab_panel: None,
+            introduced: false,
+            _library,
+        }
+    }
+
+    /// Every child, the end slot's included, in the order the composition lists them.
+    pub fn children(&self) -> Vec<Slot> {
+        self.deck.children().cloned().map(Some).collect()
+    }
+
+    pub fn view_names(&self) -> Vec<String> {
+        self.deck
+            .config
+            .views
+            .iter()
+            .map(|view| view.name.clone())
+            .collect()
+    }
+
+    // The seam for history and the view commands, which live outside this module.
+    #[allow(dead_code)]
+    pub fn active_view(&self) -> Option<&str> {
+        self.deck.active_name()
+    }
+
+    /// Shows the view named `name`. False when no view goes by it.
+    #[allow(dead_code)]
+    pub fn show_view(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.deck.config.view_index(name) else {
+            return false;
+        };
+        self.go(ix, window, cx);
+        true
+    }
+
+    /// [`Self::show_view`] for a caller with no window at hand: the switch lands on the next
+    /// render.
+    pub fn request_view(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.deck.config.view_index(name) else {
+            return false;
+        };
+        self.pending = Some(ix);
+        cx.notify();
+        true
+    }
+
+    pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        self.edit(cx, |config| config.folded = !config.folded);
+    }
+
+    fn go(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.deck.config.active;
+        let Some(event) = self.deck.show(ix, window, cx) else {
+            return;
+        };
+
+        if before != self.deck.config.active {
+            composite::layout_changed(&self.tab_panel, cx);
+        }
+        self.cursor = Some(ix);
+        cx.emit(event);
+        cx.notify();
+    }
+
+    fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut NavigationConfig)) {
+        composite::edit_config(&mut self.deck.config, &self.tab_panel, cx, edit);
+        cx.notify();
+    }
+
+    fn children_changed(&mut self, cx: &mut Context<Self>) {
+        self.introduced = false;
+        composite::layout_changed(&self.tab_panel, cx);
+        cx.notify();
+    }
+
+    fn add(&mut self, panel: Arc<dyn PanelView>, window: &mut Window, cx: &mut Context<Self>) {
+        let ix = self.deck.add(panel, cx);
+        self.children_changed(cx);
+        if ix == 0 {
+            self.deck.views[0].set_active(true, window, cx);
+        } else {
+            self.go(ix, window, cx);
+        }
+    }
+
+    fn set_end(&mut self, panel: Slot, cx: &mut Context<Self>) {
+        self.deck.set_end(panel);
+        self.children_changed(cx);
+    }
+
+    fn replace_view(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
+        let Some(old) = self.deck.views.get(ix).map(|view| view.view().entity_id()) else {
+            return;
+        };
+        self.deck.replace(old, panel);
+        self.children_changed(cx);
+    }
+
+    fn remove_view(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(child) = self.deck.views.get(ix) else {
+            return;
+        };
+        let id = child.view().entity_id();
+        if !composite::close_hosted(id, window, cx)
+            && let Some(child) = self.deck.remove_view(ix)
+        {
+            child.on_removed(window, cx);
+            self.children_changed(cx);
+        }
+    }
+
+    fn counts_shown(&self) -> bool {
+        let config = &self.deck.config;
+        config.counts && config.views.iter().any(|view| view.count.is_some())
+    }
+
+    fn count(&mut self, source: CountSource, cx: &App) -> usize {
+        if source == CountSource::Playlists {
+            if let Some(n) = self.playlists {
+                return n;
+            }
+            let n = self.state.library.read(cx).playlists().len();
+            self.playlists = Some(n);
+            return n;
+        }
+
+        let library = self.state.library.read(cx);
+        let generation = library.projection_gen();
+        let counts = match self.counts {
+            Some((at, counts)) if at == generation => counts,
+            _ => {
+                let units = |cut| library.units(cut).map_or(0, |units| units.len());
+                let counts = Counts {
+                    tracks: library.projection().map_or(0, |p| p.len()),
+                    albums: units(Cut::Album),
+                    artists: units(Cut::Artist),
+                    genres: units(Cut::GenreTerm),
+                };
+                self.counts = Some((generation, counts));
+                counts
+            }
+        };
+        match source {
+            CountSource::Tracks => counts.tracks,
+            CountSource::Albums => counts.albums,
+            CountSource::Artists => counts.artists,
+            CountSource::Genres => counts.genres,
+            CountSource::Playlists => 0,
+        }
+    }
+
+    fn icon_of(&self, ix: usize, cx: &App) -> &'static str {
+        let saved = self
+            .deck
+            .config
+            .views
+            .get(ix)
+            .and_then(|view| view.icon.as_deref());
+        // Only a catalog glyph draws: the path comes from a layout anyone could have written.
+        if let Some(path) = saved.and_then(|path| icons::CATALOG.iter().find(|p| **p == path)) {
+            return path;
+        }
+        self.deck
+            .views
+            .get(ix)
+            .and_then(|child| catalog::def_for(child.panel_name(cx)))
+            .map_or(icons::SQUARE_DASHED, |def| def.icon)
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let config = &self.deck.config;
+        config
+            .strip
+            .iter()
+            .enumerate()
+            .filter_map(|(at, entry)| match entry {
+                StripEntry::View { view } => config.view_index(view).map(Row::View),
+                StripEntry::Heading { heading } => {
+                    Some(Row::Heading(at, SharedString::from(heading.clone())))
+                }
+                StripEntry::Divider { .. } => Some(Row::Divider(at)),
+            })
+            .collect()
+    }
+
+    fn on_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || modifiers.shift
+        {
+            return false;
+        }
+
+        let rail = self.deck.config.edge.rail();
+        let order = self.deck.config.strip_order();
+        let at = self.cursor.or(Some(self.deck.config.active));
+        let moved = match event.keystroke.key.as_str() {
+            "up" if rail => step(&order, at, -1),
+            "down" if rail => step(&order, at, 1),
+            "left" if !rail => step(&order, at, -1),
+            "right" if !rail => step(&order, at, 1),
+            "home" => order.first().copied(),
+            "end" => order.last().copied(),
+            "enter" | "space" => {
+                if let Some(at) = at {
+                    self.go(at, window, cx);
+                }
+                return true;
+            }
+            "tab" => {
+                if let Some(child) = self.deck.active() {
+                    window.focus(&child.focus_handle(cx));
+                }
+                return true;
+            }
+            _ => return false,
+        };
+
+        self.cursor = moved;
+        cx.notify();
+        true
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let title = rox_i18n::t!("navigation-title");
+        composite::report_hosted(
+            self.deck.children(),
+            self.deck.config.chrome.title.as_deref().unwrap_or(&title),
+            cx,
+        );
+        if let Some(ix) = self.pending.take() {
+            self.go(ix, window, cx);
+        }
+
+        let level = composite::level(cx.entity_id(), cx);
+        let root = div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(palette::bg_root())
+            .flex();
+
+        if self.deck.views.is_empty() {
+            let weak = cx.entity().downgrade();
+            let empty = composite::empty_slot(
+                "navigation-add-first",
+                self.state.clone(),
+                self.workspace.clone(),
+                cx.entity_id(),
+                move |panel, window, cx| {
+                    if let Some(this) = weak.upgrade() {
+                        this.update(cx, |this, cx| this.add(panel, window, cx));
+                    }
+                },
+            );
+            let root = root.track_focus(&self.focus).child(empty);
+            if self.deck.config.chrome.controls_hidden() {
+                return root;
+            }
+            let parent = composite::parent_button(rox_i18n::t!("navigation-title"), window, cx);
+            return root.child(composite::parent_controls(level).child(parent));
+        }
+
+        let width = window
+            .render_bounds(cx.entity_id())
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or_else(|| self.width.get());
+        let folded = self.deck.config.folded_at(width);
+
+        let area = self.view_area(window, cx);
+        let root = match placement(self.deck.config.edge) {
+            None => root.track_focus(&self.focus).child(area),
+            Some(place) => {
+                let strip = self.strip(folded, window, cx);
+                let root = if place.row {
+                    root.flex_row()
+                } else {
+                    root.flex_col()
+                };
+                if place.strip_first {
+                    root.child(strip).child(area)
+                } else {
+                    root.child(area).child(strip)
+                }
+            }
+        };
+
+        let root = root.child(self.width_probe(folded, cx));
+        if self.deck.config.chrome.controls_hidden() {
+            return root;
+        }
+        root.child(self.controls(level, window, cx))
+            .child(
+                composite::parent_controls(level).child(composite::parent_button(
+                    rox_i18n::t!("navigation-title"),
+                    window,
+                    cx,
+                )),
+            )
+    }
+
+    /// Notes the width laid out, and redraws once when it crosses the fold.
+    fn width_probe(&self, folded: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.width.clone();
+        let config = self.deck.config.clone();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.width);
+                if (width.get() - now).abs() < 0.5 {
+                    return;
+                }
+                width.set(now);
+                if config.folded_at(now) != folded {
+                    window.on_next_frame(move |_, cx| {
+                        weak.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn view_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let fade = self.deck.fade();
+        if fade.is_some() {
+            window.request_animation_frame();
+        }
+
+        let host = cx.entity_id();
+        let active = self.deck.config.active;
+        let layer = |ix: usize, opacity: f32, window: &mut Window, cx: &mut Context<Self>| {
+            let child = self.deck.views[ix].clone();
+            div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .children(crate::composition_window::outline::probe(host, ix, cx))
+                .when(opacity < 1., |d| d.opacity(opacity))
+                .child(composite::menu_routed_slot(
+                    &child,
+                    &self.tab_panel,
+                    window,
+                    cx,
+                ))
+        };
+
+        let area = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden();
+        match fade {
+            Some((leaving, u)) => {
+                let u = u * u * (3.0 - 2.0 * u);
+                let out = layer(leaving, 1. - u, window, cx);
+                let shown = layer(active, u, window, cx);
+                area.child(out).child(shown)
+            }
+            None => area.child(layer(active, 1., window, cx)),
+        }
+    }
+
+    fn strip(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let edge = self.deck.config.edge;
+        let strip = if edge.rail() {
+            self.rail(folded, window, cx)
+        } else {
+            self.tabs(window, cx)
+        };
+
+        let strip = strip
+            .track_focus(&self.focus)
+            .key_context(rox_panel_kit::ui::CONTROL_CONTEXT)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.on_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }));
+
+        if !settings::design_mode() {
+            return strip.into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        let state = self.state.clone();
+        let workspace = self.workspace.clone();
+        let host = cx.entity_id();
+        div()
+            .id("navigation-strip")
+            .flex_none()
+            .map(|d| if edge.rail() { d.h_full() } else { d.w_full() })
+            .flex()
+            .child(strip.context_menu(move |menu, window, cx| {
+                strip_menu(
+                    menu,
+                    weak.clone(),
+                    state.clone(),
+                    workspace.clone(),
+                    host,
+                    window,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    fn rail(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let config = &self.deck.config;
+        let edge = config.edge;
+        let width = if folded {
+            FOLDED_W
+        } else {
+            px(config.rail_width.clamp(RAIL_MIN, RAIL_MAX))
+        };
+        let header = config.header.contains(&HeaderButton::Fold).then(|| {
+            let weak = cx.entity().downgrade();
+            let tip = if config.folded {
+                rox_i18n::t!("navigation-unfold")
+            } else {
+                rox_i18n::t!("navigation-fold")
+            };
+            let icon = if edge == NavEdge::Left {
+                icons::PANEL_LEFT
+            } else {
+                icons::PANEL_RIGHT
+            };
+            div()
+                .flex_none()
+                .h(HEADER_H)
+                .px(tokens::SPACE_XS)
+                .flex()
+                .items_center()
+                .map(|d| match (folded, edge) {
+                    (true, _) => d.justify_center(),
+                    (false, NavEdge::Left) => d.justify_end(),
+                    _ => d.justify_start(),
+                })
+                .child(
+                    Button::new("navigation-fold")
+                        .icon(Icon::default().path(icon))
+                        .small()
+                        .ghost()
+                        .tooltip(tip)
+                        .on_click(move |_, _, cx| {
+                            if let Some(this) = weak.upgrade() {
+                                this.update(cx, |this, cx| this.toggle_fold(cx));
+                            }
+                        }),
+                )
+        });
+
+        let rows = self.rows();
+        let entries: Vec<AnyElement> = rows
+            .iter()
+            .map(|row| self.rail_row(row, folded, window, cx))
+            .collect();
+        let list = div()
+            .id("navigation-entries")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(tokens::SPACE_XS)
+            .children(entries);
+
+        let end = self.end_cell(false, window, cx);
+        div()
+            .flex_none()
+            .h_full()
+            .w(width)
+            .flex()
+            .flex_col()
+            .border_color(palette::border())
+            .map(|d| match edge {
+                NavEdge::Right => d.border_l_1(),
+                _ => d.border_r_1(),
+            })
+            .children(header)
+            .child(list)
+            .children(end)
+    }
+
+    fn rail_row(
+        &mut self,
+        row: &Row,
+        folded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match row {
+            Row::Heading(at, label) => {
+                let at = *at;
+                let body = if folded {
+                    div()
+                        .h(px(9.))
+                        .flex()
+                        .items_center()
+                        .px(tokens::SPACE_SM)
+                        .child(div().h(px(1.)).w_full().bg(palette::border()))
+                } else {
+                    div()
+                        .h(px(28.))
+                        .pt(tokens::SPACE_SM)
+                        .px(tokens::SPACE_SM)
+                        .flex()
+                        .items_end()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette::text_muted())
+                        .child(div().truncate().child(label.to_uppercase()))
+                };
+                self.with_menu(("navigation-heading", at), body, EntryMenu::Heading(at), cx)
+            }
+
+            Row::Divider(at) => {
+                let at = *at;
+                let body = div()
+                    .h(px(9.))
+                    .flex()
+                    .items_center()
+                    .px(tokens::SPACE_SM)
+                    .child(div().h(px(1.)).w_full().bg(palette::border()));
+                self.with_menu(("navigation-divider", at), body, EntryMenu::Divider(at), cx)
+            }
+
+            Row::View(ix) => {
+                let ix = *ix;
+                let config = &self.deck.config;
+                let view = &config.views[ix];
+                let label = config.label(&view.name);
+                let active = ix == config.active;
+                let mark = config.active_mark;
+                let edge = config.edge;
+                let count = view
+                    .count
+                    .filter(|_| config.counts && !folded)
+                    .map(|source| self.count(source, cx));
+                let icon = self.icon_of(ix, cx);
+                let focused = self.cursor == Some(ix) && self.focus.is_focused(window);
+                let weak = cx.entity().downgrade();
+
+                let text = if active {
+                    palette::text_bright()
+                } else {
+                    palette::text()
+                };
+                let body = div()
+                    .id(("navigation-view", ix))
+                    .relative()
+                    .h(if folded { FOLDED_W - px(8.) } else { ENTRY_H })
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .map(|d| {
+                        if folded {
+                            d.justify_center()
+                        } else {
+                            d.px(tokens::SPACE_SM)
+                        }
+                    })
+                    .rounded(tokens::RADIUS)
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(text)
+                    .when(!active, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
+                    .when(active && mark == ActiveMark::Pill, |d| {
+                        d.bg(palette::alpha(palette::accent(), 0x2e))
+                    })
+                    .when(active && mark != ActiveMark::Pill, |d| {
+                        d.font_weight(FontWeight::BOLD)
+                    })
+                    .when(active && mark == ActiveMark::Bar, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(6.))
+                                .bottom(px(6.))
+                                .w(BAR_W)
+                                .rounded_full()
+                                .bg(palette::accent())
+                                .map(|d| {
+                                    if edge == NavEdge::Right {
+                                        d.right_0()
+                                    } else {
+                                        d.left_0()
+                                    }
+                                }),
+                        )
+                    })
+                    .child(svg().path(icon).size(px(16.)).flex_none().text_color(
+                        if active && mark != ActiveMark::Text {
+                            palette::accent()
+                        } else {
+                            text
+                        },
+                    ))
+                    .when(!folded, |d| {
+                        d.child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                            .children(count.map(|n| {
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(palette::text_muted())
+                                    .child(n.to_string())
+                            }))
+                    })
+                    .when(folded, |d| {
+                        d.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                    })
+                    .children(rox_panel_kit::ui::focus_ring(focused, tokens::RADIUS, cx))
+                    .on_click(move |_, window, cx| {
+                        if let Some(this) = weak.upgrade() {
+                            this.update(cx, |this, cx| {
+                                window.focus(&this.focus);
+                                this.go(ix, window, cx);
+                            });
+                        }
+                    });
+                self.with_menu(("navigation-row", ix), body, EntryMenu::View(ix), cx)
+            }
+        }
+    }
+
+    fn tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let edge = self.deck.config.edge;
+        let rows = self.rows();
+        let end_w = self.end_width(cx);
+        let (pad_l, pad_r) = self.chrome_pad();
+
+        // Measured in bold, the widest a tab draws, so the active one never spills.
+        let mut font = window.text_style().font();
+        font.weight = FontWeight::BOLD;
+        let size = window.rem_size();
+        let widths: Vec<f32> = rows
+            .iter()
+            .map(|row| match row {
+                Row::View(ix) => {
+                    let text = self.deck.config.label(&self.deck.config.views[*ix].name);
+                    let run = TextRun {
+                        len: text.len(),
+                        font: font.clone(),
+                        color: gpui::black(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = window.text_system().shape_line(text, size, &[run], None);
+                    f32::from(line.width) + TAB_PAD * 2.
+                }
+                Row::Heading(_, label) => label.len() as f32 * 7. + TAB_PAD * 2.,
+                Row::Divider(_) => 1.,
+            })
+            .collect();
+        let room = self.strip_len.get() - end_w - f32::from(tokens::SPACE_SM) * 2. - pad_l - pad_r;
+        let fit = if room > 0. {
+            tabs_that_fit(&widths, TAB_GAP, room)
+        } else {
+            rows.len()
+        };
+
+        let shown: Vec<AnyElement> = rows
+            .iter()
+            .take(fit)
+            .map(|row| self.tab(row, window, cx))
+            .collect();
+        let overflow: Vec<usize> = rows
+            .iter()
+            .skip(fit)
+            .filter_map(|row| match row {
+                Row::View(ix) => Some(*ix),
+                _ => None,
+            })
+            .collect();
+
+        let more = (!overflow.is_empty()).then(|| {
+            let weak = cx.entity().downgrade();
+            let names: Vec<(usize, SharedString)> = overflow
+                .iter()
+                .map(|ix| {
+                    let config = &self.deck.config;
+                    (*ix, config.label(&config.views[*ix].name))
+                })
+                .collect();
+            let active = self.deck.config.active;
+            Button::new("navigation-more")
+                .icon(Icon::default().path(icons::CHEVRON_DOWN))
+                .small()
+                .ghost()
+                .tooltip(rox_i18n::t!("navigation-more"))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (ix, name) in names.iter().cloned() {
+                        let weak = weak.clone();
+                        menu = menu.item(PopupMenuItem::new(name).checked(ix == active).on_click(
+                            move |_, window, cx| {
+                                if let Some(this) = weak.upgrade() {
+                                    this.update(cx, |this, cx| this.go(ix, window, cx));
+                                }
+                            },
+                        ));
+                    }
+                    menu
+                })
+        });
+
+        let len = self.strip_len.clone();
+        let weak = cx.entity().downgrade();
+        let probe = canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.width);
+                if (len.get() - now).abs() >= 0.5 {
+                    len.set(now);
+                    window.on_next_frame(move |_, cx| {
+                        weak.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+
+        let end = self.end_cell(true, window, cx);
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(TAB_H)
+            .pl(tokens::SPACE_SM + px(pad_l))
+            .pr(tokens::SPACE_SM + px(pad_r))
+            .flex()
+            .flex_row()
+            .items_center()
+            .border_color(palette::border())
+            .map(|d| match edge {
+                NavEdge::Bottom => d.border_t_1(),
+                _ => d.border_b_1(),
+            })
+            .child(probe)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(TAB_GAP))
+                    .overflow_hidden()
+                    .children(shown),
+            )
+            .children(more)
+            .children(end)
+    }
+
+    fn tab(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match row {
+            Row::Heading(at, label) => {
+                let body = div()
+                    .flex_none()
+                    .px(px(TAB_PAD))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette::text_muted())
+                    .child(label.to_uppercase());
+                self.with_menu(
+                    ("navigation-heading", *at),
+                    body,
+                    EntryMenu::Heading(*at),
+                    cx,
+                )
+            }
+
+            Row::Divider(at) => {
+                let body = div().flex_none().w(px(1.)).h(px(18.)).bg(palette::border());
+                self.with_menu(
+                    ("navigation-divider", *at),
+                    body,
+                    EntryMenu::Divider(*at),
+                    cx,
+                )
+            }
+
+            Row::View(ix) => {
+                let ix = *ix;
+                let config = &self.deck.config;
+                let label = config.label(&config.views[ix].name);
+                let active = ix == config.active;
+                let mark = config.active_mark;
+                let focused = self.cursor == Some(ix) && self.focus.is_focused(window);
+                let weak = cx.entity().downgrade();
+                let body = div()
+                    .id(("navigation-view", ix))
+                    .relative()
+                    .flex_none()
+                    .h(px(30.))
+                    .px(px(TAB_PAD))
+                    .flex()
+                    .items_center()
+                    .rounded(tokens::RADIUS)
+                    .cursor_pointer()
+                    .text_base()
+                    .whitespace_nowrap()
+                    .text_color(if active {
+                        palette::text_bright()
+                    } else {
+                        palette::text_muted()
+                    })
+                    .hover(|d| d.text_color(palette::text_bright()))
+                    .when(active, |d| d.font_weight(FontWeight::BOLD))
+                    .when(active && mark == ActiveMark::Pill, |d| {
+                        d.bg(palette::alpha(palette::accent(), 0x2e))
+                    })
+                    .when(active && mark == ActiveMark::Bar, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(px(TAB_PAD))
+                                .right(px(TAB_PAD))
+                                .h(BAR_W)
+                                .rounded_full()
+                                .bg(palette::accent())
+                                .map(|d| {
+                                    if self.deck.config.edge == NavEdge::Bottom {
+                                        d.top_0()
+                                    } else {
+                                        d.bottom_0()
+                                    }
+                                }),
+                        )
+                    })
+                    .child(label)
+                    .children(rox_panel_kit::ui::focus_ring(focused, tokens::RADIUS, cx))
+                    .on_click(move |_, window, cx| {
+                        if let Some(this) = weak.upgrade() {
+                            this.update(cx, |this, cx| {
+                                window.focus(&this.focus);
+                                this.go(ix, window, cx);
+                            });
+                        }
+                    });
+                self.with_menu(("navigation-row", ix), body, EntryMenu::View(ix), cx)
+            }
+        }
+    }
+
+    /// Room a top tab strip leaves at each end for the design-mode buttons drawn over it, so they
+    /// don't cover the first tab or the end slot.
+    fn chrome_pad(&self) -> (f32, f32) {
+        let config = &self.deck.config;
+        if config.edge != NavEdge::Top
+            || !settings::design_mode()
+            || config.chrome.controls_hidden()
+        {
+            return (0., 0.);
+        }
+
+        let buttons =
+            1 + usize::from(self.deck.end.is_some()) + usize::from(!self.deck.views.is_empty());
+        (CHROME_BUTTON, buttons as f32 * CHROME_BUTTON)
+    }
+
+    /// The end slot's width in a tab strip, or its height on a rail.
+    fn end_width(&self, cx: &App) -> f32 {
+        let Some(end) = &self.deck.end else {
+            return 0.;
+        };
+        let min = end.min_size(cx);
+        let along = if self.deck.config.edge.rail() {
+            min.height
+        } else {
+            min.width
+        };
+        f32::from(self.deck.config.end_extent(along))
+    }
+
+    fn end_cell(&mut self, tabs: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let end = self.deck.end.clone()?;
+        let extent = px(self.end_width(cx));
+        let ix = self.deck.views.len();
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .overflow_hidden()
+                .map(|d| {
+                    if tabs {
+                        d.h_full().w(extent)
+                    } else {
+                        d.w_full()
+                            .h(extent)
+                            .border_t_1()
+                            .border_color(palette::border())
+                    }
+                })
+                .children(crate::composition_window::outline::probe(
+                    cx.entity_id(),
+                    ix,
+                    cx,
+                ))
+                .child(composite::menu_routed_slot(
+                    &end,
+                    &self.tab_panel,
+                    window,
+                    cx,
+                )),
+        )
+    }
+
+    /// A strip row with its own menu in design mode, so a right-click on it reaches that menu
+    /// and one on the strip around it reaches the strip's.
+    fn with_menu(
+        &self,
+        id: (&'static str, usize),
+        body: impl IntoElement + ParentElement + Styled + 'static,
+        which: EntryMenu,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !settings::design_mode() {
+            return body.into_any_element();
+        }
+
+        let weak = cx.entity().downgrade();
+        let state = self.state.clone();
+        let workspace = self.workspace.clone();
+        let host = cx.entity_id();
+        div()
+            .id(id)
+            .flex_none()
+            .child(body.context_menu(move |menu, window, cx| {
+                entry_menu(
+                    menu,
+                    which,
+                    weak.clone(),
+                    state.clone(),
+                    workspace.clone(),
+                    host,
+                    window,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    fn controls(&mut self, level: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let add_weak = cx.entity().downgrade();
+        let host = cx.entity_id();
+        let add = Button::new("navigation-add")
+            .icon(Icon::default().path(icons::PLUS))
+            .small()
+            .ghost()
+            .dropdown_menu({
+                let state = self.state.clone();
+                let workspace = self.workspace.clone();
+                move |menu, window, cx| {
+                    let add_weak = add_weak.clone();
+                    composite::pick_items(
+                        menu,
+                        state.clone(),
+                        workspace.clone(),
+                        host,
+                        window,
+                        cx,
+                        move |panel, window, cx| {
+                            if let Some(this) = add_weak.upgrade() {
+                                this.update(cx, |this, cx| this.add(panel, window, cx));
+                            }
+                        },
+                    )
+                }
+            });
+        let tip = SharedString::from(format!("navigation-add-tip-{host}"));
+        let add = rox_panel_kit::menu_tip(tip, rox_i18n::t!("navigation-add"), add, window, cx);
+
+        let active = self.deck.config.active;
+        let mut view = None;
+        if let Some(child) = self.deck.active().cloned() {
+            view = Some(
+                composite::slot_button(
+                    ("navigation-slot", active),
+                    child,
+                    None,
+                    self.state.clone(),
+                    self.workspace.clone(),
+                    move |this: &mut Self, panel, cx| this.replace_view(active, panel, cx),
+                    |menu, _| menu,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        let mut end = None;
+        if let Some(child) = self.deck.end.clone() {
+            end = Some(
+                composite::slot_button(
+                    ("navigation-end", 0),
+                    child,
+                    Some("navigation-slot-end"),
+                    self.state.clone(),
+                    self.workspace.clone(),
+                    |this: &mut Self, panel, cx| this.set_end(Some(panel), cx),
+                    |menu, _| menu,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        composite::corner_controls(level)
+            .child(add)
+            .children(end)
+            .children(view)
+    }
+
+    fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Entity<InputState>> {
+        let config = &self.deck.config;
+        let wanted: Vec<Field> = config
+            .views
+            .iter()
+            .map(|view| Field::View(view.name.clone()))
+            .chain(
+                config
+                    .strip
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, entry)| match entry {
+                        StripEntry::Heading { heading } => {
+                            Some(Field::Heading(at, heading.clone()))
+                        }
+                        _ => None,
+                    }),
+            )
+            .collect();
+        if let Some(fields) = &self.fields
+            && fields.window == window.window_handle()
+            && fields.made_for == wanted
+        {
+            return fields.inputs.clone();
+        }
+
+        let mut inputs = Vec::new();
+        let mut events = Vec::new();
+        for field in &wanted {
+            let field = field.clone();
+            let value = match &field {
+                Field::View(name) | Field::Heading(_, name) => name.clone(),
+            };
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+            events.push(cx.subscribe(
+                &input,
+                move |this: &mut Self, input, event: &InputEvent, cx| {
+                    if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        return;
+                    }
+                    let typed = input.read(cx).value().trim().to_string();
+                    this.commit_field(&field, typed, cx);
+                },
+            ));
+            inputs.push(input);
+        }
+
+        self.fields = Some(Fields {
+            window: window.window_handle(),
+            made_for: wanted,
+            inputs: inputs.clone(),
+            _events: events,
+        });
+        inputs
+    }
+
+    fn commit_field(&mut self, field: &Field, typed: String, cx: &mut Context<Self>) {
+        match field {
+            Field::View(name) => {
+                let Some(ix) = self.deck.config.view_index(name) else {
+                    return;
+                };
+                if typed == *name {
+                    return;
+                }
+                self.edit(cx, |config| {
+                    config.rename_view(ix, &typed);
+                });
+            }
+
+            Field::Heading(at, label) => {
+                if typed == *label || typed.is_empty() {
+                    return;
+                }
+                let at = *at;
+                self.edit(cx, |config| {
+                    if let Some(StripEntry::Heading { heading }) = config.strip.get_mut(at) {
+                        *heading = typed;
+                    }
+                });
+            }
+        }
+        // The fields rebuild from the new names on the next page draw.
+        self.fields = None;
+    }
+
+    fn views_section(&mut self, q: &Query, window: &mut Window, cx: &mut Context<Self>) -> Section {
+        let inputs = self.fields(window, cx);
+        let views = self.deck.config.views.clone();
+        let kinds: Vec<String> = self
+            .deck
+            .views
+            .iter()
+            .map(|child| composite::kind_label(child.panel_name(cx)))
+            .collect();
+        let headings: Vec<usize> = self
+            .deck
+            .config
+            .strip
+            .iter()
+            .enumerate()
+            .filter_map(|(at, entry)| matches!(entry, StripEntry::Heading { .. }).then_some(at))
+            .collect();
+        let count_options = count_options();
+        let icons: Vec<&'static str> = (0..views.len()).map(|ix| self.icon_of(ix, cx)).collect();
+
+        Section::new(
+            q,
+            icons::PANEL_LEFT,
+            rox_i18n::t!("navigation-section-views"),
+            None,
+            |mut rows| {
+                for (ix, view) in views.iter().enumerate() {
+                    let input = inputs[ix].clone();
+                    let picker_icon = icon_picker(
+                        "navigation-view-icon",
+                        icons[ix],
+                        move |this: &mut Self, path: SharedString, cx| {
+                            this.edit(cx, |config| {
+                                if let Some(view) = config.views.get_mut(ix) {
+                                    view.icon = Some(path.to_string());
+                                }
+                            });
+                        },
+                        cx,
+                    );
+                    let count = picker(
+                        "navigation-view-count",
+                        view.count,
+                        count_options.clone(),
+                        false,
+                        move |this: &mut Self, count, cx| {
+                            this.edit(cx, |config| {
+                                if let Some(view) = config.views.get_mut(ix) {
+                                    view.count = count;
+                                }
+                            });
+                        },
+                        cx,
+                    );
+                    let shown = panel::toggle(
+                        view.strip,
+                        move |this: &mut Self, on, cx| {
+                            this.edit(cx, |config| config.set_on_strip(ix, on));
+                        },
+                        cx,
+                    );
+                    let control = div()
+                        .id(("navigation-view-fields", ix))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(140.))
+                                .child(Input::new(&input).small()),
+                        )
+                        .child(div().flex_none().child(picker_icon))
+                        .child(div().flex_none().child(count))
+                        .child(div().flex_none().child(shown));
+                    rows = rows.row(kinds[ix].clone(), None, control);
+                }
+                for (n, at) in headings.iter().enumerate() {
+                    let Some(input) = inputs.get(views.len() + n).cloned() else {
+                        continue;
+                    };
+                    rows = rows.row(
+                        rox_i18n::t!("navigation-heading"),
+                        None,
+                        div()
+                            .id(("navigation-heading-field", *at))
+                            .w(px(140.))
+                            .child(Input::new(&input).small()),
+                    );
+                }
+                rows
+            },
+        )
+        .named("navigation-views")
+    }
+}
+
+fn count_options() -> Vec<(Option<CountSource>, SharedString)> {
+    vec![
+        (None, rox_i18n::t!("navigation-count-none")),
+        (
+            Some(CountSource::Tracks),
+            rox_i18n::t!("navigation-count-tracks"),
+        ),
+        (
+            Some(CountSource::Albums),
+            rox_i18n::t!("navigation-count-albums"),
+        ),
+        (
+            Some(CountSource::Artists),
+            rox_i18n::t!("navigation-count-artists"),
+        ),
+        (
+            Some(CountSource::Genres),
+            rox_i18n::t!("navigation-count-genres"),
+        ),
+        (
+            Some(CountSource::Playlists),
+            rox_i18n::t!("navigation-count-playlists"),
+        ),
+    ]
+}
+
+#[derive(Clone, Copy)]
+enum EntryMenu {
+    View(usize),
+    Heading(usize),
+    Divider(usize),
+}
+
+/// The rows a strip entry's right-click offers in design mode.
+#[allow(clippy::too_many_arguments)]
+fn entry_menu(
+    menu: PopupMenu,
+    which: EntryMenu,
+    weak: WeakEntity<NavigationPanel>,
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    host: EntityId,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(this) = weak.upgrade() else {
+        return menu;
+    };
+    let config = this.read(cx).deck.config.clone();
+    let at = match which {
+        EntryMenu::View(ix) => config
+            .strip
+            .iter()
+            .position(|entry| entry.names(&config.views[ix].name)),
+        EntryMenu::Heading(at) | EntryMenu::Divider(at) => Some(at),
+    };
+
+    let edit = |weak: &WeakEntity<NavigationPanel>, f: Rc<dyn Fn(&mut NavigationConfig)>| {
+        let weak = weak.clone();
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |this, cx| this.edit(cx, |config| f(config)));
+            }
+        }
+    };
+    let open_views = {
+        let weak = weak.clone();
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(this) = weak.upgrade() {
+                panel_settings::open_section(this, "navigation-views", cx);
+            }
+        }
+    };
+
+    let mut menu = match which {
+        EntryMenu::View(ix) => {
+            let view = &config.views[ix];
+            let mut menu = menu
+                .label(SharedString::from(view.name.clone()))
+                .item(
+                    PopupMenuItem::new(rox_i18n::t!("navigation-entry-rename"))
+                        .icon(Icon::default().path(icons::PENCIL))
+                        .on_click(open_views.clone()),
+                )
+                .item(
+                    PopupMenuItem::new(rox_i18n::t!("navigation-entry-icon"))
+                        .icon(Icon::default().path(icons::IMAGE))
+                        .on_click(open_views),
+                );
+            let current = view.count;
+            let counts = PopupMenu::build(window, cx, {
+                let weak = weak.clone();
+                move |mut menu, _, _| {
+                    for (source, label) in count_options() {
+                        let set: Rc<dyn Fn(&mut NavigationConfig)> = Rc::new(move |config| {
+                            if let Some(view) = config.views.get_mut(ix) {
+                                view.count = source;
+                            }
+                        });
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(source == current)
+                                .on_click(edit(&weak, set)),
+                        );
+                    }
+                    menu
+                }
+            });
+            menu = menu.item(
+                PopupMenuItem::submenu(rox_i18n::t!("navigation-entry-count"), counts)
+                    .icon(Icon::default().path(icons::HASH)),
+            );
+            menu
+        }
+
+        EntryMenu::Heading(_) => menu.label(rox_i18n::t!("navigation-heading")).item(
+            PopupMenuItem::new(rox_i18n::t!("navigation-entry-rename"))
+                .icon(Icon::default().path(icons::PENCIL))
+                .on_click(open_views),
+        ),
+
+        EntryMenu::Divider(_) => menu.label(rox_i18n::t!("navigation-divider")),
+    };
+
+    if let Some(at) = at {
+        let up: Rc<dyn Fn(&mut NavigationConfig)> =
+            Rc::new(move |config| config.move_entry(at, true));
+        let down: Rc<dyn Fn(&mut NavigationConfig)> =
+            Rc::new(move |config| config.move_entry(at, false));
+        menu = menu
+            .separator()
+            .item(
+                PopupMenuItem::new(rox_i18n::t!("navigation-entry-move-up"))
+                    .icon(Icon::default().path(icons::ARROW_UP))
+                    .disabled(at == 0)
+                    .on_click(edit(&weak, up)),
+            )
+            .item(
+                PopupMenuItem::new(rox_i18n::t!("navigation-entry-move-down"))
+                    .icon(Icon::default().path(icons::ARROW_DOWN))
+                    .disabled(at + 1 >= config.strip.len())
+                    .on_click(edit(&weak, down)),
+            );
+    }
+
+    match which {
+        EntryMenu::View(ix) => {
+            let hide: Rc<dyn Fn(&mut NavigationConfig)> =
+                Rc::new(move |config| config.set_on_strip(ix, false));
+            let removing = weak.clone();
+            let settings_child = this.read(cx).deck.views.get(ix).cloned();
+            let menu = menu
+                .item(
+                    PopupMenuItem::new(rox_i18n::t!("navigation-entry-hide"))
+                        .icon(Icon::default().path(icons::EYE_OFF))
+                        .on_click(edit(&weak, hide)),
+                )
+                .separator();
+            let menu = match settings_child {
+                Some(child) => {
+                    let picked = weak.clone();
+                    let replace = PopupMenu::build(window, cx, move |menu, window, cx| {
+                        let picked = picked.clone();
+                        composite::pick_items(
+                            menu,
+                            state.clone(),
+                            workspace.clone(),
+                            host,
+                            window,
+                            cx,
+                            move |panel, _, cx| {
+                                if let Some(this) = picked.upgrade() {
+                                    this.update(cx, |this, cx| this.replace_view(ix, panel, cx));
+                                }
+                            },
+                        )
+                    });
+                    menu.item(
+                        PopupMenuItem::submenu(rox_i18n::t!("composite-replace"), replace)
+                            .icon(Icon::default().path(icons::REFRESH_CW)),
+                    )
+                    .item(
+                        PopupMenuItem::new(rox_i18n::t!("panel-settings"))
+                            .icon(Icon::default().path(icons::SETTINGS))
+                            .on_click(move |_, _, cx| {
+                                crate::panel_settings::open_for_view(&child, cx);
+                            }),
+                    )
+                }
+                None => menu,
+            };
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("navigation-entry-remove"))
+                    .icon(Icon::default().path(icons::CLOSE))
+                    .on_click(move |_, window, cx| {
+                        if let Some(this) = removing.upgrade() {
+                            this.update(cx, |this, cx| this.remove_view(ix, window, cx));
+                        }
+                    }),
+            )
+        }
+
+        EntryMenu::Heading(at) | EntryMenu::Divider(at) => {
+            let drop: Rc<dyn Fn(&mut NavigationConfig)> = Rc::new(move |config| {
+                if at < config.strip.len() {
+                    config.strip.remove(at);
+                }
+            });
+            menu.separator().item(
+                PopupMenuItem::new(rox_i18n::t!("navigation-entry-remove"))
+                    .icon(Icon::default().path(icons::CLOSE))
+                    .on_click(edit(&weak, drop)),
+            )
+        }
+    }
+}
+
+/// What a right-click on the strip's free space offers in design mode.
+fn strip_menu(
+    menu: PopupMenu,
+    weak: WeakEntity<NavigationPanel>,
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    host: EntityId,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(this) = weak.upgrade() else {
+        return menu;
+    };
+    let (hidden, has_end) = {
+        let this = this.read(cx);
+        let hidden: Vec<(usize, String)> = this
+            .deck
+            .config
+            .views
+            .iter()
+            .enumerate()
+            .filter(|(_, view)| !view.strip)
+            .map(|(ix, view)| (ix, view.name.clone()))
+            .collect();
+        (hidden, this.deck.end.is_some())
+    };
+
+    let heading = weak.clone();
+    let divider = weak.clone();
+    let mut menu = menu
+        .label(rox_i18n::t!("navigation-title"))
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("navigation-add-heading"))
+                .icon(Icon::default().path(icons::A_LARGE_SMALL))
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = heading.upgrade() {
+                        let label = rox_i18n::t!("navigation-heading").to_string();
+                        this.update(cx, |this, cx| {
+                            this.edit(cx, |config| {
+                                config.strip.push(StripEntry::Heading { heading: label })
+                            })
+                        });
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("navigation-add-divider"))
+                .icon(Icon::default().path(icons::MINUS))
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = divider.upgrade() {
+                        this.update(cx, |this, cx| {
+                            this.edit(cx, |config| {
+                                config.strip.push(StripEntry::Divider { divider: true })
+                            })
+                        });
+                    }
+                }),
+        );
+
+    if !hidden.is_empty() {
+        let shown = weak.clone();
+        let list = PopupMenu::build(window, cx, move |mut menu, _, _| {
+            for (ix, name) in hidden.iter().cloned() {
+                let shown = shown.clone();
+                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                    if let Some(this) = shown.upgrade() {
+                        this.update(cx, |this, cx| {
+                            this.edit(cx, |config| config.set_on_strip(ix, true))
+                        });
+                    }
+                }));
+            }
+            menu
+        });
+        menu = menu.item(
+            PopupMenuItem::submenu(rox_i18n::t!("navigation-show-on-strip"), list)
+                .icon(Icon::default().path(icons::EYE)),
+        );
+    }
+
+    if has_end {
+        return menu;
+    }
+    let picked = weak.clone();
+    let picker = PopupMenu::build(window, cx, move |menu, window, cx| {
+        let picked = picked.clone();
+        composite::pick_items(
+            menu,
+            state.clone(),
+            workspace.clone(),
+            host,
+            window,
+            cx,
+            move |panel, _, cx| {
+                if let Some(this) = picked.upgrade() {
+                    this.update(cx, |this, cx| this.set_end(Some(panel), cx));
+                }
+            },
+        )
+    });
+    menu.item(
+        PopupMenuItem::submenu(rox_i18n::t!("navigation-add-end-slot"), picker)
+            .icon(Icon::default().path(icons::PLUS)),
+    )
+}
+
+impl PanelSettings for NavigationPanel {
+    fn composite(&self) -> bool {
+        true
+    }
+
+    fn state(&self) -> AppState {
+        self.state.clone()
+    }
+
+    fn chrome(&self) -> &PanelChrome {
+        &self.deck.config.chrome
+    }
+
+    fn chrome_mut(&mut self) -> &mut PanelChrome {
+        &mut self.deck.config.chrome
+    }
+
+    fn set_custom_title(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+        self.deck.config.chrome.title = title;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
+    }
+
+    fn behavior_section(
+        &mut self,
+        q: &Query,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Section> {
+        let config = self.deck.config.clone();
+        let rail = config.edge.rail();
+        let strip = Section::bare(q, |rows| {
+            rows.keyed(
+                "navigation-edge",
+                &[
+                    "strip", "edge", "side", "rail", "tabs", "top", "bottom", "left", "right",
+                ],
+                choices_shared(
+                    &[
+                        (rox_i18n::t!("side-left"), NavEdge::Left),
+                        (rox_i18n::t!("side-right"), NavEdge::Right),
+                        (rox_i18n::t!("drawer-edge-top"), NavEdge::Top),
+                        (rox_i18n::t!("drawer-edge-bottom"), NavEdge::Bottom),
+                        (rox_i18n::t!("navigation-edge-none"), NavEdge::None),
+                    ],
+                    config.edge,
+                    |this: &mut Self, edge, cx| this.edit(cx, |config| config.edge = edge),
+                    cx,
+                ),
+            )
+            .when(rail, |rows| {
+                rows.keyed(
+                    "navigation-rail-width",
+                    &["rail", "width", "size"],
+                    settings_ui::scalar(
+                        &self.rail_scrub,
+                        &self.value_edit,
+                        config.rail_width.clamp(RAIL_MIN, RAIL_MAX),
+                        settings_ui::span(RAIL_MIN, RAIL_MAX, " px").hard(),
+                        |this: &mut Self, width, cx| {
+                            this.edit(cx, |config| config.rail_width = width.round())
+                        },
+                        cx,
+                    ),
+                )
+                .keyed(
+                    "navigation-folded",
+                    &["fold", "icons", "collapse"],
+                    panel::toggle(
+                        config.folded,
+                        |this: &mut Self, on, cx| this.edit(cx, |config| config.folded = on),
+                        cx,
+                    ),
+                )
+                .keyed(
+                    "navigation-fold-below",
+                    &["fold", "auto", "narrow", "width"],
+                    settings_ui::scalar(
+                        &self.fold_scrub,
+                        &self.value_edit,
+                        config.fold_below.clamp(0., 2000.),
+                        settings_ui::span(0., 2000., " px").hard(),
+                        |this: &mut Self, width, cx| {
+                            this.edit(cx, |config| config.fold_below = width.round())
+                        },
+                        cx,
+                    ),
+                )
+                .keyed(
+                    "navigation-fold-button",
+                    &["fold", "button", "header"],
+                    panel::toggle(
+                        config.header.contains(&HeaderButton::Fold),
+                        |this: &mut Self, on, cx| {
+                            this.edit(cx, |config| {
+                                config.header.retain(|button| *button != HeaderButton::Fold);
+                                if on {
+                                    config.header.push(HeaderButton::Fold);
+                                }
+                            })
+                        },
+                        cx,
+                    ),
+                )
+                .keyed(
+                    "navigation-counts",
+                    &["count", "number", "total"],
+                    panel::toggle(
+                        config.counts,
+                        |this: &mut Self, on, cx| this.edit(cx, |config| config.counts = on),
+                        cx,
+                    ),
+                )
+            })
+            .keyed(
+                "navigation-case",
+                &["case", "upper", "capital", "letters"],
+                choices_shared(
+                    &[
+                        (
+                            rox_i18n::t!("navigation-case-as-written"),
+                            LetterCase::AsWritten,
+                        ),
+                        (rox_i18n::t!("navigation-case-upper"), LetterCase::Upper),
+                    ],
+                    config.case,
+                    |this: &mut Self, case, cx| this.edit(cx, |config| config.case = case),
+                    cx,
+                ),
+            )
+            .keyed(
+                "navigation-active-mark",
+                &["active", "mark", "pill", "bar", "bold", "highlight"],
+                choices_shared(
+                    &[
+                        (rox_i18n::t!("navigation-mark-pill"), ActiveMark::Pill),
+                        (rox_i18n::t!("navigation-mark-bar"), ActiveMark::Bar),
+                        (rox_i18n::t!("navigation-mark-text"), ActiveMark::Text),
+                    ],
+                    config.active_mark,
+                    |this: &mut Self, mark, cx| this.edit(cx, |config| config.active_mark = mark),
+                    cx,
+                ),
+            )
+            .when(config.end_slot, |rows| {
+                rows.keyed(
+                    "navigation-end-size",
+                    &["end", "slot", "size", "search"],
+                    settings_ui::scalar(
+                        &self.end_scrub,
+                        &self.value_edit,
+                        config.end_size.clamp(0., 800.),
+                        settings_ui::span(0., 800., " px").hard(),
+                        |this: &mut Self, size, cx| {
+                            this.edit(cx, |config| config.end_size = size.round())
+                        },
+                        cx,
+                    ),
+                )
+            })
+        });
+        vec![strip, self.views_section(q, window, cx)]
+    }
+}
+
+impl composite::Slots for NavigationPanel {
+    fn remove_child(
+        &mut self,
+        old: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, Arc<dyn PanelView>)> {
+        let taken = self.deck.take(old)?;
+        self.children_changed(cx);
+        Some(taken)
+    }
+
+    fn refill_child(
+        &mut self,
+        ix: usize,
+        panel: Arc<dyn PanelView>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let refilled = self.deck.refill(ix, panel, cx);
+        if refilled {
+            self.children_changed(cx);
+        }
+        refilled
+    }
+}
+
+impl composite::Hosting for NavigationPanel {
+    fn workspace(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
+    fn replace_child(
+        &mut self,
+        old: EntityId,
+        new: Arc<dyn PanelView>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.deck.replace(old, new) {
+            return false;
+        }
+        self.children_changed(cx);
+        true
+    }
+}
+
+impl EventEmitter<PanelEvent> for NavigationPanel {}
+
+impl EventEmitter<NavigationEvent> for NavigationPanel {}
+
+impl Focusable for NavigationPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Panel for NavigationPanel {
+    fn panel_name(&self) -> &'static str {
+        "navigation"
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let slots = self.children();
+        composite::open_slot_settings(&slots, window, cx);
+    }
+
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        panel::title_text(
+            self.deck.config.chrome.title.as_deref(),
+            rox_i18n::t!("navigation-title"),
+        )
+    }
+
+    fn title_suffix(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.deck.active()?.clone().title_suffix(window, cx)
+    }
+
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        self.deck
+            .config
+            .chrome
+            .title
+            .clone()
+            .map(SharedString::from)
+    }
+
+    fn locked(&self, _cx: &App) -> bool {
+        self.deck.config.chrome.locked
+    }
+
+    fn max_size(&self, cx: &App) -> gpui::Size<Pixels> {
+        panel::chrome_max_size(&self.deck.config.chrome, self.min_size(cx))
+    }
+
+    fn inner_padding(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(child) = self.deck.active() {
+            child.set_active(active, window, cx);
+        }
+        if let Some(end) = &self.deck.end {
+            end.set_active(active, window, cx);
+        }
+    }
+
+    /// The folded rail, or the tab row, beside the active view's own minimum.
+    fn min_size(&self, cx: &App) -> gpui::Size<Pixels> {
+        let floor = rox_dock::resizable::PANEL_MIN_SIZE;
+        let view = self
+            .deck
+            .active()
+            .map(|child| child.min_size(cx))
+            .unwrap_or(gpui::size(floor, floor));
+        let size = match self.deck.config.edge {
+            NavEdge::Left | NavEdge::Right => {
+                gpui::size(FOLDED_W + view.width, view.height.max(floor))
+            }
+            NavEdge::Top | NavEdge::Bottom => {
+                gpui::size(view.width.max(floor), TAB_H + view.height)
+            }
+            NavEdge::None => gpui::size(view.width.max(floor), view.height.max(floor)),
+        };
+        panel::chrome_min_size(&self.deck.config.chrome, size)
+    }
+
+    fn dump(&self, cx: &App) -> PanelState {
+        let mut state = PanelState::new(self);
+        state.info = rox_dock::PanelInfo::panel(
+            serde_json::to_value(self.deck.config.clone()).unwrap_or(serde_json::Value::Null),
+        );
+        state.children = self.deck.dump_children(cx);
+        state
+    }
+
+    fn on_added_to(
+        &mut self,
+        tab_panel: WeakEntity<TabPanel>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_panel = Some(tab_panel.clone());
+        self.introduced = false;
+        self.state
+            .tab_hosts
+            .update(cx, |hosts, _| hosts.report(tab_panel));
+    }
+
+    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_panel = None;
+        self.introduced = false;
+        for child in self.deck.children() {
+            child.on_removed(window, cx);
+        }
+    }
+
+    fn dropdown_menu(
+        &mut self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let names = self.view_names();
+        let entity = cx.entity();
+        let list = PopupMenu::build(window, cx, move |mut menu, _, _| {
+            for (ix, name) in names.iter().cloned().enumerate() {
+                menu = menu.item(panel::check_row(
+                    SharedString::from(name.clone()),
+                    None,
+                    move |this: &NavigationPanel| this.deck.config.active == ix,
+                    {
+                        let name = name.clone();
+                        move |this: &mut Self, cx| {
+                            this.request_view(&name, cx);
+                        }
+                    },
+                    &entity,
+                ));
+            }
+            menu
+        });
+        let mut menu = menu.item(
+            PopupMenuItem::submenu(rox_i18n::t!("navigation-show-view"), list)
+                .icon(Icon::default().path(icons::PANEL_LEFT)),
+        );
+        if self.deck.config.edge.rail() {
+            menu = menu.item(panel::check_row(
+                rox_i18n::t!("navigation-fold"),
+                Some(icons::PANEL_LEFT),
+                |this: &Self| this.deck.config.folded,
+                |this, cx| this.toggle_fold(cx),
+                &cx.entity(),
+            ));
+        }
+        let menu = panel_settings::rename_item(
+            menu,
+            &cx.entity(),
+            self,
+            self.tab_panel.clone(),
+            window,
+            cx,
+        );
+        let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
+        panel::popout_item(
+            menu,
+            &cx.entity(),
+            self.tab_panel.clone(),
+            self.state.clone(),
+            window,
+        )
+    }
+}
+
+impl Render for NavigationPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        composite::introduce_slots(
+            self.deck.children(),
+            &self.tab_panel,
+            &mut self.introduced,
+            window,
+            cx,
+        );
+        composite::lead_strip(self.deck.active(), cx);
+
+        let chrome = self.deck.config.chrome.clone();
+        panel::themed(&chrome, || self.body(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use rox_dock::{PanelInfo, PanelRegistry, register_panel};
+    use serde_json::{Value, json};
+
+    /// A leaf that remembers a number and how often it was shown and hidden.
+    struct Leaf {
+        name: &'static str,
+        info: PanelInfo,
+        kept: u32,
+        shown: u32,
+        hidden: u32,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Leaf {}
+
+    impl Focusable for Leaf {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Leaf {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+
+        fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+            if active {
+                self.shown += 1;
+            } else {
+                self.hidden += 1;
+            }
+        }
+
+        fn dump(&self, _cx: &App) -> PanelState {
+            PanelState {
+                panel_name: self.name.to_string(),
+                children: Vec::new(),
+                info: self.info.clone(),
+            }
+        }
+    }
+
+    impl Render for Leaf {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn of(panel: &Arc<dyn PanelView>) -> Entity<Leaf> {
+        panel.view().downcast::<Leaf>().expect("a leaf")
+    }
+
+    fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            for name in ["library", "album grid", "search", "queue"] {
+                register_panel(cx, name, move |_, _, info, _, cx| {
+                    Box::new(cx.new(|cx| Leaf {
+                        name,
+                        info: info.clone(),
+                        kept: 0,
+                        shown: 0,
+                        hidden: 0,
+                        focus: cx.focus_handle(),
+                    }))
+                });
+            }
+        });
+        cx
+    }
+
+    fn leaf_dump(name: &str) -> Value {
+        json!({ "panel_name": name, "children": [], "info": { "panel": { "title": name } } })
+    }
+
+    /// Three views on a left rail under a heading, and a search in the end slot.
+    fn saved() -> Value {
+        json!({
+            "panel_name": "navigation",
+            "children": [leaf_dump("library"), leaf_dump("album grid"), leaf_dump("queue"), leaf_dump("search")],
+            "info": { "panel": {
+                "title": "Main",
+                "edge": "left",
+                "rail_width": 232.0,
+                "folded": false,
+                "fold_below": 760.0,
+                "case": "as_written",
+                "active_mark": "bar",
+                "counts": true,
+                "header": ["fold"],
+                "end_slot": true,
+                "end_size": 0.0,
+                "active": 1,
+                "views": [
+                    { "name": "Songs", "icon": "icons/music.svg", "count": "tracks" },
+                    { "name": "Albums", "count": "albums" },
+                    { "name": "Queue", "strip": false }
+                ],
+                "strip": [
+                    { "heading": "Library" },
+                    { "view": "Songs" },
+                    { "view": "Albums" },
+                    { "divider": true }
+                ]
+            } }
+        })
+    }
+
+    fn deck_from(dump: &Value, window: &mut Window, cx: &mut App) -> Deck {
+        let state: PanelState = serde_json::from_value(dump.clone()).expect("a panel dump");
+        let slots = state
+            .children
+            .iter()
+            .map(|child| {
+                Some(Arc::from(PanelRegistry::build_panel(
+                    &child.panel_name,
+                    gpui::WeakEntity::new_invalid(),
+                    child,
+                    &child.info,
+                    window,
+                    cx,
+                )))
+            })
+            .collect();
+        let config: NavigationConfig = panel::config_from_info(&state.info);
+        Deck::restore(config, slots, cx)
+    }
+
+    fn dumped(deck: &Deck, cx: &App) -> Value {
+        let state = PanelState {
+            panel_name: "navigation".into(),
+            children: deck.dump_children(cx),
+            info: rox_dock::PanelInfo::panel(serde_json::to_value(deck.config.clone()).unwrap()),
+        };
+        serde_json::to_value(state).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_saved_navigation_restores_and_saves_back_unchanged(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let deck = deck_from(&saved(), window, cx);
+            assert_eq!(deck.views().len(), 3);
+            assert!(deck.end().is_some(), "the last child fills the end slot");
+            assert_eq!(deck.active_name(), Some("Albums"));
+            assert_eq!(dumped(&deck, cx), saved());
+        });
+    }
+
+    #[gpui::test]
+    fn a_layout_with_no_entries_names_each_view_for_its_panel(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        let dump = json!({
+            "panel_name": "navigation",
+            "children": [leaf_dump("library"), leaf_dump("library"), leaf_dump("queue")],
+            "info": { "panel": { "active": 9 } }
+        });
+        cx.update(|window, cx| {
+            let deck = deck_from(&dump, window, cx);
+            let names: Vec<&str> = deck.config.views.iter().map(|v| v.name.as_str()).collect();
+            assert_eq!(names, ["Library", "Library 2", "Queue"]);
+            assert_eq!(
+                deck.config.strip_order(),
+                [0, 1, 2],
+                "every view lands on the strip"
+            );
+            assert_eq!(
+                deck.config.active, 2,
+                "a stale active stays inside the views"
+            );
+            assert!(deck.end().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn a_view_switches_by_name_and_says_so(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            let songs = deck.views()[0].clone();
+            let albums = deck.views()[1].clone();
+
+            let event = deck.show_named("Songs", window, cx);
+            assert_eq!(
+                event,
+                Some(NavigationEvent::ViewChanged {
+                    from: Some("Albums".into()),
+                    to: "Songs".into(),
+                })
+            );
+            assert_eq!(deck.config.active, 0);
+            assert_eq!(
+                of(&albums).read(cx).hidden,
+                1,
+                "the old view was told it's hidden"
+            );
+            assert_eq!(of(&songs).read(cx).shown, 1, "the new one that it shows");
+
+            assert_eq!(
+                deck.show_named("Songs", window, cx),
+                None,
+                "already showing"
+            );
+            assert_eq!(deck.show_named("Nowhere", window, cx), None, "no such view");
+            assert_eq!(
+                deck.show_named("Queue", window, cx)
+                    .map(|_| deck.config.active),
+                Some(2),
+                "a view off the strip still shows by name"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_view_keeps_its_state_across_switches(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            let albums = deck.views()[1].clone();
+            of(&albums).update(cx, |leaf, _| leaf.kept = 42);
+
+            deck.show_named("Songs", window, cx);
+            deck.show_named("Queue", window, cx);
+            deck.show_named("Albums", window, cx);
+
+            let back = deck.active().expect("a view shows").clone();
+            assert_eq!(
+                back.view().entity_id(),
+                albums.view().entity_id(),
+                "the same panel"
+            );
+            assert_eq!(of(&back).read(cx).kept, 42, "with what it held");
+        });
+    }
+
+    #[gpui::test]
+    fn a_switch_fades_and_a_reorder_drops_the_fade(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            assert_eq!(deck.fade(), None, "nothing fades at rest");
+
+            deck.show_named("Songs", window, cx);
+            if !settings::reduce_motion() {
+                let (leaving, u) = deck.fade().expect("fading");
+                assert_eq!(leaving, 1);
+                assert!(u < 1.);
+            }
+
+            let queue = deck.views()[2].view().entity_id();
+            deck.take(queue);
+            assert_eq!(deck.fade(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn a_closed_view_comes_back_with_its_entry(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            let songs = deck.views()[0].clone();
+            let (ix, taken) = deck.take(songs.view().entity_id()).expect("held");
+            assert_eq!(ix, 0);
+            assert_eq!(deck.config.view_index("Songs"), None);
+            assert!(!deck.config.strip.iter().any(|e| e.names("Songs")));
+            assert_eq!(
+                deck.active_name(),
+                Some("Albums"),
+                "the shown view stays shown"
+            );
+
+            assert!(deck.refill(ix, taken, cx));
+            assert_eq!(deck.config.views[0].name, "Songs");
+            assert_eq!(
+                deck.config.views[0].icon.as_deref(),
+                Some("icons/music.svg")
+            );
+            assert_eq!(
+                deck.config.strip[1],
+                StripEntry::View {
+                    view: "Songs".into()
+                },
+                "back under its heading"
+            );
+
+            let end = deck.end().clone().expect("an end slot");
+            let (ix, end) = deck.take(end.view().entity_id()).expect("held");
+            assert_eq!(ix, END_IX);
+            assert!(!deck.config.end_slot);
+            assert!(deck.refill(ix, end, cx));
+            assert!(deck.config.end_slot && deck.end().is_some());
+        });
+    }
+
+    #[test]
+    fn the_rail_folds_below_its_width_and_tabs_never_do() {
+        let mut config = NavigationConfig {
+            fold_below: 760.,
+            ..NavigationConfig::default()
+        };
+        assert!(!config.folded_at(900.));
+        assert!(config.folded_at(700.));
+        assert!(
+            !config.folded,
+            "the width folds the draw, not the saved state"
+        );
+
+        config.fold_below = 0.;
+        assert!(!config.folded_at(10.), "zero never folds");
+        config.folded = true;
+        assert!(config.folded_at(2000.));
+
+        config.edge = NavEdge::Top;
+        assert!(!config.folded_at(10.));
+        config.edge = NavEdge::None;
+        assert!(!config.folded_at(10.));
+    }
+
+    #[test]
+    fn the_strip_sits_on_each_edge() {
+        let at = |edge| placement(edge).map(|p| (p.row, p.strip_first));
+        assert_eq!(at(NavEdge::Left), Some((true, true)));
+        assert_eq!(at(NavEdge::Right), Some((true, false)));
+        assert_eq!(at(NavEdge::Top), Some((false, true)));
+        assert_eq!(at(NavEdge::Bottom), Some((false, false)));
+        assert_eq!(at(NavEdge::None), None);
+
+        assert!(NavEdge::Left.rail() && NavEdge::Right.rail());
+        assert!(NavEdge::Top.tabs() && NavEdge::Bottom.tabs());
+        assert!(!NavEdge::None.rail() && !NavEdge::None.tabs());
+
+        for (edge, written) in [
+            (NavEdge::Left, "left"),
+            (NavEdge::Right, "right"),
+            (NavEdge::Top, "top"),
+            (NavEdge::Bottom, "bottom"),
+            (NavEdge::None, "none"),
+        ] {
+            assert_eq!(serde_json::to_value(edge).unwrap(), written);
+        }
+    }
+
+    #[test]
+    fn a_rename_follows_into_the_strip_and_refuses_a_taken_name() {
+        let mut config = NavigationConfig::default();
+        config.insert_view(0, NavView::named("Home"), None);
+        config.insert_view(1, NavView::named("Search"), None);
+        config.strip.insert(
+            0,
+            StripEntry::Heading {
+                heading: "Go".into(),
+            },
+        );
+
+        assert!(config.rename_view(0, "Start"));
+        assert_eq!(
+            config.strip[1],
+            StripEntry::View {
+                view: "Start".into()
+            }
+        );
+        assert!(!config.rename_view(1, "Start"), "taken");
+        assert!(!config.rename_view(1, "  "), "empty");
+        assert!(config.rename_view(1, "Search"), "its own name is fine");
+    }
+
+    #[test]
+    fn hiding_a_view_takes_it_off_the_strip_and_back_to_the_end() {
+        let mut config = NavigationConfig::default();
+        for name in ["A", "B", "C"] {
+            let ix = config.views.len();
+            config.insert_view(ix, NavView::named(name), None);
+        }
+        config.set_on_strip(0, false);
+        assert_eq!(config.strip_order(), [1, 2]);
+        config.set_on_strip(0, true);
+        assert_eq!(config.strip_order(), [1, 2, 0]);
+    }
+
+    #[test]
+    fn unreadable_entries_drop_alone() {
+        let config: NavigationConfig = serde_json::from_value(json!({
+            "views": [{ "name": "A" }, { "nope": 1 }],
+            "strip": [{ "view": "A" }, { "pins": true }, { "divider": true }],
+            "header": ["fold", "warp"],
+        }))
+        .unwrap();
+        assert_eq!(config.views.len(), 1);
+        assert_eq!(config.strip.len(), 2);
+        assert_eq!(config.header, [HeaderButton::Fold]);
+    }
+
+    #[test]
+    fn tabs_that_dont_fit_leave_room_for_the_chevron() {
+        let widths = [80., 80., 80.];
+        assert_eq!(tabs_that_fit(&widths, 10., 260.), 3);
+        assert_eq!(tabs_that_fit(&widths, 10., 259.), 2);
+        assert_eq!(tabs_that_fit(&widths, 10., 150.), 1);
+        assert_eq!(tabs_that_fit(&widths, 10., 40.), 0);
+    }
+
+    #[test]
+    fn the_cursor_steps_along_the_strip_and_stops_at_its_ends() {
+        let order = [2, 0, 1];
+        assert_eq!(step(&order, None, 1), Some(2));
+        assert_eq!(step(&order, Some(2), 1), Some(0));
+        assert_eq!(step(&order, Some(1), 1), Some(1));
+        assert_eq!(step(&order, Some(2), -1), Some(2));
+        assert_eq!(step(&[], Some(0), 1), None);
+    }
+}

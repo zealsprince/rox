@@ -1223,11 +1223,11 @@ loses its images, since presets have no place to keep files.
 
 ## Arrangements
 
-Drawer, Group, Overlay and Slide are composite panels, listed with Canvas under Arrangement
-in the catalog. Each holds child panels in slots inside one dock slot and saves them as its
-`PanelState.children` (`crates/rox/src/composite.rs`). A Drawer has a main slot and a
-drawer slot, an Overlay a main slot and an overlay slot, a Group two or more cells, and a
-Slide a strip of slides with no empty ones. The dock never sees a child. The host
+Drawer, Group, Overlay, Slide and Navigation are composite panels, listed with Canvas under
+Arrangement in the catalog. Each holds child panels in slots inside one dock slot and saves
+them as its `PanelState.children` (`crates/rox/src/composite.rs`). A Drawer has a main slot
+and a drawer slot, an Overlay a main slot and an overlay slot, a Group two or more cells, a
+Slide a strip of slides with no empty ones, and a Navigation its views and an end slot. The dock never sees a child. The host
 introduces each child to its own tab group (`introduce_slots`), offers the child's panel
 menu for a right-click in its slot (`menu_routed_slot`), and records itself as the child's
 host in the `Hosts` global (`report_hosted`). An empty slot, a divider or a gap offers
@@ -1235,7 +1235,8 @@ nothing of its own, so the press reaches the arrangement's own offer from its ta
 from the slot it fills in an outer arrangement. That menu is the one its tab opens.
 
 An arrangement shows one child's title suffix as its own, its strip lead: a Drawer's or an
-Overlay's main panel, a Group's first filled cell, and the Slide that's showing. When the
+Overlay's main panel, a Group's first filled cell, the Slide that's showing, and a
+Navigation's showing view. When the
 arrangement is a tab in a strip of two or more, the strip shows the lead's search box and
 sort button, and the lead draws no header row of its own. The lead of an arrangement that
 is itself a lead goes up the same way, so the grid in the main slot of a Drawer in the main
@@ -1302,7 +1303,7 @@ Slide that's showing. A Group's divider saves once, when its drag ends, not on e
 move. A nested arrangement's tab group is its outer one's, so a change deep inside saves
 the same way.
 
-Arrangements nest: any of the five can sit in a slot of the four. `composite::MAX_NESTING`
+Arrangements nest: any of the six can sit in a slot of the five. `composite::MAX_NESTING`
 (4) caps how deep they go in one dock, and `composite::level` counts a panel's depth by
 walking the `Hosts` chain up. A slot picker greys out the Arrangement entries and any
 arrangement preset, a plugin's included, once the slot would sit past the cap, and says so
@@ -1314,6 +1315,79 @@ A preset builds at the depth of the slot it lands in. A canvas grid's restore st
 count again, since the grid is a dock of its own and the canvas caps below hold there. A
 nested arrangement drops its floating buttons a row per level, so an outer one's buttons
 never cover an inner one's in the same corner.
+
+### Navigation
+
+A Navigation holds views and shows one at a time, with a strip on one edge that lists them
+(`crates/rox/src/panels/navigation.rs`, ADR 42). On the left or right edge the strip is a
+rail of icons and names. On the top or bottom edge it's a row of text tabs. With the edge
+set to none there's no strip, and only a caller switches views. Its children are the views
+in order, then the end slot's panel when `end_slot` is set. Each view has an entry in
+`views` with a name, an icon, a count source and whether it shows on the strip. The name
+is the view's key: the strip and any caller name a view, so reordering the children
+breaks no reference. The strip itself is `strip`, a list of view references, headings and
+dividers, in the order drawn.
+
+```json
+{
+  "panel_name": "navigation",
+  "info": { "panel": {
+    "edge": "left", "rail_width": 232.0, "folded": false, "fold_below": 760.0,
+    "case": "as_written", "active_mark": "pill", "counts": true, "header": ["fold"],
+    "end_slot": true, "end_size": 0.0, "active": 1,
+    "views": [
+      { "name": "Songs", "icon": "icons/music.svg", "count": "tracks" },
+      { "name": "Albums", "count": "albums" },
+      { "name": "Queue", "strip": false }
+    ],
+    "strip": [{ "heading": "Library" }, { "view": "Songs" }, { "view": "Albums" }, { "divider": true }]
+  } },
+  "children": ["library", "album grid", "queue", "search (the end slot)"]
+}
+```
+
+A restore pairs the children with the saved entries. A child past the entries gets one
+named for its tab name or its kind, numbered when the name is taken. A strip reference to
+a view that's missing or kept off the strip is dropped, and a view on the strip with no
+reference is added at the end. An entry, a strip item or a header button this build can't
+read is dropped alone. A view's icon draws only when it's in the icon catalogue, since a
+layout can come from anyone, and the catalogue icon of the view's kind draws otherwise.
+
+The rail folds to icons from its header button, from the arrangement's menu, and on its
+own when the arrangement is narrower than `fold_below`. A width fold draws folded and
+leaves `folded` as saved. Folded, a view is a square icon with its name in a tooltip, a
+heading is a thin rule and the counts hide. A count is the length of the library's
+projection for tracks, the count of its album, artist or genre units, or the number of
+playlists, cached per projection generation. Tabs measure their names at the bold weight
+and put the ones that don't fit into a chevron menu before the end slot. The end slot
+takes `end_size` along the strip, or its panel's minimum at 0. The active view is marked
+by a pill, a bar on the strip's side of the entry, or the name alone in bold. Headings and
+counts use the muted text role and the mark the accent, so one config reads in both
+themes.
+
+Only the showing view draws. A change of view fades the old view out and the new one in
+over 0.16 seconds, both drawn through `menu_routed_slot` under an opacity, and the reduce
+motion setting makes it a cut. A view that isn't showing keeps its state, since it stays
+the same entity. The strip is a focus stop in the `FocusedControl` context, so the bare
+playback and seek chords leave it alone. Up and Down on a rail, or Left and Right on tabs,
+move a cursor over the views, skipping headings and dividers. Home and End go to the
+ends, Enter and Space show the view under the cursor and keep the focus on the strip, and
+Tab moves the focus into the showing view.
+
+In design mode the arrangement floats an Add View button, a button for the showing view
+and one for the end slot, as the other arrangements do. A top tab strip makes room at
+each end for them. A right-click on a view's entry offers Rename and Change Icon (both open
+the settings page at its Views section), a Count submenu, Move Up, Move Down, Hide from
+Strip, Replace, Panel Settings and Remove. A heading or a divider offers the moves and
+Remove. A right-click on empty strip space offers Add Heading, Add Divider, Show on Strip
+for a view kept off it, and Add End Slot while there's none. The settings page holds the
+strip's edge, rail width, the fold, Fold Below, the fold button, counts, letter case, the
+active mark and the end slot's size, and a Views section with each view's name, icon,
+count and strip switch and each heading's label.
+
+Whatever steps through the views calls `NavigationPanel::show_view` with a name, or
+`request_view` when it has no window at hand, and reads the change from
+`NavigationEvent::ViewChanged`. `toggle_fold` flips the saved fold.
 
 ## Canvases
 
@@ -2118,7 +2192,7 @@ routes, render targets, the visualizers and Milkdrop are content and keep moving
 Outside the canvas the same switch lands every transition in its first frame through
 `settings::motion_progress` and `settings::motion_length`: fades become cuts (cover art, the
 window backdrops, the album-art tint, Milkdrop's play fade and tint, the overlay, waveform
-morphs, fresh source rows, toasts), and slides become jumps (the drawer, the slide panel, the
+morphs, fresh source rows, toasts, a Navigation's change of view), and slides become jumps (the drawer, the slide panel, the
 art carousel, Smooth Follow, a flick's coast). Motion that carries meaning keeps it without
 moving: the spinner steps slowly, the A-B dot and a waiting stream's mark hold at a steady
 strength, and Track Info still swaps rows on its period with a cut. Decoration that would
@@ -2242,7 +2316,7 @@ section), `crates/rox/src/icons_window.rs` (the Icons window), `crates/rox/src/p
 `crates/rox/src/composite.rs` (`Hosting`, `replace_hosted`, `hosted_docks`). Arrangements
 span `crates/rox/src/composite.rs` (the slot buttons and pickers, `host_items`,
 `remove_hosted`, `level`, `Nesting`, `Kept`, `lead_strip`) and `crates/rox/src/panels/drawer.rs`,
-`group.rs`, `overlay.rs` and `slide.rs`. Canvases span
+`group.rs`, `overlay.rs`, `slide.rs` and `navigation.rs`. Canvases span
 `crates/rox-canvas/src/` (the saved shape in `state.rs`, lengths, positions and size
 limits in `place.rs`, the projection in `project.rs`, a stack's layout in `stack.rs`),
 `crates/rox/src/panels/canvas.rs` (`CanvasPanel`, `CanvasConfig`, `wrap_layout`,

@@ -24,7 +24,7 @@ use rox_panel_api::preset_browser::{
     relative_to_roots,
 };
 use rox_panel_kit::fade::{self, Fade};
-use rox_panel_kit::grade::{self, Grade, GradeMode};
+use rox_panel_kit::grade::{self, Grade, GradeMode, Ramp, RampEase};
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
@@ -345,6 +345,8 @@ fn find_by_name(presets: &[PathBuf], name: &str) -> Option<PathBuf> {
 struct Target {
     window: u64,
     texture: UserTextureId,
+    ramp: UserTextureId,
+    ramp_sent: Option<Arc<Vec<u8>>>,
     width: u32,
     height: u32,
     chain: Option<UserShaderId>,
@@ -409,6 +411,9 @@ pub struct MilkdropPanel {
     fade: Fade,
     tint: TintAim,
     tint_at: Instant,
+    ramp: RampEase,
+    ramp_at: Instant,
+    texels: Option<(Ramp, Arc<Vec<u8>>)>,
     fps_scrub: ScrubState,
     duration_scrub: ScrubState,
     sensitivity_scrub: ScrubState,
@@ -488,6 +493,9 @@ impl MilkdropPanel {
             fade: Fade::default(),
             tint: TintAim::default(),
             tint_at: Instant::now(),
+            ramp: RampEase::default(),
+            ramp_at: Instant::now(),
+            texels: None,
             fps_scrub: ScrubState::default(),
             duration_scrub: ScrubState::default(),
             sensitivity_scrub: ScrubState::default(),
@@ -915,6 +923,34 @@ impl MilkdropPanel {
         }
     }
 
+    /// Eases toward what the colour mode paints with, and hands back the texels for where the
+    /// ease has got to. Built again only when the ramp moved.
+    fn step_ramp(&mut self) -> Option<Arc<Vec<u8>>> {
+        let settled = palette::settled();
+        let seed = palette::seed(self.state.player.entity_id());
+        self.ramp.aim(grade::ramp::source(
+            grade_mode(self.config.color),
+            seed.as_ref(),
+            palette::art_theming(),
+            settled.accent,
+            settled.highlight,
+        ));
+
+        let elapsed = self.ramp_at.elapsed();
+        self.ramp_at = Instant::now();
+        let step = if rox_core::settings::reduce_motion() {
+            grade::ramp::EASE
+        } else {
+            elapsed
+        };
+        let ramp = self.ramp.step(step.as_secs_f32())?;
+
+        if self.texels.as_ref().is_none_or(|(held, _)| *held != ramp) {
+            self.texels = Some((ramp, Arc::new(ramp.texels())));
+        }
+        self.texels.as_ref().map(|(_, texels)| texels.clone())
+    }
+
     fn drain_events(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
@@ -1205,12 +1241,13 @@ impl PresetHost for PanelHost {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Look {
     fade: f32,
     hue: f32,
     tint: f32,
     grade: Grade,
+    ramp: Option<Arc<Vec<u8>>>,
     flip_horizontal: bool,
     flip_vertical: bool,
 }
@@ -1267,13 +1304,27 @@ fn paint(
                 && old.window == window_id
             {
                 window.release_user_texture(old.texture);
+                window.release_user_texture(old.ramp);
             }
-            match window.register_dynamic_texture(want.0, want.1) {
-                Ok(texture) => {
+            let textures = window
+                .register_dynamic_texture(want.0, want.1)
+                .and_then(|texture| {
+                    match window.register_dynamic_texture(grade::ramp::WIDTH, grade::ramp::ROWS) {
+                        Ok(ramp) => Ok((texture, ramp)),
+                        Err(message) => {
+                            window.release_user_texture(texture);
+                            Err(message)
+                        }
+                    }
+                });
+            match textures {
+                Ok((texture, ramp)) => {
                     draw.error = None;
                     draw.target = Some(Target {
                         window: window_id,
                         texture,
+                        ramp,
+                        ramp_sent: None,
                         width: want.0,
                         height: want.1,
                         chain: None,
@@ -1324,6 +1375,20 @@ fn paint(
         return;
     };
 
+    if let Some(texels) = look.ramp.as_ref()
+        && target
+            .ramp_sent
+            .as_ref()
+            .is_none_or(|sent| !Arc::ptr_eq(sent, texels))
+    {
+        if let Err(message) = window.update_user_texture(target.ramp, texels.clone()) {
+            draw.error = Some(message);
+            cx.notify(panel);
+            return;
+        }
+        target.ramp_sent = Some(texels.clone());
+    }
+
     if target.chain.is_none() {
         let chain = UserShaderChain {
             passes: vec![UserShaderPass {
@@ -1331,7 +1396,10 @@ fn paint(
                 source: grade::wgsl(FRAME_WGSL),
                 scale: 1.0,
             }],
-            assets: vec![("frame".to_string(), target.texture)],
+            assets: vec![
+                ("frame".to_string(), target.texture),
+                (grade::RAMP_ASSET.to_string(), target.ramp),
+            ],
         };
         match window.register_user_shader_chain(&chain) {
             Ok(shader) => {
@@ -2139,10 +2207,12 @@ impl MilkdropPanel {
         self.follow_lists(cx);
         self.park_or_resume(window, cx);
         let tinting = self.step_tint();
+        let ramp = self.step_ramp();
 
         let fading = self.fading();
         let animate = fading
             || tinting
+            || self.ramp.easing()
             || (!self.parked
                 && matches!(
                     self.engine.as_ref().map(Engine::status),
@@ -2152,8 +2222,7 @@ impl MilkdropPanel {
         let opacity = self.opacity();
         let show = opacity > 0.0 || fading;
 
-        let cover = palette::seed(self.state.player.entity_id()).and_then(|seed| seed.primary);
-        let grade = Grade::from_scope(grade_mode(self.config.color), cover);
+        let grade = Grade::from_scope(grade_mode(self.config.color), ramp.is_some());
         let look = Look {
             fade: fade::mix(opacity),
             hue: self.tint.hue,
@@ -2163,6 +2232,7 @@ impl MilkdropPanel {
                 0.0
             },
             grade,
+            ramp,
             flip_horizontal: self.config.flip_horizontal,
             flip_vertical: self.config.flip_vertical,
         };

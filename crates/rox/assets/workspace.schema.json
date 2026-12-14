@@ -1128,17 +1128,17 @@
           "const": "preset"
         },
         {
-          "description": "The preset's own colours, lightness inverted on the light theme.",
+          "description": "The preset's own colours on the theme's background, printed like ink\non a light theme.",
           "type": "string",
           "const": "theme"
         },
         {
-          "description": "Lightness mapped onto a ramp from the theme's background to its accent.",
+          "description": "Repainted in the theme's accent and highlight, with the cover's\ncolours under song theming.",
           "type": "string",
           "const": "palette"
         },
         {
-          "description": "A ramp through the playing cover's dominant colour, or the accent\nwhile nothing plays.",
+          "description": "Repainted in the playing cover's colours by the share each covers, or\nas Palette while nothing plays.",
           "type": "string",
           "const": "cover"
         }

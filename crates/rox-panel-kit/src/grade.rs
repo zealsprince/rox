@@ -1,16 +1,20 @@
 use gpui::Rgba;
 use rox_design::palette;
 
+pub mod ramp;
+
+pub use ramp::{Ramp, RampEase};
+
 /// The slot layout every Milkdrop pass shares.
 pub const SLOT_FADE: usize = 0;
 pub const SLOT_HUE: usize = 1;
 pub const SLOT_TINT: usize = 2;
 pub const SLOT_MODE: usize = 3;
-pub const SLOT_BG: usize = 4;
+pub const SLOT_GROUND: usize = 4;
 pub const SLOT_LIGHT: usize = 7;
-pub const SLOT_ACCENT: usize = 8;
 
-pub const SLOT_COVER: usize = 11;
+/// The strip of colours a ramp mode paints with, bound beside the frame.
+pub const RAMP_ASSET: &str = "ramp";
 
 /// Mirrors rox-core's on-disk `MilkdropColor` one for one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,33 +26,51 @@ pub enum GradeMode {
     Cover,
 }
 
+impl GradeMode {
+    pub fn ramps(self) -> bool {
+        matches!(self, GradeMode::Palette | GradeMode::Cover)
+    }
+}
+
+/// A dark theme's ground keeps its colour but no more light or chroma than this, so a glow
+/// still reads against it.
+const DARK_GROUND: (f32, f32) = (0.25, 0.06);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub mode: GradeMode,
     pub light: bool,
-    pub bg: [f32; 3],
-    pub accent: [f32; 3],
-    pub cover: (f32, f32),
+    pub ground: [f32; 3],
 }
 
 impl Grade {
-    pub fn new(mode: GradeMode, light: bool, bg: Rgba, accent: Rgba, cover: Option<Rgba>) -> Grade {
+    /// A ramp mode with no ramp to read grades as Theme: the frame's own colours on the ground.
+    pub fn new(mode: GradeMode, bg: Rgba, ramped: bool) -> Grade {
+        let light = is_light(bg);
+        let ground = if light {
+            bg
+        } else {
+            let (l, c, h) = palette::rgba_to_oklch(bg);
+            palette::oklch_to_rgba(l.min(DARK_GROUND.0), c.min(DARK_GROUND.1), h, 1.0)
+        };
+
         Grade {
-            mode,
+            mode: if mode.ramps() && !ramped {
+                GradeMode::Theme
+            } else {
+                mode
+            },
             light,
-            bg: linear(bg),
-            accent: linear(accent),
-            cover: cover_stop(cover.unwrap_or(accent)),
+            ground: linear(ground),
         }
     }
 
-    pub fn from_scope(mode: GradeMode, cover: Option<Rgba>) -> Grade {
-        let bg = palette::bg_root_opaque();
-        Grade::new(mode, is_light(bg), bg, palette::accent(), cover)
+    pub fn from_scope(mode: GradeMode, ramped: bool) -> Grade {
+        Grade::new(mode, palette::bg_root_opaque(), ramped)
     }
 
     pub fn tints(&self) -> bool {
-        !matches!(self.mode, GradeMode::Palette | GradeMode::Cover)
+        !self.mode.ramps()
     }
 
     pub fn write(&self, signals: &mut [f32; 16]) {
@@ -58,26 +80,9 @@ impl Grade {
             GradeMode::Palette => 2.0,
             GradeMode::Cover => 3.0,
         };
-        signals[SLOT_BG..SLOT_BG + 3].copy_from_slice(&self.bg);
+        signals[SLOT_GROUND..SLOT_GROUND + 3].copy_from_slice(&self.ground);
         signals[SLOT_LIGHT] = if self.light { 1.0 } else { 0.0 };
-        signals[SLOT_ACCENT..SLOT_ACCENT + 3].copy_from_slice(&self.accent);
-        signals[SLOT_COVER] = self.cover.0;
-        signals[SLOT_COVER + 1] = self.cover.1;
     }
-}
-
-const COVER_CHROMA_FLOOR: f32 = 0.1;
-
-/// Below this a hue is rounding error: amber stripped to grey comes back at exactly 180 degrees.
-const COVER_CHROMA_MIN: f32 = 0.01;
-
-pub fn cover_stop(cover: Rgba) -> (f32, f32) {
-    let (_, chroma, hue) = palette::rgba_to_oklch(cover);
-    if chroma < COVER_CHROMA_MIN {
-        return (0.0, 0.0);
-    }
-
-    (hue, chroma.max(COVER_CHROMA_FLOOR))
 }
 
 pub fn is_light(bg: Rgba) -> bool {
@@ -165,64 +170,106 @@ fn turn_hue(rgb: vec3<f32>, hue: f32, amount: f32) -> vec3<f32> {
     return fit_gamut(vec3<f32>(lab.x, vec2<f32>(cos(turned), sin(turned)) * chroma));
 }
 
-fn oklch(lightness: f32, chroma: f32, hue: f32) -> vec3<f32> {
-    return vec3<f32>(lightness, chroma * cos(hue), chroma * sin(hue));
-}
-
 // The nearest way round the hue circle, in the range of a half turn
 // either side.
 fn fold_hue(apart: f32) -> f32 {
     return apart - 6.28318530718 * round(apart / 6.28318530718);
 }
 
-// The cover remap. `hue` and `chroma` are the cover's; the ramp climbs
-// from the background to the cover at full chroma halfway up, then on to
-// the cover's hue at the accent's lightness, where the gamut fit pales
-// it. On top of the ramp the frame's own colour: its chroma where that
-// beats the ramp's, and its hue folded into a quarter turn either side
-// of the cover's, fading in with the chroma so grey pixels get the ramp
-// exactly. Chroma at the fold's edge is the gamut fit's problem.
-fn cover_grade(lab: vec3<f32>, floor: vec3<f32>, top_l: f32, hue: f32, chroma: f32) -> vec3<f32> {
-    let t = clamp(lab.x, 0.0, 1.0);
-    let peak = oklch(mix(floor.x, top_l, 0.5), chroma, hue);
-    let top = oklch(top_l, chroma, hue);
-    let ramp = select(
-        mix(peak, top, t * 2.0 - 1.0),
-        mix(floor, peak, t * 2.0),
-        t < 0.5,
-    );
-    let own = length(lab.yz);
-    let spread = 0.25 * smoothstep(0.0, 0.05, own);
-    let turned = hue + fold_hue(atan2(lab.z, lab.y) - hue) * spread;
-    return fit_gamut(oklch(ramp.x, max(length(ramp.yz), own), turned));
+// Where the frame's hue circle starts along the ramp: Oklab's red, so a
+// preset's reds take the ramp's first colours and the cyans opposite take
+// its last.
+const RAMP_ORIGIN: f32 = 0.5;
+
+// Up to the knee a pixel darkens its stop toward black; past it the stop
+// climbs toward white, and the gamut fit pales it on the way.
+const RAMP_KNEE: f32 = 0.6;
+const RAMP_TOP: f32 = 0.7;
+
+// Row 0 is the colour strip, with how far a coloured pixel reads it in its
+// alpha; row 1 is the grey strip.
+fn ramp_at(at: f32, row: u32) -> vec4<f32> {
+    let width = textureDimensions(ramp).x;
+    let x = min(u32(clamp(at, 0.0, 1.0) * f32(width)), width - 1u);
+    return textureLoad(ramp, vec2<u32>(x, row), 0);
 }
 
-// Slot 3 is the mode, 4-6 the theme's root background, 7 the light flag,
-// 8-10 the accent, 11 and 12 the cover's hue and chroma; 1 and 2 are the
-// album tint's hue and amount.
+// A straight Oklab blend greys out between two hues, so the chroma is
+// blended on its own and put back.
+fn mix_lab(a: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
+    let lab = mix(a, b, t);
+    let chroma = mix(length(a.yz), length(b.yz), t);
+    let now = length(lab.yz);
+    if (now <= 0.0001) {
+        return lab;
+    }
+    return vec3<f32>(lab.x, lab.yz * (chroma / now));
+}
+
+// A coloured pixel takes the colour stop its hue lands on, a grey one the
+// grey stop its lightness does. Its own lightness then sets how far from
+// black its stop is drawn.
+fn recolour(rgb: vec3<f32>) -> vec3<f32> {
+    let lab = linear_to_oklab(rgb);
+    let chroma = length(lab.yz);
+    // atan2 of two zeros isn't defined everywhere, and a grey has no hue.
+    let turn = select(0.0, fract((atan2(lab.z, lab.y) - RAMP_ORIGIN) / 6.28318530718), chroma > 0.0001);
+
+    // The circle walks the ramp out and back. Read straight through, its
+    // ends would meet at the origin and split a preset's reds along a seam.
+    let around = 1.0 - abs(2.0 * turn - 1.0);
+
+    // With no colours to paint with, a coloured pixel reads the greys too.
+    let grey = linear_to_oklab(ramp_at(lab.x, 1u).rgb);
+    let hued = ramp_at(around, 0u);
+    let coloured = mix_lab(grey, linear_to_oklab(hued.rgb), hued.a);
+    let stop = mix_lab(grey, coloured, smoothstep(0.02, 0.08, chroma));
+    let t = clamp(lab.x, 0.0, 1.0);
+    if (t < RAMP_KNEE) {
+        return fit_gamut(stop * (t / RAMP_KNEE));
+    }
+    let top = vec3<f32>(mix(stop.x, 1.0, RAMP_TOP), stop.yz);
+    return fit_gamut(mix(stop, top, (t - RAMP_KNEE) / (1.0 - RAMP_KNEE)));
+}
+
+// Ember's print: light on a light ground goes down as ink. What the light
+// lacks of each channel is soaked out of the paper, with a little grey ink
+// under it and more where the light runs white.
+fn print(lit: vec3<f32>, paper: vec3<f32>) -> vec3<f32> {
+    let peak = max(lit.r, max(lit.g, lit.b));
+    let strength = pow(peak / (peak + 0.6), 0.7);
+    let hue = lit / max(peak, 0.0001);
+    let hot = smoothstep(0.6, 1.0, strength);
+    let soak = (vec3<f32>(1.0) - hue) * strength * 2.6;
+    let colourless = min(lit.r, min(lit.g, lit.b)) / max(peak, 0.0001);
+    let neutral = 1.4 * colourless * colourless * strength * (1.0 - hot);
+    let grey = strength * 0.12 + 1.6 * hot * hot + neutral;
+    return paper * exp(-(soak + vec3<f32>(grey)));
+}
+
+// On a dark ground the light adds to it, the way a screen blend does, so
+// black comes out as the ground and white stays white.
+fn on_ground(lit: vec3<f32>) -> vec3<f32> {
+    let ground = params.signals[1].xyz;
+    let light = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (params.signals[1].w > 0.5) {
+        return print(light, ground);
+    }
+    return vec3<f32>(1.0) - (vec3<f32>(1.0) - ground) * (vec3<f32>(1.0) - light);
+}
+
+// Slot 3 is the mode, 4-6 the ground, 7 the light flag; 1 and 2 are the
+// album tint's hue and amount. A ramp mode reads its colours from `ramp`.
 fn grade(rgb: vec3<f32>) -> vec3<f32> {
     let mode = params.signals[0].w;
-    let light = params.signals[1].w;
-    var out = rgb;
-    if (mode >= 1.5) {
-        let lab = linear_to_oklab(rgb);
-        let floor = linear_to_oklab(params.signals[1].xyz);
-        let ceiling = linear_to_oklab(params.signals[2].xyz);
-        let chroma = params.signals[3].x;
-        // The cover ramp needs a colour to run on. A grey album, or a
-        // grey accent standing in for one, arrives at zero chroma with no
-        // hue behind it, and the two-stop ramp is the same colours
-        // without a hue invented to grade toward.
-        if (mode >= 2.5 && chroma > 0.0) {
-            out = cover_grade(lab, floor, ceiling.x, params.signals[2].w, chroma);
-        } else {
-            out = fit_gamut(mix(floor, ceiling, clamp(lab.x, 0.0, 1.0)));
-        }
-    } else if (mode >= 0.5 && light > 0.5) {
-        let lab = linear_to_oklab(rgb);
-        out = fit_gamut(vec3<f32>(1.0 - lab.x, lab.yz));
+    let lit = turn_hue(rgb, params.signals[0].y, clamp(params.signals[0].z, 0.0, 1.0));
+    if (mode < 0.5) {
+        return lit;
     }
-    return turn_hue(out, params.signals[0].y, clamp(params.signals[0].z, 0.0, 1.0));
+    if (mode < 1.5) {
+        return on_ground(lit);
+    }
+    return on_ground(recolour(lit));
 }
 ";
 
@@ -232,13 +279,7 @@ mod tests {
 
     #[test]
     fn the_grade_fills_its_own_slots_and_no_others() {
-        let grade = Grade::new(
-            GradeMode::Palette,
-            true,
-            gpui::rgb(0xededed),
-            gpui::rgb(0xffb300),
-            Some(gpui::rgb(0x0000ff)),
-        );
+        let grade = Grade::new(GradeMode::Palette, gpui::rgb(0xededed), true);
         let mut signals = [0.5f32; 16];
         grade.write(&mut signals);
         assert_eq!(signals[SLOT_FADE], 0.5, "the fade is the caller's");
@@ -246,77 +287,73 @@ mod tests {
         assert_eq!(signals[SLOT_TINT], 0.5);
         assert_eq!(signals[SLOT_MODE], 2.0);
         assert_eq!(signals[SLOT_LIGHT], 1.0);
-        assert!(signals[SLOT_BG] > 0.8 && signals[SLOT_BG] < 0.86);
-        assert_eq!(signals[SLOT_BG], signals[SLOT_BG + 1]);
-        assert!(signals[SLOT_ACCENT] > 0.99, "full red decodes to one");
-        assert!(signals[SLOT_ACCENT + 2] < 0.01, "no blue decodes to none");
-        let (_, blue_c, blue_h) = palette::rgba_to_oklch(gpui::rgb(0x0000ff));
-        assert_eq!(
-            signals[SLOT_COVER], blue_h,
-            "the cover's hue lands in its slot"
-        );
-        assert_eq!(signals[SLOT_COVER + 1], blue_c, "then its chroma");
-        assert_eq!(signals[13], 0.5, "the slot past the cover is untouched");
-        assert_eq!(signals[14], 0.5, "and so are the callers'");
+        assert!(signals[SLOT_GROUND] > 0.8 && signals[SLOT_GROUND] < 0.86);
+        assert_eq!(signals[SLOT_GROUND], signals[SLOT_GROUND + 1]);
+        for (slot, value) in signals.iter().enumerate().skip(SLOT_LIGHT + 1) {
+            assert_eq!(*value, 0.5, "slot {slot} is the caller's");
+        }
     }
 
     #[test]
-    fn the_theme_mode_is_the_default_and_the_palette_drops_the_tint() {
+    fn the_theme_mode_is_the_default_and_the_ramps_drop_the_tint() {
         assert_eq!(GradeMode::default(), GradeMode::Theme);
         let bg = gpui::rgb(0x121212);
-        let accent = gpui::rgb(0xffb300);
-        assert!(Grade::new(GradeMode::Theme, false, bg, accent, None).tints());
-        assert!(Grade::new(GradeMode::Preset, false, bg, accent, None).tints());
-        assert!(!Grade::new(GradeMode::Palette, false, bg, accent, None).tints());
-        assert!(!Grade::new(GradeMode::Cover, false, bg, accent, None).tints());
+        assert!(Grade::new(GradeMode::Theme, bg, false).tints());
+        assert!(Grade::new(GradeMode::Preset, bg, false).tints());
+        assert!(!Grade::new(GradeMode::Palette, bg, true).tints());
+        assert!(!Grade::new(GradeMode::Cover, bg, true).tints());
     }
 
     #[test]
-    fn a_dark_cover_keeps_its_hue_and_is_floored() {
-        let cover = gpui::rgb(0x3a2410);
-        let (cover_l, cover_c, cover_h) = palette::rgba_to_oklch(cover);
-        let (got_h, got_c) = cover_stop(cover);
-        assert!(cover_l < 0.4, "the cover really is dark: {cover_l}");
-        assert!(cover_c < COVER_CHROMA_FLOOR, "and muted: {cover_c}");
-        assert_eq!(got_h, cover_h, "hue kept");
-        assert_eq!(got_c, COVER_CHROMA_FLOOR, "chroma floored");
-    }
-
-    #[test]
-    fn a_neutralised_accent_lends_no_hue() {
-        let (lightness, _, hue) = palette::rgba_to_oklch(gpui::rgb(0xffb300));
-        let neutral = palette::oklch_to_rgba(lightness, 0.0, hue, 1.0);
-        let (_, left, _) = palette::rgba_to_oklch(neutral);
-        assert!(
-            left < COVER_CHROMA_MIN,
-            "premise: it came back grey: {left}"
+    fn a_ramp_mode_with_no_ramp_grades_as_theme() {
+        let bg = gpui::rgb(0x121212);
+        assert_eq!(
+            Grade::new(GradeMode::Cover, bg, false).mode,
+            GradeMode::Theme
         );
-        assert_eq!(cover_stop(neutral), (0.0, 0.0), "no colour, no stop");
-
-        let grade = Grade::new(GradeMode::Cover, false, gpui::rgb(0x121212), neutral, None);
-        let mut signals = [0.0f32; 16];
-        grade.write(&mut signals);
-        assert_eq!(signals[SLOT_COVER + 1], 0.0, "and none reaches the shader");
-    }
-
-    #[test]
-    fn a_vivid_cover_keeps_its_chroma() {
-        let cover = gpui::rgb(0xff0000);
-        let (_, cover_c, cover_h) = palette::rgba_to_oklch(cover);
-        assert!(cover_c > COVER_CHROMA_FLOOR);
-        assert_eq!(cover_stop(cover), (cover_h, cover_c));
-    }
-
-    #[test]
-    fn a_missing_cover_falls_back_to_the_accent() {
-        let grade = Grade::new(
-            GradeMode::Cover,
-            false,
-            gpui::rgb(0x121212),
-            gpui::rgb(0xffb300),
-            None,
+        assert_eq!(
+            Grade::new(GradeMode::Palette, bg, false).mode,
+            GradeMode::Theme
         );
-        assert_eq!(grade.cover, cover_stop(gpui::rgb(0xffb300)));
+        assert_eq!(
+            Grade::new(GradeMode::Preset, bg, false).mode,
+            GradeMode::Preset
+        );
+    }
+
+    #[test]
+    fn a_light_ground_is_the_background_and_a_dark_one_is_held_dark() {
+        let paper = Grade::new(GradeMode::Theme, gpui::rgb(0xededed), false);
+        assert!(paper.light);
+        assert_eq!(paper.ground, linear(gpui::rgb(0xededed)));
+
+        let shipped = Grade::new(GradeMode::Theme, gpui::rgb(0x121212), false);
+        assert!(!shipped.light);
+        for (got, want) in shipped.ground.iter().zip(linear(gpui::rgb(0x121212))) {
+            assert!((got - want).abs() < 1e-3, "a dark enough ground is kept");
+        }
+
+        // A dark theme with a loud background keeps its hue on the ground, quieter.
+        let (_, c, h) = palette::rgba_to_oklch(gpui::rgb(0x6a1b9a));
+        let loud = Grade::new(GradeMode::Theme, gpui::rgb(0x6a1b9a), false);
+        let back = Rgba {
+            r: srgb(loud.ground[0]),
+            g: srgb(loud.ground[1]),
+            b: srgb(loud.ground[2]),
+            a: 1.0,
+        };
+        let (gl, gc, gh) = palette::rgba_to_oklch(back);
+        assert!(gl <= DARK_GROUND.0 + 1e-3, "{gl}");
+        assert!(gc <= DARK_GROUND.1 + 1e-3 && gc < c, "{gc}");
+        assert!((gh - h).abs() < 0.05, "{gh} against {h}");
+    }
+
+    fn srgb(c: f32) -> f32 {
+        if c <= 0.0031308 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
     }
 
     #[test]

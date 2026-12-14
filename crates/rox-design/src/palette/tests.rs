@@ -108,6 +108,7 @@ fn a_tint_within_one_theme_keeps_the_one_curve() {
         primary: Some(rgb(0xc0392b)),
         secondary: None,
         lightness: 0.4,
+        parts: Parts::default(),
     };
     let mut tint = Tint::settled(Palette::default());
     tint.seed = Some(seed);
@@ -428,6 +429,7 @@ fn dark_seed(color: Rgba) -> Seed {
         primary: Some(color),
         secondary: None,
         lightness: 0.3,
+        parts: Parts::default(),
     }
 }
 
@@ -495,6 +497,7 @@ fn achromatic_cover_neutralizes_accent() {
             primary: None,
             secondary: None,
             lightness: 0.3,
+            parts: Parts::default(),
         }),
     );
     for role in [derived.accent, derived.accent_hover] {
@@ -517,6 +520,7 @@ fn bright_cover_goes_light() {
                 primary,
                 secondary: None,
                 lightness: 0.9,
+                parts: Parts::default(),
             }),
         );
         let (root_l, ..) = rgba_to_oklch(derived.bg_root);
@@ -536,6 +540,7 @@ fn bright_cover_uses_light_theme_palette() {
             primary: Some(rgb(0xff2200)),
             secondary: None,
             lightness: 0.9,
+            parts: Parts::default(),
         }),
     );
     let (root_l, ..) = rgba_to_oklch(derived.bg_root);
@@ -568,6 +573,7 @@ fn keep_theme_holds_the_active_palette() {
             primary: Some(rgb(0xff2200)),
             secondary: None,
             lightness: 0.9,
+            parts: Parts::default(),
         }),
     );
     let (root_l, ..) = rgba_to_oklch(derived.bg_root);
@@ -818,6 +824,7 @@ fn a_tinted_window_settles_on_its_own_colours_with_no_window_focused() {
         primary: Some(rgb(0x1a2448)),
         secondary: None,
         lightness: 0.2,
+        parts: Parts::default(),
     };
     let navy = derive(&base, Some(seed));
     assert_ne!(to_hex(navy.bg_root), to_hex(Palette::default().bg_root));

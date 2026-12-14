@@ -440,10 +440,11 @@ restored layout comes up as it was left. The paint closure runs in order:
    `update_user_texture`; one from before a resize is dropped, its seq still advancing so
    it's dropped once.
 3. Register the one-pass chain if missing: `register_user_shader_chain` with `FRAME_WGSL`
-   as `main` and the texture bound as the asset `frame`. A chain with an asset can only
-   run as a screen pass, so it's painted with `paint_screen_shader` keyed by the panel's
-   entity id, the same branch the shader panel's feedback buffer takes. Fade, hue turn,
-   tint, the grade and the flips reach the pass through the signal slots.
+   as `main`, the texture bound as the asset `frame` and the grade's colour strip as
+   `ramp`. A chain with an asset can only run as a screen pass, so it's painted with
+   `paint_screen_shader` keyed by the panel's entity id, the same branch the shader
+   panel's feedback buffer takes. Fade, hue turn, tint, the grade and the flips reach the
+   pass through the signal slots.
 4. `request_animation_frame` while animating: a docked panel renders cached, and the
    recorded pass replays with stale values unless the view is dirtied every frame.
 
@@ -459,6 +460,27 @@ frame composes like any other shader surface, so the panel takes a surface shade
 the top. The three window calls it relies on (`register_dynamic_texture`,
 `update_user_texture`, `release_user_texture`) are the `c6-dynamic-user-textures.patch`
 addition to the vendored gpui, on both the blade and DirectX backends.
+
+**The grade.** `crates/rox-panel-kit/src/grade.rs` is shared by the panel and the
+Milkdrop backdrop, and colours the frame by the `color` setting. Preset passes it through.
+Theme lays it on the theme's background: added to it on a dark theme, whose ground keeps
+its hue at no more than 0.25 lightness and 0.06 chroma, and printed like ink on a light
+one, where each channel the light lacks is soaked out of the background. Palette and
+Cover repaint the frame from a ramp (`grade/ramp.rs`) built the way the Ember renderer
+builds its faithful look. The parts it reads are a cover's pixels clustered in Oklab
+(`rox_design::cover`, worked out with the seed when the cover is baked) or, for Palette,
+the theme's accent and highlight with the cover's two colours under song theming. Colours
+and greys each get a strip of twelve stops by the share they cover: colours in hue order
+from past the widest gap, greys dark to light. Each stop is lifted to one working
+lightness so a dark cover still glows, and two far hues switch at their midpoint instead
+of blending. The ramp goes to the pass as a 256 by 2 texture, the colour strip above the
+grey one. A coloured pixel takes the colour stop its own hue lands on, with the hue circle
+walking the strip from red out to cyan and back so it has no seam. A grey pixel takes the
+grey stop its lightness lands on. A cover with no colour in it paints every pixel from its
+greys by lightness, and one with no greys gives its grey pixels the colours by lightness.
+The pixel's lightness then darkens its stop toward black or, past the knee, pales it
+toward white. A new ramp, from a track change or a theme change, eases in over a second,
+and Cover with no cover playing paints as Palette.
 
 **Parking.** What a pause or a stop does to the picture is the config's `fade` switch,
 hold by default in the panel. Under hold the panel sends `Command::Pause` and keeps the
@@ -670,7 +692,9 @@ paint closure and the settings pages). The preset browser, `PresetHost`, `Scan`,
 `failure_text`, `note_lines` and `preset_folders` are in
 `crates/rox-panel-api/src/preset_browser.rs`, the picker window in
 `crates/rox/src/milkdrop_picker.rs`, and the backdrop in
-`crates/rox/src/backdrop_visual.rs`. `AudioFeed::since` in `crates/rox-viz/src/feed.rs`
+`crates/rox/src/backdrop_visual.rs`. The grade both draw through is
+`crates/rox-panel-kit/src/grade.rs` (`Grade`, the WGSL) with `grade/ramp.rs` (`Ramp`,
+`RampEase`, `source`), and a cover's parts come from `crates/rox-design/src/cover.rs`. `AudioFeed::since` in `crates/rox-viz/src/feed.rs`
 is the worker's audio pull, `patches/gpui/c6-dynamic-user-textures.patch` adds
 the three window calls the panel draws through, and
 `patches/gpui/c8-dynamic-texture-registration-errors.patch` makes the registration

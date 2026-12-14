@@ -12,7 +12,7 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use std::sync::RwLock;
 
-use rox_design::{palette, tokens};
+use rox_design::{cover, palette, tokens};
 use rox_library::cue::TrackKey;
 use rox_playback::IcyTitle;
 
@@ -408,6 +408,7 @@ fn extract_seed(small: &RgbaImage) -> palette::Seed {
         primary: best.map(window_color),
         secondary: second.map(window_color),
         lightness: cover_l / pixels,
+        parts: cover::parts(small.as_raw()),
     }
 }
 

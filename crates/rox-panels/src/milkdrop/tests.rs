@@ -268,8 +268,83 @@ fn the_config_round_trips_through_a_panel_state() {
 
 #[test]
 fn the_frame_pass_compiles_with_the_grade_in_scope() {
-    crate::panel::shader::validate_frame_pass(&grade::wgsl(FRAME_WGSL), &["frame"])
-        .expect("the Milkdrop panel's pass validates");
+    crate::panel::shader::validate_frame_pass(
+        &grade::wgsl(FRAME_WGSL),
+        &["frame", grade::RAMP_ASSET],
+    )
+    .expect("the Milkdrop panel's pass validates");
+}
+
+#[test]
+fn every_saved_color_reads_as_the_mode_it_was_saved_as() {
+    for (word, color, mode) in [
+        ("preset", MilkdropColor::Preset, GradeMode::Preset),
+        ("theme", MilkdropColor::Theme, GradeMode::Theme),
+        ("palette", MilkdropColor::Palette, GradeMode::Palette),
+        ("cover", MilkdropColor::Cover, GradeMode::Cover),
+    ] {
+        let mut dumped = serde_json::to_value(tuned()).expect("dump");
+        dumped["color"] = serde_json::Value::from(word);
+        let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
+
+        assert_eq!(read.color, color, "{word}");
+        assert_eq!(grade_mode(read.color), mode, "{word}");
+        assert_eq!(mode.ramps(), matches!(word, "palette" | "cover"), "{word}");
+    }
+}
+
+#[test]
+fn a_cover_mode_paints_from_the_covers_parts_and_eases_to_the_next() {
+    let accent = gpui::rgb(0xffb300);
+    let highlight = gpui::rgb(0xfacc15);
+    let seed = |rgba: [u8; 4]| rox_design::palette::Seed {
+        primary: None,
+        secondary: None,
+        lightness: 0.5,
+        parts: rox_design::cover::parts(&rgba.repeat(128 * 128)),
+    };
+    let ramp = |seed: &rox_design::palette::Seed| {
+        grade::ramp::source(GradeMode::Cover, Some(seed), false, accent, highlight)
+    };
+    let (blue, red) = (seed([30, 70, 220, 255]), seed([220, 40, 30, 255]));
+
+    let mut ease = RampEase::default();
+    ease.aim(ramp(&blue));
+    let first = ease.now().expect("a cover gives a ramp");
+    let texels = first.texels();
+    assert!(
+        texels[2] > texels[0],
+        "a blue cover paints blue: {:?}",
+        &texels[..4]
+    );
+
+    ease.aim(ramp(&red));
+    assert!(ease.easing(), "a track change eases");
+    let landed = ease
+        .step(grade::ramp::EASE.as_secs_f32())
+        .expect("still a ramp");
+    let texels = landed.texels();
+    assert!(
+        texels[0] > texels[2],
+        "the next cover paints red: {:?}",
+        &texels[..4]
+    );
+    assert!(!ease.easing());
+
+    ease.aim(grade::ramp::source(
+        GradeMode::Theme,
+        Some(&red),
+        false,
+        accent,
+        highlight,
+    ));
+    assert_eq!(ease.now(), None, "the own-colour modes read no ramp");
+    let grade = Grade::new(GradeMode::Cover, gpui::rgb(0x121212), ease.now().is_some());
+    assert_eq!(
+        grade.mode,
+        GradeMode::Theme,
+        "and a ramp mode without one grades as Theme"
+    );
 }
 
 #[test]

@@ -697,13 +697,15 @@ pub struct BackdropVisualConfig {
 pub enum MilkdropColor {
     /// The preset's own colours, whatever the theme.
     Preset,
-    /// The preset's own colours, lightness inverted on the light theme.
+    /// The preset's own colours on the theme's background, printed like ink
+    /// on a light theme.
     #[default]
     Theme,
-    /// Lightness mapped onto a ramp from the theme's background to its accent.
+    /// Repainted in the theme's accent and highlight, with the cover's
+    /// colours under song theming.
     Palette,
-    /// A ramp through the playing cover's dominant colour, or the accent
-    /// while nothing plays.
+    /// Repainted in the playing cover's colours by the share each covers, or
+    /// as Palette while nothing plays.
     Cover,
 }
 

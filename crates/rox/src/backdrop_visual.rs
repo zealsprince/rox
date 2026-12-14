@@ -22,7 +22,7 @@ use rox_panel_api::preset_browser::{
 };
 use rox_panel_api::toast::Toast;
 use rox_panel_kit::fade::{self, Fade};
-use rox_panel_kit::grade::{self, Grade, GradeMode};
+use rox_panel_kit::grade::{self, Grade, GradeMode, Ramp, RampEase};
 use rox_services::player::Player;
 
 const MIN_SIDE: u32 = 128;
@@ -65,6 +65,8 @@ const SLOT_FLIP_V: usize = 15;
 
 struct Target {
     texture: UserTextureId,
+    ramp: UserTextureId,
+    ramp_sent: Option<Arc<Vec<u8>>>,
     width: u32,
     height: u32,
     chain: Option<UserShaderId>,
@@ -113,6 +115,9 @@ struct Visual {
     applied: Option<Applied>,
     folders: Option<Vec<PathBuf>>,
     folder_options: Option<Arc<Vec<(String, SharedString)>>>,
+    ramp: RampEase,
+    ramp_at: Option<Instant>,
+    texels: Option<(Ramp, Arc<Vec<u8>>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -741,13 +746,26 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
         .is_some_and(|target| (target.width, target.height) == size);
     if !fits {
         release(visual, id, window);
-        match window.register_dynamic_texture(size.0, size.1) {
-            Ok(texture) => {
+        let textures = window
+            .register_dynamic_texture(size.0, size.1)
+            .and_then(|texture| {
+                match window.register_dynamic_texture(grade::ramp::WIDTH, grade::ramp::ROWS) {
+                    Ok(ramp) => Ok((texture, ramp)),
+                    Err(message) => {
+                        window.release_user_texture(texture);
+                        Err(message)
+                    }
+                }
+            });
+        match textures {
+            Ok((texture, ramp)) => {
                 visual.error = None;
                 visual.targets.insert(
                     id,
                     Target {
                         texture,
+                        ramp,
+                        ramp_sent: None,
                         width: size.0,
                         height: size.1,
                         chain: None,
@@ -761,9 +779,29 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
             }
         }
     }
+    let mode = grade_mode(config.color);
+    let seed = player
+        .as_ref()
+        .and_then(|player| palette::seed(player.entity_id()));
+    let texels = step_ramp(visual, mode, seed.as_ref(), now);
+    let easing = visual.ramp.easing();
+
     let Some(target) = visual.targets.get_mut(&id) else {
         return;
     };
+
+    if let Some(texels) = texels.as_ref()
+        && target
+            .ramp_sent
+            .as_ref()
+            .is_none_or(|sent| !Arc::ptr_eq(sent, texels))
+    {
+        if let Err(message) = window.update_user_texture(target.ramp, texels.clone()) {
+            visual.error = Some(message);
+            return;
+        }
+        target.ramp_sent = Some(texels.clone());
+    }
 
     if let Some(frame) = engine.frame_after(target.last_seq) {
         target.last_seq = frame.seq;
@@ -783,7 +821,10 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
                 source: grade::wgsl(FRAME_WGSL),
                 scale: 1.0,
             }],
-            assets: vec![("frame".to_string(), target.texture)],
+            assets: vec![
+                ("frame".to_string(), target.texture),
+                (grade::RAMP_ASSET.to_string(), target.ramp),
+            ],
         };
         match window.register_user_shader_chain(&chain) {
             Ok(shader) => {
@@ -806,21 +847,9 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
     signals[SLOT_FLIP_H] = if config.flip_horizontal { 1.0 } else { 0.0 };
     signals[SLOT_FLIP_V] = if config.flip_vertical { 1.0 } else { 0.0 };
 
-    let theme = palette::eased();
-    let cover = player
-        .as_ref()
-        .and_then(|player| palette::seed(player.entity_id()))
-        .and_then(|seed| seed.primary);
-    Grade::new(
-        grade_mode(config.color),
-        grade::is_light(theme.bg_root),
-        theme.bg_root,
-        theme.accent,
-        cover,
-    )
-    .write(&mut signals);
+    Grade::new(mode, palette::eased().bg_root, texels.is_some()).write(&mut signals);
 
-    let still = visual.parked && !running && visual.pending.is_none();
+    let still = visual.parked && !running && !easing && visual.pending.is_none();
     drop(guard);
     window.paint_screen_shader(bounds, shader, INSTANCE, signals, meta);
     if !still {
@@ -831,7 +860,41 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
 fn release(visual: &mut Visual, id: u64, window: &mut Window) {
     if let Some(old) = visual.targets.remove(&id) {
         window.release_user_texture(old.texture);
+        window.release_user_texture(old.ramp);
     }
+}
+
+/// The colour mode's ramp where its ease has got to, as texels. Built again only when it moved.
+fn step_ramp(
+    visual: &mut Visual,
+    mode: GradeMode,
+    seed: Option<&palette::Seed>,
+    now: Instant,
+) -> Option<Arc<Vec<u8>>> {
+    let settled = palette::settled();
+    visual.ramp.aim(grade::ramp::source(
+        mode,
+        seed,
+        palette::art_theming(),
+        settled.accent,
+        settled.highlight,
+    ));
+
+    let elapsed = visual
+        .ramp_at
+        .replace(now)
+        .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+    let step = if settings::reduce_motion() {
+        grade::ramp::EASE
+    } else {
+        elapsed
+    };
+    let ramp = visual.ramp.step(step.as_secs_f32())?;
+
+    if visual.texels.as_ref().is_none_or(|(held, _)| *held != ramp) {
+        visual.texels = Some((ramp, Arc::new(ramp.texels())));
+    }
+    visual.texels.as_ref().map(|(_, texels)| texels.clone())
 }
 
 fn start(visual: &mut Visual, player: &Entity<Player>, size: (u32, u32), cx: &App) {
@@ -1013,7 +1076,7 @@ mod tests {
 
     #[test]
     fn the_frame_pass_compiles_with_the_grade_in_scope() {
-        surface::validate_frame_pass(&grade::wgsl(FRAME_WGSL), &["frame"])
+        surface::validate_frame_pass(&grade::wgsl(FRAME_WGSL), &["frame", grade::RAMP_ASSET])
             .expect("the backdrop's pass validates");
     }
 

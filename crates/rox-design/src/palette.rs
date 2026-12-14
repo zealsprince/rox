@@ -8,6 +8,7 @@ use gpui::{App, EntityId, Rgba, px, rgb};
 use gpui_component::{Theme, ThemeColor, ThemeMode};
 use serde::{Deserialize, Serialize};
 
+use super::cover::Parts;
 use super::tokens::EASE_SECS;
 
 pub fn alpha(color: Rgba, a: u8) -> Rgba {
@@ -990,6 +991,7 @@ pub struct Seed {
     pub primary: Option<Rgba>,
     pub secondary: Option<Rgba>,
     pub lightness: f32,
+    pub parts: Parts,
 }
 
 impl Seed {
@@ -998,6 +1000,7 @@ impl Seed {
         key(self.primary) == key(other.primary)
             && key(self.secondary) == key(other.secondary)
             && self.lightness == other.lightness
+            && self.parts == other.parts
     }
 }
 

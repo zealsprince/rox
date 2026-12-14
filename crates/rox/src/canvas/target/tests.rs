@@ -2601,6 +2601,7 @@ fn the_palette_line_names_its_colours() {
         primary: Some(gpui::rgb(0xff0000)),
         secondary: Some(gpui::rgb(0x0000ff)),
         lightness: 0.5,
+        parts: rox_design::cover::Parts::default(),
     };
     let (names, named) = keys(&palette_line(&Palette::default(), Some(&seed), None));
     assert!(names.contains(&"art_primary".to_string()));
@@ -2611,6 +2612,7 @@ fn the_palette_line_names_its_colours() {
         primary: None,
         secondary: None,
         lightness: 0.5,
+        parts: rox_design::cover::Parts::default(),
     };
     let (names, _) = keys(&palette_line(&Palette::default(), Some(&grey), None));
     assert_eq!(names.len(), 7, "a cover with no colour adds none");

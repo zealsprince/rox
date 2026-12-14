@@ -339,7 +339,11 @@ fn a_cover_mode_paints_from_the_covers_parts_and_eases_to_the_next() {
         highlight,
     ));
     assert_eq!(ease.now(), None, "the own-colour modes read no ramp");
-    let grade = Grade::new(GradeMode::Cover, gpui::rgb(0x121212), ease.now().is_some());
+    let grade = Grade::new(
+        GradeMode::Cover,
+        Ground::of(gpui::rgb(0x121212)),
+        ease.now().is_some(),
+    );
     assert_eq!(
         grade.mode,
         GradeMode::Theme,

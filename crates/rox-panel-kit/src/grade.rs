@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::Rgba;
 use rox_design::palette;
 
@@ -10,8 +12,9 @@ pub const SLOT_FADE: usize = 0;
 pub const SLOT_HUE: usize = 1;
 pub const SLOT_TINT: usize = 2;
 pub const SLOT_MODE: usize = 3;
-pub const SLOT_GROUND: usize = 4;
-pub const SLOT_LIGHT: usize = 7;
+pub const SLOT_SHEET: usize = 4;
+pub const SLOT_PAPER: usize = 7;
+pub const SLOT_BACK: usize = 8;
 
 /// The strip of colours a ramp mode paints with, bound beside the frame.
 pub const RAMP_ASSET: &str = "ramp";
@@ -36,37 +39,121 @@ impl GradeMode {
 /// still reads against it.
 const DARK_GROUND: (f32, f32) = (0.25, 0.06);
 
+/// Ember's paper: a light theme prints only on a background at least this light.
+const PAPER_LIGHTNESS: f32 = 0.55;
+
+/// How long Ember takes to swap one ground for the other.
+pub const GROUND_EASE: Duration = Duration::from_millis(350);
+
+/// What the frame is laid on: the dark ground its light adds to, the paper it prints on, and
+/// how far it's printed. Linear colours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    pub paper: f32,
+    pub sheet: [f32; 3],
+    pub back: [f32; 3],
+}
+
+impl Ground {
+    /// Ember's rule, read off the theme the palette is heading for: a light theme on a light
+    /// enough background prints, anything else glows on its background held dark.
+    pub fn of(bg: Rgba) -> Ground {
+        let (l, c, h) = palette::rgba_to_oklch(bg);
+        let prints = palette::reads_light(bg) && l >= PAPER_LIGHTNESS;
+        let back = palette::oklch_to_rgba(l.min(DARK_GROUND.0), c.min(DARK_GROUND.1), h, 1.0);
+
+        Ground {
+            paper: if prints { 1.0 } else { 0.0 },
+            sheet: linear(bg),
+            back: linear(back),
+        }
+    }
+
+    fn mix(&self, other: &Ground, t: f32) -> Ground {
+        let lerp = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+        Ground {
+            paper: self.paper + (other.paper - self.paper) * t,
+            sheet: lerp(self.sheet, other.sheet),
+            back: lerp(self.back, other.back),
+        }
+    }
+}
+
+/// Ember's swap between grounds: a smoothstep over [`GROUND_EASE`] from wherever the last one
+/// had got to. The first ground lands at once.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GroundEase {
+    aimed: Option<Ground>,
+    from: Option<Ground>,
+    to: Option<Ground>,
+    at: f32,
+}
+
+impl GroundEase {
+    pub fn aim(&mut self, target: Ground) {
+        if self.aimed == Some(target) {
+            return;
+        }
+        self.aimed = Some(target);
+
+        let Some(now) = self.now() else {
+            self.to = Some(target);
+            return;
+        };
+
+        // Paper only shows while there's some print, so the sheet swaps without a fade: into
+        // print the new paper is there from the start, and out of it the old one stays.
+        let mut from = now;
+        let mut to = target;
+        if from.paper <= 0.0 {
+            from.sheet = to.sheet;
+        }
+        if to.paper <= 0.0 {
+            to.sheet = from.sheet;
+        }
+
+        self.from = Some(from);
+        self.to = Some(to);
+        self.at = 0.0;
+    }
+
+    pub fn step(&mut self, dt: f32) -> Option<Ground> {
+        self.at = (self.at + dt.max(0.0)).min(GROUND_EASE.as_secs_f32());
+        self.now()
+    }
+
+    pub fn now(&self) -> Option<Ground> {
+        match (self.from, self.to) {
+            (Some(from), Some(to)) if self.easing() => {
+                let u = (self.at / GROUND_EASE.as_secs_f32()).clamp(0.0, 1.0);
+                Some(from.mix(&to, u * u * (3.0 - 2.0 * u)))
+            }
+            _ => self.to,
+        }
+    }
+
+    pub fn easing(&self) -> bool {
+        self.from.is_some() && self.at < GROUND_EASE.as_secs_f32()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub mode: GradeMode,
-    pub light: bool,
-    pub ground: [f32; 3],
+    pub ground: Ground,
 }
 
 impl Grade {
     /// A ramp mode with no ramp to read grades as Theme: the frame's own colours on the ground.
-    pub fn new(mode: GradeMode, bg: Rgba, ramped: bool) -> Grade {
-        let light = is_light(bg);
-        let ground = if light {
-            bg
-        } else {
-            let (l, c, h) = palette::rgba_to_oklch(bg);
-            palette::oklch_to_rgba(l.min(DARK_GROUND.0), c.min(DARK_GROUND.1), h, 1.0)
-        };
-
+    pub fn new(mode: GradeMode, ground: Ground, ramped: bool) -> Grade {
         Grade {
             mode: if mode.ramps() && !ramped {
                 GradeMode::Theme
             } else {
                 mode
             },
-            light,
-            ground: linear(ground),
+            ground,
         }
-    }
-
-    pub fn from_scope(mode: GradeMode, ramped: bool) -> Grade {
-        Grade::new(mode, palette::bg_root_opaque(), ramped)
     }
 
     pub fn tints(&self) -> bool {
@@ -80,13 +167,10 @@ impl Grade {
             GradeMode::Palette => 2.0,
             GradeMode::Cover => 3.0,
         };
-        signals[SLOT_GROUND..SLOT_GROUND + 3].copy_from_slice(&self.ground);
-        signals[SLOT_LIGHT] = if self.light { 1.0 } else { 0.0 };
+        signals[SLOT_SHEET..SLOT_SHEET + 3].copy_from_slice(&self.ground.sheet);
+        signals[SLOT_PAPER] = self.ground.paper;
+        signals[SLOT_BACK..SLOT_BACK + 3].copy_from_slice(&self.ground.back);
     }
-}
-
-pub fn is_light(bg: Rgba) -> bool {
-    palette::rgba_to_oklch(bg).0 > 0.5
 }
 
 fn linear(color: Rgba) -> [f32; 3] {
@@ -248,18 +332,23 @@ fn print(lit: vec3<f32>, paper: vec3<f32>) -> vec3<f32> {
 }
 
 // On a dark ground the light adds to it, the way a screen blend does, so
-// black comes out as the ground and white stays white.
+// black comes out as the ground and white stays white. On paper it prints.
+// Mid-swap the two looks cross-fade, as Ember's do, so nothing is printed
+// on a ground halfway between the two.
 fn on_ground(lit: vec3<f32>) -> vec3<f32> {
-    let ground = params.signals[1].xyz;
     let light = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
-    if (params.signals[1].w > 0.5) {
-        return print(light, ground);
+    let back = params.signals[2].xyz;
+    let glowing = vec3<f32>(1.0) - (vec3<f32>(1.0) - back) * (vec3<f32>(1.0) - light);
+    let paper = clamp(params.signals[1].w, 0.0, 1.0);
+    if (paper <= 0.0) {
+        return glowing;
     }
-    return vec3<f32>(1.0) - (vec3<f32>(1.0) - ground) * (vec3<f32>(1.0) - light);
+    return mix(glowing, print(light, params.signals[1].xyz), paper);
 }
 
-// Slot 3 is the mode, 4-6 the ground, 7 the light flag; 1 and 2 are the
-// album tint's hue and amount. A ramp mode reads its colours from `ramp`.
+// Slot 3 is the mode, 4-6 the paper, 7 how far it's printed, 8-10 the dark
+// ground; 1 and 2 are the album tint's hue and amount. A ramp mode reads its
+// colours from `ramp`.
 fn grade(rgb: vec3<f32>) -> vec3<f32> {
     let mode = params.signals[0].w;
     let lit = turn_hue(rgb, params.signals[0].y, clamp(params.signals[0].z, 0.0, 1.0));
@@ -277,19 +366,25 @@ fn grade(rgb: vec3<f32>) -> vec3<f32> {
 mod tests {
     use super::*;
 
+    fn dark() -> Ground {
+        Ground::of(gpui::rgb(0x121212))
+    }
+
     #[test]
     fn the_grade_fills_its_own_slots_and_no_others() {
-        let grade = Grade::new(GradeMode::Palette, gpui::rgb(0xededed), true);
+        let grade = Grade::new(GradeMode::Palette, Ground::of(gpui::rgb(0xededed)), true);
         let mut signals = [0.5f32; 16];
         grade.write(&mut signals);
         assert_eq!(signals[SLOT_FADE], 0.5, "the fade is the caller's");
         assert_eq!(signals[SLOT_HUE], 0.5);
         assert_eq!(signals[SLOT_TINT], 0.5);
         assert_eq!(signals[SLOT_MODE], 2.0);
-        assert_eq!(signals[SLOT_LIGHT], 1.0);
-        assert!(signals[SLOT_GROUND] > 0.8 && signals[SLOT_GROUND] < 0.86);
-        assert_eq!(signals[SLOT_GROUND], signals[SLOT_GROUND + 1]);
-        for (slot, value) in signals.iter().enumerate().skip(SLOT_LIGHT + 1) {
+        assert_eq!(signals[SLOT_PAPER], 1.0);
+        assert!(signals[SLOT_SHEET] > 0.8 && signals[SLOT_SHEET] < 0.86);
+        assert_eq!(signals[SLOT_SHEET], signals[SLOT_SHEET + 1]);
+        assert_eq!(signals[SLOT_BACK], signals[SLOT_BACK + 2]);
+        assert!(signals[SLOT_BACK] < 0.05);
+        for (slot, value) in signals.iter().enumerate().skip(SLOT_BACK + 3) {
             assert_eq!(*value, 0.5, "slot {slot} is the caller's");
         }
     }
@@ -297,49 +392,47 @@ mod tests {
     #[test]
     fn the_theme_mode_is_the_default_and_the_ramps_drop_the_tint() {
         assert_eq!(GradeMode::default(), GradeMode::Theme);
-        let bg = gpui::rgb(0x121212);
-        assert!(Grade::new(GradeMode::Theme, bg, false).tints());
-        assert!(Grade::new(GradeMode::Preset, bg, false).tints());
-        assert!(!Grade::new(GradeMode::Palette, bg, true).tints());
-        assert!(!Grade::new(GradeMode::Cover, bg, true).tints());
+        assert!(Grade::new(GradeMode::Theme, dark(), false).tints());
+        assert!(Grade::new(GradeMode::Preset, dark(), false).tints());
+        assert!(!Grade::new(GradeMode::Palette, dark(), true).tints());
+        assert!(!Grade::new(GradeMode::Cover, dark(), true).tints());
     }
 
     #[test]
     fn a_ramp_mode_with_no_ramp_grades_as_theme() {
-        let bg = gpui::rgb(0x121212);
         assert_eq!(
-            Grade::new(GradeMode::Cover, bg, false).mode,
+            Grade::new(GradeMode::Cover, dark(), false).mode,
             GradeMode::Theme
         );
         assert_eq!(
-            Grade::new(GradeMode::Palette, bg, false).mode,
+            Grade::new(GradeMode::Palette, dark(), false).mode,
             GradeMode::Theme
         );
         assert_eq!(
-            Grade::new(GradeMode::Preset, bg, false).mode,
+            Grade::new(GradeMode::Preset, dark(), false).mode,
             GradeMode::Preset
         );
     }
 
     #[test]
-    fn a_light_ground_is_the_background_and_a_dark_one_is_held_dark() {
-        let paper = Grade::new(GradeMode::Theme, gpui::rgb(0xededed), false);
-        assert!(paper.light);
-        assert_eq!(paper.ground, linear(gpui::rgb(0xededed)));
+    fn a_light_theme_prints_on_its_background_and_a_dark_one_glows_on_it_held_dark() {
+        let light = Ground::of(gpui::rgb(0xededed));
+        assert_eq!(light.paper, 1.0);
+        assert_eq!(light.sheet, linear(gpui::rgb(0xededed)));
 
-        let shipped = Grade::new(GradeMode::Theme, gpui::rgb(0x121212), false);
-        assert!(!shipped.light);
-        for (got, want) in shipped.ground.iter().zip(linear(gpui::rgb(0x121212))) {
+        let shipped = dark();
+        assert_eq!(shipped.paper, 0.0);
+        for (got, want) in shipped.back.iter().zip(linear(gpui::rgb(0x121212))) {
             assert!((got - want).abs() < 1e-3, "a dark enough ground is kept");
         }
 
         // A dark theme with a loud background keeps its hue on the ground, quieter.
         let (_, c, h) = palette::rgba_to_oklch(gpui::rgb(0x6a1b9a));
-        let loud = Grade::new(GradeMode::Theme, gpui::rgb(0x6a1b9a), false);
+        let loud = Ground::of(gpui::rgb(0x6a1b9a));
         let back = Rgba {
-            r: srgb(loud.ground[0]),
-            g: srgb(loud.ground[1]),
-            b: srgb(loud.ground[2]),
+            r: srgb(loud.back[0]),
+            g: srgb(loud.back[1]),
+            b: srgb(loud.back[2]),
             a: 1.0,
         };
         let (gl, gc, gh) = palette::rgba_to_oklch(back);
@@ -348,17 +441,59 @@ mod tests {
         assert!((gh - h).abs() < 0.05, "{gh} against {h}");
     }
 
+    #[test]
+    fn paper_follows_rox_s_own_line_between_light_and_dark() {
+        // Both sit over Oklab's middle; only one reads light to rox, which is what Ember goes by.
+        let (under, over) = (gpui::rgb(0x8a8a8a), gpui::rgb(0xb0b0b0));
+        assert!(!palette::reads_light(under) && palette::reads_light(over));
+        assert_eq!(Ground::of(under).paper, 0.0);
+        assert_eq!(Ground::of(over).paper, 1.0);
+    }
+
+    #[test]
+    fn a_swap_of_grounds_cross_fades_over_ember_s_time_and_the_first_lands_at_once() {
+        let light = Ground::of(gpui::rgb(0xf3dde2));
+        let mut ease = GroundEase::default();
+        ease.aim(dark());
+        assert_eq!(ease.now(), Some(dark()));
+        assert!(!ease.easing());
+
+        ease.aim(light);
+        assert!(ease.easing());
+        let half = ease.step(GROUND_EASE.as_secs_f32() / 2.0).unwrap();
+        assert!((half.paper - 0.5).abs() < 0.01, "{}", half.paper);
+        assert_eq!(
+            half.sheet, light.sheet,
+            "the new paper is there from the start"
+        );
+
+        assert_eq!(ease.step(GROUND_EASE.as_secs_f32()), Some(light));
+        assert!(!ease.easing());
+
+        ease.aim(dark());
+        let leaving = ease.step(GROUND_EASE.as_secs_f32() / 2.0).unwrap();
+        assert_eq!(
+            leaving.sheet, light.sheet,
+            "the old paper stays on the way out"
+        );
+        assert_eq!(ease.step(GROUND_EASE.as_secs_f32()).unwrap().paper, 0.0);
+    }
+
+    #[test]
+    fn aiming_at_the_same_ground_again_leaves_the_ease_where_it_is() {
+        let mut ease = GroundEase::default();
+        ease.aim(dark());
+        ease.aim(Ground::of(gpui::rgb(0xededed)));
+        let part = ease.step(0.1).unwrap();
+        ease.aim(Ground::of(gpui::rgb(0xededed)));
+        assert_eq!(ease.now(), Some(part));
+    }
+
     fn srgb(c: f32) -> f32 {
         if c <= 0.0031308 {
             12.92 * c
         } else {
             1.055 * c.powf(1.0 / 2.4) - 0.055
         }
-    }
-
-    #[test]
-    fn the_two_shipped_backgrounds_land_either_side_of_light() {
-        assert!(!is_light(gpui::rgb(0x121212)));
-        assert!(is_light(gpui::rgb(0xededed)));
     }
 }

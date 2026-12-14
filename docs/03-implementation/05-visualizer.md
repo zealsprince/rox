@@ -465,9 +465,12 @@ addition to the vendored gpui, on both the blade and DirectX backends.
 Milkdrop backdrop, and colours the frame by the `color` setting. Preset passes it through.
 Theme lays it on the theme's background: added to it on a dark theme, whose ground keeps
 its hue at no more than 0.25 lightness and 0.06 chroma, and printed like ink on a light
-one, where each channel the light lacks is soaked out of the background. Palette and
+one, where each channel the light lacks is soaked out of the background. Which of the two
+follows the Ember renderer's rule, read off the palette the theme is heading for: a
+background rox reads as light and at least 0.55 lightness is paper. When song theming
+flips the theme with the cover, the two looks cross-fade over 0.35 seconds. Palette and
 Cover repaint the frame from a ramp (`grade/ramp.rs`) built the way the Ember renderer
-builds its faithful look. The parts it reads are a cover's pixels clustered in Oklab
+builds its faithful look, and lay the repaint on the same ground. The parts it reads are a cover's pixels clustered in Oklab
 (`rox_design::cover`, worked out with the seed when the cover is baked) or, for Palette,
 the theme's accent and highlight with the cover's two colours under song theming. Colours
 and greys each get a strip of twelve stops by the share they cover: colours in hue order

@@ -24,7 +24,7 @@ use rox_panel_api::preset_browser::{
     relative_to_roots,
 };
 use rox_panel_kit::fade::{self, Fade};
-use rox_panel_kit::grade::{self, Grade, GradeMode, Ramp, RampEase};
+use rox_panel_kit::grade::{self, Grade, GradeMode, Ground, GroundEase, Ramp, RampEase};
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
@@ -414,6 +414,8 @@ pub struct MilkdropPanel {
     ramp: RampEase,
     ramp_at: Instant,
     texels: Option<(Ramp, Arc<Vec<u8>>)>,
+    ground: GroundEase,
+    ground_at: Instant,
     fps_scrub: ScrubState,
     duration_scrub: ScrubState,
     sensitivity_scrub: ScrubState,
@@ -496,6 +498,8 @@ impl MilkdropPanel {
             ramp: RampEase::default(),
             ramp_at: Instant::now(),
             texels: None,
+            ground: GroundEase::default(),
+            ground_at: Instant::now(),
             fps_scrub: ScrubState::default(),
             duration_scrub: ScrubState::default(),
             sensitivity_scrub: ScrubState::default(),
@@ -949,6 +953,22 @@ impl MilkdropPanel {
             self.texels = Some((ramp, Arc::new(ramp.texels())));
         }
         self.texels.as_ref().map(|(_, texels)| texels.clone())
+    }
+
+    /// Eases toward the ground the theme is heading for. Read off the settled palette, as Ember
+    /// reads it, so a theme flip swaps the ground in its own time.
+    fn step_ground(&mut self) -> Ground {
+        let target = Ground::of(palette::settled().bg_root);
+        self.ground.aim(target);
+
+        let elapsed = self.ground_at.elapsed();
+        self.ground_at = Instant::now();
+        let step = if rox_core::settings::reduce_motion() {
+            grade::GROUND_EASE
+        } else {
+            elapsed
+        };
+        self.ground.step(step.as_secs_f32()).unwrap_or(target)
     }
 
     fn drain_events(&mut self, cx: &mut Context<Self>) {
@@ -2208,11 +2228,13 @@ impl MilkdropPanel {
         self.park_or_resume(window, cx);
         let tinting = self.step_tint();
         let ramp = self.step_ramp();
+        let ground = self.step_ground();
 
         let fading = self.fading();
         let animate = fading
             || tinting
             || self.ramp.easing()
+            || self.ground.easing()
             || (!self.parked
                 && matches!(
                     self.engine.as_ref().map(Engine::status),
@@ -2222,7 +2244,7 @@ impl MilkdropPanel {
         let opacity = self.opacity();
         let show = opacity > 0.0 || fading;
 
-        let grade = Grade::from_scope(grade_mode(self.config.color), ramp.is_some());
+        let grade = Grade::new(grade_mode(self.config.color), ground, ramp.is_some());
         let look = Look {
             fade: fade::mix(opacity),
             hue: self.tint.hue,

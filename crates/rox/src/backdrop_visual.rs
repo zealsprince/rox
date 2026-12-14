@@ -22,7 +22,7 @@ use rox_panel_api::preset_browser::{
 };
 use rox_panel_api::toast::Toast;
 use rox_panel_kit::fade::{self, Fade};
-use rox_panel_kit::grade::{self, Grade, GradeMode, Ramp, RampEase};
+use rox_panel_kit::grade::{self, Grade, GradeMode, Ground, GroundEase, Ramp, RampEase};
 use rox_services::player::Player;
 
 const MIN_SIDE: u32 = 128;
@@ -118,6 +118,8 @@ struct Visual {
     ramp: RampEase,
     ramp_at: Option<Instant>,
     texels: Option<(Ramp, Arc<Vec<u8>>)>,
+    ground: GroundEase,
+    ground_at: Option<Instant>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -784,7 +786,8 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
         .as_ref()
         .and_then(|player| palette::seed(player.entity_id()));
     let texels = step_ramp(visual, mode, seed.as_ref(), now);
-    let easing = visual.ramp.easing();
+    let ground = step_ground(visual, now);
+    let easing = visual.ramp.easing() || visual.ground.easing();
 
     let Some(target) = visual.targets.get_mut(&id) else {
         return;
@@ -847,7 +850,7 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
     signals[SLOT_FLIP_H] = if config.flip_horizontal { 1.0 } else { 0.0 };
     signals[SLOT_FLIP_V] = if config.flip_vertical { 1.0 } else { 0.0 };
 
-    Grade::new(mode, palette::eased().bg_root, texels.is_some()).write(&mut signals);
+    Grade::new(mode, ground, texels.is_some()).write(&mut signals);
 
     let still = visual.parked && !running && !easing && visual.pending.is_none();
     drop(guard);
@@ -895,6 +898,23 @@ fn step_ramp(
         visual.texels = Some((ramp, Arc::new(ramp.texels())));
     }
     visual.texels.as_ref().map(|(_, texels)| texels.clone())
+}
+
+/// Ember's ground, eased toward the one the theme is heading for.
+fn step_ground(visual: &mut Visual, now: Instant) -> Ground {
+    let target = Ground::of(palette::settled().bg_root);
+    visual.ground.aim(target);
+
+    let elapsed = visual
+        .ground_at
+        .replace(now)
+        .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+    let step = if settings::reduce_motion() {
+        grade::GROUND_EASE
+    } else {
+        elapsed
+    };
+    visual.ground.step(step.as_secs_f32()).unwrap_or(target)
 }
 
 fn start(visual: &mut Visual, player: &Entity<Player>, size: (u32, u32), cx: &App) {

@@ -247,3 +247,43 @@ loses every panel setting changed and never saved into the layout.
 
 Cost: a change to a shipped workspace needs its history rebuilt from git, and a test
 fails until it is.
+
+**Amended 2026-12-13: the refresh covers the whole look, has a switch and an undo, and
+leaves windows alone.** Andrew's calls, after the layouts refresh above. He chose "Extend to
+everything", and then: "Let's make this a feature that can be configured in application
+settings next to updates. If it applies, the user should receive a toast with a button to
+undo. We also need to make sure it doesn't modify window sizes." This replaces the line
+above that only layouts move.
+
+Palettes, appearance, pool shaders, files, icons, signals, panel presets, the backdrop and
+screen shaders and the primary and mini layout names go by the layouts' rule one entry at a
+time. A palette role, an appearance field or a pool shader still as a shipped version had it
+takes the current one, and one the user changed stays. Fingerprints stand in for the old
+values again, so no old version's look is carried in the binary. The base is the version the
+look last took when a refresh recorded it, and any shipped version for a look no refresh has
+marked, since a 1.36.5 look can't say which build it came from.
+
+Window sizes are the user's. A layout's size is its switch for resizing the window
+(78c20828), so a refresh keeps each layout's own size, none included, and never touches a
+working copy's size or `windows.json`. A layout whose only change is its size still counts as
+untouched.
+
+Update Shipped Workspaces sits beside the update switches on the Application page, on by
+default. Off, the launch passes the refresh over and records nothing, so turning it back on
+brings the waiting version in at the next launch. When a refresh changes anything, the first
+window shows a pinned toast naming what was added, updated and removed, with Undo. It's
+pinned because it arrives at launch, when nobody may be looking. Undo puts back the look and
+files kept just before the refresh and records that version as declined, and only a later
+shipped version is brought in.
+
+The approval gate stays where it was. A refresh writes no approval, and the only code it
+brings in is the shipped workspace's own, which installing rox already trusts. A shader the
+user edited is kept as theirs.
+
+Alternatives: one fingerprint per field, which a single changed colour would take out of
+the refresh with every other colour beside it. A timed toast like the others, which a
+launch behind other windows would miss. A durable backup folder for each refresh, which
+would sit beside the adoption's go-back set under `backup/`.
+
+Cost: the history file grows with each shipped change, by the entries that changed.
+

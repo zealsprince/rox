@@ -198,6 +198,7 @@ pub struct Settings {
     pub check_updates: bool,
     pub prerelease_updates: bool,
     pub download_updates: bool,
+    pub refresh_shipped: bool,
     pub addons_origin: String,
     pub ai_enabled: bool,
     pub plugins_enabled: bool,
@@ -335,13 +336,20 @@ pub struct SessionState {
     /// Machine-local, so a copied settings file can't carry someone else's trust decision.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub approved_plugins: BTreeMap<String, String>,
-    /// Each shipped workspace's layouts as the live look last took them in, by the workspace's
-    /// name and a fingerprint, so an update's new layouts are brought in once.
+    /// Each shipped workspace's version as the live look last took it in, by the workspace's name
+    /// and a fingerprint, so an update is brought in once.
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
         deserialize_with = "lenient::map"
     )]
     pub shipped_layouts: BTreeMap<String, String>,
+    /// A shipped workspace's version the user undid, by the same name and fingerprint. The look
+    /// isn't brought up to it again, only to a later one.
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient::map"
+    )]
+    pub shipped_declined: BTreeMap<String, String>,
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -392,6 +400,7 @@ impl Default for SessionState {
             approved_shaders: BTreeSet::new(),
             approved_plugins: BTreeMap::new(),
             shipped_layouts: BTreeMap::new(),
+            shipped_declined: BTreeMap::new(),
         }
     }
 }
@@ -1625,6 +1634,7 @@ impl Default for Settings {
             addons_origin: String::new(),
             prerelease_updates: false,
             download_updates: false,
+            refresh_shipped: true,
             ai_enabled: false,
             plugins_enabled: false,
             plugin_favourites: false,

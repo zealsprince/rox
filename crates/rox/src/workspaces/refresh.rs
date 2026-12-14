@@ -1,32 +1,41 @@
-//! Brings a live look applied from a shipped workspace up to that workspace's current layouts.
+//! Brings a live look applied from a shipped workspace up to that workspace's current version.
 //! A shipped layout the look lacks is added. A saved layout still exactly as some version of rox
 //! shipped it takes the current version, and its working copy takes the current version's
 //! changes wherever the user left the old value. A saved layout matching no version that shipped
 //! was changed by the user and stays as it is, working copy and all.
 //!
+//! The rest of the look goes by the same rule one entry at a time: a palette role, an appearance
+//! setting, a pool shader, a file, an icon, a signal, a panel preset, a shader slot. An entry still
+//! as a shipped version had it takes the current one, and one the user changed stays.
+//!
 //! Every version that ever shipped is known by fingerprint from `shipped_history.json`, built
 //! from the git history of the shipped files. The base for a working copy is the user's own
 //! saved layout, which is that old version byte for byte, so no old dump is carried in the
-//! binary. Nothing here touches a look's palettes, shaders, files or appearance.
+//! binary. Window sizes are the user's: a layout keeps its own through a refresh.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use rox_core::settings::assets::sha256_hex;
-use rox_core::settings::{LayoutSize, LookState, NamedLayout, WorkspaceBundle};
+use rox_core::settings::{
+    Asset, LookState, NamedLayout, PostShaderConfig, WorkspaceBundle, icons, roxw,
+};
 
 /// Oldest first, per shipped workspace by its bundle name.
 pub(crate) type History = BTreeMap<String, Vec<Revision>>;
 
-/// One version of a shipped workspace's layouts.
+/// One version of a shipped workspace.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Revision {
     pub(crate) print: String,
     /// Each layout's name and fingerprint, in the workspace's order.
     pub(crate) layouts: Vec<(String, String)>,
+    /// Every other entry's fingerprint, by its key from [`parts_of`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) parts: BTreeMap<String, String>,
 }
 
 impl Revision {
@@ -39,17 +48,60 @@ impl Revision {
             .iter()
             .any(|(held, held_print)| held == name && held_print == print)
     }
+
+    fn part(&self, key: &str) -> &str {
+        self.parts.get(key).map_or(ABSENT, String::as_str)
+    }
 }
 
 pub(crate) fn history() -> &'static History {
     static PARSED: LazyLock<History> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("shipped_history.json")).unwrap_or_else(|e| {
-            log::warn!("workspace: the shipped layout history doesn't read: {e}");
-            History::new()
-        })
+        let mut history: History = serde_json::from_str(include_str!("shipped_history.json"))
+            .unwrap_or_else(|e| {
+                log::warn!("workspace: the shipped history doesn't read: {e}");
+                History::new()
+            });
+
+        history.values_mut().for_each(|revisions| expand(revisions));
+        history
     });
 
     &PARSED
+}
+
+/// The file holds each version's entries as changes from the version before, an empty print
+/// for one it dropped. Most entries never change, so that keeps it small.
+fn expand(revisions: &mut [Revision]) {
+    for at in 1..revisions.len() {
+        let mut parts = revisions[at - 1].parts.clone();
+        for (key, print) in std::mem::take(&mut revisions[at].parts) {
+            match print.is_empty() {
+                true => parts.remove(&key),
+                false => parts.insert(key, print),
+            };
+        }
+        revisions[at].parts = parts;
+    }
+}
+
+/// What [`expand`] reads back.
+#[cfg(test)]
+pub(crate) fn compress(revisions: &mut [Revision]) {
+    for at in (1..revisions.len()).rev() {
+        let before = &revisions[at - 1].parts;
+        let now = &revisions[at].parts;
+
+        let mut changes: BTreeMap<String, String> = now
+            .iter()
+            .filter(|(key, print)| before.get(*key) != Some(*print))
+            .map(|(key, print)| (key.clone(), print.clone()))
+            .collect();
+        for key in before.keys().filter(|key| !now.contains_key(*key)) {
+            changes.insert(key.clone(), String::new());
+        }
+
+        revisions[at].parts = changes;
+    }
 }
 
 /// Keys sorted at every level: serde_json keeps a file's own order, which no fingerprint may
@@ -78,55 +130,196 @@ fn print_of(value: &Value) -> String {
     sha256_hex(text.as_bytes())
 }
 
-/// A layout's dump and window size together: turning the size off is a change like any other.
-pub(crate) fn layout_print(dump: &Value, size: Option<LayoutSize>) -> String {
-    let size = size.map(|size| [size.width, size.height]);
-    print_of(&serde_json::json!({ "dump": dump, "size": size }))
+/// What an entry the look doesn't have prints as.
+const ABSENT: &str = "";
+
+/// A layout's dump alone. Its window size is the user's, so it never makes a layout read as
+/// changed.
+pub(crate) fn layout_print(dump: &Value) -> String {
+    print_of(dump)
 }
 
-pub(crate) fn revision_of(layouts: &[NamedLayout]) -> Revision {
-    let layouts: Vec<(String, String)> = layouts
+/// A shipped file as this build reads it: icons it can't draw dropped and inline images moved
+/// to the file table, the way a version 1 look is read.
+pub(crate) fn as_read(mut bundle: WorkspaceBundle) -> WorkspaceBundle {
+    icons::keep_known(&mut bundle);
+    roxw::upgrade(&mut bundle);
+    bundle
+}
+
+pub(crate) fn revision_of(bundle: &WorkspaceBundle) -> Revision {
+    let layouts: Vec<(String, String)> = bundle
+        .layouts
         .iter()
-        .map(|layout| (layout.name.clone(), layout_print(&layout.dump, layout.size)))
+        .map(|layout| (layout.name.clone(), layout_print(&layout.dump)))
         .collect();
-    let print = print_of(&serde_json::to_value(&layouts).unwrap_or_default());
 
-    Revision { print, layouts }
+    let post = bundle.post_shader.clone().unwrap_or_default();
+    let parts: BTreeMap<String, String> = parts_of(bundle, &post)
+        .iter()
+        .map(|(key, value)| (key.clone(), print_of(value)))
+        .collect();
+
+    let print = print_of(&serde_json::json!({ "layouts": layouts, "parts": parts }));
+
+    Revision {
+        print,
+        layouts,
+        parts,
+    }
 }
 
-/// What a refresh changed, by layout name, for the log.
+/// How a field's entries are told apart: by key in a map, by a field in a list, or the value
+/// whole.
+enum Spot {
+    Map,
+    List(&'static str),
+    Whole,
+}
+
+const SPOTS: [(&str, Spot); 12] = [
+    ("palette_dark", Spot::Map),
+    ("palette_light", Spot::Map),
+    ("appearance", Spot::Map),
+    ("shaders", Spot::List("name")),
+    ("assets", Spot::List("id")),
+    ("icons", Spot::Map),
+    ("signals", Spot::List("id")),
+    ("panel_presets", Spot::List("name")),
+    ("backdrop_shader", Spot::Whole),
+    ("backdrop_renderer", Spot::Whole),
+    ("primary_layout", Spot::Whole),
+    ("mini_layout", Spot::Whole),
+];
+
+/// The screen shader runs from the settings file, not the look, so it comes in on its own.
+pub(crate) const POST_SHADER: &str = "post_shader";
+
+/// An ejected shader's path is this machine's, never part of what shipped.
+const MACHINE_KEYS: [&str; 1] = ["path"];
+
+fn id_of(item: &Value, field: &str) -> Option<String> {
+    match item.get(field)? {
+        Value::String(id) => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+/// Every entry of a look past its layouts, by a key naming its field and the entry: `shaders/Lace`,
+/// `palette_dark/accent`, `backdrop_shader`.
+pub(crate) fn parts_of(
+    bundle: &WorkspaceBundle,
+    post: &PostShaderConfig,
+) -> BTreeMap<String, Value> {
+    let whole = serde_json::to_value(bundle).unwrap_or_default();
+    let mut out = BTreeMap::new();
+
+    for (field, spot) in &SPOTS {
+        let Some(value) = whole.get(*field) else {
+            continue;
+        };
+
+        match spot {
+            Spot::Map => {
+                for (key, entry) in value.as_object().into_iter().flatten() {
+                    out.insert(format!("{field}/{key}"), entry.clone());
+                }
+            }
+
+            Spot::List(by) => {
+                for item in value.as_array().into_iter().flatten() {
+                    let Some(id) = id_of(item, by) else {
+                        continue;
+                    };
+
+                    let mut item = item.clone();
+                    if let Value::Object(map) = &mut item {
+                        map.retain(|key, _| !MACHINE_KEYS.contains(&key.as_str()));
+                    }
+                    out.insert(format!("{field}/{id}"), item);
+                }
+            }
+
+            Spot::Whole => {
+                out.insert(field.to_string(), value.clone());
+            }
+        }
+    }
+
+    out.insert(
+        POST_SHADER.to_string(),
+        serde_json::to_value(post).unwrap_or_default(),
+    );
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    Added,
+    Replaced,
+    Removed,
+}
+
+/// What a refresh changed. Layouts by name, the rest by their keys from [`parts_of`].
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Refreshed {
     pub(crate) added: Vec<String>,
     pub(crate) replaced: Vec<String>,
     pub(crate) kept: Vec<String>,
+    pub(crate) parts: Vec<(String, Change)>,
+    /// The files the look took from the shipped workspace, to be written to the store.
+    pub(crate) files: Vec<Asset>,
+    /// The files the look named before the refresh and drops, or names again with other bytes.
+    pub(crate) replaced_files: Vec<String>,
+    /// Each changed file table entry's file name, by its key.
+    pub(crate) file_names: BTreeMap<String, String>,
 }
 
 impl Refreshed {
     pub(crate) fn changed(&self) -> bool {
-        !self.added.is_empty() || !self.replaced.is_empty()
+        !self.added.is_empty() || !self.replaced.is_empty() || !self.parts.is_empty()
     }
 }
 
 /// `taken` is the print of the version the look last took, when a refresh ran before. A layout
-/// that version had and the look lacks was deleted by the user, and stays deleted.
+/// that version had and the look lacks was deleted by the user, and stays deleted. `post` is the
+/// screen shader from the settings file.
 pub(crate) fn refresh(
     look: &mut LookState,
+    post: &mut PostShaderConfig,
     shipped: &WorkspaceBundle,
     past: &[Revision],
     taken: Option<&str>,
 ) -> Refreshed {
-    let current = revision_of(&shipped.layouts);
+    let current = revision_of(shipped);
     let mut known = past.to_vec();
     if known.last() != Some(&current) {
         known.push(current);
     }
 
-    let had = taken
-        .and_then(|print| known.iter().find(|revision| revision.print == print))
-        .or_else(|| earliest_held(look, &known));
+    let marked = taken.and_then(|print| known.iter().find(|revision| revision.print == print));
+    let had = marked.or_else(|| earliest_held(look, &known));
 
     let mut done = Refreshed::default();
+    refresh_layouts(look, shipped, &known, had, &mut done);
+
+    let base = match marked {
+        Some(revision) => Base::Exact(revision),
+        None => Base::Any(&known),
+    };
+    refresh_parts(look, post, shipped, base, &mut done);
+
+    done
+}
+
+fn refresh_layouts(
+    look: &mut LookState,
+    shipped: &WorkspaceBundle,
+    known: &[Revision],
+    had: Option<&Revision>,
+    done: &mut Refreshed,
+) {
     for layout in &shipped.layouts {
         let name = layout.name.as_str();
         let Some(at) = look.bundle.layouts.iter().position(|l| l.name == name) else {
@@ -140,8 +333,8 @@ pub(crate) fn refresh(
         };
 
         let saved = &look.bundle.layouts[at];
-        let print = layout_print(&saved.dump, saved.size);
-        if print == layout_print(&layout.dump, layout.size) {
+        let print = layout_print(&saved.dump);
+        if print == layout_print(&layout.dump) {
             continue;
         }
 
@@ -150,7 +343,14 @@ pub(crate) fn refresh(
             continue;
         }
 
-        let base = std::mem::replace(&mut look.bundle.layouts[at], layout.clone()).dump;
+        // The dump is the update's, the window size stays the user's.
+        let size = saved.size;
+        let incoming = NamedLayout {
+            name: layout.name.clone(),
+            dump: layout.dump.clone(),
+            size,
+        };
+        let base = std::mem::replace(&mut look.bundle.layouts[at], incoming).dump;
 
         if let Some(edit) = look.layout_edits.get_mut(name) {
             edit.dump = merge_dump(&base, &edit.dump, &layout.dump);
@@ -164,8 +364,6 @@ pub(crate) fn refresh(
 
         done.replaced.push(name.to_string());
     }
-
-    done
 }
 
 /// The oldest version the look can have come from. Each unchanged layout names the versions
@@ -176,13 +374,251 @@ fn earliest_held<'a>(look: &LookState, known: &'a [Revision]) -> Option<&'a Revi
         .layouts
         .iter()
         .filter_map(|layout| {
-            let print = layout_print(&layout.dump, layout.size);
+            let print = layout_print(&layout.dump);
             known
                 .iter()
                 .position(|revision| revision.holds_as(&layout.name, &print))
         })
         .max()
         .map(|at| &known[at])
+}
+
+/// What an entry is held to. The version the look last took, when a refresh recorded it, or
+/// else any version that shipped, since a look nobody marked can't say which one it came from.
+enum Base<'a> {
+    Exact(&'a Revision),
+    Any(&'a [Revision]),
+}
+
+impl Base<'_> {
+    fn shipped_as(&self, key: &str, print: &str) -> bool {
+        match self {
+            Base::Exact(revision) => revision.part(key) == print,
+            Base::Any(known) => known.iter().any(|revision| revision.part(key) == print),
+        }
+    }
+}
+
+fn refresh_parts(
+    look: &mut LookState,
+    post: &mut PostShaderConfig,
+    shipped: &WorkspaceBundle,
+    base: Base,
+    done: &mut Refreshed,
+) {
+    let shipped_post = shipped.post_shader.clone().unwrap_or_default();
+    let ours = parts_of(&look.bundle, post);
+    let theirs = parts_of(shipped, &shipped_post);
+
+    let keys: BTreeSet<&String> = ours.keys().chain(theirs.keys()).collect();
+    let mut taking: Vec<(String, Option<Value>, Change)> = Vec::new();
+    for key in keys {
+        let (left, right) = (ours.get(key), theirs.get(key));
+        if left == right {
+            continue;
+        }
+
+        let print = left.map_or_else(String::new, print_of);
+        if !base.shipped_as(key, &print) {
+            continue;
+        }
+
+        let change = match (left, right) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Replaced,
+        };
+        taking.push((key.clone(), right.cloned(), change));
+    }
+
+    keep_names_apart(&ours, &mut taking);
+
+    let mut bundle = serde_json::to_value(&look.bundle).unwrap_or_default();
+    let mut post_value = serde_json::to_value(&*post).unwrap_or_default();
+    let dropping =
+        |key: &str, change: Change| change == Change::Removed && key.starts_with("assets/");
+
+    for (key, value, change) in &taking {
+        if dropping(key, *change) {
+            continue;
+        }
+
+        match key == POST_SHADER {
+            true => post_value = value.clone().unwrap_or_default(),
+            false => put(&mut bundle, key, value.clone()),
+        }
+    }
+
+    // A file anything else in the look still names stays, whatever its table entry says.
+    taking.retain(|(key, _, change)| {
+        if !dropping(key, *change) {
+            return true;
+        }
+
+        let id = key.trim_start_matches("assets/");
+        let named = still_named(&bundle, look, id);
+        if !named {
+            put(&mut bundle, key, None);
+        }
+        !named
+    });
+
+    let (Ok(merged), Ok(merged_post)) = (
+        serde_json::from_value::<WorkspaceBundle>(bundle),
+        serde_json::from_value::<PostShaderConfig>(post_value),
+    ) else {
+        log::warn!("workspace: a refreshed look doesn't read back, leaving its settings");
+        return;
+    };
+
+    for (key, _, change) in &taking {
+        if let Some(id) = key.strip_prefix("assets/") {
+            let was = look.bundle.assets.iter().find(|asset| asset.id == id);
+            let now = merged.assets.iter().find(|asset| asset.id == id);
+            if let Some(was) = was {
+                done.replaced_files.push(was.file.clone());
+            }
+            if let Some(now) = now {
+                done.files.push(now.clone());
+            }
+            if let Some(shown) = now.or(was) {
+                done.file_names.insert(key.clone(), shown.file.clone());
+            }
+        }
+
+        if key == POST_SHADER {
+            look.bundle.post_shader = shipped.post_shader.clone();
+        }
+
+        done.parts.push((key.clone(), *change));
+    }
+
+    let kept_post = look.bundle.post_shader.clone();
+    look.bundle = WorkspaceBundle {
+        post_shader: kept_post,
+        ..merged
+    };
+    *post = merged_post;
+}
+
+/// Whether anything in the look past the file table names `id`: a shader's image, an icon, a
+/// panel or canvas item in any layout.
+fn still_named(bundle: &Value, look: &LookState, id: &str) -> bool {
+    let named_past_table = match bundle {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(field, value)| field != "assets" && names(value, id)),
+        _ => false,
+    };
+
+    named_past_table
+        || look.layout.as_ref().is_some_and(|dump| names(dump, id))
+        || look.layout_edits.values().any(|edit| names(&edit.dump, id))
+}
+
+fn names(value: &Value, id: &str) -> bool {
+    match value {
+        Value::String(text) => text == id,
+        Value::Array(items) => items.iter().any(|item| names(item, id)),
+        Value::Object(map) => map.values().any(|item| names(item, id)),
+        _ => false,
+    }
+}
+
+/// An incoming file whose name a file the user kept already holds stays out, so two table
+/// entries never share a file.
+fn keep_names_apart(
+    ours: &BTreeMap<String, Value>,
+    taking: &mut Vec<(String, Option<Value>, Change)>,
+) {
+    let file_of = |value: &Value| {
+        value
+            .get("file")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+    };
+
+    let moving: BTreeSet<&String> = taking.iter().map(|(key, _, _)| key).collect();
+    let held: BTreeSet<String> = ours
+        .iter()
+        .filter(|(key, _)| key.starts_with("assets/") && !moving.contains(key))
+        .filter_map(|(_, value)| file_of(value))
+        .collect();
+
+    taking.retain(|(key, value, _)| {
+        if !key.starts_with("assets/") {
+            return true;
+        }
+
+        let clash = value
+            .as_ref()
+            .and_then(file_of)
+            .is_some_and(|file| held.contains(&file));
+        if clash {
+            log::info!("workspace: {key} would share a file the look already holds, leaving it");
+        }
+        !clash
+    });
+}
+
+/// Sets or clears one entry of a serialized bundle.
+fn put(bundle: &mut Value, key: &str, value: Option<Value>) {
+    let Value::Object(fields) = bundle else {
+        return;
+    };
+    let (field, entry) = match key.split_once('/') {
+        Some((field, entry)) => (field, Some(entry)),
+        None => (key, None),
+    };
+    let Some((_, spot)) = SPOTS.iter().find(|(name, _)| *name == field) else {
+        return;
+    };
+
+    match (spot, entry) {
+        (Spot::Whole, _) | (_, None) => match value {
+            Some(value) => {
+                fields.insert(field.to_string(), value);
+            }
+            None => {
+                fields.remove(field);
+            }
+        },
+
+        (Spot::Map, Some(entry)) => {
+            let map = fields
+                .entry(field.to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            let Value::Object(map) = map else {
+                return;
+            };
+
+            match value {
+                Some(value) => map.insert(entry.to_string(), value),
+                None => map.remove(entry),
+            };
+        }
+
+        (Spot::List(by), Some(entry)) => {
+            let list = fields
+                .entry(field.to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            let Value::Array(items) = list else {
+                return;
+            };
+
+            let at = items
+                .iter()
+                .position(|item| id_of(item, by).as_deref() == Some(entry));
+            match (at, value) {
+                (Some(at), Some(value)) => items[at] = value,
+                (Some(at), None) => {
+                    items.remove(at);
+                }
+                (None, Some(value)) => items.push(value),
+                (None, None) => {}
+            }
+        }
+    }
 }
 
 const CONTAINERS: [&str; 2] = ["StackPanel", "TabPanel"];

@@ -380,6 +380,26 @@ impl Workspace {
         self.reload_live_look(&look, true, window, cx);
     }
 
+    /// Puts back the look from before this launch's refresh of a shipped workspace. Only on the
+    /// front workspace, which holds the live look's dock.
+    pub(crate) fn undo_shipped_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.persist(window, cx);
+        settings::look_history::keep_now(&settings::look_path());
+
+        if let Err(e) = crate::workspaces::undo_refresh() {
+            log::warn!("workspace: undoing the refresh: {e}");
+            Toast::new(Tone::Bad, e)
+                .title(rox_i18n::t!("workspace-refreshed-undo-failed"))
+                .show(window, cx);
+            return;
+        }
+
+        let look = Settings::load().look;
+        crate::workspaces::show_live_look(&look, cx);
+        self.reload_live_look(&look, true, window, cx);
+        apply_post_shader(cx);
+    }
+
     fn apply_resolved(
         &mut self,
         bundle: rox_core::settings::WorkspaceBundle,

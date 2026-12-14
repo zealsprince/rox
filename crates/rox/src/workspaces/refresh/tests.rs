@@ -1,13 +1,17 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
-use rox_core::settings::{LayoutEdit, LookState, NamedLayout, WorkspaceBundle};
+use rox_core::settings::{
+    LayoutEdit, LayoutSize, LookState, NamedLayout, Settings, WindowState, WorkspaceBundle,
+};
 
 use super::*;
-use crate::workspaces::{adoption_kept, refresh_look_in, shipped_bundle, store_in};
+use crate::workspaces::{
+    Undo, adoption_kept, apply_undo, read_undo, refresh_settings_in, restore_files, shipped_bundle,
+    store_in, take_in_files,
+};
 
 const DEFAULT: &str = "(Default)";
 
@@ -19,6 +23,17 @@ fn look_1_36_5() -> LookState {
         "../../../tests/fixtures/look-1.36.5-default.json"
     ))
     .unwrap()
+}
+
+/// The live look 1.36.5 wrote after applying Critters, read the way rox 2 reads it: the frame
+/// image inline in its shader moves to the file table.
+fn critters_1_36_5() -> LookState {
+    let mut look: LookState = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/look-1.36.5-critters.json"
+    ))
+    .unwrap();
+    look.bundle = as_read(look.bundle);
+    look
 }
 
 /// Cinema as 21b03593 first shipped it: a plain Milkdrop panel in a drawer, before the canvas.
@@ -48,7 +63,7 @@ fn shipped_layout(name: &str) -> NamedLayout {
 }
 
 fn print(layout: &NamedLayout) -> String {
-    layout_print(&layout.dump, layout.size)
+    layout_print(&layout.dump)
 }
 
 fn layout<'a>(look: &'a LookState, name: &str) -> &'a NamedLayout {
@@ -77,11 +92,25 @@ fn panel_mut<'a>(value: &'a mut Value, name: &str) -> Option<&'a mut Value> {
     }
 }
 
-fn refreshed(look: &mut LookState) -> Refreshed {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut taken = BTreeMap::new();
+fn settings_with(look: LookState) -> Settings {
+    let mut s = Settings::default();
+    s.look = look;
+    s
+}
 
-    refresh_look_in(tmp.path(), look, &mut taken).expect("a look from a shipped workspace")
+/// Runs the launch's refresh over `s` with no saved workspaces, the way it runs on `Settings`.
+fn refresh_once(s: &mut Settings) -> Option<Refreshed> {
+    let tmp = tempfile::tempdir().unwrap();
+
+    refresh_settings_in(tmp.path(), s).map(|refreshing| refreshing.done)
+}
+
+fn refreshed(look: &mut LookState) -> Refreshed {
+    let mut s = settings_with(look.clone());
+    let done = refresh_once(&mut s).expect("a look from a shipped workspace");
+    *look = s.look;
+
+    done
 }
 
 #[test]
@@ -126,31 +155,24 @@ fn regenerate() {
         let mut revisions: Vec<Revision> = Vec::new();
         for (commit, file) in versions.into_iter().rev() {
             let text = git(&["show", &format!("{commit}:{file}")]);
-            let Ok(old) = serde_json::from_slice::<Value>(&text) else {
+            let Ok(old) = serde_json::from_slice::<WorkspaceBundle>(&text) else {
                 continue;
             };
-
-            let old_name = old.get("name").and_then(Value::as_str).unwrap_or_default();
-            if old_name.trim() != name {
+            if old.name.trim() != name {
                 continue;
             }
-            let Some(Ok(layouts)) = old
-                .get("layouts")
-                .map(|layouts| serde_json::from_value::<Vec<NamedLayout>>(layouts.clone()))
-            else {
-                continue;
-            };
 
-            let revision = revision_of(&layouts);
+            let revision = revision_of(&as_read(old));
             if revisions.last() != Some(&revision) {
                 revisions.push(revision);
             }
         }
 
-        let revision = revision_of(&current.layouts);
+        let revision = revision_of(&as_read(current));
         if revisions.last() != Some(&revision) {
             revisions.push(revision);
         }
+        compress(&mut revisions);
         history.insert(name, revisions);
     }
 
@@ -168,7 +190,7 @@ fn the_history_ends_with_each_workspace_as_it_ships() {
 
         assert_eq!(
             last,
-            Some(&revision_of(&bundle.layouts)),
+            Some(&revision_of(&as_read(bundle))),
             "{stem} changed since its history was built: run `cargo test -p rox regenerate -- --ignored`"
         );
     }
@@ -327,39 +349,37 @@ fn a_saved_or_imported_workspace_is_never_touched() {
     let tmp = tempfile::tempdir().unwrap();
 
     // Saved under the shipped name, which it shadows.
-    let mut look = look_1_36_5();
+    let look = look_1_36_5();
     assert!(store_in(tmp.path(), &look.bundle, None));
     let before = serde_json::to_value(&look).unwrap();
-    let mut taken = BTreeMap::new();
+    let mut s = settings_with(look);
 
-    assert!(refresh_look_in(tmp.path(), &mut look, &mut taken).is_none());
-    assert_eq!(serde_json::to_value(&look).unwrap(), before);
-    assert!(taken.is_empty());
+    assert!(refresh_settings_in(tmp.path(), &mut s).is_none());
+    assert_eq!(serde_json::to_value(&s.look).unwrap(), before);
+    assert!(s.session.shipped_layouts.is_empty());
 
     // Under its own name.
-    let empty = tempfile::tempdir().unwrap();
     let mut look = look_1_36_5();
     look.bundle.name = "Mine".into();
     let before = serde_json::to_value(&look).unwrap();
+    let mut s = settings_with(look);
 
-    assert!(refresh_look_in(empty.path(), &mut look, &mut taken).is_none());
-    assert_eq!(serde_json::to_value(&look).unwrap(), before);
+    assert!(refresh_once(&mut s).is_none());
+    assert_eq!(serde_json::to_value(&s.look).unwrap(), before);
 }
 
 #[test]
 fn a_refresh_runs_once_per_shipped_change() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut look = look_1_36_5();
-    let mut taken = BTreeMap::new();
+    let mut s = settings_with(look_1_36_5());
 
-    let first = refresh_look_in(tmp.path(), &mut look, &mut taken);
+    let first = refresh_once(&mut s);
     assert!(first.is_some_and(|done| done.changed()));
 
     // Cinema deleted after the refresh stays deleted.
-    look.bundle.layouts.retain(|l| l.name != "Cinema");
-    let before = serde_json::to_value(&look).unwrap();
-    assert!(refresh_look_in(tmp.path(), &mut look, &mut taken).is_none());
-    assert_eq!(serde_json::to_value(&look).unwrap(), before);
+    s.look.bundle.layouts.retain(|l| l.name != "Cinema");
+    let before = serde_json::to_value(&s.look).unwrap();
+    assert!(refresh_once(&mut s).is_none());
+    assert_eq!(serde_json::to_value(&s.look).unwrap(), before);
 
     // A later update changes Default again: Default takes it, and Cinema still stays deleted.
     let shipped = shipped_default();
@@ -372,16 +392,19 @@ fn a_refresh_runs_once_per_shipped_change() {
     panel_mut(&mut default.dump, "seek").unwrap()["info"]["panel"]["thickness"] = json!(6.0);
 
     let past = history()[DEFAULT].clone();
+    let taken = s.session.shipped_layouts.get(DEFAULT).cloned();
     let done = refresh(
-        &mut look,
+        &mut s.look,
+        &mut s.post_shader,
         &newer,
         &past,
-        taken.get(DEFAULT).map(String::as_str),
+        taken.as_deref(),
     );
 
     assert_eq!(done.replaced, ["Default"]);
     assert!(done.added.is_empty());
-    assert!(look.bundle.layouts.iter().all(|l| l.name != "Cinema"));
+    assert!(done.parts.is_empty());
+    assert!(s.look.bundle.layouts.iter().all(|l| l.name != "Cinema"));
 }
 
 #[test]
@@ -438,4 +461,211 @@ fn a_part_the_user_rearranged_stays_as_they_left_it() {
     let theirs = stack(vec![tab("seek"), tab("volume"), tab("custom controls")]);
 
     assert_eq!(merge_dump(&base, &ours, &theirs), ours);
+}
+
+#[test]
+fn a_1_36_5_default_look_takes_nothing_past_its_layouts() {
+    let mut s = settings_with(look_1_36_5());
+    let palette = s.look.bundle.palette_dark.clone();
+    let appearance = serde_json::to_value(&s.look.bundle.appearance).unwrap();
+
+    let done = refresh_once(&mut s).unwrap();
+
+    // Default's colours, settings and shaders shipped in 1.36.5 as this build ships them.
+    assert!(done.parts.is_empty(), "{:?}", done.parts);
+    assert_eq!(s.look.bundle.palette_dark, palette);
+    assert_eq!(
+        serde_json::to_value(&s.look.bundle.appearance).unwrap(),
+        appearance
+    );
+}
+
+#[test]
+fn a_refreshed_layout_keeps_its_window_size_and_place() {
+    let mut s = settings_with(look_1_36_5());
+    let own = LayoutSize {
+        width: 1402.0,
+        height: 1011.0,
+    };
+    let left = LayoutSize {
+        width: 1333.0,
+        height: 777.0,
+    };
+    s.look.bundle.layouts[0].size = Some(own);
+    s.look.bundle.layouts[1].size = None;
+    let working = s.look.layout.clone().unwrap();
+    s.look.layout_edits.insert(
+        "Default".into(),
+        LayoutEdit {
+            dump: working,
+            size: Some(left),
+        },
+    );
+    s.windows.main = Some(WindowState {
+        x: 120.0,
+        y: 64.0,
+        width: 1402.0,
+        height: 1011.0,
+        maximized: false,
+        pinned: false,
+    });
+    let windows = serde_json::to_value(&s.windows).unwrap();
+
+    let done = refresh_once(&mut s).unwrap();
+
+    assert_eq!(
+        done.replaced,
+        ["Default"],
+        "a size of the user's own is no edit"
+    );
+    let default = layout(&s.look, "Default");
+    assert_eq!(print(default), print(&shipped_layout("Default")));
+    assert_eq!(
+        default.size.map(|z| (z.width, z.height)),
+        Some((1402.0, 1011.0))
+    );
+    assert!(layout(&s.look, "Default Mini").size.is_none());
+
+    let edit = &s.look.layout_edits["Default"];
+    assert_eq!(
+        edit.size.map(|z| (z.width, z.height)),
+        Some((1333.0, 777.0))
+    );
+    assert_eq!(panels(&edit.dump, "custom controls").len(), 1);
+
+    assert_eq!(serde_json::to_value(&s.windows).unwrap(), windows);
+}
+
+#[test]
+fn a_1_36_5_critters_look_takes_the_shipped_frame_and_undoes() {
+    let mut s = settings_with(critters_1_36_5());
+    let before = serde_json::to_value(&s.look).unwrap();
+    let shipped = shipped_bundle("Critters").unwrap().0;
+
+    let mut sources: Vec<String> = s
+        .look
+        .bundle
+        .shaders
+        .iter()
+        .map(|x| x.source.clone())
+        .collect();
+    sources.extend(shipped.shaders.iter().map(|x| x.source.clone()));
+
+    let refreshing = refresh_settings_in(tempfile::tempdir().unwrap().path(), &mut s).unwrap();
+    let done = &refreshing.done;
+
+    assert_eq!(done.replaced, ["Critters"]);
+    assert_eq!(
+        done.parts,
+        [
+            ("assets/frame".to_string(), Change::Added),
+            ("assets/lace-frame".to_string(), Change::Removed),
+            ("shaders/Lace".to_string(), Change::Replaced),
+        ]
+    );
+    assert_eq!(done.replaced_files, ["lace-frame.png"]);
+    assert_eq!(done.files.len(), 1);
+    assert_eq!(done.files[0].file, "frame.png");
+
+    // The image moved, the shaders' code didn't: the approval gate sees nothing new, and the
+    // refresh approves nothing.
+    assert_eq!(
+        serde_json::to_value(&s.look.bundle.assets).unwrap(),
+        serde_json::to_value(&shipped.assets).unwrap()
+    );
+    for shader in &s.look.bundle.shaders {
+        assert!(sources.contains(&shader.source), "{}", shader.name);
+    }
+    assert!(s.session.approved_shaders.is_empty());
+
+    // The files go into the store with the look kept first, and the undo puts both back.
+    let tmp = tempfile::tempdir().unwrap();
+    let (undo, store) = (tmp.path().join("undo"), tmp.path().join("assets"));
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("lace-frame.png"), b"1.36.5's frame").unwrap();
+
+    let mut kept = Undo {
+        workspace: "Critters".into(),
+        look: serde_json::from_value(before.clone()).unwrap(),
+        post_shader: s.post_shader.clone(),
+        taken: None,
+        version: refreshing.version.clone(),
+        restored: Vec::new(),
+        created: Vec::new(),
+    };
+    take_in_files(&undo, &store, &refreshing.stem, done, &mut kept).unwrap();
+
+    let frame = std::fs::read(store.join("frame.png")).unwrap();
+    assert_eq!(sha256_hex(&frame), shipped.assets[0].sha256);
+    assert_eq!(kept.restored, ["lace-frame.png"]);
+    assert_eq!(kept.created, ["frame.png"]);
+
+    let read = read_undo(&undo).unwrap();
+    restore_files(&undo, &store, &read).unwrap();
+    apply_undo(read, &mut s);
+
+    assert_eq!(serde_json::to_value(&s.look).unwrap(), before);
+    assert!(!store.join("frame.png").exists());
+    assert_eq!(
+        std::fs::read(store.join("lace-frame.png")).unwrap(),
+        b"1.36.5's frame"
+    );
+
+    // Declined: this version isn't brought in again, a later one would be.
+    assert_eq!(s.session.shipped_declined["Critters"], refreshing.version);
+    assert!(!s.session.shipped_layouts.contains_key("Critters"));
+    assert!(refresh_once(&mut s).is_none());
+
+    s.session
+        .shipped_declined
+        .insert("Critters".into(), "an older one".into());
+    assert!(refresh_once(&mut s).is_some());
+}
+
+#[test]
+fn colours_settings_and_shaders_the_user_changed_stay() {
+    let mut s = settings_with(look_1_36_5());
+    refresh_once(&mut s).unwrap();
+
+    // After the first refresh the user moves one setting.
+    s.look.bundle.appearance.backdrop_strength = 0.25;
+
+    // A later version changes both settings, and brings a colour and a shader.
+    let mut newer = shipped_default();
+    newer.appearance.surface_opacity = 0.9;
+    newer.appearance.backdrop_strength = 0.95;
+    newer.palette_dark.insert("accent".into(), "#123456".into());
+    newer.shaders.push(rox_core::settings::NamedShader {
+        name: "Extra".into(),
+        source: "fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4(uv, 0.0, 1.0); }".into(),
+        path: None,
+        assets: Vec::new(),
+    });
+
+    let past = history()[DEFAULT].clone();
+    let taken = s.session.shipped_layouts.get(DEFAULT).cloned();
+    let done = refresh(
+        &mut s.look,
+        &mut s.post_shader,
+        &newer,
+        &past,
+        taken.as_deref(),
+    );
+
+    let appearance = &s.look.bundle.appearance;
+    assert_eq!(appearance.surface_opacity, 0.9);
+    assert_eq!(appearance.backdrop_strength, 0.25);
+    assert_eq!(s.look.bundle.palette_dark["accent"], "#123456");
+    assert!(s.look.bundle.shaders.iter().any(|x| x.name == "Extra"));
+    assert!(s.session.approved_shaders.is_empty());
+
+    let keys: Vec<&str> = done.parts.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "appearance/surface_opacity",
+            "palette_dark/accent",
+            "shaders/Extra"
+        ]
+    );
 }

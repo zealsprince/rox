@@ -890,31 +890,58 @@ version 1 look's images into the store after copying the shard to
 `backup/1.36.5/workspace.json` (`settings::backup`). An inline image whose extension no asset kind lists is dropped
 from the look and survives only in that backup.
 
-A live look applied from a shipped workspace takes in that workspace's newer layouts at
-launch (`workspaces::refresh_shipped`, before any window opens). The look counts as
-shipped when its bundle's name resolves to a shipped workspace and no saved archive by
-that name shadows it, so a saved or imported look is never touched. Every version of each
-shipped workspace's layouts is listed by fingerprint in
-`crates/rox/src/workspaces/shipped_history.json`, oldest first: a SHA-256 of each layout's
-`dump` and `size` with keys sorted, and of the list of them. The ignored test
+A live look applied from a shipped workspace takes in that workspace's newer version at
+launch (`workspaces::refresh_shipped`, before any window opens), unless Update Shipped
+Workspaces is off on the Application page (`refresh_shipped` in `settings.json`, on by
+default). The look counts as shipped when its bundle's name resolves to a shipped workspace
+and no saved archive by that name shadows it, so a saved or imported look is never touched.
+Every version of each shipped workspace is listed by fingerprint in
+`crates/rox/src/workspaces/shipped_history.json`, oldest first, each version's entries
+written as changes from the one before. A fingerprint is a SHA-256 of the JSON with keys
+sorted. A layout's covers its `dump` alone. Every other entry is one of a palette role, an
+appearance field, a pool shader by name (its ejected `path` left out), a file table entry by
+id, an icon, a signal by id, a panel preset by name, the backdrop shader and renderer, the
+primary and mini layout names, and the screen shader, which runs from `settings.json`
+(`refresh::parts_of`). A version 1 file is read the way a version 1 look is, inline images
+moved to the table, so a 1.36.5 look matches its own version. The ignored test
 `workspaces::refresh::tests::regenerate` builds the list from the git history of the
 shipped files, and `the_history_ends_with_each_workspace_as_it_ships` fails until it's run
-after a shipped file changes. A shipped layout the look lacks is added, unless the version
-the look last took had it, which makes it one the user deleted. A saved layout whose
-fingerprint matches a version in the list takes the current one. One matching none was
-saved over by the user and stays, with its working copy. The working copy of a layout that
-takes the current version is merged three ways (`refresh::merge_dump`), with the saved
-layout it replaces as the base: a value the user left takes the new one, a value the user
-changed stays, and a key only the working copy holds stays, since a dump writes out
-settings the shipped file leaves to their defaults. A part of the dock the user rearranged
-stays as they left it. A part the update rearranged and the user didn't takes the new
-arrangement, and each panel in it gets the user's settings from the panel of its kind at
-the same place among that kind, inside a canvas too. Its splits take the new sizes. The
-session keeps the fingerprint of the layouts taken in per workspace
-(`SessionState::shipped_layouts`), so the refresh runs once per change, and a look
-restored from the look history isn't refreshed again. Before the first write, an adopted
-folder's `backup/1.36.5/workspace.json` that still matches the live file is the copy kept,
-and any other look is kept in the look history with the minute's spacing skipped.
+after a shipped file changes.
+
+A shipped layout the look lacks is added, unless the version the look last took had it,
+which makes it one the user deleted. A saved layout whose dump matches a version in the list
+takes the current dump and keeps its own window size, `None` included, and its working
+copy's size is never touched. One matching none was saved over by the user and stays, with
+its working copy. The working copy of a layout that takes the current version is merged
+three ways (`refresh::merge_dump`), with the saved layout it replaces as the base: a value
+the user left takes the new one, a value the user changed stays, and a key only the working
+copy holds stays, since a dump writes out settings the shipped file leaves to their
+defaults. A part of the dock the user rearranged stays as they left it. A part the update
+rearranged and the user didn't takes the new arrangement, and each panel in it gets the
+user's settings from the panel of its kind at the same place among that kind, inside a
+canvas too. Its splits take the new sizes. Every other entry takes the current version when
+it matches the version the look last took, or any version for a look no refresh has marked.
+A file table entry the update drops stays while anything else in the look names its id, and
+an incoming file whose name a kept entry already holds stays out. `windows.json` is never
+written.
+
+The session keeps the fingerprint of the version taken in per workspace
+(`SessionState::shipped_layouts`), so the refresh runs once per change, and a look restored
+from the look history isn't refreshed again. Before anything is written, the look, the
+screen shader, the marker and a copy of every file the refresh replaces go to
+`<data>/shipped-refresh/`, the shipped files are written into the store, and only then the
+settings. A failure in that order leaves the look alone. Separately, an adopted folder's
+`backup/1.36.5/workspace.json` that still matches the live file stands as the copy kept,
+and any other look is also kept in the look history with the minute's spacing skipped. The
+first workspace window shows a pinned toast naming what was added, updated and removed, with
+Undo (`workspaces::offer_refresh_undo`). Undo (`Workspace::undo_shipped_refresh`) keeps the
+refreshed look in the look history, puts the files and the look back, restores the marker and
+records the version in `SessionState::shipped_declined`, so the next launch passes it over
+and only a later version runs again. The next launch clears `shipped-refresh/`.
+
+The refresh writes no approval. A pool shader it brings in is the shipped workspace's own
+source, and `trust_shipped_shaders` already trusts every shipped source as it does for an
+apply. A shader the user changed is kept as theirs and stays held to its own approval.
 
 Shipped workspaces are JSON in `crates/rox/assets/workspaces/`, the manifest of an
 archive on its own, with their files in a sibling `<Stem>/assets/` folder. Both are

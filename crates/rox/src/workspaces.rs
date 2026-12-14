@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use gpui::{App, Context, SharedString};
+use serde::{Deserialize, Serialize};
 
 use rox_core::settings::assets as asset_store;
 use rox_core::settings::backup;
@@ -1265,59 +1266,350 @@ fn migrate_v1_file(data: &Path, json: &Path) -> Result<String, String> {
     Ok(bundle.name)
 }
 
-/// Brings a live look applied from a shipped workspace up to that workspace's layouts in this
-/// build, once per change to them. A look from a saved or imported workspace is never touched,
-/// and that includes one saved under a shipped workspace's name.
+/// Brings a live look applied from a shipped workspace up to that workspace's version in this
+/// build, once per change to it. A look from a saved or imported workspace is never touched,
+/// and that includes one saved under a shipped workspace's name. Off with its setting.
 pub(crate) fn refresh_shipped() {
-    let dir = settings::workspaces_dir();
+    let data = settings::data_dir();
+    let undo = data.join(UNDO_DIR);
+
+    // Its toast went with the launch that offered it.
+    if let Err(e) = std::fs::remove_dir_all(&undo)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("workspace: clearing {}: {e}", undo.display());
+    }
 
     let mut probe = Settings::load();
-    let session = &mut probe.session.shipped_layouts;
-    let Some(done) = refresh_look_in(&dir, &mut probe.look, session) else {
+    if !probe.refresh_shipped {
+        return;
+    }
+
+    let before = Undo {
+        workspace: probe.look.bundle.name.clone(),
+        look: probe.look.clone(),
+        post_shader: probe.post_shader.clone(),
+        taken: None,
+        version: String::new(),
+        restored: Vec::new(),
+        created: Vec::new(),
+    };
+    let Some(refreshing) = refresh_settings_in(&settings::workspaces_dir(), &mut probe) else {
         return;
     };
+    let Refreshing {
+        done,
+        stem,
+        version,
+        taken,
+    } = refreshing;
+    let name = before.workspace.clone();
 
-    if done.changed() {
-        keep_look_before_refresh(&settings::data_dir());
+    if !done.changed() {
+        Settings::update(move |s| {
+            s.session.shipped_layouts.insert(name, version);
+        });
+        return;
     }
 
-    Settings::update(|s| {
-        refresh_look_in(&dir, &mut s.look, &mut s.session.shipped_layouts);
+    let mut before = Undo {
+        taken,
+        version: version.clone(),
+        ..before
+    };
+    if let Err(e) = take_in_files(&undo, &asset_store::dir(), &stem, &done, &mut before) {
+        log::warn!("workspace: bringing {name:?} up to this version: {e}");
+        return;
+    }
+
+    keep_look_before_refresh(&data);
+
+    let (look, post) = (probe.look.clone(), probe.post_shader.clone());
+    Settings::update(move |s| {
+        s.look = look;
+        s.post_shader = post;
+        s.session.shipped_layouts.insert(name, version);
     });
 
-    let name = probe.look.bundle.name;
-    if done.changed() {
-        log::info!(
-            "workspace: brought {name:?} up to its shipped layouts: added {:?}, replaced {:?}, kept {:?} as changed",
-            done.added,
-            done.replaced,
-            done.kept
-        );
-    }
+    // Read before the refresh, and nothing has read the look since.
+    let look = &probe.look;
+    asset_store::note(look.bundle.assets.clone());
+    settings::note_shader_pool(look.bundle.shaders.clone());
+    settings::note_backdrop_shader(look.bundle.backdrop_shader.clone());
+    settings::note_backdrop_renderer(look.bundle.backdrop_renderer.clone());
+
+    log::info!(
+        "workspace: brought {:?} up to this version: added {:?}, replaced {:?}, kept {:?} as changed, took {:?}",
+        before.workspace,
+        done.added,
+        done.replaced,
+        done.kept,
+        done.parts,
+    );
+    *OFFER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((before.workspace, done));
 }
 
-/// `taken` maps each shipped workspace to the print of its layouts the look last took in.
-fn refresh_look_in(
-    dir: &Path,
-    look: &mut LookState,
-    taken: &mut BTreeMap<String, String>,
-) -> Option<refresh::Refreshed> {
-    let name = look.bundle.name.clone();
-    let Some((shipped, Origin::Shipped(_))) = resolve_in(dir, &name) else {
+pub(crate) struct Refreshing {
+    pub(crate) done: refresh::Refreshed,
+    pub(crate) stem: String,
+    /// The fingerprint of the shipped workspace the look took in.
+    pub(crate) version: String,
+    /// The one the look held before, if a refresh recorded it.
+    pub(crate) taken: Option<String>,
+}
+
+/// Only what's in `s` changes, and only its look, screen shader and session. Windows and
+/// everything else stay as they are.
+pub(crate) fn refresh_settings_in(dir: &Path, s: &mut Settings) -> Option<Refreshing> {
+    let name = s.look.bundle.name.clone();
+    let Some((shipped, Origin::Shipped(stem))) = resolve_in(dir, &name) else {
         return None;
     };
+    let shipped = refresh::as_read(shipped);
 
-    let current = refresh::revision_of(&shipped.layouts).print;
-    let last = taken.get(&name).cloned();
-    if last.as_deref() == Some(current.as_str()) {
+    let version = refresh::revision_of(&shipped).print;
+    let taken = s.session.shipped_layouts.get(&name).cloned();
+    let declined = s.session.shipped_declined.get(&name);
+    if taken.as_ref() == Some(&version) || declined == Some(&version) {
         return None;
     }
 
     let past = refresh::history().get(&name).map_or(&[][..], Vec::as_slice);
-    let done = refresh::refresh(look, &shipped, past, last.as_deref());
-    taken.insert(name, current);
+    let done = refresh::refresh(
+        &mut s.look,
+        &mut s.post_shader,
+        &shipped,
+        past,
+        taken.as_deref(),
+    );
+    s.session.shipped_layouts.insert(name, version.clone());
 
-    Some(done)
+    Some(Refreshing {
+        done,
+        stem,
+        version,
+        taken,
+    })
+}
+
+/// Where a launch's refresh keeps what it changed, until the next launch.
+const UNDO_DIR: &str = "shipped-refresh";
+
+const UNDO_FILE: &str = "undo.json";
+
+/// The look as it was before a refresh, and the files the refresh put in the store.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Undo {
+    pub(crate) workspace: String,
+    pub(crate) look: LookState,
+    pub(crate) post_shader: settings::PostShaderConfig,
+    pub(crate) taken: Option<String>,
+    pub(crate) version: String,
+    /// Files the store held before, copied beside this file.
+    pub(crate) restored: Vec<String>,
+    /// Files the refresh wrote where the store had none.
+    pub(crate) created: Vec<String>,
+}
+
+/// Keeps the look and every file the refresh replaces under `undo`, then writes the shipped
+/// files into the store. Nothing is written to the store unless the copy kept first.
+pub(crate) fn take_in_files(
+    undo: &Path,
+    store: &Path,
+    stem: &str,
+    done: &refresh::Refreshed,
+    before: &mut Undo,
+) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", undo.display());
+    rox_package::fresh::dir(&undo.join("assets")).map_err(fail)?;
+
+    let touched: BTreeSet<&String> = done
+        .replaced_files
+        .iter()
+        .chain(done.files.iter().map(|asset| &asset.file))
+        .collect();
+    for file in touched {
+        if !asset_store::flat_name(file) {
+            continue;
+        }
+
+        match std::fs::copy(store.join(file), undo.join("assets").join(file)) {
+            Ok(_) => before.restored.push(file.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("keeping {file}: {e}")),
+        }
+    }
+
+    let incoming: Vec<(Asset, Cow<'static, [u8]>)> = done
+        .files
+        .iter()
+        .map(|asset| shipped_asset(stem, asset).map(|bytes| (asset.clone(), bytes)))
+        .collect::<Result<_, _>>()?;
+    before.created = incoming
+        .iter()
+        .map(|(asset, _)| asset.file.clone())
+        .filter(|file| !before.restored.contains(file))
+        .collect();
+
+    let text = serde_json::to_string(&*before).map_err(|e| e.to_string())?;
+    std::fs::write(undo.join(UNDO_FILE), text).map_err(fail)?;
+
+    for (asset, bytes) in &incoming {
+        asset_store::write_file_in(store, &asset.file, bytes)?;
+    }
+
+    Ok(())
+}
+
+/// The refresh a launch made, by workspace name, for the first window to offer undoing.
+static OFFER: std::sync::Mutex<Option<(String, refresh::Refreshed)>> = std::sync::Mutex::new(None);
+
+/// Offers undoing the launch's refresh in `origin`, the first window. From a task, since the
+/// window is still being built here and a toast posted to it from here would be dropped.
+pub(crate) fn offer_refresh_undo(origin: gpui::AnyWindowHandle, cx: &mut App) {
+    let offered = OFFER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    let Some((name, done)) = offered else {
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        cx.update(|cx| refresh_toast(&name, &done).post(origin, cx))
+            .ok();
+    })
+    .detach();
+}
+
+fn refresh_toast(name: &str, done: &refresh::Refreshed) -> rox_panel_api::toast::Toast {
+    use refresh::Change;
+    use rox_panel_api::{panel::Tone, toast::Toast};
+
+    let named = |kind: Change| {
+        let mut out: Vec<String> = Vec::new();
+        let layouts = match kind {
+            Change::Added => &done.added,
+            Change::Replaced => &done.replaced,
+            Change::Removed => &Vec::new(),
+        };
+        let parts = done
+            .parts
+            .iter()
+            .filter(|(_, change)| *change == kind)
+            .map(|(key, _)| match done.file_names.get(key) {
+                Some(file) => file.clone(),
+                None => part_label(key),
+            });
+
+        for label in layouts.iter().cloned().chain(parts) {
+            if !out.contains(&label) {
+                out.push(label);
+            }
+        }
+        out.join(", ")
+    };
+
+    let lines = [
+        ("workspace-refreshed-added", named(Change::Added)),
+        ("workspace-refreshed-replaced", named(Change::Replaced)),
+        ("workspace-refreshed-removed", named(Change::Removed)),
+    ];
+    let message: Vec<String> = lines
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(key, names)| rox_i18n::t!(key, names = names).to_string())
+        .collect();
+
+    // Pinned: it arrives at launch, when nobody may be looking yet.
+    Toast::new(Tone::Info, message.join(" "))
+        .title(rox_i18n::t!("workspace-refreshed-title", name = name))
+        .key("workspace-refreshed")
+        .pinned(true)
+        .action(
+            rox_i18n::t!("workspace-refreshed-undo"),
+            rox_design::assets::icons::ITERATION_CCW,
+            |_, cx| {
+                crate::workspace::with_front_workspace(cx, |ws, window, cx| {
+                    ws.undo_shipped_refresh(window, cx)
+                })
+            },
+        )
+}
+
+/// A pool shader or panel preset goes by its own name, a file by its file name, everything else
+/// by what it is.
+fn part_label(key: &str) -> String {
+    let (field, entry) = key.split_once('/').unwrap_or((key, ""));
+    let label = match field {
+        "shaders" | "panel_presets" => return entry.to_string(),
+        "palette_dark" | "palette_light" => "workspace-refreshed-part-colours",
+        "appearance" => "workspace-refreshed-part-appearance",
+        "assets" => "workspace-refreshed-part-files",
+        "icons" => "workspace-refreshed-part-icons",
+        "signals" => "workspace-refreshed-part-signals",
+        "backdrop_shader" => "workspace-refreshed-part-backdrop-shader",
+        "backdrop_renderer" => "workspace-refreshed-part-backdrop-renderer",
+        "primary_layout" => "workspace-refreshed-part-main-layout",
+        "mini_layout" => "workspace-refreshed-part-mini-layout",
+        _ => "workspace-refreshed-part-screen-shader",
+    };
+
+    rox_i18n::t!(label).to_string()
+}
+
+/// Puts back the look and the files from before the launch's refresh, and records its version
+/// as declined, so only a later one is brought in.
+pub(crate) fn undo_refresh() -> Result<(), String> {
+    let undo = settings::data_dir().join(UNDO_DIR);
+    let kept = read_undo(&undo)?;
+    restore_files(&undo, &asset_store::dir(), &kept)?;
+
+    Settings::update(move |s| apply_undo(kept, s));
+    let _ = std::fs::remove_dir_all(&undo);
+
+    Ok(())
+}
+
+pub(crate) fn read_undo(undo: &Path) -> Result<Undo, String> {
+    let text = std::fs::read_to_string(undo.join(UNDO_FILE)).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+pub(crate) fn restore_files(undo: &Path, store: &Path, kept: &Undo) -> Result<(), String> {
+    for file in &kept.restored {
+        let bytes =
+            std::fs::read(undo.join("assets").join(file)).map_err(|e| format!("{file}: {e}"))?;
+        asset_store::write_file_in(store, file, &bytes)?;
+    }
+
+    for file in kept
+        .created
+        .iter()
+        .filter(|file| asset_store::flat_name(file))
+    {
+        if let Err(e) = std::fs::remove_file(store.join(file))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("workspace: removing {file}: {e}");
+        }
+    }
+
+    Ok(())
+}
+
+pub(crate) fn apply_undo(kept: Undo, s: &mut Settings) {
+    let marks = &mut s.session;
+    match kept.taken {
+        Some(taken) => marks.shipped_layouts.insert(kept.workspace.clone(), taken),
+        None => marks.shipped_layouts.remove(&kept.workspace),
+    };
+    marks.shipped_declined.insert(kept.workspace, kept.version);
+
+    s.look = kept.look;
+    s.post_shader = kept.post_shader;
 }
 
 /// The adopting launch's backup is the copy kept while it still holds this look. Any other look

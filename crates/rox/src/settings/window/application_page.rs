@@ -263,6 +263,7 @@ impl SettingsWindow {
                             )
                         })
                     })
+                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
                 },
             ))
             .section(Section::new(

@@ -269,7 +269,7 @@ pub(crate) fn free_name(
     })
 }
 
-pub(crate) fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
+pub fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     if !flat_name(file) {
         return Err(format!("{file:?} isn't a plain file name"));
     }

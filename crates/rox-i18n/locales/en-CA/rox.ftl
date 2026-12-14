@@ -1256,6 +1256,8 @@ palette-role-gridline = Gridline
 
 ## Settings: application
 
+settings-application-refresh-shipped-workspaces = Update Shipped Workspaces
+    .description = When rox updates, a look from one of its own workspaces takes the new version of what you haven't changed: layouts, colours, settings, shaders and files. What you changed stays, and window sizes never move
 settings-application-check-updates = Check for Updates
     .description = Once a day when rox starts, look for a newer rox and for newer versions of what you installed from Add-ons; the About window checks now either way
 settings-application-prerelease-updates = Include Release Candidates
@@ -2388,6 +2390,22 @@ workspace-restored-title = Restored "{ $name }"
 workspace-applied-body = The look it replaced is kept until the next apply.
 workspace-restore-previous = Restore Previous Look
 workspace-restore-earlier-failed = Couldn't restore that layout
+workspace-refreshed-title = Updated { $name } to this version
+workspace-refreshed-added = Added { $names }.
+workspace-refreshed-replaced = Updated { $names }.
+workspace-refreshed-removed = Removed { $names }.
+workspace-refreshed-undo = Undo
+workspace-refreshed-undo-failed = Couldn't undo the update
+workspace-refreshed-part-colours = colours
+workspace-refreshed-part-appearance = appearance
+workspace-refreshed-part-files = files
+workspace-refreshed-part-icons = icons
+workspace-refreshed-part-signals = signals
+workspace-refreshed-part-backdrop-shader = backdrop shader
+workspace-refreshed-part-backdrop-renderer = backdrop renderer
+workspace-refreshed-part-main-layout = main layout
+workspace-refreshed-part-mini-layout = mini layout
+workspace-refreshed-part-screen-shader = screen shader
 settings-workspace-from-addons = From Add-ons
 settings-workspace-update-available = Update Available
 settings-workspace-previous = The last apply replaced { $name }. It's kept until the next one.

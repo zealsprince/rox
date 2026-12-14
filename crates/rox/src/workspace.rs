@@ -664,6 +664,7 @@ impl Workspace {
             let library = cx.new(Library::new);
 
             crate::settings::notices::follow(window.window_handle(), cx);
+            crate::workspaces::offer_refresh_undo(window.window_handle(), cx);
             crate::integrations::taskbar::follow(&library, cx);
             crate::embeddings::follow(&library, cx);
             crate::replaygain_job::follow(&library, cx);

@@ -334,6 +334,26 @@ pub static QUIT_TO_TRAY: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static REFRESH_SHIPPED_WORKSPACES: Toggle<Settings> = Toggle {
+    name: "refresh_shipped",
+    label: "settings-application-refresh-shipped-workspaces",
+    search: &[
+        "workspace",
+        "layout",
+        "update",
+        "upgrade",
+        "shipped",
+        "cinema",
+    ],
+    shape: (),
+    get: |s| s.refresh_shipped,
+    put: |s, on| s.refresh_shipped = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static TRACK_NOTIFICATIONS: Toggle<Settings> = Toggle {
     name: "track_notifications",
     label: "settings-application-track-notifications",
@@ -407,6 +427,7 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &SPLIT_GENRE_COMPOUNDS,
     &BREAK_HARD_LINKS,
     &QUIT_TO_TRAY,
+    &REFRESH_SHIPPED_WORKSPACES,
     &TRACK_NOTIFICATIONS,
     &VOLUME_BOOST,
     &DESIGN_MODE,

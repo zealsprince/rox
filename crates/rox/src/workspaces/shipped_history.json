@@ -1,1097 +1,1800 @@
 {
   "(Default)": [
     {
-      "print": "5942a63ffd11e22694c66e2890a8ff9c8a617eaef721ce6a47da571827b296e9",
+      "print": "b40b1d45b4659de6fb272c7da73eb5b2dd0d1b947557c2c0c739b06973d08a7d",
       "layouts": [
         [
           "Default",
-          "be9bf536398ad7b9b80d535eef0e3ea1fa9ce94007f92d529ae126ba7ea69a2d"
+          "7ad9b5c8579d0fd3a16bb9371833830136e0d82102f2417ff44dad149f06d085"
         ],
         [
           "Default Mini",
-          "d4af7a13ab976278e599d2f33ce2d6d62ed5a42dbd02b0153cfd7e30850ca00f"
+          "1b3f9cead9902cd22d9cc617fb721edde6a26e82cd163657696df720969235c9"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "2497a711f79ca2f4ecdbf1721ebca7383f6ab019b130690f5d2fcd0f8c2c1688",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/quick_play": "1ccfb23cfbf400939c5b1cf16e1a465aa4174a304e049ead68dc00cc4c57d3a2",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "ee70a2828d23117d74363efd816df1dc49133ff0d4f479bf434f9977cff6e469",
+        "mini_layout": "3410933c0747e6d1a708510178713506ca3c1d4e071c8d8675d16f83a7a7dff7",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "4ca0e0e73229540cc109b407b56d325b34def70f33f84982ed53de640d81ef49"
+      }
+    },
+    {
+      "print": "8245d1a06c6aea1446dca02addcca1b278f89ea6d019a9a9ae972ff0b8a24264",
+      "layouts": [
+        [
+          "Default",
+          "32f36deaf727db8073d9b1beb7f9967058a56798722782b1811ad87b852f0dca"
+        ],
+        [
+          "Default Mini",
+          "1b3f9cead9902cd22d9cc617fb721edde6a26e82cd163657696df720969235c9"
         ]
       ]
     },
     {
-      "print": "64a855ee62207cbc26da1c4c96f0d6cc186839ce0c0a223e5e284d9b9e2ce7fb",
+      "print": "785678af296e16918f082fb50155912c99dd0ac2626a7dbc085bff83637382f8",
       "layouts": [
         [
           "Default",
-          "9e6c18feb2cc0e1f810a58fcc971d235976effd864c2c14be664c69ba1d4adc9"
+          "0c3d565c2d958479030c33cfd680791f232b0d0976e41bef194e36a47ca22400"
         ],
         [
           "Default Mini",
-          "d4af7a13ab976278e599d2f33ce2d6d62ed5a42dbd02b0153cfd7e30850ca00f"
+          "1b3f9cead9902cd22d9cc617fb721edde6a26e82cd163657696df720969235c9"
         ]
       ]
     },
     {
-      "print": "158b690e39df9878330a7478bf31477cd2a8000d5bf6b81e2b6d8762ab8c987d",
+      "print": "4c35dfe5b722fede7210f6cd2230372c82227e0e4e522e9d50c89d7abc6d9f7d",
       "layouts": [
         [
           "Default",
-          "c95a4a263746690a6466b93d18c81e6e4c489c55920a7e69a2f34590f5d7296e"
+          "44257729bd762326ce4563072f5f326521c213515c02ff469d09f334d206a360"
         ],
         [
           "Default Mini",
-          "d4af7a13ab976278e599d2f33ce2d6d62ed5a42dbd02b0153cfd7e30850ca00f"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "c909efb0e059b5f74a2c97e471fe71778784df3445f721018ec1e782397582a4",
+      "print": "882acdf026667d77641223f22a54b0e4bd3cab824e301fa2fd8c73a0e4b4d49d",
       "layouts": [
         [
           "Default",
-          "6f411e97a2a878475f2aa7c63f68160e4740577f07987ca62d29bd9d587ee600"
+          "b3bd46933919c1492c1b9e9f67cd75ef34e539f6dfd143b3b9ea912d23c93464"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "956a1b5539acd91fe3572045d74b9c50947fbb416555e119d3e2a5087d3aa003",
+      "print": "d835ac3651dc82c4479ac9b4e96937ccb5b7ebf6906df4678955000fb3ee0f44",
       "layouts": [
         [
           "Default",
-          "90ecac3ba0f9f4d19cd5eb41d6a0ad9ce34c442e55ea702b576a72755a6efdbe"
+          "b5c58ed98cfabbdd98c9da93bdaac8e730c15815f666a6cef9b52d9e405ab9db"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "521bb7b842ed1cca82eaba1c07256a34a70e015c6c3415ff8c552f0576c30503",
+      "print": "150c6551947175bb8dadccfe7fa13d169939b19a5e9e10d77f7944b0519f8fe0",
       "layouts": [
         [
           "Default",
-          "088d58904892b41321aa1a66fb35dc2178155b365d400ee9fdb406e9543c1f1d"
+          "2fac9ada928175048c87c526035249bb1281708935cfe649e14a2a3bb37bd247"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "be47deabb09ab2e401325b2d95e7eac9762d17723254de4e1a71f895fc4e7c7e",
+      "print": "3706f041602ebf41233a1f62d5a9b8d58aa5bb45892decebfec04c9e2f6dae2a",
       "layouts": [
         [
           "Default",
-          "8042fe1b7297d21a973e3a0ffd7f8f30d11d3d487fc450a60def8810fa0822db"
+          "e0471cd7f8a39f054fc5cbed837a3c76f78acb437575704812ff012c40ebc0a1"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "c5fbf8e51028bfc620b90a593cc73b7d0d8da80d7701dd80db79ef51e6906aef",
+      "print": "5d01e6125de81e1fe67f14ebff7dab24b3eaf1dd0cfbd5b1b8e07d4b91b35da7",
       "layouts": [
         [
           "Default",
-          "cbae6b81183acd8719f329e976f91ab8099383b4fb02411a0ed592cfc1506a59"
+          "3d4b1c49660e54bea527fc140585191a2742e8aeac5cad72472e8e86415ae19a"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "0d98d82111f82644adefbab4e47b574ee5ccc8692f5b92ca3c159e8610d50298",
+      "print": "bac0140f8cede5c56273e7cb694522b60f6afa19a74cbedb6bd55de1a39d7aa0",
       "layouts": [
         [
           "Default",
-          "ec76de322796e6420deedd80f0e11c0a4a714b211a003c19c2070800316b682f"
+          "49a0d7479f8ce63e0f2b663115f752714b12ded3814520f18238d65eddc6dfeb"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "04d80c151a40b83d6db26114c502cae0fc9a0635c139d3599a2f932c90004779",
+      "print": "51a52a3dd6d75df35107d5207b523d9c9c659967b96c16c7f0213fc9ec74ff67",
       "layouts": [
         [
           "Default",
-          "a32e8e591b26367b4b294aceb103f6a40235d991afba9cce7af1bf944bc4ec46"
+          "103e9d07a6b25f1e9d2508d92f2ed907fb2132da3b74820b42653ac02124f7ee"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "8f75d68ea41d8023085298e60590be2952060c244db2cc120b89fa39931ae3da",
+      "print": "7b693330b44de847c6984321e6be78733497561b8195d8ec54c74e0299d8c0b1",
       "layouts": [
         [
           "Default",
-          "faf81f87d9debd3787caaeb436976b1554c3b61696f14edf0c905cb8a1ee4163"
+          "048d8e24378ba5ee7a5234bfeaebcdbbab459021e9cf028d5532945a6849cd70"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "e45b2a42572887aad6b8b5dca22ed92c41362dcb25fcfa82b28b3582ad417fc5",
+      "print": "95612edcd103d9661f57494d802246a25c248c4eb763917715a39dda59ec62f3",
       "layouts": [
         [
           "Default",
-          "33054a6d090efac8eebdb2d520e9597a35d0f02966de902b008ccc9abd26f1f3"
+          "6ef65d1c396a610bda34838908e9bd3a9c5b54b0a47f61f841a8a77721d54c10"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "ec6b0d19ff9e73092df04dffb94cfc4f301d002b869bcd1df5fe49e3161336fb"
         ]
       ]
     },
     {
-      "print": "7c83bb170875e472da84f741207ad04cc597960aa30ada4bc77cfde8c9aa190e",
+      "print": "94b318da7d6289faa1d2f6612cbeb1a5feaa96b76db59d790fb2ea3a73b72d90",
       "layouts": [
         [
           "Default",
-          "20b388010094c2bf55e8bb60c9344db7415fbc1e512076c131a0f4825bd950be"
+          "929881caed6844a41d84e3c6535e678b4752ff921f62628eb2e01778b89012fd"
         ],
         [
           "Default Mini",
-          "32f63eec09e2715e71691ace03b7c6e39e73b25cd32f7118367d1495f36abaaf"
+          "5483a83345723dec475e0b2f3491703a94299a850d1f43a2a9f0c2bd80757e9f"
         ]
       ]
     },
     {
-      "print": "1debfe045fd28454a8776d759a94c0c749f609379c7ba1e68f21a3abcdd97f2a",
+      "print": "69f99e8281b5fe563d92055ffe752b8ae31a78b2c66644eac206fffae3879c61",
       "layouts": [
         [
           "Default",
-          "6e06552914bcf2e3e00534b45b4674a749c99bd71bc71ff143360f5666458637"
+          "32cc365408f067ece4f6094eaba2c508eee3f812d479becc5ab888c9a6bd2a4d"
         ],
         [
           "Default Mini",
-          "ee9e9d88de662bf07c8ffc35067b5fb962bd45562371c343bd7310e08d36eaf0"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ]
       ]
     },
     {
-      "print": "07d303a20bfcaac9a4696db1a4d25bf8f5b9537185215c047938c834bccd5808",
+      "print": "5ff9a54146c1dbbe5a668dc0b4b0c170110d38b3546ee702a229fbb62f59c22e",
       "layouts": [
         [
           "Default",
-          "2b5b5bc279f1e5923db755e56873d797c85bedf3409c7d1ef930ec7596351241"
+          "3df54043d16d05af421185446caa4308aaa1d0e35151d9962fb832601e6fdbb8"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ]
       ]
     },
     {
-      "print": "5c75c85c73ce028f904a962c6dac91de8f0ff3fae22ecc0d46bea3d263347609",
+      "print": "d64e6439f94e3b98defea7f1629d2b68589a96ffe90223972bda0b96d5d937ea",
       "layouts": [
         [
           "Default",
-          "afee2a7ab69b92e3975228112d723a3c5fa3bdf61de2e2580ef19832d8287941"
+          "91b3281c0c9008ab97d381b8b57064d85c3fee2b40e65ee3b93885ba5fb8b083"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ]
       ]
     },
     {
-      "print": "0bf4cc051285156f8d369b3e11f838d4c5ba10be15061c6ad2f7b41431300702",
+      "print": "0facc6d3409bdce2d21c7fe318819f1ff19c790d2f28bbac16eb1b40423f1b75",
       "layouts": [
         [
           "Default",
-          "34c6ffec7c304edf598c1a3c4d7eaba13d48dbb66e38c44eae178cefd392a127"
+          "00dc182fbcfdfa1a3fd948568148031c36d38c82448c01f2f9ac47bc0b26575d"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ]
       ]
     },
     {
-      "print": "9e703cd0456c326a76771f51794de674c048bfd49819bdc9a96332e7368226f0",
+      "print": "dcb09896167219ed6fd2d1149546cd16b4f4a7c583a231442926d7c392d14b39",
       "layouts": [
         [
           "Default",
-          "e7e1d78e711695ec72badc29871d07c6cf84c0c3484ccf2f584719f1dd0f5119"
+          "6883760c1c5c58487a9e9aeaa9e0db88bc9b6af59542a0a4607833b6cee461cc"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
-        ]
-      ]
-    },
-    {
-      "print": "bbb6a1f481f92eedde4e800e63c51fe5edff2691498eac7ccc93dc3b2f009946",
-      "layouts": [
-        [
-          "Default",
-          "a93e28e1b978226bb7ec3a6183b68e946b85684bfc170908eddd5283f957996f"
-        ],
-        [
-          "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "929edf95b89c6ca984615bab836341cc6ccd7813633e3dbbec074e6c790381e2"
+          "19a7c3832b49d84d8cf9c5bf074abf89cc9b6a3774c68cdfb16a4b053530e84f"
         ]
       ]
     },
     {
-      "print": "930febb6793f072762967d57875bc7b09c42a6b60ab82d86d5b202aceea783a5",
+      "print": "59a82062eec2b38acdd56b57108cc1bea483bcdb07b8375b2eaac185c885752a",
       "layouts": [
         [
           "Default",
-          "f93ba09743d7c96d8806c0166982f3006b0b347c307ff1f8ae756378e95f7514"
+          "d63693eb60a71d6818a73a1f228dd9ec38d9436936802bc1cde5c8eccfc292cf"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "b6afe9ce4d7884c270579a38b5fa35b5bf6831ca7f3c47c7947f26e7781496db"
+          "2906d1e9b572b5559b2f7661af7ffc1b545c290084e83d9ba5dcbad1ea3dc8a7"
         ]
       ]
     },
     {
-      "print": "c8a0551dce1674e80769d332bc7c5253408308d580109a1f695915c3894d01da",
+      "print": "b585cd86df78ff4db890885dbe92f7e84d6952a57bb2c01923bf497913c76be9",
       "layouts": [
         [
           "Default",
-          "f6bb5c98bc21bbc21d1856614b6f326337a3af995b86130bf5bffcdcc8b984df"
+          "61e510a5c4e68bb838b666541c0473ad2719a4f91d3b98255b46ac42e167c8d4"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "b397af46c3cd4a94d58e71e7dda3beb6b375d7eb161881ac79b2b87fc7717be3"
+          "05a312efcb61ef95ea1cc525ffb822b31b02534e7a72d29e7c1559caf0c3c4fc"
         ]
       ]
     },
     {
-      "print": "715c1eecb7b950b7941949b6382064eba19ce17d693364bf8e34cf58571b7ede",
+      "print": "ac2eda3e03a1c8144f2f6723bf4beff8793eafec08edf0687f85e7f96dd2c5e9",
       "layouts": [
         [
           "Default",
-          "f6bb5c98bc21bbc21d1856614b6f326337a3af995b86130bf5bffcdcc8b984df"
+          "61e510a5c4e68bb838b666541c0473ad2719a4f91d3b98255b46ac42e167c8d4"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "467badb87886962e96b5b16cdd7f3d97f2527f1047802a6da6efe50fae592f89"
+          "bd86ff8ed8882e95abb4a071b130d10d3000c563d28d44e4e0d08bc185dc476b"
         ]
       ]
     },
     {
-      "print": "f686035818e2f08d7faf46c71c4665114b02943b09957900e0fc00e0935b091c",
+      "print": "deee5c20bcffa7b6776bc6d07abf99d7cdfd2814c7aad978ed7f67a2e793a97b",
       "layouts": [
         [
           "Default",
-          "f6bb5c98bc21bbc21d1856614b6f326337a3af995b86130bf5bffcdcc8b984df"
+          "61e510a5c4e68bb838b666541c0473ad2719a4f91d3b98255b46ac42e167c8d4"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "4deeb99e54cc44d7ca14dd8524fe1087d95d0085a9685f8be5a18650efeaa1fa"
+          "54fe52be2e31d31cabad07c5fd1c5228de653b4c27ed5dcd9fec3b1f9cc87ac5"
         ]
       ]
     },
     {
-      "print": "c393c1cc91cc57d076931e2ca9801e751259292afc220dea66f8a526b2fe5f67",
+      "print": "1108a7ff07deb2bd4bd780015abb27d7a4539d7500e3a5dbc948c6a932f84eda",
       "layouts": [
         [
           "Default",
-          "9c059701c644d3fc94f42aaa4b61f1dfa90da4bfc4251c4e20e06e7feb7fdee5"
+          "a3c1bca366b6e4b508104ec6d51520fadb96b24bf288232718c7c9fbe92ebca3"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "4deeb99e54cc44d7ca14dd8524fe1087d95d0085a9685f8be5a18650efeaa1fa"
+          "54fe52be2e31d31cabad07c5fd1c5228de653b4c27ed5dcd9fec3b1f9cc87ac5"
         ]
       ]
     },
     {
-      "print": "ffafd45676180612821209e08e5f0205ecea569497bce8d04039fb4dafbfe603",
+      "print": "3cc43975c9622f74a7aa29b11d512f25d271217c095e4f2437456d9dac44092e",
       "layouts": [
         [
           "Default",
-          "46e8552694ef4c79e5d72c768b8efc289ac33bd1fed993d605f3756fa0c1a599"
+          "6bc8fc4be857802c69d664102313d4633407313c37c76e6f57148467405c94ad"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "4deeb99e54cc44d7ca14dd8524fe1087d95d0085a9685f8be5a18650efeaa1fa"
+          "54fe52be2e31d31cabad07c5fd1c5228de653b4c27ed5dcd9fec3b1f9cc87ac5"
         ]
       ]
     },
     {
-      "print": "adfdd48020ba7ac406f5c306fbe798698d995417cdb36358b355a42d4cbb6b5e",
+      "print": "daf82f4920fd96db210ea49a796bd25097e0877ba3ea0d0f77e4aa096f349e6a",
       "layouts": [
         [
           "Default",
-          "61019b35c164dffd9ce69d2e98b1175e78127ec50656cf730577f269ea51c30e"
+          "16bbe611936a985ea714fb204c8018b8b92260d3cdf17b9a9242c5a0f9e4267d"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "4deeb99e54cc44d7ca14dd8524fe1087d95d0085a9685f8be5a18650efeaa1fa"
+          "54fe52be2e31d31cabad07c5fd1c5228de653b4c27ed5dcd9fec3b1f9cc87ac5"
         ]
       ]
     },
     {
-      "print": "f167d9895f63ca18961bda1af5b3bf34ec340d2d85b856cd805c44710711e3dc",
+      "print": "a832b3f4c9ecfbfa9ab132ee61832b790e20e265218ff7b4a0d1ebc3e1431eb1",
       "layouts": [
         [
           "Default",
-          "d3eadd36c38ce54ecba4e17e0aef2cd65650f6c2f99d8dc27e8315e65551db1a"
+          "7f8a542436d725c9b9ff9fe424d4893d322a0248790c3adce17574f05afcc0bb"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "4deeb99e54cc44d7ca14dd8524fe1087d95d0085a9685f8be5a18650efeaa1fa"
+          "54fe52be2e31d31cabad07c5fd1c5228de653b4c27ed5dcd9fec3b1f9cc87ac5"
         ]
       ]
     },
     {
-      "print": "007ca9923e2f10e64d7e06901620972e752e6f8e25911375bf0d6ee906c3a094",
+      "print": "e4fbc7e29ff1669621f97fa09dbac819e8df1beb509a41c0746c884d24866466",
       "layouts": [
         [
           "Default",
-          "d3eadd36c38ce54ecba4e17e0aef2cd65650f6c2f99d8dc27e8315e65551db1a"
+          "7f8a542436d725c9b9ff9fe424d4893d322a0248790c3adce17574f05afcc0bb"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "ce90da977279d48cde268421feabaa1f9664d02374d41bec5c084036912150db"
+          "d96864b8a0d036880c589422a0c2ea8674ae5d1a0f5c5e3460130be549afb16a"
         ]
       ]
     },
     {
-      "print": "740e02a87eb5f521e118c00f3e76711d2daf7349db5103f383f73be44cd4bf04",
+      "print": "99ba97f0bd895d4c8871c2713be410bb9fe60a40989bc2cb0c6f64a1b5ee7e39",
       "layouts": [
         [
           "Default",
-          "d3eadd36c38ce54ecba4e17e0aef2cd65650f6c2f99d8dc27e8315e65551db1a"
+          "7f8a542436d725c9b9ff9fe424d4893d322a0248790c3adce17574f05afcc0bb"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "d19191270d8febeefd7e6fccb4dfc56dde9df4aaaeec461fd97c84cf83bdbba9"
+          "cb6d6ebdbf3a12bfc0d83cda891bc1ebcb2858192e71702cc9dec61d2371a4d2"
         ]
       ]
     },
     {
-      "print": "5e0ff3658839ae535a19156934a47f2e41f2efa0d04009cefa835a4dda254c1c",
+      "print": "9fce8e487b1fe30f44a85c08bf4decc9d87687886ae38b8080a7c5307a0beaef",
       "layouts": [
         [
           "Default",
-          "d3eadd36c38ce54ecba4e17e0aef2cd65650f6c2f99d8dc27e8315e65551db1a"
+          "7f8a542436d725c9b9ff9fe424d4893d322a0248790c3adce17574f05afcc0bb"
         ],
         [
           "Default Mini",
-          "71c71412ba27c97fdae2de447b44fca1d7b1c685d3ac8fe07008da4acb195425"
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
         ],
         [
           "Cinema",
-          "6783ad149ed29434b5cd0102d41440616d7c76bfe61ed3f2fb7fa4f8d442f789"
+          "0a98965a3858328609b377c509b64970c249f75447db9f5fcb6ad6ce562e3e7d"
         ]
       ]
     }
   ],
   "CaTRoX": [
     {
-      "print": "45fddde3b16a294ab03e5de57a3c15abf553f46caafb80483e95f0e1d3a063b3",
+      "print": "27103ff0c86a2d07c71e86d1f57cd1d01098cbe185f4441417cd7de5e4bc356a",
       "layouts": [
         [
           "CaTRoX",
-          "48f7fe4e56908d0a123fbe3a0faaa1721b6ad5f7baf6acb3dced4774b512d892"
+          "4bbc27073905c45b43431f24c45343b44ae9869a9db64e9b1e4f3b8449a266fe"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/quick_play": "1ccfb23cfbf400939c5b1cf16e1a465aa4174a304e049ead68dc00cc4c57d3a2",
+        "appearance/rating_dots": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "palette_dark/accent": "cf7f61c0e44b8bd2dfd4adf401b5fedd63c471ea9624aafc4ac1a01021aece70",
+        "palette_dark/accent_hover": "46b1ed14f877e143e565c488d6f392620e725f89bdca4a4dba33e30bde0fe3e9",
+        "palette_dark/bg_control": "39ee4851cf524cbecd3c42a3aad8da013bc5f527ddbc0429a12591b96db0bfc3",
+        "palette_dark/bg_control_active": "bffea275c90a20dd8d1f5e26a90c6326d1b5a220f587f9ffae3d9de689981b3f",
+        "palette_dark/bg_control_hover": "5103883dacf9639559ba70135087184441d4c7f4e8c41409c479c70d7031ece2",
+        "palette_dark/bg_elevated": "927bc5400899f38429abde079a355d08bb0f637896a96c588cc93ad2b5829eeb",
+        "palette_dark/bg_input": "2aad831dc01ba15f3843900579d28457fe1701ca4d4844e66607b93ffc00d6a3",
+        "palette_dark/bg_menu": "b2c599ff91f59eb1d6ef0546ad588137cffc3c23730ac053ebc25f4552bc08eb",
+        "palette_dark/bg_menu_hover": "6943015fa9f9f01c1ef24900f7b7875538530e6278a958466274fe91208ecca9",
+        "palette_dark/bg_menubar": "eef33db086180984d0f912d18e945a6cd5196ddd51ec31430d405ba9945186b2",
+        "palette_dark/bg_panel": "927bc5400899f38429abde079a355d08bb0f637896a96c588cc93ad2b5829eeb",
+        "palette_dark/bg_root": "f2410c0871ecec3794c2b095635648c801f898d7a51c1de4bb502de3bb91d1a8",
+        "palette_dark/bg_toolbar": "a77b7057f735e59d8a03e2f5f2eae0860162c05c813d7e681ecc006eccafb6b5",
+        "palette_dark/border": "94c61c77b7a26f865f717c806037f5a7c479cd07d2ea5079b98f79291a30bec1",
+        "palette_dark/border_light": "6943015fa9f9f01c1ef24900f7b7875538530e6278a958466274fe91208ecca9",
+        "palette_dark/gridline": "0d84da33fc21d2d3722ed2cae1e8bb8c3c95f2840b065e40ba43bcba894cf165",
+        "palette_dark/highlight": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text": "184d0213dc9a83bcfeeeb7b78a77d0d593431634240fbf2259ebcdafa1fcc8a3",
+        "palette_dark/text_bright": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_dim": "735c9a8145dfcaf7ad53c401936d3499caec4cf9751d71785a965a8df3e25605",
+        "palette_dark/text_faint": "3de4721ab17201d13f94527556be584511db8153c71d958b8dc595fd542aad31",
+        "palette_dark/text_muted": "1d88dc2b30dd5f1cfac135fcbd2bf2f329509a9ca5e5ebef7ef250f717b01d3a",
+        "palette_dark/text_on_accent": "f568c9ec820424f1d49ee21ed1f0b1efb6bc30f8634d6d217446d9ed5e6489ca",
+        "palette_dark/text_secondary": "ad2e5b6ee2ebe2e9017aa73fa02312ddc144c63703e228a2bf4742853218f0b5",
+        "palette_light/accent": "8b9a5e751521985bc3e6d1403fd58bfe8a5c8bfbbdd83d35607dbb680effccc8",
+        "palette_light/accent_hover": "9f337284ed67ef27b904f029cdb9b5335a1df83fb089be0b45c10e696bf80a7d",
+        "palette_light/bg_control": "abc51014cc34917eba959f3a63ad091c0a2b19f64543e44e03aa995c8201f5cb",
+        "palette_light/bg_control_active": "cee630bca9cb19213cad60a91cb0fd9bb846f51c08ea9ccdeb2a5b785db5f884",
+        "palette_light/bg_control_hover": "f6de91ddb88ed4abe237c22bec02dfe66854d00a51a1c5c1369d92e8b3749ad6",
+        "palette_light/bg_elevated": "86cbc1fc61b81edc0e52b7baa8d0392d771170251e74bf58c8096c7d24238dac",
+        "palette_light/bg_input": "ad93415df6340dd7e69d56aab9fb468df23d9bf40a6d4762a3dcb42488fab18f",
+        "palette_light/bg_menu": "b8d5fa7da11bc488142e98adf9e8ca5107e2784da78b24d1a575f3ce87279128",
+        "palette_light/bg_menu_hover": "8b2d6ef8e29c2498bc373d51a2cf7926d7d5b9cae3cd401f634b8e6ece6a5647",
+        "palette_light/bg_menubar": "af01a9f784d033277b6d6ab155797bc62e73a1fc4dbfea2fcf2ccab58ca23124",
+        "palette_light/bg_panel": "86cbc1fc61b81edc0e52b7baa8d0392d771170251e74bf58c8096c7d24238dac",
+        "palette_light/bg_root": "21d5a315c61260833a5f4c7128fd96cb0ee1a597a65102b752fbc71a91588409",
+        "palette_light/bg_toolbar": "2763d969acf89ad979e46e068d1daf72bbbcca0d5528125823f0f669cab619a8",
+        "palette_light/border": "f37098db5e84f70f368198ac440089a8f2abeb2036d51a2bef8fc7d62d1f1fd0",
+        "palette_light/border_light": "d3069d739b4491272a9abd8c7286f8dec7a76a78689a12331d3325bd96d57e63",
+        "palette_light/gridline": "1c8a44d9e64546e6be758ce685e0a2676f6bfc93d9df8f590b1d1fe2ac255b71",
+        "palette_light/highlight": "b0041a67a380329624ee74f6ba09e3a93c65f2f0fbc9ccf3da191bc4a0be1447",
+        "palette_light/text": "19d18a5fbcc9ecd79854756e4320c06834159a8709b25670ec70fb586c3a5564",
+        "palette_light/text_bright": "f42627b57c4389a716787976107f5ca92c40fb26dda1b466ff99d805b0460f17",
+        "palette_light/text_dim": "5d449aa99e0c700d2b56f87f90171b5b098cc774cceea941f9b8252b9a179359",
+        "palette_light/text_faint": "c640956ee449674531212d2fe29ba92d3ff59d8b61d85dfebc3829013e72b663",
+        "palette_light/text_muted": "d8e97fbeceb9e7ccc8ce2dee02d4ac98f680dfac585bf6a6d8265e225c66f8d4",
+        "palette_light/text_on_accent": "311dcb9714fcd3cf8fdb9495ab6607eefb99d1c20e8cc498a8fe9706df2ae5d2",
+        "palette_light/text_secondary": "100d468d6fcfaeafcd909a92b9f0fc46867ad8df8e81fc3e1246f2d69dcb4e01",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "997756405329ec61199ec73068f806aa981383ae46fd6e13fd8ae22b9858454f"
+      }
+    },
+    {
+      "print": "98a6e481914ce68e1ef011807d4d8e7df9b26ba2d6e75878b5aeca765c0cfcd6",
+      "layouts": [
+        [
+          "CaTRoX",
+          "07931d6474d79e2cc79088796d16164c82b7418ddabf3dff2bef71cb1e523157"
         ]
       ]
     },
     {
-      "print": "458513732f0d3674d1e0814c36fe4e847038832355840e647ceff7afe40b9749",
+      "print": "1dfc48b75e9fe86749fa4ec56dfa562952a4ed6c7fbcd561c439514bd8a0c6d8",
       "layouts": [
         [
           "CaTRoX",
-          "e9ea4a57cba709bc813ea206e57a4d01a2d1e6a496725da9a9ba503e2351b9d2"
+          "ba069e0c8ae2a705336ec78f19aea7283043c35fd4533aab3d39f8561b97a2ff"
         ]
       ]
     },
     {
-      "print": "75f1fd843f4a3bc291310fe81d3452dc697096c8ec231a2a77ab803cd558af82",
+      "print": "c8565df7cc8827916366a5f3d9a6a4f0891952cbda60f1f7e6e65508d12c88a8",
       "layouts": [
         [
           "CaTRoX",
-          "4e01d7f5c2ea7414bb6d2b60ec345cba03660306b4787a8d8f8182f45b371dd1"
+          "95ff3bf041223b0980e5ecb7f2a5cd8b7e81ba580bc418be520ced3a9eea9e78"
+        ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "927bc5400899f38429abde079a355d08bb0f637896a96c588cc93ad2b5829eeb",
+        "palette_light/bg_header": "86cbc1fc61b81edc0e52b7baa8d0392d771170251e74bf58c8096c7d24238dac"
+      }
+    },
+    {
+      "print": "cbc693b432252a6acccb801838fdc79e41ac46ae923ea731c22c8b0f15db9016",
+      "layouts": [
+        [
+          "CaTRoX",
+          "ddbbc2496b6c3d6e1f43a786717fedf60715932a2886a0f336a63fde42bce723"
+        ]
+      ],
+      "parts": {
+        "appearance/slider": "ecb95dd610b050017ae3cc7551f418e3b441755d1ba6bb454dbb8b6fa26e05da"
+      }
+    },
+    {
+      "print": "c4a520524350e1ec0527f537cf6ddbaebbc1f998b46d209d13a02ffdfe121112",
+      "layouts": [
+        [
+          "CaTRoX",
+          "0562600721e3268a7cfcf07ff78fce256e78e31765305c1699f4e3e3435d5d42"
         ]
       ]
     },
     {
-      "print": "3510da8bcbc9b929af80d71de19e3f8a17b560818be133069bdde5006d417771",
+      "print": "58d6d8bfa6876a30373395f0d115365cb175a5afec77106e78a108c0f3b9903e",
       "layouts": [
         [
           "CaTRoX",
-          "829b0350fdaef8b12104f0ead885191f5dfd6a30983a1efce29ab1e4d3f41c66"
+          "138b2d0a5baa8e60fda7d3407df39b8cfe4dc57e5e4eefc7ab2d6bebe667c392"
         ]
       ]
     },
     {
-      "print": "3984ba573909af868e9d144cbb5e05ec9c721adad9e9f83dc6b0f993d2e82547",
+      "print": "aebdec3ed0f3a3b54493ccf7933f0ecfbf4313615eae5f895f745e74a60ec6e1",
       "layouts": [
         [
           "CaTRoX",
-          "0eb7eb82f766de8311f2efa933a6390a8a382d9dcb576617fc4938241410cedf"
+          "bb13b887f5b8bbf2099d9fb694f70e56f78c9c6017ae6d2b4dfdb9f9931a3949"
         ]
       ]
     },
     {
-      "print": "c5813aee541516f463a02084eb1ff8fa436baacd47ba5e00af80361c5b8f53d8",
+      "print": "c55ad967fade53ef31267f37fe7a4482d62bd727680fa1f46c809731359202cc",
       "layouts": [
         [
           "CaTRoX",
-          "b5195cb7d96fb19dacf10ed56e97ac0bdb80321f5c60cd5cdd7302e66960effb"
-        ]
-      ]
-    },
-    {
-      "print": "c8b831a41af3546c28d4d82d777fc3387a69a068a413ee20fdfb02e1a8d686d4",
-      "layouts": [
-        [
-          "CaTRoX",
-          "3b99b372a0de84de9907365967adbc17de20c5330c665e06d69d48c012534173"
-        ]
-      ]
-    },
-    {
-      "print": "2acd3fe382f4c6fc99d436f73ab6cf67ead2251491275ca4b168eb95d9c40c5e",
-      "layouts": [
-        [
-          "CaTRoX",
-          "f00045bfa3aade546ee8ab41860643bbf8ce1ce3718fbabd4edb450366531a55"
-        ]
-      ]
-    },
-    {
-      "print": "e2de40cc5d83d6d19f6bf6b0a0a99b7929a5db0d246406dcca28bc03ff4af2d3",
-      "layouts": [
-        [
-          "CaTRoX",
-          "646d0033161ddc4431378b753c4e03a0e0c373441bb1cabab92ae8deede3f6c6"
+          "697d95447b8dbe5eb99a81b85fa2991c59f1fac1b035f2dacf2e02bad3bbb79f"
         ]
       ]
     }
   ],
   "Critters": [
     {
-      "print": "363f924ca2049ff08fff0a4cffd9465b31234f45777229837800f58b9d793bfb",
+      "print": "2a4694dab161822fe547d01765c73bef24cd7e8c6468d1c66bc66d6e62767749",
       "layouts": [
         [
           "Critters",
-          "35afaa674ac0662007dd321fbc6156de06262eaa5d1199200116b478a02732b1"
+          "8e6e6073b1aef632c3a4d128d91797629c4f8699b65f5a862f6fc51b18acc9f1"
         ],
         [
           "Critters Mini",
-          "ab65cdcea1f8dc257e7b73e5bb7646278f283866cb5bff7fed77c447b4c111b9"
+          "ef1f931de6ffc4bb5e48f3fe4667b8d82acec977de96e59f1e3b4d47dc114430"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/keep_theme": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/quick_play": "5c6ee449c3f6600f0df44b67b446387bafc68768955c16344cf74ed7037597a5",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "mini_layout": "edfbb12d86b920768e5c364e15cb0de28dc11a62d24d9b392391d203dc7b510c",
+        "palette_dark/accent": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/accent_hover": "459578494846b35ab3fb3fb657830cede66c89e010a410b7b22b5c3cae24cd1f",
+        "palette_dark/bg_control": "2c1378acbf10ea318ac4b05e7753211f84b77777a514ce797f0e5e2e96852768",
+        "palette_dark/bg_control_active": "59163f07c7df32c1d123ffdc87fbd4af1b8263925ac5cf6acca5a0192464a4f4",
+        "palette_dark/bg_control_hover": "a97921fb8b8272fe8cfbf61c2b1a82a580316c58f4482cfaf15eb43284ed7bf5",
+        "palette_dark/bg_elevated": "231c1ecef52c1e0ed4093c14ba3f41a59db64023e7f68064d0505d45788fc9e6",
+        "palette_dark/bg_input": "d3f4141c39a7305c6144ef000d00053cc4459f635e3aa9e010aeacc9185a7b89",
+        "palette_dark/bg_menu": "8e8b63c499ccfcd07d1341b0837dcd4785f3a44ef3be6a737893f5c0f4cf26c4",
+        "palette_dark/bg_menu_hover": "73034bfe6a56abdec7447a79b20be8830936b718ba52b208a313d64ec9867c51",
+        "palette_dark/bg_menubar": "1f44f78f4e284189aa7b3a8e57494954b89e7347906f7844b5c8581dce283ca8",
+        "palette_dark/bg_panel": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_root": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_toolbar": "e95f83dd2921c82f737a7c17d914e08c911c5f77c535163df5aab709ef3120d6",
+        "palette_dark/border": "c99f39a4c226ae07d727539452b796c18b5fda5ed5522fdb6b3af3b8ee62c29d",
+        "palette_dark/border_light": "32941bbbd7d9262163c9f1453fbd042f23b192ead35ad8cf70bacbc44a364f2f",
+        "palette_dark/gridline": "a97921fb8b8272fe8cfbf61c2b1a82a580316c58f4482cfaf15eb43284ed7bf5",
+        "palette_dark/highlight": "ef5539c0dcffe4de239341a283b799a5fefceb9bbc74a3ae5bba56e23707661d",
+        "palette_dark/text": "df00dcb07d30b00e30eb63c5d30cc83e350a6a05149484855a91c8a5d2424a83",
+        "palette_dark/text_bright": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_dim": "2cbfbea7700834fad8a0c3cb483fd5855c34926cdc69d12f864876998c86597c",
+        "palette_dark/text_faint": "5c8bffa45fb83f5d665e3540218ca41babcf90f5de505b337365c2dfe1d47870",
+        "palette_dark/text_muted": "7e17daca65399e42da88952b84b9b9ef9fa0dbcc0b8c1b973b11fb326ba639a7",
+        "palette_dark/text_on_accent": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/text_secondary": "fc4c898189c2a9cab31171b803df7cabe3150ad4a402fd0d416914d00f7d6f98",
+        "palette_light/accent": "f568c9ec820424f1d49ee21ed1f0b1efb6bc30f8634d6d217446d9ed5e6489ca",
+        "palette_light/accent_hover": "6943015fa9f9f01c1ef24900f7b7875538530e6278a958466274fe91208ecca9",
+        "palette_light/bg_control": "49cf539add48984108d2737e6cdc490735e7d81b5691cedcd6071c1d2dfb460b",
+        "palette_light/bg_control_active": "4b9145f8794f78114efa88712328b6de587929754da5e53ff4376bbd8cf6559c",
+        "palette_light/bg_control_hover": "603a7906a1fbaf963f7bfe3743b1e2a124f029aae94f238d0178495057b3517c",
+        "palette_light/bg_elevated": "df7d92d21989126aa15bead2706eb7130f9f1dcb0ba75f7df211b4dbdb7fbc32",
+        "palette_light/bg_input": "fe8f0833a7ab10583e79a36a671d3b22eb003bb5b8acf6a72f020b3398707115",
+        "palette_light/bg_menu": "5de0d2cb2e932ea0c12e2a62746e634a44516526ba81d608bfabb00fdc5fc492",
+        "palette_light/bg_menu_hover": "1a73b983abda6d6d7bfbec578175c18523137ecdd4b92636aa50f0e1a22aec8a",
+        "palette_light/bg_menubar": "13086e3df1395be2187823a899dac8bd5c3702dd1d82ba187471a89bb7b1a506",
+        "palette_light/bg_panel": "c0b88340e0d3b595edef1076e759e6e56918179a3f6277f412d7be5e4f72c6c3",
+        "palette_light/bg_root": "c0b88340e0d3b595edef1076e759e6e56918179a3f6277f412d7be5e4f72c6c3",
+        "palette_light/bg_toolbar": "df7d92d21989126aa15bead2706eb7130f9f1dcb0ba75f7df211b4dbdb7fbc32",
+        "palette_light/border": "700e0eb02f598a6aaa81e8c357e63a528343aba2c772b26384177d40c468419b",
+        "palette_light/border_light": "f3052f3ae64952ccdfd62213e7c51cecbf9a61c44063ed7b9386fe9277c347a2",
+        "palette_light/gridline": "a4e69ea44a823ef1964b39e2ea069a6aae832af06437374f9d440bd5c33920c0",
+        "palette_light/highlight": "806f6ecbf08344d4f98e3b792e763fac45d9283411902d83d3ae4cb8868ce5a1",
+        "palette_light/text": "f2410c0871ecec3794c2b095635648c801f898d7a51c1de4bb502de3bb91d1a8",
+        "palette_light/text_bright": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_light/text_dim": "15f34f8f76ab0afbe20738422cd0eb314a6b7c0e60aaec56a050c478f55bd4ad",
+        "palette_light/text_faint": "f70ea73b176dc06c2afa2df2e63ba592ef1ef9bfdfb93d647ca66b3cfc879da5",
+        "palette_light/text_muted": "d3cc1d5037132d7058d2f3b730ded2f143034fe1044a2caf9fc1eb8418ccf48e",
+        "palette_light/text_on_accent": "c0b88340e0d3b595edef1076e759e6e56918179a3f6277f412d7be5e4f72c6c3",
+        "palette_light/text_secondary": "94c61c77b7a26f865f717c806037f5a7c479cd07d2ea5079b98f79291a30bec1",
+        "post_shader": "1803838345295d3d6116c6fa6a6e57b7a0198d7dafb172d1b61fd76d5d212c72",
+        "primary_layout": "f0f70e1628b9ac15880a02039e33629ee88b142713154a2289223b152b0ea014",
+        "shaders/Dither": "b0b70bdd4a3507e5b91385ea162ee23745f6b6afaf2541d09218e07926305074",
+        "shaders/Serpent": "d1c9d959bbd8b5a16377474bb1841a13d1806cd46df82bb275afb4de3721e6c6",
+        "signals/1": "e6984d9c31fd379cc7beda815a1ea37d0a03b0a101253a2e94b8b95eec76e681",
+        "signals/2": "c2c2cf5dd590cbdba9c660cd8adf548194ca6d6b43e16ddc993363646bdd7e53",
+        "signals/3": "8933660dd3629ad5116bb683401abd14cc26a5d7fd7d5465d997a0968f40cf44"
+      }
+    },
+    {
+      "print": "30f43b3235f543f4c4014d2c7400d89d3ba8f39117fc2e8f0175bef7afabaca9",
+      "layouts": [
+        [
+          "Critters",
+          "847732f2980d717045c0fc3ee5400cd2604b09e280f5dd1fb6bff66899fa8951"
+        ],
+        [
+          "Critters Mini",
+          "cd411cafecf4d29c7a2435705b11893587ff576937dc00320a811b7cdc57e9ef"
+        ]
+      ],
+      "parts": {
+        "assets/lace-frame": "ef82d661883cc906692aa67cf85093ecc34c8e0c32197bb2b9100c17d4968adf",
+        "post_shader": "c87f823fec925595f1186d2a04b6cae3223f5b2807d2f811fcaac219686130ad",
+        "shaders/Dither": "371036c730d3f49e0690ad1591ce764dd03530183c552db8256e800aeeb4a475",
+        "shaders/Lace": "8509560d19631216625d2c2c6f11309b0d0c856137ce32429162f00ac146711e",
+        "shaders/Serpent": "",
+        "shaders/Sleeve": "15d5fe8bce65e46f9208804728ee3ca2006c5adfbcd697178815f6e54897d3cf",
+        "shaders/Wall": "007565d6b007accee2bd1b5735ecc40c6bca23ac051a840b94082317915848f0",
+        "signals/1": "2826d4d541ddd42217714098a72be13d5120f945469f24af79c6e47a71bcd117",
+        "signals/3": "473be470edab1a25172981d037a05e882ec94ea236046919a73949b3264316a0",
+        "signals/4": "c23d8d83d3bb4eb232080fe12c8eb2b8de7a31638b4bcaffb4610bb18a1b48bc",
+        "signals/5": "54b74b781282a3239b7e1d3b5d248affbd43d4cf7402b57b43835fe4a956f083"
+      }
+    },
+    {
+      "print": "2eeec3fe80df0153c0b1452eade18aecff5803a80969167769e6f525049566dc",
+      "layouts": [
+        [
+          "Critters",
+          "19c98b08874c133fb209e98a64f79c0401addfe42cbaa0b7a235d864d67cc27e"
+        ],
+        [
+          "Critters Mini",
+          "cd411cafecf4d29c7a2435705b11893587ff576937dc00320a811b7cdc57e9ef"
         ]
       ]
     },
     {
-      "print": "bf470dab1dcc1adde739b1c0ec8d1b87c331319a3f1a13e82e1a5b2c5c083ca1",
+      "print": "1f362eb9835d590f3474cfc4b8bbe5369d99d5c87e80376537cb3ea5dad8d5bf",
       "layouts": [
         [
           "Critters",
-          "5ebf55f978e6d76986c40dd0c120665cb6d7c39b2d0047dd681e4a2fdaebd0d0"
+          "19c98b08874c133fb209e98a64f79c0401addfe42cbaa0b7a235d864d67cc27e"
         ],
         [
           "Critters Mini",
-          "72e655957c203bacf71ad0e8a4dcd3790e212f1731099dfa4acd357e41113036"
+          "cd411cafecf4d29c7a2435705b11893587ff576937dc00320a811b7cdc57e9ef"
+        ]
+      ],
+      "parts": {
+        "shaders/Dither": "33571b1971db6b2d50d7d8c82ba9b41430ac5ebe0be06be2714977d403ef78bf"
+      }
+    },
+    {
+      "print": "248c1e0ea9b84b44aa1961ae0683ac029cce383d12d953b3b7d9a4f3aef9671d",
+      "layouts": [
+        [
+          "Critters",
+          "19c98b08874c133fb209e98a64f79c0401addfe42cbaa0b7a235d864d67cc27e"
+        ],
+        [
+          "Critters Mini",
+          "8922bf01fd9d9104f6d4f66ffb02511d68222cf993ce2299e2f9ab5f10759d8d"
         ]
       ]
     },
     {
-      "print": "4c4701fe7bd9c652e649954d4ccc05d8896ed24fbf387f5a32b1d8bdd630b712",
+      "print": "97689bf0d8111ed5deedf1415888ec0f20b901bb55a46ebb3d564ecfdae13016",
       "layouts": [
         [
           "Critters",
-          "d3fe611dde22015b4dfdce724f09ef5b8540b705469db78c19721be4571f2d59"
+          "ed1ff9fc823816a42e4562e9fdcbd68b3ce2a1d57badbcc4ed64571c06401200"
         ],
         [
           "Critters Mini",
-          "72e655957c203bacf71ad0e8a4dcd3790e212f1731099dfa4acd357e41113036"
+          "8922bf01fd9d9104f6d4f66ffb02511d68222cf993ce2299e2f9ab5f10759d8d"
+        ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "231c1ecef52c1e0ed4093c14ba3f41a59db64023e7f68064d0505d45788fc9e6",
+        "palette_light/bg_header": "df7d92d21989126aa15bead2706eb7130f9f1dcb0ba75f7df211b4dbdb7fbc32"
+      }
+    },
+    {
+      "print": "6072cd3664375e2d2ebc13ea9c37092d4f827b0f3302b028c165cf4ed788ae91",
+      "layouts": [
+        [
+          "Critters",
+          "27112b319d96cd492538a3e8e293e96474107a6511f10268ae045e17ac3c7e94"
+        ],
+        [
+          "Critters Mini",
+          "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
         ]
       ]
     },
     {
-      "print": "3fd61a1fb1dba904ece62368c8f86bb579d6d96425180d2ce49ce630038bd81c",
+      "print": "4b5614683e63be5caa5a1c03b012b01ffc0839820332c70d0c88aeab2202ae9d",
       "layouts": [
         [
           "Critters",
-          "d3fe611dde22015b4dfdce724f09ef5b8540b705469db78c19721be4571f2d59"
+          "27112b319d96cd492538a3e8e293e96474107a6511f10268ae045e17ac3c7e94"
         ],
         [
           "Critters Mini",
-          "cb35c6f92fc1a5d15492b7fd6e4baf635597bd62e64cf2d80f4f58cb332a2117"
+          "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
         ]
-      ]
+      ],
+      "parts": {
+        "assets/frame": "7ba0ac7ccaba4b630c1740f733e19f4055352331628619bbff7e70be2dfb18d1",
+        "assets/lace-frame": "",
+        "shaders/Lace": "1fbf66d6b01c842df3d7bbdab27ab1448ec774fd14ff29fa80b4ba1927a9dac5"
+      }
     },
     {
-      "print": "1f26978d913a1f1a96e9ae5f206833ba5f98a06b01aab5552064344095be3471",
+      "print": "694d7df3f2eeb0b614932099fce197b3d77d2674a69eb63d26c110131aae81d3",
       "layouts": [
         [
           "Critters",
-          "32bc78f6d6ad77dc81a584cea0b33ea08b69cbbb3114d73591388e93a1c9710d"
+          "1376cf57ef61b7614e8c98634e3cfe800dedf94edc811d6d22e1fa612fb4c2e4"
         ],
         [
           "Critters Mini",
-          "cb35c6f92fc1a5d15492b7fd6e4baf635597bd62e64cf2d80f4f58cb332a2117"
-        ]
-      ]
-    },
-    {
-      "print": "456c0ea1805cf90b05355894762dabf5640b7e69b7b55dd13e74a7bf6c13f97a",
-      "layouts": [
-        [
-          "Critters",
-          "091da1b6599961054a37c9415752cb266429f7e4cdc49bb47166fbfa81db2563"
-        ],
-        [
-          "Critters Mini",
-          "6303435df4f6efc420318428ba8ef21ecef70fc7f202fe4782dc94a19f597bfb"
-        ]
-      ]
-    },
-    {
-      "print": "70e8d8bc7ccc629ce47a20b8434f82c94f31c532065bf22beed373c46103c509",
-      "layouts": [
-        [
-          "Critters",
-          "c99b9aa65b5cf09bb6dc0e4e252810b8b053ddbc52aa2dced8403a4f23204deb"
-        ],
-        [
-          "Critters Mini",
-          "6303435df4f6efc420318428ba8ef21ecef70fc7f202fe4782dc94a19f597bfb"
+          "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
         ]
       ]
     }
   ],
   "Diffuse": [
     {
-      "print": "86d195ac55f3517c52e8ce95d4a5ff64ab1aaafc9d02249355f2ae8571d6b9e3",
+      "print": "ce4eee43cd4d926a25d7ecc771a588d4fb477ea575c2ee1ce449e24a4a409062",
       "layouts": [
         [
           "Diffuse",
-          "b1d24fa814195b713e3aa0801267c94cf9e27d3d6a040593e93e71fb42b82367"
+          "51023fe3d4804a2f0357d20e76f649bc9e55c6bb27bd2e922d4be3c3afefcbdd"
         ]
-      ]
+      ],
+      "parts": {
+        "appearance/art_theming": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_all_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/quick_play": "095c52bf4aafa23787346de11c3e030bbdd4b337c7ad6424555acebde9484625",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "8aed642bf5118b9d3c859bd4be35ecac75b6e873cce34e7b6f554b06f75550d7",
+        "backdrop_shader": "89f0fae19953445fbdca14f3feb34dc316c20a06e3a35f00a7e6b86cecfb6bca",
+        "palette_dark/accent": "09931bbf980aaf14cf3115178cb6cff3e72cf363f70ad24f71b3034679776352",
+        "palette_dark/accent_hover": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/bg_control": "8d764936c19593c1b6613dccb0f48c87f1c45f86dafb0603844f44d5923f32ea",
+        "palette_dark/bg_control_active": "b7fe4f562a8a99098b9387d5c6e925f2b5304fdd433f0635983a6577b76f0b0b",
+        "palette_dark/bg_control_hover": "90729442de31220eba38323841dd9082044a979e808c76df1b0aeec93db05fc2",
+        "palette_dark/bg_elevated": "129e41feeff4b4fe2f4256b706c20087df294faf6974082a24463e1ea9b720c4",
+        "palette_dark/bg_header": "f27d620dc4b40c40e85e0b2921726d1b02946b7050ddcb9327833ca3b04707dc",
+        "palette_dark/bg_input": "f4d09ebe4aff46769df1b6691c2a6f3a0f501b80b1569575c06eae4776dca040",
+        "palette_dark/bg_menu": "f1afe0d08a1caee58c249fb44926af5607025b22467846cd95ed4bb24e3e462d",
+        "palette_dark/bg_menu_hover": "10b9da5756cef736e409be262335d20dddef45ba8a60938a73c6027b23de4e01",
+        "palette_dark/bg_menubar": "2d0eecd20d94352c52a3afcad9680628c2f23eb6cd12d7e31d3e249c21bd8718",
+        "palette_dark/bg_panel": "243a08ca6a7fba8d68ab00396b63cfa343ceb10f59ed4da3697f2f47dce4c211",
+        "palette_dark/bg_root": "f27d620dc4b40c40e85e0b2921726d1b02946b7050ddcb9327833ca3b04707dc",
+        "palette_dark/bg_toolbar": "2d0eecd20d94352c52a3afcad9680628c2f23eb6cd12d7e31d3e249c21bd8718",
+        "palette_dark/border": "cf22623656bb7c4bdf278785375edc85570cead42f37836047d2020cb5054ed5",
+        "palette_dark/border_light": "c552d39ba8911338fd2ea0b5e528b1e34cb832d91d3baacd18b93a2bc1a42ea3",
+        "palette_dark/gridline": "a85b9365e8dd52c52a6e19c732321f587a6bf1164766d5fe20e1278e361b4765",
+        "palette_dark/highlight": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text": "58c88c76959ab37bb20f71c49cb1ffc6b19ef0412f2eb3d06cd85ec319d28791",
+        "palette_dark/text_bright": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_dim": "2fd8a68a655408d35ebb5a42576a837f37cad0b093b9b221a23ddc1fe2292a90",
+        "palette_dark/text_faint": "abd430bc241cb55db6a410c743297d16785dae8f0741371a4050129e2ee06f91",
+        "palette_dark/text_muted": "fd3c1e6f4a625a4e3255f2b88b87434b6a6e587a9014e0f16257ce939feb31e1",
+        "palette_dark/text_on_accent": "f27d620dc4b40c40e85e0b2921726d1b02946b7050ddcb9327833ca3b04707dc",
+        "palette_dark/text_secondary": "a32dc0d172beda244f83ccc9410ab8fd890af6bca11c481b6a144925f0b621f2",
+        "palette_light/accent": "27f82a5bb7c1f27354467d4c797afff95070af43b0b294433a4ac40e37f90590",
+        "palette_light/accent_hover": "7d7c0e454d3b88da91a739d91e809f9afb5f91ae2bb86452e7b5245500e1bff8",
+        "palette_light/bg_control": "ea2ad9cef04d218fd4cc67b699e4bb44da0115ef27100eeb74154999fe059d0f",
+        "palette_light/bg_control_active": "1c8b05a2a0f1894b84dc2b8a6a5c0e9e44cb42e3457a6f74e46f5b25546b466b",
+        "palette_light/bg_control_hover": "7b1afa8131f84f0e8cf78ce10e7b61b43511e17cd5bc2a17a6f5ab7a6fa41e89",
+        "palette_light/bg_elevated": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_header": "a58b790a4c75d0641c70ed1e57f002136d0105aff8d75ef3ab10845954d811a2",
+        "palette_light/bg_input": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_menu": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_menu_hover": "a2a10548fba8edf44778b572d746d794822c9d0d0ff6cb867b55ee6cf6ee58c1",
+        "palette_light/bg_menubar": "114c65458119761b483d5cc118e2b8d4f380280d0e318a89a912c5e920f17aff",
+        "palette_light/bg_panel": "dfc311975df4db75805850fbb12df6652c85990f48fb1b289196900bc59adaf1",
+        "palette_light/bg_root": "a58b790a4c75d0641c70ed1e57f002136d0105aff8d75ef3ab10845954d811a2",
+        "palette_light/bg_toolbar": "361df1f939458d6ab0c2bc87b142500a07b320e259eae61f0e35a0d72b7a38a7",
+        "palette_light/border": "8608e71c4abda5f41404218f0cd5bb48746af86483d6a7995603724b3d0e8b22",
+        "palette_light/border_light": "cb159de0fde4977e767cd271c2b7fab43059974b522e6a22e4a6ff7b97f3755a",
+        "palette_light/gridline": "70d64388e85ace8eb1631179245e5d96d857cb3a0681ee18d1f1235ad617bab2",
+        "palette_light/highlight": "6f56e4de185a909c7004e29bfa1260b13a2483061255587c78a12846074cd8ed",
+        "palette_light/text": "44b34cbdd6649ab1f7738155ec4dcde95deca666871dd4888959290d6434603b",
+        "palette_light/text_bright": "1cfd78a72cc253d07b928d99a003c58132175173762343a30b676fb5d485404f",
+        "palette_light/text_dim": "1d572d63ed9e2d6f6855c9c5c7516183b6ff9e61e0ffd6ff1c1a230883fcaedf",
+        "palette_light/text_faint": "ac2ccd37e972dbbc439789a6ac8a68a4c2db45c306e970aa909d582e6d13c30f",
+        "palette_light/text_muted": "574825d3d862860b31304a9701be32c1dd6f2aa62accac9f9bfab9d798951669",
+        "palette_light/text_on_accent": "56ccfb9e55de4ccefecba6ab16e6259b4c2f1062242a76e8046defab021c6ac8",
+        "palette_light/text_secondary": "8496ec3ab776ca2501f3455fe39331c813a8b59debedf8acfec63000c0698c7f",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "95fb3b85b9d6ac89bab2b79774321fbe617471d8bcf9d91be2fa735da69b6295",
+        "shaders/Glass": "d8553478727d0ce7c392c5de4c30ee9b0c5e3a9b128263c4933695e3ab94b3db",
+        "shaders/Glass Slab": "8eda6facf8d015664c863e92f3ea9e29ccb10cadad7660fa9c6aaf0217afa834",
+        "signals/2": "67a911d1d279348ff7c1b9910ff0efca060d0f28d9ac86011878cdaad8fa57b4",
+        "signals/3": "4c7d4d0e19c22a7f1125b62f3a1ec100d72ff15c0001d75d4007fa6158c22d41"
+      }
     },
     {
-      "print": "953aed29f908597f8028857e3101746c256d043f14c10234004ff2a218a4d700",
+      "print": "af2cc8dd8d3b2a4ba82ddc22c3f2ec1d6dc10ccb2e093718c612069803fd8776",
       "layouts": [
         [
           "Diffuse",
-          "990e1605a1a93f22137518b6e312f75430a0ccd2bfa268c3f1f5da1ec9b97f3b"
+          "9722589f11965fdcba862f5070a31679e3d520c3317c66b81c82a970ee72e879"
         ]
       ]
     }
   ],
   "Foobar": [
     {
-      "print": "490975c62b488d3ab28ec052a67f487c4eb647dad96981be729d53915c23ae14",
+      "print": "54fa309f990de2e0afd1517fa58ae7798846f1f9de00b3453fc9e08e6497dd3a",
       "layouts": [
         [
           "Foobar",
-          "96f690472f9013409bcdc7fa5f736d56e96ac2a2095798737d72e3ea32fb0b94"
+          "a78fd613475f6e27dee6fea7c41aaeb16a5174dc311dc879f475e9d92607019f"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/quick_play": "1ccfb23cfbf400939c5b1cf16e1a465aa4174a304e049ead68dc00cc4c57d3a2",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "6e28607f26232ca440fab5e4a54a270018f3e95e3c18ed8f6aaaecf578cfa258"
+      }
+    },
+    {
+      "print": "c1e2d4b9b89bb335b75bcb5ef4e75d83897c868f1caa50ce7a4c90feb3a7a518",
+      "layouts": [
+        [
+          "Foobar",
+          "a78fd613475f6e27dee6fea7c41aaeb16a5174dc311dc879f475e9d92607019f"
+        ]
+      ],
+      "parts": {
+        "palette_light/accent": "8984576193e4c13efdd1712107dda053cf0ff7c2c2d0cb6b0ba54c3f6da8280c",
+        "palette_light/accent_hover": "1d07846ad97e6a48f9d97eb6454893caab8b621c3fbeffd4c260e555b47080cd",
+        "palette_light/bg_control": "7a10d4b6578cf24a18a6a5182e858d6fb913c7966184783ae8e9dcb0c21e6a65",
+        "palette_light/bg_control_active": "8fb5687e325eee87ffce0ab5afecd5e6bf76440d0d06f654d6f74d7b3ceb382e",
+        "palette_light/bg_control_hover": "bf3a694379d4c03e1c0585de7d55e51c695d439cba45668ee5249d3cae484445",
+        "palette_light/bg_elevated": "35676c4533a09f56b9547b6851abe3376367fe9cf87570be7c72f47119761700",
+        "palette_light/bg_input": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_menu": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_menu_hover": "7111ed22a04c2cbe437178b2bb440d243281fc9568680179c2c7c604e8468b41",
+        "palette_light/bg_menubar": "c1aa0e14e53dfa51bc7537e123854fb65eed516f4eb61ce96058df2cddb492d3",
+        "palette_light/bg_panel": "8d49a7991d4b26066378c8ba03ad04f481a87e9874813c5523b8823e48379544",
+        "palette_light/bg_root": "ef5539c0dcffe4de239341a283b799a5fefceb9bbc74a3ae5bba56e23707661d",
+        "palette_light/bg_toolbar": "e3c6c6f878fc0b60416c0c22920921d751ace7ba48b6684bac597eaed30368a4",
+        "palette_light/border": "5802f5cf3ee90558ce561ee160d61c2f8246e5ca3e8eeaaff45abd62649d4505",
+        "palette_light/border_light": "e02aabbd8848fa394682154aa538b42524a73e5bbd14dd68ff472c8d7ada97da",
+        "palette_light/gridline": "2d11181b873a0694967e4b3ac3d3f2024cad0dc9c1df993448b2245de90982ea",
+        "palette_light/highlight": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/text": "f66526b20a1e66b9037e3c4f4891724970ab80fab5fbefbcba5228ac2a457170",
+        "palette_light/text_bright": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_light/text_dim": "7636ec5f726ec6ed79a965a0aa55bfbd77735df79ba83606b321603f8896bf58",
+        "palette_light/text_faint": "d770236b9679705c24367861bf05935f640e14c1d1457d01a04a9898fa59e061",
+        "palette_light/text_muted": "2f49fb2d72c89614640fc00961baba1c9f9ccfc399bb59e0bf83ce70f8bb5283",
+        "palette_light/text_on_accent": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/text_secondary": "28286da5bd23ef67c1fc80252cb28f8855806d08d6fea3d5ca2ba55929081acc"
+      }
+    },
+    {
+      "print": "d20853a92aa6eae6a2cd073a87b5293bf43ab9d9449274571c0577f4caeaf9a7",
+      "layouts": [
+        [
+          "Foobar",
+          "ac16c0188f19b09e0faa4d58ebb45c58ceb1aa05275cc677ec7728235fe60814"
+        ]
+      ],
+      "parts": {
+        "palette_dark/accent": "17e0069f6da3dae062df9c8333e4501cdebbc9ead8b9464e06e0138e127cd67e",
+        "palette_dark/accent_hover": "24af08b55495b91de49484abce10d826d1bc013ae62db6e8ae2f033b2ecd6cd2",
+        "palette_dark/bg_control": "94c61c77b7a26f865f717c806037f5a7c479cd07d2ea5079b98f79291a30bec1",
+        "palette_dark/bg_control_active": "4e918ea75f42cec07e6876c8bcd38c8b0380130fa8bc36d9942b1cea3e7ee289",
+        "palette_dark/bg_control_hover": "0f9a8b7dfabb7d9ff088ce07cae5995d00db9081091860465b87da698c785a88",
+        "palette_dark/bg_elevated": "688533ae044d4f3036e24efae7a3a6ff35f797d55e60062fb43785aa62acc92c",
+        "palette_dark/bg_input": "a97921fb8b8272fe8cfbf61c2b1a82a580316c58f4482cfaf15eb43284ed7bf5",
+        "palette_dark/bg_menu": "b2c599ff91f59eb1d6ef0546ad588137cffc3c23730ac053ebc25f4552bc08eb",
+        "palette_dark/bg_menu_hover": "cbc0d71da27479dc1f2194e2c13d4046d61b8b3d17e2ede803269389c770d393",
+        "palette_dark/bg_menubar": "a97921fb8b8272fe8cfbf61c2b1a82a580316c58f4482cfaf15eb43284ed7bf5",
+        "palette_dark/bg_panel": "73034bfe6a56abdec7447a79b20be8830936b718ba52b208a313d64ec9867c51",
+        "palette_dark/bg_root": "e62359c14859a573190d8462ea1a43594f858dddfe8d8508e8e92a65a14ca5ba",
+        "palette_dark/bg_toolbar": "2a2ed02083a4a117edab83613d1276c93002fe010fa4840ae2e7691653cbbc2f",
+        "palette_dark/border": "32941bbbd7d9262163c9f1453fbd042f23b192ead35ad8cf70bacbc44a364f2f",
+        "palette_dark/border_light": "8432abdf2a6eefa9ceaa53b18e8903897a74eb4202c0516c9e11a8c348277b36",
+        "palette_dark/gridline": "9aeb54daf4332946d12d5738d6f81a441baf94b535e2d64d672418b13035821e",
+        "palette_dark/highlight": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text": "6ad21aa8d74b47721f695bb0bbfe470196bc6eeaf1f18b60f63e1664ecca959e",
+        "palette_dark/text_bright": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_dim": "6160b6122e9fb7251f681bd7df55e80a4cec0775eefb68966fa748f9e8b5b1bc",
+        "palette_dark/text_faint": "d5594b97ed93474a88b2aac53829fcde94cea04c0742e9d171ff86fd9b3037f0",
+        "palette_dark/text_muted": "9019ec971dccd0c60f366b05341a56453388406bb977e0dfa6a5fe073a70c1e1",
+        "palette_dark/text_on_accent": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_secondary": "c686094c54d8009cb3a3b08e2d348973d22934c89df2803a9a274141e7f08c26"
+      }
+    },
+    {
+      "print": "3aad3d00454bc30d9a62ae28ba8e27ac926506dd3dd0b3c0814b0ae27b722afc",
+      "layouts": [
+        [
+          "Foobar",
+          "4eaa7ebaa3b1f22cfa98f4d7a9dafa11d353669aaef96735f5d89f409f373c1e"
         ]
       ]
     },
     {
-      "print": "abaf8ac40d849d848eb7b7d98b70fcf3dbb0ac82283e5e0ae8160bdd3c2fccc5",
+      "print": "6322a7e158922c12f9513c54b583ecbfb24428714831c919f4237c1c61ce2e98",
       "layouts": [
         [
           "Foobar",
-          "4dcbb11fd10cc147c9dae65b74fe72dbc95ff121d5b7c371277fbc0c1050efb0"
+          "9e4057ec08470f1219c9115078bc18fb692a15c8f9c71359d3f39675834a8da1"
         ]
       ]
     },
     {
-      "print": "1626c64d66c9f16f1df8203793fc2777bf6a765ef896bf34ba9ca59e1afc4f9f",
+      "print": "daa467ce286a5113cbf4587111c9c9c85bcc4193baa5d904ec5b68446ff55076",
       "layouts": [
         [
           "Foobar",
-          "ff3ebb2c786ac3375b8c8e84e8d1a853279670dfe591b0c5cb632c3bcdc3d7bd"
+          "68eba161007036ae844e5abc28721c905e1b82eadcd59cf056ecf2d5f4c93787"
         ]
-      ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "688533ae044d4f3036e24efae7a3a6ff35f797d55e60062fb43785aa62acc92c",
+        "palette_light/bg_header": "35676c4533a09f56b9547b6851abe3376367fe9cf87570be7c72f47119761700"
+      }
     },
     {
-      "print": "60a2136df8c8880b4593a8d48189fb3d3b060281cefcdc22dc9a9ac9c4ec08c7",
+      "print": "8e875099873c065c7bd6f1651b24b46d16440adaabd9726b35286276a0ef4244",
       "layouts": [
         [
           "Foobar",
-          "cc1045c574db22eeaaf28b128da8130d2af71c595c2ee819fc88a59b578d9b79"
+          "b1812539076368cffde246e5a80d92944dae8d0c7ab1dfbc4d7ae45876e82360"
         ]
-      ]
+      ],
+      "parts": {
+        "appearance/slider": "5ed62c888be308e98e9a105375c2e952bc2a767c07717fc75384fce0d42bce59"
+      }
     },
     {
-      "print": "3eb5d15886cb8b309be4588589617d5efec3578b0ca3c48ec026f66d4ce16982",
+      "print": "19ebac899240efa4f78221f8c81ea88243af2c0abcc0e15a68befe76eb4d7d6c",
       "layouts": [
         [
           "Foobar",
-          "e176f34c679a2a9cdf254d844dd0ab0fc68eaf2a5954e4f3f1305bb8e2f480ab"
-        ]
-      ]
-    },
-    {
-      "print": "404855107835189f49c3a0e6d8fa463086a41f176925fd84b34648b7c14d89f6",
-      "layouts": [
-        [
-          "Foobar",
-          "e4486938530cb8dd6612a25e389cc2004948dad43f00ee42edaba07dc05c9a18"
-        ]
-      ]
-    },
-    {
-      "print": "d80cd8eacda23693c065b87528bce9ae1b026042592b37643018b5f617809c59",
-      "layouts": [
-        [
-          "Foobar",
-          "78c3b515d5f726fb332600f60fefc47ab958a8c3b216d9ccc9a7d7fbc297dcc5"
+          "2b7b9df29b1c6593e8c682383e2482229ab774d51b509e1057ce701966cb6e5f"
         ]
       ]
     }
   ],
   "Llama (WinAmp)": [
     {
-      "print": "e876ac3c3d6c12545104d33946e56ca0c4230a9ab4d19f5b2156ab8279e78e37",
+      "print": "4d39f27cd25db38102b55611d0941d054b157de915a1f22e1fcb57d7cededc0f",
       "layouts": [
         [
           "Llama",
-          "f6f77b097341ed6ec6b30f077af2bbcbe2ee174e962fa20f6cee4864a78fa5a9"
+          "9746bf7d2b739e2593019a02a47cf91078b031909caa0bda779b0b3ac91f6dc9"
         ],
         [
           "Llama Shade",
-          "e8e1f016ee4b6ecd92b603b22e233536ab37f23f315863dc9eec35a8148d70ea"
+          "dc4e51ce1fbeab7eec88873c2c035242c7fda4d60b5e3cf1d3d9c9691f1bd4e1"
+        ]
+      ],
+      "parts": {
+        "appearance/app_font": "91720c94ae2a4b086a992892d83692cc4b8fcfe504538a31b2b4c99f730391d1",
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/quick_play": "1ccfb23cfbf400939c5b1cf16e1a465aa4174a304e049ead68dc00cc4c57d3a2",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "mini_layout": "07b5fd38e3356af5cbc98525325f420bba06cadc6550999a1bd6b6196daed02b",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "7d83c0f7a74b149e38d7f8863a89bedbdad643aec49062bcc4467853f10b5f1b"
+      }
+    },
+    {
+      "print": "ac7d1a15d08b96124862cc4c0203736329900c148124a94114d43bd6c2aa33b3",
+      "layouts": [
+        [
+          "Llama",
+          "9746bf7d2b739e2593019a02a47cf91078b031909caa0bda779b0b3ac91f6dc9"
+        ],
+        [
+          "Llama Shade",
+          "dc4e51ce1fbeab7eec88873c2c035242c7fda4d60b5e3cf1d3d9c9691f1bd4e1"
+        ]
+      ],
+      "parts": {
+        "appearance/keep_theme": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "palette_dark/accent": "069b2d173d92286ea92f691377123d0ed02f4f097d312ab0a1cf2a803679a611",
+        "palette_dark/accent_hover": "9a83c05d406d160c21adc550573f5c8988948b3ae7a747b35a5c0a310a308df8",
+        "palette_dark/bg_control": "c93d62d4dcdab67ec2ef1218c641b2145dad40131907d25dc2cf67cc36e997c4",
+        "palette_dark/bg_control_active": "c6f688e4c4ff51c8a6a1159ef1bada6e3fa765e962aee781fe119aaa7effdba6",
+        "palette_dark/bg_control_hover": "001e3f53c5797298c4866ee35ce9dc78e909e17c54bef17048af80d0d995429d",
+        "palette_dark/bg_elevated": "3777bcfe97b97610152ebd32f7d43b091d20784486763abe8dcb6794d4364c4d",
+        "palette_dark/bg_input": "d03234fa24e2c312cd915b27a280d85317f30f51a4da89ea2d8d0568d41fc02d",
+        "palette_dark/bg_menu": "74dce820344fce55ae8906653a1651ca856bcbcd8ef0e0b39b34af0a5d8000d3",
+        "palette_dark/bg_menu_hover": "7d6ff3d975b725c6b80903d7dca228341b3668e51b2baf0abb5b726ad04fe2fa",
+        "palette_dark/bg_menubar": "8b9ff330c79a4bfd34fb30c4bf6b8d140795bdbe37f320f27abc192dffc426eb",
+        "palette_dark/bg_panel": "b3adac80738cc4929b04ec9dadc01670c6c271abbca8f3eb3034fc7159c89267",
+        "palette_dark/bg_root": "31ac00e7965a9ff0e000cfac3dae02daa037ca6f24a446c892313ca2727b328f",
+        "palette_dark/bg_toolbar": "f10bd3f4a856a9b7fa137063a9fe91fd2a736c6d1e9200a70d5bd2f586fd1192",
+        "palette_dark/border": "8fa2ff8cc30ccb5912457f5c1d1cc50ab6a062f2f81be4724647721d5549373b",
+        "palette_dark/border_light": "363c7b7c92ae847fc25693400257989271d3b97df8878fc2807c15401aba962b",
+        "palette_dark/gridline": "5750756110a49e4ba91576e33abac7592b3ab1737a4439fac6bef37f083fa5f3",
+        "palette_dark/highlight": "1059e7cb942b282ebab5466d1dbae9fbb298f844f069425054646750bebf8eb2",
+        "palette_dark/text": "069b2d173d92286ea92f691377123d0ed02f4f097d312ab0a1cf2a803679a611",
+        "palette_dark/text_bright": "b585fdc363dcca1d3ee642f1d71060a0d7f1a46711eeb460efc0209eb22ba441",
+        "palette_dark/text_dim": "8c38d5487d917b9dbd0402d87177197002c2ea65c1d32b81962f2862bd2e4f76",
+        "palette_dark/text_faint": "a7917fc46047919b1ddf7bc4ae8ae86ed1c2022c3d9c13414887e98c747639e4",
+        "palette_dark/text_muted": "73c0eef9eb67eda3b634d8291e2733c3fc21e46393f80e00fa29e02eea488cbd",
+        "palette_dark/text_on_accent": "685fe777a48d05d44a8f478b640021e5498f3de11e6b8db2f66dc7b79cc73d50",
+        "palette_dark/text_secondary": "21845905cb6a6e775f6631cb5ec0d374b3458bf349e111995058ad60e741e761"
+      }
+    },
+    {
+      "print": "0ec865d803d8dda7eb9cdd92079c4f87fb67852e564c4e895e3043b788c80e50",
+      "layouts": [
+        [
+          "Llama",
+          "7d915d06b5a6dabf91223587430399725088ca4c99c1fe9b92d834f7cf13e02c"
+        ],
+        [
+          "Llama Shade",
+          "dd834b9d710032b8c4e3430aa9180e3f1d121b5c07127fa97c1c75220375c392"
+        ]
+      ],
+      "parts": {
+        "palette_light/accent": "cb1f20742f7aa54e5fb11213dc8f46cb3292dc4f90f99d9189a52ea523cf01a9",
+        "palette_light/accent_hover": "4f70eeae7f2e22fb524db0b0fa64cd83e3ba62b89d946658dc0e605f4f62c801",
+        "palette_light/bg_control": "4447f8639bfce85b4c4d78dcc4c31711924278e365ae77299c924de14bdb4440",
+        "palette_light/bg_control_active": "775f7701af4d1442532c8b77c8056454512c9ff2b1747de3f6729d54b4afbc4f",
+        "palette_light/bg_control_hover": "bb571a3f6a5a8d81f4955be3da29b05c18228c40b291595598c175d2de40a53e",
+        "palette_light/bg_elevated": "2923e8f4e02aef7c1555ce2271a1fd8649b645b92a5a068b226923e874eca5af",
+        "palette_light/bg_input": "9ec9e5cfc8b0b12693b5abae5b2e6f865946cd6530a947778707b12638aa1742",
+        "palette_light/bg_menu": "356e9afe8706f2a7fad47fdaa8f580504a54c6700e435e03070466be0bbc28a0",
+        "palette_light/bg_menu_hover": "07fc73c06d1f3e20f4a1bab488f99f7b4b7f6c74c5e8239dd135ca7090d4af54",
+        "palette_light/bg_menubar": "71be61c2d7b668e764e0510a5108b87feedd99955dcf25570ce041ad56b66b35",
+        "palette_light/bg_panel": "91646c0e7684db9bedc3d3c3240036ecb12956c05a1139b28d33fffc1a45f0a0",
+        "palette_light/bg_root": "e44c9af21a214d1971649e4057b4ffa9cc524114513137b747f5b8923cfc3677",
+        "palette_light/bg_toolbar": "86cec0e3862171e6e2e04f044b344ac81eeeecf80a28f4f6a595660c6f73b58b",
+        "palette_light/border": "9b80d26bb680135d0e819d84083517aee1a032e81a39336436eb7cae21f3e680",
+        "palette_light/border_light": "6ddc6e199b07d93a5d4490607530b908e60f153acf0b5ff91ba725e0b23d73f4",
+        "palette_light/gridline": "6dc2d8872a339f4b693f0e67d3501a6e4a868ab29b98532d7d6979ddb04d1770",
+        "palette_light/highlight": "1059e7cb942b282ebab5466d1dbae9fbb298f844f069425054646750bebf8eb2",
+        "palette_light/text": "b94b2a20b89cb6e9f81999c5183ea33b13cce4ea2f051484daf6a239cfb1c9c0",
+        "palette_light/text_bright": "03076ed961e54dd32c988ad10994211026222bdcaa4b2415ecf1fe5308cd4890",
+        "palette_light/text_dim": "a4e1af54ea632664fcd2ade4f544d09e1e60bef1742bb4cdca94804399036586",
+        "palette_light/text_faint": "959df24cfec93542909931dddc2f067c0772034dd729d43be96cc94213826218",
+        "palette_light/text_muted": "502528c19e5a07f5f21436f1872c0d97612e742a5f5345b2cabf60295ea12351",
+        "palette_light/text_on_accent": "2d6cf3c6912faf1ac65eb57e78c43dab45e549ce588ad80d89fe2d1679b14970",
+        "palette_light/text_secondary": "d4c3dd7db479acb35f78202ae59d6bc526726a5ecdf71a6845f031e0d92fb2a4"
+      }
+    },
+    {
+      "print": "1285adcb7723b9696dbd2ada97f7b677143bb3c490e40386d203a4aa4f934cc4",
+      "layouts": [
+        [
+          "Llama",
+          "f26250aa01c0e2b4df419b34ba958c3d20ffeb988ccfb3f1650ca562f6251bb5"
+        ],
+        [
+          "Llama Shade",
+          "21ac881e79edb9f7bb70b9295ab0beac0fd3e0566d9b459512664a0db6547382"
         ]
       ]
     },
     {
-      "print": "b3b2c0fd0f6101f699505e396a4442793b068704d9d6abe4ad60e0675fd2ef75",
+      "print": "176a7507fecf59eb419c00789bdaa583b78de64f958a2b28ac1cb440a160877c",
       "layouts": [
         [
           "Llama",
-          "7b7e5dfb5cd49c2abb8cbca4b0e472c04ee4bba129bffc1b13590aaa9f960adc"
+          "08fcf344b1d0f7b899c1bdab59b095eabb2271f6eb3baff45cf31c49d9c55489"
         ],
         [
           "Llama Shade",
-          "8a4e2fab40a0996e8d55ba627aab0db04a78787b0aa06a5ce5b5eb7115feaba7"
+          "0ef85a3ec03cb1d5036bbab9764b88aae937c69f5d49706d0e170637e16e4721"
         ]
       ]
     },
     {
-      "print": "fe5d20ce5c01cd9c055b1b40a1d4f88cc86b248fdb30dbe6283144096cc73d52",
+      "print": "7f6be2909e91ef3a8057b309c8217e4c827bb8355fe4a9a8defaeb97c98c4ff4",
       "layouts": [
         [
           "Llama",
-          "325af5fd2fb1553733701dc47be8fde173c43639c24ffc98241b9365d47a3eda"
+          "b0853ae00c88b4d46cd8a4d9a7c778fc7a53ccd4bbf64123e11a97a1304119d5"
         ],
         [
           "Llama Shade",
-          "f3da5944d9dd9c9755b688a9332625a4ca42f99126662085344bb96cab24a7ad"
+          "5edec55e8db7e480f6387b93e869cc8ff224d77909138f8fc685a75b06369920"
         ]
       ]
     },
     {
-      "print": "cdff6a0baba5a268dba13ac3e53fc72ec56f47b2180130caa5f5d86f60a9f55d",
+      "print": "ab05941a2ed855221a998eba4865eda1004d9fd7041c84f89e4c83cab4c4de49",
       "layouts": [
         [
           "Llama",
-          "1a32e1ef6e4c0be6797f660144b4ece3a1959cac97147ca80b428d317c239117"
+          "2a80a201be7dc04c5b37327d6aadceb28b0f8fa3a1568b4fe75338e56b7b791b"
         ],
         [
           "Llama Shade",
-          "c75befdb458271a3263e9f6eee286d5bbbdef916fb5f0fa9a7d6c6e1dbfb8217"
+          "5edec55e8db7e480f6387b93e869cc8ff224d77909138f8fc685a75b06369920"
+        ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "3777bcfe97b97610152ebd32f7d43b091d20784486763abe8dcb6794d4364c4d",
+        "palette_light/bg_header": "2923e8f4e02aef7c1555ce2271a1fd8649b645b92a5a068b226923e874eca5af"
+      }
+    },
+    {
+      "print": "2517ec3a55eb88b30e18bd80fdf47a719720b7e2a6cfb2e994dea15272bf7809",
+      "layouts": [
+        [
+          "Llama",
+          "ed0c0ebe045002e6ff4b7179f4dda9934832428b5daf06ff730794f5fdad8bba"
+        ],
+        [
+          "Llama Shade",
+          "bb18db572868dfa6fe0b6e1fd6d800b5677cd5e42816001d34ca8f0ece828097"
         ]
       ]
     },
     {
-      "print": "e2ebaec6ecc470bde312c0c3dbb4db3bde3b8b7dc16277448117a81ba19eff96",
+      "print": "c83f59d4ddd28aabc36e6a53795d2191dfaf74de34fcb130cdff4005df29631d",
       "layouts": [
         [
           "Llama",
-          "de453a8f25d5561e94c32cf959219edc385b82f416d7273f6479a7fd26d3b974"
+          "ed0c0ebe045002e6ff4b7179f4dda9934832428b5daf06ff730794f5fdad8bba"
         ],
         [
           "Llama Shade",
-          "ce38242df478c6846c179149d63559471d180d569fde7ce8976f1b1d71b31b04"
+          "916f82bcee59535f650c02ee13d5f6fd6b8df452ae65e1da37b8ff8d4970fc29"
         ]
       ]
     },
     {
-      "print": "c9d7fa2cbb8935b586c22389310e411ca4707993f68290f394cfd406907d4e75",
+      "print": "58179766280080f13fa76da8b759e087cac32260a00c1035cba3698540897b52",
       "layouts": [
         [
           "Llama",
-          "5105703f1c2eed6e6983dffaa23727e949ab3206688fab1099609f8390f71465"
+          "1b1723d0bf186798434f29493fdcf289a2ac6edff22178a05148ed632c11b7e4"
         ],
         [
           "Llama Shade",
-          "ce38242df478c6846c179149d63559471d180d569fde7ce8976f1b1d71b31b04"
-        ]
-      ]
-    },
-    {
-      "print": "141956099f5d5f6b88bd661dc8f1087785d042edba7c576fafe80927c88cd6c2",
-      "layouts": [
-        [
-          "Llama",
-          "c5fad4bb48b9d886f54f2c2a13c478f6e1ec644821c43c7c0cfd717ee5c05d5e"
-        ],
-        [
-          "Llama Shade",
-          "f661f4459ec7f9fc07bdd0c4ee77b56bd96e9293375f67e741a5061befdf3708"
-        ]
-      ]
-    },
-    {
-      "print": "ffd7bed835f1526e51b29939f28c52c08244392c2bc440c5b8c3e82134b15f41",
-      "layouts": [
-        [
-          "Llama",
-          "c5fad4bb48b9d886f54f2c2a13c478f6e1ec644821c43c7c0cfd717ee5c05d5e"
-        ],
-        [
-          "Llama Shade",
-          "2381deeaa2e0439e9978050e59b7ce443b40bafea5e6a44f92bc9d7ff32b6ff9"
-        ]
-      ]
-    },
-    {
-      "print": "90479c22a7ccf05b16ea9d70735570d9f54d98651dc4b8cf952ac8ff4d7cc543",
-      "layouts": [
-        [
-          "Llama",
-          "1696c296bd02517cdbdc6118b63c75f2ba2d8207931ae1268b1aa17577eca930"
-        ],
-        [
-          "Llama Shade",
-          "2381deeaa2e0439e9978050e59b7ce443b40bafea5e6a44f92bc9d7ff32b6ff9"
+          "916f82bcee59535f650c02ee13d5f6fd6b8df452ae65e1da37b8ff8d4970fc29"
         ]
       ]
     }
   ],
   "Metro": [
     {
-      "print": "4e38318fc34345f9adc712cd0883ba052cb2abee652497a4457c894d207fe44f",
+      "print": "a705ed6cfd3ddd85aabf8d74acb8b5d08a19a76faf3faab02e03dea178dbb7d5",
       "layouts": [
         [
           "Metro",
-          "bfb31fe6f2984afba272dd86831c2a3e3fd072059623d5403da42b0ce3467a13"
+          "7ce9856d3eff06be76d1e360d7d1047b184de8216c87e6d3d3ff157ecf0af226"
         ],
         [
           "Metro Mini",
-          "8512c9f971d220a731107ff8a70e24fa42c67f635fa4cb5c98f83bc9011a8304"
+          "f125c27b18d4835d763d769facd086b673e47e410516a1cf991582b17dd26e8f"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/quick_play": "095c52bf4aafa23787346de11c3e030bbdd4b337c7ad6424555acebde9484625",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "mini_layout": "c4768a5143fdd8d3b9c8eedb6d435ec3cf11c316f91f4cc98bea800f8ef2593f",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "170d4f912e026e65e591a9261f0a71aaf3baa68dc80600752ac0faeb4362b9c1"
+      }
+    },
+    {
+      "print": "dbdf080032fa248cd6fdbd3cde3ab334b178b7c8f41e7b12d2ff5d48aa1ed343",
+      "layouts": [
+        [
+          "Metro",
+          "731db084d2e01dc7c3c487ebbff2f64e1312d8e9dac31c8dc59ebadc01739523"
+        ],
+        [
+          "Metro Mini",
+          "778ffccc0a3a0b41fda4b1cfe8dca9c86a33e2f42ca33cd705d878c085cc8ab0"
+        ]
+      ],
+      "parts": {
+        "appearance/app_font": "f5c94363c405217efbbffab0bcddbde3e29c4febac17b7ecad50fbc9d1dd625f"
+      }
+    },
+    {
+      "print": "2d0d292f758fd0cd7568efbca570e49fe198a086731f3ea68b6ff68e3dca6863",
+      "layouts": [
+        [
+          "Metro",
+          "731db084d2e01dc7c3c487ebbff2f64e1312d8e9dac31c8dc59ebadc01739523"
+        ],
+        [
+          "Metro Mini",
+          "778ffccc0a3a0b41fda4b1cfe8dca9c86a33e2f42ca33cd705d878c085cc8ab0"
+        ]
+      ],
+      "parts": {
+        "appearance/keep_theme": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "palette_dark/accent": "cd964e5993b7b66f8d6b5e060762df7fb0baa60c3ca2d176845cc8df8e532805",
+        "palette_dark/accent_hover": "4b8cc3d7a6c5146eb4af9a0da341e81149121142a9ed9777f3c070df7e4bde26",
+        "palette_dark/bg_control": "f568c9ec820424f1d49ee21ed1f0b1efb6bc30f8634d6d217446d9ed5e6489ca",
+        "palette_dark/bg_control_active": "f66526b20a1e66b9037e3c4f4891724970ab80fab5fbefbcba5228ac2a457170",
+        "palette_dark/bg_control_hover": "eef33db086180984d0f912d18e945a6cd5196ddd51ec31430d405ba9945186b2",
+        "palette_dark/bg_elevated": "e95f83dd2921c82f737a7c17d914e08c911c5f77c535163df5aab709ef3120d6",
+        "palette_dark/bg_input": "e95f83dd2921c82f737a7c17d914e08c911c5f77c535163df5aab709ef3120d6",
+        "palette_dark/bg_menu": "8e8b63c499ccfcd07d1341b0837dcd4785f3a44ef3be6a737893f5c0f4cf26c4",
+        "palette_dark/bg_menu_hover": "2a2ed02083a4a117edab83613d1276c93002fe010fa4840ae2e7691653cbbc2f",
+        "palette_dark/bg_menubar": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_panel": "4ecba41a4e7a4dd1e974d43577ff640abab23e4d9b68b228485014d54b9f6345",
+        "palette_dark/bg_root": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_toolbar": "4ecba41a4e7a4dd1e974d43577ff640abab23e4d9b68b228485014d54b9f6345",
+        "palette_dark/border": "73034bfe6a56abdec7447a79b20be8830936b718ba52b208a313d64ec9867c51",
+        "palette_dark/border_light": "3767aeddd2aacd46246ee9964eb36a648a70fd5763e7401287fa64b8f22c10a6",
+        "palette_dark/gridline": "a67b68352c813e922a853739b9110c491bbe856382dc2dd5ee5eb2ec636536bf",
+        "palette_dark/highlight": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text": "184d0213dc9a83bcfeeeb7b78a77d0d593431634240fbf2259ebcdafa1fcc8a3",
+        "palette_dark/text_bright": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_dim": "735c9a8145dfcaf7ad53c401936d3499caec4cf9751d71785a965a8df3e25605",
+        "palette_dark/text_faint": "5c8bffa45fb83f5d665e3540218ca41babcf90f5de505b337365c2dfe1d47870",
+        "palette_dark/text_muted": "3b56cd0a0369e86baba9bd8965d9653f6a162910a482402289e246883ee985a9",
+        "palette_dark/text_on_accent": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_dark/text_secondary": "1d093ea8e7dba6555aa172e6d9109ce1c2b5caf25934accc764f32bff609dbdc"
+      }
+    },
+    {
+      "print": "230013ffdea4fe36a6bd355b17d8438dd629278feb17f8a61a42b190ff8bddbb",
+      "layouts": [
+        [
+          "Metro",
+          "47efe178f7807b3d822459dcdf728f5e13cc8e66a3c5761feaebade64c5e92bf"
+        ],
+        [
+          "Metro Mini",
+          "7c0bc76d3025bfdd7ae683fffdd39e1e259bb600d45a506fab455dce797cd8e3"
+        ]
+      ],
+      "parts": {
+        "palette_light/accent": "5b3466baa38b90e46caed2d77fa6a4354c1488f529c931790e5c11e19881dfbc",
+        "palette_light/accent_hover": "5b58132b24f6dede126d865e3d5cc0e3c27aa2699272f61ea4d1809db4e76999",
+        "palette_light/bg_control": "14dee8a123034d8c6f9022a23f23b5818648946bfcf466a0f2613cb632c96bea",
+        "palette_light/bg_control_active": "42efa234fe154708be2c5fdecf0825745b00d2bee1fa6268d589adbb14c9d53d",
+        "palette_light/bg_control_hover": "207590a9dc36e36882c7eabd3cee9cc18a846e24dc85c86e6ef5c9195a5ef40c",
+        "palette_light/bg_elevated": "8d49a7991d4b26066378c8ba03ad04f481a87e9874813c5523b8823e48379544",
+        "palette_light/bg_input": "8d49a7991d4b26066378c8ba03ad04f481a87e9874813c5523b8823e48379544",
+        "palette_light/bg_menu": "7e8cdcf81db242c56f2406631873db3c05970d59ce40903acccced5bfbb5f508",
+        "palette_light/bg_menu_hover": "c53933ccd77058d7c042d7f206eb277f058f4fb2236ea54a4f6b69efae98c93c",
+        "palette_light/bg_menubar": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_panel": "35676c4533a09f56b9547b6851abe3376367fe9cf87570be7c72f47119761700",
+        "palette_light/bg_root": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/bg_toolbar": "35676c4533a09f56b9547b6851abe3376367fe9cf87570be7c72f47119761700",
+        "palette_light/border": "184d0213dc9a83bcfeeeb7b78a77d0d593431634240fbf2259ebcdafa1fcc8a3",
+        "palette_light/border_light": "d070c58b74cd528f9658d743478bf45cdc521e5fb12c0fae6343b255236a0049",
+        "palette_light/gridline": "fc4c898189c2a9cab31171b803df7cabe3150ad4a402fd0d416914d00f7d6f98",
+        "palette_light/highlight": "2a2ed02083a4a117edab83613d1276c93002fe010fa4840ae2e7691653cbbc2f",
+        "palette_light/text": "4f803da83449196d471f5f46e633e377a1b811dc964b069199a2063896a01766",
+        "palette_light/text_bright": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_light/text_dim": "fceae7d56abf349571ddde727c83bb86eaf6e39c0d464e7e59fde04e43090c72",
+        "palette_light/text_faint": "42a32db29c257fd4e28fb42f02491c3736e1ff80cf57a823352efa645b86207d",
+        "palette_light/text_muted": "735c9a8145dfcaf7ad53c401936d3499caec4cf9751d71785a965a8df3e25605",
+        "palette_light/text_on_accent": "f8a3cb06987be2388c54198c21d334a007f9b0b1717161cc050357401c1de839",
+        "palette_light/text_secondary": "cc333ae448a3adfd8b05ed88ca9b0aadd79febbdee56aa79dea8d6a080388484"
+      }
+    },
+    {
+      "print": "cc4e99c689a45d1118ec97d2bd6168d6c254330fe6bb45887cb26f86846a616d",
+      "layouts": [
+        [
+          "Metro",
+          "b621c6c09ad144bda97de349cbed4e9da1b0911976dc832e87e8176d02debdc1"
+        ],
+        [
+          "Metro Mini",
+          "7c0bc76d3025bfdd7ae683fffdd39e1e259bb600d45a506fab455dce797cd8e3"
         ]
       ]
     },
     {
-      "print": "bd1dfad74da42e33b39c98e7f6db9d3dda493664d3083f9d5071e1d678759157",
+      "print": "526636fcab7d48e6dd738e3241f883bb4a015bdb057fcd292b63190208601fd1",
       "layouts": [
         [
           "Metro",
-          "7cc60a6d27b730d250a76b4c4b614cf24f4c353607fa47d938b9adb742072a50"
+          "d5a9da50fb8646de0e43e14fec546c29ba0e565bada90a35777d09419bf37ff4"
         ],
         [
           "Metro Mini",
-          "90a73d3f2d019603fca42b3ce433af0c37c85e47b084f2e0a9858492c90b5b39"
+          "7c0bc76d3025bfdd7ae683fffdd39e1e259bb600d45a506fab455dce797cd8e3"
         ]
       ]
     },
     {
-      "print": "5cd821475449722fe52ff35b06bc3091d2a341f41b2b037ede441efeeb3ac8fc",
+      "print": "5c3a504087c2dfba6e98c0d6d912b9fb304c955e7d3d503679b3cfe41b8e9ac7",
       "layouts": [
         [
           "Metro",
-          "af7e45b0c7303f037e63e986cc3bbeef9223af8b4f9ff6fb057561183a1df281"
+          "97025f6cbaa93615d52a1a93013dbc26f72a9d1a268f65da8ff598b60e783ca5"
         ],
         [
           "Metro Mini",
-          "01d587bf722eb8ad0209ade571f28a8e34e04c3ff399de5cfad321e482112193"
+          "1d292c47e81aff17192614c207a838e29bbcbf71c0faaf1030ea154f0ed4ea10"
         ]
       ]
     },
     {
-      "print": "376489f6cca23b222b222fab4feb8b9674d8edf16ef10abdfede2a3f9b7b5c2a",
+      "print": "d9b7a2a708037f3add1b25cc88eeba75298676702dbc5e840299759c1927c52d",
       "layouts": [
         [
           "Metro",
-          "51379e29682d6eb5e917b3dc273900f33e7f5e9b4008276f3569c8c589ae951d"
+          "52de6ef822c17bd2ce16c827d0886b930fdd0591040e95d62ca8bb85a4aed3c2"
         ],
         [
           "Metro Mini",
-          "01d587bf722eb8ad0209ade571f28a8e34e04c3ff399de5cfad321e482112193"
+          "2f17ff96e81b0d2b2329e5d2ec1dc4e9426efbf1d74e33d435451220bd8b6861"
         ]
       ]
     },
     {
-      "print": "6701207786a2cca69a7d825d48c858403babedc44bce27a1f377c70b3de84200",
+      "print": "df348ff461070aaffb821b116b235d912f19e3bd37434d9da4bd56249e051fac",
       "layouts": [
         [
           "Metro",
-          "52a2c6b44426aa1be7ddf78b368f3368f42c096df111c684b334713e831052cf"
+          "6d74ec9ebc558ff07cf0ee58e422cddd7af88064df4256eb77cbb86e74d68e25"
         ],
         [
           "Metro Mini",
-          "01d587bf722eb8ad0209ade571f28a8e34e04c3ff399de5cfad321e482112193"
+          "2f17ff96e81b0d2b2329e5d2ec1dc4e9426efbf1d74e33d435451220bd8b6861"
+        ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "e95f83dd2921c82f737a7c17d914e08c911c5f77c535163df5aab709ef3120d6",
+        "palette_light/bg_header": "8d49a7991d4b26066378c8ba03ad04f481a87e9874813c5523b8823e48379544"
+      }
+    },
+    {
+      "print": "992ccb8febeafc2e1badd3c9c21183594cac189ab4f9935325388987a0fc30fe",
+      "layouts": [
+        [
+          "Metro",
+          "2ad4c5544008efe352860fbcd4fa8a5bf980e4edad49c87aa9c986a13f6a917e"
+        ],
+        [
+          "Metro Mini",
+          "2f17ff96e81b0d2b2329e5d2ec1dc4e9426efbf1d74e33d435451220bd8b6861"
         ]
       ]
     },
     {
-      "print": "375929fe33e9f5f9ec8c66952f44162b182b1bafdde138ae82d5256f346292e5",
+      "print": "28c808a5cab7e76ca6b68cb11613f43658a1eb51ad4b1884921020446da06170",
       "layouts": [
         [
           "Metro",
-          "3196a4db383ddeb34e96c9424fa4b4e28e2c1e4537d277ad7062a7d8e49aaa3d"
+          "1f6e1422fb37b5cd1c4dd67d5c5b6579bdf1b7f204b4f18f90c0f131215f6072"
         ],
         [
           "Metro Mini",
-          "a3d1d7ca16706893abbda7f221684244d74bccda4f06a562283e392fe864fbfe"
+          "4bf87683eedbb1dfd9b16aebbc072b7d5c774fcf4b94b069322dc360c1559077"
         ]
-      ]
-    },
-    {
-      "print": "af1cc4454c4c4905decb10520018510cedd2f0413c36bd72feec9b1acc688c1c",
-      "layouts": [
-        [
-          "Metro",
-          "dbdd95320c686b9deafa13eff8960475b2e796c9bfd4a0167e6787b849f56857"
-        ],
-        [
-          "Metro Mini",
-          "57485d2fe664303b9d6243f63cd02b518d06f797a9e17e15f677e83b888764d8"
-        ]
-      ]
-    },
-    {
-      "print": "91cb346926499406b236da92cdf2ae42d6d6a88d8449d7c275d3a94c1332ce57",
-      "layouts": [
-        [
-          "Metro",
-          "d22bf931a9845b296782c13abfb03987f96af8a0ec8a59911dccedd80b68d661"
-        ],
-        [
-          "Metro Mini",
-          "57485d2fe664303b9d6243f63cd02b518d06f797a9e17e15f677e83b888764d8"
-        ]
-      ]
-    },
-    {
-      "print": "74214560e11fc4da46f86247272d514290eaa1fa1e6f0b61511a86786cbffbcb",
-      "layouts": [
-        [
-          "Metro",
-          "e3a008d786f1c396e0c1234b02ae41a4e222fe6a6911ad8678b1490bbbf9bf15"
-        ],
-        [
-          "Metro Mini",
-          "57485d2fe664303b9d6243f63cd02b518d06f797a9e17e15f677e83b888764d8"
-        ]
-      ]
-    },
-    {
-      "print": "97d361f8d9cc375e7ce758656007f17fee1679846204f21f1f7030e2c4133af6",
-      "layouts": [
-        [
-          "Metro",
-          "ac5ce973219e6bbcc5b64743bdc7b4a64a0a46b0797db0dd000232d1ef70b247"
-        ],
-        [
-          "Metro Mini",
-          "6278ac3e52e239f480c1d9bad0311e346901e6be59e33bab165fec27c41585ac"
-        ]
-      ]
+      ],
+      "parts": {
+        "appearance/seams": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      }
     }
   ],
   "Phosphor": [
     {
-      "print": "adea698a0a029c8cc718e380f9ffd48416e76d1f4f939c49fec652376d33157d",
+      "print": "c4189b0382c2f15c177a27feb16eb93a68d883671d712ba78f4930c4db5d8951",
       "layouts": [
         [
           "Phosphor",
-          "bdce4582d1eab435605caea8aa37a2310d1253d723c1813dff53856b24590ed5"
+          "adef680902daa4b08b4d6a503732632ee28abcd92df9027c846b0c93a4503db4"
         ],
         [
           "Phosphor Mini",
-          "8734ff5799e7e953b0b4bf6aeb1a05a47cffa5790f18d3c44476b3ce9d35c03f"
+          "a2570e33e448523295de10f5acdd817ed75b81c1c41ccea7c9c9202a3bbe4e88"
+        ]
+      ],
+      "parts": {
+        "appearance/art_theming": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/backdrop_all_windows": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/backdrop_strength": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "appearance/bare_child_windows": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/child_titlebar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/chrome_side": "187e87df03ab04bf4b6b4a94666a8033fc292f0e31f2a8416a06275dd0f29e36",
+        "appearance/chrome_style": "6bd79b311ce4d862c3194a8da14b3a4bc7606449ddf8bf9c16a028f3d3c2f137",
+        "appearance/frame": "54af3d59ae7621df003f8e7b12a24bb4b0f54bf371aa5cba64a5fe39b8c9c378",
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/keep_theme": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/menubar_buttons": "71dd6c8a858e1b0178ccc62413e833ce7bc96b1b37d0d6e96d29fc6fb39a0d57",
+        "appearance/milkdrop": "11b437f955695c97c073a84b48904dfa232c70732f72c9af75576028992778f2",
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/quick_play": "5c6ee449c3f6600f0df44b67b446387bafc68768955c16344cf74ed7037597a5",
+        "appearance/rating_dots": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/rating_style": "6ceb46e4eebe365a8c3fb5f734edf169ca72dbdd01d20aef301078f0098b7d0e",
+        "appearance/resize_border": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/seams": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "appearance/slider": "937c0d7febe28be10d49e68853addf3170dbbb056df4a8a805ea3fd2b19c01a3",
+        "appearance/surface_opacity": "d0ff5974b6aa52cf562bea5921840c032a860a91a3512f7fe8f768f6bbe005f6",
+        "mini_layout": "9083f1ca7a2e18adfd35d3033c94c43610eda741527d4a036d2eebc3f829d409",
+        "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
+        "primary_layout": "f44674e772d0daf6531007c9620fc8dbf1ffa1b35d94e71f157643ba71ce2e12"
+      }
+    },
+    {
+      "print": "e1a49f248d3d50330a328f090cf4bd912de6c106d7c6f426d19eff7c9d21378a",
+      "layouts": [
+        [
+          "Phosphor",
+          "23ad76cabcaa0e62516adc8c0390a8a4f72ceda312834a8083f7f966b938826f"
+        ],
+        [
+          "Phosphor Mini",
+          "86442470d7b39c1615733577fc25fe821773672a9c53044763e311e649785040"
+        ]
+      ],
+      "parts": {
+        "appearance/app_font": "57796963d73c59b81a23fd393c3e20bb8aadf473a821a143da81a9b4e3c25c82"
+      }
+    },
+    {
+      "print": "055cb3f6a0d9ccbba74673c59548691f8c19465c7bed2de12f7bc2a33f4ebc92",
+      "layouts": [
+        [
+          "Phosphor",
+          "23ad76cabcaa0e62516adc8c0390a8a4f72ceda312834a8083f7f966b938826f"
+        ],
+        [
+          "Phosphor Mini",
+          "86442470d7b39c1615733577fc25fe821773672a9c53044763e311e649785040"
+        ]
+      ],
+      "parts": {
+        "appearance/keep_theme": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "palette_dark/accent": "ba49db467562d0040c8341dce0c28a9a420c2d02725474e8b700e4a0f0c8f650",
+        "palette_dark/accent_hover": "68225835a942b0b18cdb6fcb4d1e05f0fc62aa8bcd5b423038ca157ff343e281",
+        "palette_dark/bg_control": "10a327bd9fc668eb2af221915dfef2d8b44251a154f6e2a7e69ca900a3fd1722",
+        "palette_dark/bg_control_active": "79c02278a1f007df011d6ec64576ee6547a6d84bab6c7fca649a12920b9ba2ae",
+        "palette_dark/bg_control_hover": "07c8f0fb5f58f81c6d0d9485deac643ffaabc2e4ea03ba2695d6b486c82d0712",
+        "palette_dark/bg_elevated": "daec19b7083caba5a716080dc13bb1b4f3adaa0d7280afd6388f5e3ac293ee8a",
+        "palette_dark/bg_input": "55e988199eae88626304914c58fe3ac9e038783b20c78f2fcd9e691b7e5978aa",
+        "palette_dark/bg_menu": "0a082fb59e3a3adac8836eed88f7ff371fe0e2d5e09a6e30b49d19a25db1df5f",
+        "palette_dark/bg_menu_hover": "9560fc891f3309d86df8d56597004e09a7126f12b768303416a8ad8f397af1ec",
+        "palette_dark/bg_menubar": "3992f64edfa516778bc54c1007cbe51d7c416d5e0b279a95249f3d55bc265eda",
+        "palette_dark/bg_panel": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_root": "fdcfa9a139a393adbd20d8cf00c1af6f8e0565499033dcf0c5d259f126a4123f",
+        "palette_dark/bg_toolbar": "daec19b7083caba5a716080dc13bb1b4f3adaa0d7280afd6388f5e3ac293ee8a",
+        "palette_dark/border": "a35deabb6609772612b26819edb5a760d70c1066dd57acc92af706a53e1abf0f",
+        "palette_dark/border_light": "faa7923269b736115f9f2dea3360faff8ee96ae53331bae2d43a3d92270f1fcc",
+        "palette_dark/gridline": "b5bfc170b0f0321efea0c186ea213956f15aab1e4e47b70de6f05c092a5a6f9a",
+        "palette_dark/highlight": "c156eaee4ea8f07f532774b3fac04cce393f3a84daf088a562157d1da341f0da",
+        "palette_dark/text": "f60b03184b058aab021b6a7cac1d606615eaf04e14aed88e02605b7bf206dc46",
+        "palette_dark/text_bright": "68225835a942b0b18cdb6fcb4d1e05f0fc62aa8bcd5b423038ca157ff343e281",
+        "palette_dark/text_dim": "dd0d31dae9c3901f5d12405d3d3176e349f3b9a9c61920ce39754af0cc061b41",
+        "palette_dark/text_faint": "aaf9cf9f0a2dd9d2f96797e4bc6293d2f8ccf3c2a204adbd8810559f24b640a9",
+        "palette_dark/text_muted": "d34bffe59dfad9abde5f2d78edb0368bfaf58cfe5edf87213b50b37ed520c368",
+        "palette_dark/text_on_accent": "cf131add9501240e0541ed67e2000751032bcce61c81d801b1edf7037664ebce",
+        "palette_dark/text_secondary": "d8f7f32c2c33b6f866f959dce2a3840307fab4dd25ad3b612fb8898b5c6fa8b6"
+      }
+    },
+    {
+      "print": "c522bdc43efcced0146caf86d17b08beedeb775370b3242a81290d4022230b50",
+      "layouts": [
+        [
+          "Phosphor",
+          "0baa7ea43e933415a7b837b2e6b96bc535363cf158cc90ace2b73b29973f0613"
+        ],
+        [
+          "Phosphor Mini",
+          "f0f738385e30c5dace49467345b38c2ab3528973af994f435c344d5b76b2b4a6"
+        ]
+      ],
+      "parts": {
+        "palette_light/accent": "9faeda5ae7cd7885a677088c8768538e75ede873bec297714e94bf3b8b026412",
+        "palette_light/accent_hover": "97391e00012859582f80fa2f6e41808da6a253de2acb5fa0ba03e4e3e667c6c9",
+        "palette_light/bg_control": "51fceaa93fdbb94211fa5e1f0f5cd9e3712eda48a81595192c2a2769b0cfd059",
+        "palette_light/bg_control_active": "565f249f1c7aa7098798cc3419c441c5d6b2693107b246e120e1f644f7b36d34",
+        "palette_light/bg_control_hover": "b8b562c306dd163940ee04429f7fadeb4da71deb1ff4caf5e0e4e4270cda4550",
+        "palette_light/bg_elevated": "41a6ef4dd19c0f3aabb11fef7aeb9d19f31d3a6e95a2bc2a492014426854a4ca",
+        "palette_light/bg_input": "a76c0cc24c42458f365b0c6d83ed681ebdf807ba223765cf88026456633447da",
+        "palette_light/bg_menu": "693e526f08d44419eaa4fb4bb790a302b3f5d4aef268715893ed4dea5baf68e4",
+        "palette_light/bg_menu_hover": "a32bb3a75d35a0d5303f030b5030147408a64069beebc7528af5b5d3fcf6611d",
+        "palette_light/bg_menubar": "f5b758eacb54f9792d0b0d6b0a76cc4b0fe108befc10b8074644b1f7a904a625",
+        "palette_light/bg_panel": "ef789f4ecdfb548b904f697fe0bd746895cc567905398c79b370270ccbd1fa51",
+        "palette_light/bg_root": "ef789f4ecdfb548b904f697fe0bd746895cc567905398c79b370270ccbd1fa51",
+        "palette_light/bg_toolbar": "41a6ef4dd19c0f3aabb11fef7aeb9d19f31d3a6e95a2bc2a492014426854a4ca",
+        "palette_light/border": "dfb15ef2846c583becda338078dfeeb3951d753cb48dfc2473acc506ef083c10",
+        "palette_light/border_light": "a2694163dbd218ec1804445ec65d3b1f22f47204a36fb8dbc1f280f42ac7bb60",
+        "palette_light/gridline": "941dd60c276aa9dc809908e967ef20ee269cbfd326e874329df43411dbd9887b",
+        "palette_light/highlight": "c694f36cde7e08adfaa53028c0c203240c68b8607522309e6212b6a4e1db99cd",
+        "palette_light/text": "85682d185f119a6b7f80ec87cf310478abf60b94553e7d95a4c61df9f88a297b",
+        "palette_light/text_bright": "139c5e2f5e4541aac92ce1c395df73c5e83a47a4d6bf78bfd1843dbd7cc1b2d1",
+        "palette_light/text_dim": "355d6646665476a1fcbe631a263bfe0f73229be19da9c64327bf6884be14a8b1",
+        "palette_light/text_faint": "afd75e5fb246c638508ebde52f77941ed0734352b2c1f5c3576b6c7330512008",
+        "palette_light/text_muted": "73421940b8b57543374eeae8fcb65a4a2b3d83aff863db397e2b7ebe74be1147",
+        "palette_light/text_on_accent": "14be961e73e74f5e61ac69977c720d0ca34b9e91dc638691893a24d33e81c083",
+        "palette_light/text_secondary": "0d59e8605ee8d2570087689a66021dd17cf537b2e3fd47a4fa1f6a8f689e174f"
+      }
+    },
+    {
+      "print": "8f55ebeb560ff9db016983918afee296494d70be5536ce27fc9fa159ef20a25f",
+      "layouts": [
+        [
+          "Phosphor",
+          "03c0e422999d876785eb3362f3b48841cfc0e1ef0b2a2cbdb44420576057badd"
+        ],
+        [
+          "Phosphor Mini",
+          "f0f738385e30c5dace49467345b38c2ab3528973af994f435c344d5b76b2b4a6"
         ]
       ]
     },
     {
-      "print": "00f3082171f5af34a291c02550c5e69841bb45e86fcd5acfa3f06efb38c0b4b2",
+      "print": "7b2db54d28ce5c66ba92442b34ee8d56e450788f463895931b5ef231374b272d",
       "layouts": [
         [
           "Phosphor",
-          "cedf800414159d6fc3d5ae2fedd482a46b9f8971fb7aaa1f5bf5913898c4ec37"
+          "cfc640f373dea176a4ce602a95b14b6d4988cba52ec20489e3dc6d4421a0bb44"
         ],
         [
           "Phosphor Mini",
-          "af45d1984453158148b3b38164f1c0392d8b8e200dc168cc764fbb0ca02f7774"
+          "520227d137ded95682627b1dc06f6dc0c5ca7c6abb280b5fbb6342d842a62499"
         ]
       ]
     },
     {
-      "print": "6918d67068a64027b726476798558cb2f6049631bf7e9627637167d07c51b402",
+      "print": "4ec8682904cf872d915a44f58c8453785fb58366c2677f02a5ac62e0b817bdb5",
       "layouts": [
         [
           "Phosphor",
-          "75024ca06347d9a1cc460d67052edbde225ff033ece29ea170ac21ae21e380b2"
+          "8f9ccc20f1933e7bce158b1e66f6d0c04ef040fb5186eddeafc98b793acaed4c"
         ],
         [
           "Phosphor Mini",
-          "5da8d90a2a539b4c4714dc6307617523d018a261e587da8dfe3f07bb0470fc53"
+          "4b095a2cf3ecb1e40d31814adee5364e5f57e6eb38f4e101568a5c50bf09082f"
+        ]
+      ],
+      "parts": {
+        "post_shader": "1ce76e749c2f7418998ff7bdc8dd72ab9ab1e308d29e6b6297497e072afdfd87",
+        "shaders/Phosphor": "d8c4280743aa089dba1c9af0f3b0253d88b060d83ec24f42b892cfd6173407f9"
+      }
+    },
+    {
+      "print": "01f4c4cf6b59193abe454fb23bafc9324907618d5048eb920df771772b395122",
+      "layouts": [
+        [
+          "Phosphor",
+          "b489b72336cf60ddad0362d61a0af4dae7210deea986bf890e65debba090f503"
+        ],
+        [
+          "Phosphor Mini",
+          "8dba91b0f3e97790a1bec470839feb22d18c754f60301954eda56f3ecb26810a"
         ]
       ]
     },
     {
-      "print": "d2fd7f4416cc84202862fccfef81f75ea676ac0c461cc5910dd008751fbfd5b6",
+      "print": "e65e56c72115313ae256c7b8c194d1202dcafef70cdb1f568e8cb688b63686bb",
       "layouts": [
         [
           "Phosphor",
-          "1b22bb0ec77a063d42874ee153adf0ba6b21b27a25cd297ad3591031e77b2812"
+          "d138883c1227f934b6d19ec1d162437b0a59b7d9873989671db87e411865f5fb"
         ],
         [
           "Phosphor Mini",
-          "5da8d90a2a539b4c4714dc6307617523d018a261e587da8dfe3f07bb0470fc53"
+          "8dba91b0f3e97790a1bec470839feb22d18c754f60301954eda56f3ecb26810a"
+        ]
+      ],
+      "parts": {
+        "palette_dark/bg_header": "daec19b7083caba5a716080dc13bb1b4f3adaa0d7280afd6388f5e3ac293ee8a",
+        "palette_light/bg_header": "41a6ef4dd19c0f3aabb11fef7aeb9d19f31d3a6e95a2bc2a492014426854a4ca"
+      }
+    },
+    {
+      "print": "21377310a4df468658d0240b8049311f91324d3bf60efe1da5d4622befe49b8f",
+      "layouts": [
+        [
+          "Phosphor",
+          "68519d2b82c000e6749d4ef00663d543ce1d0d464b056035d22d5614399ae929"
+        ],
+        [
+          "Phosphor Mini",
+          "efd0bd448a8ea99e0b5f973dbcd2555b0660a70f4761d239546af1b18f728815"
         ]
       ]
     },
     {
-      "print": "3cac3358ec17a7a7c046d62e0b767bf2e6019c54d98a51971b80b28984b864a9",
+      "print": "7adaaab94693512fc4e90777894613fdbdea36f6fb1f5c9567c249baac74b9e2",
       "layouts": [
         [
           "Phosphor",
-          "d7abaa1381d0f28490ffa85485a98b014ccf3897c0d589f86f6d20d687fec99e"
+          "f2ef3c5b6bb5ceb55cfcdbf56e3304bbc1b3673fd3963213257180c8bff04193"
         ],
         [
           "Phosphor Mini",
-          "dee898a4025947fcae3949fe79196ca01d48f2a61d8a3c951a33e62b7104b199"
+          "efd0bd448a8ea99e0b5f973dbcd2555b0660a70f4761d239546af1b18f728815"
         ]
       ]
     },
     {
-      "print": "73528c0c3c0396966806022332014e7b14770be42030fe01474a68f9511107b9",
+      "print": "0e8dfedf01521874d1e0a1772abfd8140969c7caf5a0f4a90237ecab9a4e4118",
       "layouts": [
         [
           "Phosphor",
-          "6ff4bb73682e70f5a035395cdf934c5872809f8c9f5e6349ff4b4905304a02af"
+          "ec698a7771ec49cd610f0cd2d3389de2a9059c4b093f0a9fce8be3a3e5cfb140"
         ],
         [
           "Phosphor Mini",
-          "c980ea3349055f001d3d8f17f62960eaf96571cbb5fe72f12c6d9b4c5e9a7273"
-        ]
-      ]
-    },
-    {
-      "print": "4aa2d6cafb095cf7fbeacadd09e009f0347a3004879d537449c7789272ebcc73",
-      "layouts": [
-        [
-          "Phosphor",
-          "73207f1bd7ae365523d8a7d682101125afdc2621cea446f2687caf3341b0c3f1"
-        ],
-        [
-          "Phosphor Mini",
-          "1a1171abfa4bdb998818fa4a73708fa9252a8dadfeb880b0d50a5f97a0b01c60"
-        ]
-      ]
-    },
-    {
-      "print": "2a741efaa71522f144fb0db8e2dfbd0166f144928eb2a860a0f23e0e400d7d06",
-      "layouts": [
-        [
-          "Phosphor",
-          "9aa101f7f671e7f6b20a5a22ade11568c9d4395b1d7c65885d8acb3b1b3ff5b2"
-        ],
-        [
-          "Phosphor Mini",
-          "1a1171abfa4bdb998818fa4a73708fa9252a8dadfeb880b0d50a5f97a0b01c60"
-        ]
-      ]
-    },
-    {
-      "print": "92bdd714c13d21e257146d2772315e44b8bd4082d022607f5c465793b6353ecb",
-      "layouts": [
-        [
-          "Phosphor",
-          "626d177923a6f4729b73edffda11ccb0230db4feb25c32323d8054538184c1af"
-        ],
-        [
-          "Phosphor Mini",
-          "325b4b772121d6568c88ec8a0c4998fc0d40e10bae4b274efc7b3eb60a6f3774"
-        ]
-      ]
-    },
-    {
-      "print": "28e0ba9d29c9b2b4a878e3fa6e73772790fe600338bd92dd84c427163880e4b3",
-      "layouts": [
-        [
-          "Phosphor",
-          "dd618274bbceab72adc83231ace83403b5cf7a9b049bbfb7000e3372572cd9af"
-        ],
-        [
-          "Phosphor Mini",
-          "325b4b772121d6568c88ec8a0c4998fc0d40e10bae4b274efc7b3eb60a6f3774"
-        ]
-      ]
-    },
-    {
-      "print": "4348719861a43dea6b1a3d65754747891cb1a57efef02391448ee944468769eb",
-      "layouts": [
-        [
-          "Phosphor",
-          "e06de417ea74c0e273d58eff53efc49034241065bd1678cf9a9690a72376f079"
-        ],
-        [
-          "Phosphor Mini",
-          "325b4b772121d6568c88ec8a0c4998fc0d40e10bae4b274efc7b3eb60a6f3774"
+          "efd0bd448a8ea99e0b5f973dbcd2555b0660a70f4761d239546af1b18f728815"
         ]
       ]
     }

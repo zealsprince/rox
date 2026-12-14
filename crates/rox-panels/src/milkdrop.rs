@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
     InteractiveText, MouseButton, SharedString, StyledText, Subscription, UnderlineStyle,
-    UserShaderChain, UserShaderId, UserShaderPass, UserTextureId, WeakEntity, Window, canvas,
-    deferred, div, prelude::*, px,
+    UserShaderChain, UserShaderId, UserShaderPass, UserTextureId, WeakEntity, Window, canvas, div,
+    prelude::*, px,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 

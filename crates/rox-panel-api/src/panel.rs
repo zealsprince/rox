@@ -8,12 +8,13 @@ use gpui::{
     Div, Element, Entity, EntityId, EventEmitter, FocusHandle, Focusable as _, GlobalElementId,
     HighlightStyle, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, Rgba, SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, fill,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, anchored, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Root};
+use rox_design::palette::deferred;
 use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 

@@ -41,10 +41,11 @@ use gpui::{
     AnyElement, AnyView, AnyWeakEntity, App, AppContext, Axis, Bounds, Context, Edges, Entity,
     EntityId, EventEmitter, Global, InteractiveElement as _, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Styled,
-    Subscription, WeakEntity, Window, actions, anchored, canvas, deferred, div, point,
+    Subscription, WeakEntity, Window, actions, anchored, canvas, div, point,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme, Placement};
+use rox_design::palette::deferred;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

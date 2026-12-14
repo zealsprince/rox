@@ -1,11 +1,12 @@
 use gpui::{
     AnyElement, App, Context, Div, Entity, MouseButton, SharedString, WeakEntity, Window, anchored,
-    deferred, div, prelude::*, px, svg,
+    div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::Input;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_design::assets::icons;
+use rox_design::palette::deferred;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::setting_row;
 use rox_panel_kit::ui as settings_ui;

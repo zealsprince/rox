@@ -1,8 +1,9 @@
 use gpui::{
     App, Context, DismissEvent, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, SharedString, Styled, Subscription, Task, Window, anchored, deferred, div, px,
+    Pixels, Point, SharedString, Styled, Subscription, Task, Window, anchored, div, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rox_design::palette::deferred;
 
 use rox_core::settings::{self, Settings};
 use rox_library::cue::TrackKey;

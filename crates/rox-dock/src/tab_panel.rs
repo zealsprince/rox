@@ -10,8 +10,8 @@ use gpui::{
     EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled,
-    Subscription, WeakEntity, Window, anchored, canvas, deferred, div, prelude::FluentBuilder, px,
-    relative, rems,
+    Subscription, WeakEntity, Window, anchored, canvas, div, prelude::FluentBuilder, px, relative,
+    rems,
 };
 use gpui_component::{
     ActiveTheme, AxisExt, IconName, Placement, Selectable, Sizable,
@@ -20,6 +20,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     v_flex,
 };
+use rox_design::palette::deferred;
 
 use super::{
     ClosePanel, DockArea, DockPlacement, NextTab, OpenPanelSettings, Panel, PanelControl,

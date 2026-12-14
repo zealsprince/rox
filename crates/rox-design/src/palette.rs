@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::cover::Parts;
 use super::tokens::EASE_SECS;
 
+mod held;
+
+pub use held::{Held, InPalette, deferred};
+
 pub fn alpha(color: Rgba, a: u8) -> Rgba {
     Rgba {
         a: a as f32 / 255.0,

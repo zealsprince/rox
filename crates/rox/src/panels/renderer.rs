@@ -7,13 +7,14 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     NavigationDirection, Pixels, Point, ScrollWheelEvent, SharedString, Subscription, Task,
-    WeakEntity, Window, anchored, canvas, deferred, div, prelude::*, px,
+    WeakEntity, Window, anchored, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{ImageFit, Projected};
 use rox_design::assets::icons;
+use rox_design::palette::deferred;
 use rox_design::{palette, tokens};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_api::panel::{

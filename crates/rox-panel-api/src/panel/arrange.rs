@@ -2,10 +2,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, DismissEvent, Div, ElementId, Entity, Focusable, MouseButton, MouseDownEvent,
-    Pixels, Point, SharedString, Stateful, Subscription, Window, anchored, deferred, div,
-    prelude::*, px, svg,
+    Pixels, Point, SharedString, Stateful, Subscription, Window, anchored, div, prelude::*, px,
+    svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rox_design::palette::deferred;
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use serde_json::Value;

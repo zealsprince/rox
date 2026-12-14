@@ -11,7 +11,7 @@ use gpui::{
     Entity, EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, HitboxBehavior,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathPromptOptions,
     Pixels, Point, Rgba, SharedString, Size, Subscription, WeakEntity, Window, actions, anchored,
-    canvas, deferred, div, point, prelude::*, px,
+    canvas, div, point, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -22,6 +22,7 @@ use rox_canvas::{
 };
 use rox_core::settings::AssetKind;
 use rox_core::settings::assets;
+use rox_design::palette::deferred;
 use rox_dock::{
     DockArea, DockAreaState, Panel, PanelEvent, PanelInfo, PanelState, PanelView, StackPanel,
     TabPanel,

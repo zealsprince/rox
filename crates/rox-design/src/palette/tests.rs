@@ -847,3 +847,36 @@ fn a_tinted_window_settles_on_its_own_colours_with_no_window_focused() {
     let root = tinted(tint, || scoped(&scope, || settled().bg_root));
     assert_eq!(to_hex(root), "#336699");
 }
+
+#[test]
+fn a_held_palette_paints_later_in_the_colours_it_was_built_under() {
+    let mut base = base(Mode::Dark);
+    base.art_theming = true;
+    let seed = Seed {
+        primary: Some(rgb(0x1a4448)),
+        secondary: None,
+        lightness: 0.2,
+        parts: Parts::default(),
+    };
+    let teal = derive(&base, Some(seed));
+    let mut tint = Tint {
+        seed: Some(seed),
+        ..Tint::settled(Palette::default())
+    };
+    tint.retarget(&base, Duration::ZERO);
+
+    let mut theme = PanelTheme::default();
+    theme.set_color("accent", Some(rgb(0x22d3ee)));
+    let scope = theme.scope().unwrap();
+
+    // Built inside the window's tint and the panel's scope, painted after both have gone, the
+    // way a deferred draw is.
+    let held = tinted(tint, || scoped(&scope, Held::here));
+    assert_eq!(to_hex(accent()), to_hex(Palette::default().accent));
+
+    assert_eq!(held.enter(|| to_hex(accent())), "#22d3ee");
+    assert_eq!(
+        held.enter(|| to_hex(settled().bg_root)),
+        to_hex(teal.bg_root)
+    );
+}

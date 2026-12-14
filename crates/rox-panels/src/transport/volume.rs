@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Corner, Div, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored, canvas,
-    deferred, div, point, prelude::*, px, svg,
+    MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored, canvas, div,
+    point, prelude::*, px, svg,
 };
 use gpui_component::menu::PopupMenu;
+use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 

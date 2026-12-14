@@ -7,9 +7,10 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, DismissEvent, Div, Entity, EntityId,
     ExternalPaths, FocusHandle, Focusable as _, FontFeatures, Global, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, PathPromptOptions, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, Task, WeakEntity, Window, WindowBounds, actions, canvas, deferred,
-    div, overlay_phase, prelude::*, px, svg,
+    SharedString, Subscription, Task, WeakEntity, Window, WindowBounds, actions, canvas, div,
+    overlay_phase, prelude::*, px, svg,
 };
+use rox_design::palette::deferred;
 use rox_dock::{
     DockArea, DockAreaState, DockEvent, DockItem, Panel as _, PanelInfo, PanelView, StackPanel,
     TabPanel, ToggleZoom, register_panel,

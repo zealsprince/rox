@@ -1,9 +1,10 @@
 use gpui::{
     App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, WeakEntity, Window, anchored, canvas, deferred,
-    div, point, prelude::*, px, svg,
+    MouseDownEvent, Pixels, Point, SharedString, WeakEntity, Window, anchored, canvas, div, point,
+    prelude::*, px, svg,
 };
 use gpui_component::menu::PopupMenu;
+use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 

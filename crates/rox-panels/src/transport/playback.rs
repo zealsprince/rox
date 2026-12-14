@@ -2,11 +2,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, Pixels, Point, Stateful, Subscription, WeakEntity, Window, anchored, canvas,
-    deferred, div, prelude::*, px, svg,
+    MouseButton, Pixels, Point, Stateful, Subscription, WeakEntity, Window, anchored, canvas, div,
+    prelude::*, px, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Side};
+use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_api::spin::Spinner;
 use serde::{Deserialize, Serialize};

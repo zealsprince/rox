@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    Along, App, Axis, Bounds, Context, Div, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    Global, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, WeakEntity,
-    Window, div, prelude::*, px, svg,
+    Along, AnyElement, App, Axis, Bounds, Context, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, Global, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    SharedString, StyleRefinement, WeakEntity, Window, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -108,7 +108,25 @@ pub fn menu_routed_slot(
     child: &Arc<dyn PanelView>,
     tab_panel: &Option<WeakEntity<TabPanel>>,
 ) -> Div {
-    let body = div().size_full().child(child.view());
+    routed_slot(child.view().into_any_element(), child, tab_panel)
+}
+
+/// A slot whose child replays its last frame until something inside it changes or its bounds
+/// move, the way the dock draws a docked panel. Every redraw of the host leaves the child alone.
+pub fn cached_slot(child: &Arc<dyn PanelView>, tab_panel: &Option<WeakEntity<TabPanel>>) -> Div {
+    let view = child
+        .view()
+        .cached(StyleRefinement::default().size_full())
+        .into_any_element();
+    routed_slot(view, child, tab_panel)
+}
+
+fn routed_slot(
+    view: AnyElement,
+    child: &Arc<dyn PanelView>,
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+) -> Div {
+    let body = div().size_full().child(view);
     let Some(tabs) = tab_panel.clone() else {
         return own_menu(body, child);
     };
@@ -2526,5 +2544,91 @@ mod tests {
         right_click(cx, 50., 200.);
         assert_eq!(asked.get(), 1, "a press off the rows forgot the last row");
         assert_eq!(row_menus.get(), 1);
+    }
+
+    struct Counted {
+        renders: Rc<Cell<u32>>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Counted {}
+
+    impl Focusable for Counted {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Counted {
+        fn panel_name(&self) -> &'static str {
+            "library"
+        }
+    }
+
+    impl Render for Counted {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().size_full()
+        }
+    }
+
+    /// A drawer's shape: a main slot and a slid-out one, side by side.
+    struct TwoSlots {
+        main: Arc<dyn PanelView>,
+        drawer: Arc<dyn PanelView>,
+    }
+
+    impl Render for TwoSlots {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let cell = |child| div().w(px(200.)).h_full().child(cached_slot(child, &None));
+            div()
+                .size_full()
+                .flex()
+                .child(cell(&self.main))
+                .child(cell(&self.drawer))
+        }
+    }
+
+    #[gpui::test]
+    fn a_busy_slot_leaves_the_other_slot_alone(cx: &mut TestAppContext) {
+        let (main_renders, drawer_renders) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let counted = |renders: &Rc<Cell<u32>>, cx: &mut App| {
+            let renders = renders.clone();
+            cx.new(|cx| Counted {
+                renders,
+                focus: cx.focus_handle(),
+            })
+        };
+        let main = cx.update(|cx| counted(&main_renders, cx));
+        let drawer = cx.update(|cx| counted(&drawer_renders, cx));
+        let (host, cx) = cx.add_window_view(|_, _| TwoSlots {
+            main: Arc::new(main.clone()),
+            drawer: Arc::new(drawer.clone()),
+        });
+        cx.run_until_parked();
+        assert_eq!((main_renders.get(), drawer_renders.get()), (1, 1));
+
+        // A visualizer or a seek bar in the main slot redraws it every frame while music plays.
+        for _ in 0..5 {
+            main.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert_eq!(main_renders.get(), 6, "each notify drew the main slot");
+        assert_eq!(
+            drawer_renders.get(),
+            1,
+            "the open drawer replayed its frame"
+        );
+
+        // The host redraws on its own for its animation frames and pointer crossings.
+        for _ in 0..5 {
+            host.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert_eq!((main_renders.get(), drawer_renders.get()), (6, 1));
+
+        drawer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!((main_renders.get(), drawer_renders.get()), (6, 2));
     }
 }

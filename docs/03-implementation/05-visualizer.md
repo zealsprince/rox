@@ -139,9 +139,11 @@ the crate free of a DSP dependency until one is justified.
   log-spaced bands across `lo_hz..hi_hz` to half-spectrum bin ranges, each at least one
   bin wide, so neighbours share bins where the FFT is too coarse to split them. It rounds
   each edge down to a bin, and the spectrum bars, the EQ window's bars and the stored
-  acoustic vectors are built on that. A signal's band and the renderer spectrum's log row
-  use `band_bins(lo_hz, hi_hz, sample_rate, half)` instead: the bins whose centres fall
-  in `[lo_hz, hi_hz)`, at least one. The floor rule read a band about half a bin low. A
+  acoustic vectors are built on that. `mel_bands` and `linear_bands` take the same
+  arguments and round the same way for the spectrum's other scales. They share a helper
+  that `log_bands` stays out of, so its edges can't move with theirs. A signal's band
+  and the renderer spectrum's log row use `band_bins(lo_hz, hi_hz, sample_rate, half)`
+  instead: the bins whose centres fall in `[lo_hz, hi_hz)`, at least one. The floor rule read a band about half a bin low. A
   tone a quarter hertz under a band's top edge read 7 to 31 dB under its level, and 0.1
   to 4.4 dB under with the centre rule; pink noise in 30 to 120 Hz read 2.6 dB louder
   than the centre rule reads it, and within 0.5 dB from 120 Hz up, at both 44.1 and 48
@@ -158,6 +160,30 @@ default 30 Hz to 16 kHz), `bar_width`, `bar_gap`, `fft_size` (default 8192), `gr
 at different window sizes, so each end of the range trades reactivity for resolution on
 its own.
 
+The calibration fields:
+
+| Field | Values | Default |
+|---|---|---|
+| `freq_scale` | `log`, `mel` or `linear` | `log` |
+| `floor_db` | -120 to -40 dBFS | -66 |
+| `ceil_db` | -40 to 0 dBFS, at least 6 dB over the floor | -12 |
+| `attack_ms` | 1 to 500 ms | 25 |
+| `release_ms` | 10 to 2000 ms | 100 |
+| `level_marks` | bool | false |
+
+Each is left out of the saved config at its default, so a layout saved without them
+loads with the -66 to -12 dB window, the 40/s and 10/s ease and the log layout, and
+saves back byte for byte. `db_window` clamps the pair and pushes a ceiling that isn't
+6 dB over the floor up to it; NaN reads as the default. An unknown `freq_scale` reads as `log` and leaves the
+rest of the config alone.
+
+The scale picks the band layout: `log_bands`, `mel_bands` or `linear_bands`. Mel is
+O'Shaughnessy's `2595 log10(1 + f / 700)`; it gives the low end more hertz per band than
+log does and the top end fewer. `FreqScale::frac` places a frequency along the axis for
+the same scale, and the axis labels, the split-drag rule and the signal band overlay all
+go through it. On a mel or linear axis the low marks pack together, so a mark closer than
+`LABEL_GAP` = 0.05 of the axis to the last labeled one keeps its rule and drops its label.
+
 `Bars` is the state machine between the feed and the paint. One `step` per frame:
 
 1. Derive the bar count from the width, `(width / (bar_w + bar_gap))` clamped to
@@ -167,17 +193,25 @@ its own.
    bin-ranges.
 3. If there's new audio since last tick (`written` moved), take the feed's `magnitudes`
    at each zone's size and set each bar's target from the band's peak magnitude in dB:
-   `20 log10(peak)`, normalized from `FLOOR_DB` = -66 to `MAX_DB` = -12 and clamped to
-   0..1. With no new audio the targets hold until the feed has been idle past
-   `SILENT_AFTER` = 0.15 s, then the bars fall to silence.
-4. Ease each level toward its target, `ATTACK` = 40/s rising, `RELEASE` = 10/s falling.
-   Peak-hold caps rise with the bar and fall back under `cap_gravity`.
+   `20 log10(peak)`, normalized from the floor to the ceiling and clamped to 0..1. The
+   magnitudes put a full-scale sine at 1.0, so the window is in dBFS. With no new audio
+   the targets hold until the feed has been idle past `SILENT_AFTER` = 0.15 s, then the
+   bars fall to silence.
+4. Ease each level toward its target. Each frame a bar covers `dt / tau` of the gap,
+   where tau is `attack_ms` rising and `release_ms` falling, so a step lands about 63% of
+   the way in one tau; a frame longer than tau lands all of it. The defaults are the
+   40/s rise and 10/s fall the bars were tuned at. Peak-hold caps rise with the bar and
+   fall back under `cap_gravity`.
 5. Set `alive` if any bar or cap is still above `EPSILON`.
 
-`paint` draws the frame with gpui quads in a `canvas()` callback: dB gridlines, then per
-bar a filled bar (flat accent, or a loudness gradient when `gradient` is on) or a hollow
-outline, plus a peak-hold cap when `caps` is on. Both `step` and `paint` run inside the
-paint callback on the UI thread, which is the
+`paint` draws the frame with gpui quads in a `canvas()` callback: dB gridlines at
+-20, -40 and -60 where they fall inside the window, then per bar a filled bar (flat accent, or a loudness gradient when `gradient` is on) or a hollow
+outline, plus a peak-hold cap when `caps` is on. With `level_marks` on, an overlay
+replaces the gridlines with labeled ones in the style of the frequency marks: round dBFS
+levels inside the window at the first step of 3, 6, 10 or 20 dB that keeps it to six
+marks, labeled at the low end of the axis, the top one with its unit. A band at the
+ceiling reaches `DEPTH_FILL` = 0.94 of the panel, and the marks sit on that scale. Both
+`step` and `paint` run inside the paint callback on the UI thread, which is the
 [components](../02-architecture/02-components.md#visualizer-subsystem) boundary for
 windowed analysis: its cost is one window per frame however long the track runs. Only
 the whole-file decodes below, the waveform precompute among them, leave the UI thread.

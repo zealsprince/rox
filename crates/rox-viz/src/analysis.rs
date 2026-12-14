@@ -77,6 +77,60 @@ pub fn log_bands(
         .collect()
 }
 
+/// O'Shaughnessy's mel: 2595 log10(1 + f / 700).
+pub fn hz_to_mel(hz: f32) -> f32 {
+    2595.0 * libm::log10f(1.0 + hz / 700.0)
+}
+
+pub fn mel_to_hz(mel: f32) -> f32 {
+    700.0 * (libm::powf(10.0, mel / 2595.0) - 1.0)
+}
+
+/// Bands evenly spaced in mel across `lo_hz..hi_hz`, rounded to bins the way [`log_bands`] rounds.
+pub fn mel_bands(
+    bands: usize,
+    lo_hz: f32,
+    hi_hz: f32,
+    sample_rate: u32,
+    half: usize,
+) -> Vec<(usize, usize)> {
+    let (lo_mel, hi_mel) = (hz_to_mel(lo_hz), hz_to_mel(hi_hz));
+    edge_bands(bands, sample_rate, half, |t| {
+        mel_to_hz(lo_mel + (hi_mel - lo_mel) * t)
+    })
+}
+
+/// Bands of equal width in hertz across `lo_hz..hi_hz`, rounded to bins the way [`log_bands`] rounds.
+pub fn linear_bands(
+    bands: usize,
+    lo_hz: f32,
+    hi_hz: f32,
+    sample_rate: u32,
+    half: usize,
+) -> Vec<(usize, usize)> {
+    edge_bands(bands, sample_rate, half, |t| lo_hz + (hi_hz - lo_hz) * t)
+}
+
+/// `edge` maps 0..1 along the bands to hertz. [`log_bands`] doesn't go through here, so its
+/// edges, which the stored acoustic vectors hold, can't move with this one.
+fn edge_bands(
+    bands: usize,
+    sample_rate: u32,
+    half: usize,
+    edge: impl Fn(f32) -> f32,
+) -> Vec<(usize, usize)> {
+    let nyquist = sample_rate as f32 / 2.0;
+    (0..bands)
+        .map(|i| {
+            let f0 = edge(i as f32 / bands as f32);
+            let f1 = edge((i + 1) as f32 / bands as f32);
+            let lo = ((f0 / nyquist * half as f32) as usize).clamp(1, half - 1);
+            let hi = ((f1 / nyquist * half as f32) as usize).clamp(lo + 1, half);
+            (lo, hi)
+        })
+        .collect()
+}
+
 /// [`log_bands`] keeps its own rounding, which the display bars and the stored acoustic vectors were built on.
 pub fn band_bins(lo_hz: f32, hi_hz: f32, sample_rate: u32, half: usize) -> (usize, usize) {
     let bin_hz = sample_rate as f32 / (2 * half) as f32;
@@ -339,6 +393,107 @@ mod tests {
             assert!(lo < hi);
             assert!(hi <= 8);
         }
+    }
+
+    type Layout = fn(usize, f32, f32, u32, usize) -> Vec<(usize, usize)>;
+
+    const LAYOUTS: [(&str, Layout); 3] = [
+        ("log", log_bands),
+        ("mel", mel_bands),
+        ("linear", linear_bands),
+    ];
+
+    #[test]
+    fn every_layout_tiles_the_range_in_order_without_an_empty_band() {
+        for (name, layout) in LAYOUTS {
+            for rate in [44_100u32, 48_000, 96_000] {
+                for size in [512usize, 2048, 8192, 16384] {
+                    for bars in [16usize, 64, 128, 512] {
+                        for (lo_hz, hi_hz) in [(30.0f32, 16_000.0f32), (20.0, 20_000.0)] {
+                            let half = size / 2;
+                            let case =
+                                format!("{name} {rate} Hz, {size}, {bars} bars, {lo_hz}..{hi_hz}");
+                            let bands = layout(bars, lo_hz, hi_hz, rate, half);
+                            assert_eq!(bands.len(), bars, "{case}");
+
+                            let bin = |hz: f32| (hz / (rate as f32 / 2.0) * half as f32) as usize;
+                            // A bin either way: the mel round trip lands an ulp off the bound.
+                            let first = bin(lo_hz).clamp(1, half - 1);
+                            let last = bin(hi_hz).min(half);
+                            assert!(
+                                bands[0].0.abs_diff(first) <= 1,
+                                "{case}: the first band starts at the low bound"
+                            );
+                            assert!(
+                                bands[bars - 1].1.abs_diff(last) <= 1,
+                                "{case}: the last band ends at the high bound"
+                            );
+
+                            for &(lo, hi) in &bands {
+                                assert!(lo < hi, "{case}: band {lo}..{hi} is empty");
+                                assert!(
+                                    lo >= 1 && hi <= half,
+                                    "{case}: {lo}..{hi} left the spectrum"
+                                );
+                            }
+                            for pair in bands.windows(2) {
+                                assert!(pair[0].0 <= pair[1].0, "{case}: band lows went backwards");
+                                assert!(
+                                    pair[0].1 <= pair[1].1,
+                                    "{case}: band highs went backwards"
+                                );
+                                assert!(
+                                    pair[1].0 <= pair[0].1,
+                                    "{case}: a bin between {pair:?} belongs to no band"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mel_round_trips_and_pins_its_reference_points() {
+        assert!(hz_to_mel(0.0).abs() < 1e-6);
+        assert!(
+            (hz_to_mel(1000.0) - 1000.0).abs() < 0.5,
+            "1 kHz sits near 1000 mel"
+        );
+        for hz in [20.0f32, 440.0, 1000.0, 8000.0, 20_000.0] {
+            let back = mel_to_hz(hz_to_mel(hz));
+            assert!((back - hz).abs() / hz < 1e-4, "{hz} came back as {back}");
+        }
+    }
+
+    #[test]
+    fn the_layouts_spend_the_bands_differently() {
+        let (rate, half, bars) = (48_000, 8192, 64);
+        let width = |bands: &[(usize, usize)], i: usize| bands[i].1 - bands[i].0;
+
+        let linear = linear_bands(bars, 20.0, 20_000.0, rate, half);
+        let widths: Vec<usize> = (0..bars).map(|i| width(&linear, i)).collect();
+        let (min, max) = (widths.iter().min().unwrap(), widths.iter().max().unwrap());
+        assert!(
+            max - min <= 1,
+            "linear bands share one width, give or take a bin: {widths:?}"
+        );
+
+        let mel = mel_bands(bars, 20.0, 20_000.0, rate, half);
+        let log = log_bands(bars, 20.0, 20_000.0, rate, half);
+        assert!(
+            width(&mel, bars - 1) > width(&mel, 0),
+            "mel widens toward the top"
+        );
+        assert!(
+            width(&mel, 0) > width(&log, 0),
+            "mel gives the lowest band more hertz than log does"
+        );
+        assert!(
+            width(&mel, bars - 1) < width(&log, bars - 1),
+            "and the top band fewer"
+        );
     }
 
     #[test]

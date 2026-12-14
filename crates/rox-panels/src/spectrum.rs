@@ -14,7 +14,9 @@ use rox_panel_kit::axis::{fmt_axis_hz, fmt_hz};
 use serde::{Deserialize, Serialize};
 
 use rox_viz::AudioFeed;
-use rox_viz::analysis::{MAX_FFT_SIZE, MIN_FFT_SIZE, hz_ladder, log_bands};
+use rox_viz::analysis::{
+    MAX_FFT_SIZE, MIN_FFT_SIZE, hz_ladder, hz_to_mel, linear_bands, log_bands, mel_bands, mel_to_hz,
+};
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
@@ -54,10 +56,33 @@ const MIN_RATIO: f32 = 2.0;
 const C0_HZ: f32 = 16.352;
 
 const FLOOR_DB: f32 = -66.0;
-const MAX_DB: f32 = -12.0;
+const CEIL_DB: f32 = -12.0;
 
-const ATTACK: f32 = 40.0;
-const RELEASE: f32 = 10.0;
+const FLOOR_MIN: f32 = -120.0;
+const FLOOR_MAX: f32 = -40.0;
+const CEIL_MIN: f32 = -40.0;
+const CEIL_MAX: f32 = 0.0;
+
+const MIN_DB_SPAN: f32 = 6.0;
+
+/// The 40/s rise and 10/s fall the bars were tuned at, as time constants.
+const ATTACK_MS: f32 = 25.0;
+const RELEASE_MS: f32 = 100.0;
+
+const ATTACK_MS_MIN: f32 = 1.0;
+const ATTACK_MS_MAX: f32 = 500.0;
+const RELEASE_MS_MIN: f32 = 10.0;
+const RELEASE_MS_MAX: f32 = 2000.0;
+
+/// How far up the panel a band at the ceiling reaches, leaving room for the cap.
+const DEPTH_FILL: f32 = 0.94;
+
+/// Label steps for the level marks, the first that keeps the window to six marks or fewer.
+const LEVEL_STEPS: [f32; 4] = [3.0, 6.0, 10.0, 20.0];
+const MAX_LEVEL_MARKS: f32 = 6.0;
+
+/// Mel and linear crowd the low marks together; closer than this, a mark keeps its rule and drops its label.
+const LABEL_GAP: f32 = 0.05;
 
 const HOLD_GRAVITY: f32 = 0.05;
 
@@ -184,6 +209,66 @@ impl<'de> Deserialize<'de> for Labels {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FreqScale {
+    #[default]
+    Log,
+    Mel,
+    Linear,
+}
+
+impl<'de> Deserialize<'de> for FreqScale {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "mel" => FreqScale::Mel,
+            "linear" => FreqScale::Linear,
+            _ => FreqScale::Log,
+        })
+    }
+}
+
+impl FreqScale {
+    fn is_log(&self) -> bool {
+        *self == FreqScale::Log
+    }
+
+    /// Where `hz` sits along `lo..hi`, 0 at `lo` and 1 at `hi`.
+    pub fn frac(self, hz: f32, lo: f32, hi: f32) -> f32 {
+        match self {
+            FreqScale::Log => (hz / lo).ln() / (hi / lo).ln(),
+            FreqScale::Mel => {
+                let lo_mel = hz_to_mel(lo);
+                (hz_to_mel(hz) - lo_mel) / (hz_to_mel(hi) - lo_mel)
+            }
+            FreqScale::Linear => (hz - lo) / (hi - lo),
+        }
+    }
+
+    fn hz_at(self, t: f32, lo: f32, hi: f32) -> f32 {
+        match self {
+            FreqScale::Log => lo * (hi / lo).powf(t),
+            FreqScale::Mel => {
+                let lo_mel = hz_to_mel(lo);
+                mel_to_hz(lo_mel + (hz_to_mel(hi) - lo_mel) * t)
+            }
+            FreqScale::Linear => lo + (hi - lo) * t,
+        }
+    }
+
+    fn bands(self, count: usize, lo: f32, hi: f32, rate: u32, half: usize) -> Vec<(usize, usize)> {
+        let layout = match self {
+            FreqScale::Log => log_bands,
+            FreqScale::Mel => mel_bands,
+            FreqScale::Linear => linear_bands,
+        };
+        layout(count, lo, hi, rate, half)
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Symmetry {
@@ -225,6 +310,14 @@ fn label_choices() -> [(SharedString, Labels); 3] {
         (rox_i18n::t!("panel-size-off"), Labels::Off),
         (rox_i18n::t!("spectrum-labels-pitch"), Labels::Pitch),
         (rox_i18n::t!("spectrum-labels-frequency"), Labels::Freq),
+    ]
+}
+
+fn scale_choices() -> [(SharedString, FreqScale); 3] {
+    [
+        (rox_i18n::t!("spectrum-scale-log"), FreqScale::Log),
+        (rox_i18n::t!("spectrum-scale-mel"), FreqScale::Mel),
+        (rox_i18n::t!("spectrum-scale-linear"), FreqScale::Linear),
     ]
 }
 
@@ -297,6 +390,45 @@ pub struct SpectrumConfig {
     pub freeze: bool,
     pub cap_gravity: f32,
     pub labels: Labels,
+
+    // Skipped at their defaults, so a config that lacks them saves back byte for byte.
+    #[serde(skip_serializing_if = "FreqScale::is_log")]
+    pub freq_scale: FreqScale,
+    #[serde(skip_serializing_if = "is_floor_default")]
+    pub floor_db: f32,
+    #[serde(skip_serializing_if = "is_ceil_default")]
+    pub ceil_db: f32,
+    #[serde(skip_serializing_if = "is_attack_default")]
+    pub attack_ms: f32,
+    #[serde(skip_serializing_if = "is_release_default")]
+    pub release_ms: f32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub level_marks: bool,
+}
+
+fn is_floor_default(db: &f32) -> bool {
+    *db == FLOOR_DB
+}
+
+fn is_ceil_default(db: &f32) -> bool {
+    *db == CEIL_DB
+}
+
+fn is_attack_default(ms: &f32) -> bool {
+    *ms == ATTACK_MS
+}
+
+fn is_release_default(ms: &f32) -> bool {
+    *ms == RELEASE_MS
+}
+
+/// `f32::clamp` passes NaN through; this swallows it.
+fn sane(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_nan() {
+        fallback
+    } else {
+        value.clamp(min, max)
+    }
 }
 
 impl Default for SpectrumConfig {
@@ -326,6 +458,12 @@ impl Default for SpectrumConfig {
             freeze: true,
             cap_gravity: HOLD_GRAVITY,
             labels: Labels::default(),
+            freq_scale: FreqScale::default(),
+            floor_db: FLOOR_DB,
+            ceil_db: CEIL_DB,
+            attack_ms: ATTACK_MS,
+            release_ms: RELEASE_MS,
+            level_marks: false,
         }
     }
 }
@@ -445,6 +583,31 @@ impl SpectrumConfig {
         self.cap_gravity.clamp(GRAVITY_MIN, GRAVITY_MAX)
     }
 
+    /// A ceiling at or under the floor is pushed up to keep a usable window.
+    fn db_window(&self) -> (f32, f32) {
+        let floor = sane(self.floor_db, FLOOR_MIN, FLOOR_MAX, FLOOR_DB);
+        let ceil = sane(self.ceil_db, CEIL_MIN, CEIL_MAX, CEIL_DB).max(floor + MIN_DB_SPAN);
+        (floor, ceil)
+    }
+
+    fn attack_ms(&self) -> f32 {
+        sane(self.attack_ms, ATTACK_MS_MIN, ATTACK_MS_MAX, ATTACK_MS)
+    }
+
+    fn release_ms(&self) -> f32 {
+        sane(self.release_ms, RELEASE_MS_MIN, RELEASE_MS_MAX, RELEASE_MS)
+    }
+
+    /// Rise and fall rates per second, the reciprocals of the time constants.
+    fn ease_rates(&self) -> (f32, f32) {
+        (1000.0 / self.attack_ms(), 1000.0 / self.release_ms())
+    }
+
+    fn frac(&self, hz: f32) -> f32 {
+        let (lo, hi) = self.range();
+        self.freq_scale.frac(hz, lo, hi)
+    }
+
     /// Clamp before rounding: `next_power_of_two` overflows past the top power of two.
     fn fft_lo(&self) -> usize {
         self.fft_size
@@ -481,19 +644,19 @@ struct Mapping {
     fft_lo: usize,
     fft_hi: usize,
     split_hz: f32,
+    scale: FreqScale,
 }
 
 impl Mapping {
     fn zones(&self) -> Vec<Zone> {
         let zone = |bars: usize, size: usize, lo: f32, hi: f32| Zone {
             size,
-            bands: log_bands(bars, lo, hi, self.rate, size / 2),
+            bands: self.scale.bands(bars, lo, hi, self.rate, size / 2),
         };
         if self.split_hz <= 0.0 {
             return vec![zone(self.count, self.fft_lo, self.freq_lo, self.freq_hi)];
         }
-        let span = (self.freq_hi / self.freq_lo).ln();
-        let frac = (self.split_hz / self.freq_lo).ln() / span;
+        let frac = self.scale.frac(self.split_hz, self.freq_lo, self.freq_hi);
         let split_bar = ((frac * self.count as f32).round()).clamp(0.0, self.count as f32) as usize;
         if split_bar == 0 {
             return vec![zone(self.count, self.fft_hi, self.freq_lo, self.freq_hi)];
@@ -501,8 +664,14 @@ impl Mapping {
         if split_bar == self.count {
             return vec![zone(self.count, self.fft_lo, self.freq_lo, self.freq_hi)];
         }
-        let edge =
-            self.freq_lo * (self.freq_hi / self.freq_lo).powf(split_bar as f32 / self.count as f32);
+
+        // Each zone is laid out on its own, so the split has to fall on a band edge of the
+        // whole range for the scale to run on unbroken across it.
+        let edge = self.scale.hz_at(
+            split_bar as f32 / self.count as f32,
+            self.freq_lo,
+            self.freq_hi,
+        );
         vec![
             zone(split_bar, self.fft_lo, self.freq_lo, edge),
             zone(self.count - split_bar, self.fft_hi, edge, self.freq_hi),
@@ -567,6 +736,7 @@ impl Bars {
             } else {
                 0.0
             },
+            scale: config.freq_scale,
         };
         let remap = self.mapping.as_ref() != Some(&mapping);
         if remap {
@@ -590,6 +760,9 @@ impl Bars {
             .last_fresh
             .is_none_or(|t| (now - t).as_secs_f32() > SILENT_AFTER);
 
+        let (floor, ceil) = config.db_window();
+        let (attack, release) = config.ease_rates();
+
         let mut alive = false;
         let mut bar = 0;
         for zone in &self.zones {
@@ -606,8 +779,7 @@ impl Bars {
                     for &m in &mags[lo..hi] {
                         peak = peak.max(m);
                     }
-                    let db = 20.0 * (peak + 1e-9).log10();
-                    self.targets[i] = ((db - FLOOR_DB) / (MAX_DB - FLOOR_DB)).clamp(0.0, 1.0);
+                    self.targets[i] = level_of(peak, floor, ceil);
                 } else if stopped {
                     self.targets[i] = 0.0;
                 }
@@ -615,12 +787,7 @@ impl Bars {
                 if hold {
                     self.levels[i] = target;
                 } else {
-                    let rate = if target > self.levels[i] {
-                        ATTACK
-                    } else {
-                        RELEASE
-                    };
-                    self.levels[i] += (target - self.levels[i]) * (rate * dt).min(1.0);
+                    self.levels[i] = ease(self.levels[i], target, attack, release, dt);
                 }
 
                 if !config.caps || self.levels[i] >= self.holds[i] {
@@ -655,7 +822,7 @@ impl Bars {
             (h, w)
         };
         let half = if mirror { axis / 2.0 } else { axis };
-        let max_d = depth * 0.94;
+        let max_d = depth * DEPTH_FILL;
         let step = half / count as f32;
         let bar_w = (step - config.bar_gap()).max(1.0);
 
@@ -673,12 +840,20 @@ impl Bars {
             )
         };
 
-        for db in DB_MARKS {
-            let d = (db - FLOOR_DB) / (MAX_DB - FLOOR_DB) * max_d;
-            window.paint_quad(fill(
-                rect(0.0, axis, d, 1.0),
-                palette::alpha(palette::gridline(), 0x28),
-            ));
+        // The level marks overlay draws its own rules.
+        if !config.level_marks {
+            let (floor, ceil) = config.db_window();
+            for db in DB_MARKS {
+                let t = (db - floor) / (ceil - floor);
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+
+                window.paint_quad(fill(
+                    rect(0.0, axis, t * max_d, 1.0),
+                    palette::alpha(palette::gridline(), 0x28),
+                ));
+            }
         }
 
         let block_h = config.block_h();
@@ -853,6 +1028,19 @@ impl Bars {
     }
 }
 
+/// A band's peak magnitude as a height, 0 at `floor` dBFS and 1 at `ceil`.
+fn level_of(peak: f32, floor: f32, ceil: f32) -> f32 {
+    let db = 20.0 * (peak + 1e-9).log10();
+    ((db - floor) / (ceil - floor)).clamp(0.0, 1.0)
+}
+
+/// One frame of the bar's ease: it covers `rate * dt` of the gap, so about 63% of a step
+/// lands in one time constant and a frame longer than that lands all of it.
+fn ease(level: f32, target: f32, attack: f32, release: f32, dt: f32) -> f32 {
+    let rate = if target > level { attack } else { release };
+    level + (target - level) * (rate * dt).min(1.0)
+}
+
 fn bar_color(config: &SpectrumConfig, t: f32) -> Rgba {
     ramp_color(
         config.gradient,
@@ -900,24 +1088,43 @@ fn axis_fracs(symmetry: Symmetry, frac: f32) -> Vec<f32> {
     vec![frac / 2.0, 1.0 - frac / 2.0]
 }
 
-fn scale_marks(config: &SpectrumConfig) -> Vec<(f32, String)> {
+/// Each mark's place along the axis and its label, `None` where a mel or linear axis
+/// packs it too close to the last labeled one.
+fn scale_marks(config: &SpectrumConfig) -> Vec<(f32, Option<String>)> {
     let (freq_lo, freq_hi) = config.range();
-    match config.labels {
+    let marks: Vec<(f32, String)> = match config.labels {
         Labels::Off => Vec::new(),
-        Labels::Pitch => {
-            let span = (freq_hi / freq_lo).ln();
-            (0..=10)
-                .map(|octave| (C0_HZ * 2f32.powi(octave), format!("C{octave}")))
-                .filter(|(freq, _)| (freq_lo..=freq_hi).contains(freq))
-                .map(|(freq, label)| ((freq / freq_lo).ln() / span, label))
-                .collect()
-        }
+        Labels::Pitch => (0..=10)
+            .map(|octave| (C0_HZ * 2f32.powi(octave), format!("C{octave}")))
+            .filter(|(freq, _)| (freq_lo..=freq_hi).contains(freq))
+            .map(|(freq, label)| (config.frac(freq), label))
+            .collect(),
         Labels::Freq => hz_ladder(freq_lo, freq_hi)
             .into_iter()
             .filter(|(_, _, major)| *major)
-            .map(|(hz, frac, _)| (frac, fmt_axis_hz(hz)))
+            .map(|(hz, _, _)| (config.frac(hz), fmt_axis_hz(hz)))
             .collect(),
+    };
+
+    if config.freq_scale.is_log() {
+        return marks
+            .into_iter()
+            .map(|(frac, text)| (frac, Some(text)))
+            .collect();
     }
+
+    let mut last: Option<f32> = None;
+    marks
+        .into_iter()
+        .map(|(frac, text)| {
+            if last.is_some_and(|prev| frac - prev < LABEL_GAP) {
+                return (frac, None);
+            }
+
+            last = Some(frac);
+            (frac, Some(text))
+        })
+        .collect()
 }
 
 fn labels_overlay(config: &SpectrumConfig) -> Div {
@@ -929,7 +1136,7 @@ fn labels_overlay(config: &SpectrumConfig) -> Div {
         overlay = overlay.child(axis_mark(
             config.orientation,
             fracs[0],
-            labeled.then_some(label),
+            label.filter(|_| labeled),
         ));
         if let Some(&mirrored) = fracs.get(1) {
             overlay = overlay.child(axis_mark(config.orientation, mirrored, None));
@@ -967,6 +1174,87 @@ fn axis_mark(orientation: Orientation, frac: f32, label: Option<String>) -> Div 
     }
 }
 
+/// Round dBFS levels inside the window, bottom up. The floor is left out, since it's the base line.
+fn level_ladder(floor: f32, ceil: f32) -> Vec<f32> {
+    let span = ceil - floor;
+    let step = LEVEL_STEPS
+        .into_iter()
+        .find(|step| span / step <= MAX_LEVEL_MARKS)
+        .unwrap_or(LEVEL_STEPS[LEVEL_STEPS.len() - 1]);
+
+    let mut marks = Vec::new();
+    let mut db = (floor / step).floor() * step + step;
+    while db <= ceil + 1e-3 {
+        marks.push(db);
+        db += step;
+    }
+    marks
+}
+
+fn level_overlay(config: &SpectrumConfig) -> Div {
+    let (floor, ceil) = config.db_window();
+    let ladder = level_ladder(floor, ceil);
+    let top = ladder.len().saturating_sub(1);
+
+    let mut overlay = div().absolute().inset_0();
+    for (i, db) in ladder.into_iter().enumerate() {
+        let frac = (db - floor) / (ceil - floor) * DEPTH_FILL;
+        let text = if i == top {
+            format!("{db:.0} dBFS")
+        } else {
+            format!("{db:.0}")
+        };
+        overlay = overlay.child(level_mark(config.orientation, frac, text));
+    }
+    overlay
+}
+
+/// A rule across the bands at `frac` of the panel's depth, labeled at the low end of the axis.
+fn level_mark(orientation: Orientation, frac: f32, text: String) -> Div {
+    let rule = div()
+        .absolute()
+        .border_color(palette::alpha(palette::gridline(), 0x28));
+    let label = div()
+        .text_xs()
+        .text_color(palette::text_faint())
+        .whitespace_nowrap()
+        .child(text);
+
+    match orientation {
+        Orientation::Bottom => rule
+            .left_0()
+            .right_0()
+            .bottom(relative(frac))
+            .border_b_1()
+            .child(label.pl(px(3.)).pb(px(1.))),
+        Orientation::Top => rule
+            .left_0()
+            .right_0()
+            .top(relative(frac))
+            .border_t_1()
+            .child(label.pl(px(3.)).pt(px(1.))),
+        Orientation::Left => rule
+            .top_0()
+            .bottom_0()
+            .left(relative(frac))
+            .border_l_1()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(label.pl(px(3.)).pb(px(2.))),
+        Orientation::Right => rule
+            .top_0()
+            .bottom_0()
+            .right(relative(frac))
+            .border_r_1()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_end()
+            .child(label.pr(px(3.)).pb(px(2.))),
+    }
+}
+
 const BAND_LABEL_GAP: f32 = 0.08;
 
 pub fn band_overlay(
@@ -976,11 +1264,8 @@ pub fn band_overlay(
     label: Option<String>,
     strong: bool,
 ) -> Div {
-    let (freq_lo, freq_hi) = config.range();
-    let span = (freq_hi / freq_lo).ln();
     let color = palette::alpha(palette::highlight(), if strong { 0xe6 } else { 0x8c });
-    let frac = |hz: f32| (hz / freq_lo).ln() / span;
-    let (frac_lo, frac_hi) = (frac(lo), frac(hi));
+    let (frac_lo, frac_hi) = (config.frac(lo), config.frac(hi));
 
     let low = match &label {
         Some(name) => format!("{name}, {}", fmt_hz(lo)),
@@ -1061,6 +1346,10 @@ pub struct SpectrumPanel {
     gravity_scrub: ScrubState,
     curve_scrub: ScrubState,
     split_scrub: ScrubState,
+    floor_scrub: ScrubState,
+    ceil_scrub: ScrubState,
+    attack_scrub: ScrubState,
+    release_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
@@ -1088,6 +1377,10 @@ impl SpectrumPanel {
             gravity_scrub: ScrubState::default(),
             curve_scrub: ScrubState::default(),
             split_scrub: ScrubState::default(),
+            floor_scrub: ScrubState::default(),
+            ceil_scrub: ScrubState::default(),
+            attack_scrub: ScrubState::default(),
+            release_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
             ramp_pickers: None,
             _ramp_changes: Vec::new(),
@@ -1138,6 +1431,26 @@ impl SpectrumPanel {
 
     fn set_split_hz(&mut self, fraction: f32, cx: &mut Context<Self>) {
         self.config.split_hz = frac_to_hz(fraction).clamp(SLIDER_MIN_HZ, SLIDER_MAX_HZ);
+        cx.notify();
+    }
+
+    fn set_floor_db(&mut self, db: f32, cx: &mut Context<Self>) {
+        self.config.floor_db = db;
+        cx.notify();
+    }
+
+    fn set_ceil_db(&mut self, db: f32, cx: &mut Context<Self>) {
+        self.config.ceil_db = db;
+        cx.notify();
+    }
+
+    fn set_attack_ms(&mut self, ms: f32, cx: &mut Context<Self>) {
+        self.config.attack_ms = ms;
+        cx.notify();
+    }
+
+    fn set_release_ms(&mut self, ms: f32, cx: &mut Context<Self>) {
+        self.config.release_ms = ms;
         cx.notify();
     }
 
@@ -1225,6 +1538,9 @@ impl PanelSettings for SpectrumPanel {
         let block_gap = self.config.block_gap();
         let outline_w = self.config.outline_w();
         let gravity = self.config.gravity();
+        let (floor, ceil) = self.config.db_window();
+        let attack_ms = self.config.attack_ms();
+        let release_ms = self.config.release_ms();
         let style = self.config.style;
         let split = self.config.split;
         let outline = self.config.outline;
@@ -1255,6 +1571,67 @@ impl PanelSettings for SpectrumPanel {
                             &self.hi_scrub,
                             self.config.freq_hi,
                             Self::set_freq_hi,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "spectrum-frequency-scale",
+                        &["log", "mel", "linear", "spacing"],
+                        choices_shared(
+                            &scale_choices(),
+                            self.config.freq_scale,
+                            |this: &mut Self, scale, cx| {
+                                this.config.freq_scale = scale;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "spectrum-floor",
+                        &["db", "level", "range"],
+                        settings_ui::scalar(
+                            &self.floor_scrub,
+                            &self.value_edit,
+                            floor,
+                            settings_ui::span(FLOOR_MIN, FLOOR_MAX, " dB").hard(),
+                            Self::set_floor_db,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "spectrum-ceiling",
+                        &["db", "level", "range"],
+                        settings_ui::scalar(
+                            &self.ceil_scrub,
+                            &self.value_edit,
+                            ceil,
+                            settings_ui::span(CEIL_MIN, CEIL_MAX, " dB").hard(),
+                            Self::set_ceil_db,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "spectrum-attack",
+                        &["smoothing", "rise"],
+                        settings_ui::scalar(
+                            &self.attack_scrub,
+                            &self.value_edit,
+                            attack_ms,
+                            settings_ui::span(ATTACK_MS_MIN, ATTACK_MS_MAX, " ms").log(),
+                            Self::set_attack_ms,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "spectrum-release",
+                        &["smoothing", "fall", "decay"],
+                        settings_ui::scalar(
+                            &self.release_scrub,
+                            &self.value_edit,
+                            release_ms,
+                            settings_ui::span(RELEASE_MS_MIN, RELEASE_MS_MAX, " ms").log(),
+                            Self::set_release_ms,
                             cx,
                         ),
                     )
@@ -1542,6 +1919,18 @@ impl PanelSettings for SpectrumPanel {
                             cx,
                         ),
                     )
+                    .keyed(
+                        "spectrum-level-marks",
+                        &["db", "dbfs", "gridlines"],
+                        toggle(
+                            self.config.level_marks,
+                            |this: &mut Self, on, cx| {
+                                this.config.level_marks = on;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
                 },
             ))
     }
@@ -1681,7 +2070,6 @@ impl SpectrumPanel {
             window.request_animation_frame();
         }
 
-        let (freq_lo, freq_hi) = self.config.range();
         let config = self.config.clone();
         let bars = self.bars.clone();
         let feed = self.feed.clone();
@@ -1706,9 +2094,13 @@ impl SpectrumPanel {
             root = root.child(labels_overlay(&self.config));
         }
 
+        if self.config.level_marks {
+            root = root.child(level_overlay(&self.config));
+        }
+
         if self.config.split && self.split_scrub.is_dragging() {
             let split = self.config.split_hz.clamp(SLIDER_MIN_HZ, SLIDER_MAX_HZ);
-            let frac = (split / freq_lo).ln() / (freq_hi / freq_lo).ln();
+            let frac = self.config.frac(split);
             if (0.0..=1.0).contains(&frac) {
                 for frac in axis_fracs(self.config.symmetry, frac) {
                     root = root.child(axis_rule(
@@ -1773,7 +2165,10 @@ mod tests {
             ..SpectrumConfig::default()
         };
         let marks = scale_marks(&config);
-        let labels: Vec<&str> = marks.iter().map(|(_, text)| text.as_str()).collect();
+        let labels: Vec<&str> = marks
+            .iter()
+            .map(|(_, text)| text.as_deref().unwrap())
+            .collect();
         assert_eq!(
             labels,
             vec!["50", "100", "200", "500", "1k", "2k", "5k", "10k"]
@@ -1823,13 +2218,357 @@ mod tests {
         };
         let labels: Vec<String> = scale_marks(&config)
             .into_iter()
-            .map(|(_, text)| text)
+            .map(|(_, text)| text.unwrap())
             .collect();
 
         assert_eq!(
             labels,
             vec!["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]
         );
+    }
+
+    /// A config with every field but the calibration ones, written the way the panel writes it.
+    const SAVED_BEFORE: &str = r##"{"title":"Analyzer","style":"blocks","orientation":"left","symmetry":"reverse","freq_lo":20.0,"freq_hi":20000.0,"bar_width":3.0,"bar_gap":1.0,"block_height":2.0,"block_gap":1.0,"fft_size":16384,"split":true,"split_hz":500.0,"fft_size_hi":4096,"gradient":"custom","gradient_lo":"#112233","gradient_hi":"#445566","gradient_curve":2.5,"outline":false,"outline_width":1.0,"caps":true,"freeze":false,"cap_gravity":0.02,"labels":"freq"}"##;
+
+    #[test]
+    fn a_config_without_the_calibration_fields_saves_byte_for_byte() {
+        let info = rox_dock::PanelInfo::panel(serde_json::from_str(SAVED_BEFORE).unwrap());
+        let config: SpectrumConfig = panel::config_from_info(&info);
+
+        assert!(config.freq_scale == FreqScale::Log);
+        assert_eq!(config.db_window(), (-66.0, -12.0));
+        assert_eq!(config.ease_rates(), (40.0, 10.0));
+        assert!(!config.level_marks);
+
+        assert_eq!(serde_json::to_string(&config).unwrap(), SAVED_BEFORE);
+        // The layout node is a `Value`, which widens every f32, so it's the keys that have to match there.
+        let node = serde_json::to_value(&config).unwrap();
+        let saved = serde_json::from_str::<serde_json::Value>(SAVED_BEFORE).unwrap();
+        let keys = |value: &serde_json::Value| -> Vec<String> {
+            value.as_object().unwrap().keys().cloned().collect()
+        };
+        assert_eq!(
+            keys(&node),
+            keys(&saved),
+            "the layout node holds the same keys"
+        );
+
+        let defaults = serde_json::to_value(SpectrumConfig::default()).unwrap();
+        for key in [
+            "freq_scale",
+            "floor_db",
+            "ceil_db",
+            "attack_ms",
+            "release_ms",
+            "level_marks",
+        ] {
+            assert!(defaults.get(key).is_none(), "{key} saved at its default");
+        }
+    }
+
+    #[test]
+    fn log_bands_still_lay_out_the_default_panel() {
+        for split_hz in [0.0, 500.0] {
+            let mapping = Mapping {
+                count: 200,
+                rate: 44_100,
+                freq_lo: 30.0,
+                freq_hi: 16_000.0,
+                fft_lo: 8192,
+                fft_hi: 4096,
+                split_hz,
+                scale: FreqScale::Log,
+            };
+            let zones = mapping.zones();
+
+            if split_hz == 0.0 {
+                assert_eq!(zones[0].bands, log_bands(200, 30.0, 16_000.0, 44_100, 4096));
+                continue;
+            }
+
+            // The split edge as the log layout computes it.
+            let frac = (split_hz / 30.0f32).ln() / (16_000.0f32 / 30.0).ln();
+            let split_bar = (frac * 200.0).round() as usize;
+            let edge = 30.0 * (16_000.0f32 / 30.0).powf(split_bar as f32 / 200.0);
+            assert_eq!(
+                zones[0].bands,
+                log_bands(split_bar, 30.0, edge, 44_100, 4096)
+            );
+            assert_eq!(
+                zones[1].bands,
+                log_bands(200 - split_bar, edge, 16_000.0, 44_100, 2048)
+            );
+        }
+    }
+
+    #[test]
+    fn every_scale_splits_into_zones_that_add_up() {
+        for scale in [FreqScale::Log, FreqScale::Mel, FreqScale::Linear] {
+            let mapping = Mapping {
+                count: 128,
+                rate: 48_000,
+                freq_lo: 20.0,
+                freq_hi: 20_000.0,
+                fft_lo: 16384,
+                fft_hi: 2048,
+                split_hz: 2_000.0,
+                scale,
+            };
+            let zones = mapping.zones();
+            assert_eq!(zones.len(), 2, "{scale:?}");
+            assert_eq!(
+                zones.iter().map(|zone| zone.bands.len()).sum::<usize>(),
+                128,
+                "{scale:?}"
+            );
+
+            let t = scale.frac(2_000.0, 20.0, 20_000.0);
+            assert!(
+                (scale.hz_at(t, 20.0, 20_000.0) - 2_000.0).abs() < 0.5,
+                "{scale:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_settings_round_trip() {
+        let config = SpectrumConfig {
+            freq_scale: FreqScale::Mel,
+            floor_db: -90.0,
+            ceil_db: -6.0,
+            attack_ms: 5.0,
+            release_ms: 400.0,
+            level_marks: true,
+            ..SpectrumConfig::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        for key in [
+            r#""freq_scale":"mel""#,
+            r#""floor_db":-90.0"#,
+            r#""ceil_db":-6.0"#,
+            r#""attack_ms":5.0"#,
+            r#""release_ms":400.0"#,
+            r#""level_marks":true"#,
+        ] {
+            assert!(json.contains(key), "{key} missing from {json}");
+        }
+
+        let info = rox_dock::PanelInfo::panel(serde_json::from_str(&json).unwrap());
+        let back: SpectrumConfig = panel::config_from_info(&info);
+        assert!(back.freq_scale == FreqScale::Mel);
+        assert_eq!(back.floor_db, -90.0);
+        assert_eq!(back.ceil_db, -6.0);
+        assert_eq!(back.attack_ms, 5.0);
+        assert_eq!(back.release_ms, 400.0);
+        assert!(back.level_marks);
+
+        let linear = SpectrumConfig {
+            freq_scale: FreqScale::Linear,
+            ..SpectrumConfig::default()
+        };
+        let json = serde_json::to_string(&linear).unwrap();
+        let back: SpectrumConfig = serde_json::from_str(&json).unwrap();
+        assert!(back.freq_scale == FreqScale::Linear);
+    }
+
+    fn sine_feed(hz: f32, dbfs: f32, rate: u32) -> AudioFeed {
+        let amp = 10f32.powf(dbfs / 20.0);
+        let feed = AudioFeed::new();
+        feed.set_sample_rate(rate);
+        let samples: Vec<f32> = (0..MAX_FFT_SIZE)
+            .flat_map(|i| {
+                let s = amp * (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin();
+                [s, s]
+            })
+            .collect();
+        feed.push(&samples);
+        feed
+    }
+
+    #[test]
+    fn a_sine_lands_at_its_level_in_the_db_window() {
+        let rate = 48_000;
+        let fft = 8192;
+        let bin = 100;
+        let hz = bin as f32 * rate as f32 / fft as f32;
+
+        for scale in [FreqScale::Log, FreqScale::Mel, FreqScale::Linear] {
+            for (floor, ceil) in [(-66.0, -12.0), (-90.0, 0.0), (-48.0, -24.0)] {
+                for dbfs in [-30.0f32, -40.0] {
+                    let config = SpectrumConfig {
+                        freq_scale: scale,
+                        floor_db: floor,
+                        ceil_db: ceil,
+                        fft_size: fft,
+                        ..SpectrumConfig::default()
+                    };
+                    let feed = sine_feed(hz, dbfs, rate);
+                    let mut bars = Bars::new();
+                    bars.step(&feed, 1024.0, &config, false);
+
+                    let at = bars.zones[0]
+                        .bands
+                        .iter()
+                        .position(|&(lo, hi)| (lo..hi).contains(&bin))
+                        .expect("a band holds the tone");
+                    let want = ((dbfs - floor) / (ceil - floor)).clamp(0.0, 1.0);
+                    let got = bars.targets[at];
+                    assert!(
+                        (got - want).abs() < 0.01,
+                        "{scale:?} {floor}..{ceil}, {dbfs} dBFS: {got} against {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_ease_covers_most_of_a_step_in_one_time_constant() {
+        let config = SpectrumConfig::default();
+        assert_eq!(config.ease_rates(), (40.0, 10.0), "the tuned rates");
+
+        let run = |from: f32, to: f32, ms: f32, steps: usize| {
+            let config = SpectrumConfig {
+                attack_ms: ms,
+                release_ms: ms,
+                ..SpectrumConfig::default()
+            };
+            let (attack, release) = config.ease_rates();
+            (0..steps).fold(from, |level, _| ease(level, to, attack, release, 0.001))
+        };
+
+        // 1 ms frames are short enough to land within a hundredth of 1 - 1/e.
+        let rise = run(0.0, 1.0, 25.0, 25);
+        assert!((rise - 0.632).abs() < 0.01, "rose {rise}");
+        let fall = run(1.0, 0.0, 100.0, 100);
+        assert!((fall - 0.368).abs() < 0.01, "fell to {fall}");
+
+        let slow = run(0.0, 1.0, 50.0, 25);
+        assert!(
+            slow < rise * 0.7,
+            "doubling the attack slows the rise: {slow} against {rise}"
+        );
+
+        assert_eq!(
+            ease(0.2, 0.9, 40.0, 10.0, 0.5),
+            0.9,
+            "a frame past the time constant lands the target"
+        );
+        assert!(
+            ease(0.5, 0.0, 1000.0, 10.0, 0.01) > 0.4,
+            "falling runs on the release"
+        );
+    }
+
+    #[test]
+    fn nonsense_settings_clamp_without_a_panic() {
+        let inverted = SpectrumConfig {
+            floor_db: -10.0,
+            ceil_db: -80.0,
+            ..SpectrumConfig::default()
+        };
+        let (floor, ceil) = inverted.db_window();
+        assert_eq!(floor, FLOOR_MAX);
+        assert!(
+            ceil >= floor + MIN_DB_SPAN,
+            "the window collapsed: {floor}..{ceil}"
+        );
+
+        let junk = SpectrumConfig {
+            floor_db: f32::NAN,
+            ceil_db: f32::INFINITY,
+            attack_ms: f32::NAN,
+            release_ms: -5.0,
+            ..SpectrumConfig::default()
+        };
+        assert_eq!(junk.db_window(), (FLOOR_DB, CEIL_MAX));
+        assert_eq!(junk.attack_ms(), ATTACK_MS);
+        assert_eq!(junk.release_ms(), RELEASE_MS_MIN);
+
+        let zero = SpectrumConfig {
+            attack_ms: 0.0,
+            release_ms: f32::INFINITY,
+            ..SpectrumConfig::default()
+        };
+        let (attack, release) = zero.ease_rates();
+        assert!(attack.is_finite() && release.is_finite() && release > 0.0);
+
+        let unknown: SpectrumConfig =
+            serde_json::from_str(r#"{"freq_scale":"bark","level_marks":true}"#).unwrap();
+        assert!(
+            unknown.freq_scale == FreqScale::Log,
+            "an unknown scale reads as log"
+        );
+        assert!(
+            unknown.level_marks,
+            "and the rest of the config survives it"
+        );
+
+        let feed = sine_feed(1000.0, -20.0, 48_000);
+        for config in [inverted, junk, zero] {
+            let mut bars = Bars::new();
+            bars.step(&feed, 512.0, &config, false);
+            assert!(bars.targets.iter().all(|t| (0.0..=1.0).contains(t)));
+            assert!(bars.levels.iter().all(|l| l.is_finite()));
+        }
+    }
+
+    #[test]
+    fn the_level_ladder_stays_inside_the_window_at_a_readable_step() {
+        assert_eq!(
+            level_ladder(-66.0, -12.0),
+            vec![-60.0, -50.0, -40.0, -30.0, -20.0]
+        );
+        assert_eq!(
+            level_ladder(-90.0, 0.0),
+            vec![-80.0, -60.0, -40.0, -20.0, 0.0]
+        );
+
+        for floor in [-120.0f32, -96.5, -66.0, -40.0] {
+            for ceil in [-34.0f32, -12.0, -6.0, 0.0] {
+                if ceil < floor + MIN_DB_SPAN {
+                    continue;
+                }
+
+                let ladder = level_ladder(floor, ceil);
+                assert!(!ladder.is_empty(), "{floor}..{ceil}");
+                assert!(ladder.len() <= 7, "{floor}..{ceil}: {ladder:?}");
+                assert!(ladder.iter().all(|db| *db > floor && *db <= ceil + 1e-3));
+            }
+        }
+    }
+
+    #[test]
+    fn a_packed_axis_drops_the_labels_that_would_collide() {
+        let log = SpectrumConfig {
+            labels: Labels::Freq,
+            ..SpectrumConfig::default()
+        };
+        assert!(scale_marks(&log).iter().all(|(_, text)| text.is_some()));
+
+        let linear = SpectrumConfig {
+            freq_scale: FreqScale::Linear,
+            ..log.clone()
+        };
+        let marks = scale_marks(&linear);
+        let labeled: Vec<&str> = marks
+            .iter()
+            .filter_map(|(_, text)| text.as_deref())
+            .collect();
+        assert_eq!(labeled, vec!["50", "1k", "2k", "5k", "10k"]);
+        assert_eq!(
+            marks.len(),
+            scale_marks(&log).len(),
+            "every rule still draws"
+        );
+
+        let mel = SpectrumConfig {
+            freq_scale: FreqScale::Mel,
+            ..log
+        };
+        let marks = scale_marks(&mel);
+        assert!(marks.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(marks.iter().all(|(frac, _)| (0.0..=1.0).contains(frac)));
     }
 
     #[test]

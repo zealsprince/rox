@@ -1726,6 +1726,7 @@
                                                   }
                                                 ],
                                                 "linked": true,
+                                                "aspect": 1.0,
                                                 "rotation": [
                                                   0.0,
                                                   0.0,
@@ -1757,7 +1758,7 @@
                                                                 },
                                                                 "source": "playing",
                                                                 "art": "front",
-                                                                "align": "left",
+                                                                "align": "center",
                                                                 "fit": "letterbox",
                                                                 "spin": false,
                                                                 "spin_rpm": 10.0,

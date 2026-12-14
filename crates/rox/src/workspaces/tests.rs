@@ -563,7 +563,13 @@ fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
     let (cover, info) = panel("cover", "cover art");
     assert_eq!(cover.place.anchor, Anchor::Center);
     assert!(cover.place.linked);
+    assert_eq!(
+        cover.place.aspect(),
+        Some(1.),
+        "the box hugs a square cover"
+    );
     assert_eq!(info["source"], "playing");
+    assert_eq!(info["align"], "center");
     assert_eq!(info["theme"]["surface_opacity"], 0.0);
 }
 

@@ -783,7 +783,7 @@ impl Render for WelcomeWindow {
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                .when_some(app_font(), |d, font| d.font_family(font))
+                .font_family(app_font())
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(
                     div()

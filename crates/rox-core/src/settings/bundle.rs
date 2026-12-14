@@ -319,7 +319,8 @@ pub struct AppearanceBundle {
     /// milliseconds, up to 5000. Left out takes the app's 350.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme_ease: Option<u32>,
-    /// The app-wide font family. None follows the platform default.
+    /// The app-wide font family. None draws in Inter, which rox ships, and
+    /// `.SystemUIFont` asks for the operating system's interface font.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_font: Option<String>,
     /// How ratings read and click.

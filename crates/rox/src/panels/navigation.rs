@@ -38,8 +38,8 @@ use crate::panel_catalog as catalog;
 use crate::workspace::Workspace;
 use rox_core::settings;
 use rox_design::assets::icons;
-use rox_design::palette::deferred;
-use rox_design::{palette, tokens};
+use rox_design::palette::{self, LetterCase, deferred};
+use rox_design::tokens;
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
 use rox_panel_api::panel_settings;
 use rox_panel_kit::ui as settings_ui;
@@ -120,14 +120,6 @@ pub fn placement(edge: NavEdge) -> Option<Placement> {
         }),
         NavEdge::None => None,
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LetterCase {
-    #[default]
-    AsWritten,
-    Upper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1604,15 +1596,21 @@ impl NavigationPanel {
         let end_w = self.end_width(cx);
         let (pad_l, pad_r) = self.chrome_pad();
 
-        // Measured in bold, the widest a tab draws, so the active one never spills.
-        let mut font = window.text_style().font();
+        // Measured in bold, the widest a tab draws, so the active one never spills, and in the
+        // panel's case, which the strip's own case can't undo.
+        let style = window.text_style();
+        let mut font = style.font();
         font.weight = FontWeight::BOLD;
         let size = window.rem_size();
         let widths: Vec<f32> = rows
             .iter()
             .map(|row| match row {
                 Row::View(ix) => {
-                    let text = self.deck.config.label(&self.deck.config.views[*ix].name);
+                    let label = self.deck.config.label(&self.deck.config.views[*ix].name);
+                    let text = match style.text_case.apply(&label) {
+                        std::borrow::Cow::Borrowed(_) => label,
+                        std::borrow::Cow::Owned(cased) => SharedString::from(cased),
+                    };
                     let run = TextRun {
                         len: text.len(),
                         font: font.clone(),

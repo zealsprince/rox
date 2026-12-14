@@ -287,6 +287,24 @@ fn a_looks_theme_ease_round_trips_and_stays_out_of_older_files() {
 }
 
 #[test]
+fn a_saved_app_font_loads_as_it_was_saved() {
+    for saved in ["Noto Sans", ".SystemUIFont", "Inter"] {
+        let text = format!(r#"{{"app_font":"{saved}"}}"#);
+        let appearance: AppearanceBundle = serde_json::from_str(&text).unwrap();
+        assert_eq!(appearance.app_font.as_deref(), Some(saved));
+
+        let json = serde_json::to_value(&appearance).unwrap();
+        assert_eq!(json["app_font"], serde_json::json!(saved));
+    }
+
+    // Unset stays unset, so the default it draws in can move without rewriting anyone's file.
+    let unset: AppearanceBundle = serde_json::from_str(r#"{"keep_theme":true}"#).unwrap();
+    assert_eq!(unset.app_font, None);
+    let json = serde_json::to_value(&unset).unwrap();
+    assert!(json.get("app_font").is_none());
+}
+
+#[test]
 fn workspace_bundle_omits_machine_state() {
     let bundle = WorkspaceBundle::from_settings("mine".into(), &Settings::default());
     let json = serde_json::to_string(&bundle).unwrap();

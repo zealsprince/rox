@@ -1693,6 +1693,7 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
 
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
+        let case = theme.letter_case;
         let shadow = palette::PanelTheme {
             text_shadow: theme.text_shadow,
             shadow_strength: theme.shadow_strength,
@@ -1705,6 +1706,10 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
             let mut body = build().text_shadow(shadow.text_shadow());
             if let Some(font) = font {
                 body = body.font_family(font);
+            }
+            // Like the font, left unset to cascade, so a group's case reaches its children.
+            if let Some(case) = case {
+                body = body.text_case(case.text_case());
             }
             if padding.any() {
                 body = body

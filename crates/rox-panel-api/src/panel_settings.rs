@@ -21,7 +21,7 @@ use crate::panel::{self, AppState, PanelChrome, PanelSettings, ScrubState, shade
 use crate::query::search::{SearchBox, SearchEvent};
 use rox_core::settings;
 use rox_design::assets::{builtin_icons, icons};
-use rox_design::palette::{self, Palette, PanelTheme, ROLES, Side, Sides};
+use rox_design::palette::{self, LetterCase, Palette, PanelTheme, ROLES, Side, Sides};
 use rox_design::tokens;
 use rox_services::backdrop::WindowBackdrop;
 // The frame sliders' ceilings are shared with the app settings window.
@@ -2850,16 +2850,18 @@ impl PanelSettingsWindow {
             },
         );
 
-        let font = (!own_font).then(|| {
+        // A panel with a font of its own keeps the letter case here, since it applies to any text.
+        let font = {
             let reset = small_button(
                 rox_i18n::t!("panel-reset"),
                 icons::REFRESH_CW,
-                theme.font.is_none() && theme.font_scale.is_none(),
+                theme.font.is_none() && theme.font_scale.is_none() && theme.letter_case.is_none(),
                 cx.listener(|this, _, _, cx| {
                     this.update_theme(
                         |theme| {
                             theme.font = None;
                             theme.font_scale = None;
+                            theme.letter_case = None;
                         },
                         cx,
                     )
@@ -2871,26 +2873,51 @@ impl PanelSettingsWindow {
                 rox_i18n::t!("panel-section-font"),
                 Some(reset.into_any_element()),
                 |rows| {
-                    rows.keyed(
-                        "panel-font",
-                        &["typeface", "family", "text"],
-                        panel::font_picker(
+                    rows.when(!own_font, |rows| {
+                        rows.keyed(
                             "panel-font",
-                            theme.font.clone(),
-                            |this: &mut Self, font, cx| {
-                                this.update_theme(|theme| theme.font = font, cx)
+                            &["typeface", "family", "text"],
+                            panel::font_picker(
+                                "panel-font",
+                                theme.font.clone(),
+                                rox_i18n::t!("picker-font-default"),
+                                |this: &mut Self, font, cx| {
+                                    this.update_theme(|theme| theme.font = font, cx)
+                                },
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "panel-font-size",
+                            &["text size", "scale", "zoom"],
+                            self.font_scale_row(theme.font_scale, cx),
+                        )
+                    })
+                    .keyed(
+                        "panel-letter-case",
+                        &["case", "upper", "capital", "caps", "letters"],
+                        panel::choices_shared(
+                            &[
+                                (rox_i18n::t!("panel-letter-case-default"), None),
+                                (
+                                    rox_i18n::t!("panel-letter-case-as-written"),
+                                    Some(LetterCase::AsWritten),
+                                ),
+                                (
+                                    rox_i18n::t!("panel-letter-case-upper"),
+                                    Some(LetterCase::Upper),
+                                ),
+                            ],
+                            theme.letter_case,
+                            |this: &mut Self, case, cx| {
+                                this.update_theme(|theme| theme.letter_case = case, cx)
                             },
                             cx,
                         ),
                     )
-                    .keyed(
-                        "panel-font-size",
-                        &["text size", "scale", "zoom"],
-                        self.font_scale_row(theme.font_scale, cx),
-                    )
                 },
             )
-        });
+        };
 
         let slider = has_slider.then(|| {
             let reset = small_button(
@@ -2937,8 +2964,11 @@ impl PanelSettingsWindow {
 
         let colors = self.colors_section(q, theme, columns, cx);
 
-        let mut page = PageBody::new().section(opacity).section(frame);
-        for section in [font, slider].into_iter().flatten().chain(extra) {
+        let mut page = PageBody::new()
+            .section(opacity)
+            .section(frame)
+            .section(font);
+        for section in slider.into_iter().chain(extra) {
             page = page.section(section);
         }
         page.section(colors)
@@ -3615,7 +3645,7 @@ impl Render for PanelSettingsWindow {
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                .when_some(settings::app_font(), |d, font| d.font_family(font))
+                .font_family(settings::app_font())
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(nav)
                 .child(

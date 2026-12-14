@@ -352,6 +352,7 @@ pub mod icons {
 #[include = "workspaces/**/*.png"]
 #[include = "workspaces/**/assets/*"]
 #[include = "disc/*.png"]
+#[include = "fonts/*.ttf"]
 pub struct Assets;
 
 pub fn shipped_workspaces() -> Vec<(String, Cow<'static, [u8]>)> {

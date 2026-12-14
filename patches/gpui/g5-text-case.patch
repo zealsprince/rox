@@ -1,0 +1,360 @@
+Text elements can draw their string in capitals, set as a cascading text style.
+
+gpui 0.2.2 has no text-transform, and rox lets a panel set all of its
+text in capitals, inherited by the panels inside it the way its font is.
+`TextStyle::text_case` takes a `TextCase`, `AsWritten` or `Upper`, and
+cascades like the other text properties, with `Styled::text_case` to set
+it. Being part of the text style, it's part of a cached view's key, so a
+cached child draws again when its host's case changes.
+
+The case applies in `TextLayout::layout`, the one place `&str`,
+`SharedString`, `StyledText` and `InteractiveText` lay out, before the
+string is measured, truncated or shaped. Runs are resized to the cased
+string. A string shaped directly through the text system, as an input
+shapes what's typed in it, is left as written. `TextCase::apply` gives
+the cased string to a caller that shapes its own.
+
+`Upper` follows `str::to_uppercase`: `ß` draws as `SS`, and digits and
+scripts without case are left alone. When a character's capital is more
+than one character or a different length, the layout keeps a map of
+where each written character starts in the drawn string, and
+`index_for_position`, `position_for_index` and `line_layout_for_index`
+take and give offsets into the string as written. A caller's link
+ranges and selection slices still fit the text it passed in.
+
+Unit tests in elements/text.rs cover the runs and both directions of the
+map.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -1,9 +1,9 @@
+ use crate::{
+     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
+     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
+-    TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine, WrappedLineLayout,
+-    register_tooltip_mouse_handlers, set_tooltip_on_window,
++    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextCase,
++    TextOverflow, TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine,
++    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+ };
+ use anyhow::Context as _;
+ use smallvec::SmallVec;
+@@ -319,6 +319,74 @@
+     truncate_width: Option<Pixels>,
+     size: Option<Size<Pixels>>,
+     bounds: Option<Bounds<Pixels>>,
++    /// rox patch: set when the style's case moved a character boundary, as `ß` to `SS` does.
++    case_map: Option<Rc<CaseMap>>,
++}
++
++/// rox patch: where each character of a text element's string starts in the string its case drew,
++/// as `(written, drawn)` byte offsets in order, ending with both lengths. The index methods take
++/// and give offsets into the string as written, so a caller's ranges and slices still fit it.
++struct CaseMap(Vec<(usize, usize)>);
++
++impl CaseMap {
++    fn drawn(&self, written: usize) -> usize {
++        match self.0.binary_search_by_key(&written, |&(w, _)| w) {
++            Ok(ix) => self.0[ix].1,
++            Err(ix) => self.0[ix.saturating_sub(1)].1,
++        }
++    }
++
++    fn written(&self, drawn: usize) -> usize {
++        match self.0.binary_search_by_key(&drawn, |&(_, d)| d) {
++            Ok(ix) => self.0[ix].0,
++            Err(ix) => self.0[ix.saturating_sub(1)].0,
++        }
++    }
++}
++
++/// rox patch: `text` in `case` with its runs resized to fit, or None when the case leaves it as
++/// it is. The map comes along only when some character drew as more than one or changed length.
++fn cased(
++    text: &SharedString,
++    runs: &[TextRun],
++    case: TextCase,
++) -> Option<(SharedString, Vec<TextRun>, Option<CaseMap>)> {
++    if case == TextCase::AsWritten {
++        return None;
++    }
++
++    let mut drawn = String::with_capacity(text.len());
++    let mut drawn_runs = Vec::with_capacity(runs.len());
++    let mut starts = Vec::new();
++    let mut shifted = false;
++
++    let mut start = 0;
++    for run in runs {
++        let end = (start + run.len).min(text.len());
++        let run_start = drawn.len();
++        for (ix, ch) in text[start..end].char_indices() {
++            let at = drawn.len();
++            starts.push((start + ix, at));
++            let upper = ch.to_uppercase();
++            shifted |= upper.len() != 1;
++            drawn.extend(upper);
++            shifted |= drawn.len() - at != ch.len_utf8();
++        }
++        drawn_runs.push(TextRun {
++            len: drawn.len() - run_start,
++            ..run.clone()
++        });
++        start = end;
++    }
++
++    if drawn == text.as_ref() {
++        return None;
++    }
++
++    starts.push((text.len(), drawn.len()));
++    let map = shifted.then_some(CaseMap(starts));
++
++    Some((drawn.into(), drawn_runs, map))
+ }
+ 
+ impl TextLayout {
+@@ -341,6 +409,12 @@
+             vec![text_style.to_run(text.len())]
+         };
+ 
++        // rox patch: the case applies before anything measures or shapes the string.
++        let (text, runs, case_map) = match cased(&text, &runs, text_style.text_case) {
++            Some((text, runs, map)) => (text, runs, map.map(Rc::new)),
++            None => (text, runs, None),
++        };
++
+         window.request_measured_layout(Default::default(), {
+             let element_state = self.clone();
+ 
+@@ -422,6 +496,7 @@
+                         truncate_width,
+                         size: Some(Size::default()),
+                         bounds: None,
++                        case_map: None,
+                     });
+                     return Size::default();
+                 };
+@@ -441,6 +516,7 @@
+                     truncate_width,
+                     size: Some(size),
+                     bounds: None,
++                    case_map: case_map.clone(),
+                 });
+ 
+                 size
+@@ -520,14 +596,24 @@
+                 line_start_ix += line.len() + 1;
+             } else {
+                 let position_within_line = position - line_origin;
++                let written = |drawn: usize| match &element_state.case_map {
++                    Some(map) => map.written(drawn),
++                    None => drawn,
++                };
+                 match line.index_for_position(position_within_line, line_height) {
+-                    Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
+-                    Err(index_within_line) => return Err(line_start_ix + index_within_line),
++                    Ok(index_within_line) => return Ok(written(line_start_ix + index_within_line)),
++                    Err(index_within_line) => {
++                        return Err(written(line_start_ix + index_within_line));
++                    }
+                 }
+             }
+         }
+ 
+-        Err(line_start_ix.saturating_sub(1))
++        let end = line_start_ix.saturating_sub(1);
++        Err(match &element_state.case_map {
++            Some(map) => map.written(end),
++            None => end,
++        })
+     }
+ 
+     /// Get the pixel position for the given byte index.
+@@ -540,6 +626,10 @@
+             .bounds
+             .expect("prepaint has not been performed");
+         let line_height = element_state.line_height;
++        let index = match &element_state.case_map {
++            Some(map) => map.drawn(index),
++            None => index,
++        };
+ 
+         let mut line_origin = bounds.origin;
+         let mut line_start_ix = 0;
+@@ -571,6 +661,10 @@
+             .bounds
+             .expect("prepaint has not been performed");
+         let line_height = element_state.line_height;
++        let index = match &element_state.case_map {
++            Some(map) => map.drawn(index),
++            None => index,
++        };
+ 
+         let mut line_origin = bounds.origin;
+         let mut line_start_ix = 0;
+@@ -929,3 +1023,88 @@
+         self
+     }
+ }
++
++/// rox patch: guards a style's case and the offsets mapped across it.
++#[cfg(test)]
++mod rox_case_tests {
++    use super::*;
++    use crate::{font, hsla};
++
++    fn run(len: usize, color: f32) -> TextRun {
++        TextRun {
++            len,
++            font: font("Inter"),
++            color: hsla(color, 0., 0., 1.),
++            background_color: None,
++            underline: None,
++            strikethrough: None,
++        }
++    }
++
++    #[test]
++    fn as_written_leaves_the_string_alone() {
++        let text = SharedString::from("Now Playing");
++        assert!(cased(&text, &[run(text.len(), 0.)], TextCase::AsWritten).is_none());
++        assert!(cased(&"ABC 123".into(), &[run(7, 0.)], TextCase::Upper).is_none());
++    }
++
++    #[test]
++    fn upper_keeps_each_run_over_its_own_letters() {
++        let text = SharedString::from("Now Playing");
++        let (drawn, runs, map) = cased(&text, &[run(4, 0.), run(7, 0.5)], TextCase::Upper).unwrap();
++
++        assert_eq!(drawn.as_ref(), "NOW PLAYING");
++        assert_eq!(runs.iter().map(|r| r.len).collect::<Vec<_>>(), [4, 7]);
++        assert_eq!(runs[1].color, hsla(0.5, 0., 0., 1.));
++        assert!(map.is_none(), "no character changed its length");
++    }
++
++    #[test]
++    fn a_two_letter_capital_maps_back_to_its_one_letter() {
++        let text = SharedString::from("Straße 7, 東京");
++        let (drawn, runs, map) = cased(
++            &text,
++            &[run(7, 0.), run(text.len() - 7, 0.5)],
++            TextCase::Upper,
++        )
++        .unwrap();
++        let map = map.unwrap();
++
++        assert_eq!(drawn.as_ref(), "STRASSE 7, 東京");
++        assert_eq!(
++            runs.iter().map(|r| r.len).collect::<Vec<_>>(),
++            [7, text.len() - 7]
++        );
++
++        let eszett = text.find('ß').unwrap();
++        let second_s = drawn.find("SS").unwrap() + 1;
++        assert_eq!(
++            map.written(second_s),
++            eszett,
++            "the second S lands on the ß, never inside it"
++        );
++
++        let tokyo = text.find('東').unwrap();
++        assert_eq!(map.drawn(tokyo), drawn.find('東').unwrap());
++        assert_eq!(map.written(drawn.find('東').unwrap()), tokyo);
++        assert_eq!(map.drawn(text.len()), drawn.len());
++    }
++
++    #[test]
++    fn a_shorter_capital_moves_the_offsets_after_it() {
++        let text = SharedString::from("\u{fb01}ve tracks");
++        let (drawn, _, map) = cased(&text, &[run(text.len(), 0.)], TextCase::Upper).unwrap();
++        let map = map.unwrap();
++
++        assert_eq!(drawn.as_ref(), "FIVE TRACKS");
++        assert_eq!(
++            text.len() - drawn.len(),
++            1,
++            "the ligature's three bytes drew as two"
++        );
++
++        let space = text.find(' ').unwrap();
++        assert_eq!(map.drawn(space), drawn.find(' ').unwrap());
++        assert_eq!(map.written(drawn.find(' ').unwrap()), space);
++    }
++}
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -2,8 +2,8 @@
+     self as gpui, AbsoluteLength, AlignContent, AlignItems, BorderStyle, CursorStyle,
+     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontStyle, FontWeight,
+     GridPlacement, Hsla, JustifyContent, Length, SharedString, StrikethroughStyle, StyleRefinement,
+-    TextAlign, TextOverflow, TextShadow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px,
+-    relative, rems,
++    TextAlign, TextCase, TextOverflow, TextShadow, TextStyleRefinement, UnderlineStyle, WhiteSpace,
++    px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -417,6 +417,14 @@
+         self
+     }
+ 
++    /// rox patch: sets the case this element's text draws in.
++    ///
++    /// This value cascades to its child elements.
++    fn text_case(mut self, case: TextCase) -> Self {
++        self.text_style().get_or_insert_with(Default::default).text_case = Some(case);
++        self
++    }
++
+     /// Sets the background color of this element.
+     ///
+     /// This value cascades to its child elements.
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -400,6 +400,34 @@
+ 
+     /// rox patch: a copy of the glyphs painted under the text, offset and optionally blurred.
+     pub shadow: Option<TextShadow>,
++
++    /// rox patch: the case text elements draw their string in.
++    pub text_case: TextCase,
++}
++
++/// rox patch: the case a text element draws its string in, the way CSS `text-transform` does.
++/// It applies where a text element lays out, so a string that's shaped directly, as an input's is,
++/// keeps the case it was written in.
++#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
++#[serde(rename_all = "snake_case")]
++pub enum TextCase {
++    /// The string as it was written.
++    #[default]
++    AsWritten,
++
++    /// Every cased character in its uppercase form, as `str::to_uppercase` gives it: `ß` becomes
++    /// `SS`, and digits and scripts without case are left as they are.
++    Upper,
++}
++
++impl TextCase {
++    /// The string as this case draws it.
++    pub fn apply(self, text: &str) -> std::borrow::Cow<'_, str> {
++        match self {
++            TextCase::AsWritten => std::borrow::Cow::Borrowed(text),
++            TextCase::Upper => std::borrow::Cow::Owned(text.to_uppercase()),
++        }
++    }
+ }
+ 
+ /// rox patch: a shadow under text, its glyphs painted once more in `color` at `offset`, blurred by `blur`.
+@@ -457,6 +485,7 @@
+             text_align: TextAlign::default(),
+             line_clamp: None,
+             shadow: None,
++            text_case: TextCase::AsWritten,
+         }
+     }
+ }

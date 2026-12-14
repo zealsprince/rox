@@ -147,6 +147,7 @@ const HEIGHT: f32 = 320.;
 fn open(refusal: Refusal, folder: PathBuf, cx: &mut App) {
     // Root draws from gpui-component's theme global. Its init reads no file.
     gpui_component::init(cx);
+    crate::workspace_fonts::register_shipped(cx);
 
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
     let title = {

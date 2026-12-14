@@ -489,6 +489,7 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
+        workspace_fonts::register_shipped(cx);
         rox_panel_kit::ui::init(cx);
         rox_dock::init(cx);
         workspace::init(cx);

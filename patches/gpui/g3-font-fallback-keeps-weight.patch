@@ -1,0 +1,135 @@
+A family that won't load falls back at the weight and style it was asked for.
+
+`TextSystem::resolve_font` walks `fallback_font_stack` when the requested
+family loads no face. Every entry there is a bare `font("Noto Sans")` and
+the like, at the default weight and style, and upstream asks for them as
+they are. On Linux ".SystemUIFont" is IBM Plex Sans, so on a machine
+without it all of a window's bold and italic text draws regular and
+upright in whichever fallback is installed.
+
+Each fallback is asked for at the requested weight and style, so a
+family with static faces for them draws them. A family installed as one
+variable file still draws its default instance on Linux: fontdb 0.16
+registers the file as a single face, and cosmic-text 0.14 sets no
+variation coordinates on the swash scaler.
+
+A unit test in text_system.rs resolves a bold italic ".SystemUIFont"
+against a platform with only Noto Sans and checks what each fallback was
+asked for.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -151,8 +151,16 @@
+         if let Ok(font_id) = self.font_id(font) {
+             return font_id;
+         }
++        // rox patch: the stack's entries are bare families at the default weight and style, and a
++        // family that isn't installed (".SystemUIFont" is IBM Plex Sans on Linux) lands here, so
++        // the request's own weight and style go along or every fallback draws regular upright.
+         for fallback in &self.fallback_font_stack {
+-            if let Ok(font_id) = self.font_id(fallback) {
++            let fallback = Font {
++                weight: font.weight,
++                style: font.style,
++                ..fallback.clone()
++            };
++            if let Ok(font_id) = self.font_id(&fallback) {
+                 return font_id;
+             }
+         }
+@@ -1024,3 +1032,93 @@
+         _ => name,
+     }
+ }
++
++/// rox patch: guards the fallback stack keeping the requested weight and style.
++#[cfg(test)]
++mod rox_fallback_tests {
++    use super::*;
++    use crate::{GlyphId, LineLayout, NoopTextSystem, RenderGlyphParams};
++
++    /// Has only "Noto Sans", and records each font it was asked for.
++    struct OneFamily {
++        asked: Mutex<Vec<Font>>,
++    }
++
++    impl PlatformTextSystem for OneFamily {
++        fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
++            NoopTextSystem.add_fonts(fonts)
++        }
++
++        fn all_font_names(&self) -> Vec<String> {
++            vec!["Noto Sans".into()]
++        }
++
++        fn font_id(&self, font: &Font) -> Result<FontId> {
++            self.asked.lock().push(font.clone());
++            if font.family.as_ref() == "Noto Sans" {
++                Ok(FontId(7))
++            } else {
++                Err(anyhow!("{} isn't installed", font.family))
++            }
++        }
++
++        fn font_metrics(&self, font_id: FontId) -> FontMetrics {
++            NoopTextSystem.font_metrics(font_id)
++        }
++
++        fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
++            NoopTextSystem.typographic_bounds(font_id, glyph_id)
++        }
++
++        fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
++            NoopTextSystem.advance(font_id, glyph_id)
++        }
++
++        fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
++            NoopTextSystem.glyph_for_char(font_id, ch)
++        }
++
++        fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
++            NoopTextSystem.glyph_raster_bounds(params)
++        }
++
++        fn rasterize_glyph(
++            &self,
++            params: &RenderGlyphParams,
++            raster_bounds: Bounds<DevicePixels>,
++        ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
++            NoopTextSystem.rasterize_glyph(params, raster_bounds)
++        }
++
++        fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++            NoopTextSystem.layout_line(text, font_size, runs)
++        }
++    }
++
++    #[test]
++    fn a_missing_family_falls_back_at_its_own_weight_and_style() {
++        let platform = Arc::new(OneFamily {
++            asked: Mutex::new(Vec::new()),
++        });
++        let text_system = TextSystem::new(platform.clone());
++
++        let wanted = Font {
++            weight: FontWeight::BOLD,
++            style: FontStyle::Italic,
++            ..font(".SystemUIFont")
++        };
++        assert_eq!(text_system.resolve_font(&wanted), FontId(7));
++
++        let asked = platform.asked.lock();
++        let landed = asked.last().unwrap();
++        assert_eq!(landed.family.as_ref(), "Noto Sans");
++        assert_eq!(landed.weight, FontWeight::BOLD);
++        assert_eq!(landed.style, FontStyle::Italic);
++        assert!(
++            asked
++                .iter()
++                .all(|f| f.weight == FontWeight::BOLD && f.style == FontStyle::Italic),
++            "every fallback was asked at the requested weight and style"
++        );
++    }
++}

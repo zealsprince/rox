@@ -180,9 +180,7 @@ impl Render for ShaderConfirm {
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                .when_some(rox_core::settings::app_font(), |d, font| {
-                    d.font_family(font)
-                })
+                .font_family(rox_core::settings::app_font())
                 .children(self.backdrop.layer(&self.now_art, window, cx))
                 .child(
                     div()

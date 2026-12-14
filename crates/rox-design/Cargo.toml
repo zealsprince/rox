@@ -22,3 +22,5 @@ rust-embed = "8"
 
 [dev-dependencies]
 serde_json = "1"
+# The headless TestAppContext, for the default font test that runs in a process of its own.
+gpui = { workspace = true, features = ["test-support"] }

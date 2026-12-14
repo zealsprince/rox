@@ -1472,7 +1472,7 @@ impl Render for Workspace {
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                .when_some(settings::app_font(), |d, font| d.font_family(font))
+                .font_family(settings::app_font())
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .when(
                     self.post_shader

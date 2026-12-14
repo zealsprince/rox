@@ -473,13 +473,16 @@ pub fn set_acoustic_described(described: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-static APP_FONT: RwLock<Option<SharedString>> = RwLock::new(None);
+/// The family rox's text draws in: the app font setting's pick, or Inter when it's left unset.
+pub fn app_font() -> SharedString {
+    rox_design::fonts::family()
+}
 
-pub fn app_font() -> Option<SharedString> {
-    APP_FONT.read().unwrap().clone()
+/// The app font setting as saved, None at the default.
+pub fn app_font_choice() -> Option<SharedString> {
+    rox_design::fonts::chosen()
 }
 
 pub fn set_app_font(font: Option<String>, cx: &mut App) {
-    *APP_FONT.write().unwrap() = font.map(SharedString::from);
-    cx.refresh_windows();
+    rox_design::fonts::set_chosen(font.map(SharedString::from), cx);
 }

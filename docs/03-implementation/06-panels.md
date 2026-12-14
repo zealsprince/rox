@@ -638,8 +638,28 @@ saves the same bytes:
 
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
-`padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a
-panel only stores what it overrides.
+`padding`, `rounding`, `border`, `font`, `font_scale` and `letter_case`. Empty means
+inherit the app palette, so a panel only stores what it overrides.
+
+`letter_case` is `as_written` or `upper`, shown as Letter Case in the Font section of a
+panel's Appearance page. `panel::themed` sets it on the panel's frame as gpui's
+`TextStyle::text_case` (`patches/gpui/g5-text-case.patch`, [ADR
+43](../02-architecture/decisions/43-adr-default-font.md)). Unset leaves the text style
+alone, so the children of a Group, Drawer or Navigation take the arrangement's case and a
+child's own setting wins. Every text element applies the case when it lays out, before
+measuring and shaping, and maps offsets back to the string as written, so link ranges and
+selections still fit. Text shaped straight through the text system keeps its case, which
+leaves what's typed in an input as typed. rox's own direct shaping, a canvas text item and
+the Navigation strip's width measure, applies `window.text_style().text_case` itself.
+A tooltip lays out outside the panel and keeps its case. `Upper` is Unicode's full
+mapping: `ß` draws as `SS`, and digits and scripts without case don't change.
+
+A theme saved before `letter_case` existed loads and saves the same bytes, since the field
+is written only when set:
+
+```json
+{ "font": "Noto Sans", "font_scale": 1.25, "letter_case": "upper" }
+```
 
 ## Customize windows
 
@@ -1364,7 +1384,10 @@ and put the ones that don't fit into a chevron menu before the end slot. The end
 takes `end_size` along the strip, or its panel's minimum at 0. The active view is marked
 by a pill, a bar on the strip's side of the entry, or the name alone in bold. Headings and
 counts use the muted text role and the mark the accent, so one config reads in both
-themes.
+themes. The strip's `case` capitalizes its own labels. The panel's Letter Case is wider,
+reaching the views and the end slot, and when it's All Caps the strip draws in capitals
+whatever `case` says. The tab measure applies the panel's case before it measures, so a
+row of capitals overflows into the chevron where it should.
 
 Only the showing view draws. A change of view fades the old view out and the new one in
 over 0.16 seconds, both drawn through `menu_routed_slot` under an opacity, and the reduce
@@ -2385,11 +2408,12 @@ mode toggle), `crates/rox/src/workspace/closed.rs` (the closed-panel list and
 `reopen_closed_panel`), `crates/rox/src/composition_window.rs` (the Composition view and
 window, its cross and the `LayoutTree` context),
 `crates/rox-panel-api/src/panel.rs` (`PanelChrome`, `AppState`, `pop_out`,
-`PopoutHost`), `crates/rox-panel-api/src/library_wait.rs` (`face`, `LibraryWait`, the
+`PopoutHost`, `themed`), `crates/rox-panel-api/src/library_wait.rs` (`face`, `LibraryWait`, the
 folder prompt), `crates/rox/src/panel_settings.rs` (the customize windows),
 `crates/rox-core/src/settings.rs` (`NamedLayout`, `WorkspaceBundle`, `Asset`,
-`ShaderAsset`), `crates/rox-design/src/palette.rs` (`PanelTheme`, the eased theme switch
-and `theme_ease`), and
+`ShaderAsset`), `crates/rox-design/src/palette.rs` (`PanelTheme`, `LetterCase`, the eased
+theme switch and `theme_ease`), `patches/gpui/g5-text-case.patch` (`TextCase`, the case
+at layout and its offset map), and
 `crates/rox/src/workspaces.rs` (store, import, the stage before apply, `apply_look`,
 `presets_elsewhere`, the version 1 folder migration, `refresh_shipped`), whose
 `workspaces/refresh.rs` holds the shipped layouts' fingerprints, `refresh` and

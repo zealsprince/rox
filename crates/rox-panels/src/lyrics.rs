@@ -1095,6 +1095,7 @@ impl PanelSettings for LyricsPanel {
                     panel::font_picker(
                         "lyrics-font",
                         self.config.font.clone(),
+                        rox_i18n::t!("picker-font-default"),
                         |this: &mut Self, font, cx| {
                             this.config.font = font;
                             cx.notify();

@@ -1422,6 +1422,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use rox_dock::{DockEvent, DockItem, PanelInfo, register_panel};
     use serde_json::{Value, json};
+    use std::cell::RefCell;
 
     struct Fake {
         name: &'static str,
@@ -2688,8 +2689,95 @@ mod tests {
                 Some(scope) => palette::scoped(&scope, || cells(window, cx)),
                 None => cells(window, cx),
             };
-            div().size_full().flex().children(cells)
+            div()
+                .size_full()
+                .flex()
+                .when_some(self.theme.letter_case, |d, case| {
+                    d.text_case(case.text_case())
+                })
+                .children(cells)
         }
+    }
+
+    /// A panel with one line of text drawn through its own theme, and a line shaped straight
+    /// through the text system the way an input draws what's typed in it.
+    struct Says {
+        theme: palette::PanelTheme,
+        renders: Rc<Cell<u32>>,
+        drawn: Rc<RefCell<Option<gpui::TextLayout>>>,
+        typed: Rc<RefCell<Option<(gpui::TextCase, SharedString)>>>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Says {}
+
+    impl Focusable for Says {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Says {
+        fn panel_name(&self) -> &'static str {
+            "library"
+        }
+    }
+
+    impl Render for Says {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+
+            let text = gpui::StyledText::new("Straße playing");
+            *self.drawn.borrow_mut() = Some(text.layout().clone());
+
+            let typed = self.typed.clone();
+            let shaped = gpui::canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let style = window.text_style();
+                    let run = style.to_run("typed here".len());
+                    let line =
+                        window
+                            .text_system()
+                            .shape_line("typed here".into(), px(14.), &[run], None);
+                    *typed.borrow_mut() = Some((style.text_case, line.text.clone()));
+                },
+            )
+            .size(px(10.));
+
+            let chrome = rox_panel_api::panel::PanelChrome {
+                theme: self.theme.clone(),
+                ..Default::default()
+            };
+            rox_panel_api::panel::themed(&chrome, move || {
+                div().size_full().child(text).child(shaped)
+            })
+        }
+    }
+
+    fn says(theme: palette::PanelTheme, cx: &mut TestAppContext) -> (Entity<Says>, Rc<Cell<u32>>) {
+        let renders = Rc::new(Cell::new(0));
+        let view = cx.update(|cx| {
+            let renders = renders.clone();
+            cx.new(|cx| Says {
+                theme,
+                renders,
+                drawn: Rc::default(),
+                typed: Rc::default(),
+                focus: cx.focus_handle(),
+            })
+        });
+        (view, renders)
+    }
+
+    fn drawn(view: &Entity<Says>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |view, _| {
+            view.drawn
+                .borrow()
+                .as_ref()
+                .map(|layout| layout.text())
+                .unwrap()
+        })
     }
 
     #[gpui::test]
@@ -2734,6 +2822,80 @@ mod tests {
         drawer.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         assert_eq!((main_renders.get(), drawer_renders.get()), (6, 2));
+    }
+
+    #[gpui::test]
+    fn a_groups_case_reaches_its_children_and_a_child_can_keep_its_own(cx: &mut TestAppContext) {
+        let (inherits, _) = says(palette::PanelTheme::default(), cx);
+        let (keeps, _) = says(
+            palette::PanelTheme {
+                letter_case: Some(palette::LetterCase::AsWritten),
+                ..Default::default()
+            },
+            cx,
+        );
+        let (host, cx) = cx.add_window_view(|_, _| TwoSlots {
+            main: Arc::new(inherits.clone()),
+            drawer: Arc::new(keeps.clone()),
+            theme: palette::PanelTheme::default(),
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&inherits, cx), "Straße playing");
+
+        host.update(cx, |host, cx| {
+            host.theme.letter_case = Some(palette::LetterCase::Upper);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            drawn(&inherits, cx),
+            "STRASSE PLAYING",
+            "the child took the group's case"
+        );
+        assert_eq!(
+            drawn(&keeps, cx),
+            "Straße playing",
+            "a child's own case wins over its group's"
+        );
+
+        // An input shapes what's typed straight through the text system, which leaves it alone.
+        let typed = inherits.read_with(cx, |view, _| view.typed.borrow().clone());
+        assert_eq!(
+            typed,
+            Some((gpui::TextCase::Upper, SharedString::from("typed here")))
+        );
+    }
+
+    #[gpui::test]
+    fn a_slot_redraws_under_its_hosts_new_case(cx: &mut TestAppContext) {
+        let (child, renders) = says(palette::PanelTheme::default(), cx);
+        let (other, _) = says(palette::PanelTheme::default(), cx);
+        let (host, cx) = cx.add_window_view(|_, _| TwoSlots {
+            main: Arc::new(child.clone()),
+            drawer: Arc::new(other),
+            theme: palette::PanelTheme::default(),
+        });
+        cx.run_until_parked();
+        assert_eq!(renders.get(), 1);
+
+        // Nothing notifies the child: its cached frame is keyed on the text style it drew under.
+        host.update(cx, |host, cx| {
+            host.theme.letter_case = Some(palette::LetterCase::Upper);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(renders.get(), 2, "the child drew under the new case");
+        assert_eq!(drawn(&child, cx), "STRASSE PLAYING");
+
+        for _ in 0..3 {
+            host.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            renders.get(),
+            2,
+            "the host's redraws leave the cached child alone"
+        );
     }
 
     #[gpui::test]

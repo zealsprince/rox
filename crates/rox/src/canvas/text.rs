@@ -228,7 +228,8 @@ pub(crate) fn element(paint: Paint, corners: &[[f32; 2]; 4]) -> AnyElement {
                 return;
             }
 
-            let base = window.text_style().font();
+            let style = window.text_style();
+            let base = style.font();
             let font = match &paint.family {
                 Some(family) => Font {
                     family: SharedString::from(family.clone()),
@@ -244,6 +245,12 @@ pub(crate) fn element(paint: Paint, corners: &[[f32; 2]; 4]) -> AnyElement {
             let text: SharedString = match rox_panel_kit::one_line(&paint.text) {
                 Cow::Borrowed(_) => paint.text.clone(),
                 Cow::Owned(text) => text.into(),
+            };
+
+            // Shaped here rather than through a text element, so the panel's case is applied here.
+            let text: SharedString = match style.text_case.apply(&text) {
+                Cow::Borrowed(_) => text,
+                Cow::Owned(cased) => cased.into(),
             };
 
             let run = TextRun {

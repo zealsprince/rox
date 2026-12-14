@@ -1,0 +1,55 @@
+The family text takes where nothing above it names one can be set.
+
+`TextStyle::default` names ".SystemUIFont", and that's the family of any
+text drawn outside an element that sets one: a tooltip view lays out as
+a root of its own, so it never sees the family a window's root sets.
+Without this a tooltip view draws in the OS font while the window under
+it draws in the font rox ships.
+
+`set_default_font_family` takes the family `TextStyle::default` gives,
+None for ".SystemUIFont". It's read on every default, so a change shows
+on the next frame of each refreshed window.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -2,6 +2,7 @@
+     hash::{Hash, Hasher},
+     iter, mem,
+     ops::Range,
++    sync::RwLock,
+ };
+ 
+ use crate::{
+@@ -420,12 +421,28 @@
+     pub gain: f32,
+ }
+ 
++/// rox patch: the family text takes where nothing above it names one, as a tooltip's does.
++static DEFAULT_FONT_FAMILY: RwLock<Option<SharedString>> = RwLock::new(None);
++
++/// rox patch: sets the family text takes where nothing above it names one. None gives
++/// ".SystemUIFont". A window drawn before the change keeps what it laid out until it's refreshed.
++pub fn set_default_font_family(family: Option<SharedString>) {
++    *DEFAULT_FONT_FAMILY
++        .write()
++        .unwrap_or_else(|e| e.into_inner()) = family;
++}
++
+ impl Default for TextStyle {
+     fn default() -> Self {
++        let font_family = DEFAULT_FONT_FAMILY
++            .read()
++            .unwrap_or_else(|e| e.into_inner())
++            .clone()
++            .unwrap_or_else(|| ".SystemUIFont".into());
++
+         TextStyle {
+             color: black(),
+-            // todo(linux) make this configurable or choose better default
+-            font_family: ".SystemUIFont".into(),
++            font_family,
+             font_features: FontFeatures::default(),
+             font_fallbacks: None,
+             font_size: rems(1.).into(),

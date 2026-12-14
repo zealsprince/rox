@@ -831,7 +831,11 @@ impl SettingsWindow {
                         &["typeface", "family", "text"],
                         panel::font_picker(
                             "app-font",
-                            settings::app_font().map(|font| font.to_string()),
+                            settings::app_font_choice().map(|font| font.to_string()),
+                            rox_i18n::t!(
+                                "picker-font-default-named",
+                                font = rox_design::fonts::INTER
+                            ),
                             Self::set_app_font,
                             cx,
                         ),

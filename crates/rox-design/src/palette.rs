@@ -430,6 +430,24 @@ impl Palette {
     }
 }
 
+/// The case text draws in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetterCase {
+    #[default]
+    AsWritten,
+    Upper,
+}
+
+impl LetterCase {
+    pub fn text_case(self) -> gpui::TextCase {
+        match self {
+            LetterCase::AsWritten => gpui::TextCase::AsWritten,
+            LetterCase::Upper => gpui::TextCase::Upper,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct PanelTheme {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -452,6 +470,9 @@ pub struct PanelTheme {
     pub font: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<f32>,
+    /// Unset follows the text around the panel, so a group's children take the group's case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_case: Option<LetterCase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slider_rounding: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -477,6 +498,7 @@ struct PanelThemeRepr {
     border_edges: Option<BorderEdges>,
     font: Option<String>,
     font_scale: Option<f32>,
+    letter_case: Option<LetterCase>,
     slider_rounding: Option<f32>,
     slider_knob: Option<bool>,
     text_shadow: Option<bool>,
@@ -505,6 +527,7 @@ impl<'de> Deserialize<'de> for PanelTheme {
             border_edges,
             font: repr.font,
             font_scale: repr.font_scale,
+            letter_case: repr.letter_case,
             slider_rounding: repr.slider_rounding,
             slider_knob: repr.slider_knob,
             text_shadow: repr.text_shadow,
@@ -533,6 +556,7 @@ impl PanelTheme {
             && self.border_edges.is_none()
             && self.font.is_none()
             && self.font_scale.is_none()
+            && self.letter_case.is_none()
             && self.slider_rounding.is_none()
             && self.slider_knob.is_none()
             && self.text_shadow.is_none()
@@ -1842,8 +1866,9 @@ fn apply(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     let theme = Theme::global_mut(cx);
-    // `Theme::change` reset the font size, so reproject it.
+    // `Theme::change` reset the font size and family, so reproject them.
     theme.font_size = px(base.font_size);
+    theme.font_family = crate::fonts::family();
     theme.table_active = alpha(palette.accent, 0x26).into();
     theme.table_active_border = palette.accent.into();
     theme.list_active = alpha(palette.accent, 0x26).into();

@@ -52,6 +52,27 @@ impl Loaded {
     }
 }
 
+/// The faces rox ships, once a process and before its first window: gpui caches a family it
+/// failed to find for the whole session.
+pub(crate) fn register_shipped(cx: &mut App) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for (path, bytes) in rox_design::fonts::faces() {
+            let Some(bytes) = bytes else {
+                log::warn!("fonts: {path} isn't in the build");
+                continue;
+            };
+
+            // One font a call: Windows and macOS give up on the whole batch at the first bad file.
+            if let Err(e) = cx.text_system().add_fonts(vec![bytes]) {
+                log::warn!("fonts: loading {path}: {e}");
+            }
+        }
+    });
+
+    rox_design::fonts::publish(cx);
+}
+
 /// Before the next paint: gpui caches a family it failed to find for the whole session.
 pub(crate) fn register(cx: &mut App) {
     let fonts: Vec<Asset> = assets::all()

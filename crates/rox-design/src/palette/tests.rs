@@ -747,6 +747,39 @@ fn panel_theme_roundtrips() {
 }
 
 #[test]
+fn a_themes_letter_case_round_trips() {
+    for case in [LetterCase::Upper, LetterCase::AsWritten] {
+        let theme = PanelTheme {
+            letter_case: Some(case),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&theme).unwrap();
+        let back: PanelTheme = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.letter_case, Some(case));
+        assert!(!back.is_empty(), "an explicit case is a setting of its own");
+    }
+
+    let upper = PanelTheme {
+        letter_case: Some(LetterCase::Upper),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_string(&upper).unwrap(),
+        r#"{"letter_case":"upper"}"#
+    );
+    assert_eq!(LetterCase::Upper.text_case(), gpui::TextCase::Upper);
+    assert_eq!(LetterCase::AsWritten.text_case(), gpui::TextCase::AsWritten);
+}
+
+#[test]
+fn a_theme_from_before_letter_case_saves_byte_for_byte() {
+    let older = r##"{"colors":{"accent":"#336699"},"rounding":6.0,"font":"Noto Sans","font_scale":1.25,"text_shadow":true}"##;
+    let theme: PanelTheme = serde_json::from_str(older).unwrap();
+    assert_eq!(theme.letter_case, None);
+    assert_eq!(serde_json::to_string(&theme).unwrap(), older);
+}
+
+#[test]
 fn text_shadow_starts_off_and_draws_nothing() {
     let theme = PanelTheme::default();
     assert_eq!(theme.text_shadow, None);

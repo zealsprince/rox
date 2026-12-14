@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Div, MouseButton, SharedString, div, prelude::*, px};
+use gpui_component::tooltip::Tooltip;
 use rox_canvas::{CanvasItem, CanvasState, Content, Length, LengthKind, Viewport};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -320,46 +321,101 @@ pub(super) fn aspect_row(
         .into_any_element()
 }
 
-/// Sits between Width and Height. While it's on, typing either side scales the other, and a
-/// handle drag keeps the shape unless Shift is held.
-pub(super) fn link_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+/// Which sides the item's own stack hugs. A hugged side follows the group's items.
+pub(super) fn hugged(item: &CanvasItem) -> [bool; 2] {
+    item.stack
+        .map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)))
+}
+
+/// A hugged side has no length of its own to link to the other.
+pub(super) fn links(item: &CanvasItem) -> bool {
+    !hugged(item).contains(&true)
+}
+
+pub(super) fn toggle_link(canvas: &mut CanvasState, id: &str) {
+    if let Some(item) = canvas.find_mut(id) {
+        item.place.linked = !item.place.linked;
+    }
+}
+
+/// The toggle between Width and Height. While it's on, typing either side scales the other,
+/// and a handle drag keeps the shape unless Shift is held.
+pub(super) fn chain(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let me = cx.entity().downgrade();
     let id = item.id.clone();
-    let toggle = panel::toggle(
-        item.place.linked,
-        move |this: &mut CanvasPanel, on, cx| {
-            let id = id.clone();
-            this.change_later(
-                "place.linked",
-                move |canvas| {
-                    if let Some(item) = canvas.find_mut(&id) {
-                        item.place.linked = on;
-                    }
-                },
-                cx,
-            )
-        },
-        cx,
-    );
+    let mut button = rox_panel_kit::ui::icon_button(icons::LINK, false, move |_, _, cx| {
+        let id = id.clone();
+        me.update(cx, |this, cx| {
+            this.change_later("place.linked", move |canvas| toggle_link(canvas, &id), cx)
+        })
+        .ok();
+    })
+    .keyed(SharedString::from(format!("canvas-link:{}", item.id)));
+    if item.place.linked {
+        button = button.bg(palette::alpha(palette::accent(), 0x40));
+    }
+
+    let name = rox_i18n::t!("canvas-place-link");
+    let note = rox_i18n::t!("canvas-place-link.description");
+    div()
+        .id(SharedString::from(format!("canvas-link-tip:{}", item.id)))
+        .child(button)
+        .tooltip(move |window, cx| {
+            let (name, note) = (name.clone(), note.clone());
+            // A set width and a block per line: text wrapping inside a flex column measures a
+            // line tall.
+            Tooltip::element(move |_, _| {
+                div().w(px(LINK_TIP_W)).child(name.clone()).child(
+                    div()
+                        .mt(tokens::SPACE_XS)
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(note.clone()),
+                )
+            })
+            .build(window, cx)
+        })
+        .into_any_element()
+}
+
+const LINK_TIP_W: f32 = 260.;
+
+/// As wide as the chain's button, so the bracket's line runs through its middle.
+const GUTTER: f32 = 22.;
+
+/// The middle of a size row's label line, where the bracket's ends turn in.
+const LABEL_MIDDLE: f32 = 12.;
+
+/// Width over Height with a bracket down the left from one label to the other, broken by the
+/// chain, as image editors draw a linked pair.
+pub(super) fn bracket(width: Div, chain: AnyElement, height: Div) -> AnyElement {
+    let line = || {
+        div()
+            .ml(px(GUTTER / 2. - 1.))
+            .border_l_1()
+            .border_color(palette::border_light())
+    };
+    let row = |gutter: Div, body: Div| {
+        div()
+            .flex()
+            .flex_row()
+            .gap(tokens::SPACE_XS)
+            .child(gutter.w(px(GUTTER)).flex_none())
+            .child(body.flex_1().min_w_0())
+    };
+
+    let top = div()
+        .flex()
+        .flex_col()
+        .child(line().mt(px(LABEL_MIDDLE)).flex_1().border_t_1());
+    let bottom = div().child(line().h(px(LABEL_MIDDLE)).border_b_1());
 
     div()
-        .id(SharedString::from(format!("canvas-link:{}", item.id)))
-        .child(panel::setting_row(
-            rox_i18n::t!("canvas-place-link"),
-            Some(rox_i18n::t!("canvas-place-link.description")),
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(tokens::SPACE_XS)
-                .child(gpui::svg().path(icons::LINK).size(px(14.)).text_color(
-                    if item.place.linked {
-                        palette::accent()
-                    } else {
-                        palette::text_muted()
-                    },
-                ))
-                .child(toggle),
-        ))
+        .flex()
+        .flex_col()
+        .child(row(top, width.pb(tokens::SPACE_XS)))
+        .child(row(div().child(chain), div()))
+        .child(row(bottom, height))
         .into_any_element()
 }
 
@@ -522,5 +578,51 @@ fn moved_pivot(
     if let Some(item) = canvas.find_mut(id) {
         let pivot = to(item.place.pivot());
         item.place = edit::with_pivot(item, &parent, pivot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rox_canvas::{CanvasItem, CanvasState};
+    use serde_json::json;
+
+    use super::{hugged, links, toggle_link};
+
+    fn canvas(items: serde_json::Value) -> CanvasState {
+        serde_json::from_value(json!({ "items": items })).expect("a canvas parses")
+    }
+
+    fn group(hug: &str) -> CanvasItem {
+        serde_json::from_value(json!({
+            "id": "deck",
+            "stack": { "axis": "y", "hug": hug },
+            "content": { "kind": "group", "items": [] },
+        }))
+        .expect("an item parses")
+    }
+
+    #[test]
+    fn the_chain_toggles_the_link() {
+        let mut canvas =
+            canvas(json!([{ "id": "cover", "content": { "kind": "image", "asset": "a" } }]));
+        let linked = |canvas: &CanvasState| canvas.find("cover").expect("there").place.linked;
+        assert!(!linked(&canvas));
+
+        toggle_link(&mut canvas, "cover");
+        assert!(linked(&canvas));
+
+        toggle_link(&mut canvas, "cover");
+        assert!(!linked(&canvas));
+    }
+
+    #[test]
+    fn the_chain_is_gone_while_a_side_is_hugged() {
+        assert!(links(&group("none")));
+        assert_eq!(hugged(&group("none")), [false, false]);
+
+        for hug in ["along", "across", "both"] {
+            assert!(!links(&group(hug)), "{hug}");
+        }
+        assert_eq!(hugged(&group("along")), [false, true]);
     }
 }

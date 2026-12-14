@@ -7,7 +7,7 @@ use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, setting_block, setting_row};
 use rox_panel_kit::ui as settings_ui;
 
-use super::{ToolPress, anchor_picker, line_face, order_tools, tool, tool_row};
+use super::{ToolPress, anchor_picker, column, line_face, order_tools, section, tool, tool_row};
 use crate::canvas::align::{Arrange, Line};
 use crate::canvas::edit;
 use crate::panels::canvas::CanvasPanel;
@@ -25,26 +25,33 @@ pub(super) fn rows(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyEle
         .text_color(palette::text())
         .child(rox_i18n::t!("canvas-set-count", count = items.len()));
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(heading)
-        .child(arrange(
-            items.len(),
-            panel
-                .selected
-                .primary()
-                .and_then(|id| edit::stack_of(&panel.drawn_canvas(cx), id)),
-            cx,
-        ))
+    let stack = panel
+        .selected
+        .primary()
+        .and_then(|id| edit::stack_of(&panel.drawn_canvas(cx), id));
+
+    let arranging = column()
+        .child(anchor_row(&items, cx))
+        .child(arrange(items.len(), stack, cx))
         .child(setting_block(
             rox_i18n::t!("canvas-order"),
             None,
             None,
             tool_row(order_tools(cx)),
+        ));
+
+    column()
+        .child(heading)
+        .child(section(
+            icons::LAYERS,
+            rox_i18n::t!("canvas-section-arrange"),
+            arranging,
         ))
-        .child(shared_rows(panel, &items, cx))
+        .child(section(
+            icons::EYE,
+            rox_i18n::t!("canvas-section-look"),
+            look_rows(panel, &items, cx),
+        ))
         .child(actions(&items, cx))
         .into_any_element()
 }
@@ -131,23 +138,28 @@ fn with_mixed(control: impl IntoElement, differ: bool) -> Div {
         .child(control)
 }
 
-fn shared_rows(
-    panel: &CanvasPanel,
-    items: &[CanvasItem],
-    cx: &mut Context<CanvasPanel>,
-) -> AnyElement {
-    let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
-    let first = items.first();
-    let all = |same: &dyn Fn(&CanvasItem, &CanvasItem) -> bool| {
-        first.is_none_or(|first| items.iter().all(|item| same(first, item)))
-    };
+fn same(items: &[CanvasItem], same: impl Fn(&CanvasItem, &CanvasItem) -> bool) -> bool {
+    items
+        .first()
+        .is_none_or(|first| items.iter().all(|item| same(first, item)))
+}
 
-    let anchor: Option<Anchor> = all(&|a, b| a.place.anchor == b.place.anchor)
-        .then(|| first.map(|item| item.place.anchor))
+fn anchor_row(items: &[CanvasItem], cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let ids = items.iter().map(|item| item.id.clone()).collect();
+    let anchor: Option<Anchor> = same(items, |a, b| a.place.anchor == b.place.anchor)
+        .then(|| items.first().map(|item| item.place.anchor))
         .flatten();
-    let anchors = anchor_picker(ids, anchor, cx);
 
-    let same_opacity = all(&|a, b| (a.opacity - b.opacity).abs() < 0.005);
+    setting_row(
+        rox_i18n::t!("canvas-item-anchor"),
+        None,
+        with_mixed(anchor_picker(ids, anchor, cx), anchor.is_none()),
+    )
+    .into_any_element()
+}
+
+fn look_rows(panel: &CanvasPanel, items: &[CanvasItem], cx: &mut Context<CanvasPanel>) -> Div {
+    let same_opacity = same(items, |a, b| (a.opacity - b.opacity).abs() < 0.005);
     let mean = items.iter().map(|item| item.opacity).sum::<f32>() / items.len().max(1) as f32;
     let readout = match same_opacity {
         true => rox_i18n::format::format_percent((mean * 100.).round() as f64),
@@ -186,22 +198,11 @@ fn shared_rows(
         cx,
     );
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(setting_row(
-            rox_i18n::t!("canvas-item-anchor"),
-            None,
-            with_mixed(anchors, anchor.is_none()),
-        ))
-        .child(opacity)
-        .child(setting_row(
-            rox_i18n::t!("canvas-set-visible"),
-            None,
-            with_mixed(visible, !all(&|a, b| a.visible == b.visible)),
-        ))
-        .into_any_element()
+    column().child(opacity).child(setting_row(
+        rox_i18n::t!("canvas-set-visible"),
+        None,
+        with_mixed(visible, !same(items, |a, b| a.visible == b.visible)),
+    ))
 }
 
 fn actions(items: &[CanvasItem], cx: &mut Context<CanvasPanel>) -> AnyElement {

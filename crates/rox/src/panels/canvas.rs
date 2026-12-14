@@ -214,6 +214,155 @@ enum GestureKind {
     Pivot([[f32; 2]; 4]),
 }
 
+impl Gesture {
+    /// Moves what the drag holds to where the pointer at `local` puts it. False while a move
+    /// is still inside the press's own spot.
+    fn drag(
+        &mut self,
+        canvas: &mut CanvasState,
+        view: &states::View,
+        local: [f32; 2],
+        keys: Modifiers,
+    ) -> bool {
+        let delta = [local[0] - self.from[0], local[1] - self.from[1]];
+        if matches!(self.kind, GestureKind::Move(_)) && !self.moving {
+            if delta[0].hypot(delta[1]) <= SAME_SPOT {
+                return false;
+            }
+            self.moving = true;
+        }
+        let g = &*self;
+        let mut place = g.item.place;
+        let mut carried = Vec::new();
+        let mut slot = None;
+
+        match &g.kind {
+            GestureKind::Move([xs, ys]) => {
+                let b = g.start_box;
+                let moved = [
+                    b[0] + delta[0],
+                    b[1] + delta[1],
+                    b[2] + delta[0],
+                    b[3] + delta[1],
+                ];
+                let mut pull = edit::snap(moved, xs, ys, edit::SNAP_REACH);
+                if let Some(stack) = &g.stack {
+                    pull[stack.along] = 0.;
+                }
+                let delta = [delta[0] + pull[0], delta[1] + pull[1]];
+
+                place.position = edit::moved(
+                    &g.item,
+                    &g.parent,
+                    &g.camera,
+                    g.viewport,
+                    g.item.place.position,
+                    delta,
+                    g.flat,
+                );
+                carried = set::carry(g, delta);
+
+                if let Some(stack) = &g.stack {
+                    let along = stack.along;
+                    let start = g.item.place.position.xy[along];
+                    let span = g.parent.size[along];
+                    slot = stack.slot(place.position.xy[along].resolve(span) - start.resolve(span));
+
+                    place.position.xy[along] = start;
+                    for ((_, position), rider) in carried.iter_mut().zip(&g.riders) {
+                        position.xy[along] = rider.item.place.position.xy[along];
+                    }
+                }
+            }
+
+            GestureKind::Resize { edges, floor } => {
+                place = edit::resized(
+                    &g.item,
+                    &g.parent,
+                    &g.camera,
+                    g.viewport,
+                    g.start_box,
+                    *edges,
+                    delta,
+                    *floor,
+                    edit::Hold::of(&g.item.place, keys.shift, keys.alt),
+                    g.flat,
+                );
+            }
+
+            GestureKind::Anchor(corners) => {
+                if let Some(anchor) = edit::nearest_anchor(corners, local) {
+                    place = edit::with_anchor(&g.item, &g.parent, anchor);
+                }
+            }
+
+            GestureKind::Pivot(corners) => {
+                if let Some(pivot) = edit::pivot_at(corners, local, keys.shift) {
+                    place = edit::with_pivot(&g.item, &g.parent, pivot);
+                }
+            }
+
+            GestureKind::Turn {
+                axis,
+                center,
+                radius,
+            } => {
+                let swept = match axis {
+                    2 => edit::ring_turn(*center, g.from, local),
+                    1 => edit::grip_turn(-delta[0], *radius),
+                    _ => edit::grip_turn(delta[1], *radius),
+                };
+                place.rotation[*axis] =
+                    edit::snapped(g.item.place.rotation[*axis] + swept, keys.shift);
+            }
+        }
+
+        let id = g.id.clone();
+        states::edit_drawn(canvas, view, |canvas| {
+            if let Some(item) = canvas.find_mut(&id) {
+                item.place = place;
+            }
+            if let Some(slot) = slot {
+                edit::reorder(canvas, &id, slot);
+            }
+            for (id, position) in carried {
+                if let Some(item) = canvas.find_mut(&id) {
+                    item.place.position = position;
+                }
+            }
+        });
+
+        true
+    }
+}
+
+/// Escape mid-drag puts the canvas back where the drag found it. The press goes with it, so
+/// the release after records nothing and selects nothing.
+fn cancel_drag(
+    gesture: &mut Option<Gesture>,
+    pending: &mut Option<(String, [f32; 2])>,
+    canvas: &mut CanvasState,
+) -> bool {
+    let Some(gesture) = gesture.take() else {
+        return false;
+    };
+
+    *pending = None;
+    *canvas = gesture.before;
+    true
+}
+
+/// Out of a set to nothing, or from one item to the group holding it.
+fn stepped_out(selected: &Selection, items: &[CanvasItem]) -> Option<String> {
+    if selected.several() {
+        return None;
+    }
+
+    let mut path = edit::path_to(items, selected.primary()?)?;
+    path.pop();
+    path.pop()
+}
+
 /// `shader` and `owner` are the dump walkers' keys everywhere: nothing else here may use them.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -1932,7 +2081,7 @@ impl CanvasPanel {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let local = local_point(event.position, this.bounds.get().origin);
-                    if !this.press_marker(local, event, cx) {
+                    if !this.press_marker(local, event, window, cx) {
                         this.pick(local, &chain, event.modifiers, window, cx);
                     }
                 }),
@@ -2027,14 +2176,14 @@ impl CanvasPanel {
                     .cursor(cursor)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             let local = local_point(event.position, this.bounds.get().origin);
                             let begin = match event.modifiers.control {
                                 true => Begin::Anchor,
                                 false => Begin::Resize(edges),
                             };
-                            this.begin(&id, local, begin, cx);
+                            this.begin(&id, local, begin, window, cx);
                         }),
                     )
                     .into_any_element()
@@ -2049,7 +2198,7 @@ impl CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.press_marker(local, event, cx) {
+        if self.press_marker(local, event, window, cx) {
             return;
         }
 
@@ -2100,6 +2249,7 @@ impl CanvasPanel {
         &mut self,
         local: [f32; 2],
         event: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.design || !self.is_active(cx) {
@@ -2128,7 +2278,7 @@ impl CanvasPanel {
             return false;
         };
         cx.stop_propagation();
-        self.begin(&id, local, begin, cx);
+        self.begin(&id, local, begin, window, cx);
         true
     }
 
@@ -2190,7 +2340,14 @@ impl CanvasPanel {
         ((off_center - handles.ring).abs() <= GRIP_REACH / 1.5).then_some(2)
     }
 
-    fn begin(&mut self, id: &str, local: [f32; 2], begin: Begin, cx: &mut Context<Self>) {
+    fn begin(
+        &mut self,
+        id: &str,
+        local: [f32; 2],
+        begin: Begin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.config = self.saved(cx);
 
         let viewport = self.viewport();
@@ -2263,6 +2420,11 @@ impl CanvasPanel {
             stack,
             moving: false,
         });
+
+        // A handle or marker press stops before the canvas would take focus, and Escape only
+        // reaches a drag through the canvas's key context.
+        window.focus(&self.focus);
+        cx.notify();
     }
 
     fn snap_lines(
@@ -2331,119 +2493,14 @@ impl CanvasPanel {
     }
 
     fn drag_to(&mut self, local: [f32; 2], keys: Modifiers, cx: &mut Context<Self>) {
+        let view = self.edit_view(cx);
         let Some(gesture) = &mut self.gesture else {
             return;
         };
 
-        let delta = [local[0] - gesture.from[0], local[1] - gesture.from[1]];
-        if matches!(gesture.kind, GestureKind::Move(_)) && !gesture.moving {
-            if delta[0].hypot(delta[1]) <= SAME_SPOT {
-                return;
-            }
-            gesture.moving = true;
+        if gesture.drag(&mut self.config.canvas, &view, local, keys) {
+            cx.notify();
         }
-        let g = &*gesture;
-        let mut place = g.item.place;
-        let mut carried = Vec::new();
-        let mut slot = None;
-
-        match &g.kind {
-            GestureKind::Move([xs, ys]) => {
-                let b = g.start_box;
-                let moved = [
-                    b[0] + delta[0],
-                    b[1] + delta[1],
-                    b[2] + delta[0],
-                    b[3] + delta[1],
-                ];
-                let mut pull = edit::snap(moved, xs, ys, edit::SNAP_REACH);
-                if let Some(stack) = &g.stack {
-                    pull[stack.along] = 0.;
-                }
-                let delta = [delta[0] + pull[0], delta[1] + pull[1]];
-
-                place.position = edit::moved(
-                    &g.item,
-                    &g.parent,
-                    &g.camera,
-                    g.viewport,
-                    g.item.place.position,
-                    delta,
-                    g.flat,
-                );
-                carried = set::carry(g, delta);
-
-                if let Some(stack) = &g.stack {
-                    let along = stack.along;
-                    let start = g.item.place.position.xy[along];
-                    let span = g.parent.size[along];
-                    slot = stack.slot(place.position.xy[along].resolve(span) - start.resolve(span));
-
-                    place.position.xy[along] = start;
-                    for ((_, position), rider) in carried.iter_mut().zip(&g.riders) {
-                        position.xy[along] = rider.item.place.position.xy[along];
-                    }
-                }
-            }
-
-            GestureKind::Resize { edges, floor } => {
-                place = edit::resized(
-                    &g.item,
-                    &g.parent,
-                    &g.camera,
-                    g.viewport,
-                    g.start_box,
-                    *edges,
-                    delta,
-                    *floor,
-                    edit::Hold::of(&g.item.place, keys.shift, keys.alt),
-                    g.flat,
-                );
-            }
-
-            GestureKind::Anchor(corners) => {
-                if let Some(anchor) = edit::nearest_anchor(corners, local) {
-                    place = edit::with_anchor(&g.item, &g.parent, anchor);
-                }
-            }
-
-            GestureKind::Pivot(corners) => {
-                if let Some(pivot) = edit::pivot_at(corners, local, keys.shift) {
-                    place = edit::with_pivot(&g.item, &g.parent, pivot);
-                }
-            }
-
-            GestureKind::Turn {
-                axis,
-                center,
-                radius,
-            } => {
-                let swept = match axis {
-                    2 => edit::ring_turn(*center, g.from, local),
-                    1 => edit::grip_turn(-delta[0], *radius),
-                    _ => edit::grip_turn(delta[1], *radius),
-                };
-                place.rotation[*axis] =
-                    edit::snapped(g.item.place.rotation[*axis] + swept, keys.shift);
-            }
-        }
-
-        let id = g.id.clone();
-        let view = self.edit_view(cx);
-        states::edit_drawn(&mut self.config.canvas, &view, |canvas| {
-            if let Some(item) = canvas.find_mut(&id) {
-                item.place = place;
-            }
-            if let Some(slot) = slot {
-                edit::reorder(canvas, &id, slot);
-            }
-            for (id, position) in carried {
-                if let Some(item) = canvas.find_mut(&id) {
-                    item.place.position = position;
-                }
-            }
-        });
-        cx.notify();
     }
 
     fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3042,16 +3099,19 @@ impl CanvasPanel {
     }
 
     fn step_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.several() {
-            return self.select(None, window, cx);
+        // A save from elsewhere mid-drag would have written the dragged state.
+        if cancel_drag(
+            &mut self.gesture,
+            &mut self.pending,
+            &mut self.config.canvas,
+        ) {
+            self.save_soon(window, cx);
+            cx.notify();
+            return;
         }
-        let parent = self.selected.primary().and_then(|id| {
-            let mut path = edit::path_to(&self.config.canvas.items, id)?;
-            path.pop();
-            path.pop()
-        });
 
-        self.select(parent, window, cx);
+        let to = stepped_out(&self.selected, &self.config.canvas.items);
+        self.select(to, window, cx);
     }
 }
 

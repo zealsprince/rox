@@ -965,3 +965,245 @@ fn a_blank_text_shows_its_pattern_faintly_in_design_mode() {
     );
     assert_eq!(in_design(String::new(), "", true), (String::new(), false));
 }
+
+// ── Escape mid-drag ──
+
+const VIEW: Viewport = Viewport {
+    width: 1920.,
+    height: 1080.,
+};
+
+fn held(
+    canvas: &CanvasState,
+    id: &str,
+    flat: bool,
+    from: [f32; 2],
+    kind: impl FnOnce([[f32; 2]; 4]) -> GestureKind,
+) -> Gesture {
+    let item = canvas.find(id).cloned().expect("the item is on the canvas");
+    let parent = edit::parent_frame(canvas, id, VIEW).expect("its parent has a frame");
+    let corners = project(
+        &item,
+        &parent,
+        &canvas.camera,
+        VIEW,
+        None,
+        flat,
+        &Live::default(),
+    )
+    .expect("it projects")
+    .corners;
+    let (origin, extent) = canvas::bbox(&corners);
+
+    Gesture {
+        id: id.to_string(),
+        before: canvas.clone(),
+        item,
+        parent,
+        camera: canvas.camera,
+        viewport: VIEW,
+        from,
+        start_box: [
+            origin[0],
+            origin[1],
+            origin[0] + extent[0],
+            origin[1] + extent[1],
+        ],
+        flat,
+        kind: kind(corners),
+        riders: Vec::new(),
+        stack: None,
+        moving: false,
+    }
+}
+
+/// Drags to `to` and checks the drag changed the canvas, then presses Escape. The canvas is
+/// back as it was, and the release finds no drag to record and no selection to make.
+fn escape_mid_drag(mut canvas: CanvasState, gesture: Gesture, to: [f32; 2]) -> CanvasState {
+    let before = canvas.clone();
+    let mut gesture = Some(gesture);
+    let mut pending = Some(("held".to_string(), [0., 0.]));
+
+    let moved = gesture.as_mut().expect("held").drag(
+        &mut canvas,
+        &states::View::default(),
+        to,
+        Modifiers::default(),
+    );
+    assert!(moved);
+    assert_ne!(canvas, before, "the drag changed the canvas");
+    let dragged = canvas.clone();
+
+    assert!(cancel_drag(&mut gesture, &mut pending, &mut canvas));
+    assert_eq!(canvas, before);
+    assert!(gesture.is_none(), "a release records nothing");
+    assert!(pending.is_none(), "a release selects nothing");
+
+    dragged
+}
+
+#[test]
+fn escape_mid_resize_puts_the_size_back() {
+    let canvas = canvas_of(json!([{
+        "id": "grid",
+        "place": { "anchor": "top_left", "position": [100.0, 80.0, 0.0],
+                   "size": [{ "units": 400.0 }, { "units": 300.0 }] },
+        "content": { "kind": "grid", "dock": null },
+    }]));
+    let gesture = held(&canvas, "grid", true, [0., 0.], |_| GestureKind::Resize {
+        edges: Edges {
+            right: true,
+            bottom: true,
+            ..Edges::default()
+        },
+        floor: [MIN_BOX, MIN_BOX],
+    });
+
+    let dragged = escape_mid_drag(canvas, gesture, [60., 40.]);
+    let grid = dragged.find("grid").expect("still there");
+    assert_ne!(
+        grid.place.size[0],
+        Length::Units(400.),
+        "the drag resized it"
+    );
+}
+
+#[test]
+fn escape_mid_anchor_move_puts_the_anchor_back() {
+    let canvas = canvas_of(json!([{
+        "id": "grid",
+        "place": { "anchor": "top_left", "position": [100.0, 80.0, 0.0],
+                   "size": [{ "units": 400.0 }, { "units": 300.0 }] },
+        "content": { "kind": "grid", "dock": null },
+    }]));
+    let mut corners = [[0.; 2]; 4];
+    let gesture = held(&canvas, "grid", true, [0., 0.], |own| {
+        corners = own;
+        GestureKind::Anchor(own)
+    });
+
+    let dragged = escape_mid_drag(canvas, gesture, corners[2]);
+    let grid = dragged.find("grid").expect("still there");
+    assert_eq!(grid.place.anchor, Anchor::BottomRight, "the drag moved it");
+}
+
+#[test]
+fn escape_mid_pivot_move_puts_the_pivot_back() {
+    let canvas = canvas_of(json!([{
+        "id": "cover",
+        "place": { "anchor": "center", "size": [{ "units": 300.0 }, { "units": 300.0 }],
+                   "rotation": [0.0, 0.0, 20.0] },
+        "content": { "kind": "image", "asset": "a" },
+    }]));
+    let mut corners = [[0.; 2]; 4];
+    let gesture = held(&canvas, "cover", false, [0., 0.], |own| {
+        corners = own;
+        GestureKind::Pivot(own)
+    });
+
+    let dragged = escape_mid_drag(canvas, gesture, corners[0]);
+    let cover = dragged.find("cover").expect("still there");
+    assert_ne!(cover.place.pivot(), [0.5, 0.5], "the drag moved it");
+}
+
+#[test]
+fn escape_mid_turn_puts_the_rotation_back() {
+    let canvas = canvas_of(json!([{
+        "id": "cover",
+        "place": { "anchor": "center", "size": [{ "units": 300.0 }, { "units": 300.0 }] },
+        "content": { "kind": "image", "asset": "a" },
+    }]));
+    let gesture = held(&canvas, "cover", false, [0., 0.], |_| GestureKind::Turn {
+        axis: 1,
+        center: [960., 540.],
+        radius: 150.,
+    });
+
+    escape_mid_drag(canvas, gesture, [-80., 0.]);
+}
+
+#[test]
+fn escape_mid_move_puts_the_set_back() {
+    let canvas = canvas_of(json!([
+        { "id": "a", "place": { "anchor": "top_left", "position": [100.0, 80.0, 0.0],
+                                "size": [{ "units": 200.0 }, { "units": 100.0 }] },
+          "content": { "kind": "grid", "dock": null } },
+        { "id": "b", "place": { "anchor": "top_left", "position": [{ "stage": 0.5 }, 300.0, 0.0],
+                                "size": [{ "units": 200.0 }, { "units": 100.0 }] },
+          "content": { "kind": "grid", "dock": null } },
+    ]));
+    let mut gesture = held(&canvas, "a", true, [0., 0.], |_| {
+        GestureKind::Move([Vec::new(), Vec::new()])
+    });
+    gesture.riders = vec![set::Rider {
+        id: "b".into(),
+        item: canvas.find("b").cloned().expect("b is there"),
+        flat: true,
+    }];
+
+    let dragged = escape_mid_drag(canvas.clone(), gesture, [120., 90.]);
+    for id in ["a", "b"] {
+        assert_ne!(
+            dragged.find(id).map(|item| item.place.position),
+            canvas.find(id).map(|item| item.place.position),
+            "{id} rode the drag"
+        );
+    }
+}
+
+#[test]
+fn escape_mid_stack_drag_puts_the_order_back() {
+    let canvas = canvas_of(json!([{
+        "id": "deck",
+        "place": { "anchor": "top_left", "size": [{ "units": 400.0 }, { "units": 900.0 }] },
+        "stack": { "axis": "y", "gap": 10 },
+        "content": { "kind": "group", "items": [
+            { "id": "first", "place": { "size": [{ "units": 400.0 }, { "units": 100.0 }] },
+              "content": { "kind": "grid", "dock": null } },
+            { "id": "second", "place": { "size": [{ "units": 400.0 }, { "units": 100.0 }] },
+              "content": { "kind": "grid", "dock": null } },
+        ] },
+    }]));
+    let mut gesture = held(&canvas, "first", true, [0., 0.], |_| {
+        GestureKind::Move([Vec::new(), Vec::new()])
+    });
+    gesture.stack = edit::StackDrag::at(&canvas, "first", VIEW, true);
+    assert!(gesture.stack.is_some(), "a drag inside a stack");
+
+    let dragged = escape_mid_drag(canvas, gesture, [0., 200.]);
+    let order = |canvas: &CanvasState| match &canvas.find("deck").expect("deck").content {
+        Content::Group { items } => items.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(order(&dragged), ["second", "first"], "the drag reordered");
+}
+
+#[test]
+fn escape_with_nothing_held_still_steps_out() {
+    let mut canvas = canvas_of(json!([{
+        "id": "deck",
+        "content": { "kind": "group", "items": [
+            { "id": "cover", "content": { "kind": "image", "asset": "a" } },
+        ] },
+    }]));
+    let before = canvas.clone();
+    let mut pending = None;
+
+    assert!(!cancel_drag(&mut None, &mut pending, &mut canvas));
+    assert_eq!(canvas, before);
+
+    let mut selected = Selection::default();
+    selected.set(Some("cover".into()));
+    assert_eq!(
+        stepped_out(&selected, &canvas.items).as_deref(),
+        Some("deck")
+    );
+
+    selected.set(Some("deck".into()));
+    assert_eq!(stepped_out(&selected, &canvas.items), None);
+
+    selected.set(Some("cover".into()));
+    selected.toggle("deck", true);
+    assert!(selected.several());
+    assert_eq!(stepped_out(&selected, &canvas.items), None);
+}

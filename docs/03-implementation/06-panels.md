@@ -1588,6 +1588,14 @@ offset that puts what it draws on the line, measured from its pivot. Under Conta
 stage's, and in a group the group's box. In a stack the aligns across the axis move the
 item from its cell and leave the anchor alone, since a stack never reads it.
 
+With one item selected the inspector shows what the item holds first, then groups the
+rest under headings drawn as the settings pages draw theirs (`overlay::section`):
+Arrange (the anchor, the aligns and the order tools), Position (x, y and z, with a
+stacked child's Grow, Margin and Alignment), Size (width, height, their limits and Keep
+Shape), Rotation (the three turns, the scale and the pivot), Look (the opacity),
+Pointer (On Click, the While Hovered and While Pressed blocks and Takes the Pointer)
+and State. Group, Delete and Export close the list.
+
 The inspector's Keep Shape row sits under the width and height
 (`crates/rox/src/canvas/overlay/place_rows.rs`). Its switch locks the shape the space has
 in this window, so nothing moves until the window does, and switching it off drops the
@@ -1596,12 +1604,16 @@ picture has decoded gets a From Picture press that takes the picture's own width
 height. Each is one undo step.
 
 A place can also link its width and height with `"linked": true`, an editing aid that
-leaves the drawn box alone (`Place::linked_size`). The inspector's Link Width and Height
-row sits between the two sizes. While it's on, typing either side scales the other by the
+leaves the drawn box alone (`Place::linked_size`). The inspector shows it as a chain
+between the Width and Height fields, on a bracket that runs down the left from one label
+to the other, as image editors draw a linked pair (`place_rows::bracket`). The chain is
+lit while it's on, and hovering it shows its name and what Shift and Alt do to a drag.
+Width's limits sit inside the bracket and Height's below it, so the bracket always joins
+the two sizes. While it's on, typing either side scales the other by the
 ratio the two have in the parent now. Each side keeps its unit, so two fractions or two
 unit lengths keep the ratio at any window size, and a fraction beside units keeps it at
 the window size it was typed in. A mixed side takes the change on its units, and a side
-at zero links nothing. The row hides while a stack hugs either side. A place that isn't
+at zero links nothing. The chain hides while a stack hugs either side. A place that isn't
 linked writes no key, and grouping a single item hands its link to the new group with
 the rest of its box.
 
@@ -1651,7 +1663,12 @@ and the middle of the two beside it. Both sides of the space scale by that facto
 in its own unit, so the item answers a new window shape as it did before the drag. The
 factor stops where a side of the space meets a limit, and where the box would pass the
 floor. Shift held through a drag flips the link for that drag (`edit::Hold`), and a
-locked shape keeps its factor whatever Shift says. Alt resizes from the middle: the
+locked shape keeps its factor whatever Shift says. Escape during a drag puts the canvas
+back as it was when the press began (`cancel_drag`). That holds for a move, a resize, a
+turn and an anchor or pivot drag alike, and covers the set riding along and a stack's
+order. The drag
+leaves no undo step, the selection stays as it was, and letting go afterwards does
+nothing. Escape reaches the drag because a press that starts one focuses the canvas. Alt resizes from the middle: the
 opposite side moves by the same amount, linked or not, and a limit or the floor holds the
 box about its centre too. A tab group moves its panel on Alt and a left press, and that
 grab runs before the canvas sees the press, so the canvas names its handles' spots to the
@@ -1823,7 +1840,8 @@ paint order. Picking an item under another parent starts a new selection with it
   among the set's siblings.
 - Select All (`canvas_select_all`, Ctrl+A, Cmd+A on macOS) takes every item in the
   primary's parent, or on the stage with nothing selected. Escape clears a set of
-  several, and still steps out to the group from a single item.
+  several, and still steps out to the group from a single item. During a drag it
+  cancels the drag instead.
 
 A set moves together in a drag, each item by the same distance on screen at its own
 depth and each axis in its own unit, so a fractional item writes a fraction and one in
@@ -1848,9 +1866,10 @@ them is even. Only positions move, a fractional axis written back as a fraction.
 item selected the tools keep their meaning against its parent's box, and every tool's
 tooltip says which it's using: the stage, the group, or the selection's bounds.
 
-The inspector for a set shows the count, the aligns and distributes, the order tools,
-and three rows the items share in the same sense: the anchor, the opacity and whether
-it's visible. Where the items differ the row says Mixed, and an edit on it goes to every
+The inspector for a set shows the count, then the same headings the single-item
+inspector uses where they apply: Arrange holds the anchor, the aligns and distributes and
+the order tools, and Look the opacity and whether the items are visible. The anchor, the
+opacity and the visibility are the three rows the items share in the same sense. Where the items differ the row says Mixed, and an edit on it goes to every
 item as one undo step, a slider drag merging into one. Changing the anchor keeps each item
 where it is. Position and size rows stay hidden, since each item keeps its own units or
 fractions and no one number stands for all of them. Group, Ungroup (while a group is in

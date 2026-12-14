@@ -491,12 +491,7 @@ fn item_rows(
             .any(|route| route.target == target)
     };
 
-    // What the item shows comes first, ahead of where it sits.
-    let mut rows = div()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(content_rows(panel, item, window, cx))
+    let arrange = column()
         .child(setting_row(
             rox_i18n::t!("canvas-item-anchor"),
             Some(rox_i18n::t!("canvas-item-anchor.description")),
@@ -504,6 +499,7 @@ fn item_rows(
         ))
         .child(arrange_rows(panel, item, flat, cx));
 
+    let mut position = column();
     let axes = [
         rox_i18n::t!("canvas-item-position-x"),
         rox_i18n::t!("canvas-item-position-y"),
@@ -537,7 +533,7 @@ fn item_rows(
             ),
         };
 
-        rows = rows.child(bindable_row(
+        position = position.child(bindable_row(
             panel,
             label,
             None,
@@ -546,42 +542,19 @@ fn item_rows(
             cx,
         ));
         if bound(property) {
-            rows = rows.child(sway_row(panel, &id, SwayAxis::Position(axis), item, cx));
+            position = position.child(sway_row(panel, &id, SwayAxis::Position(axis), item, cx));
         }
     }
     let parent_stack = crate::canvas::edit::stack_of(&panel.drawn_canvas(cx), &id);
     if parent_stack.is_some() {
-        rows = rows
+        position = position
             .child(stack_rows::offset_note())
             .child(stack_rows::child_rows(panel, item, cx));
     }
 
-    let hugged = item
-        .stack
-        .map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
-    let in_hug = parent_stack.map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
-    for axis in 0..2 {
-        if hugged[axis] {
-            rows = rows.child(stack_rows::hugged_row(axis));
-        } else {
-            rows = rows.child(length_row(panel, &id, axis, place.size[axis], viewport, cx));
-            if in_hug[axis] && place.size[axis].is_fraction() {
-                rows = rows.child(stack_rows::hug_fraction_note());
-            }
-        }
+    let size = size_rows(panel, item, parent_stack, viewport, cx);
 
-        let limits = [place.min_size[axis], place.max_size[axis]];
-        if hugged[axis] || place.size[axis].is_fraction() || limits.iter().any(Option::is_some) {
-            rows = rows.child(place_rows::limit_rows(panel, &id, axis, limits, cx));
-        }
-
-        // A hugged side follows the group's items, so there's no second side to link to.
-        if axis == 0 && !hugged.contains(&true) {
-            rows = rows.child(place_rows::link_row(item, cx));
-        }
-    }
-    rows = rows.child(place_rows::aspect_row(panel, item, viewport, cx));
-
+    let mut turn = column();
     let axes = [
         rox_i18n::t!("canvas-item-rotation-x"),
         rox_i18n::t!("canvas-item-rotation-y"),
@@ -592,7 +565,7 @@ fn item_rows(
         let readout = format!("{}°", whole(degrees));
 
         if flat {
-            rows = rows.child(setting_row(label, None, inert_readout(readout)));
+            turn = turn.child(setting_row(label, None, inert_readout(readout)));
             continue;
         }
 
@@ -621,7 +594,7 @@ fn item_rows(
             cx,
         );
 
-        rows = rows.child(bindable_row(
+        turn = turn.child(bindable_row(
             panel,
             label,
             None,
@@ -630,12 +603,12 @@ fn item_rows(
             cx,
         ));
         if bound(property) {
-            rows = rows.child(sway_row(panel, &id, SwayAxis::Rotation(axis), item, cx));
+            turn = turn.child(sway_row(panel, &id, SwayAxis::Rotation(axis), item, cx));
         }
     }
 
     let scale_readout = format!("{:.2}", place.scale);
-    rows = rows.child(if flat {
+    turn = turn.child(if flat {
         setting_row(
             rox_i18n::t!("canvas-item-scale"),
             None,
@@ -676,7 +649,7 @@ fn item_rows(
 
     // A flat item ignores its turn and scale, so it has nothing to pivot.
     if !flat {
-        rows = rows.child(place_rows::pivot_rows(panel, item, viewport, cx));
+        turn = turn.child(place_rows::pivot_rows(panel, item, viewport, cx));
     }
 
     if flat {
@@ -685,7 +658,7 @@ fn item_rows(
             Content::Text { .. } => rox_i18n::t!("canvas-text-flat-note"),
             _ => rox_i18n::t!("canvas-item-flat-note"),
         };
-        rows = rows.child(
+        turn = turn.child(
             div()
                 .text_xs()
                 .text_color(palette::text_muted())
@@ -715,24 +688,131 @@ fn item_rows(
         },
         cx,
     );
-    rows = rows.child(bindable_row(
+    let look = bindable_row(
         panel,
         rox_i18n::t!("canvas-item-opacity"),
         None,
         format!("{id}.opacity"),
         opacity,
         cx,
-    ));
+    );
 
+    let mut pointer = Vec::new();
     if !matches!(item.content, Content::Grid { .. }) {
-        rows = rows.child(command_row(panel, item, window, cx));
+        pointer.push(command_row(panel, item, window, cx));
     }
-    rows = rows.children(looks::rows(panel, item, cx));
-    rows = rows.children(motion_rows::hit_row(item, cx));
+    pointer.extend(looks::rows(panel, item, cx));
+    pointer.extend(motion_rows::hit_row(item, cx));
 
-    rows.child(actions(item, cx))
-        .child(state_rows(panel, item, cx))
+    // What the item shows comes first, ahead of where it sits.
+    column()
+        .child(content_rows(panel, item, window, cx))
+        .child(section(
+            icons::LAYERS,
+            rox_i18n::t!("canvas-section-arrange"),
+            arrange,
+        ))
+        .child(section(
+            icons::MOVE,
+            rox_i18n::t!("canvas-section-position"),
+            position,
+        ))
+        .child(section(
+            icons::MAXIMIZE,
+            rox_i18n::t!("canvas-section-size"),
+            size,
+        ))
+        .child(section(
+            icons::ROTATE,
+            rox_i18n::t!("canvas-section-rotation"),
+            turn,
+        ))
+        .child(section(
+            icons::EYE,
+            rox_i18n::t!("canvas-section-look"),
+            look,
+        ))
+        .when(!pointer.is_empty(), |d| {
+            d.child(section(
+                icons::POINTER,
+                rox_i18n::t!("canvas-section-pointer"),
+                column().children(pointer),
+            ))
+        })
+        .child(section(
+            icons::ACTIVITY,
+            rox_i18n::t!("canvas-section-state"),
+            state_rows(panel, item, cx),
+        ))
+        .child(actions(item, cx))
         .into_any_element()
+}
+
+/// Width and Height, each with its limits, and the chain between them when neither side is
+/// hugged. Height's limits sit below the chain's bracket, so the bracket runs from one size to
+/// the other.
+fn size_rows(
+    panel: &CanvasPanel,
+    item: &CanvasItem,
+    parent_stack: Option<rox_canvas::Stack>,
+    viewport: rox_canvas::Viewport,
+    cx: &mut Context<CanvasPanel>,
+) -> AnyElement {
+    let in_hug = parent_stack.map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
+    let (width, width_limits) = side_rows(panel, item, 0, in_hug[0], viewport, cx);
+    let (height, height_limits) = side_rows(panel, item, 1, in_hug[1], viewport, cx);
+
+    let width = width.children(width_limits);
+    let rows = match place_rows::links(item) {
+        true => column()
+            .child(place_rows::bracket(
+                width,
+                place_rows::chain(item, cx),
+                height,
+            ))
+            .children(height_limits),
+        false => column().child(width).child(height).children(height_limits),
+    };
+
+    rows.child(place_rows::aspect_row(panel, item, viewport, cx))
+        .into_any_element()
+}
+
+/// One side's length, or the note that its group hugs it, and its limits apart.
+fn side_rows(
+    panel: &CanvasPanel,
+    item: &CanvasItem,
+    axis: usize,
+    in_hug: bool,
+    viewport: rox_canvas::Viewport,
+    cx: &mut Context<CanvasPanel>,
+) -> (Div, Option<AnyElement>) {
+    let place = item.place;
+    let hugged = place_rows::hugged(item)[axis];
+    let fraction = place.size[axis].is_fraction();
+
+    let mut rows = column();
+    if hugged {
+        rows = rows.child(stack_rows::hugged_row(axis));
+    } else {
+        rows = rows.child(length_row(
+            panel,
+            &item.id,
+            axis,
+            place.size[axis],
+            viewport,
+            cx,
+        ));
+        if in_hug && fraction {
+            rows = rows.child(stack_rows::hug_fraction_note());
+        }
+    }
+
+    let limits = [place.min_size[axis], place.max_size[axis]];
+    let limits = (hugged || fraction || limits.iter().any(Option::is_some))
+        .then(|| place_rows::limit_rows(panel, &item.id, axis, limits, cx));
+
+    (rows, limits)
 }
 
 fn command_choices() -> Arc<Vec<PickRow>> {
@@ -1634,6 +1714,27 @@ fn grid_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPane
 }
 
 // ── Controls ──
+
+/// A group of rows under a heading drawn the way the settings pages draw theirs.
+pub(super) fn section(
+    icon: &'static str,
+    label: SharedString,
+    rows: impl IntoElement,
+) -> AnyElement {
+    div()
+        .pt(tokens::SPACE_SM)
+        .child(settings_ui::section_with_icon(
+            Some(icon),
+            label,
+            None,
+            rows,
+        ))
+        .into_any_element()
+}
+
+pub(super) fn column() -> Div {
+    div().flex().flex_col().gap(tokens::SPACE_SM)
+}
 
 fn section_label(label: SharedString) -> AnyElement {
     div()

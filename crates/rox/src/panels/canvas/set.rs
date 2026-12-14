@@ -10,7 +10,7 @@ use crate::canvas::selection::{self, Member, Order, Selection};
 pub(super) struct Rider {
     pub(super) id: String,
     pub(super) item: CanvasItem,
-    flat: bool,
+    pub(super) flat: bool,
 }
 
 pub(super) struct Marquee {
@@ -66,7 +66,7 @@ impl CanvasPanel {
             self.activate(window, cx);
             cx.notify();
             if self.selected.contains(&target) {
-                self.begin(&target, local, Begin::Move, cx);
+                self.begin(&target, local, Begin::Move, window, cx);
             }
             return;
         }
@@ -86,7 +86,7 @@ impl CanvasPanel {
         self.pending = press.on_release.map(|id| (id, local));
 
         if let Some(id) = press.drags {
-            self.begin(&id, local, Begin::Move, cx);
+            self.begin(&id, local, Begin::Move, window, cx);
         }
     }
 

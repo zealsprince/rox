@@ -571,6 +571,22 @@ pub(crate) fn nearest_anchor(corners: &[[f32; 2]; 4], at: [f32; 2]) -> Option<An
         .map(|(anchor, _)| anchor)
 }
 
+pub(crate) fn with_pivot(item: &CanvasItem, parent: &Frame, pivot: [f32; 2]) -> Place {
+    let size = rox_canvas::box_size(item, parent);
+    item.place.with_pivot(pivot, size, parent.size)
+}
+
+/// The pivot under the pointer, held to the item's own box. `snap` takes the nearest of the
+/// nine spots instead.
+pub(crate) fn pivot_at(corners: &[[f32; 2]; 4], at: [f32; 2], snap: bool) -> Option<[f32; 2]> {
+    if snap {
+        return nearest_anchor(corners, at).map(Anchor::fraction);
+    }
+
+    let unit = rox_canvas::unit_point(corners, at)?;
+    Some(unit.map(|f| f.clamp(0., 1.)))
+}
+
 // ── Turning ──
 
 pub(crate) fn ring_turn(center: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
@@ -945,7 +961,10 @@ fn carry_cases(item: &mut CanvasItem, was: Place, from: &Frame, to: &Frame, into
 pub(crate) fn reexpress(item: &CanvasItem, from: &Frame, to: &Frame) -> Place {
     let own = child_frame(item, from, &Live::default());
     let size = own.size;
-    let center = own.transform.point([size[0] / 2., size[1] / 2., 0.]);
+
+    // The pivot is the one point a turn and a scale leave where it is.
+    let [px, py] = item.place.pivot();
+    let fixed = own.transform.point([px * size[0], py * size[1], 0.]);
 
     let Some(back) = invert(&to.transform) else {
         return item.place;
@@ -961,8 +980,8 @@ pub(crate) fn reexpress(item: &CanvasItem, from: &Frame, to: &Frame) -> Place {
     };
 
     let [fx, fy] = item.place.anchor.fraction();
-    let pivot = [(0.5 - fx) * size[0], (0.5 - fy) * size[1]];
-    let local = back.point(center);
+    let pivot = [(px - fx) * size[0], (py - fy) * size[1]];
+    let local = back.point(fixed);
     let units = [
         local[0] - pivot[0] - fx * to.size[0],
         local[1] - pivot[1] - fy * to.size[1],
@@ -2811,5 +2830,170 @@ mod tests {
         let ratio = group.size[0].resolve(stage.size[0]) / group.size[1].resolve(stage.size[1]);
         let size = group.linked_size(1, Length::Units(50.), stage.size);
         assert!(near(size[0].resolve(stage.size[0]) / 50., ratio));
+    }
+
+    // ── Pivots ──
+
+    fn pivoted(
+        anchor: Anchor,
+        position: Position,
+        size: [Length; 2],
+        pivot: [f32; 2],
+    ) -> CanvasItem {
+        let mut item = turned(anchor, position, size);
+        item.place.pivot = pivot;
+        item
+    }
+
+    fn two_places() -> [(Position, [Length; 2]); 2] {
+        [
+            (
+                Position::units([40., -30., -60.]),
+                [Length::Units(240.), Length::Units(120.)],
+            ),
+            (
+                Position {
+                    xy: [Length::Stage(0.1), mixed(-0.05, 12.)],
+                    z: 30.,
+                },
+                [Length::Stage(0.2), mixed(0.1, 40.)],
+            ),
+        ]
+    }
+
+    #[test]
+    fn dragging_the_pivot_follows_the_pointer_and_leaves_the_item_in_place() {
+        for (position, size) in two_places() {
+            for anchor in [Anchor::TopLeft, Anchor::Center, Anchor::BottomRight] {
+                let item = pivoted(anchor, position, size, [0.5, 0.5]);
+                let before = put(&item, &stage());
+
+                for want in [[0., 0.], [0.2, 0.7], [1., 0.35]] {
+                    let pointer = rox_canvas::quad_point(&before.corners, want).unwrap();
+                    let pivot = pivot_at(&before.corners, pointer, false).unwrap();
+                    assert!(
+                        near(pivot[0], want[0]) && near(pivot[1], want[1]),
+                        "{pivot:?}"
+                    );
+
+                    let mut moved = item.clone();
+                    moved.place = with_pivot(&item, &stage(), pivot);
+                    assert_eq!(moved.place.position.xy[0].kind(), position.xy[0].kind());
+                    assert!(
+                        same_corners(&before, &put(&moved, &stage())),
+                        "{anchor:?} to {want:?} with {size:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_snapped_pivot_takes_the_nearest_spot_and_a_free_one_stays_on_the_box() {
+        let item = pivoted(
+            Anchor::Center,
+            Position::default(),
+            [Length::Units(240.), Length::Units(120.)],
+            [0.5, 0.5],
+        );
+        let corners = put(&item, &stage()).corners;
+
+        for spot in Anchor::ALL {
+            let at = rox_canvas::quad_point(&corners, spot.fraction()).unwrap();
+            let pointer = [at[0] + 4., at[1] - 3.];
+            assert_eq!(pivot_at(&corners, pointer, true), Some(spot.fraction()));
+        }
+
+        let outside = rox_canvas::quad_point(&corners, [1.6, -0.4]).unwrap();
+        assert_eq!(pivot_at(&corners, outside, false), Some([1., 0.]));
+    }
+
+    #[test]
+    fn moving_the_anchor_leaves_an_item_with_a_pivot_in_place() {
+        for (position, size) in two_places() {
+            for from in Anchor::ALL {
+                let item = pivoted(from, position, size, [0.15, 0.85]);
+                let before = put(&item, &stage());
+
+                for to in Anchor::ALL {
+                    let mut moved = item.clone();
+                    moved.place = with_anchor(&item, &stage(), to);
+                    assert!(
+                        same_corners(&before, &put(&moved, &stage())),
+                        "{from:?} to {to:?} with {size:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grouping_and_ungrouping_keep_items_turned_about_their_pivots() {
+        let mut pic = image("pic", [120., -40., -100.], [300., 200.]);
+        pic.place.rotation = [10., 20., 5.];
+        pic.place.scale = 1.3;
+        pic.place.pivot = [0.9, 0.1];
+        let mut other = image("other", [-200., 60., 40.], [120., 160.]);
+        other.place.rotation = [0., -30., 15.];
+        other.place.pivot = [0., 1.];
+        let mut canvas = CanvasState {
+            items: vec![pic, other],
+            ..CanvasState::default()
+        };
+        let before = [on_screen(&canvas, "pic"), on_screen(&canvas, "other")];
+
+        let id = group_many(
+            &mut canvas,
+            &["pic".into(), "other".into()],
+            VIEW,
+            MAX_DEPTH,
+        )
+        .expect("groups");
+        if let Some(group) = canvas.find_mut(&id) {
+            group.place.rotation = [0., 15., -10.];
+            group.place.scale = 0.9;
+            group.place.pivot = [0.2, 0.3];
+        }
+        let turned = [on_screen(&canvas, "pic"), on_screen(&canvas, "other")];
+        assert!(
+            !same_corners(&before[0], &turned[0]),
+            "the group's turn reaches its items"
+        );
+
+        assert!(ungroup(&mut canvas, &id, VIEW));
+        for (id, was) in ["pic", "other"].iter().zip(&turned) {
+            let now = on_screen(&canvas, id);
+            assert!(same_corners(was, &now), "{id}: {was:?} became {now:?}");
+            assert_eq!(
+                canvas.find(id).unwrap().place.pivot(),
+                if *id == "pic" { [0.9, 0.1] } else { [0., 1.] }
+            );
+        }
+    }
+
+    #[test]
+    fn a_groups_pivot_moves_without_moving_its_items() {
+        let mut canvas = card();
+        if let Some(card) = canvas.find_mut("card") {
+            card.place.rotation = [0., 0., 18.];
+            card.place.scale = 1.2;
+        }
+
+        for hug in [rox_canvas::StackHug::None, rox_canvas::StackHug::Both] {
+            if let Some(card) = canvas.find_mut("card") {
+                card.stack.as_mut().unwrap().hug = hug;
+            }
+            let before = on_screen(&canvas, "title");
+
+            for pivot in [[0., 0.], [1., 0.4], [0.5, 0.5]] {
+                let parent = parent_frame(&canvas, "card", VIEW).unwrap();
+                let place = with_pivot(canvas.find("card").unwrap(), &parent, pivot);
+                canvas.find_mut("card").unwrap().place = place;
+                assert!(
+                    same_corners(&before, &on_screen(&canvas, "title")),
+                    "{hug:?} {pivot:?}"
+                );
+            }
+        }
     }
 }

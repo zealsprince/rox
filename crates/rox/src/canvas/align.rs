@@ -59,8 +59,9 @@ pub(crate) fn arranged(
         Arrange::Align(line) if cell.is_some() => {
             let (axis, end) = line.axis_and_end();
             let drawn = size[axis] * scale;
+            let shift = drawn_shift(place, size, scale);
             let mut at = center(place, parent, cell, size);
-            at[axis] = drawn / 2. + end * (parent[axis] - drawn);
+            at[axis] = drawn / 2. + end * (parent[axis] - drawn) - shift[axis];
             let units = position_for(place, parent, cell, size, at)[axis];
             out.position.xy[axis] = out.position.xy[axis].with_units(units, parent[axis]);
         }
@@ -79,11 +80,11 @@ pub(crate) fn arranged(
         }
 
         // Fractions of the parent and the centre anchor, so the item keeps filling at any size.
-        Arrange::Fill => filled(&mut out, scale),
+        Arrange::Fill => filled(&mut out, scale, parent),
 
         Arrange::Fit => {
             out.aspect = Some(place.aspect().unwrap_or(size[0] / size[1]));
-            filled(&mut out, scale);
+            filled(&mut out, scale, parent);
         }
     }
 
@@ -114,7 +115,7 @@ fn anchored(anchor: Anchor, axis: usize, end: f32) -> Anchor {
     anchor_at(fraction)
 }
 
-// A scale draws about the box's centre, so a scaled box sits inside its anchor edge.
+// A scale draws about the pivot, so a scaled box sits off its anchor edge.
 // `Err` is the inset in units, which a locked or limited size doesn't follow through a resize.
 fn followed_inset(
     place: &Place,
@@ -123,7 +124,7 @@ fn followed_inset(
     scale: f32,
     end: f32,
 ) -> Result<Length, f32> {
-    let inset = (scale - 1.) * (0.5 - end);
+    let inset = (scale - 1.) * (place.pivot()[axis] - end);
     let follows = place.aspect().is_none()
         && place.min_size[axis].is_none()
         && place.max_size[axis].is_none();
@@ -164,10 +165,23 @@ fn share(size: Length, of: f32) -> Length {
     }
 }
 
-fn filled(place: &mut Place, scale: f32) {
+fn filled(place: &mut Place, scale: f32, parent: [f32; 2]) {
     place.size = [Length::Stage(1. / scale); 2];
     place.anchor = Anchor::Center;
-    place.position.xy = [Length::Stage(0.); 2];
+
+    // A pivot off the centre scales the box off the middle, and the position takes that back.
+    // Without a lock the box is a fraction of the parent, so the fraction holds at any size.
+    let shift = drawn_shift(place, place.size_in(parent), scale);
+    place.position.xy = [0, 1].map(|axis| match parent[axis] {
+        length if length > 0. => Length::Stage(-shift[axis] / length + 0.),
+        _ => Length::Stage(0.),
+    });
+}
+
+/// How far a scale about the pivot moves the middle of the drawn box.
+fn drawn_shift(place: &Place, size: [f32; 2], scale: f32) -> [f32; 2] {
+    let pivot = place.pivot();
+    [0, 1].map(|axis| (1. - scale) * (pivot[axis] - 0.5) * size[axis])
 }
 
 fn anchor_at([fx, fy]: [f32; 2]) -> Anchor {
@@ -202,7 +216,9 @@ pub(crate) fn drawn_box(
 ) -> [f32; 4] {
     let size = sizes(place, parent, cell);
     let scale = drawn_scale(place, flat);
-    let center = center(place, parent, cell, size);
+    let shift = drawn_shift(place, size, scale);
+    let middle = center(place, parent, cell, size);
+    let center = [middle[0] + shift[0], middle[1] + shift[1]];
 
     let drawn = [size[0] * scale, size[1] * scale];
     [
@@ -894,5 +910,94 @@ mod tests {
         });
         let out = arranged(&item, STAGE, cell, true, Arrange::Align(Line::Left)).unwrap();
         assert_eq!(out.anchor, Anchor::BottomRight);
+    }
+
+    // ── Pivots ──
+
+    fn projected_box(place: &Place, parent: [f32; 2]) -> [f32; 4] {
+        let frame = rox_canvas::Frame {
+            transform: rox_canvas::Mat4::IDENTITY,
+            size: parent,
+            opacity: 1.,
+            k: 1.,
+            rest: 1.,
+            cell: None,
+        };
+        let item = rox_canvas::CanvasItem {
+            place: *place,
+            ..rox_canvas::CanvasItem::default()
+        };
+        let flat_camera = rox_canvas::Camera {
+            fov: 0.,
+            parallax: 0.,
+        };
+        let viewport = rox_canvas::Viewport {
+            width: parent[0],
+            height: parent[1],
+        };
+        let drawn = rox_canvas::project(
+            &item,
+            &frame,
+            &flat_camera,
+            viewport,
+            None,
+            false,
+            &rox_canvas::Live::default(),
+        )
+        .unwrap();
+        let (origin, extent) = crate::canvas::bbox(&drawn.corners);
+        [origin[0], origin[1], extent[0], extent[1]]
+    }
+
+    fn pinned(anchor: Anchor, pivot: [f32; 2], scale: f32) -> Place {
+        let mut item = place(anchor, [30., -20.], units(200., 100.));
+        item.pivot = pivot;
+        item.scale = scale;
+        item
+    }
+
+    #[test]
+    fn the_drawn_box_is_the_one_the_projection_draws_about_a_pivot() {
+        for anchor in [Anchor::TopLeft, Anchor::Center, Anchor::BottomRight] {
+            for pivot in [[0., 0.], [1., 0.25], [0.5, 0.5]] {
+                let item = pinned(anchor, pivot, 1.7);
+                let (want, got) = (
+                    projected_box(&item, STAGE),
+                    drawn_box(&item, STAGE, None, false),
+                );
+                assert!(close(want, got), "{anchor:?} {pivot:?}: {want:?} {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_item_scaled_about_a_pivot_lands_on_each_line_at_any_size() {
+        for pivot in [[0., 0.], [1., 0.25], [0.3, 1.]] {
+            for line in Line::ALL {
+                let item = pinned(Anchor::Center, pivot, 1.6);
+                let out = arranged(&item, STAGE, None, false, Arrange::Align(line)).unwrap();
+                for parent in WINDOWS {
+                    let b = projected_box(&out, parent);
+                    assert!(
+                        on_line(b, parent, line),
+                        "{pivot:?} {line:?} at {parent:?}: {b:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fill_about_a_pivot_fills_at_any_size() {
+        let item = pinned(Anchor::TopLeft, [0., 1.], 0.6);
+        let out = arranged(&item, STAGE, None, false, Arrange::Fill).unwrap();
+
+        for parent in WINDOWS {
+            let b = projected_box(&out, parent);
+            assert!(
+                close(b, [0., 0., parent[0], parent[1]]),
+                "{parent:?}: {b:?}"
+            );
+        }
     }
 }

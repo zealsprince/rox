@@ -443,6 +443,12 @@ fn center_offset(item: &CanvasItem, size: [f32; 2]) -> [f32; 3] {
     [left + size[0] / 2., top + size[1] / 2., 0.]
 }
 
+fn pivot_offset(item: &CanvasItem, size: [f32; 2]) -> [f32; 3] {
+    let [left, top] = box_origin(item, size);
+    let [px, py] = item.place.pivot();
+    [left + px * size[0], top + py * size[1], 0.]
+}
+
 fn local(item: &CanvasItem, parent: &Frame, live: &Live, flat: bool) -> Mat4 {
     let place = &item.place;
     let [fx, fy] = place.anchor.fraction();
@@ -463,7 +469,7 @@ fn local(item: &CanvasItem, parent: &Frame, live: &Live, flat: bool) -> Mat4 {
         return moved;
     }
 
-    let pivot = center_offset(item, size);
+    let pivot = pivot_offset(item, size);
     let back = [-pivot[0], -pivot[1], -pivot[2]];
 
     let turn = |axis: usize| place.rotation[axis] + live.rotation[axis];
@@ -1252,6 +1258,136 @@ mod tests {
         assert_eq!(
             child_frame(&children[1], &frames[1], &Live::default()).size,
             [100., 200.]
+        );
+    }
+
+    // ── Pivots ──
+
+    const DEEP: Camera = Camera {
+        fov: 50.,
+        parallax: 0.,
+    };
+
+    fn at(corners: [[f32; 2]; 4], unit: [f32; 2]) -> [f32; 2] {
+        quad_point(&corners, unit).expect("a drawn box")
+    }
+
+    #[test]
+    fn an_item_turns_and_scales_about_its_pivot() {
+        let mut corner = item(Anchor::TopLeft, [40., 30., 0.], [100., 50.]);
+        corner.place.pivot = [0., 0.];
+        corner.place.rotation = [0., 0., 90.];
+        corner.place.scale = 0.5;
+
+        let after = put(&corner, &stage_frame(), &ORTHO, false);
+        assert!(
+            same(
+                after.corners,
+                [[40., 30.], [40., 80.], [15., 80.], [15., 30.]]
+            ),
+            "the top left corner holds and the box swings down from it: {:?}",
+            after.corners
+        );
+    }
+
+    #[test]
+    fn the_pivot_holds_its_spot_through_every_turn_and_a_scale() {
+        let plain = item(Anchor::BottomRight, [-120., -60., 30.], [300., 180.]);
+
+        for pivot in [[0., 0.], [1., 0.], [0.25, 0.8], [1., 1.]] {
+            let mut still = plain.clone();
+            still.place.pivot = pivot;
+            let before = at(put(&still, &stage_frame(), &DEEP, false).corners, pivot);
+
+            let mut turned = still.clone();
+            turned.place.rotation = [20., -35., 50.];
+            turned.place.scale = 1.6;
+            let after = at(put(&turned, &stage_frame(), &DEEP, false).corners, pivot);
+
+            assert!(
+                near(after[0], before[0]) && near(after[1], before[1]),
+                "{pivot:?}: {before:?} went to {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hit_lands_on_the_box_turned_about_its_pivot() {
+        let mut corner = item(Anchor::TopLeft, [40., 30., 0.], [100., 50.]);
+        corner.place.rotation = [0., 0., 90.];
+        corner.place.scale = 0.5;
+
+        let middle = put(&corner, &stage_frame(), &ORTHO, false).corners;
+        corner.place.pivot = [0., 0.];
+        let pinned = put(&corner, &stage_frame(), &ORTHO, false).corners;
+
+        assert!(inside(&middle, [90., 55.]) && !inside(&pinned, [90., 55.]));
+        assert!(inside(&pinned, [25., 55.]) && !inside(&middle, [25., 55.]));
+    }
+
+    #[test]
+    fn moving_the_pivot_leaves_the_item_where_it_draws() {
+        let mut turned = item(Anchor::Left, [60., -40., 25.], [280., 160.]);
+        turned.place.size = [
+            Length::Stage(0.3),
+            Length::Mixed {
+                stage: 0.2,
+                units: 40.,
+            },
+        ];
+        turned.place.position.xy[0] = Length::Stage(0.05);
+        turned.place.rotation = [15., -25., 40.];
+        turned.place.scale = 1.3;
+        let parent = stage_frame();
+
+        for (from, to) in [
+            ([0.5, 0.5], [0., 0.]),
+            ([0., 0.], [1., 0.3]),
+            ([1., 0.3], [0.2, 0.9]),
+        ] {
+            turned.place.pivot = from;
+            let before = put(&turned, &parent, &DEEP, false).corners;
+
+            let size = box_size(&turned, &parent);
+            let mut moved = turned.clone();
+            moved.place = turned.place.with_pivot(to, size, parent.size);
+            let after = put(&moved, &parent, &DEEP, false).corners;
+
+            assert_eq!(moved.place.pivot, to);
+            assert!(
+                same(before, after),
+                "{from:?} to {to:?}: {before:?} went to {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_groups_items_turn_about_the_groups_pivot() {
+        let mut outer = group([0., 0., 0.], [0., 0., 0.], [400., 200.]);
+        let parent = stage_frame();
+        let child = item(Anchor::TopLeft, [0., 0., 0.], [100., 100.]);
+
+        outer.place.pivot = [0., 0.];
+        let before = put(
+            &child,
+            &child_frame(&outer, &parent, &Live::default()),
+            &ORTHO,
+            false,
+        );
+        outer.place.rotation = [0., 0., 90.];
+        let after = put(
+            &child,
+            &child_frame(&outer, &parent, &Live::default()),
+            &ORTHO,
+            false,
+        );
+
+        assert!(
+            near(after.corners[0][0], before.corners[0][0])
+                && near(after.corners[0][1], before.corners[0][1]),
+            "the child sits on the group's pivot corner and stays there: {:?} {:?}",
+            before.corners,
+            after.corners
         );
     }
 }

@@ -132,6 +132,8 @@ pub(crate) struct Shape {
     /// The item's own box. A group's outline goes around its children, but its anchor sits on
     /// this.
     pub own: [[f32; 2]; 4],
+    /// The point the item turns and scales about, as a fraction of `own`.
+    pub pivot: [f32; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,6 +161,10 @@ impl Shape {
             origin[0] + extent[0],
             origin[1] + extent[1],
         ]
+    }
+
+    fn pivot_spot(&self) -> Option<[f32; 2]> {
+        rox_canvas::quad_point(&self.own, self.pivot)
     }
 
     fn center(&self) -> [f32; 2] {
@@ -204,6 +210,7 @@ enum GestureKind {
         radius: f32,
     },
     Anchor([[f32; 2]; 4]),
+    Pivot([[f32; 2]; 4]),
 }
 
 /// `shader` and `owner` are the dump walkers' keys everywhere: nothing else here may use them.
@@ -1630,10 +1637,11 @@ impl CanvasPanel {
 
         let paint_selected = selected.clone();
         let selected_for_marker = selected.clone();
-        let anchoring = self
-            .gesture
-            .as_ref()
-            .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Anchor(_)));
+        let moving = match self.gesture.as_ref().map(|gesture| &gesture.kind) {
+            Some(GestureKind::Anchor(_)) => Moving::Anchor,
+            Some(GestureKind::Pivot(_)) => Moving::Pivot,
+            _ => Moving::Nothing,
+        };
         let canvas = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, _| {
@@ -1732,7 +1740,7 @@ impl CanvasPanel {
 
         // Eight of the nine spots sit under a resize handle, so the marker paints above them. It
         // takes no hitbox, so a press there still reaches the handle.
-        let marker = selected_marker(selected_for_marker, anchoring);
+        let marker = selected_marker(selected_for_marker, moving);
 
         pinned(div())
             .child(canvas)
@@ -1908,7 +1916,9 @@ impl CanvasPanel {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let local = local_point(event.position, this.bounds.get().origin);
-                    this.pick(local, &chain, event.modifiers, window, cx);
+                    if !this.press_marker(local, event, cx) {
+                        this.pick(local, &chain, event.modifiers, window, cx);
+                    }
                 }),
             )
             .on_mouse_down(
@@ -2023,26 +2033,7 @@ impl CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.design
-            && self.is_active(cx)
-            && let Some(turn) = self.turn_handle_at(local)
-        {
-            cx.stop_propagation();
-            let id = self.selected.primary().unwrap_or_default().to_string();
-            self.begin(&id, local, Begin::Turn(turn), cx);
-            return;
-        }
-
-        // Ctrl on the anchor of the selected item moves it. Ctrl elsewhere still adds to the
-        // selection.
-        if self.design
-            && event.button == MouseButton::Left
-            && event.modifiers.control
-            && self.is_active(cx)
-            && let Some(id) = self.anchor_spot_at(local)
-        {
-            cx.stop_propagation();
-            self.begin(&id, local, Begin::Anchor, cx);
+        if self.press_marker(local, event, cx) {
             return;
         }
 
@@ -2087,6 +2078,44 @@ impl CanvasPanel {
         }
     }
 
+    /// A press on one of the selected item's markers: its pivot, its turn handles, or with
+    /// Ctrl its anchor. They draw over the item strips, so a strip asks here first.
+    fn press_marker(
+        &mut self,
+        local: [f32; 2],
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.design || !self.is_active(cx) {
+            return false;
+        }
+
+        // Ctrl on the pivot still moves the anchor, which may share its spot.
+        let left = event.button == MouseButton::Left;
+        let begin = if let Some(id) = (left && !event.modifiers.control)
+            .then(|| self.pivot_spot_at(local))
+            .flatten()
+        {
+            Some((id, Begin::Pivot))
+        } else if let Some(turn) = self.turn_handle_at(local) {
+            let id = self.selected.primary().unwrap_or_default().to_string();
+            Some((id, Begin::Turn(turn)))
+        } else {
+            // Ctrl elsewhere still adds to the selection.
+            (left && event.modifiers.control)
+                .then(|| self.anchor_spot_at(local))
+                .flatten()
+                .map(|id| (id, Begin::Anchor))
+        };
+
+        let Some((id, begin)) = begin else {
+            return false;
+        };
+        cx.stop_propagation();
+        self.begin(&id, local, begin, cx);
+        true
+    }
+
     fn again(&mut self, local: [f32; 2], chain: &[String]) -> bool {
         let again = self.last_press.as_ref().is_some_and(|(at, last)| {
             (at[0] - local[0]).hypot(at[1] - local[1]) <= SAME_SPOT && last == chain
@@ -2107,6 +2136,19 @@ impl CanvasPanel {
             .into_iter()
             .any(|(_, spot)| near(spot))
             .then(|| shape.id.clone())
+    }
+
+    fn pivot_spot_at(&self, local: [f32; 2]) -> Option<String> {
+        if self.selected.several() {
+            return None;
+        }
+        let shape = self.shape(self.selected.primary()?)?;
+        if !shape.turns() {
+            return None;
+        }
+
+        let spot = shape.pivot_spot()?;
+        ((spot[0] - local[0]).hypot(spot[1] - local[1]) <= GRIP_REACH).then(|| shape.id.clone())
     }
 
     fn turn_handle_at(&self, local: [f32; 2]) -> Option<usize> {
@@ -2168,6 +2210,7 @@ impl CanvasPanel {
                 floor: self.floor(id, cx),
             },
             Begin::Anchor => GestureKind::Anchor(shape.own),
+            Begin::Pivot => GestureKind::Pivot(shape.own),
             Begin::Turn(axis) => {
                 let handles = TurnHandles::of(&shape);
                 let reach = if axis == 1 {
@@ -2345,6 +2388,12 @@ impl CanvasPanel {
             GestureKind::Anchor(corners) => {
                 if let Some(anchor) = edit::nearest_anchor(corners, local) {
                     place = edit::with_anchor(&g.item, &g.parent, anchor);
+                }
+            }
+
+            GestureKind::Pivot(corners) => {
+                if let Some(pivot) = edit::pivot_at(corners, local, keys.shift) {
+                    place = edit::with_pivot(&g.item, &g.parent, pivot);
                 }
             }
 
@@ -2995,6 +3044,15 @@ enum Begin {
     Resize(Edges),
     Turn(usize),
     Anchor,
+    Pivot,
+}
+
+/// Which of the selected item's markers a drag is moving.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moving {
+    Nothing,
+    Anchor,
+    Pivot,
 }
 
 struct TurnHandles {
@@ -3008,16 +3066,17 @@ impl TurnHandles {
     fn of(shape: &Shape) -> TurnHandles {
         let c = &shape.corners;
         let mid = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
-        let center = shape.center();
+        let middle = shape.center();
         let right = mid(c[1], c[2]);
         let top = mid(c[0], c[1]);
 
-        let reach = (right[0] - center[0])
-            .hypot(right[1] - center[1])
-            .min((top[0] - center[0]).hypot(top[1] - center[1]));
+        let reach = (right[0] - middle[0])
+            .hypot(right[1] - middle[1])
+            .min((top[0] - middle[0]).hypot(top[1] - middle[1]));
 
+        // The ring sits on the pivot, the one point a turn leaves where it is.
         TurnHandles {
-            center,
+            center: shape.pivot_spot().unwrap_or(middle),
             ring: (reach * 0.5).clamp(14., 64.),
             right,
             top,
@@ -3150,12 +3209,27 @@ fn paint_outline(shape: &Shape, origin: Point<Pixels>, window: &mut Window) {
     stroke(&points, 1.5, color, window);
 }
 
-fn selected_marker(shape: Option<Shape>, anchoring: bool) -> impl IntoElement {
+fn selected_marker(shape: Option<Shape>, moving: Moving) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            if let Some(shape) = &shape {
-                paint_anchor(shape, anchoring, bounds.origin, window);
+            let Some(shape) = &shape else {
+                return;
+            };
+
+            // The spots a drag can take. The anchor can't take its own, the pivot can take any.
+            if moving != Moving::Nothing {
+                for (anchor, spot) in edit::anchor_spots(&shape.own) {
+                    if moving == Moving::Pivot || anchor != shape.anchor {
+                        let faint = palette::alpha(palette::accent(), 0x90);
+                        disc(at_origin(spot, bounds.origin), 3.5, faint, window);
+                    }
+                }
+            }
+
+            paint_anchor(shape, bounds.origin, window);
+            if shape.turns() {
+                paint_pivot(shape, bounds.origin, window);
             }
         },
     )
@@ -3163,22 +3237,27 @@ fn selected_marker(shape: Option<Shape>, anchoring: bool) -> impl IntoElement {
     .size_full()
 }
 
-/// The selected item's anchor, and while it's being dragged the eight other spots it can take.
-fn paint_anchor(shape: &Shape, anchoring: bool, origin: Point<Pixels>, window: &mut Window) {
-    let accent = palette::accent();
+/// The pivot draws as a ring, so it reads apart from the anchor's crosshair on the same spot.
+fn paint_pivot(shape: &Shape, origin: Point<Pixels>, window: &mut Window) {
+    let Some(at) = shape.pivot_spot() else {
+        return;
+    };
 
-    if anchoring {
-        for (anchor, spot) in edit::anchor_spots(&shape.own) {
-            if anchor != shape.anchor {
-                disc(
-                    at_origin(spot, origin),
-                    3.5,
-                    palette::alpha(accent, 0x90),
-                    window,
-                );
-            }
-        }
-    }
+    let ring = |radius: f32| -> Vec<Point<Pixels>> {
+        (0..24)
+            .map(|ix| {
+                let a = ix as f32 / 24. * std::f32::consts::TAU;
+                at_origin([at[0] + radius * a.cos(), at[1] + radius * a.sin()], origin)
+            })
+            .collect()
+    };
+    stroke(&ring(7.), 4., palette::bg_panel(), window);
+    stroke(&ring(7.), 2., palette::accent(), window);
+}
+
+/// The selected item's anchor.
+fn paint_anchor(shape: &Shape, origin: Point<Pixels>, window: &mut Window) {
+    let accent = palette::accent();
 
     let Some(at) = rox_canvas::quad_point(&shape.own, shape.anchor.fraction()) else {
         return;

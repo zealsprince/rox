@@ -562,6 +562,7 @@ fn shape(id: &str, groups: &[&str], corners: [[f32; 2]; 4], kind: ShapeKind) -> 
         pictures: None,
         anchor: rox_canvas::Anchor::Center,
         own: corners,
+        pivot: [0.5, 0.5],
     }
 }
 

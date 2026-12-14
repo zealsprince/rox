@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::place::{PlaceOverride, Position, no_growth, no_limits, no_link, no_margin};
+use crate::place::{
+    CENTRE, PlaceOverride, Position, centred, no_growth, no_limits, no_link, no_margin,
+};
 use crate::stack::{Stack, StackAlign};
 
 pub const CANVAS_VERSION: u32 = 1;
@@ -379,6 +381,10 @@ pub struct Place {
     pub linked: bool,
     pub rotation: [f32; 3],
     pub scale: f32,
+    /// The point the item turns and scales about, as a fraction of its own box. Read it
+    /// through `Place::pivot`.
+    #[serde(skip_serializing_if = "centred")]
+    pub pivot: [f32; 2],
     #[serde(skip_serializing_if = "no_growth")]
     pub grow: f32,
     #[serde(skip_serializing_if = "no_margin")]
@@ -399,6 +405,7 @@ impl Default for Place {
             linked: false,
             rotation: [0.; 3],
             scale: 1.,
+            pivot: CENTRE,
             grow: 0.,
             margin: [0.; 2],
             align_self: None,
@@ -1608,5 +1615,12 @@ mod tests {
 
         assert_eq!(taken.aspect, Some(0.));
         assert_eq!(taken.over(own).aspect(), None);
+        assert_eq!(taken.pivot, None);
+
+        let mut pinned = placed;
+        pinned.pivot = [1., 0.];
+        taken.take(&placed, &pinned);
+        assert_eq!(taken.pivot, Some([1., 0.]));
+        assert_eq!(taken.over(own).pivot(), [1., 0.]);
     }
 }

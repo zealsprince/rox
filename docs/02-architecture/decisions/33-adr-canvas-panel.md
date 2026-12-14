@@ -173,3 +173,14 @@ the anchor's marker or a handle moves it between the nine named points and rewri
 position with it, so the item doesn't move. A free pivot for turning and scaling, which
 is what Photoshop's reference point is, would be a new field on the place. It hasn't been
 built.
+
+**Amended 2026-12-13: a free pivot.** Andrew's product call, made after the amendment
+above. A place has a pivot of its own, a fraction of the item's box, and the item turns
+and scales about it on every axis. The anchor stays the pin, so the two points are
+separate: one says where the item attaches when the stage changes size, the other what
+it turns about. A fraction of the box fits the projection, which already measures the
+anchor the same way, and keeps the pivot on the same spot of the item through a resize.
+A pivot at the centre isn't written, so every canvas saved before it reads and saves the
+same bytes. Moving the pivot rewrites the position with it, so the item stays where it
+draws. A group's pivot is on its own box, or the box it hugs, and its items turn with it.
+Grids and text draw flat and have no pivot.

@@ -3140,3 +3140,16 @@ fn every_shipped_tree_opens_by_file_name() {
         assert_eq!(tree.order, by_name);
     }
 }
+
+#[test]
+fn a_staged_canvas_saved_before_pivots_writes_back_what_it_read() {
+    let (_, canvas) = staged();
+    let state: rox_canvas::CanvasState = serde_json::from_value(canvas.clone()).unwrap();
+
+    state.walk(&mut |item, _| assert_eq!(item.place.pivot(), [0.5, 0.5], "{}", item.id));
+
+    let written = serde_json::to_string(&state).unwrap();
+    assert!(!written.contains("\"pivot\""));
+    let again: rox_canvas::CanvasState = serde_json::from_str(&written).unwrap();
+    assert_eq!(serde_json::to_string(&again).unwrap(), written);
+}

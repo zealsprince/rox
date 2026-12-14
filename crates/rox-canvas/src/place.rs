@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::mat::Mat4;
 use crate::state::{Anchor, Length, Place};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,6 +204,39 @@ impl Place {
         self.position.resolve(parent)
     }
 
+    /// A pivot that isn't a number reads as the centre.
+    pub fn pivot(&self) -> [f32; 2] {
+        [0, 1].map(|axis| {
+            let at = self.pivot[axis];
+            if at.is_finite() { at } else { CENTRE[axis] }
+        })
+    }
+
+    /// The pivot moved to `pivot` and the position moved with it, so the item draws where it
+    /// did under its own turn and scale. `size` is the box the item draws, `parent` its parent's.
+    pub fn with_pivot(&self, pivot: [f32; 2], size: [f32; 2], parent: [f32; 2]) -> Place {
+        let was = self.pivot();
+        let gap = [
+            (was[0] - pivot[0]) * size[0],
+            (was[1] - pivot[1]) * size[1],
+            0.,
+        ];
+        let turned = (Mat4::rotate_x(self.rotation[0])
+            * Mat4::rotate_y(self.rotation[1])
+            * Mat4::rotate_z(self.rotation[2])
+            * Mat4::scale(self.scale))
+        .vector(gap);
+
+        // A point of the box draws at the pivot plus its turned reach from the pivot. Moving the
+        // pivot by `gap` moves every point by `turned - gap`, so the position takes it back.
+        let by = [0, 1, 2].map(|axis| gap[axis] - turned[axis]);
+        let mut place = *self;
+        place.pivot = pivot;
+        place.position = place.position.shifted([by[0], by[1]], parent);
+        place.position.z += by[2];
+        place
+    }
+
     /// The size with `axis` set to `length` and, while linked, the other side scaled to keep
     /// the ratio the two lengths have in `parent` now. Each side keeps its own kind, so a ratio
     /// between a fraction and units holds at this stage size only.
@@ -255,6 +289,12 @@ pub(crate) fn no_link(linked: &bool) -> bool {
     !*linked
 }
 
+pub(crate) const CENTRE: [f32; 2] = [0.5, 0.5];
+
+pub(crate) fn centred(pivot: &[f32; 2]) -> bool {
+    *pivot == CENTRE
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaceOverride {
@@ -274,6 +314,8 @@ pub struct PlaceOverride {
     pub rotation: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f32; 2]>,
 }
 
 impl PlaceOverride {
@@ -287,6 +329,7 @@ impl PlaceOverride {
             aspect: self.aspect.or(place.aspect),
             rotation: self.rotation.unwrap_or(place.rotation),
             scale: self.scale.unwrap_or(place.scale),
+            pivot: self.pivot.unwrap_or(place.pivot),
             ..place
         }
     }
@@ -316,6 +359,9 @@ impl PlaceOverride {
         }
         if now.scale != was.scale {
             self.scale = Some(now.scale);
+        }
+        if now.pivot != was.pivot {
+            self.pivot = Some(now.pivot);
         }
     }
 }
@@ -791,5 +837,28 @@ mod tests {
 
         assert_eq!(item.place.position, Position::units([12.5, -3., 40.]));
         assert_eq!(serde_json::to_string(&item).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_pivot_saves_only_off_the_centre_and_an_old_turned_item_keeps_its_bytes() {
+        let saved = r#"{"id":"a","name":"","place":{"anchor":"bottom","position":[0.0,-40.0,10.0],"size":[{"units":300.0},{"units":200.0}],"rotation":[10.0,-20.0,30.0],"scale":1.5},"visible":true,"locked":false,"opacity":1.0,"content":{"kind":"image","asset":"x","fit":"stretch"}}"#;
+        let item: CanvasItem = serde_json::from_str(saved).unwrap();
+        assert_eq!(item.place.pivot(), [0.5, 0.5]);
+        assert_eq!(serde_json::to_string(&item).unwrap(), saved);
+
+        let mut pinned = item.place;
+        pinned.pivot = [0., 1.];
+        let written = serde_json::to_value(pinned).unwrap();
+        assert_eq!(written["pivot"], json!([0.0, 1.0]));
+        assert_eq!(serde_json::from_value::<Place>(written).unwrap(), pinned);
+    }
+
+    #[test]
+    fn a_pivot_that_isnt_a_number_reads_as_the_centre() {
+        let place = Place {
+            pivot: [f32::NAN, 0.2],
+            ..Place::default()
+        };
+        assert_eq!(place.pivot(), [0.5, 0.2]);
     }
 }

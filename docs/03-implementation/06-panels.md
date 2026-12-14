@@ -1387,8 +1387,10 @@ Fill (`canvas::align`) writes the whole parent as fractions on both axes, the ce
 anchor and a zero position, so the item keeps filling the parent at any window size. The
 parent is the stage, a group's box or a canvas grid's own canvas. Under Contain and Cover
 that's the fixed stage, so a filled item fills the letterboxed or cropped stage. A scaled
-item gets a fraction that undoes its scale, a turned one fills by its box before the
-turn, and a lock or a maximum keeps the box centred inside the parent. Fit does the same
+item gets a fraction that undoes its scale, and a position that takes back how far a
+scale about a pivot off the centre moves it. A turned one fills by its box before the
+turn, and a lock or a maximum keeps the box centred inside the parent. With a lock and a
+pivot off the centre, Fit lands exactly at the window size it was pressed in. Fit does the same
 and also locks the shape the item had, or keeps a lock it already has, so it becomes the
 largest box of that shape inside the parent. A full-window visualizer on a canvas is a
 grid with the visualizer in it and Fill pressed.
@@ -1399,7 +1401,7 @@ bottom-left item leaves it bottom-left and Align Centre (horizontal) then makes 
 bottom-centre. The position on that axis becomes zero in its own unit, so nothing jumps,
 the item stays on the line at any window size, and a margin typed afterwards (Position Y
 -32 under the bottom anchor) is measured from that line. A scaled item keeps the small
-offset that puts what it draws on the line. Under Contain and Cover the line is the fixed
+offset that puts what it draws on the line, measured from its pivot. Under Contain and Cover the line is the fixed
 stage's, and in a group the group's box. In a stack the aligns across the axis move the
 item from its cell and leave the anchor alone, since a stack never reads it.
 
@@ -1421,8 +1423,8 @@ linked writes no key, and grouping a single item hands its link to the new group
 the rest of its box.
 
 An item's anchor is the point it's pinned by: the same fraction of its own box and of
-its parent's, with the position measured between the two. It isn't a pivot, since an
-item turns and scales about its centre whatever its anchor. In design mode the selected
+its parent's, with the position measured between the two. It isn't the pivot, which is
+a separate point. In design mode the selected
 item shows its anchor as a marker on its drawn box, on a group's own box rather than the
 outline around its items. Ctrl and a left press on the marker, on any of the eight other
 spots or on a resize handle starts an anchor drag. The anchor follows the pointer to the
@@ -1430,6 +1432,28 @@ nearest of the nine spots, and the position is rewritten with it (`edit::with_an
 so nothing moves on screen. The eight other spots show while the drag runs. A change of
 anchor measures a hugging group by the box it hugs. Ctrl elsewhere on an item still adds
 it to the selection.
+
+An item turns and scales about its pivot, saved as `"pivot"`, a fraction of its own box
+on each axis (`Place::pivot`). The centre is `[0.5, 0.5]`, and a place whose pivot is the
+centre writes no key, so a canvas saved before pivots reads and saves the same bytes. A
+pivot that isn't a number reads as the centre. Rotation on all three axes and the scale
+act about it, and so does a route's sway on top of them. A group's pivot is a fraction
+of its own box, and of the box it hugs when it hugs its items, and its items turn with it
+about that point. A grid and a text item draw flat and ignore their turn and scale, so
+they have no pivot to show or edit.
+
+In design mode a selected item that turns shows its pivot as a ring, drawn over the
+anchor's crosshair when the two share a spot. A left press on the ring drags the pivot
+anywhere on the item's own box, and Shift snaps it to the nearest of the nine spots, which
+show while the drag runs. The position is rewritten with it (`Place::with_pivot`): the
+pivot moving by a gap moves each drawn point by the gap turned and scaled less the gap,
+so the position takes that back on every axis, depth included, and nothing moves on
+screen. The inspector's Pivot row has a Centre press, and Pivot X and Pivot Y take
+percentages of the box, each rewriting the position the same way. The Z turn's ring sits
+on the pivot. The pivot, the turn handles and a Ctrl press on the anchor take a press
+before an item's name strip under them (`press_marker`), since a pivot off the centre puts
+the ring over strips. A case can hold its own `pivot`, and moving the pivot while a case is
+drawn writes it there with the position it moved.
 
 In the editor every axis keeps its unit. A drag works out the move in the parent's
 units at the item's depth and adds it to each axis in its own unit, so dragging a
@@ -1702,7 +1726,7 @@ A text item whose pattern reads empty, `%title%` with nothing playing for one, s
 pattern faintly in design mode so it can be found and picked (`text::in_design`).
 
 `rox_canvas` does the placing. An item's transform is its parent frame's times its own,
-and it turns and scales about its centre whatever its anchor. A point at depth `z`
+and it turns and scales about its pivot whatever its anchor. A point at depth `z`
 scales by `focal / (focal - z)` about the view centre. Siblings paint back to front by
 depth, with no depth buffer, so the order the panel adds its children is the whole
 depth story. A group takes one slot in its parent's order at its own depth and lays its
@@ -1806,7 +1830,8 @@ the room up, as any hidden case does:
 ```
 
 A case can also move its item. `place` on a case holds any of a place's fields
-(`anchor`, `position`, `size`, `min_size`, `max_size`, `aspect`, `rotation`, `scale`),
+(`anchor`, `position`, `size`, `min_size`, `max_size`, `aspect`, `rotation`, `scale`,
+`pivot`),
 each standing in for the item's own while that case is drawn, and `stack` on a group's
 case lays its children out that way in that case, whether the group stacks or not. An
 `aspect` of 0 unlocks a locked item in that case. A case with neither draws as it always

@@ -445,3 +445,82 @@ fn limit_field(
         )
         .into_any_element()
 }
+
+/// The pivot as percentages of the item's box. Each change writes the position with it, so the
+/// item stays where it draws.
+pub(super) fn pivot_rows(
+    panel: &CanvasPanel,
+    item: &CanvasItem,
+    viewport: Viewport,
+    cx: &mut Context<CanvasPanel>,
+) -> Div {
+    let id = item.id.clone();
+    let pivot = item.place.pivot();
+
+    let setter = id.clone();
+    let centre = rox_panel_kit::ui::small_button(
+        rox_i18n::t!("canvas-item-pivot-centre"),
+        icons::LOCATE,
+        false,
+        cx.listener(move |this: &mut CanvasPanel, _, _, cx| {
+            let id = setter.clone();
+            this.change_later(
+                "place.pivot",
+                move |canvas| moved_pivot(canvas, &id, viewport, |_| [0.5, 0.5]),
+                cx,
+            )
+        }),
+    );
+    let mut rows = div().flex().flex_col().child(panel::setting_row_wrap(
+        rox_i18n::t!("canvas-item-pivot"),
+        Some(rox_i18n::t!("canvas-item-pivot.description")),
+        centre,
+    ));
+
+    let labels = [
+        rox_i18n::t!("canvas-item-pivot-x"),
+        rox_i18n::t!("canvas-item-pivot-y"),
+    ];
+    for (axis, label) in labels.into_iter().enumerate() {
+        let setter = id.clone();
+        let field = number(
+            panel,
+            &format!("pivot-{axis}:{id}"),
+            pivot[axis] * 100.,
+            false,
+            move |canvas, percent| {
+                moved_pivot(canvas, &setter, viewport, |mut at| {
+                    at[axis] = (percent / 100.).clamp(0., 1.);
+                    at
+                })
+            },
+            cx,
+        );
+        let control = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .child(field)
+            .child("%");
+        rows = rows.child(panel::setting_row(label, None, control));
+    }
+
+    rows
+}
+
+fn moved_pivot(
+    canvas: &mut CanvasState,
+    id: &str,
+    viewport: Viewport,
+    to: impl FnOnce([f32; 2]) -> [f32; 2],
+) {
+    let Some(parent) = edit::parent_frame(canvas, id, viewport) else {
+        return;
+    };
+
+    if let Some(item) = canvas.find_mut(id) {
+        let pivot = to(item.place.pivot());
+        item.place = edit::with_pivot(item, &parent, pivot);
+    }
+}

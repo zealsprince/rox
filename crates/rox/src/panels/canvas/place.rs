@@ -95,6 +95,7 @@ pub(super) fn place(
             pictures: None,
             anchor: item.place.anchor,
             own: corners,
+            pivot: item.place.pivot(),
         };
         let projected = || {
             project(

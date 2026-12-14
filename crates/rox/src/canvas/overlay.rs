@@ -674,6 +674,11 @@ fn item_rows(
         )
     });
 
+    // A flat item ignores its turn and scale, so it has nothing to pivot.
+    if !flat {
+        rows = rows.child(place_rows::pivot_rows(panel, item, viewport, cx));
+    }
+
     if flat {
         let note = match item.content {
             Content::Shader { .. } => rox_i18n::t!("canvas-shader-flat-note"),

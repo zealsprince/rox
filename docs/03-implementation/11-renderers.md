@@ -713,6 +713,20 @@ after the untaken frame's 500 ms, as a canvas target's does. Pop Out and Dock Ba
 the session as they carry a canvas's targets: one on shared memory goes on with the same
 process, and one lent a texture starts again in the new window.
 
+Show Frame Rate on the panel's Source page, `show_frame_rate` and off by default, puts a
+chip in its top left corner (`rate_chip`, `renderer.rs`). The big number is frames shown,
+the ones the supervisor handed to the view. The line under it is the rate the renderer
+sends at, counted from every announce the reader parses before a newer one replaces it,
+then the torn and refused frames since the target started, as totals over all its
+sessions. Torn and refused mean what they do in the line a session ends with
+([Debugging](#debugging)). Shown below sent is a renderer announcing faster than the
+screen takes frames, which costs it nothing. The counts are `Counts` from
+`Target::counts`: relaxed atomics the reader and the supervisor add to whether the chip
+is on or not, one per announce and one per frame shown, with nothing on the UI thread.
+The panel reads them on the same 250 ms tick Milkdrop's chip uses
+(`crates/rox-panel-kit/src/frame_rate.rs`) and repaints only when a rounded number
+changes. A renderer on a canvas or behind the panels has no chip.
+
 ## The backdrop
 
 A renderer can draw rox's backdrop, the window's background behind every panel

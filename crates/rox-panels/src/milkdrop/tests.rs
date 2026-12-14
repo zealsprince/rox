@@ -57,6 +57,7 @@ fn tuned() -> MilkdropConfig {
         rotation_folder: Some("cream/Fractal".to_string()),
         favorites_only: true,
         color: MilkdropColor::Palette,
+        show_frame_rate: true,
     }
 }
 
@@ -92,6 +93,16 @@ fn config_round_trips_through_a_dump() {
     assert_eq!(read.rotation_folder, config.rotation_folder);
     assert!(read.favorites_only);
     assert_eq!(read.color, MilkdropColor::Palette);
+    assert!(read.show_frame_rate);
+}
+
+#[test]
+fn the_frame_rate_is_off_and_unwritten_until_switched_on() {
+    let dumped = serde_json::to_value(MilkdropConfig::default()).expect("dump");
+    assert!(dumped.get("show_frame_rate").is_none());
+
+    let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
+    assert!(!read.show_frame_rate);
 }
 
 #[test]

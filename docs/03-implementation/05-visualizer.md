@@ -665,6 +665,21 @@ the window, which keeps it on the data side of the ADR's "pixels stay a screensh
 job" line. Together they make the preset-authoring loop a script: write the file, load
 it, read the snapshot for a compile failure, dump a frame.
 
+**The frame rate readout.** Show Frame Rate on the Tuning page, `show_frame_rate` in the
+config and off by default, puts a chip in the panel's top left corner. Its big number is
+frames shown, the uploads the paint closure counts in step 2, since that's what reaches
+the screen. The line under it is the rate the render thread reaches, counted on
+`Engine::seq`, against the config's `fps`. The two differ when the window draws slower
+than the engine: the slot keeps only the newest frame, and the ones it replaced are
+never uploaded. A 120 fps target in a window drawing about 61 frames a second reads 62
+shown and 120 rendered. Parked or paused, both read 0. Both counts are kept whether the
+chip is on or not, so it adds no work per frame. `frame_rate::ticking`
+(`crates/rox-panel-kit/src/frame_rate.rs`) reads them on its own timer every 250 ms,
+`Rate` averages each over the last second so one late frame doesn't swing the digits,
+and the panel repaints for the chip only when a rounded number changes. Switching it off
+drops the timer. The chip is a plain child of the panel rather than a deferred one, so a
+dialog's scrim covers it as it covers the visual.
+
 **What it costs.** `cargo run -p rox-milkdrop --release --example headless -- <presets>`
 runs the engine for ten seconds with no UI and prints the baseline the zero-copy
 follow-up is judged against. At 1920x1080 and 60 fps over the Cream of the Crop pack

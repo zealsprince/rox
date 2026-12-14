@@ -892,6 +892,40 @@ fn a_torn_frame_is_dropped() {
 }
 
 #[test]
+fn the_counts_follow_announces_frames_shown_and_refusals() {
+    let rig = Rig::new(slow());
+    let mut fake = rig.session();
+    assert_eq!(rig.source.counts(), Counts::default());
+
+    fake.writer.frame(0, pattern(1));
+    fake.announce("f 0 0\n");
+    until("a frame", || rig.peek().is_some());
+    assert!(rig.source.take().is_some());
+
+    // Slot 1 was never written, so its announce is refused.
+    fake.announce("f 3 1\n");
+    until("the refusal", || rig.source.counts().refused == 1);
+
+    // Both are counted though only the newer is copied, and slot 0 holds the frame already shown.
+    let before = rig.copies();
+    fake.announce("not an announce\nf 0 0\nf 0 0\n");
+    until("the copy", || rig.copies() > before);
+    settle();
+
+    assert_eq!(
+        rig.source.counts(),
+        Counts {
+            announced: 4,
+            shown: 1,
+            torn: 0,
+            refused: 1,
+        }
+    );
+
+    rig.finish();
+}
+
+#[test]
 fn a_run_of_refused_frames_stops_it() {
     let rig = Rig::new(Limits {
         refused_run: 5,

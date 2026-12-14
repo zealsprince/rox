@@ -1,12 +1,13 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Point, ScrollWheelEvent, SharedString, Subscription, WeakEntity,
-    Window, anchored, canvas, deferred, div, prelude::*, px,
+    NavigationDirection, Pixels, Point, ScrollWheelEvent, SharedString, Subscription, Task,
+    WeakEntity, Window, anchored, canvas, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -19,6 +20,7 @@ use rox_panel_api::panel::{
     self, AppState, PanelChrome, PanelSettings, Query, ScrubState, ValueEdit,
 };
 use rox_panel_api::panel_settings;
+use rox_panel_kit::frame_rate::{self, Readout};
 use rox_panel_kit::ui::{self as settings_ui, PageBody, Section};
 use rox_panel_kit::{choices_shared, picker, toggle};
 use rox_services::renderers::HostKind;
@@ -59,6 +61,9 @@ pub struct RendererConfig {
 
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub aside: BTreeMap<String, serde_json::Value>,
+
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_frame_rate: bool,
 }
 
 impl Default for RendererConfig {
@@ -73,6 +78,7 @@ impl Default for RendererConfig {
             rests: false,
             settings: serde_json::Value::Null,
             aside: BTreeMap::new(),
+            show_frame_rate: false,
         }
     }
 }
@@ -121,6 +127,8 @@ pub struct RendererPanel {
     size_inputs: Option<SizeInputs>,
     scrubs: HashMap<String, ScrubState>,
     value_edit: ValueEdit,
+    rate: Readout,
+    rate_tick: Option<Task<()>>,
     _player: Subscription,
 }
 
@@ -155,7 +163,7 @@ impl RendererPanel {
             }
         });
 
-        RendererPanel {
+        let mut panel = RendererPanel {
             state,
             config,
             focus: cx.focus_handle(),
@@ -170,8 +178,68 @@ impl RendererPanel {
             size_inputs: None,
             scrubs: HashMap::new(),
             value_edit: ValueEdit::default(),
+            rate: Readout::default(),
+            rate_tick: None,
             _player: player,
+        };
+        panel.follow_rate(cx);
+        panel
+    }
+
+    fn follow_rate(&mut self, cx: &mut Context<Self>) {
+        if !self.config.show_frame_rate {
+            self.rate_tick = None;
+            self.rate = Readout::default();
+            return;
         }
+
+        if self.rate_tick.is_none() {
+            self.rate_tick = Some(frame_rate::ticking(cx, Self::read_rate));
+        }
+    }
+
+    fn read_rate(&mut self, cx: &mut Context<Self>) {
+        let counts = self
+            .shown
+            .as_ref()
+            .and_then(Shown::target)
+            .map(target::Target::counts);
+        let changed = match counts {
+            Some(counts) => self.rate.sample(
+                Instant::now(),
+                &[counts.shown, counts.announced],
+                &[counts.torn, counts.refused],
+            ),
+            None => {
+                let had = self.rate.values().is_some();
+                self.rate = Readout::default();
+                had
+            }
+        };
+
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn rate_chip(&self) -> Option<AnyElement> {
+        if !self.config.show_frame_rate {
+            return None;
+        }
+        let &[shown, sent, torn, refused] = self.rate.values()? else {
+            return None;
+        };
+
+        let chip = frame_rate::chip(
+            rox_i18n::t!("panel-frame-rate", fps = shown.to_string()),
+            rox_i18n::t!(
+                "canvas-target-frame-rate-detail",
+                sent = sent.to_string(),
+                torn = torn.to_string(),
+                refused = refused.to_string()
+            ),
+        );
+        Some(chip.into_any_element())
     }
 
     fn renderer(&self) -> Option<&str> {
@@ -838,6 +906,14 @@ impl PanelSettings for RendererPanel {
             |this: &mut Self, on, cx| this.edit(cx, |config| config.rests = on),
             cx,
         );
+        let frame_rate = toggle(
+            self.config.show_frame_rate,
+            |this: &mut Self, on, cx| {
+                this.edit(cx, |config| config.show_frame_rate = on);
+                this.follow_rate(cx);
+            },
+            cx,
+        );
 
         let settings = self.setting_rows(cx);
 
@@ -885,6 +961,11 @@ impl PanelSettings for RendererPanel {
                     "canvas-target-rests",
                     &["pause", "music", "stop", "idle"],
                     rests,
+                )
+                .keyed(
+                    "canvas-target-panel-frame-rate",
+                    &["fps", "frames", "torn", "refused", "performance"],
+                    frame_rate,
                 )
             },
         ));
@@ -1057,6 +1138,7 @@ impl Render for RendererPanel {
         self.read(cx);
         let picture = self.picture(window, cx);
         let empty = self.empty_state(cx);
+        let rate = self.rate_chip();
         let menu = self.menu_layer(window);
         let prompt = self.prompt_layer(window, cx);
 
@@ -1146,6 +1228,7 @@ impl Render for RendererPanel {
             .child(watch)
             .children(picture)
             .children(empty)
+            .children(rate)
             .children(menu)
             .children(prompt);
 
@@ -1165,6 +1248,7 @@ mod tests {
         assert_eq!(config.scale, 100);
         assert_eq!(config.scaling, ImageFit::Cover);
         assert!(!config.rests);
+        assert!(!config.show_frame_rate);
         assert!(config.chrome.owner.is_empty());
         assert!(config.settings.is_null());
     }
@@ -1210,6 +1294,11 @@ mod tests {
         assert_eq!(saved["scaling"], "stretch");
         assert_eq!(saved["scale"], 150);
         assert_eq!(saved["settings"]["look"], "ice");
+
+        assert!(
+            saved.get("show_frame_rate").is_none(),
+            "off is nothing written"
+        );
 
         let back: RendererConfig = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(back.chrome.owner, "plugin:bars");

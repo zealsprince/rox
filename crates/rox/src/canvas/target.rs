@@ -492,6 +492,20 @@ struct Shared {
     torn: AtomicU64,
     textures: AtomicU64,
     lines: AtomicU64,
+    announced: AtomicU64,
+    published: AtomicU64,
+    refused: AtomicU64,
+}
+
+/// Running totals over every session of one target, for a frame rate readout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    /// Frame and texture announces read from the renderer, before newer ones replace older.
+    pub(crate) announced: u64,
+    /// Frames handed to the view.
+    pub(crate) shown: u64,
+    pub(crate) torn: u64,
+    pub(crate) refused: u64,
 }
 
 struct State {
@@ -650,6 +664,9 @@ impl Source {
             torn: AtomicU64::new(0),
             textures: AtomicU64::new(0),
             lines: AtomicU64::new(0),
+            announced: AtomicU64::new(0),
+            published: AtomicU64::new(0),
+            refused: AtomicU64::new(0),
         });
 
         if let Ok(mut live) = LIVE.lock() {
@@ -798,6 +815,16 @@ impl Source {
         state.stored_seq += 1;
         drop(state);
         self.shared.wake.notify_all();
+    }
+
+    fn counts(&self) -> Counts {
+        let shared = &self.shared;
+        Counts {
+            announced: shared.announced.load(Ordering::Relaxed),
+            shown: shared.published.load(Ordering::Relaxed),
+            torn: shared.torn.load(Ordering::Relaxed),
+            refused: shared.refused.load(Ordering::Relaxed),
+        }
     }
 
     fn status(&self) -> Status {
@@ -1422,6 +1449,7 @@ impl Supervisor {
                         Copied::Shown | Copied::Old => refused = 0,
                         Copied::Torn => {}
                         Copied::Refused => {
+                            self.shared.refused.fetch_add(1, Ordering::Relaxed);
                             refused += 1;
                             if refused >= limits.refused_run {
                                 return Exit::Lies;
@@ -1519,6 +1547,7 @@ impl Supervisor {
     }
 
     fn publish(&self, picture: Picture) {
+        self.shared.published.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.shared.lock();
             state.frame = Some(picture);
@@ -1877,15 +1906,11 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
             Ok(Line::End) | Err(_) => break End::Closed,
             Ok(Line::Clipped) => {}
             Ok(Line::Whole) => {
-                if line.len() < ANNOUNCE_MAX {
-                    if let Some((_, slot)) = rox_frames::parse_announce(&line) {
-                        newest = Some(Announced::Slot(slot));
-                    } else if rox_frames::parse_texture_announce(&line).is_some() {
-                        newest = Some(Announced::Texture(None));
-                    } else if let Some((_, w, h)) = rox_frames::parse_sized_texture_announce(&line)
-                    {
-                        newest = Some(Announced::Texture(Some([w, h])));
-                    }
+                if line.len() < ANNOUNCE_MAX
+                    && let Some(announced) = announced(&line)
+                {
+                    newest = Some(announced);
+                    shared.announced.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
@@ -1920,6 +1945,17 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
     state.read_done = state.read_done.max(session);
     drop(state);
     shared.wake.notify_all();
+}
+
+fn announced(line: &[u8]) -> Option<Announced> {
+    if let Some((_, slot)) = rox_frames::parse_announce(line) {
+        return Some(Announced::Slot(slot));
+    }
+    if rox_frames::parse_texture_announce(line).is_some() {
+        return Some(Announced::Texture(None));
+    }
+
+    rox_frames::parse_sized_texture_announce(line).map(|(_, w, h)| Announced::Texture(Some([w, h])))
 }
 
 struct Rate {
@@ -2082,6 +2118,10 @@ impl Target {
 
     pub(crate) fn status(&self) -> Status {
         self.source.status()
+    }
+
+    pub(crate) fn counts(&self) -> Counts {
+        self.source.counts()
     }
 
     pub(crate) fn start_again(&self) {

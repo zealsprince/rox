@@ -25,6 +25,8 @@ pub mod expr;
 
 pub mod fade;
 
+pub mod frame_rate;
+
 pub mod grade;
 
 pub mod matching;

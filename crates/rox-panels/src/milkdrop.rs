@@ -24,6 +24,7 @@ use rox_panel_api::preset_browser::{
     relative_to_roots,
 };
 use rox_panel_kit::fade::{self, Fade};
+use rox_panel_kit::frame_rate::{self, Readout};
 use rox_panel_kit::grade::{self, Grade, GradeMode, Ground, GroundEase, Ramp, RampEase};
 
 use crate::assets::icons;
@@ -175,6 +176,8 @@ pub struct MilkdropConfig {
     pub rotation_folder: Option<String>,
     pub favorites_only: bool,
     pub color: MilkdropColor,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_frame_rate: bool,
 }
 
 impl Default for MilkdropConfig {
@@ -200,6 +203,7 @@ impl Default for MilkdropConfig {
             rotation_folder: None,
             favorites_only: false,
             color: MilkdropColor::default(),
+            show_frame_rate: false,
         }
     }
 }
@@ -416,6 +420,8 @@ pub struct MilkdropPanel {
     texels: Option<(Ramp, Arc<Vec<u8>>)>,
     ground: GroundEase,
     ground_at: Instant,
+    rate: Readout,
+    rate_tick: Option<gpui::Task<()>>,
     fps_scrub: ScrubState,
     duration_scrub: ScrubState,
     sensitivity_scrub: ScrubState,
@@ -460,7 +466,7 @@ impl MilkdropPanel {
         });
 
         config.preset = config.preset.as_deref().map(preset_name);
-        MilkdropPanel {
+        let mut panel = MilkdropPanel {
             state,
             config,
             engine: None,
@@ -500,6 +506,8 @@ impl MilkdropPanel {
             texels: None,
             ground: GroundEase::default(),
             ground_at: Instant::now(),
+            rate: Readout::default(),
+            rate_tick: None,
             fps_scrub: ScrubState::default(),
             duration_scrub: ScrubState::default(),
             sensitivity_scrub: ScrubState::default(),
@@ -513,7 +521,51 @@ impl MilkdropPanel {
             _focus_wake: None,
             _quit,
             quitting: false,
+        };
+        panel.follow_rate(cx);
+        panel
+    }
+
+    fn follow_rate(&mut self, cx: &mut Context<Self>) {
+        if !self.config.show_frame_rate {
+            self.rate_tick = None;
+            self.rate = Readout::default();
+            return;
         }
+
+        if self.rate_tick.is_none() {
+            self.rate_tick = Some(frame_rate::ticking(cx, Self::read_rate));
+        }
+    }
+
+    /// Shown counts the frames the paint uploaded, made the ones the render thread published. They
+    /// part when the window draws slower than the target rate, since a frame the paint never took
+    /// is overwritten in the slot.
+    fn read_rate(&mut self, cx: &mut Context<Self>) {
+        let shown = self.draw.lock().unwrap().frames;
+        let made = self.engine.as_ref().map_or(0, Engine::seq);
+
+        if self.rate.sample(Instant::now(), &[shown, made], &[]) {
+            cx.notify();
+        }
+    }
+
+    fn rate_chip(&self) -> Option<Div> {
+        if !self.config.show_frame_rate {
+            return None;
+        }
+        let &[shown, made] = self.rate.values()? else {
+            return None;
+        };
+
+        Some(frame_rate::chip(
+            rox_i18n::t!("panel-frame-rate", fps = shown.to_string()),
+            rox_i18n::t!(
+                "milkdrop-frame-rate-detail",
+                target = self.config.fps.to_string(),
+                made = made.to_string()
+            ),
+        ))
     }
 
     fn roots(&self) -> Vec<PathBuf> {
@@ -1947,6 +1999,19 @@ impl MilkdropPanel {
                     ),
                 )
                 .keyed(
+                    "milkdrop-show-frame-rate",
+                    &["fps", "frames", "performance"],
+                    toggle(
+                        config.show_frame_rate,
+                        |this: &mut Self, on, cx| {
+                            this.config.show_frame_rate = on;
+                            this.follow_rate(cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+                .keyed(
                     "milkdrop-flip-horizontal",
                     &["mirror", "x"],
                     toggle(
@@ -2281,6 +2346,7 @@ impl MilkdropPanel {
         let covered = rox_panel_api::panel::under_inspector(cx.entity_id());
         let no_presets = self.library.as_ref().is_some_and(PresetLibrary::is_empty);
         let banner = banner.filter(|_| notice.is_none() && !no_presets && !covered);
+        let rate = self.rate_chip();
         let no_presets = no_presets && notice.is_none();
         let choose = cx.entity().downgrade();
         let error = self.error();
@@ -2384,6 +2450,8 @@ impl MilkdropPanel {
                 .when(controls, |body| {
                     body.child(deferred(self.controls(starred, cx)))
                 })
+                // A plain child, so a dialog's scrim still covers it.
+                .children(rate)
                 .children(overlay.map(|(headline, detail)| {
                     over(
                         div()

@@ -335,6 +335,13 @@ pub struct SessionState {
     /// Machine-local, so a copied settings file can't carry someone else's trust decision.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub approved_plugins: BTreeMap<String, String>,
+    /// Each shipped workspace's layouts as the live look last took them in, by the workspace's
+    /// name and a fingerprint, so an update's new layouts are brought in once.
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient::map"
+    )]
+    pub shipped_layouts: BTreeMap<String, String>,
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -384,6 +391,7 @@ impl Default for SessionState {
             romanize_pace: 0.0,
             approved_shaders: BTreeSet::new(),
             approved_plugins: BTreeMap::new(),
+            shipped_layouts: BTreeMap::new(),
         }
     }
 }

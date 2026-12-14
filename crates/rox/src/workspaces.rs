@@ -1265,6 +1265,82 @@ fn migrate_v1_file(data: &Path, json: &Path) -> Result<String, String> {
     Ok(bundle.name)
 }
 
+/// Brings a live look applied from a shipped workspace up to that workspace's layouts in this
+/// build, once per change to them. A look from a saved or imported workspace is never touched,
+/// and that includes one saved under a shipped workspace's name.
+pub(crate) fn refresh_shipped() {
+    let dir = settings::workspaces_dir();
+
+    let mut probe = Settings::load();
+    let session = &mut probe.session.shipped_layouts;
+    let Some(done) = refresh_look_in(&dir, &mut probe.look, session) else {
+        return;
+    };
+
+    if done.changed() {
+        keep_look_before_refresh(&settings::data_dir());
+    }
+
+    Settings::update(|s| {
+        refresh_look_in(&dir, &mut s.look, &mut s.session.shipped_layouts);
+    });
+
+    let name = probe.look.bundle.name;
+    if done.changed() {
+        log::info!(
+            "workspace: brought {name:?} up to its shipped layouts: added {:?}, replaced {:?}, kept {:?} as changed",
+            done.added,
+            done.replaced,
+            done.kept
+        );
+    }
+}
+
+/// `taken` maps each shipped workspace to the print of its layouts the look last took in.
+fn refresh_look_in(
+    dir: &Path,
+    look: &mut LookState,
+    taken: &mut BTreeMap<String, String>,
+) -> Option<refresh::Refreshed> {
+    let name = look.bundle.name.clone();
+    let Some((shipped, Origin::Shipped(_))) = resolve_in(dir, &name) else {
+        return None;
+    };
+
+    let current = refresh::revision_of(&shipped.layouts).print;
+    let last = taken.get(&name).cloned();
+    if last.as_deref() == Some(current.as_str()) {
+        return None;
+    }
+
+    let past = refresh::history().get(&name).map_or(&[][..], Vec::as_slice);
+    let done = refresh::refresh(look, &shipped, past, last.as_deref());
+    taken.insert(name, current);
+
+    Some(done)
+}
+
+/// The adopting launch's backup is the copy kept while it still holds this look. Any other look
+/// goes to the earlier looks Restore Earlier Layout offers.
+fn keep_look_before_refresh(data: &Path) {
+    if adoption_kept(data) {
+        return;
+    }
+
+    settings::look_history::keep_now(&settings::look_path());
+}
+
+/// Whether the adopting launch's backup already holds the look as it is: 1.36.5's own, on the
+/// first launch after the adoption.
+fn adoption_kept(data: &Path) -> bool {
+    let kept = std::fs::read(data.join(backup::V1).join(LOOK_FILE));
+    let live = std::fs::read(data.join(LOOK_FILE));
+
+    matches!((kept, live), (Ok(kept), Ok(live)) if kept == live)
+}
+
+const LOOK_FILE: &str = "workspace.json";
+
 fn same_bundle(a: &WorkspaceBundle, b: &WorkspaceBundle) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
@@ -1719,6 +1795,8 @@ pub(crate) fn read_kept_look(path: &Path) -> Result<LookState, String> {
         LiveChange::Unreadable(e) => Err(e),
     }
 }
+
+mod refresh;
 
 #[cfg(test)]
 mod tests;

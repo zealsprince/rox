@@ -459,6 +459,8 @@ fn main() {
         rox_core::settings::note_loaded(&Settings::load());
 
         workspaces::migrate_v1_files();
+        // Before any window opens, so the first one opens on the layouts it takes in.
+        workspaces::refresh_shipped();
         startup::adopt::finish(&shape);
 
         // Before any window opens, or a shipped look's first frame paints bare.

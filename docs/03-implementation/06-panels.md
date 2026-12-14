@@ -890,10 +890,37 @@ version 1 look's images into the store after copying the shard to
 `backup/1.36.5/workspace.json` (`settings::backup`). An inline image whose extension no asset kind lists is dropped
 from the look and survives only in that backup.
 
+A live look applied from a shipped workspace takes in that workspace's newer layouts at
+launch (`workspaces::refresh_shipped`, before any window opens). The look counts as
+shipped when its bundle's name resolves to a shipped workspace and no saved archive by
+that name shadows it, so a saved or imported look is never touched. Every version of each
+shipped workspace's layouts is listed by fingerprint in
+`crates/rox/src/workspaces/shipped_history.json`, oldest first: a SHA-256 of each layout's
+`dump` and `size` with keys sorted, and of the list of them. The ignored test
+`workspaces::refresh::tests::regenerate` builds the list from the git history of the
+shipped files, and `the_history_ends_with_each_workspace_as_it_ships` fails until it's run
+after a shipped file changes. A shipped layout the look lacks is added, unless the version
+the look last took had it, which makes it one the user deleted. A saved layout whose
+fingerprint matches a version in the list takes the current one. One matching none was
+saved over by the user and stays, with its working copy. The working copy of a layout that
+takes the current version is merged three ways (`refresh::merge_dump`), with the saved
+layout it replaces as the base: a value the user left takes the new one, a value the user
+changed stays, and a key only the working copy holds stays, since a dump writes out
+settings the shipped file leaves to their defaults. A part of the dock the user rearranged
+stays as they left it. A part the update rearranged and the user didn't takes the new
+arrangement, and each panel in it gets the user's settings from the panel of its kind at
+the same place among that kind, inside a canvas too. Its splits take the new sizes. The
+session keeps the fingerprint of the layouts taken in per workspace
+(`SessionState::shipped_layouts`), so the refresh runs once per change, and a look
+restored from the look history isn't refreshed again. Before the first write, an adopted
+folder's `backup/1.36.5/workspace.json` that still matches the live file is the copy kept,
+and any other look is kept in the look history with the minute's spacing skipped.
+
 Shipped workspaces are JSON in `crates/rox/assets/workspaces/`, the manifest of an
 archive on its own, with their files in a sibling `<Stem>/assets/` folder. Both are
 embedded through `rox_design::assets`, and applying one checks each file against its
-table entry the way an archive's are checked. No shipped look has a canvas. Aero, a single
+table entry the way an archive's are checked. The one shipped canvas is the Milkdrop and
+lyrics stage in Default's Cinema layout. Aero, a single
 canvas filling the window with a renderer in its glass screen, is built in a repository of
 its own, `rox-aero`, which writes it with its images from scripts and packs it beside its
 renderer for Add-ons. The canvas tests in `workspaces.rs` read a cut-down canvas look
@@ -2028,7 +2055,9 @@ folder prompt), `crates/rox/src/panel_settings.rs` (the customize windows),
 `ShaderAsset`), `crates/rox-design/src/palette.rs` (`PanelTheme`, the eased theme switch
 and `theme_ease`), and
 `crates/rox/src/workspaces.rs` (store, import, the stage before apply, `apply_look`,
-`presets_elsewhere`, the version 1 folder migration). Workspace files span
+`presets_elsewhere`, the version 1 folder migration, `refresh_shipped`), whose
+`workspaces/refresh.rs` holds the shipped layouts' fingerprints, `refresh` and
+`merge_dump`, with `shipped_history.json` beside it. Workspace files span
 `crates/rox-core/src/settings/roxw.rs` (the archive, `upgrade`, `read_v1`, `read_preview`),
 `crates/rox-package/src/preview.rs` (a screenshot's rules), `crates/rox/src/previews.rs`
 (the strip, the viewer and `capture_look`),

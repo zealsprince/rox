@@ -208,3 +208,42 @@ that reads a file, and to a parse by the renderer's own parser. One that fails i
 alone and the built-in shows. Two guards keep a look from swapping shapes to mislead:
 confirm and consent cards and the shader approval buttons always draw the built-in icons,
 and the warning triangle and the unconfined mark can't be replaced at all.
+
+**Amended 2026-12-13: a look from a shipped workspace takes in that workspace's newer
+layouts.** Andrew's call, after asking for the old Cinema and any other old panels from
+1.36.5 to come across. He chose "Refresh shipped layouts": "On upgrade, a live layout from
+a shipped workspace takes the new shipped version of anything you haven't edited. Missing
+layouts like Cinema get added, and old ones like the pre-canvas Cinema get replaced.
+Panels you changed keep your changes." This replaces the line in the first 2026-12-12
+amendment that nothing merges a shipped bundle's later layouts into the look.
+
+Whether a layout is untouched is decided against every version that shipped. rox carries
+a fingerprint of each version of each shipped workspace's layouts, built from the git
+history of the shipped files. The look's saved copy of a layout is the shipped one byte
+for byte until the user saves over it, so one that matches a version takes the current
+version, and one that matches none stays. A layout the look lacks is added, unless the
+version it last took had it, which makes it one the user deleted.
+
+The working copy can't be held to the same test, because a dump writes out every panel's
+whole config and an untouched copy already differs from the shipped file. It's merged
+three ways instead, with the saved layout it came from as the base. A value the user left
+takes the update and a value the user changed stays. A part of the dock the user
+rearranged stays as they left it. A part the update rearranged takes the new
+arrangement, with each panel's settings carried over from the panel of its kind at the
+same place, and the new split sizes. Elsewhere a split the user resized keeps its sizes.
+
+A look applied from a saved or imported workspace, one saved under a shipped name
+included, is never refreshed. The session records the version taken in per workspace, so
+the refresh runs once per change, a layout deleted after one stays deleted, and a look
+brought back from the look history isn't refreshed over again. Only layouts move:
+palettes, shaders, files and appearance stay as the look holds them.
+
+Alternatives: record a baseline when a workspace is applied and compare against it. That
+says nothing about a 1.36.5 look or a look from the builds that carried the first Cinema,
+since neither recorded one. Ship every past version's dumps and merge against the exact
+base, which puts a copy of each old layout in the binary when the user's own saved layout
+already is that base. Replace an untouched layout whole and drop its working copy, which
+loses every panel setting changed and never saved into the layout.
+
+Cost: a change to a shipped workspace needs its history rebuilt from git, and a test
+fails until it is.

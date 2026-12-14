@@ -1800,6 +1800,7 @@ settings-plugins-card-adds-providers-note = 你逐项打开之前 rox 不会去�
 settings-plugins-card-programs = 它使用的程序
 settings-plugins-card-program-found = 在这台电脑上找到了
 settings-plugins-card-program-missing = 不在这台电脑的 PATH 中
+settings-plugins-card-starts-as = 启动命令
 settings-plugins-card-grant-signals = 音乐信号
 settings-plugins-card-grant-pointer = 指针
 settings-plugins-card-grant-wanted = 请求生成的信号

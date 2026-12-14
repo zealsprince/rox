@@ -1880,6 +1880,7 @@ settings-plugins-card-adds-providers-note = rox питає, лише коли в
 settings-plugins-card-programs = Програми, які він використовує
 settings-plugins-card-program-found = Знайдено на цьому комп'ютері
 settings-plugins-card-program-missing = Немає в PATH цього комп'ютера
+settings-plugins-card-starts-as = Запускається так
 settings-plugins-card-grant-signals = Сигнали музики
 settings-plugins-card-grant-pointer = Вказівник
 settings-plugins-card-grant-wanted = Сигнали, які просить обчислювати

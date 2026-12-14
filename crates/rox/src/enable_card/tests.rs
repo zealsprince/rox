@@ -1754,3 +1754,55 @@ fn escape_cancels_and_enter_is_swallowed_on_a_consent_card() {
     assert_eq!(card_key("space"), CardKey::Pass);
     assert_eq!(card_key("tab"), CardKey::Pass);
 }
+
+#[test]
+fn a_script_with_arguments_shows_the_line_it_starts_with() {
+    let loaded = with_document(
+        folder(&[("deno", true)]),
+        json!({
+            "id": "bars", "name": "Bars", "version": "2", "api": 1,
+            "entry": { "script": {
+                "path": "draw.js", "interpreter": "deno", "args": ["run", "--allow-ffi", "--deny-net"],
+            } },
+            "capabilities": { "renderer": { "label": "Bars" } },
+            "programs": ["deno"],
+        }),
+    );
+    let model = card(loaded, None, Some(sandboxed(false, Vec::new(), 7))).model();
+
+    let programs = model
+        .sections
+        .iter()
+        .find(|section| section.heading == rox_i18n::t!("settings-plugins-card-programs"))
+        .expect("the programs section");
+    assert_eq!(
+        texts(&programs.rows),
+        [
+            rox_i18n::t!("settings-plugins-card-starts-as").as_ref(),
+            "Found on this computer",
+        ]
+    );
+    assert_eq!(
+        text(&programs.rows[0].note),
+        Some("deno run --allow-ffi --deny-net draw.js")
+    );
+}
+
+#[test]
+fn a_script_without_arguments_shows_no_start_line() {
+    let model = card(
+        renderer_with(json!({ "label": "Bars" })),
+        None,
+        Some(sandboxed(false, Vec::new(), 7)),
+    )
+    .model();
+
+    let starts = rox_i18n::t!("settings-plugins-card-starts-as");
+    assert!(
+        model
+            .sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .all(|row| row.text != starts)
+    );
+}

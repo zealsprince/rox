@@ -56,7 +56,14 @@ pub enum Entry {
 pub struct Script {
     pub path: String,
     pub interpreter: String,
+    /// Passed to the interpreter ahead of the entry's path, and shown on the card as they run.
+    #[serde(default)]
+    pub args: Vec<String>,
 }
+
+pub const ARGS_MAX: usize = 32;
+
+pub const ARG_MAX: usize = 256;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -435,6 +442,7 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, LoadError> {
     }
 
     let rule = |detail| LoadError::Rule { detail };
+    check_args(&manifest).map_err(rule)?;
     check_renderer(&manifest).map_err(rule)?;
     check_confinement(&manifest).map_err(rule)?;
     check_panels(&manifest).map_err(rule)?;
@@ -443,6 +451,35 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, LoadError> {
     crate::translations::spread(&mut manifest);
 
     Ok(manifest)
+}
+
+/// The card shows every argument whole, so one it would have to cut or clean is refused here.
+fn check_args(manifest: &Manifest) -> Result<(), String> {
+    let Entry::Script(script) = &manifest.entry else {
+        return Ok(());
+    };
+
+    if script.args.len() > ARGS_MAX {
+        return Err(format!(
+            "entry.script.args holds {} arguments, past the {ARGS_MAX} allowed",
+            script.args.len()
+        ));
+    }
+
+    for arg in &script.args {
+        if arg.chars().count() > ARG_MAX {
+            return Err(format!(
+                "an argument in entry.script.args is past {ARG_MAX} characters"
+            ));
+        }
+        if arg.chars().any(|c| c.is_control() || misleads(c)) {
+            return Err(format!(
+                "the argument {arg:?} in entry.script.args holds a character the card can't show"
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// A renderer that was also a source or provider would get a host and the plugin wire.
@@ -755,7 +792,7 @@ fn entry_with(
                 })?;
 
             let mut command = Command::new(program);
-            command.args(args).arg(file);
+            command.args(args).args(&script.args).arg(file);
 
             Ok(command)
         }
@@ -1236,7 +1273,8 @@ mod tests {
             manifest.entry,
             Entry::Script(Script {
                 path: "tones.py".into(),
-                interpreter: "python3".into()
+                interpreter: "python3".into(),
+                args: Vec::new(),
             })
         );
         assert_eq!(
@@ -1406,11 +1444,87 @@ mod tests {
 
         let entry = script_manifest("").replace(
             r#""interpreter": "python3""#,
-            r#""interpreter": "python3", "args": ["-u"]"#,
+            r#""interpreter": "python3", "flags": ["-u"]"#,
         );
         assert!(
             parse(&entry).is_err(),
             "the entry is strict: it's how the plugin runs"
+        );
+    }
+
+    fn with_args(args: &str) -> String {
+        script_manifest("").replace(
+            r#""interpreter": "python3""#,
+            &format!(r#""interpreter": "python3", "args": {args}"#),
+        )
+    }
+
+    #[test]
+    fn a_script_entry_takes_arguments_and_defaults_to_none() {
+        let manifest = parse(&with_args(r#"["-X", "utf8"]"#)).unwrap();
+        let Entry::Script(script) = &manifest.entry else {
+            panic!("a script entry");
+        };
+        assert_eq!(script.args, ["-X", "utf8"]);
+
+        let bare = parse(&script_manifest("")).unwrap();
+        let Entry::Script(script) = &bare.entry else {
+            panic!("a script entry");
+        };
+        assert!(script.args.is_empty());
+    }
+
+    #[test]
+    fn arguments_the_card_couldnt_show_whole_are_refused() {
+        let many = format!("[{}]", vec![r#""-v""#; ARGS_MAX + 1].join(", "));
+        let long = format!(r#"["{}"]"#, "a".repeat(ARG_MAX + 1));
+
+        for args in [
+            many.as_str(),
+            long.as_str(),
+            r#"["--a\nb"]"#,
+            r#"["--a\u202eb"]"#,
+            r#"["--a\u0000"]"#,
+        ] {
+            let err = parse(&with_args(args)).unwrap_err().to_string();
+            assert!(err.contains("entry.script.args"), "{args}: {err}");
+        }
+
+        let most = format!("[{}]", vec![r#""-v""#; ARGS_MAX].join(", "));
+        assert!(parse(&with_args(&most)).is_ok());
+        assert!(parse(&with_args(&format!(r#"["{}"]"#, "a".repeat(ARG_MAX)))).is_ok());
+    }
+
+    #[test]
+    fn the_arguments_run_between_the_interpreter_and_the_entry() {
+        let scratch = Scratch::new("args");
+        let entry = scratch.file("tones.py");
+        let node = scratch.file("bin/node");
+        let manifest = parse(
+            &with_args(r#"["run", "--allow-read=."]"#)
+                .replace(r#""interpreter": "python3""#, r#""interpreter": "node""#),
+        )
+        .unwrap();
+
+        let refuse = |_: &Path, _: &[&str]| -> bool { panic!("node is never probed") };
+        let command = entry_with(
+            &manifest,
+            &scratch.0,
+            "linux-x86_64",
+            scratch.0.join("bin").as_os_str(),
+            &refuse,
+        )
+        .unwrap();
+
+        assert_eq!(command.get_program(), node.as_os_str());
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                OsStr::new("run"),
+                OsStr::new("--allow-read=."),
+                entry.as_os_str()
+            ]
         );
     }
 

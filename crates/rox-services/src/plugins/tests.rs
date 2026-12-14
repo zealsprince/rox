@@ -548,6 +548,15 @@ fn a_new_provider_domain_shows_on_the_card() {
 }
 
 #[test]
+fn changed_arguments_are_a_changed_entry() {
+    let before = manifest(json!({ "source": { "label": "T" } }), json!([]), "t.py");
+    let mut after = before.clone();
+    after["entry"]["script"]["args"] = json!(["-X", "dev"]);
+
+    assert_eq!(changes(&before, &after), vec![Change::Entry]);
+}
+
+#[test]
 fn the_diff_names_what_an_approval_would_grant() {
     let before = manifest(
         json!({ "source": { "label": "T" } }),

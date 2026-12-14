@@ -1800,6 +1800,7 @@ settings-plugins-card-adds-providers-note = それぞれをオンにするまで
 settings-plugins-card-programs = 使うプログラム
 settings-plugins-card-program-found = このコンピューターで見つかりました
 settings-plugins-card-program-missing = このコンピューターの PATH にありません
+settings-plugins-card-starts-as = 起動コマンド
 settings-plugins-card-grant-signals = 音楽のシグナル
 settings-plugins-card-grant-pointer = ポインター
 settings-plugins-card-grant-wanted = 作るよう求めるシグナル

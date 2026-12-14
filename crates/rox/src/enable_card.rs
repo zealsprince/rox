@@ -11,7 +11,7 @@ use rox_core::settings::{PluginRecord, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui as settings_ui;
-use rox_plugins::manifest::{Manifest, ProviderDomain};
+use rox_plugins::manifest::{Entry, Manifest, ProviderDomain};
 use rox_plugins::sandbox::{Folder, Tier, Unavailable};
 use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 use rox_plugins::{Kind, Loaded};
@@ -815,20 +815,43 @@ impl EnableCard {
     }
 
     fn program_rows(&self) -> Vec<Row> {
-        self.folder
-            .programs
-            .iter()
-            .map(|(program, found)| {
-                Row::new(
-                    icons::SQUARE_TERMINAL,
-                    rox_i18n::t!(match found {
-                        true => "settings-plugins-card-program-found",
-                        false => "settings-plugins-card-program-missing",
-                    }),
-                    Some(plain(program, NAME_MAX, false).into()),
-                )
-            })
-            .collect()
+        let mut rows: Vec<Row> = self.start_row().into_iter().collect();
+
+        rows.extend(self.folder.programs.iter().map(|(program, found)| {
+            Row::new(
+                icons::SQUARE_TERMINAL,
+                rox_i18n::t!(match found {
+                    true => "settings-plugins-card-program-found",
+                    false => "settings-plugins-card-program-missing",
+                }),
+                Some(plain(program, NAME_MAX, false).into()),
+            )
+        }));
+
+        rows
+    }
+
+    /// The arguments are part of what's approved, so they're shown whole: the manifest refuses
+    /// any the card couldn't show as they run.
+    fn start_row(&self) -> Option<Row> {
+        let Entry::Script(script) = &self.manifest.entry else {
+            return None;
+        };
+        if script.args.is_empty() {
+            return None;
+        }
+
+        let line = std::iter::once(plain(&script.interpreter, NAME_MAX, false))
+            .chain(script.args.iter().cloned())
+            .chain(std::iter::once(plain(&script.path, DESCRIPTION_MAX, false)))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        Some(Row::new(
+            icons::SQUARE_TERMINAL,
+            rox_i18n::t!("settings-plugins-card-starts-as"),
+            Some(line.into()),
+        ))
     }
 
     pub(crate) fn body(&self) -> Div {

@@ -197,6 +197,23 @@ mod tests {
         assert_ne!(scratch.hash(), before);
     }
 
+    // The approval is this hash, so an argument added after approval asks again.
+    #[test]
+    fn changed_arguments_change_the_hash() {
+        let scratch = Scratch::new("args");
+        let entry = |args: &str| {
+            format!(
+                r#"{{ "entry": {{ "script": {{ "path": "lib/tones.py", "interpreter": "python3", "args": {args} }} }} }}"#
+            )
+        };
+
+        scratch.write("plugin.json", &entry(r#"["-u"]"#));
+        let before = scratch.hash();
+
+        scratch.write("plugin.json", &entry(r#"["-u", "-X", "dev"]"#));
+        assert_ne!(scratch.hash(), before);
+    }
+
     #[test]
     fn an_added_file_changes_the_hash() {
         let scratch = Scratch::new("added");

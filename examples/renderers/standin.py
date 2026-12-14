@@ -804,7 +804,7 @@ def entry(folder, path):
         for name in names:
             found = on_path(name, path)
             if found and (script["interpreter"] != "python3" or speaks_python3(found)):
-                return [found, os.path.join(folder, script["path"])], manifest
+                return [found, *script.get("args", []), os.path.join(folder, script["path"])], manifest
         sys.exit(f"standin: interpreter {script['interpreter']} not found")
 
     builds = manifest["entry"]["native"]

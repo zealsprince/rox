@@ -1849,6 +1849,7 @@ settings-plugins-card-adds-providers-note = rox chiede solo quando attivi ciascu
 settings-plugins-card-programs = Programmi che usa
 settings-plugins-card-program-found = Trovato su questo computer
 settings-plugins-card-program-missing = Non è nel PATH di questo computer
+settings-plugins-card-starts-as = Lo avvia così
 settings-plugins-card-grant-signals = Segnali della musica
 settings-plugins-card-grant-pointer = Puntatore
 settings-plugins-card-grant-wanted = Segnali da ricavare

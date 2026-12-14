@@ -429,7 +429,10 @@ machine's PATH doesn't load there, so check on a machine that has it.
 | `programs`            | Programs the plugin runs, by name. The page checks the plugin's own `bin/` folder, then Program Folders, then PATH, and reports each name as found or missing. Outside the sandbox rox doesn't enforce the list. A sandboxed plugin can run a program from outside the system's folders only when it's listed. |
 | `config_schema`       | JSON Schema for the plugin's settings.                                                                           |
 
-A script entry runs `<interpreter> <path>` from inside the plugin folder. Every
+A script entry runs `<interpreter> <args> <path>` from inside the plugin folder.
+`args` is optional: a list of up to 32 strings, each up to 256 characters, passed in
+order before the path, with no shell in between. The card shows the whole line they
+make, and a changed list asks for approval again, as a changed file does. Every
 program name, the interpreter included, is looked up in the plugin's own `bin/`
 folder first, then the folders in Program Folders (Settings > Plugins, and beside
 Convert's ffmpeg row on the Integrations page), then PATH.

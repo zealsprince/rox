@@ -492,7 +492,7 @@ fn string_json(
 fn entry_json(entry: &rox_plugins::manifest::Entry) -> Value {
     match entry {
         rox_plugins::manifest::Entry::Script(script) => json!({
-            "script": { "path": script.path, "interpreter": script.interpreter },
+            "script": { "path": script.path, "interpreter": script.interpreter, "args": script.args },
         }),
         rox_plugins::manifest::Entry::Native(platforms) => json!({ "native": platforms }),
     }
@@ -1343,6 +1343,20 @@ mod tests {
         assert!(
             report["problems"][0].as_str().unwrap().contains("glow"),
             "{report}"
+        );
+    }
+
+    #[test]
+    fn the_report_names_a_script_entrys_arguments() {
+        let manifest = rox_plugins::manifest::parse(
+            r#"{ "id": "bars", "name": "Bars", "version": "1", "api": 1,
+                 "entry": { "script": { "path": "draw.js", "interpreter": "deno", "args": ["run", "--deny-net"] } } }"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            entry_json(&manifest.entry),
+            json!({ "script": { "path": "draw.js", "interpreter": "deno", "args": ["run", "--deny-net"] } })
         );
     }
 }

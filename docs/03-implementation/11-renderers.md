@@ -298,9 +298,24 @@ an exit. A name found nowhere fails the package when the folder is scanned, with
 "interpreter <name> not found" on its row on the Renderers page (`load`,
 `rox-plugins/src/loader.rs`).
 
-A runtime that needs flags gets a launcher of its own in `bin`, and the runtime goes in
-the manifest's `programs`. With `"interpreter": "run-runtime"`, `"programs":
-["runtime"]` and this as `bin/run-runtime`, executable:
+A runtime that needs flags names itself as the interpreter and takes them as the
+entry's `args`, which run between the interpreter and the path ([the plugin
+entry](10-plugins.md#the-manifest) has the rules):
+
+```json
+"entry": {
+  "script": { "path": "draw.js", "interpreter": "runtime", "args": ["run", "--some-flag"] }
+},
+"programs": ["runtime"]
+```
+
+The runtime is then the program rox starts, on every system, so it gets the handles rox
+lends. The card shows the whole line it starts with, and a changed list asks for
+approval again.
+
+A launcher of its own in `bin` works too where the flags have to be worked out at
+start. The runtime goes in the manifest's `programs`. With `"interpreter":
+"run-runtime"`, `"programs": ["runtime"]` and this as `bin/run-runtime`, executable:
 
 ```sh
 #!/bin/sh
@@ -322,13 +337,12 @@ runtime", and it isn't counted as an exit. It starts once the program is found: 
 to Program Folders rescans, and Start Again looks again (`missing_programs`,
 `rox-services/src/renderers.rs`).
 
-On Windows the launcher would be `bin/run-runtime.cmd`, found through `PATHEXT`, ending
-in `runtime run --some-flag %*`. Rust's standard library starts a `.cmd` through
-`cmd.exe`. That's read from the lookup and the standard library's documentation, and
-hasn't been run. rox lends the frame, cover and spectrum handles to `cmd.exe` alone,
-not inheritable (`lend`, `rox-plugins/src/process.rs`), so the runtime the `.cmd` starts
-as its child wouldn't get them: on Windows a renderer's runtime has to be the program
-rox starts.
+A launcher doesn't work on Windows. It would be `bin/run-runtime.cmd`, found through
+`PATHEXT`, and Rust's standard library starts a `.cmd` through `cmd.exe`. rox lends
+the frame, cover and spectrum handles to `cmd.exe` alone, not inheritable (`lend`,
+`rox-plugins/src/process.rs`), so the runtime the `.cmd` starts as its child wouldn't
+get them. On Windows a renderer's runtime has to be the program rox starts, which
+`args` gives it.
 
 A `.roxr` keeps a file's executable bit, as a `.roxp` does. Pack stores each file's Unix
 mode in the archive

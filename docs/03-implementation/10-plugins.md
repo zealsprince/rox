@@ -260,7 +260,7 @@ A native entry names a binary per platform, keyed `<os>-<arch>` from Rust's own 
 }
 ```
 
-A script entry runs `<interpreter> <path>`. `python3` tries the `py -3` launcher first
+A script entry runs `<interpreter> <args> <path>`. `python3` tries the `py -3` launcher first
 on Windows, then `python3`, then `python`; `node` tries `node`; any other name is looked
 up on PATH as written, trying Windows' executable extensions after the bare name
 (`aliases` and `on_path`, `manifest.rs`). rox doesn't start the program through `py`:
@@ -271,6 +271,27 @@ it directly. A launcher that names nothing usable is passed over for the next na
 child process, and the handles a renderer is lent reach only the process rox starts. The entry path is resolved
 inside the plugin folder and has to be a plain relative path to a file that exists
 (`inside`, `manifest.rs`).
+
+`args` is an optional list of strings, passed to the interpreter in order between any
+of rox's own alias arguments (`py -3`'s `-3`) and the entry path, as separate arguments
+with no shell in between:
+
+```json
+"entry": {
+  "script": { "path": "draw.js", "interpreter": "deno", "args": ["run", "--allow-read=.", "--deny-net"] }
+}
+```
+
+The process starts in the package's folder, so a relative path in an argument resolves
+there. The arguments are part of what's approved, so they're shown whole and never
+cut. A manifest is refused with more than 32 of them, with one past 256 characters, or
+with one holding a control character or one of the characters that could make text pass
+for other text (`check_args` and `misleads`, `manifest.rs`). The card shows the whole
+line under Programs it uses, as "Starts it as" with `<interpreter> <args> <path>` below
+it, and only when there are arguments (`start_row`, `rox/src/enable_card.rs`).
+`rox --check` reports them as `entry.script.args`. They live in the manifest, so a
+changed list changes the folder hash and asks for approval again, and the card's change
+list names it as a changed entry (`changes`, `rox-services/src/plugins.rs`).
 
 The Plugins page draws `config_schema.properties` as rows: `string`, `string` with
 `"format": "password"` (a masked field), `number`, `integer`, `boolean`, and any property

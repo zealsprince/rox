@@ -1865,6 +1865,7 @@ settings-plugins-card-adds-providers-note = rox solo pregunta cuando activas cad
 settings-plugins-card-programs = Programas que usa
 settings-plugins-card-program-found = Encontrado en este equipo
 settings-plugins-card-program-missing = No está en el PATH de este equipo
+settings-plugins-card-starts-as = Lo inicia así
 settings-plugins-card-grant-signals = Señales de la música
 settings-plugins-card-grant-pointer = Puntero
 settings-plugins-card-grant-wanted = Señales que pide calcular

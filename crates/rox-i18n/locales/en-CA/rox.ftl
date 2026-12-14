@@ -1894,6 +1894,7 @@ settings-plugins-card-adds-providers-note = rox only asks once you switch each o
 settings-plugins-card-programs = Programs it uses
 settings-plugins-card-program-found = Found on this computer
 settings-plugins-card-program-missing = Not on this computer's PATH
+settings-plugins-card-starts-as = Starts it as
 settings-plugins-card-grant-signals = Music signals
 settings-plugins-card-grant-pointer = Pointer
 settings-plugins-card-grant-wanted = Signals it asks rox to make

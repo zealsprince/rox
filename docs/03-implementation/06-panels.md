@@ -71,8 +71,8 @@ catalog's groups. Add-on Panels holds Plugins and Renderers and shows only while
 them does (`MenuEntry::AddonSection`, `addons_show`). Saved holds Presets. Renderers shows
 once a renderer is approved and switched on, with a row for each such renderer that opens a
 panel set to it (`renderer_entries`, `panel_catalog::renderer_preset`). A renderer that
-isn't approved yet is switched on from the Renderers settings page, a canvas's Add Render
-Target or the backdrop, each through its consent card. Add Panel, a composite's slot
+isn't approved yet is switched on from the Renderers settings page, a canvas's Render
+Target row in Add to Canvas or the backdrop, each through its consent card. Add Panel, a composite's slot
 picker, Replace and New Window from Panel run under the same three headings, less
 Composition, which opens a window rather than placing a panel (`panel_presets::built_in_heading`,
 `add_ons_and_saved`, `panel_window_rows`). They and the empty window's list carry the same Renderers group,
@@ -1622,6 +1622,58 @@ where it is. Position and size rows stay hidden, since each item keeps its own u
 fractions and no one number stands for all of them. Group, Ungroup (while a group is in
 the set) and Delete follow. Selection is editor state and never saved or undone.
 
+### Adding and the editor's menus
+
+The inspector header's + opens Add to Canvas (`menus::open_add_menu`,
+`crates/rox/src/panels/canvas/menus.rs`). It lists the built-in panels under the catalog's
+headings, then Add-on Panels (Plugins and Renderers), then Canvas Items (Image, Text,
+Shader, Render Target, Empty Grid, Group) and Saved (Presets and Objects). A panel picked
+there comes in a new grid item named after it, in the middle of the stage, stepped off any
+item already sitting on that spot (`adding::put`). Picked from a right-click on the
+stage, the same item centres on the pointer. When the selected item is an empty grid, a
+panel picked from the header's + fills it instead (`adding::fills_selected`). A right-click
+or a + always makes a new item where it was asked.
+
+New items take names from what they hold: a panel's tab name, an image's file without
+its extension, a target's renderer, and Grid, Group, Shader or Text for the rest
+(`adding::name_for`). An empty grid named Grid, named for a panel kind or not named at
+all takes the name of the panel put in it, so a grid refilled after its panel closed
+follows the new one. A name the user typed stays.
+
+In design mode an empty grid or an empty group shows a + in its middle. The grid's opens a
+panel picker that fills it. The group's opens Add to Canvas, and whatever is picked goes
+inside the group. An empty group has no children to draw around, so in design mode it
+draws its own box, the size its place gives it, and that box carries the +
+(`place.rs`, the Group arm). Outside design mode an empty group still draws nothing.
+
+In design mode the canvas takes every right press on its stage, grids included, ahead of
+the grid's own docks: a right press there opens the item's menu, and one on empty stage
+opens the stage's (`menus::right_press`). A left press inside a grid still reaches its
+panel. A grid that holds another canvas passes both on, so the inner canvas answers for
+its own items. The label strip over each item opens the same item menu on a right press,
+and so does a row in the inspector's item list.
+
+The item menu heads with the item's name. A grid lists a submenu per panel it holds,
+headed "X Panel" and filled with that panel's own menu, then Change Panel and Add Tab (or
+Choose Panel while it's empty). That panel menu leaves out Add Panel, since Add Tab and
+Add to Canvas cover it and name the grid (`workspace::GridMenu`). An image offers Change Image, a text item Edit Text, a
+render target Renderer and a group Ungroup. Every item then has Rename, Hide, Lock,
+Arrange (the six aligns, Fill, Fit and the order tools), Group, Export Object and Delete,
+with the chords read from the keymap. Below them sit Add, the canvas's own rows under
+Canvas Panel, and its host's rows when it's in a Drawer or another arrangement. From an
+inspector row the menu stops at Delete. With several items selected it offers Arrange,
+Group and Delete for the set. The stage menu holds Show Inspector while the inspector is
+closed, Add, Select All, Canvas Panel and the host's rows. The inspector header's menu
+button opens Canvas Panel and the host's rows on their own, and the canvas tab's menu
+starts with Edit Canvas, which clears the selection and shows the canvas's own inspector.
+
+Each panel's menu heads with the name its tab shows: the custom title, else a name the
+panel gives for itself (a renderer panel's renderer, a source browser's source) through
+`PanelSettings::default_title`, else its kind.
+
+A text item whose pattern reads empty, `%title%` with nothing playing for one, shows its
+pattern faintly in design mode so it can be found and picked (`text::in_design`).
+
 `rox_canvas` does the placing. An item's transform is its parent frame's times its own,
 and it turns and scales about its centre whatever its anchor. A point at depth `z`
 scales by `focal / (focal - z)` about the view centre. Siblings paint back to front by
@@ -2034,8 +2086,11 @@ A grid item is a dock tree of its own: one `DockArea` per item, built and gated 
 the window's dock is (the layout version and a split at the root), with the middle-drag
 pop-out hook. Its tab groups are real tab groups, so they report into the workspace's
 `TabHosts`, and Add Panel and focus lookups reach them. A grid emptied of its last
-panel keeps one empty tab group to drop onto. It draws nothing to click, so Add Panel
-reaches it while its grid item is selected in design mode. Zoom covers only the grid it
+panel keeps one empty tab group to drop onto, and in design mode a + in its middle opens
+a panel picker that fills it. Closing a grid's last panel leaves the grid where it was,
+so a new pick lands in the same box. The tab group's own render draws nothing there
+(`render_kept_place`), which is why the + is the canvas's, drawn in its chrome layer
+over the grid. Zoom covers only the grid it
 happens in. A grid's tab groups and splits paint no background of their own
 (`in_nested_area` in `rox-dock`), so what shows behind a panel is the canvas items under
 it, through as much of its surface as its Surface Opacity leaves. A Lyrics panel at 0%

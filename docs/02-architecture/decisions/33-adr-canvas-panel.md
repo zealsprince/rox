@@ -138,3 +138,22 @@ state from a fixed table (`rox-panel-api/src/buttons.rs`, `STATES`), the state h
 finite list of cases, and the user sets the item's look, or whether it shows, for each
 case from lists. Nothing is written as an expression. A case can hide an item, fade it,
 give an image another image or give text another color, and nothing else.
+
+**Amended 2026-12-13: panels come onto a canvas as items.** Andrew's product call. A
+panel picked from the canvas's Add to Canvas menu becomes a new grid item holding it,
+named after it, placed in the middle of the stage or on the pointer for a right-click.
+A grid is how a panel sits on a canvas, so adding one is adding an item, and the dock's
+own Add Panel leaves the canvas's menus. A selected empty grid is the one exception: a
+pick from the inspector's + fills it.
+
+In design mode the canvas owns the right-click over its whole stage, grids included,
+and shows the item's menu or the stage's. The panel inside a grid stays reachable
+through that menu, as a submenu headed with the panel's name. Outside design mode a
+grid's panel keeps its own right-click, since nothing on the canvas can be edited then.
+A grid that holds another canvas passes the press on, so each canvas answers for its own
+items.
+
+An empty grid or group shows a + in design mode. A group with no children has no bounds
+of its own to draw from, so in design mode it draws the box its place gives it and the +
+sits there. Closing a grid's last panel keeps the grid and shows the +, rather than
+taking the item away, so the box the user placed survives a panel swap.

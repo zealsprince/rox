@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use gpui::{
     App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent, WeakEntity, Window,
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, WeakEntity,
+    Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -281,7 +281,7 @@ impl SlidePanel {
             if self.config.chrome.controls_hidden() {
                 return root.child(empty);
             }
-            let parent = composite::parent_button(rox_i18n::t!("slide-title"), cx);
+            let parent = composite::parent_button(rox_i18n::t!("slide-title"), window, cx);
             return root
                 .child(empty)
                 .child(composite::parent_controls(level).child(parent));
@@ -454,35 +454,34 @@ impl SlidePanel {
 
         let add_weak = cx.entity().downgrade();
         let host = cx.entity_id();
-        let controls = composite::corner_controls(level)
-            .child(
-                Button::new("slide-add")
-                    .icon(Icon::default().path(icons::PLUS))
-                    .small()
-                    .ghost()
-                    .tooltip(rox_i18n::t!("slide-add"))
-                    .dropdown_menu({
-                        let state = self.state.clone();
-                        let workspace = self.workspace.clone();
-                        move |menu, window, cx| {
-                            let add_weak = add_weak.clone();
-                            composite::pick_items(
-                                menu,
-                                state.clone(),
-                                workspace.clone(),
-                                host,
-                                window,
-                                cx,
-                                move |panel, window, cx| {
-                                    if let Some(this) = add_weak.upgrade() {
-                                        this.update(cx, |this, cx| this.add(panel, window, cx));
-                                    }
-                                },
-                            )
-                        }
-                    }),
-            )
-            .children(self.slides.get(active).cloned().map(|child| {
+        let add = Button::new("slide-add")
+            .icon(Icon::default().path(icons::PLUS))
+            .small()
+            .ghost()
+            .dropdown_menu({
+                let state = self.state.clone();
+                let workspace = self.workspace.clone();
+                move |menu, window, cx| {
+                    let add_weak = add_weak.clone();
+                    composite::pick_items(
+                        menu,
+                        state.clone(),
+                        workspace.clone(),
+                        host,
+                        window,
+                        cx,
+                        move |panel, window, cx| {
+                            if let Some(this) = add_weak.upgrade() {
+                                this.update(cx, |this, cx| this.add(panel, window, cx));
+                            }
+                        },
+                    )
+                }
+            });
+        let tip = SharedString::from(format!("slide-add-tip-{host}"));
+        let add = rox_panel_kit::menu_tip(tip, rox_i18n::t!("slide-add"), add, window, cx);
+        let controls = composite::corner_controls(level).child(add).children(
+            self.slides.get(active).cloned().map(|child| {
                 composite::slot_button(
                     ("slide-slot", active),
                     child,
@@ -515,10 +514,12 @@ impl SlidePanel {
                         )
                         .separator()
                     },
+                    window,
                     cx,
                 )
-            }));
-        let parent = composite::parent_button(rox_i18n::t!("slide-title"), cx);
+            }),
+        );
+        let parent = composite::parent_button(rox_i18n::t!("slide-title"), window, cx);
         root.child(controls)
             .child(composite::parent_controls(level).child(parent))
     }

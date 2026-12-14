@@ -171,7 +171,15 @@ pub(super) fn place(
                     ..
                 } = inner;
 
-                if let Some(bound) = around(&shapes) {
+                // An empty group has no children to draw around, so in design mode it shows its
+                // own box, where its + sits.
+                let bound = around(&shapes).or_else(|| {
+                    (at.design && items.is_empty())
+                        .then(projected)
+                        .flatten()
+                        .map(|projected| projected.corners)
+                });
+                if let Some(bound) = bound {
                     shapes.push(shape(bound, ShapeKind::Group));
                 }
                 layers.push(Layer {
@@ -223,22 +231,23 @@ pub(super) fn place(
             (
                 Body::Text(line),
                 Content::Text {
+                    text: pattern,
                     font,
                     size,
                     color,
                     align,
-                    ..
                 },
             ) => {
                 let Some(projected) = projected() else {
                     continue;
                 };
+                let (shown, faint) = text::in_design(line.render(draw.values), pattern, at.design);
                 let paint = text::Paint {
-                    text: SharedString::from(line.render(draw.values)),
+                    text: SharedString::from(shown),
                     family: font.clone(),
                     size: size * parent.k * projected.scale,
                     color: text::mixed(&faded.colors, color),
-                    opacity: projected.opacity,
+                    opacity: projected.opacity * if faint { text::FAINT } else { 1. },
                     align: *align,
                 };
                 let element = canvas::on_stage(&projected.corners, at.viewport)

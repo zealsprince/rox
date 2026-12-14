@@ -810,6 +810,10 @@ impl PanelSettings for RendererPanel {
         cx.notify();
     }
 
+    fn default_title(&self) -> Option<SharedString> {
+        self.renderer_name().map(SharedString::from)
+    }
+
     fn pages(&self) -> &'static [(&'static str, &'static str)] {
         &[("Source", icons::MONITOR_PLAY)]
     }

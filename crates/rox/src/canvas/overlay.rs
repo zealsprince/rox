@@ -110,6 +110,10 @@ impl Inspector {
         };
     }
 
+    pub(crate) fn pattern_input(&self) -> Option<Entity<InputState>> {
+        self.pattern.as_ref().map(|field| field.input.clone())
+    }
+
     pub(crate) fn scrub(&self, key: &str) -> ScrubState {
         self.case_scrubs
             .borrow_mut()
@@ -235,8 +239,15 @@ pub(crate) fn render(
         }
     }
 
+    // Keyed by what's shown, so a new selection opens at the top rather than where the last
+    // one was scrolled to.
+    let shown = match (&selected, several) {
+        (Some(item), _) => format!("item:{}", item.id),
+        (None, true) => "set".to_string(),
+        (None, false) => "stage".to_string(),
+    };
     let body = div()
-        .id("canvas-inspector-body")
+        .id(SharedString::from(format!("canvas-inspector-body-{shown}")))
         .flex()
         .flex_col()
         .gap(tokens::SPACE_SM)
@@ -298,19 +309,28 @@ fn header(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyElement {
                 .text_color(palette::text_muted())
                 .child(rox_i18n::t!("canvas-inspector-title")),
         )
-        .child(
-            settings_ui::icon_button(icons::PLUS, false, {
-                let me = me.clone();
-                move |_, window, cx| {
-                    let position = window.mouse_position();
-                    me.update(cx, |this, cx| {
-                        this.open_add_menu(position, None, window, cx)
-                    })
-                    .ok();
-                }
-            })
-            .keyed("canvas-inspector-add"),
-        )
+        .child(tool(
+            icons::PLUS,
+            rox_i18n::t!("canvas-inspector-add"),
+            "canvas-inspector-add".into(),
+            false,
+            Rc::new(|this, window, cx| {
+                let position = window.mouse_position();
+                this.open_add_menu(position, canvas::Land::Stage, window, cx)
+            }),
+            cx,
+        ))
+        .child(tool(
+            icons::MENU,
+            rox_i18n::t!("canvas-inspector-panel"),
+            "canvas-inspector-panel".into(),
+            false,
+            Rc::new(|this, window, cx| {
+                let position = window.mouse_position();
+                this.open_panel_rows(position, window, cx)
+            }),
+            cx,
+        ))
         .child(
             settings_ui::icon_button(icons::ARROW_LEFT, !panel.can_undo(), on(CanvasPanel::undo))
                 .keyed("canvas-inspector-undo"),
@@ -471,10 +491,12 @@ fn item_rows(
             .any(|route| route.target == target)
     };
 
+    // What the item shows comes first, ahead of where it sits.
     let mut rows = div()
         .flex()
         .flex_col()
         .gap(tokens::SPACE_SM)
+        .child(content_rows(panel, item, window, cx))
         .child(setting_row(
             rox_i18n::t!("canvas-item-anchor"),
             None,
@@ -699,7 +721,6 @@ fn item_rows(
     rows = rows.children(motion_rows::hit_row(item, cx));
 
     rows.child(actions(item, cx))
-        .child(content_rows(panel, item, window, cx))
         .child(state_rows(panel, item, cx))
         .into_any_element()
 }
@@ -1294,7 +1315,7 @@ pub(super) fn tool(
         })
 }
 
-pub(super) fn line_face(
+pub(crate) fn line_face(
     line: crate::canvas::align::Line,
 ) -> (&'static str, &'static str, &'static str) {
     use crate::canvas::align::Line;
@@ -1528,8 +1549,61 @@ fn content_rows(
             ..
         } => target_rows(panel, item, owner, [*width, *height], cx),
         Content::Group { .. } => stack_rows::rows(panel, item, panel.viewport(), cx),
+        Content::Grid { .. } => grid_rows(panel, item, cx),
         _ => div().into_any_element(),
     }
+}
+
+/// What a grid holds, with the rows to change it or add to it.
+fn grid_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let held: Vec<SharedString> = panel
+        .grid_panels(&item.id, cx)
+        .iter()
+        .map(|(view, _)| canvas::panel_label(view, cx).into())
+        .collect();
+
+    let shown: AnyElement = match held.is_empty() {
+        true => div()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("canvas-grid-empty"))
+            .into_any_element(),
+        false => div()
+            .flex()
+            .flex_col()
+            .children(held.into_iter().map(|name| div().truncate().child(name)))
+            .into_any_element(),
+    };
+
+    let id = item.id.clone();
+    let open = settings_ui::small_button(
+        rox_i18n::t!("canvas-grid-panels-menu"),
+        icons::MENU,
+        false,
+        {
+            let me = cx.entity().downgrade();
+            move |_, window, cx| {
+                let position = window.mouse_position();
+                me.update(cx, |this, cx| {
+                    this.open_item_menu(&id, position, true, window, cx)
+                })
+                .ok();
+            }
+        },
+    )
+    .keyed("canvas-grid-panels-menu");
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .child(setting_block(
+            rox_i18n::t!("canvas-grid-panels"),
+            None,
+            None,
+            shown,
+        ))
+        .child(div().flex().child(open))
+        .into_any_element()
 }
 
 // ── Controls ──

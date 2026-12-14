@@ -879,3 +879,86 @@ fn the_config_reads_routes_and_chrome_beside_the_canvas() {
     let empty = serde_json::to_value(CanvasConfig::default()).expect("serializes");
     assert!(empty.get("routes").is_none());
 }
+
+#[test]
+fn a_right_press_on_a_grid_opens_its_item_menu() {
+    let grid = shape("grid1", &[], square(0., 0., 100.), ShapeKind::Grid);
+
+    assert!(!menus::passes_to_panel(MouseButton::Right, Some(&grid)));
+    assert_eq!(
+        menus::right_press(Some(&grid), &[]),
+        menus::RightPress::Item("grid1".into())
+    );
+}
+
+#[test]
+fn a_left_press_in_a_grid_still_works_its_panel() {
+    let grid = shape("grid1", &[], square(0., 0., 100.), ShapeKind::Grid);
+    let image = shape("image1", &[], square(0., 0., 100.), ShapeKind::Flat);
+
+    assert!(menus::passes_to_panel(MouseButton::Left, Some(&grid)));
+    assert!(!menus::passes_to_panel(MouseButton::Left, Some(&image)));
+    assert!(!menus::passes_to_panel(MouseButton::Left, None));
+}
+
+#[test]
+fn a_right_press_picks_what_a_left_press_would() {
+    let child = shape("child", &["outer"], square(0., 0., 100.), ShapeKind::Flat);
+
+    assert_eq!(
+        menus::right_press(Some(&child), &[]),
+        menus::RightPress::Item("outer".into())
+    );
+    assert_eq!(
+        menus::right_press(Some(&child), &["child".into()]),
+        menus::RightPress::Item("child".into())
+    );
+    assert_eq!(menus::right_press(None, &[]), menus::RightPress::Stage);
+}
+
+#[test]
+fn only_an_empty_unlocked_grid_or_group_shows_a_plus() {
+    let mut locked = shape("locked", &[], square(0., 0., 100.), ShapeKind::Grid);
+    locked.locked = true;
+    let shapes = [
+        shape("empty-grid", &[], square(0., 0., 100.), ShapeKind::Grid),
+        shape("full-grid", &[], square(200., 0., 100.), ShapeKind::Grid),
+        shape("empty-group", &[], square(0., 200., 100.), ShapeKind::Group),
+        shape("image", &[], square(200., 200., 100.), ShapeKind::Flat),
+        locked,
+    ];
+
+    let spots = menus::plus_spots(&shapes, |shape| shape.id != "full-grid");
+    let ids: Vec<_> = spots.iter().map(|(id, _, _)| id.as_str()).collect();
+    assert_eq!(ids, ["empty-grid", "empty-group"]);
+    assert_eq!(spots[0].2, [50., 50.]);
+    assert!(spots[1].1 == ShapeKind::Group);
+}
+
+#[test]
+fn a_strip_with_no_room_above_stays_under_the_hosts_buttons() {
+    assert_eq!(strip_top(100., 0.), 100. - STRIP_H);
+    assert_eq!(strip_top(0., 0.), 0.);
+    assert_eq!(strip_top(0., 32.), 32.);
+    assert_eq!(strip_top(STRIP_H + 4., 32.), 32.);
+    assert_eq!(strip_top(STRIP_H + 40., 32.), 40.);
+}
+
+#[test]
+fn a_blank_text_shows_its_pattern_faintly_in_design_mode() {
+    use crate::canvas::text::in_design;
+
+    assert_eq!(
+        in_design(String::new(), "%title%", true),
+        ("%title%".to_string(), true)
+    );
+    assert_eq!(
+        in_design(String::new(), "%title%", false),
+        (String::new(), false)
+    );
+    assert_eq!(
+        in_design("Song".into(), "%title%", true),
+        ("Song".to_string(), false)
+    );
+    assert_eq!(in_design(String::new(), "", true), (String::new(), false));
+}

@@ -132,7 +132,12 @@ impl OverlayPanel {
         true
     }
 
-    fn slot_control(&self, ix: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn slot_control(
+        &self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let child = self.slots[ix].clone()?;
         let role = if ix == 0 {
             "composite-slot-main"
@@ -148,6 +153,7 @@ impl OverlayPanel {
                 self.workspace.clone(),
                 move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
                 |menu, _| menu,
+                window,
                 cx,
             )
             .into_any_element(),
@@ -300,9 +306,9 @@ impl OverlayPanel {
                         }
                     }),
             )
-            .children(self.slot_control(1, cx))
-            .children(self.slot_control(0, cx));
-        let parent = composite::parent_button(rox_i18n::t!("overlay-title"), cx);
+            .children(self.slot_control(1, window, cx))
+            .children(self.slot_control(0, window, cx));
+        let parent = composite::parent_button(rox_i18n::t!("overlay-title"), window, cx);
         root.child(controls)
             .child(composite::parent_controls(level).child(parent))
     }

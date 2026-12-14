@@ -17,8 +17,8 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{
-    Anchor, Camera, CanvasItem, CanvasState, Content, Frame, ImageFit, Length, Live, Place,
-    Position, Viewport, inside, project,
+    Anchor, Camera, CanvasItem, CanvasState, Content, Frame, Length, Live, Place, Position,
+    Viewport, inside, project,
 };
 use rox_core::settings::AssetKind;
 use rox_core::settings::assets;
@@ -61,11 +61,16 @@ use rox_panel_api::windows::WorkspaceWindows;
 use rox_services::catalog::LibraryEvent;
 use rox_services::player::EqChanged;
 
+mod adding;
 mod commands;
+mod menus;
 mod place;
 mod set;
 
+pub(crate) use adding::Land;
+use adding::NewItem;
 pub(crate) use commands::*;
+pub(crate) use menus::panel_label;
 use place::place;
 
 pub const PANEL_NAME: &str = "canvas";
@@ -195,16 +200,6 @@ enum GestureKind {
     },
 }
 
-#[derive(Clone)]
-pub(crate) enum NewItem {
-    Grid,
-    Group,
-    Image(String),
-    Shader,
-    Text,
-    Target(String),
-}
-
 /// `shader` and `owner` are the dump walkers' keys everywhere: nothing else here may use them.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -216,10 +211,6 @@ pub struct CanvasConfig {
 
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<Route>,
-}
-
-pub(crate) fn is_active(id: EntityId) -> bool {
-    ACTIVE.get() == Some(id)
 }
 
 pub(crate) fn selected_empty_grid(ws: &Workspace, cx: &App) -> Option<Entity<TabPanel>> {
@@ -1546,6 +1537,14 @@ impl CanvasPanel {
     }
 
     fn selected_empty_group(&self, cx: &App) -> Option<Entity<TabPanel>> {
+        if !self.design {
+            return None;
+        }
+        self.kept_tabs(self.selected.primary()?, cx)
+    }
+
+    /// The empty tab group a grid keeps to drop onto, when it has one.
+    fn kept_tabs(&self, id: &str, cx: &App) -> Option<Entity<TabPanel>> {
         fn kept(node: &Arc<dyn PanelView>, cx: &App) -> Option<Entity<TabPanel>> {
             let view = node.view();
             if let Ok(tabs) = view.clone().downcast::<TabPanel>() {
@@ -1559,11 +1558,10 @@ impl CanvasPanel {
                 .find_map(|child| kept(child, cx))
         }
 
-        if !self.design {
-            return None;
-        }
-        let id = self.selected.primary()?;
+        kept(&self.grid_area(id)?.read(cx).items().view(), cx)
+    }
 
+    fn grid_area(&self, id: &str) -> Option<Entity<DockArea>> {
         let mut area = None;
         canvas::each_grid(
             &self.config.canvas.items,
@@ -1574,7 +1572,7 @@ impl CanvasPanel {
                 }
             },
         );
-        kept(&area?.read(cx).items().view(), cx)
+        area
     }
 
     pub(crate) fn close_object_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1693,6 +1691,12 @@ impl CanvasPanel {
         .absolute()
         .size_full();
 
+        // A host's corner buttons sit over this canvas's top edge, a row per level.
+        let level = crate::composite::level(cx.entity_id(), cx);
+        let floor = match level {
+            0 => 0.,
+            level => f32::from(crate::composite::nest_offset(level)),
+        };
         let strips = self
             .shapes
             .iter()
@@ -1700,7 +1704,7 @@ impl CanvasPanel {
             .filter_map(|shape| {
                 let lit = active && self.selected.contains(&shape.id);
                 let flush = shape.edges()[1] < STRIP_H;
-                (lit || !flush).then(|| self.strip(shape, lit, cx))
+                (lit || !flush).then(|| self.strip(shape, lit, floor, cx))
             })
             .collect::<Vec<_>>();
 
@@ -1709,10 +1713,76 @@ impl CanvasPanel {
             .map(|shape| self.resize_handles(&shape, cx))
             .unwrap_or_default();
 
+        let pluses = menus::plus_spots(&self.shapes, |shape| self.is_empty(shape, cx))
+            .into_iter()
+            .map(|(id, kind, at)| self.plus(id, kind, at, cx))
+            .collect::<Vec<_>>();
+
         pinned(div())
             .child(canvas)
+            .children(pluses)
             .children(strips)
             .children(handles)
+            .into_any_element()
+    }
+
+    fn is_empty(&self, shape: &Shape, cx: &App) -> bool {
+        match shape.kind {
+            ShapeKind::Grid => self.grid_panels(&shape.id, cx).is_empty(),
+            ShapeKind::Group => matches!(
+                self.config.canvas.find(&shape.id).map(|item| &item.content),
+                Some(Content::Group { items }) if items.is_empty()
+            ),
+            _ => false,
+        }
+    }
+
+    /// The + in the middle of an empty grid or group: a grid's picks a panel to fill it, a
+    /// group's opens Add to Canvas for what goes inside.
+    fn plus(
+        &self,
+        id: String,
+        kind: ShapeKind,
+        at: [f32; 2],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const SIZE: f32 = 32.;
+
+        div()
+            .id(SharedString::from(format!("canvas-plus-{id}")))
+            .absolute()
+            .left(px(at[0] - SIZE / 2.))
+            .top(px(at[1] - SIZE / 2.))
+            .size(px(SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(palette::bg_menu_opaque())
+            .border_1()
+            .border_color(palette::accent())
+            .hover(|d| d.bg(palette::bg_control_hover()))
+            .cursor_pointer()
+            .occlude()
+            .child(
+                gpui::svg()
+                    .path(icons::PLUS)
+                    .size(px(16.))
+                    .text_color(palette::accent()),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    match kind {
+                        ShapeKind::Grid => this.open_grid_picker(&id, event.position, window, cx),
+                        _ => {
+                            this.open_add_menu(event.position, Land::Group(id.clone()), window, cx)
+                        }
+                    }
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .into_any_element()
     }
 
@@ -1729,7 +1799,7 @@ impl CanvasPanel {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("canvas-inspector-toggle")
-                    .icon(Icon::default().path(icons::LAYERS))
+                    .icon(Icon::default().path(icons::SLIDERS))
                     .small()
                     .ghost()
                     .tooltip(rox_i18n::t!("canvas-inspector-toggle"))
@@ -1770,7 +1840,7 @@ impl CanvasPanel {
             .occlude()
             .child(
                 gpui::svg()
-                    .path(icons::LAYERS)
+                    .path(icons::SLIDERS)
                     .size(px(14.))
                     .text_color(palette::accent()),
             )
@@ -1784,12 +1854,13 @@ impl CanvasPanel {
             .into_any_element()
     }
 
-    fn strip(&self, shape: &Shape, lit: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn strip(&self, shape: &Shape, lit: bool, floor: f32, cx: &mut Context<Self>) -> AnyElement {
         let [left, top, right, _] = shape.edges();
 
-        let y = if top >= STRIP_H { top - STRIP_H } else { top };
+        let y = strip_top(top, floor);
         let accent = palette::accent();
         let chain = shape.chain();
+        let id = shape.id.clone();
 
         div()
             .id(SharedString::from(format!("canvas-strip-{}", shape.id)))
@@ -1821,6 +1892,13 @@ impl CanvasPanel {
                     cx.stop_propagation();
                     let local = local_point(event.position, this.bounds.get().origin);
                     this.pick(local, &chain, event.modifiers, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_item_menu(&id, event.position, false, window, cx);
                 }),
             )
             .into_any_element()
@@ -1919,18 +1997,26 @@ impl CanvasPanel {
             .find(|shape| inside(&shape.corners, local))
             .cloned();
 
-        if hit
-            .as_ref()
-            .is_some_and(|shape| shape.kind == ShapeKind::Grid)
-        {
+        if menus::passes_to_panel(event.button, hit.as_ref()) {
+            return;
+        }
+
+        // A canvas on a grid takes its own right presses, as it takes its left ones.
+        let nested = hit.as_ref().is_some_and(|shape| {
+            shape.kind == ShapeKind::Grid && menus::holds_canvas(&self.grid_panels(&shape.id, cx))
+        });
+        if nested {
             return;
         }
 
         cx.stop_propagation();
 
         if event.button == MouseButton::Right {
-            if hit.is_none() {
-                self.open_add_menu(event.position, Some(local), window, cx);
+            match menus::right_press(hit.as_ref(), self.selected.ids()) {
+                menus::RightPress::Item(id) => {
+                    self.open_item_menu(&id, event.position, false, window, cx)
+                }
+                menus::RightPress::Stage => self.open_stage_menu(event.position, local, window, cx),
             }
             return;
         }
@@ -2264,106 +2350,6 @@ impl CanvasPanel {
         )
     }
 
-    pub(crate) fn open_add_menu(
-        &mut self,
-        position: Point<Pixels>,
-        at: Option<[f32; 2]>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let me = cx.entity().downgrade();
-        let pick = move |what: NewItem| {
-            let me = me.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                me.update(cx, |this, cx| this.add(what.clone(), at, window, cx))
-                    .ok();
-            }
-        };
-
-        let images = image_assets();
-        let image_menu = {
-            let pick = pick.clone();
-            let me = cx.entity().downgrade();
-            PopupMenu::build(window, cx, move |mut menu, _, _| {
-                for (id, file) in images {
-                    menu = menu.item(
-                        PopupMenuItem::new(SharedString::from(file))
-                            .on_click(pick(NewItem::Image(id))),
-                    );
-                }
-
-                menu.separator().item(
-                    PopupMenuItem::new(rox_i18n::t!("canvas-add-file"))
-                        .icon(Icon::default().path(icons::FOLDER))
-                        .on_click(move |_, window, cx| {
-                            me.update(cx, |this, cx| this.add_file(at, window, cx)).ok();
-                        }),
-                )
-            })
-        };
-
-        let object_menu = crate::canvas::overlay::objects_menu(window, cx);
-
-        let renderers = target::renderer_choices(&rox_services::renderers::all());
-        let target_menu = (!renderers.is_empty()).then(|| {
-            let pick = pick.clone();
-            PopupMenu::build(window, cx, move |mut menu, _, _| {
-                for choice in renderers {
-                    menu = menu.item(
-                        PopupMenuItem::new(choice.shown())
-                            .on_click(pick(NewItem::Target(choice.owner))),
-                    );
-                }
-                menu
-            })
-        });
-
-        let (panel, tab_panel, state) = (cx.entity(), self.tab_panel.clone(), self.state.clone());
-        let head = panel_settings::MenuHead::of(self, cx);
-        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-            let menu = menu
-                .item(
-                    PopupMenuItem::new(rox_i18n::t!("canvas-add-grid"))
-                        .icon(Icon::default().path(icons::LAYOUT_GRID))
-                        .on_click(pick(NewItem::Grid)),
-                )
-                .item(
-                    PopupMenuItem::new(rox_i18n::t!("canvas-add-group"))
-                        .icon(Icon::default().path(icons::LAYERS))
-                        .on_click(pick(NewItem::Group)),
-                )
-                .item(
-                    PopupMenuItem::submenu(rox_i18n::t!("canvas-add-image"), image_menu)
-                        .icon(Icon::default().path(icons::IMAGE)),
-                )
-                .item(
-                    PopupMenuItem::new(rox_i18n::t!("canvas-add-shader"))
-                        .icon(Icon::default().path(icons::BLEND))
-                        .on_click(pick(NewItem::Shader)),
-                )
-                .item(
-                    PopupMenuItem::new(rox_i18n::t!("canvas-add-text"))
-                        .icon(Icon::default().path(icons::A_LARGE_SMALL))
-                        .on_click(pick(NewItem::Text)),
-                );
-
-            let menu = match target_menu {
-                Some(targets) => menu.item(
-                    PopupMenuItem::submenu(rox_i18n::t!("canvas-add-target"), targets)
-                        .icon(Icon::default().path(icons::MONITOR_PLAY)),
-                ),
-                None => menu,
-            };
-
-            let menu = menu.separator().item(
-                PopupMenuItem::submenu(rox_i18n::t!("canvas-add-objects"), object_menu)
-                    .icon(Icon::default().path(icons::BOOKMARK)),
-            );
-            panel_tail(menu, &panel, head, tab_panel, state, window, cx)
-        });
-        self.open_menu(position, menu, window, cx);
-    }
-
     fn open_panel_menu(
         &mut self,
         event: &MouseDownEvent,
@@ -2405,138 +2391,59 @@ impl CanvasPanel {
         cx.notify();
     }
 
+    /// Adds a new item where `land` says and selects it, and returns its id.
     fn add(
         &mut self,
         what: NewItem,
+        land: Land,
         at: Option<[f32; 2]>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<String> {
         self.menu = None;
 
-        let placed = match &what {
-            NewItem::Target(owner) => Some(owner.clone()),
-            _ => None,
-        };
-
-        let (stem, content, size) = match what {
-            NewItem::Grid => ("grid", Content::Grid { dock: empty_dock() }, None),
-            NewItem::Group => ("group", Content::Group { items: Vec::new() }, None),
-            NewItem::Image(asset) => (
-                "image",
-                Content::Image {
-                    asset,
-                    fit: ImageFit::Contain,
-                    slice: None,
-                },
-                Some([400., 300.]),
-            ),
-            NewItem::Shader => (
-                "shader",
-                Content::Shader {
-                    shader: serde_json::to_value(panel::PanelShader::default())
-                        .unwrap_or(Value::Null),
-                },
-                Some([400., 300.]),
-            ),
-            NewItem::Text => (
-                "text",
-                Content::Text {
-                    text: text::NEW_TEXT.to_string(),
-                    font: None,
-                    size: 32.,
-                    color: "text".to_string(),
-                    align: rox_canvas::Align::Center,
-                },
-                Some([480., 64.]),
-            ),
-            NewItem::Target(owner) => (
-                "target",
-                Content::Target {
-                    rests: suggests_rest(&owner),
-                    owner,
-                    width: TARGET_PIXELS[0],
-                    height: TARGET_PIXELS[1],
-                    config: Value::Null,
-                    aside: Default::default(),
-                    sizing: rox_canvas::TargetSize::Follow,
-                    scale: 100,
-                    fit: rox_canvas::ImageFit::Cover,
-                    prompt: true,
-                },
-                Some(TARGET_UNITS),
-            ),
-        };
-
-        let id = self.config.canvas.fresh_id(stem);
-        let mut item = CanvasItem {
-            id: id.clone(),
-            content,
-            ..CanvasItem::default()
-        };
-        if let Some([w, h]) = size {
-            item.place.size = [Length::Units(w), Length::Units(h)];
-        }
-
-        if let Content::Target { owner, .. } = &item.content {
-            item.name = target_choices(&rox_services::renderers::all())
-                .into_iter()
-                .find(|(choice, _)| choice == owner)
-                .map(|(_, label)| label)
-                .unwrap_or_default();
-        }
+        let name = self.name_for(&what);
+        let item = adding::made(&what, name, &self.config.canvas);
+        let id = item.id.clone();
 
         let viewport = self.viewport();
-        if let Some(at) = at {
-            let stage = Frame::stage(&self.config.canvas.stage, viewport);
-            let camera = self.config.canvas.camera;
-            let flat = edit::is_flat(&item.content);
-            if let Some(projected) = project(
-                &item,
-                &stage,
-                &camera,
-                viewport,
-                None,
-                flat,
-                &Live::default(),
-            ) {
-                let (origin, extent) = canvas::bbox(&projected.corners);
-                let shift = [
-                    at[0] - (origin[0] + extent[0] / 2.),
-                    at[1] - (origin[1] + extent[1] / 2.),
-                ];
-                item.place.position = edit::moved(
-                    &item,
-                    &stage,
-                    &camera,
-                    viewport,
-                    item.place.position,
-                    shift,
-                    flat,
-                );
-            }
-        }
-
-        let cascade = at.is_none();
-        let stage = Frame::stage(&self.config.canvas.stage, viewport).size;
+        let levels = self.levels_left();
+        let mut placed = false;
         self.change(
-            move |canvas| {
-                if cascade {
-                    item.place.position = edit::cascaded(&canvas.items, &item.place, stage);
-                }
-                canvas.items.push(item);
-            },
+            |canvas| placed = adding::put(canvas, item, &land, at, viewport, levels),
             window,
             cx,
         );
-        self.select(Some(id), window, cx);
+        if !placed {
+            return None;
+        }
+        self.select(Some(id.clone()), window, cx);
 
-        if let Some(owner) = placed {
+        if let NewItem::Target(owner) = what {
             match target::renderer_id(&owner).map(target::Readiness::of) {
                 Some(target::Readiness::Off) => self.ask_enable(&owner, true, window, cx),
                 _ => self.offer_signals(&owner, window, cx),
             }
         }
+        Some(id)
+    }
+
+    fn name_for(&self, what: &NewItem) -> String {
+        adding::name_for(
+            what,
+            |asset| {
+                image_assets()
+                    .into_iter()
+                    .find(|(id, _)| id == asset)
+                    .map(|(_, file)| file)
+            },
+            |owner| {
+                target_choices(&rox_services::renderers::all())
+                    .into_iter()
+                    .find(|(choice, _)| choice == owner)
+                    .map(|(_, label)| label)
+            },
+        )
     }
 
     pub(crate) fn ask_enable(
@@ -2668,7 +2575,7 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    fn add_file(&mut self, at: Option<[f32; 2]>, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_file(&mut self, image: menus::ImageFor, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
 
         let rx = rox_core::desktop::prompt_for_paths(
@@ -2696,9 +2603,14 @@ impl CanvasPanel {
                 .await;
 
             this.update_in(cx, |this, window, cx| {
-                match staged.and_then(assets::commit_staged) {
-                    Ok(asset) => this.add(NewItem::Image(asset.id), at, window, cx),
-                    Err(e) => {
+                match (staged.and_then(assets::commit_staged), image) {
+                    (Ok(asset), menus::ImageFor::New(land, at)) => {
+                        this.add(NewItem::Image(asset.id), land, at, window, cx);
+                    }
+                    (Ok(asset), menus::ImageFor::Swap(id)) => {
+                        this.swap_image(&id, asset.id, window, cx)
+                    }
+                    (Err(e), _) => {
                         log::warn!("canvas: adding {}: {e}", path.display());
                         Toast::new(Tone::Bad, e)
                             .title(rox_i18n::t!("canvas-add-image-failed"))
@@ -3084,6 +2996,15 @@ fn pinned<E: Styled>(element: E) -> E {
     element.absolute().top_0().left_0().size_full()
 }
 
+/// Where an item's label strip sits: above the item, or inside its top edge when there's no
+/// room above, kept under `floor`, the row a host's corner buttons take.
+fn strip_top(top: f32, floor: f32) -> f32 {
+    match top - STRIP_H >= floor {
+        true => top - STRIP_H,
+        false => top.max(floor),
+    }
+}
+
 fn local_point(position: Point<Pixels>, origin: Point<Pixels>) -> [f32; 2] {
     [
         f32::from(position.x - origin.x),
@@ -3392,6 +3313,19 @@ impl Panel for CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
+        let menu = match self.design {
+            true => {
+                let me = cx.entity().downgrade();
+                menu.item(
+                    PopupMenuItem::new(rox_i18n::t!("canvas-menu-edit-canvas"))
+                        .icon(Icon::default().path(icons::SLIDERS))
+                        .on_click(move |_, window, cx| {
+                            me.update(cx, |this, cx| this.select(None, window, cx)).ok();
+                        }),
+                )
+            }
+            false => menu,
+        };
         panel_tail(
             menu,
             &cx.entity(),

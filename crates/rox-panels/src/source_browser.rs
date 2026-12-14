@@ -2199,6 +2199,10 @@ impl PanelSettings for SourceBrowserPanel {
         cx.notify();
     }
 
+    fn default_title(&self) -> Option<SharedString> {
+        (!self.label.is_empty()).then(|| self.label.clone())
+    }
+
     fn pages(&self) -> &'static [(&'static str, &'static str)] {
         &[("Content", icons::LAYOUT_DASHBOARD)]
     }

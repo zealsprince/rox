@@ -67,6 +67,18 @@ pub(crate) const PLACEHOLDERS: &[&str] = &[
 
 pub(crate) const NEW_TEXT: &str = "%title%";
 
+/// How strongly a pattern that reads empty shows in design mode.
+pub(crate) const FAINT: f32 = 0.45;
+
+/// What a text item shows. In design mode one that reads empty, as `%title%` does with nothing
+/// playing, shows its pattern faintly, so it can be found and picked.
+pub(crate) fn in_design(rendered: String, pattern: &str, design: bool) -> (String, bool) {
+    match design && rendered.trim().is_empty() && !pattern.trim().is_empty() {
+        true => (pattern.to_string(), true),
+        false => (rendered, false),
+    }
+}
+
 pub(crate) type Values = Vec<(CanvasField, String)>;
 
 pub(crate) struct Line {

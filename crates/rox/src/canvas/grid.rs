@@ -97,6 +97,8 @@ fn watch(area: Entity<DockArea>, window: &mut Window, cx: &mut Context<CanvasPan
     let changed = cx.subscribe_in(&area, window, |this, _, event: &DockEvent, window, cx| {
         if matches!(event, DockEvent::LayoutChanged) {
             this.save_soon(window, cx);
+            // A grid that gains or loses its last panel shows or drops its +.
+            cx.notify();
         }
     });
 

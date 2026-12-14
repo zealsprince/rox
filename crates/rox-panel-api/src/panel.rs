@@ -1532,6 +1532,11 @@ pub trait PanelSettings: Panel {
         self.chrome().title.as_deref()
     }
 
+    /// The name the tab shows with no custom title, for a panel whose kind doesn't say it.
+    fn default_title(&self) -> Option<SharedString> {
+        None
+    }
+
     /// Implementations must repaint their hosting tab panel ([`refresh_tab_panel`]).
     fn set_custom_title(&mut self, title: Option<String>, cx: &mut Context<Self>);
 

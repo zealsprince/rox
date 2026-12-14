@@ -891,15 +891,31 @@ pub struct MenuHead {
 
 impl MenuHead {
     pub fn of<P: PanelSettings>(panel: &P, cx: &App) -> MenuHead {
-        let name = panel
-            .custom_title()
-            .map(str::to_owned)
-            .unwrap_or_else(|| panel::display_name(panel.panel_name()));
-
         MenuHead {
-            name: name.into(),
+            name: menu_name(
+                panel.custom_title(),
+                panel.default_title(),
+                panel.panel_name(),
+            ),
             locked: panel.locked(cx),
         }
+    }
+
+    pub fn name(&self) -> SharedString {
+        self.name.clone()
+    }
+}
+
+/// The name a panel's menu heads with: the one its tab shows.
+pub fn menu_name(
+    custom: Option<&str>,
+    default: Option<SharedString>,
+    panel_name: &str,
+) -> SharedString {
+    match (custom, default) {
+        (Some(custom), _) => SharedString::from(custom.to_owned()),
+        (None, Some(default)) => default,
+        (None, None) => panel::display_name(panel_name).into(),
     }
 }
 
@@ -938,26 +954,44 @@ pub fn rename_item_with<P: PanelSettings>(
     crate::openers::replace_item(menu, view, head.locked, tab_panel, window, cx)
 }
 
+/// The panel's own rows with no heading, no host section and no Add Panel, for a host that
+/// shows the panel under a row of its own.
+pub fn own_rows<P: PanelSettings>(
+    menu: PopupMenu,
+    panel: &Entity<P>,
+    head: MenuHead,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let menu = preset_and_rename(menu, target(panel), panel.clone().into());
+
+    let view: Arc<dyn PanelView> = Arc::new(panel.clone());
+    crate::openers::replace_item(menu, view, head.locked, tab_panel, window, cx)
+}
+
 fn rename_rows(menu: PopupMenu, name: SharedString, panel: Target, keep: AnyEntity) -> PopupMenu {
+    preset_and_rename(menu.separator().label(name), panel, keep)
+}
+
+fn preset_and_rename(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
     let (saving, kept) = (panel.clone(), keep.clone());
-    menu.separator()
-        .label(name)
-        .item(
-            PopupMenuItem::new(rox_i18n::t!("panel-save-as-preset"))
-                .icon(Icon::default().path(icons::DOWNLOAD))
-                .on_click(move |_, _, cx| {
-                    let _ = &kept;
-                    open_save_preset(saving.clone(), cx);
-                }),
-        )
-        .item(
-            PopupMenuItem::new(rox_i18n::t!("panel-rename"))
-                .icon(Icon::default().path(icons::PENCIL))
-                .on_click(move |_, _, cx| {
-                    let _ = &keep;
-                    open_rename(panel.clone(), cx);
-                }),
-        )
+    menu.item(
+        PopupMenuItem::new(rox_i18n::t!("panel-save-as-preset"))
+            .icon(Icon::default().path(icons::DOWNLOAD))
+            .on_click(move |_, _, cx| {
+                let _ = &kept;
+                open_save_preset(saving.clone(), cx);
+            }),
+    )
+    .item(
+        PopupMenuItem::new(rox_i18n::t!("panel-rename"))
+            .icon(Icon::default().path(icons::PENCIL))
+            .on_click(move |_, _, cx| {
+                let _ = &keep;
+                open_rename(panel.clone(), cx);
+            }),
+    )
 }
 
 fn open_rename(panel: Target, cx: &mut App) {
@@ -3615,6 +3649,19 @@ impl Render for PanelSettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_heads_with_the_name_its_tab_shows() {
+        let milkdrop = Some(SharedString::from("Milkdrop"));
+
+        assert_eq!(menu_name(None, milkdrop.clone(), "renderer"), "Milkdrop");
+        assert_eq!(menu_name(Some("Visuals"), milkdrop, "renderer"), "Visuals");
+        assert_eq!(
+            menu_name(None, None, "renderer"),
+            panel::display_name("renderer"),
+            "a panel whose kind names it keeps the kind's name"
+        );
+    }
 
     #[test]
     fn the_window_is_only_offered_overlays() {

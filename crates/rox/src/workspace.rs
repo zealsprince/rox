@@ -1202,10 +1202,18 @@ pub(crate) fn flyout_side(d: Div, leftward: bool) -> Div {
 /// `menu_section` in a gpui-component menu, or `first_section` while the menu is still empty.
 /// The row is a heading, so hover and the keyboard pass over it.
 pub(crate) fn popup_section(menu: PopupMenu, label: &'static str) -> PopupMenu {
+    popup_heading(menu, rox_i18n::t!(label))
+}
+
+/// [`popup_section`] over text that isn't a fixed key, such as a name.
+pub(crate) fn popup_heading(menu: PopupMenu, text: SharedString) -> PopupMenu {
     let first = menu.is_empty();
-    menu.heading(move |_, _| match first {
-        true => first_section(label),
-        false => menu_section(label),
+    menu.heading(move |_, _| {
+        let section = section_of(text.clone());
+        match first {
+            true => section.mt_0().pt_0().border_t_0(),
+            false => section,
+        }
     })
 }
 
@@ -1215,6 +1223,10 @@ pub(crate) fn first_section(label: &'static str) -> Div {
 }
 
 pub(crate) fn menu_section(label: &'static str) -> Div {
+    section_of(rox_i18n::t!(label))
+}
+
+fn section_of(text: SharedString) -> Div {
     div()
         .mt(tokens::SPACE_XS)
         .pt(tokens::SPACE_XS)
@@ -1223,7 +1235,7 @@ pub(crate) fn menu_section(label: &'static str) -> Div {
         .border_color(palette::border())
         .text_xs()
         .text_color(palette::text_muted())
-        .child(rox_i18n::t!(label))
+        .child(text)
 }
 
 impl Workspace {

@@ -271,7 +271,12 @@ impl DrawerPanel {
         true
     }
 
-    fn slot_control(&self, ix: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn slot_control(
+        &self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let child = self.slots[ix].clone()?;
         let role = if ix == 0 {
             "composite-slot-main"
@@ -287,6 +292,7 @@ impl DrawerPanel {
                 self.workspace.clone(),
                 move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
                 |menu, _| menu,
+                window,
                 cx,
             )
             .into_any_element(),
@@ -599,35 +605,38 @@ impl DrawerPanel {
                 let state = self.state.clone();
                 let workspace = self.workspace.clone();
                 let host = cx.entity_id();
-                d.child(
-                    Button::new("drawer-add")
-                        .icon(Icon::default().path(icons::PANEL_BOTTOM))
-                        .small()
-                        .ghost()
-                        .tooltip(rox_i18n::t!("drawer-add-tooltip"))
-                        .dropdown_menu(move |menu, window, cx| {
-                            let add_weak = add_weak.clone();
-                            composite::pick_items(
-                                menu,
-                                state.clone(),
-                                workspace.clone(),
-                                host,
-                                window,
-                                cx,
-                                move |panel, _, cx| {
-                                    if let Some(this) = add_weak.upgrade() {
-                                        this.update(cx, |this, cx| {
-                                            this.set_slot(1, Some(panel), cx)
-                                        });
-                                    }
-                                },
-                            )
-                        }),
-                )
+                let button = Button::new("drawer-add")
+                    .icon(Icon::default().path(icons::PANEL_BOTTOM))
+                    .small()
+                    .ghost()
+                    .dropdown_menu(move |menu, window, cx| {
+                        let add_weak = add_weak.clone();
+                        composite::pick_items(
+                            menu,
+                            state.clone(),
+                            workspace.clone(),
+                            host,
+                            window,
+                            cx,
+                            move |panel, _, cx| {
+                                if let Some(this) = add_weak.upgrade() {
+                                    this.update(cx, |this, cx| this.set_slot(1, Some(panel), cx));
+                                }
+                            },
+                        )
+                    });
+                let tip = SharedString::from(format!("drawer-add-tip-{host}"));
+                d.child(rox_panel_kit::menu_tip(
+                    tip,
+                    rox_i18n::t!("drawer-add-tooltip"),
+                    button,
+                    window,
+                    cx,
+                ))
             })
-            .children(self.slot_control(1, cx))
-            .children(self.slot_control(0, cx));
-        let parent = composite::parent_button(rox_i18n::t!("drawer-title"), cx);
+            .children(self.slot_control(1, window, cx))
+            .children(self.slot_control(0, window, cx));
+        let parent = composite::parent_button(rox_i18n::t!("drawer-title"), window, cx);
         root.child(controls)
             .child(composite::parent_controls(level).child(parent))
     }

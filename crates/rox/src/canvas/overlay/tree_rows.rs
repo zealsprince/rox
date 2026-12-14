@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, ElementId, MouseButton, SharedString, div, prelude::*, px, svg};
+use gpui::{
+    AnyElement, Context, ElementId, MouseButton, SharedString, Window, div, prelude::*, px, svg,
+};
 use rox_canvas::{CanvasItem, CanvasState, Content};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -128,7 +130,7 @@ fn tree_row(
     let toggle = |icon: &'static str, key: &str, flip: fn(&mut CanvasItem)| {
         let me = me.clone();
         let id = id.clone();
-        settings_ui::icon_button(icon, false, move |_, window, cx| {
+        let button = settings_ui::icon_button(icon, false, move |_, window, cx| {
             let id = id.clone();
             me.update(cx, |this, cx| {
                 this.change(
@@ -143,7 +145,12 @@ fn tree_row(
             })
             .ok();
         })
-        .keyed(ElementId::Name(format!("{key}:{}", item.id).into()))
+        .keyed(ElementId::Name(format!("{key}:{}", item.id).into()));
+
+        // The row picks on a press, so a toggle keeps its press to itself.
+        div()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button)
     };
 
     let row = div()
@@ -185,26 +192,20 @@ fn tree_row(
         ))
         .on_mouse_down(MouseButton::Left, {
             let id = id.clone();
-            let name = item.name.clone();
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 if event.click_count > 1 {
-                    let id = id.clone();
-                    begin_typing(
-                        this,
-                        format!("name:{id}"),
-                        name.clone(),
-                        Rc::new(move |canvas: &mut CanvasState, text: &str| {
-                            if let Some(item) = canvas.find_mut(&id) {
-                                item.name = text.trim().to_string();
-                            }
-                        }),
-                        window,
-                        cx,
-                    );
+                    this.rename(&id, window, cx);
                     return;
                 }
 
                 this.tree_pick(&id, event.modifiers, window, cx);
+            })
+        })
+        .on_mouse_down(MouseButton::Right, {
+            let id = id.clone();
+            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_item_menu(&id, event.position, true, window, cx);
             })
         })
         .on_drag(
@@ -236,7 +237,33 @@ fn kind_icon(content: &Content) -> &'static str {
         Content::Image { .. } => icons::IMAGE,
         Content::Shader { .. } => icons::BLEND,
         Content::Text { .. } => icons::A_LARGE_SMALL,
-        Content::Target { .. } => icons::APP_WINDOW,
+        Content::Target { .. } => icons::MONITOR_PLAY,
         _ => icons::SQUARE_DASHED,
+    }
+}
+
+impl CanvasPanel {
+    /// Opens the item's name for typing in its row, the inspector open to show it.
+    pub(crate) fn rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<CanvasPanel>) {
+        let Some(name) = self.config.canvas.find(id).map(|item| item.name.clone()) else {
+            return;
+        };
+        if !self.selected.contains(id) {
+            self.select(Some(id.to_string()), window, cx);
+        }
+
+        let id = id.to_string();
+        begin_typing(
+            self,
+            format!("name:{id}"),
+            name,
+            Rc::new(move |canvas: &mut CanvasState, text: &str| {
+                if let Some(item) = canvas.find_mut(&id) {
+                    item.name = text.trim().to_string();
+                }
+            }),
+            window,
+            cx,
+        );
     }
 }

@@ -206,7 +206,7 @@ impl GroupPanel {
         cx.notify();
     }
 
-    fn cell(&self, ix: usize, cx: &mut Context<Self>) -> Div {
+    fn cell(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match &self.slots[ix] {
             Some(child) => composite::menu_routed_slot(child, &self.tab_panel),
             None => {
@@ -283,6 +283,7 @@ impl GroupPanel {
                                 )
                                 .separator()
                             },
+                            window,
                             cx,
                         )),
                     )
@@ -326,7 +327,7 @@ impl GroupPanel {
         composite::clamp_to_panel(cell, &self.slots[ix], cx)
     }
 
-    fn body(&mut self, cx: &mut Context<Self>) -> Div {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let group_title = rox_i18n::t!("group-panel-title");
         composite::report_hosted(
             self.slots.iter().flatten(),
@@ -384,7 +385,11 @@ impl GroupPanel {
             let start = if ix == 0 { 0.0 } else { seams[ix - 1] };
             let end = if ix + 1 == count { 1.0 } else { seams[ix] };
             let cap = self.slots[ix].as_ref().map(|child| child.max_size(cx));
-            row = row.child(share(self.cell(ix, cx), (end - start).max(0.0), cap));
+            row = row.child(share(
+                self.cell(ix, window, cx),
+                (end - start).max(0.0),
+                cap,
+            ));
             if ix + 1 < count {
                 let line = div()
                     .flex_none()
@@ -426,6 +431,7 @@ impl GroupPanel {
         let parent = (!self.config.chrome.controls_hidden()).then(|| {
             composite::parent_controls(level).child(composite::parent_button(
                 rox_i18n::t!("group-panel-title"),
+                window,
                 cx,
             ))
         });
@@ -735,7 +741,7 @@ impl Render for GroupPanel {
         composite::lead_strip(self.strip_lead(), cx);
 
         let chrome = self.config.chrome.clone();
-        panel::themed(&chrome, || self.body(cx))
+        panel::themed(&chrome, || self.body(window, cx))
     }
 }
 

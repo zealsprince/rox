@@ -102,6 +102,23 @@ pub(crate) fn built_in_heading(menu: PopupMenu) -> PopupMenu {
 /// The rest of a picker in the Panels menu's order: Add-on Panels over Plugins and Renderers,
 /// then Saved over Presets, each heading only when something sits under it.
 pub(crate) fn add_ons_and_saved(
+    menu: PopupMenu,
+    dock: WeakEntity<DockArea>,
+    level: usize,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    let mut menu = add_ons(menu, dock.clone(), level, window, cx, on_pick.clone());
+
+    if !saved().is_empty() {
+        menu = crate::workspace::popup_section(menu, crate::workspace::SAVED_PANELS);
+    }
+    pick_submenu(menu, dock, level, window, cx, on_pick)
+}
+
+/// Add-on Panels over Plugins and Renderers, the heading only when something sits under it.
+pub(crate) fn add_ons(
     mut menu: PopupMenu,
     dock: WeakEntity<DockArea>,
     level: usize,
@@ -113,12 +130,7 @@ pub(crate) fn add_ons_and_saved(
         menu = crate::workspace::popup_section(menu, crate::workspace::ADD_ON_PANELS);
     }
     menu = plugins_submenu(menu, dock.clone(), level, window, cx, on_pick.clone());
-    menu = renderers_submenu(menu, dock.clone(), level, window, cx, on_pick.clone());
-
-    if !saved().is_empty() {
-        menu = crate::workspace::popup_section(menu, crate::workspace::SAVED_PANELS);
-    }
-    pick_submenu(menu, dock, level, window, cx, on_pick)
+    renderers_submenu(menu, dock, level, window, cx, on_pick)
 }
 
 pub(crate) fn pick_submenu(

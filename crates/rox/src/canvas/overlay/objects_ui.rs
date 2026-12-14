@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, Entity, MouseButton, SharedString, Window, anchored, deferred, div,
-    prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, MouseButton, SharedString, WeakEntity, Window, anchored,
+    deferred, div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::Input;
@@ -17,11 +17,11 @@ use crate::panels::canvas::CanvasPanel;
 // ── Objects ──
 
 pub(crate) fn objects_menu(
+    me: WeakEntity<CanvasPanel>,
     window: &mut Window,
-    cx: &mut Context<CanvasPanel>,
+    cx: &mut App,
 ) -> Entity<PopupMenu> {
     let installed = objects::all();
-    let me = cx.entity().downgrade();
 
     PopupMenu::build(window, cx, move |mut menu, _, _| {
         if installed.is_empty() {

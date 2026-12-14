@@ -221,6 +221,44 @@ fn placeholder_tip(
         })
 }
 
+/// The tooltip of a button that opens a menu. With the pointer resting on the button, gpui shows
+/// the tip again over the menu the press just opened, so after a press the tip waits until the
+/// pointer has left the button.
+pub fn menu_tip(
+    id: impl Into<ElementId>,
+    tip: impl Into<SharedString>,
+    trigger: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let pressed = window.use_keyed_state(id.clone(), cx, |_, _| false);
+    let held = *pressed.read(cx);
+    let tip: SharedString = tip.into();
+    let (press, leave) = (pressed.clone(), pressed);
+
+    div()
+        .id(id)
+        .capture_any_mouse_down(move |_, _, cx| {
+            press.update(cx, |pressed, cx| {
+                *pressed = true;
+                cx.notify();
+            });
+        })
+        .on_hover(move |hovered, _, cx| {
+            if !*hovered {
+                leave.update(cx, |pressed, cx| {
+                    *pressed = false;
+                    cx.notify();
+                });
+            }
+        })
+        .when(!held, |d| {
+            d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(trigger)
+}
+
 pub fn title_text(custom: Option<&str>, default: impl Into<SharedString>) -> SharedString {
     match custom {
         Some(name) => SharedString::from(name.to_owned()),

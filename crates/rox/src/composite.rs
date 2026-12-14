@@ -552,9 +552,20 @@ pub fn host_items(
     else {
         return menu;
     };
+    let label = host.label.clone();
+    host_rows(menu.separator().label(label), child, cx)
+}
+
+fn host_rows(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMenu {
+    let Some(host) = cx
+        .try_global::<Hosts>()
+        .and_then(|hosts| hosts.0.get(&child))
+    else {
+        return menu;
+    };
     let (label, open, locked) = (host.label.clone(), host.open.clone(), host.locked);
 
-    let menu = menu.separator().label(label.clone()).item(
+    let menu = menu.item(
         PopupMenuItem::new(rox_i18n::t!(
             "composite-host-settings",
             host = label.to_string()
@@ -578,10 +589,46 @@ pub fn host_items(
     )
 }
 
+/// The host's rows of a hosted panel's menu under one row named for the host, or the menu as it
+/// was when nothing hosts `child`.
+pub fn host_submenu(
+    menu: PopupMenu,
+    child: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let Some(label) = cx
+        .try_global::<Hosts>()
+        .and_then(|hosts| hosts.0.get(&child))
+        .map(|host| host.label.clone())
+    else {
+        return menu;
+    };
+
+    let rows = PopupMenu::build(window, cx, move |menu, _, cx| host_rows(menu, child, cx));
+    menu.item(
+        PopupMenuItem::submenu(label, rows).icon(Icon::default().path(icons::LAYOUT_DASHBOARD)),
+    )
+}
+
 /// Replace in a panel's own section: swaps the panel for a pick, in its slot or at its tab.
 /// Built while the panel is leased for its own menu, so nothing here may read it.
 pub fn replace_item(
     menu: PopupMenu,
+    panel: Arc<dyn PanelView>,
+    locked: bool,
+    tab_panel: Option<WeakEntity<TabPanel>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let label = rox_i18n::t!("composite-replace");
+    replace_item_as(menu, label, panel, locked, tab_panel, window, cx)
+}
+
+/// [`replace_item`] under a row named for where it sits.
+pub fn replace_item_as(
+    menu: PopupMenu,
+    label: SharedString,
     panel: Arc<dyn PanelView>,
     locked: bool,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -652,10 +699,7 @@ pub fn replace_item(
             on_pick.clone(),
         )
     });
-    menu.item(
-        PopupMenuItem::submenu(rox_i18n::t!("composite-replace"), picker)
-            .icon(Icon::default().path(icons::REFRESH_CW)),
-    )
+    menu.item(PopupMenuItem::submenu(label, picker).icon(Icon::default().path(icons::REFRESH_CW)))
 }
 
 /// Every panel inside `panel`, down through its arrangements and a canvas's grids.
@@ -881,6 +925,24 @@ pub fn pick_items_at(
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     let dock = workspace.upgrade().map(|ws| ws.read(cx).dock().downgrade());
+    menu = built_in_items(menu, state, workspace, level, window, cx, on_pick.clone());
+
+    if let Some(dock) = dock {
+        menu = crate::panel_presets::add_ons_and_saved(menu, dock, level, window, cx, on_pick);
+    }
+    menu
+}
+
+/// A picker's Built-in Panels section, heading and all.
+pub fn built_in_items(
+    mut menu: PopupMenu,
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    level: usize,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
     menu = crate::panel_presets::built_in_heading(menu);
     for section in catalog::menu_sections() {
         let disabled = catalog::is_arrangement(section) && !nests_at(level);
@@ -925,10 +987,6 @@ pub fn pick_items_at(
                 );
             }
         }
-    }
-
-    if let Some(dock) = dock {
-        menu = crate::panel_presets::add_ons_and_saved(menu, dock, level, window, cx, on_pick);
     }
     menu
 }
@@ -1048,14 +1106,15 @@ pub fn parent_controls(level: usize) -> Div {
 
 pub fn parent_button<P: Panel>(
     tooltip: impl Into<SharedString>,
+    window: &mut Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement {
     let weak = cx.entity().downgrade();
-    Button::new("composite-parent")
+    let tip = SharedString::from(format!("composite-parent-tip-{}", cx.entity_id()));
+    let button = Button::new("composite-parent")
         .icon(Icon::default().path(icons::LAYOUT_DASHBOARD))
         .small()
         .ghost()
-        .tooltip(tooltip)
         .dropdown_menu(move |menu, window, cx| {
             let Some(this) = weak.upgrade() else {
                 return menu;
@@ -1063,7 +1122,8 @@ pub fn parent_button<P: Panel>(
             let id = this.entity_id();
             let _hosted = hosts(id, cx).then(|| rox_panel_api::panel::HostedMenu::enter(id));
             this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx))
-        })
+        });
+    rox_panel_kit::menu_tip(tip, tooltip, button, window, cx)
 }
 
 fn child_name(child: &Arc<dyn PanelView>, cx: &App) -> String {
@@ -1082,86 +1142,91 @@ pub fn slot_button<P: Hosting>(
     workspace: WeakEntity<Workspace>,
     replace: impl Fn(&mut P, Arc<dyn PanelView>, &mut Context<P>) + Clone + 'static,
     extend: impl Fn(PopupMenu, WeakEntity<P>) -> PopupMenu + Clone + 'static,
+    window: &mut Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement {
     let weak = cx.entity().downgrade();
+    let tip = SharedString::from(format!("{}-tip-{}-{}", id.0, id.1, cx.entity_id()));
     let name = child_name(&child, cx);
     let label: SharedString = match role {
         Some(role) => rox_i18n::t!(role, panel = name).to_string().into(),
         None => name.into(),
     };
     let icon = catalog::def_for(child.panel_name(cx)).map_or(icons::MENU, |def| def.icon);
-    Button::new(id)
+    let button = Button::new(id)
         .icon(Icon::default().path(icon))
         .small()
         .ghost()
-        .tooltip(label.clone())
-        .dropdown_menu(move |menu, window, cx| {
-            let menu = extend(menu.label(label.clone()), weak.clone());
-            let pick_weak = weak.clone();
-            let replace = replace.clone();
-            let locked = child.locked(cx);
-            let host = weak.entity_id();
-            let submenu = PopupMenu::build(window, cx, {
-                let state = state.clone();
-                let workspace = workspace.clone();
-                move |menu, window, cx| {
-                    pick_items(
-                        menu,
-                        state,
-                        workspace,
-                        host,
-                        window,
-                        cx,
-                        move |panel, _, cx| {
-                            if let Some(this) = pick_weak.upgrade() {
-                                this.update(cx, |this, cx| replace(this, panel, cx));
-                            }
-                        },
+        .dropdown_menu({
+            let label = label.clone();
+            move |menu, window, cx| {
+                let menu = extend(menu.label(label.clone()), weak.clone());
+                let pick_weak = weak.clone();
+                let replace = replace.clone();
+                let locked = child.locked(cx);
+                let host = weak.entity_id();
+                let submenu = PopupMenu::build(window, cx, {
+                    let state = state.clone();
+                    let workspace = workspace.clone();
+                    move |menu, window, cx| {
+                        pick_items(
+                            menu,
+                            state,
+                            workspace,
+                            host,
+                            window,
+                            cx,
+                            move |panel, _, cx| {
+                                if let Some(this) = pick_weak.upgrade() {
+                                    this.update(cx, |this, cx| replace(this, panel, cx));
+                                }
+                            },
+                        )
+                    }
+                });
+                let settings_child = child.clone();
+                let removed = child.view().entity_id();
+                let remove_weak = weak.clone();
+                let menu = if locked {
+                    menu
+                } else {
+                    menu.item(
+                        PopupMenuItem::submenu(rox_i18n::t!("composite-replace"), submenu)
+                            .icon(Icon::default().path(icons::REFRESH_CW)),
                     )
+                };
+                let menu = menu.item(
+                    PopupMenuItem::new(rox_i18n::t!("panel-settings"))
+                        .icon(Icon::default().path(icons::SETTINGS))
+                        .on_click(move |_, _, cx| {
+                            panel_settings::open_for_view(&settings_child, cx);
+                        }),
+                );
+                if locked {
+                    return menu;
                 }
-            });
-            let settings_child = child.clone();
-            let removed = child.view().entity_id();
-            let remove_weak = weak.clone();
-            let menu = if locked {
-                menu
-            } else {
                 menu.item(
-                    PopupMenuItem::submenu(rox_i18n::t!("composite-replace"), submenu)
-                        .icon(Icon::default().path(icons::REFRESH_CW)),
+                    PopupMenuItem::new(rox_i18n::t!("composite-remove"))
+                        .icon(Icon::default().path(icons::CLOSE))
+                        .on_click(move |_, window, cx| {
+                            if let Some(this) = remove_weak.upgrade() {
+                                let dock = dock_of(&this, cx);
+                                let keep = this.read(cx).focus_handle(cx);
+                                leave(
+                                    &this,
+                                    removed,
+                                    Leaving::Closed,
+                                    dock,
+                                    Some(keep),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
                 )
-            };
-            let menu = menu.item(
-                PopupMenuItem::new(rox_i18n::t!("panel-settings"))
-                    .icon(Icon::default().path(icons::SETTINGS))
-                    .on_click(move |_, _, cx| {
-                        panel_settings::open_for_view(&settings_child, cx);
-                    }),
-            );
-            if locked {
-                return menu;
             }
-            menu.item(
-                PopupMenuItem::new(rox_i18n::t!("composite-remove"))
-                    .icon(Icon::default().path(icons::CLOSE))
-                    .on_click(move |_, window, cx| {
-                        if let Some(this) = remove_weak.upgrade() {
-                            let dock = dock_of(&this, cx);
-                            let keep = this.read(cx).focus_handle(cx);
-                            leave(
-                                &this,
-                                removed,
-                                Leaving::Closed,
-                                dock,
-                                Some(keep),
-                                window,
-                                cx,
-                            );
-                        }
-                    }),
-            )
-        })
+        });
+    rox_panel_kit::menu_tip(tip, label, button, window, cx)
 }
 
 #[derive(Clone, Default)]

@@ -1,8 +1,28 @@
 use super::*;
 
+thread_local! {
+    static GRID_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Held while a canvas builds the menu of a panel on one of its grids. That panel gets its
+/// neighbours through the canvas's Add Tab and Add to Canvas, which name and place the grid.
+pub(crate) struct GridMenu(bool);
+
+impl GridMenu {
+    pub(crate) fn enter() -> GridMenu {
+        GridMenu(GRID_MENU.replace(true))
+    }
+}
+
+impl Drop for GridMenu {
+    fn drop(&mut self) {
+        GRID_MENU.set(self.0);
+    }
+}
+
 pub(crate) fn add_panel_submenu(
     menu: PopupMenu,
-    owner: EntityId,
+    _owner: EntityId,
     tab_panel: Option<WeakEntity<TabPanel>>,
     window: &mut Window,
     cx: &mut App,
@@ -10,6 +30,12 @@ pub(crate) fn add_panel_submenu(
     let Some(tabs) = tab_panel else {
         return menu;
     };
+
+    // Asked through a flag, since a tab group builds its menu mid-update and can't be read here.
+    if GRID_MENU.get() {
+        return menu;
+    }
+
     let handle = window.window_handle();
     let Some(entity) = cx
         .default_global::<WorkspaceWindows>()
@@ -24,16 +50,8 @@ pub(crate) fn add_panel_submenu(
     let workspace = entity.downgrade();
     let submenu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
         let tabs_for_pick = tabs.clone();
-        let workspace_for_pick = workspace.clone();
         let add_picked = move |panel, window: &mut Window, cx: &mut App| {
-            add_beside(
-                &workspace_for_pick,
-                owner,
-                &tabs_for_pick,
-                panel,
-                window,
-                cx,
-            );
+            add_beside(&tabs_for_pick, panel, window, cx);
         };
 
         menu = panel_presets::built_in_heading(menu);
@@ -41,7 +59,7 @@ pub(crate) fn add_panel_submenu(
             match section.group {
                 None => {
                     for def in section.panels {
-                        menu = add_panel_item(menu, def, workspace.clone(), owner, tabs.clone());
+                        menu = add_panel_item(menu, def, workspace.clone(), tabs.clone());
                     }
                 }
                 Some((label, icon)) => {
@@ -54,13 +72,7 @@ pub(crate) fn add_panel_submenu(
                         cx,
                         move |mut menu, _, _| {
                             for def in section.panels {
-                                menu = add_panel_item(
-                                    menu,
-                                    def,
-                                    workspace.clone(),
-                                    owner,
-                                    tabs.clone(),
-                                );
+                                menu = add_panel_item(menu, def, workspace.clone(), tabs.clone());
                             }
                             menu
                         },
@@ -187,7 +199,6 @@ fn add_panel_item(
     menu: PopupMenu,
     def: &'static PanelDef,
     workspace: WeakEntity<Workspace>,
-    owner: EntityId,
     tabs: WeakEntity<TabPanel>,
 ) -> PopupMenu {
     let item = if catalog::supports_signals(def) {
@@ -217,28 +228,20 @@ fn add_panel_item(
                 };
                 let state = ws.read(cx).state.clone();
                 let panel = (def.build)(&state, workspace.clone(), window, cx);
-                add_beside(&workspace, owner, &tabs, panel, window, cx);
+                add_beside(&tabs, panel, window, cx);
             }),
     )
 }
 
-/// Only the active canvas's own menu fills its picked empty grid. Any other panel's adds beside it.
+/// A canvas puts a panel on its stage through its own Add to Canvas, so Add Panel always adds
+/// beside, as a tab.
 fn add_beside(
-    workspace: &WeakEntity<Workspace>,
-    owner: EntityId,
     tabs: &WeakEntity<TabPanel>,
     panel: Arc<dyn PanelView>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let panel = match workspace.upgrade() {
-        Some(ws) if crate::panels::canvas::is_active(owner) => {
-            ws.update(cx, |ws, cx| ws.add_to_selected_grid(panel, window, cx))
-        }
-        _ => Some(panel),
-    };
-
-    if let (Some(panel), Some(tabs)) = (panel, tabs.upgrade()) {
+    if let Some(tabs) = tabs.upgrade() {
         tabs.update(cx, |tabs, cx| tabs.add_panel(panel, window, cx));
     }
 }

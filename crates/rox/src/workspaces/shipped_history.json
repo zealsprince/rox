@@ -530,6 +530,23 @@
           "c83d0b053861a553be7653a316f4d3912b50ad501453c80ce76a45e94124962d"
         ]
       ]
+    },
+    {
+      "print": "4fc4a480b63f2fc9ccd0cb9ddf771c39485971c8f4535e9971028febbb07472d",
+      "layouts": [
+        [
+          "Default",
+          "7f8a542436d725c9b9ff9fe424d4893d322a0248790c3adce17574f05afcc0bb"
+        ],
+        [
+          "Default Mini",
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
+        ],
+        [
+          "Cinema",
+          "cab086497b0477e89a69cee6b35636c6352ef6c8674fd72b11481a93fd2462f7"
+        ]
+      ]
     }
   ],
   "CaTRoX": [

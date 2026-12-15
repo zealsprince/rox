@@ -1718,11 +1718,10 @@
                                                 ],
                                                 "size": [
                                                   {
-                                                    "stage": 0.22246094
+                                                    "stage": 1
                                                   },
                                                   {
-                                                    "stage": 0.0,
-                                                    "units": 570.078
+                                                    "stage": 0.5
                                                   }
                                                 ],
                                                 "linked": true,

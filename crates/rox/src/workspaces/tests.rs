@@ -568,6 +568,16 @@ fn the_shipped_cinema_plays_milkdrop_on_a_canvas_under_one_line_of_lyrics() {
         Some(1.),
         "the box hugs a square cover"
     );
+
+    // Half the stage's height, unless the stage is narrower than that.
+    for (stage, side) in [
+        ([1270., 1090.], 545.),
+        ([2560., 1088.], 544.),
+        ([400., 1000.], 400.),
+    ] {
+        assert_eq!(cover.place.size_in(stage), [side, side], "{stage:?}");
+    }
+
     assert_eq!(info["source"], "playing");
     assert_eq!(info["align"], "center");
     assert_eq!(info["theme"]["surface_opacity"], 0.0);

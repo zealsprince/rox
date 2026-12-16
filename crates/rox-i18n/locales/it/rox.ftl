@@ -1485,12 +1485,19 @@ settings-integrations-subsonic-sync-at-launch = Sincronizza all'avvio
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } è anche { $other }; solo una delle due scatterà
+settings-keymap-drag-cancel = Annulla un trascinamento
+    .description = Il pannello resta dov'era, senza spostare nulla
+settings-keymap-drag-panel = Sposta un pannello
+    .description = Con la modalità progettazione attiva, premi ovunque in un pannello e trascinalo in un nuovo punto
+settings-keymap-drag-tab = Sposta una scheda
+    .description = Con la modalità progettazione attiva, trascina un pannello dalla sua scheda
 settings-keymap-not-bound = Non assegnata
 settings-keymap-recording = Premi i tasti
 settings-keymap-restore = Ripristina
 settings-keymap-restore-all = Ripristina ogni combinazione
     .description = Rimetti ogni comando sui tasti con cui arriva, compresi quelli per cui questa build non ha più una riga
 settings-keymap-section-defaults = Predefiniti
+settings-keymap-section-dragging = Trascinare i pannelli
 settings-keymap-undo = Annulla
 settings-keymap-undo-last = Annulla l'ultimo ripristino
     .description = Riporta indietro le combinazioni che l'ultimo ripristino ha buttato via, una riga o tutte

@@ -195,6 +195,8 @@ pub struct Settings {
     pub volume_boost: bool,
     pub design_mode: bool,
     pub resize_lock: bool,
+    /// Set by the first panel drop. The design hint shows until then.
+    pub panel_dragged: bool,
     pub check_updates: bool,
     pub prerelease_updates: bool,
     pub download_updates: bool,
@@ -1694,6 +1696,7 @@ impl Default for Settings {
             volume_boost: false,
             design_mode: true,
             resize_lock: false,
+            panel_dragged: false,
             check_updates: true,
             addons_origin: String::new(),
             prerelease_updates: false,

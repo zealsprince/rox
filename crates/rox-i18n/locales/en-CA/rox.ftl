@@ -1519,12 +1519,19 @@ settings-integrations-subsonic-sync-at-launch = Sync at Launch
 ## Settings: keymap
 
 settings-keymap-clash = { $chord } is also { $other }; only one of them will fire
+settings-keymap-drag-cancel = Cancel a Drag
+    .description = The panel stays where it was, with nothing moved
+settings-keymap-drag-panel = Move a Panel
+    .description = With Design Mode on, press anywhere in a panel and drag it to a new place
+settings-keymap-drag-tab = Move a Tab
+    .description = With Design Mode on, drag a panel by its tab
 settings-keymap-not-bound = Not bound
 settings-keymap-recording = Press the keys
 settings-keymap-restore = Restore
 settings-keymap-restore-all = Restore Every Chord
     .description = Put every command back on the keys it ships with, including any this build no longer has a row for
 settings-keymap-section-defaults = Defaults
+settings-keymap-section-dragging = Dragging Panels
 settings-keymap-undo = Undo
 settings-keymap-undo-last = Undo the Last Reset
     .description = Bring back the chords the last reset threw out, row or all

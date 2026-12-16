@@ -1709,10 +1709,27 @@ fn fixed() -> Vec<KeyBinding> {
         crate::console_window::bindings(),
         rox_panel_api::panel_settings::bindings(),
         rox_panel_api::order::bindings(),
+        clipboard_keys(),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// Ctrl+Insert copies and Shift+Insert pastes beside the letter chords, as Windows and the Linux
+/// toolkits do. A Mac keyboard has no Insert key.
+fn clipboard_keys() -> Vec<KeyBinding> {
+    if cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+
+    use gpui_component::input::{Copy, Paste};
+
+    vec![
+        KeyBinding::new("ctrl-insert", Copy, Some("Input")),
+        KeyBinding::new("shift-insert", Paste, Some("Input")),
+        KeyBinding::new("ctrl-insert", Copy, Some("TextView")),
+    ]
 }
 
 pub fn init(cx: &mut App) {
@@ -2063,6 +2080,50 @@ mod tests {
                 bindings.is_empty(),
                 "a plain window, like the tag editor, gets no panel restore"
             );
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[gpui::test]
+    fn insert_chords_copy_and_paste_where_the_letter_chords_do(cx: &mut TestAppContext) {
+        use gpui_component::input::{Copy, Paste};
+
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&BTreeMap::new(), cx);
+
+            let cases: [(&str, &str, &dyn Action); 5] = [
+                ("Workspace Input", "ctrl-insert", &Copy),
+                ("Workspace Input", "shift-insert", &Paste),
+                ("Workspace SearchInput Input", "shift-insert", &Paste),
+                ("Workspace TextView", "ctrl-insert", &Copy),
+                ("Console", "ctrl-insert", &crate::console_window::Copy),
+            ];
+            for (path, chord, wants) in cases {
+                let stroke = Keystroke::parse(chord).unwrap();
+                let stack: Vec<KeyContext> = path
+                    .split(' ')
+                    .map(|context| KeyContext::parse(context).unwrap())
+                    .collect();
+                let (bindings, _) = cx
+                    .key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &stack);
+
+                let first = bindings.first().expect("the chord is bound");
+                assert!(
+                    first.action().partial_eq(wants),
+                    "{path}: {chord} reached the wrong action"
+                );
+            }
+
+            let stroke = Keystroke::parse("shift-insert").unwrap();
+            let stack = [KeyContext::parse("Workspace").unwrap()];
+            let (bindings, _) = cx
+                .key_bindings()
+                .borrow()
+                .bindings_for_input(std::slice::from_ref(&stroke), &stack);
+            assert!(bindings.is_empty(), "outside a field the chord stays free");
         });
     }
 

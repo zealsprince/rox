@@ -25,6 +25,13 @@ impl SettingsWindow {
         }
         page.section(Section::new(
             q,
+            icons::MOVE_HORIZONTAL,
+            rox_i18n::t!("settings-keymap-section-dragging"),
+            None,
+            drag_rows,
+        ))
+        .section(Section::new(
+            q,
             icons::REFRESH_CW,
             rox_i18n::t!("settings-keymap-section-defaults"),
             None,
@@ -254,4 +261,39 @@ impl SettingsWindow {
             });
         })
     }
+}
+
+/// The dock's drags sit on fixed buttons, so these rows only show them.
+fn drag_rows(rows: Rows<'_>) -> Rows<'_> {
+    let keys = |labels: Vec<SharedString>| {
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .children(labels.into_iter().map(kbd))
+    };
+
+    let alt_click = SharedString::from(format!(
+        "{}+{}",
+        rox_i18n::t!("keymap-mod-alt"),
+        rox_i18n::t!("welcome-key-left-click")
+    ));
+
+    rows.keyed(
+        "settings-keymap-drag-panel",
+        &["drag", "move", "panel", "alt", "middle", "mouse", "design"],
+        keys(vec![rox_i18n::t!("welcome-key-middle-mouse"), alt_click]),
+    )
+    .keyed(
+        "settings-keymap-drag-tab",
+        &["drag", "move", "tab", "mouse", "design"],
+        keys(vec![rox_i18n::t!("welcome-key-left-click")]),
+    )
+    .keyed(
+        "settings-keymap-drag-cancel",
+        &["drag", "cancel", "escape", "esc"],
+        keys(vec![rox_i18n::t!("keymap-key-esc")]),
+    )
 }

@@ -1475,12 +1475,19 @@ settings-integrations-subsonic-sync-at-launch = Beim Start abgleichen
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } ist auch { $other }; nur eines von beiden löst aus
+settings-keymap-drag-cancel = Ziehen abbrechen
+    .description = Das Panel bleibt, wo es war, und nichts wird verschoben
+settings-keymap-drag-panel = Panel verschieben
+    .description = Bei eingeschaltetem Entwurfsmodus irgendwo in ein Panel drücken und es an eine neue Stelle ziehen
+settings-keymap-drag-tab = Reiter verschieben
+    .description = Ein Panel bei eingeschaltetem Entwurfsmodus an seinem Reiter ziehen
 settings-keymap-not-bound = Nicht belegt
 settings-keymap-recording = Drücke die Tasten
 settings-keymap-restore = Wiederherstellen
 settings-keymap-restore-all = Alle Kürzel wiederherstellen
     .description = Jeden Befehl auf die Tasten zurücksetzen, mit denen er ausgeliefert wird, auch die, für die dieser Build keine Zeile mehr hat
 settings-keymap-section-defaults = Standards
+settings-keymap-section-dragging = Panels ziehen
 settings-keymap-undo = Rückgängig
 settings-keymap-undo-last = Letztes Zurücksetzen rückgängig machen
     .description = Die Kürzel zurückholen, die das letzte Zurücksetzen verworfen hat, Zeile oder alle

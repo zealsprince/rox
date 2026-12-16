@@ -1,6 +1,61 @@
 use super::*;
 
+use rox_core::settings::declared;
+use rox_panel_kit::ui::{Seg, kbd_line};
+
 impl Workspace {
+    /// How to move a panel, floated at the foot of the dock while design mode is on, until the
+    /// first panel drop anywhere. Nothing in it takes a hitbox, so a press there still lands on
+    /// the panel beneath.
+    pub(super) fn design_hint(&self, dock_empty: bool, cx: &App) -> Option<AnyElement> {
+        let dragging = rox_dock::panel_drag_in_flight(cx);
+        if !design_hint_shows(
+            settings::design_mode(),
+            settings::panel_dragged(),
+            dragging,
+            dock_empty,
+        ) {
+            return None;
+        }
+
+        let hint = kbd_line([
+            Seg::Text(rox_i18n::t!("welcome-rearrange-before")),
+            Seg::Key(rox_i18n::t!("welcome-key-middle-mouse")),
+            Seg::Text(rox_i18n::t!("welcome-or")),
+            Seg::Key(rox_i18n::t!("keymap-mod-alt")),
+            Seg::Text("+".into()),
+            Seg::Key(rox_i18n::t!("welcome-key-left-click")),
+            Seg::Text(rox_i18n::t!("welcome-rearrange-after")),
+        ])
+        .justify_center();
+
+        let pill = div()
+            .mx(tokens::SPACE_MD)
+            .px(tokens::SPACE_MD)
+            .py(tokens::SPACE_XS)
+            .bg(palette::bg_menu())
+            .border_1()
+            .border_color(palette::border())
+            .rounded(tokens::RADIUS)
+            .shadow_md()
+            .text_xs()
+            .child(hint);
+
+        Some(
+            overlay_phase(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(tokens::SPACE_MD)
+                    .flex()
+                    .justify_center()
+                    .child(pill),
+            )
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn empty_hint(&mut self, cx: &mut Context<Self>) -> Div {
         div()
             .absolute()
@@ -283,4 +338,39 @@ fn launcher_tile(
                     .text_color(palette::text_faint()),
             )
         })
+}
+
+/// Hidden for good once `panel_dragged` is saved, and for the length of a drag before that.
+fn design_hint_shows(design: bool, dragged: bool, dragging: bool, dock_empty: bool) -> bool {
+    design && !dragged && !dragging && !dock_empty
+}
+
+/// The hook behind `rox_dock::on_panel_dropped`: the first drop saves the setting.
+pub(super) fn panel_dropped(cx: &mut App) {
+    if !settings::panel_dragged() {
+        declared::PANEL_DRAGGED.set(true, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::design_hint_shows;
+
+    #[test]
+    fn the_design_hint_stays_gone_once_a_panel_has_dropped() {
+        assert!(design_hint_shows(true, false, false, false));
+        assert!(!design_hint_shows(true, false, true, false), "mid-drag");
+        assert!(
+            !design_hint_shows(false, false, false, false),
+            "design mode off"
+        );
+        assert!(
+            !design_hint_shows(true, false, false, true),
+            "the launcher has the dock"
+        );
+
+        for design in [true, false] {
+            assert!(!design_hint_shows(design, true, false, false), "saved");
+        }
+    }
 }

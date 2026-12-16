@@ -57,6 +57,19 @@ nothing drops in, and `can_close_panel` refuses every close. A panel's own menu 
 its Add Panel flyout, Save As Preset, Rename, Replace, Duplicate, Pop Out and Close, and a
 container hides the controls it floats over its slots.
 
+While it's on, a hint floats at the foot of the dock with the welcome tour's words: drag a
+tab, or hold the middle button or Alt and the left button anywhere in a panel, to move it
+(`Workspace::design_hint`, `workspace/launcher.rs`). Nothing in it takes a hitbox, so a
+press on it lands on the panel beneath. It hides while a panel drag is in flight
+(`rox_dock::panel_drag_in_flight`). The first drop that moves a panel, in any window, runs
+the app's `rox_dock::on_panel_dropped` hook, which saves `panel_dragged` (a declared setting
+with no row). Once that's set, no window shows the hint again. A fresh install and a
+settings file without the key both start unset. An empty window has its own launcher, so it
+shows none. The Keymap page lists the same drags
+under Dragging Panels, with Escape to cancel one (`drag_rows`,
+`settings/window/keymap_page.rs`). They're fixed in the dock, so the rows show them and
+can't rebind them.
+
 The menubar's Panels menu only shows while it's on, since every row in it but the first
 puts a panel into the layout. It comes last, after Workspace, on the in-window bar, in
 the menu panel and on the macOS bar (`MENUS`, `bar_menus` and `menu_shows` in
@@ -240,6 +253,12 @@ pub struct PanelChrome {
 }
 ```
 
+A cap sizes the panel's own content. A tab group takes the most permissive cap of its
+tabs, so a capped panel tabbed with an uncapped one leaves the group free. With two or
+more tabs the strip draws above the content, and a capped group adds the strip's height
+to its cap (`TabPanel::max_size`, which measures the strip at paint). Otherwise two capped
+panels in one group would give the strip all of the cap, with no seam drag able to open it.
+
 Panel-specific fields go on the panel's own struct beside the flattened chrome, so a
 spectrum's bands or a grid's tile size end up next to the rename and theme in one flat
 JSON object. `dump` writes `to_value(config)` into the leaf node; restore reads it back
@@ -300,6 +319,11 @@ A key binds to a layout the same way, by hand in the keymap file:
 `"switch_layout:Cinema": ["ctrl-alt-c"]`, and to a view as `"show_view:Lyrics": ["ctrl-alt-l"]`. The Keymap page lists only the commands that take
 no argument, so it neither shows nor checks clashes for these, and its Reset All clears
 them with the rest.
+
+Text fields copy on Ctrl+Insert and paste on Shift+Insert beside Ctrl+C and Ctrl+V, on
+Windows and Linux (`keymap::clipboard_keys`, in the fixed layer under the commands). They
+bind in `Input`, the read-only `TextView` and the console's `Console`, so a command never
+sees them. A Mac keyboard has no Insert key, so macOS binds none.
 
 A panel that sorts implements `Ordered` (`crates/rox-panel-api/src/order.rs`) and owns an
 `OrderControl`. Its config holds an `Order`, written when it isn't base order, and

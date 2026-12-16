@@ -416,6 +416,21 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+/// No row: only a panel drop sets it.
+pub static PANEL_DRAGGED: Toggle<Settings> = Toggle {
+    name: "panel_dragged",
+    label: "",
+    search: &[],
+    shape: (),
+    get: |s| s.panel_dragged,
+    put: |s, on| s.panel_dragged = on,
+    live: Live::Own(AtomicBool::new(false)),
+    // Every window, so the hint goes from each workspace at once.
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
@@ -432,6 +447,7 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &VOLUME_BOOST,
     &DESIGN_MODE,
     &RESIZE_LOCK,
+    &PANEL_DRAGGED,
 ];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {

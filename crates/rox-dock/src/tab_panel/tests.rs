@@ -1272,3 +1272,109 @@ fn a_popped_out_tab_leaves_the_strip(cx: &mut gpui::TestAppContext) {
         })
         .unwrap();
 }
+
+struct Capped(FocusHandle, Option<f32>);
+
+impl EventEmitter<PanelEvent> for Capped {}
+
+impl Focusable for Capped {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.0.clone()
+    }
+}
+
+impl Render for Capped {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl Panel for Capped {
+    fn panel_name(&self) -> &'static str {
+        "Capped"
+    }
+
+    fn max_size(&self, _: &App) -> Size<Pixels> {
+        let height = self.1.map_or(Pixels::MAX, px);
+        size(Pixels::MAX, height)
+    }
+}
+
+#[gpui::test]
+fn a_capped_tab_group_makes_room_for_its_strip(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Host);
+    window
+        .update(cx, |_, window, cx| {
+            let area = cx.new(|cx| DockArea::new("caps", None, window, cx));
+            let weak = area.downgrade();
+            let group = |caps: &[Option<f32>], window: &mut Window, cx: &mut App| {
+                let panels = caps
+                    .iter()
+                    .map(|cap| Arc::new(cx.new(|cx| Capped(cx.focus_handle(), *cap))) as _)
+                    .collect();
+                let DockItem::Tabs { view, .. } = DockItem::tabs(panels, &weak, window, cx) else {
+                    unreachable!();
+                };
+                view.read(cx).strip.set(px(30.));
+                view
+            };
+            let height = |group: &Entity<TabPanel>, cx: &App| group.read(cx).max_size(cx).height;
+
+            // Foobar's Track Info row with a duplicate tabbed in, which no drag could open past 40.
+            let two = group(&[Some(40.), Some(40.)], window, cx);
+            assert_eq!(height(&two, cx), px(70.));
+
+            let alone = group(&[Some(40.)], window, cx);
+            assert_eq!(height(&alone, cx), px(40.), "one panel draws no strip");
+
+            let open = group(&[Some(40.), None], window, cx);
+            assert_eq!(height(&open, cx), Pixels::MAX);
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Drops(u32);
+
+impl gpui::Global for Drops {}
+
+#[gpui::test]
+fn a_dropped_panel_tells_the_app_and_an_escaped_drag_does_not(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::on_panel_dropped(cx, |cx| cx.default_global::<Drops>().0 += 1);
+    });
+    let window = cx.add_window(|_, _| Host);
+    let (area, groups) = window
+        .update(cx, |_, window, cx| note_area(&[2, 1], window, cx))
+        .unwrap();
+
+    window
+        .update(cx, |_, _, cx| {
+            assert!(!crate::panel_drag_in_flight(cx));
+            in_flight(&area, &groups[0], MouseButton::Middle, cx);
+            assert!(crate::panel_drag_in_flight(cx));
+        })
+        .unwrap();
+
+    cx.simulate_keystrokes(window.into(), "escape");
+    cx.run_until_parked();
+    window
+        .update(cx, |_, _, cx| {
+            assert!(!crate::panel_drag_in_flight(cx));
+            assert_eq!(cx.default_global::<Drops>().0, 0, "nothing moved");
+        })
+        .unwrap();
+
+    window
+        .update(cx, |_, window, cx| {
+            let panel = groups[0].read(cx).panels[0].clone();
+            let drag = DragPanel::new(panel, groups[0].clone());
+            groups[1].update(cx, |to, cx| to.on_drop(&drag, None, true, window, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |_, _, cx| assert_eq!(cx.default_global::<Drops>().0, 1))
+        .unwrap();
+}

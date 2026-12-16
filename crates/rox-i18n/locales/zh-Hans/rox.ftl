@@ -1452,12 +1452,19 @@ settings-integrations-subsonic-sync-at-launch = 启动时同步
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } 也绑给了{ $other }；只有一个会触发
+settings-keymap-drag-cancel = 取消拖动
+    .description = 面板留在原处，什么都不会移动
+settings-keymap-drag-panel = 移动面板
+    .description = 在设计模式下，按住面板里任意处，把它拖到新的位置
+settings-keymap-drag-tab = 移动标签页
+    .description = 在设计模式下，拖动面板的标签页
 settings-keymap-not-bound = 未绑定
 settings-keymap-recording = 按下按键
 settings-keymap-restore = 恢复
 settings-keymap-restore-all = 恢复全部快捷键
     .description = 把每个命令放回出厂的按键上，包括这个构建里已经没有对应行的那些
 settings-keymap-section-defaults = 默认值
+settings-keymap-section-dragging = 拖动面板
 settings-keymap-undo = 撤销
 settings-keymap-undo-last = 撤销上次重置
     .description = 把上次重置扔掉的快捷键找回来，单行或全部都行

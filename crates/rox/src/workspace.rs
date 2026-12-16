@@ -1500,7 +1500,8 @@ impl Render for Workspace {
                         .min_h_0()
                         .relative()
                         .child(self.dock.clone())
-                        .when(dock_empty, |d| d.child(self.empty_hint(cx))),
+                        .when(dock_empty, |d| d.child(self.empty_hint(cx)))
+                        .children(self.design_hint(dock_empty, cx)),
                 )
                 .when(menubar_hidden && menubar_revealed, |d| {
                     d.child(

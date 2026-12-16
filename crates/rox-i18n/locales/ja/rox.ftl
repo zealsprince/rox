@@ -1452,12 +1452,19 @@ settings-integrations-subsonic-sync-at-launch = 起動時に同期
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } は { $other } にも割り当てられています。どちらか一方しか発火しません
+settings-keymap-drag-cancel = ドラッグを取り消す
+    .description = パネルは元の場所に残り、何も動きません
+settings-keymap-drag-panel = パネルを動かす
+    .description = デザインモード中にパネルのどこかを押して、新しい場所までドラッグします
+settings-keymap-drag-tab = タブを動かす
+    .description = デザインモード中にパネルをタブでドラッグします
 settings-keymap-not-bound = 未割り当て
 settings-keymap-recording = キーを押してください
 settings-keymap-restore = 元に戻す
 settings-keymap-restore-all = すべてのキーを元に戻す
     .description = すべてのコマンドを出荷時のキーに戻す。このビルドに行が無いものも含む
 settings-keymap-section-defaults = 既定
+settings-keymap-section-dragging = パネルのドラッグ
 settings-keymap-undo = 取り消す
 settings-keymap-undo-last = 直前のリセットを取り消す
     .description = 直前のリセットで捨てられたキーを戻す。行単位でも全体でも

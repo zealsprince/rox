@@ -94,6 +94,30 @@ pub fn cancel_panel_drag(window: &mut Window, cx: &mut App) -> bool {
     middle || dragged
 }
 
+/// A middle or Alt drag, or a tab dragged with the left button.
+pub fn panel_drag_in_flight(cx: &App) -> bool {
+    let middle = DockArea::middle_drag_holder(cx)
+        .is_some_and(|holder| holder.read(cx).middle_drag.is_some());
+
+    middle || cx.active_drag_is::<DragPanel>()
+}
+
+#[derive(Clone, Copy)]
+struct Dropped(fn(&mut App));
+
+impl Global for Dropped {}
+
+/// Runs after every drop that moved a panel, in any window.
+pub fn on_panel_dropped(cx: &mut App, hook: fn(&mut App)) {
+    cx.set_global(Dropped(hook));
+}
+
+pub(crate) fn panel_dropped(cx: &mut App) {
+    if let Some(Dropped(hook)) = cx.try_global::<Dropped>().copied() {
+        hook(cx);
+    }
+}
+
 actions!(rox_dock, [ToggleZoom, ClosePanel]);
 
 actions!(rox_dock, [NextTab, PrevTab]);
@@ -1031,6 +1055,7 @@ impl DockArea {
         });
 
         source.update(cx, |tabs, cx| tabs.remove_self_if_empty(window, cx));
+        panel_dropped(cx);
     }
 
     fn on_unclaimed_release(
@@ -1122,6 +1147,7 @@ impl DockArea {
             tabs.move_panel_out(drag.panel.clone(), window, cx);
         });
         handler(drag.panel, event.position, window, cx);
+        panel_dropped(cx);
     }
 
     pub fn items(&self) -> &DockItem {

@@ -1481,12 +1481,19 @@ settings-integrations-subsonic-sync-at-launch = Sincronizar ao iniciar
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } também é { $other }; só um dos dois vai disparar
+settings-keymap-drag-cancel = Cancelar um arrasto
+    .description = O painel fica onde estava, sem mover nada
+settings-keymap-drag-panel = Mover um painel
+    .description = Com o modo de design ligado, pressione em qualquer ponto de um painel e arraste-o para outro lugar
+settings-keymap-drag-tab = Mover uma aba
+    .description = Com o modo de design ligado, arraste um painel pela aba
 settings-keymap-not-bound = Sem atalho
 settings-keymap-recording = Pressione as teclas
 settings-keymap-restore = Restaurar
 settings-keymap-restore-all = Restaurar todos os atalhos
     .description = Devolver cada comando às teclas com que ele vem de fábrica, inclusive as que esta build não tem mais linha para mostrar
 settings-keymap-section-defaults = Padrões
+settings-keymap-section-dragging = Arrastar painéis
 settings-keymap-undo = Desfazer
 settings-keymap-undo-last = Desfazer a última restauração
     .description = Trazer de volta os atalhos que a última restauração descartou, de uma linha ou de todas

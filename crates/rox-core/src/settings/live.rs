@@ -347,6 +347,10 @@ pub fn resize_lock() -> bool {
     declared::RESIZE_LOCK.now()
 }
 
+pub fn panel_dragged() -> bool {
+    declared::PANEL_DRAGGED.now()
+}
+
 pub fn quit_to_tray() -> bool {
     declared::QUIT_TO_TRAY.now()
 }

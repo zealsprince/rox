@@ -1500,12 +1500,19 @@ settings-integrations-subsonic-sync-at-launch = Synchroniser au lancement
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } est aussi { $other } ; un seul des deux se déclenchera
+settings-keymap-drag-cancel = Annuler un glissement
+    .description = Le panneau reste où il était, rien ne bouge
+settings-keymap-drag-panel = Déplacer un panneau
+    .description = Mode conception activé, appuie n'importe où dans un panneau et fais-le glisser à un nouvel endroit
+settings-keymap-drag-tab = Déplacer un onglet
+    .description = Mode conception activé, fais glisser un panneau par son onglet
 settings-keymap-not-bound = Non assigné
 settings-keymap-recording = Appuie sur les touches
 settings-keymap-restore = Restaurer
 settings-keymap-restore-all = Restaurer tous les raccourcis
     .description = Remettre chaque commande sur les touches d'origine, y compris celles dont cette build n'a plus de ligne
 settings-keymap-section-defaults = Valeurs par défaut
+settings-keymap-section-dragging = Glisser des panneaux
 settings-keymap-undo = Annuler
 settings-keymap-undo-last = Annuler la dernière réinitialisation
     .description = Ramener les raccourcis que la dernière réinitialisation a jetés, une ligne ou toutes

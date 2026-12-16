@@ -97,6 +97,9 @@ pub struct TabPanel {
     pending_middle_drag: Option<(Point<Pixels>, Arc<dyn PanelView>, MouseButton)>,
     /// Recorded at paint: mouse events carry no element bounds, unlike DragMoveEvent.
     content_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The tab strip's height at the last paint. A panel's cap sizes its own content, so the
+    /// group's cap needs this on top.
+    strip: Rc<Cell<Pixels>>,
     watch: Watch,
 }
 
@@ -135,18 +138,23 @@ impl Panel for TabPanel {
 
     fn max_size(&self, cx: &App) -> Size<Pixels> {
         let mut any = false;
-        let max = self
+        let mut max = self
             .visible_panels(cx)
             .fold(gpui::size(px(0.), px(0.)), |acc, panel| {
                 any = true;
                 let m = panel.max_size(cx);
                 gpui::size(acc.width.max(m.width), acc.height.max(m.height))
             });
-        if any {
-            max
-        } else {
-            gpui::size(Pixels::MAX, Pixels::MAX)
+        if !any {
+            return gpui::size(Pixels::MAX, Pixels::MAX);
         }
+
+        // Without this, two capped panels tabbed together lose their content to the strip, and
+        // no drag can open the group past the cap.
+        if self.visible_panels(cx).nth(1).is_some() && max.height < Pixels::MAX {
+            max.height += self.strip.get();
+        }
+        max
     }
 
     fn dropdown_menu(
@@ -210,6 +218,7 @@ impl TabPanel {
             context_menu: None,
             pending_middle_drag: None,
             content_bounds: Rc::new(Cell::new(Bounds::default())),
+            strip: Rc::new(Cell::new(px(0.))),
             watch: Watch::default(),
         }
     }
@@ -1669,6 +1678,22 @@ impl Render for TabPanel {
             )
             .child(self.render_title_bar(&state, window, cx))
             .child(self.render_active_panel(&state, window, cx))
+            .child({
+                // After the active panel, so its content bounds are this frame's.
+                let (strip, content) = (self.strip.clone(), self.content_bounds.clone());
+                let tabs = cx.entity_id();
+                canvas(
+                    move |bounds, _, cx| {
+                        let height = (content.get().top() - bounds.top()).max(px(0.));
+                        if strip.replace(height) != height {
+                            cx.notify(tabs);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
             .when(
                 crate::focus_visible() && focus_handle.contains_focused(window, cx),
                 |this| {

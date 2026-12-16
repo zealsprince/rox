@@ -1519,12 +1519,19 @@ settings-integrations-subsonic-sync-at-launch = Синхронізувати п�
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } - це також { $other }; спрацює лише одне з них
+settings-keymap-drag-cancel = Скасувати перетягування
+    .description = Панель лишається на місці, нічого не зсувається
+settings-keymap-drag-panel = Пересунути панель
+    .description = У режимі дизайну натисніть будь-де в панелі й перетягніть її на нове місце
+settings-keymap-drag-tab = Пересунути вкладку
+    .description = У режимі дизайну перетягніть панель за її вкладку
 settings-keymap-not-bound = Не призначено
 settings-keymap-recording = Натисніть клавіші
 settings-keymap-restore = Відновити
 settings-keymap-restore-all = Відновити всі поєднання
     .description = Повернути кожну команду на клавіші, з якими вона постачається, зокрема й ті, для яких у цій збірці вже немає рядка
 settings-keymap-section-defaults = Типові
+settings-keymap-section-dragging = Перетягування панелей
 settings-keymap-undo = Скасувати
 settings-keymap-undo-last = Скасувати останнє скидання
     .description = Повернути поєднання, які викинуло останнє скидання, чи то рядка, чи то всіх

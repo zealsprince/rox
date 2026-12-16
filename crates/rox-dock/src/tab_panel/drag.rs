@@ -212,6 +212,7 @@ impl TabPanel {
 
         self.remove_self_if_empty(window, cx);
         cx.emit(PanelEvent::LayoutChanged);
+        crate::panel_dropped(cx);
     }
 
     pub(super) fn split_panel(

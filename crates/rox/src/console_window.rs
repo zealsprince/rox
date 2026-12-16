@@ -33,10 +33,16 @@ const EXPORT_SPANS: [Option<u64>; 5] = [Some(1), Some(5), Some(15), Some(60), No
 actions!(console, [Copy, SelectAll]);
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("secondary-c", Copy, Some(CONTEXT)),
         KeyBinding::new("secondary-a", SelectAll, Some(CONTEXT)),
-    ]
+    ];
+
+    if !cfg!(target_os = "macos") {
+        bindings.push(KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)));
+    }
+
+    bindings
 }
 
 struct OpenConsole(WindowHandle<Root>);

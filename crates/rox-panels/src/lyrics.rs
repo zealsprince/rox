@@ -66,8 +66,10 @@ const SPACING_MAX: f32 = 3.0;
 const RUBY_SIZE: f32 = 0.5;
 const RUBY_ROW: f32 = 0.6;
 
-/// The shortest a base row gets under its reading, so a tight spacing still clears the glyphs.
-const RUBY_BASE_MIN: f32 = 1.15;
+/// A line with readings or a translation sets its text this tight, and the rest of its line
+/// height pads the whole stack. The next line's readings then sit as far from it as plain
+/// lines sit from each other, and never read as part of the translation above.
+const STACK_LINE: f32 = 1.15;
 
 const TRANSLATION_SIZE: f32 = 0.72;
 const TRANSLATION_SPACING: f32 = 1.4;
@@ -1848,15 +1850,15 @@ impl LyricsPanel {
     /// Readings and translations on the scrolling face, each dropped where the panel is too
     /// short to hold one whole row with it, as in a strip beside the transport.
     fn extras(&self) -> (bool, bool) {
-        let font = self.config.font_size;
-        let line_h = line_height(font, self.config.line_spacing);
-        let room = f32::from(self.wrap_scroll.bounds().size.height);
-        let fits =
-            |ruby, translation| room <= 0.0 || row_height(font, line_h, ruby, translation) <= room;
+        let (ruby, translation) = extras_fit(
+            f32::from(self.wrap_scroll.bounds().size.height),
+            self.config.font_size,
+            self.config.line_spacing,
+        );
 
         (
-            self.config.furigana && fits(true, false),
-            self.config.translations && fits(false, true),
+            self.config.furigana && ruby,
+            self.config.translations && translation,
         )
     }
 
@@ -2044,7 +2046,6 @@ impl LyricsPanel {
                         &lifts,
                         &RubyLook {
                             font,
-                            line_h,
                             wrap,
                             align,
                             unsung,
@@ -2117,7 +2118,10 @@ impl LyricsPanel {
                     true => palette::text_muted(),
                     false => palette::text_faint(),
                 });
-                let content = with_translation(content, translation, font, wrap, align, under);
+                let content = match with_ruby || translation.is_some() {
+                    true => stacked(content, translation, font, line_h, wrap, align, under),
+                    false => content,
+                };
                 let fixed_h = row_height(font, line_h, with_ruby, translation.is_some());
 
                 let upcoming = self.config.hide_upcoming
@@ -2450,7 +2454,6 @@ fn ruby_runs(text: &str, ruby: &[lyrics::Ruby]) -> Vec<(Range<usize>, Option<usi
 
 struct RubyLook {
     font: f32,
-    line_h: f32,
     wrap: bool,
     align: Align,
     unsung: Rgba,
@@ -2466,7 +2469,7 @@ fn ruby_line(
     look: &RubyLook,
 ) -> AnyElement {
     let reading_h = look.font * RUBY_ROW;
-    let base_h = (look.line_h - reading_h).max(look.font * RUBY_BASE_MIN);
+    let base_h = look.font * STACK_LINE;
     let rise = look.font * WORD_RISE;
     let text = &line.text;
     let shown = |part: &str| part.replace(' ', "\u{a0}");
@@ -2545,21 +2548,31 @@ fn ruby_line(
         .into_any_element()
 }
 
-fn with_translation(
+/// The padding above and below a stacked line, which together with its tight text make up
+/// one line height.
+fn stack_pad(font: f32, line_h: f32) -> f32 {
+    ((line_h - font * STACK_LINE) / 2.0).max(0.0)
+}
+
+fn stacked(
     content: AnyElement,
     translation: Option<&lyrics::Translation>,
     font: f32,
+    line_h: f32,
     wrap: bool,
     align: Align,
     color: Rgba,
 ) -> AnyElement {
+    let column = items(div().max_w_full().flex().flex_col(), align)
+        .py(px(stack_pad(font, line_h)))
+        .line_height(px(font * STACK_LINE))
+        .child(content);
     let Some(translation) = translation else {
-        return content;
+        return column.into_any_element();
     };
 
     let size = font * TRANSLATION_SIZE;
-    items(div().max_w_full().flex().flex_col(), align)
-        .child(content)
+    column
         .child(
             div()
                 .max_w_full()
@@ -2572,19 +2585,30 @@ fn with_translation(
         .into_any_element()
 }
 
-/// A row's height with Wrap Lines off, where it can't grow to fit what it holds.
+/// A row's height with Wrap Lines off, where it can't grow to fit what it holds. A stacked
+/// line's pads and tight text come to one line height, and the reading and translation rows
+/// add to it.
 fn row_height(font: f32, line_h: f32, ruby: bool, translation: bool) -> f32 {
-    let reading_h = font * RUBY_ROW;
-    let line = match ruby {
-        true => reading_h + (line_h - reading_h).max(font * RUBY_BASE_MIN),
-        false => line_h,
+    let reading = match ruby {
+        true => font * RUBY_ROW,
+        false => 0.0,
     };
     let under = match translation {
         true => font * TRANSLATION_SIZE * TRANSLATION_SPACING,
         false => 0.0,
     };
 
-    line + under
+    line_h.max(font * STACK_LINE) + reading + under
+}
+
+/// Whether readings and translations each fit a panel this tall. Before the first layout
+/// there's no height to go on, so both show.
+fn extras_fit(room: f32, font: f32, spacing: f32) -> (bool, bool) {
+    let line_h = line_height(font, spacing);
+    let fits =
+        |ruby, translation| room <= 0.0 || row_height(font, line_h, ruby, translation) <= room;
+
+    (fits(true, false), fits(false, true))
 }
 
 /// The translation a sheet shows: the one picked when it carries it, else its first.
@@ -3109,18 +3133,35 @@ mod tests {
     }
 
     #[test]
-    fn an_unwrapped_row_grows_by_what_it_holds() {
-        let plain = row_height(20.0, 38.0, false, false);
-        assert_eq!(plain, 38.0);
+    fn a_stacked_row_adds_its_readings_and_translation_to_one_line_height() {
+        let (font, line_h) = (20.0, 38.0);
+        assert_eq!(row_height(font, line_h, false, false), line_h);
         assert_eq!(
-            row_height(20.0, 38.0, true, false),
-            38.0,
-            "room for the reading"
+            row_height(font, line_h, true, false),
+            line_h + font * RUBY_ROW
         );
-        assert!(
-            row_height(20.0, 24.0, true, false) > 24.0,
-            "a tight line can't hold it"
+        assert_eq!(
+            row_height(font, line_h, true, true),
+            line_h + font * RUBY_ROW + font * TRANSLATION_SIZE * TRANSLATION_SPACING
         );
-        assert!(row_height(20.0, 38.0, false, true) > plain);
+
+        // The pads around a stack leave the gap a plain line leaves, so the next line's
+        // readings never sit closer to this translation than to their own text.
+        let pad = stack_pad(font, line_h);
+        assert!((2.0 * pad + font * STACK_LINE - line_h).abs() < 1e-3);
+        let own = font * ((RUBY_ROW - RUBY_SIZE) + (STACK_LINE - 1.0)) / 2.0;
+        assert!(2.0 * pad > own);
+    }
+
+    #[test]
+    fn a_short_panel_drops_the_rows_it_cant_hold() {
+        // The Default layout's Now Playing strip: 40 px, 12.92 px text at spacing 3.
+        assert_eq!(extras_fit(40.0, 12.92, 3.0), (false, false));
+        assert_eq!(extras_fit(500.0, 22.0, 2.2), (true, true));
+        assert_eq!(extras_fit(0.0, 12.92, 3.0), (true, true), "no layout yet");
+
+        let line_h = line_height(20.0, 2.0);
+        let ruby_only = row_height(20.0, line_h, true, false);
+        assert_eq!(extras_fit(ruby_only, 20.0, 2.0), (true, false));
     }
 }

@@ -1,0 +1,87 @@
+A family that isn't installed walks the fallback stack once.
+
+`TextSystem::resolve_font` runs for every text measure. When the family
+loads no face it asks for each entry of `fallback_font_stack` in turn,
+and the cached failure for each is cloned by building a new
+`anyhow::Error`. With RUST_BACKTRACE set every one of those captures a
+backtrace from deep inside layout, and a library table at 2560x1440
+takes most of a second a frame. ".SystemUIFont", the default family, is
+IBM Plex Sans on Linux, so a machine without it pays this for all of its
+interface text.
+
+The face a missing family fell back to is kept by the font asked for,
+weight and style included. `font_ids_by_font` already keeps failures for
+the life of the text system, so the answer can't change under it.
+
+A unit test in text_system.rs resolves the same missing family twice.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -54,6 +54,8 @@
+ pub struct TextSystem {
+     platform_text_system: Arc<dyn PlatformTextSystem>,
+     font_ids_by_font: RwLock<FxHashMap<Font, Result<FontId>>>,
++    // rox patch: what each missing family fell back to.
++    fallback_ids_by_font: RwLock<FxHashMap<Font, FontId>>,
+     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
+     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
+     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<LineWrapper>>>,
+@@ -68,6 +70,7 @@
+             font_metrics: RwLock::default(),
+             raster_bounds: RwLock::default(),
+             font_ids_by_font: RwLock::default(),
++            fallback_ids_by_font: RwLock::default(),
+             wrapper_pool: Mutex::default(),
+             font_runs_pool: Mutex::default(),
+             fallback_font_stack: smallvec![
+@@ -148,6 +151,12 @@
+     ///
+     /// Panics if the font and none of the fallbacks can be resolved.
+     pub fn resolve_font(&self, font: &Font) -> FontId {
++        // rox patch: every text measure asks, and each miss below builds an error, with a whole
++        // backtrace under RUST_BACKTRACE. A family that isn't installed walks the stack once.
++        if let Some(font_id) = self.fallback_ids_by_font.read().get(font) {
++            return *font_id;
++        }
++
+         if let Ok(font_id) = self.font_id(font) {
+             return font_id;
+         }
+@@ -161,6 +170,9 @@
+                 ..fallback.clone()
+             };
+             if let Ok(font_id) = self.font_id(&fallback) {
++                self.fallback_ids_by_font
++                    .write()
++                    .insert(font.clone(), font_id);
+                 return font_id;
+             }
+         }
+@@ -1121,4 +1133,25 @@
+             "every fallback was asked at the requested weight and style"
+         );
+     }
++
++    #[test]
++    fn a_missing_family_walks_the_stack_once() {
++        let text_system = TextSystem::new(Arc::new(OneFamily {
++            asked: Mutex::new(Vec::new()),
++        }));
++        let wanted = font(".SystemUIFont");
++
++        assert_eq!(text_system.resolve_font(&wanted), FontId(7));
++        // With the per-family results gone, a second walk would have to ask the platform again.
++        text_system.font_ids_by_font.write().clear();
++        assert_eq!(text_system.resolve_font(&wanted), FontId(7));
++        assert!(text_system.font_ids_by_font.read().is_empty());
++
++        let bold = Font {
++            weight: FontWeight::BOLD,
++            ..wanted
++        };
++        assert_eq!(text_system.resolve_font(&bold), FontId(7));
++        assert!(!text_system.font_ids_by_font.read().is_empty());
++    }
+ }

@@ -663,6 +663,7 @@ impl CoverEditor {
         } else {
             None
         };
+        let working = self.error.is_none() && (self.saving || self.baselines.is_none());
         let hint = match reason {
             // Shrinks and wraps, so a long refusal can't push the buttons out of the window.
             Some((reason, color)) => div()
@@ -670,7 +671,10 @@ impl CoverEditor {
                 .min_w_0()
                 .text_xs()
                 .text_color(color)
-                .child(reason)
+                .map(|d| match working {
+                    true => d.child(rox_panel_api::spin::working(reason)),
+                    false => d.child(reason),
+                })
                 .into_any_element(),
             None => kbd_line([
                 Seg::Text(rox_i18n::t!("hint-press")),

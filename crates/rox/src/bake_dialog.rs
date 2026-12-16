@@ -282,11 +282,15 @@ impl BakeDialog {
     }
 
     fn footer(&self, ready: bool, cx: &mut Context<Self>) -> Div {
+        let surveying = self.error.is_none() && self.survey.is_some();
         let hint = match self.status() {
             Some((line, color)) => div()
                 .text_xs()
                 .text_color(color)
-                .child(line)
+                .map(|d| match surveying {
+                    true => d.child(rox_panel_api::spin::working(line)),
+                    false => d.child(line),
+                })
                 .into_any_element(),
             None => kbd_line([
                 Seg::Text(rox_i18n::t!("bake-hint-before")),

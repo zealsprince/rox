@@ -1,6 +1,7 @@
 use super::*;
 
 use gpui::{Corner, MouseDownEvent, Stateful, anchored, point};
+use gpui_component::Sizable as _;
 use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
 use rox_core::settings::declared;
@@ -1067,7 +1068,10 @@ impl Workspace {
                     .font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
                 let library = self.state.library.clone();
-                d.child(badge.child(label).when(scanning, |badge| {
+                let mark = rox_panel_api::spin::Spinner::new()
+                    .xsmall()
+                    .color(palette::text_on_accent().into());
+                d.child(badge.child(mark).child(label).when(scanning, |badge| {
                     badge.child(chip_close(
                         Some(panel::Tip::keyed(
                             "menubar-stop-scan",

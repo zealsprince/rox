@@ -61,12 +61,13 @@ impl SettingsWindow {
             .child(table)
             .child(self.station_add_row(cx))
             .when_some(self.station_notice.clone(), |d, notice| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(palette::tone_warn())
-                        .child(notice),
-                )
+                let line = div().text_xs();
+                d.child(match self.station_probing {
+                    true => line
+                        .text_color(palette::text_muted())
+                        .child(rox_panel_api::spin::working(notice)),
+                    false => line.text_color(palette::tone_warn()).child(notice),
+                })
             });
 
         Section::new(

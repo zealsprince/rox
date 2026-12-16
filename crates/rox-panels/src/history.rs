@@ -6,11 +6,11 @@ use gpui::{
     Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString, Stateful, Subscription,
     UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, svg, uniform_list,
 };
-use gpui_component::Icon;
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, Sizable as _};
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ago;
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -20,6 +20,7 @@ use rox_library::order::{Kind, Order};
 use rox_library::projection::{FilterSet, SortKey, parse_query};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder};
 use rox_panel_api::order::{OrderControl, Ordered};
+use rox_panel_api::spin::Spinner;
 use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
@@ -383,6 +384,7 @@ pub struct HistoryPanel {
     order_control: Entity<OrderControl>,
     finding: Option<SharedString>,
     finding_gen: u64,
+    seeking: bool,
     picker: Picker,
     favourites: HashSet<i64>,
     selected: HashSet<usize>,
@@ -527,6 +529,7 @@ impl HistoryPanel {
             order_control,
             finding: None,
             finding_gen: 0,
+            seeking: false,
             picker: Picker::default(),
             favourites: HashSet::new(),
             selected: HashSet::new(),
@@ -984,12 +987,14 @@ impl HistoryPanel {
 
             (Lookup::Ask, None) => {
                 self.finding = Some(rox_i18n::t!("history-pick-plugin"));
+                self.seeking = false;
                 cx.notify();
                 return;
             }
 
             (Lookup::Missing, _) => {
                 self.finding = Some(rox_i18n::t!("history-no-plugins"));
+                self.seeking = false;
                 cx.notify();
                 return;
             }
@@ -998,6 +1003,7 @@ impl HistoryPanel {
         self.finding_gen += 1;
         let generation = self.finding_gen;
         self.finding = Some(unknown_play::finding_line(&label, &title));
+        self.seeking = true;
         cx.notify();
 
         let found = unknown_play::find(&self.state, &source, artist, title.clone(), cx);
@@ -1008,6 +1014,7 @@ impl HistoryPanel {
                     return;
                 }
 
+                this.seeking = false;
                 this.finding = unknown_play::found(
                     &this.state,
                     unknown_id,
@@ -1792,13 +1799,23 @@ impl HistoryPanel {
                 cx,
             ))
             .children(self.finding.clone().map(|finding| {
-                div()
+                let line = div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_right()
-                    .text_color(palette::text_muted())
-                    .child(finding)
+                    .text_color(palette::text_muted());
+
+                match self.seeking {
+                    true => line
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(tokens::SPACE_XS)
+                        .child(Spinner::new().xsmall())
+                        .child(div().min_w_0().truncate().child(finding)),
+                    false => line.child(finding),
+                }
             }));
         let content = div()
             .flex_1()

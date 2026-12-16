@@ -339,7 +339,15 @@ impl TagEditor {
             } else {
                 None
             };
+            let loading = self.unsupported == 0 && self.error.is_none();
             match reason {
+                Some(reason) if loading => div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_panel_api::spin::working(reason))
+                    .into_any_element(),
                 // Shrinks and wraps, so a long refusal can't push the buttons out of the window.
                 Some(reason) => div()
                     .flex_1()

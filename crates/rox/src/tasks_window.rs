@@ -1424,7 +1424,16 @@ impl TasksWindow {
             ));
         }
         let mut lines = vec![bar(fraction)];
-        lines.extend((!line.is_empty()).then(|| muted(line)));
+        lines.extend((!line.is_empty()).then(|| {
+            match snapshot.total {
+                // Nothing counted yet, so the bar can't move: the mark says the job is alive.
+                0 => div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_panel_api::spin::working(line)),
+                _ => muted(line),
+            }
+        }));
         let current = if snapshot.current_is_path {
             std::path::Path::new(&snapshot.current)
                 .file_name()

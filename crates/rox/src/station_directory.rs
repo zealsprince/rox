@@ -267,7 +267,12 @@ impl StationDirectory {
         };
 
         if self.searching {
-            return centered(rox_i18n::t!("directory-searching"));
+            return div()
+                .flex_1()
+                .size_full()
+                .child(rox_panel_api::spin::wait_face(rox_i18n::t!(
+                    "directory-searching"
+                )));
         }
 
         if let Some(failed) = self.failed.clone() {

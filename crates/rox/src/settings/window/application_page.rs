@@ -178,7 +178,11 @@ impl SettingsWindow {
             readout(rox_i18n::t!("settings-application-portable-not-writable").to_string())
                 .into_any_element()
         } else if self.portable_busy {
-            readout(rox_i18n::t!("settings-application-portable-copying").to_string())
+            div()
+                .text_color(palette::text_muted())
+                .child(rox_panel_api::spin::working(rox_i18n::t!(
+                    "settings-application-portable-copying"
+                )))
                 .into_any_element()
         } else {
             panel::toggle(self.portable, Self::set_portable, cx).into_any_element()

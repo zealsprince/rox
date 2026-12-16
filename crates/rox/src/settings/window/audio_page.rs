@@ -66,6 +66,7 @@ impl SettingsWindow {
         let rg = self.playback.read(cx).replay_gain();
         let split = self.rg_coverage;
         let total = split.total();
+        let working = self.rg_job.is_some() || self.coverage_wait().is_some();
         let note: Option<String> = if let Some(job) = &self.rg_job {
             Some(Self::measure_progress_line(job))
         } else if let Some(wait) = self.coverage_wait() {
@@ -183,7 +184,7 @@ impl SettingsWindow {
                 match note {
                     Some(note) => rows
                         .custom(&["coverage", "measure", "missing", "progress"], || {
-                            coverage_note(note).into_any_element()
+                            note_for(note, working).into_any_element()
                         }),
                     None => rows,
                 }

@@ -403,11 +403,9 @@ impl PickerWindow {
             .p(tokens::SPACE_MD);
 
         if self.scan.pending {
-            return body.child(
-                div()
-                    .text_color(palette::text_faint())
-                    .child(rox_i18n::t!("milkdrop-scanning")),
-            );
+            return body.child(rox_panel_api::spin::wait_face(rox_i18n::t!(
+                "milkdrop-scanning"
+            )));
         }
 
         let block = || {

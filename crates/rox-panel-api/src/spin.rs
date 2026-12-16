@@ -4,16 +4,21 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, EntityId, Global, Hsla, IntoElement, RenderOnce, Styled, Transformation, Window,
-    prelude::FluentBuilder as _, radians,
+    App, Div, EntityId, Global, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Transformation, Window, div, prelude::FluentBuilder as _, radians,
 };
 use gpui_component::{Icon, IconName, Sizable, Size};
+use rox_design::{palette, tokens};
 
 const STEPS: u128 = 16;
 
 const TICK: Duration = Duration::from_millis(60);
 
 const STILL_TICK: Duration = Duration::from_millis(500);
+
+/// A wait shorter than this never shows its spinner. A warm launch loads in about three frames,
+/// and a spinner that long reads as a flicker.
+pub const HOLD_BACK: Duration = Duration::from_millis(150);
 
 #[derive(IntoElement)]
 pub struct Spinner {
@@ -97,6 +102,35 @@ impl RenderOnce for Spinner {
                 turn(still, epoch().elapsed()) * TAU,
             )))
     }
+}
+
+/// The mark beside a line of work under way, sized to sit in running text. It takes the line's
+/// colour, so a muted line gets a muted mark.
+pub fn working(line: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .min_w_0()
+        .child(div().flex_none().child(Spinner::new().xsmall()))
+        .child(div().min_w_0().child(line.into()))
+}
+
+/// A pane with nothing to show until the work lands: the mark above what's under way.
+pub fn wait_face(line: impl Into<SharedString>) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(tokens::SPACE_SM)
+        .p(tokens::SPACE_MD)
+        .text_center()
+        .text_color(palette::text_muted())
+        .child(Spinner::new().with_size(Size::Small))
+        .child(div().child(line.into()))
 }
 
 #[cfg(test)]

@@ -508,6 +508,7 @@ pub struct PlaylistsPanel {
     cursor: Option<i64>,
     menu_row: Option<usize>,
     refusal: Option<SharedString>,
+    seeking: bool,
     finding_gen: u64,
     picker: Picker,
     row_height: f32,
@@ -633,6 +634,7 @@ impl PlaylistsPanel {
             cursor: None,
             menu_row: None,
             refusal: None,
+            seeking: false,
             finding_gen: 0,
             picker: Picker::default(),
             row_height,
@@ -818,6 +820,7 @@ impl PlaylistsPanel {
         }
         self.menu_row = None;
         self.refusal = None;
+        self.seeking = false;
 
         if let Some(row) = self.restore_scroll
             && !self.rows.is_empty()
@@ -861,6 +864,7 @@ impl PlaylistsPanel {
 
     fn refuse(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.refusal = Some(why.into());
+        self.seeking = false;
         cx.notify();
     }
 
@@ -1194,6 +1198,7 @@ impl PlaylistsPanel {
         self.finding_gen += 1;
         let generation = self.finding_gen;
         self.refuse(unknown_play::finding_line(&label, &title), cx);
+        self.seeking = true;
 
         let found = unknown_play::find(&self.state, &source, artist, title.clone(), cx);
         cx.spawn(async move |this, cx| {
@@ -1203,6 +1208,7 @@ impl PlaylistsPanel {
                     return;
                 }
 
+                this.seeking = false;
                 this.refusal = unknown_play::found(
                     &this.state,
                     unknown_id,
@@ -1849,7 +1855,10 @@ impl PlaylistsPanel {
                     .border_color(palette::border())
                     .text_xs()
                     .text_color(palette::text_muted())
-                    .child(why)
+                    .map(|d| match self.seeking {
+                        true => d.child(rox_panel_api::spin::working(why)),
+                        false => d.child(why),
+                    })
             }))
     }
 

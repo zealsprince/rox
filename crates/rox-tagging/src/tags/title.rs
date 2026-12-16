@@ -172,15 +172,16 @@ impl TitleWindow {
             .text_xs()
             .into_any_element()
         } else {
-            let reason = match self.saving {
-                true => rox_i18n::t!("track-title-saving"),
-                false => rox_i18n::t!("track-title-not-savable"),
-            };
-            div()
-                .text_xs()
-                .text_color(palette::tone_warn())
-                .child(reason)
-                .into_any_element()
+            match self.saving {
+                true => div().text_xs().text_color(palette::text_muted()).child(
+                    rox_panel_api::spin::working(rox_i18n::t!("track-title-saving")),
+                ),
+                false => div()
+                    .text_xs()
+                    .text_color(palette::tone_warn())
+                    .child(rox_i18n::t!("track-title-not-savable")),
+            }
+            .into_any_element()
         };
         window_footer().child(hint).child(
             footer_buttons()

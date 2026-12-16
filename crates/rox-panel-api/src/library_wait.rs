@@ -4,11 +4,10 @@ use gpui::{
     Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, div,
 };
-use gpui_component::Sizable;
 use rox_design::{palette, tokens};
 use rox_services::catalog::{self, Library, Phase};
 
-use crate::spin::Spinner;
+use crate::spin::{HOLD_BACK, wait_face};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
@@ -53,10 +52,6 @@ pub fn wait_line(phase: Phase) -> Option<SharedString> {
         Phase::Empty { .. } | Phase::Filled => None,
     }
 }
-
-/// A load shorter than this never shows its spinner. A warm launch loads in about three frames,
-/// and a spinner that long reads as a flicker.
-const HOLD_BACK: Duration = Duration::from_millis(150);
 
 /// Whether the wait stays blank a little longer. Only a load holds back: a scan says how far it
 /// has got from the start. The panel's face stays the wait, so nothing else shows in its place.
@@ -116,21 +111,6 @@ impl Render for LibraryWait {
         // The mark's steps re-render this view, and that keeps the line current while a scan runs.
         wait_face(line)
     }
-}
-
-fn wait_face(line: SharedString) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(tokens::SPACE_SM)
-        .p(tokens::SPACE_MD)
-        .text_center()
-        .text_color(palette::text_muted())
-        .child(Spinner::new().with_size(gpui_component::Size::Small))
-        .child(div().child(line))
 }
 
 pub fn wait(view: &Entity<LibraryWait>) -> Div {

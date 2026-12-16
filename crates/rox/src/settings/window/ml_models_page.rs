@@ -44,6 +44,8 @@ impl SettingsWindow {
                 .or_else(|| self.model_note(cx)),
             ModelKind::Recommended => self.model_note(cx),
         };
+        let working = self.model_job.is_some()
+            && (kind == ModelKind::Recommended || self.acoustic_local_error.is_none());
 
         let searching = q.active();
         Section::new(
@@ -60,7 +62,7 @@ impl SettingsWindow {
                 }
                 match note {
                     Some(note) => rows.custom(&["download", "progress", "model"], || {
-                        coverage_note(note).into_any_element()
+                        note_for(note, working).into_any_element()
                     }),
                     None => rows,
                 }

@@ -394,7 +394,8 @@ impl AutoEqWindow {
     }
 
     fn status_row(&self) -> Option<Div> {
-        if self.loading_index {
+        // With nothing listed yet the results pane carries the wait itself.
+        if self.loading_index && !self.entries.is_empty() {
             return Some(
                 div()
                     .flex_none()
@@ -481,7 +482,12 @@ impl AutoEqWindow {
         };
 
         if self.loading_index && self.entries.is_empty() {
-            return centered(rox_i18n::t!("autoeq-loading"));
+            return div()
+                .flex_1()
+                .size_full()
+                .child(rox_panel_api::spin::wait_face(rox_i18n::t!(
+                    "autoeq-loading"
+                )));
         }
 
         if self.filtered.is_empty() {

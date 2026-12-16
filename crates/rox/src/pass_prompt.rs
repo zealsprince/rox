@@ -672,7 +672,10 @@ pub fn overlay<V: Host>(this: &V, window: &mut Window, cx: &mut Context<V>) -> O
                                 } else {
                                     palette::text_muted()
                                 })
-                                .child(timing),
+                                .map(|d| match probing {
+                                    true => d.child(rox_panel_api::spin::working(timing)),
+                                    false => d.child(timing),
+                                }),
                         )
                         .children(shortfall.map(|note| {
                             div().text_xs().text_color(palette::tone_warn()).child(note)

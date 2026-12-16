@@ -6,12 +6,14 @@ use gpui::{
     canvas, div, point, prelude::*, px, rems, svg,
 };
 use gpui_component::menu::PopupMenu;
+use gpui_component::{Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 use rox_core::fmt::fmt_track_no;
+use rox_panel_api::spin::{HOLD_BACK, Spinner};
 use rox_services::plugin_favourites;
 use rox_services::thumbs::Thumb;
 
@@ -645,6 +647,44 @@ impl RowCycle {
     }
 }
 
+/// A track opening with nothing playing yet: when it began and the line that says so.
+struct Opening {
+    since: Instant,
+    line: SharedString,
+}
+
+/// The cross-fade from the opening line to the track once it plays.
+struct Reveal {
+    at: Instant,
+    line: SharedString,
+    from: f32,
+}
+
+fn smooth(u: f32) -> f32 {
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// The track's opacity and what's left of the opening line's, `t` of the way through the reveal.
+/// The line is gone before the track comes in, so the two never sit over each other.
+fn reveal_alphas(t: f32) -> (f32, f32) {
+    let out = smooth((t * 2.0).min(1.0));
+    let into = smooth((t * 2.0 - 1.0).clamp(0.0, 1.0));
+    (into, 1.0 - out)
+}
+
+/// How far the opening line has faded in. A track that opens inside the hold-back never shows it.
+fn opening_alpha(waited: Duration, still: bool) -> f32 {
+    let Some(shown) = waited.checked_sub(HOLD_BACK) else {
+        return 0.0;
+    };
+
+    if still {
+        return 1.0;
+    }
+
+    smooth((shown.as_secs_f32() / tokens::EASE_SECS).min(1.0))
+}
+
 struct PieceTexts {
     trackno: Option<String>,
     title: Option<String>,
@@ -800,6 +840,9 @@ pub struct TrackInfoPanel {
     cycle: RowCycle,
     marquee_key: Option<TrackKey>,
     rest_wake: Option<Task<()>>,
+    opening: Option<Opening>,
+    reveal: Option<Reveal>,
+    opening_wake: Option<Task<()>>,
     speed_scrub: ScrubState,
     delay_scrub: ScrubState,
     swap_scrub: ScrubState,
@@ -849,6 +892,9 @@ impl TrackInfoPanel {
             cycle: RowCycle::new(),
             marquee_key: None,
             rest_wake: None,
+            opening: None,
+            reveal: None,
+            opening_wake: None,
             speed_scrub: ScrubState::default(),
             delay_scrub: ScrubState::default(),
             swap_scrub: ScrubState::default(),
@@ -1244,10 +1290,11 @@ impl TrackInfoPanel {
             settings_ui::ceiling(SWAP_SECS_MIN, SWAP_SECS_MAX),
         );
 
-        let (now, active, ended, error, playing) = {
+        let (now, opening, active, ended, error, playing) = {
             let player = self.state.player.read(cx);
             (
                 player.now_playing(),
+                player.opening(),
                 player.is_active(),
                 player.queue_ended(),
                 player.error(),
@@ -1256,6 +1303,7 @@ impl TrackInfoPanel {
         };
 
         let shell = div()
+            .relative()
             .size_full()
             .bg(palette::bg_root())
             .flex()
@@ -1263,15 +1311,44 @@ impl TrackInfoPanel {
             .justify_center();
 
         let Some(now) = now else {
-            let line: Option<SharedString> = match error {
-                Some(error) => Some(error),
-                None if active && !ended => Some(rox_i18n::t!("track-info-opening")),
-                None => None,
-            };
+            self.reveal = None;
             let chip = items
                 .contains(&InfoPiece::Output)
                 .then(|| self.output_chip(0, false, cx))
                 .flatten();
+
+            if error.is_none() && (opening.is_some() || (active && !ended)) {
+                let line = self.opening_line(opening.as_ref(), cx);
+                let since = match &mut self.opening {
+                    Some(shown) => {
+                        shown.line = line.clone();
+                        shown.since
+                    }
+
+                    None => {
+                        let since = Instant::now();
+                        self.opening = Some(Opening {
+                            since,
+                            line: line.clone(),
+                        });
+                        since
+                    }
+                };
+
+                let alpha = opening_alpha(since.elapsed(), still);
+                if alpha == 0.0 {
+                    self.wake_opening(since, cx);
+                } else if alpha < 1.0 {
+                    window.request_animation_frame();
+                }
+
+                return shell.child(
+                    self.opening_row(line, alpha)
+                        .when_some(chip, |d, chip| d.child(chip)),
+                );
+            }
+
+            self.opening = None;
             return shell.child(
                 div()
                     .flex()
@@ -1285,7 +1362,7 @@ impl TrackInfoPanel {
                             .flex()
                             .items_center()
                             .map(|d| justify(d, align))
-                            .when_some(line, |d, line| {
+                            .when_some(error, |d, line| {
                                 d.child(
                                     div()
                                         .max_w_full()
@@ -1303,6 +1380,29 @@ impl TrackInfoPanel {
             self.marquee_key = Some(now.key.clone());
             self.reset_marquees();
         }
+
+        if let Some(opening) = self.opening.take() {
+            self.reveal = Some(Reveal {
+                at: Instant::now(),
+                line: opening.line,
+                from: opening_alpha(opening.since.elapsed(), still),
+            });
+        }
+        let reveal = self.reveal.as_ref().map(|reveal| {
+            let t = rox_core::settings::motion_progress(reveal.at, tokens::EASE_SECS);
+            let (track, line) = match reveal.from > 0.0 {
+                true => reveal_alphas(t),
+
+                // Opened inside the hold-back: no line to wait out.
+                false => (smooth(t), 0.0),
+            };
+            (t, track, reveal.line.clone(), reveal.from * line)
+        });
+        match reveal {
+            Some((t, ..)) if t < 1.0 => window.request_animation_frame(),
+            _ => self.reveal = None,
+        }
+        let reveal = reveal.filter(|(t, ..)| *t < 1.0);
 
         let meta = self.meta_for(&now.key, cx);
         let rating_value = meta.map(|m| m.rating).unwrap_or(0);
@@ -1540,8 +1640,9 @@ impl TrackInfoPanel {
                 row = row.text_size(rems(scale));
             }
 
-            if cycle_fade < 1.0 {
-                row = row.opacity(cycle_fade);
+            let fade = cycle_fade * reveal.as_ref().map_or(1.0, |(_, track, ..)| *track);
+            if fade < 1.0 {
+                row = row.opacity(fade);
             }
             for bit in bits {
                 match bit {
@@ -1621,7 +1722,88 @@ impl TrackInfoPanel {
             rows.push(row);
         }
         self.schedule_marquees(motion, window, cx);
-        shell.children(rows)
+        let leaving = reveal
+            .filter(|(.., alpha)| *alpha > 0.0)
+            .map(|(_, _, line, alpha)| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(self.opening_row(line, alpha))
+            });
+        shell.children(rows).children(leaving)
+    }
+
+    /// Names the track being opened when the library or its file knows it.
+    fn opening_line(&mut self, key: Option<&TrackKey>, cx: &App) -> SharedString {
+        let Some(key) = key else {
+            return rox_i18n::t!("transport-opening-track");
+        };
+
+        if key.origin() == Origin::Radio {
+            return rox_i18n::t!("transport-live-opening");
+        }
+
+        let title = self
+            .meta_for(key, cx)
+            .map(|meta| meta.title.clone())
+            .filter(|title| !title.is_empty())
+            .or_else(|| {
+                key.is_local()
+                    .then(|| key.path.file_stem())
+                    .flatten()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            });
+
+        match title {
+            Some(title) => rox_i18n::t!("track-info-opening", title = title),
+            None => rox_i18n::t!("transport-opening-track"),
+        }
+    }
+
+    /// Sits where the first row will, at its size, so the track takes its place without a jump.
+    fn opening_row(&self, line: SharedString, alpha: f32) -> Div {
+        let first = editor_rows(&self.config.items)
+            .iter()
+            .position(|row| !row.is_empty())
+            .unwrap_or(0);
+        let scale = self.config.scales.get(first).copied().unwrap_or(1.0).clamp(
+            ROW_SCALE_MIN,
+            settings_ui::ceiling(ROW_SCALE_MIN, ROW_SCALE_MAX),
+        );
+
+        div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .items_center()
+            .map(|d| justify(d, self.config.align))
+            .gap(tokens::SPACE_SM)
+            .px(tokens::SPACE_MD)
+            .when((scale - 1.0).abs() > 0.001, |d| d.text_size(rems(scale)))
+            .when(alpha < 1.0, |d| d.opacity(alpha))
+            .child(
+                Spinner::new()
+                    .with_size(Size::Size(palette::scaled_px(13.) * scale))
+                    .color(palette::accent().into()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(palette::text_muted())
+                    .child(line),
+            )
+    }
+
+    fn wake_opening(&mut self, since: Instant, cx: &mut Context<Self>) {
+        let due = HOLD_BACK.saturating_sub(since.elapsed());
+        self.opening_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(due).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
     }
 
     fn schedule_marquees(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {

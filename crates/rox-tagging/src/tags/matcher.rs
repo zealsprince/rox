@@ -589,7 +589,9 @@ impl Render for TagMatch {
         };
 
         let content = match &self.phase {
-            Phase::Searching => note(rox_i18n::t!("tags-matcher-searching")),
+            Phase::Searching => {
+                rox_panel_api::spin::wait_face(rox_i18n::t!("tags-matcher-searching"))
+            }
             Phase::Failed(e) => rox_panel_api::openers::console_notice(e.clone()),
             Phase::Ready(found) if found.is_empty() => {
                 note(rox_i18n::t!("tags-matcher-no-matches"))
@@ -692,10 +694,18 @@ impl TagMatch {
         None
     }
 
+    fn waiting(&self) -> bool {
+        matches!(self.phase, Phase::Searching) || self.saving
+    }
+
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let blocker = self.blocker();
         window_footer()
             .child(match blocker {
+                Some(reason) if self.waiting() => div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_panel_api::spin::working(reason)),
                 Some(reason) => div()
                     .text_xs()
                     .text_color(palette::tone_warn())

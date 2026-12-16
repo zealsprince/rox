@@ -382,8 +382,8 @@ impl LyricsEdit {
         let hint = match reason {
             Some(reason) => div()
                 .text_xs()
-                .text_color(palette::tone_warn())
-                .child(reason)
+                .text_color(palette::text_muted())
+                .child(rox_panel_api::spin::working(reason))
                 .into_any_element(),
             None => {
                 let mut segs = vec![

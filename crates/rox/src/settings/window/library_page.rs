@@ -351,16 +351,18 @@ impl SettingsWindow {
             .gap(tokens::SPACE_SM)
             .child(table)
             .when_some(note, |d, note| {
-                d.child(
-                    // w_full: truncate with no definite width collapses to a bare ellipsis.
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(note),
-                )
+                // w_full: truncate with no definite width collapses to a bare ellipsis.
+                let line = div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(palette::text_muted());
+
+                d.child(match scanning {
+                    true => line.child(rox_panel_api::spin::working(note)),
+                    false => line.child(note),
+                })
             });
 
         let this = cx.entity().downgrade();
@@ -652,6 +654,7 @@ impl SettingsWindow {
         let dictionary = &rox_romanize::dictionary::IPADIC;
         let disk = self.dictionary_disk.unwrap_or_default();
         let note = self.dictionary_note(cx);
+        let working = self.dictionary_job.is_some();
         Section::new(
             q,
             icons::GLOBE,
@@ -690,7 +693,7 @@ impl SettingsWindow {
                 );
                 match note {
                     Some(note) => rows.custom(&["dictionary", "download", "progress"], || {
-                        coverage_note(note).into_any_element()
+                        note_for(note, working).into_any_element()
                     }),
                     None => rows,
                 }

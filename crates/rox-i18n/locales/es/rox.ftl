@@ -210,16 +210,16 @@ shader-pick-none = Ninguno
 shader-reload = Recargar
 shader-no-pipeline-title = Los shaders no funcionan en esta compilación
 shader-run-when-idle-description = Sigue dibujando mientras el audio está en silencio. Desactivado, el shader se congela en su último fotograma y no usa tiempo de GPU
-library-busy-loading = cargando la biblioteca...
-library-busy-scanning = escaneando...
-library-busy-removing = quitando...
-library-busy-refreshing = actualizando...
-library-busy-syncing = sincronizando...
-library-busy-stopping = deteniendo...
-library-busy-clearing-vectors = borrando vectores...
-library-busy-clearing-tempos = borrando tempos...
-library-busy-clearing-listens = borrando escuchas...
-library-busy-scanning-progress = escaneando { $done }/{ $total }
+library-busy-loading = Cargando la biblioteca
+library-busy-scanning = Escaneando
+library-busy-removing = Quitando
+library-busy-refreshing = Actualizando
+library-busy-syncing = Sincronizando
+library-busy-stopping = Deteniendo
+library-busy-clearing-vectors = Borrando vectores
+library-busy-clearing-tempos = Borrando tempos
+library-busy-clearing-listens = Borrando escuchas
+library-busy-scanning-progress = Escaneando { $done }/{ $total }
 shader-no-pipeline-note = El backend gráfico de esta compilación no tiene canal de shaders, así que los shaders no pueden ejecutarse.
 shader-unapproved-post = Este shader llegó con un espacio de trabajo y aún no se ha aprobado en este equipo
 shader-edit-as-file = Editar como archivo
@@ -360,7 +360,7 @@ bake-detail-writes-skipped = { $count ->
     }
 }
 bake-error-read = No se pudo leer la biblioteca: { $error }
-bake-survey-counting = Revisando la biblioteca...
+bake-survey-counting = Revisando la biblioteca
 bake-survey-progress = Leyendo etiquetas, { $done } de { $total }
 bake-nothing-to-embed = Nada que incrustar: los archivos ya tienen todo lo que rox guarda
 bake-rewrites = { $count ->
@@ -953,7 +953,7 @@ stations-manage = Gestionar emisoras...
 stations-import = Importar emisoras...
 stations-import-empty = Ese archivo no contiene ninguna URL de flujo
 stations-not-a-stream = Las emisoras se escuchan por http o https; eso no es una URL de flujo
-stations-checking = Comprobando el flujo...
+stations-checking = Comprobando el flujo
 stations-is-hls = Eso es una lista de segmentos HLS; rox reproduce un flujo continuo
 stations-is-a-playlist = Eso es una lista de emisoras; léela con Importar emisoras
 stations-not-audio = Esa URL responde con { $kind }, no con audio
@@ -974,7 +974,7 @@ directory-search = Buscar en el directorio
 directory-add = Añadir
 directory-add-play = Añadir y reproducir
 directory-added = Ya está en tus emisoras
-directory-searching = Buscando en radio-browser.info...
+directory-searching = Buscando en radio-browser.info
 directory-none = Nada en radio-browser.info coincide con "{ $text }"
 directory-failed = radio-browser.info no respondió: { $reason }
 directory-bitrate = { $kbps } kbps
@@ -1266,7 +1266,7 @@ settings-application-lock-panel-resize = Bloquear el tamaño de los paneles
     .description = Las divisiones de panel solo se redimensionan con el modo de diseño activado, para que un arrastre cerca de una junta no descoloque una disposición terminada
 settings-application-menu-entry = Entrada en el menú de aplicaciones
     .description = Una entrada de lanzador y las asociaciones de archivos para este AppImage, siempre apuntando a donde esté el archivo
-settings-application-portable-copying = Copiando datos...
+settings-application-portable-copying = Copiando datos
 settings-application-portable-mode = Modo portátil
     .description = Guarda los ajustes, la biblioteca y las cachés en una carpeta rox-data junto al ejecutable, para que el reproductor viaje con sus datos. Desactivarlo vuelve a la carpeta del sistema y deja rox-data donde está
 settings-application-portable-not-writable = No se puede escribir en la carpeta de la aplicación
@@ -1346,7 +1346,7 @@ settings-audio-replaygain-measure-missing-button = Medir lo que falta
 settings-audio-replaygain-measure-new = Medir archivos nuevos
     .description = Mide cada archivo que añade el vigilante una vez asentada la sincronización, y guarda las ganancias donde apunte Guardar las ganancias medidas. Al activarlo se ofrece medir primero los archivos que aún faltan. Después solo ve lo que llega nuevo
 settings-audio-replaygain-measuring-progress = Midiendo { $done } de { $total }
-settings-audio-replaygain-measuring-start = Midiendo: calculando lo que falta...
+settings-audio-replaygain-measuring-start = Midiendo: calculando lo que falta
 settings-audio-replaygain-mode-album = Álbum
 settings-audio-replaygain-mode-off = Desactivado
 settings-audio-replaygain-mode-track = Pista
@@ -1520,7 +1520,7 @@ settings-library-acoustic-extractor-model = Modelo
 settings-library-acoustic-fallback = Analizando
 settings-library-acoustic-partial = { $label } describe { $done } de { $total } pistas escaneadas. Analizar lo que falta se ocupa del resto
 settings-library-acoustic-progress = { $running } va por { $done } de { $total }
-settings-library-acoustic-progress-start = { $running }: calculando lo que falta...
+settings-library-acoustic-progress-start = { $running }: calculando lo que falta
 settings-library-acoustic-save = Guardar las descripciones
     .description = Dónde van las descripciones. La base de datos sola deja tus archivos intactos. Las etiquetas también escriben una copia en cada archivo, que sobrevive a una biblioteca reconstruida o a un cambio de máquina, a costa de reescribir el audio. Las etiquetas funcionan en MP3, FLAC y Opus; los demás formatos se quedan con la copia de la base de datos
 settings-library-add-folder = Carpeta...
@@ -1565,7 +1565,7 @@ settings-library-tempo-embed = Escribir en los archivos...
 settings-library-tempo-enable = Averiguar a qué velocidad van las pistas
     .description = Cuenta los tiempos de las pistas cuyas etiquetas no lo dicen, para que la biblioteca pueda mostrar y ordenar por tempo. Todo corre en esta máquina, los números van a la base de datos de la biblioteca, y tus archivos quedan intactos
 settings-library-tempo-progress = Contando { $done } de { $total }
-settings-library-tempo-progress-start = Calculando lo que falta...
+settings-library-tempo-progress-start = Calculando lo que falta
 settings-library-tempo-refused = { $count ->
     [one] . rox no pudo contar el pulso de 1 pista, así que Analizar lo que falta la deja de lado
    *[other] . rox no pudo contar el pulso de { $count } pistas, así que Analizar lo que falta las deja de lado
@@ -1610,12 +1610,12 @@ settings-mlmodels-choose-file = Elegir archivo
 settings-mlmodels-custom-description-empty = Apunta rox a un checkpoint propio de PANNs CNN10, en safetensors. Se lee donde está y se nombra por su hash, así que un segundo checkpoint describe la biblioteca por separado en vez de reutilizar las coordenadas del primero
 settings-mlmodels-download-failed = No se pudo descargar { $label }: { $reason }
 settings-mlmodels-downloading = Descargando { $label }: { $done } de { $total }
-settings-mlmodels-stopping = Deteniendo la descarga de { $label }...
+settings-mlmodels-stopping = Deteniendo la descarga de { $label }
 settings-dictionary-description = { $summary }. { $licence }
 settings-dictionary-download-failed = No se pudo descargar el diccionario: { $reason }
 settings-dictionary-downloading = Descargando el diccionario: { $done } de { $total }
 settings-dictionary-heading = Romanización
-settings-dictionary-stopping = Deteniendo la descarga del diccionario...
+settings-dictionary-stopping = Deteniendo la descarga del diccionario
 settings-mlmodels-fallback-model = modelo
 settings-mlmodels-fallback-the-model = El modelo
 settings-mlmodels-kind-custom = Personalizado
@@ -2568,7 +2568,7 @@ tasks-romanize-skipping = { $kanji } de ellos son kanji y necesitan el diccionar
 tasks-start-romanize = Romanizar
 tasks-tip = Abrir las tareas de la biblioteca
 tasks-window-title = rox - Tareas
-tasks-working-out-missing = Calculando lo que falta...
+tasks-working-out-missing = Calculando lo que falta
 
 ## Stats window
 stats-bars-daily = Barras diarias, haz clic en una para abrirla
@@ -2907,7 +2907,7 @@ autoeq-window-title = AutoEq
 autoeq-placeholder = Buscar auriculares o IEMs (ej. HD 600, AirPods, Zero)...
 autoeq-search = Buscar en AutoEq
 autoeq-searching = Buscando en AutoEq...
-autoeq-loading = Cargando base de datos de AutoEq...
+autoeq-loading = Cargando base de datos de AutoEq
 autoeq-none = Ningún perfil de auriculares coincide con "{ $text }"
 autoeq-failed = Error de AutoEq: { $reason }
 autoeq-apply = Aplicar
@@ -3365,7 +3365,7 @@ tags-editor-guess-match-count = { $hits ->
 }
 tags-editor-guess-no-match = sin coincidencias
 tags-editor-guess-pattern-label = Patrón
-tags-editor-loading = Cargando etiquetas...
+tags-editor-loading = Cargando etiquetas
 tags-editor-look-up = Consultar
 tags-editor-multiple-values = Varios valores
 tags-editor-clear-on-save = Se vacía al guardar
@@ -3387,7 +3387,7 @@ tags-editor-save-errors = { $count ->
     [one] falló { $count } archivo; { $error }
    *[other] fallaron { $count } archivos; { $error }
 }
-tags-editor-saving-progress = Guardando { $done }/{ $total }...
+tags-editor-saving-progress = Guardando { $done }/{ $total }
 tags-editor-cue-pinned = Guardado. Líneas PERFORMER añadidas a la hoja cue para que las pistas conserven el artista que mostraban: { $count }
 tags-editor-sort-names = Nombres de ordenación
 tags-editor-table-view = Tabla
@@ -3432,7 +3432,7 @@ tags-guess-unknown-placeholder = marcador desconocido %{ $name }%
 tags-matcher-blocked-arm = Activa un campo para aplicar
 tags-matcher-blocked-no-match = No hay coincidencia que aplicar
 tags-matcher-blocked-pick = Elige una coincidencia
-tags-matcher-blocked-writing = Escribiendo las etiquetas...
+tags-matcher-blocked-writing = Escribiendo las etiquetas
 tags-matcher-identify = Identificar por sonido
 tags-matcher-identify-no-duration = No hay duración de la pista para identificarla
 tags-matcher-match-count = { $count ->
@@ -3442,7 +3442,7 @@ tags-matcher-match-count = { $count ->
 tags-matcher-no-matches = No se encontraron coincidencias
 tags-matcher-pick-match = Elige una coincidencia
 tags-matcher-search-failed = Falló la búsqueda: { $error }
-tags-matcher-searching = Buscando...
+tags-matcher-searching = Buscando
 tags-matcher-tagging = Etiquetando { $track }
 tags-matcher-window-title = rox - Buscar metadatos
 tags-rename-blocked-cue = pista de cue, sin archivo propio
@@ -3455,7 +3455,7 @@ tags-rename-move-errors = { $count ->
     [one] falló { $count } archivo; { $error }
    *[other] fallaron { $count } archivos; { $error }
 }
-tags-rename-moving = Moviendo { $done }/{ $total }...
+tags-rename-moving = Moviendo { $done }/{ $total }
 tags-rename-nothing-to-move = No hay nada que mover
 tags-rename-pattern-help = / crea una carpeta desde la raíz de la biblioteca, sin / se renombra en el sitio, la extensión sigue al archivo
 tags-rename-pattern-section = Patrón
@@ -3469,8 +3469,8 @@ tags-rename-window-title = rox - Renombrar archivos
 tags-repair-affected-files = Archivos afectados
 tags-repair-section = Reparación
 tags-repair-check-to-repair = Marca un archivo para repararlo
-tags-repair-scanning = Escaneando...
-tags-repair-scanning-progress = Escaneando { $done }/{ $total }...
+tags-repair-scanning = Escaneando
+tags-repair-scanning-progress = Escaneando { $done }/{ $total }
 tags-repair-count = { $count ->
     [one] 1 archivo
    *[other] { $count } archivos
@@ -3480,7 +3480,7 @@ tags-repair-label-scope = Alcance
 tags-repair-no-affected = No se encontraron archivos afectados.
 tags-repair-no-folder = No hay carpeta que escanear; añade una a la biblioteca o elige una.
 tags-repair-pick-folder = Elige una carpeta...
-tags-repair-progress = Reparando { $done }/{ $total }...
+tags-repair-progress = Reparando { $done }/{ $total }
 tags-repair-repair-button = { $count ->
     [0] Reparar
    *[other] Reparar ({ $count })
@@ -3569,7 +3569,7 @@ convert-custom-ext-invalid = "{ $ext }" no es un nombre de contenedor; letras y 
 convert-dialog-browse = Examinar...
 convert-dialog-check-passed = ffmpeg codificó un instante de silencio con esto, así que funciona
 convert-dialog-check-waiting = Se comprueba con ffmpeg en cuanto dejes de escribir
-convert-dialog-checking = Comprobando con ffmpeg...
+convert-dialog-checking = Comprobando con ffmpeg
 convert-dialog-choose-folder = Elige una carpeta donde escribir
 convert-dialog-convert-button = Convertir
 convert-dialog-custom-label = Personalizado
@@ -3672,7 +3672,7 @@ duplicates-trash-result-failed = { $count ->
        *[other] { $failed } fallaron
     }
 }
-duplicates-trashing = Moviendo a la papelera { $done }/{ $total }...
+duplicates-trashing = Moviendo a la papelera { $done }/{ $total }
 duplicates-window-title = rox - Duplicados
 
 ## Etiquetador de géneros
@@ -3686,11 +3686,11 @@ tag-genres-no-file = La biblioteca no tiene ningún archivo para esta pista.
 tag-genres-no-suggestions = Nada que sugerir; escribe un género.
 tag-genres-progress = { $at } de { $total } sin género
 tag-genres-skip = Saltar
-tag-genres-thinking = Leyendo el vecindario...
+tag-genres-thinking = Leyendo el vecindario
 tag-genres-undo = Deshacer
 tag-genres-unwritable = Esta pista vive dentro de una imagen cue compartida, así que su género no se puede escribir. Sáltala.
 tag-genres-window-title = rox - Etiquetar géneros
-tag-genres-looking-up = Consultando Last.fm...
+tag-genres-looking-up = Consultando Last.fm
 tag-genres-lookup = Buscar en Last.fm
 tag-genres-auto-lookup = Automáticamente
 tag-genres-lookup-found = Last.fm etiqueta a { $artist } como: { $tags }
@@ -3727,7 +3727,7 @@ tag-genres-untagged-count = { $count ->
    *[other] { $count } pistas sin género
 }
 tag-genres-write-error = { $name }: { $error }
-tag-genres-writing = Escribiendo { $done } de { $total }...
+tag-genres-writing = Escribiendo { $done } de { $total }
 
 ## Smart playlists
 smart-playlist-damaged = Las reglas guardadas de esta lista están dañadas y no se pueden leer ni editar.
@@ -3756,7 +3756,7 @@ playlist-create-rename-title = Renombrar lista
 playlist-create-title = Nueva lista
 playlist-create-window-title = rox - { $verb }
 track-title-not-savable = Ponle un título a la pista para guardarla
-track-title-saving = Guardando el título...
+track-title-saving = Guardando el título
 track-title-window-title = rox - Renombrar pista
 
 ## Cover tools
@@ -3775,7 +3775,7 @@ cover-editor-multiple = Varias
 cover-editor-none = Ninguna
 cover-editor-not-an-image = Ese archivo no es una imagen que rox pueda incrustar
 cover-editor-not-decoded = No se pudo decodificar esa imagen
-cover-editor-reading = Leyendo la carátula actual...
+cover-editor-reading = Leyendo la carátula actual
 cover-editor-remove = Quitar
 cover-editor-replace = Reemplazar
 cover-editor-revert = Revertir
@@ -3783,7 +3783,7 @@ cover-editor-save-errors = { $count ->
     [one] falló { $count } archivo; { $error }
    *[other] fallaron { $count } archivos; { $error }
 }
-cover-editor-saving-progress = Guardando { $done }/{ $total }...
+cover-editor-saving-progress = Guardando { $done }/{ $total }
 cover-editor-search-online = Buscar en línea
 cover-editor-section = Carátula
 cover-editor-slot-back = Contraportada
@@ -3794,7 +3794,7 @@ shader-read-error = al leer { $path }: { $error }
 plugin-sync-still-paging = { $collection } sigue paginando después de { $pages } páginas
 cover-editor-will-remove = Se quitará
 cover-editor-window-title = rox - Carátula
-cover-matcher-blocked-fetching = Descargando la imagen completa...
+cover-matcher-blocked-fetching = Descargando la imagen completa
 cover-matcher-blocked-no-cover = No hay carátula que poner
 cover-matcher-blocked-pick = Elige una carátula para ponerla
 cover-matcher-cover-count = { $count ->
@@ -3804,7 +3804,7 @@ cover-matcher-cover-count = { $count ->
 cover-matcher-editor-closed = El editor de carátulas se cerró
 cover-matcher-no-covers = No se encontraron carátulas
 cover-matcher-search-failed = Falló la búsqueda: { $error }
-cover-matcher-searching = Buscando...
+cover-matcher-searching = Buscando
 cover-matcher-set-cover = Poner la carátula
 cover-matcher-setting = Poniendo...
 cover-matcher-tile-info = { $provider }  { $width }px
@@ -3840,11 +3840,11 @@ lyrics-edge-bottom = Abajo
 lyrics-edge-top = Arriba
 lyrics-edit-hint-after-stamp = para marcar
 lyrics-edit-hint-or = o
-lyrics-edit-loading = Cargando la letra...
+lyrics-edit-loading = Cargando la letra
 lyrics-edit-lyrics = Editar la letra
 lyrics-edit-offset = Desfase
 lyrics-edit-offset-unit = s
-lyrics-edit-saving = Guardando...
+lyrics-edit-saving = Guardando
 lyrics-edit-section = Letras
 lyrics-edit-stamp = Marcar
 lyrics-edit-stamp-time = Marcar { $time }
@@ -3878,7 +3878,7 @@ lyrics-mark-note = Nota
 lyrics-marked-notice = Marcada sin letra
 lyrics-matcher-blocked-no-match = No hay coincidencia que aplicar
 lyrics-matcher-blocked-pick = Elige una coincidencia para aplicarla
-lyrics-matcher-blocked-saving = Guardando la letra...
+lyrics-matcher-blocked-saving = Guardando la letra
 lyrics-matcher-match-count = { $count ->
     [one] 1 coincidencia
    *[other] { $count } coincidencias
@@ -3886,7 +3886,7 @@ lyrics-matcher-match-count = { $count ->
 lyrics-matcher-no-query = Esta pista no tiene artista ni título con los que buscar
 lyrics-matcher-pick-preview = Elige una coincidencia para verla
 lyrics-matcher-search-failed = Falló la búsqueda: { $error }
-lyrics-matcher-searching = Buscando...
+lyrics-matcher-searching = Buscando
 lyrics-matcher-no-matches = No se encontraron coincidencias
 lyrics-matcher-synced-tag = { $provider }  sincronizada
 lyrics-matcher-window-title = rox - Buscar letras
@@ -3950,7 +3950,7 @@ pass-tempo-title = { $count ->
     [one] ¿Averiguar el tempo de 1 pista?
    *[other] ¿Averiguar el tempo de { $count } pistas?
 }
-pass-timing = Contando unas cuantas pistas...
+pass-timing = Contando unas cuantas pistas
 pass-timing-failed = No se pudo medir esta biblioteca: { $error }
 pass-fill = Rellenar
 pass-sortnames-body = Cada artista se busca en MusicBrainz para dar con la grafía latina bajo la que se ordena, de modo que 米津玄師 acabe en la Y. El servicio permite una petición por segundo, y eso marca el ritmo. Las respuestas van a la base de datos de la biblioteca; tus archivos no se tocan nunca.
@@ -4541,7 +4541,7 @@ history-view-recent = Reproducidas hace poco
 history-view-recent-short = Recientes
 history-play-from = Reproducir desde
 history-unknown-row = No está en tu biblioteca; haz doble clic para reproducirla desde un plugin
-history-finding = Buscando { $title } en { $source }...
+history-finding = Buscando { $title } en { $source }
 history-not-found = { $source } no tiene resultados para { $title }
 history-find-failed = No se pudo buscar en { $source }: { $reason }
 history-no-plugins = Ningún plugin en ejecución puede buscar esta canción
@@ -4894,7 +4894,7 @@ track-info-delay = Retardo
 track-info-marquee = Marquesina
     .description = Qué hace una línea demasiado larga para el panel: recorrer y volver, o girar sin fin
 track-info-next = Siguiente: { $line }
-track-info-opening = abriendo...
+track-info-opening = Abriendo { $title }
 track-info-output-fallback = El dispositivo rechazó la salida exclusiva, así que la reproducción va por el mezclador compartido. El dispositivo dijo: { $reason }
 track-info-output-exclusive = Exclusivo { $rate } kHz { $format }
 track-info-queue-finished = (cola terminada)
@@ -5158,7 +5158,7 @@ transport-pieces = Piezas
 
 ## Stragglers picked up in the final sweep
 
-duplicates-scanning = Escaneando...
+duplicates-scanning = Escaneando
 duplicates-section = Duplicados
 about-copyright = Copyright © 2026
 signal-name-placeholder = Nombre de la señal
@@ -5409,7 +5409,7 @@ milkdrop-skipped = { $count ->
 }
 milkdrop-skipped-archive = Descomprime un archivo comprimido en la carpeta para listar los presets que contiene.
 milkdrop-empty-picker = rox reproduce presets de Milkdrop, que son archivos .milk. Ponlos en la carpeta de presets, sueltos o en carpetas propias, o añade una carpeta donde ya los tengas. Aparecen en la lista cuando vuelves a esta ventana.
-milkdrop-scanning = Buscando presets...
+milkdrop-scanning = Buscando presets
 milkdrop-preset-failed = { $name } no se cargó
 milkdrop-preset-missing = El archivo ya no está en su carpeta.
 milkdrop-empty-panel = Aún no hay presets. Haz clic para añadir alguno.
@@ -5828,7 +5828,7 @@ addons-tab-updates = Actualizaciones
 addons-kind-workspace = Espacio de trabajo
 addons-kind-plugin = Plugin
 addons-kind-object = Objeto
-addons-loading = Cargando los complementos...
+addons-loading = Cargando los complementos
 addons-unreachable = No se pudo llegar a los complementos
 addons-saved-copy = No se pudo llegar a los complementos, así que esta es la copia guardada la última vez
 addons-retry = Reintentar
@@ -5846,7 +5846,7 @@ addons-downloading = { $done } de { $total }
 addons-busy = Primero se instala { $name }
 addons-install-failed = No se pudo instalar: { $reason }
 addons-installed-quiet = Instalado y guardado. No hay ninguna ventana de rox abierta donde ofrecerlo.
-addons-record-loading = Cargando los detalles...
+addons-record-loading = Cargando los detalles
 addons-record-failed = No se pudieron cargar los detalles: { $reason }
 addons-version = Versión
 addons-published = Publicado
@@ -6091,7 +6091,7 @@ metadata-field-linked = Grabaciones enlazadas
 metadata-linked-original = { $album } (original)
 settings-providers-acoustid-key-kind = Requiere una clave de aplicación, registrada en acoustid.org/new-application. La clave de API de usuario de tu página de cuenta de AcoustID es otra clave y se rechaza
 tasks-recordings-key-refused = AcoustID rechazó la clave. Hace falta una clave de aplicación de acoustid.org/new-application, no la clave de API de usuario de tu página de cuenta
-settings-key-checking = Comprobando la clave...
+settings-key-checking = Comprobando la clave
 settings-key-accepted = Clave aceptada
 settings-key-failed = No se pudo comprobar la clave: { $error }
 settings-integrations-lastfm-bad-key = Last.fm no conoce esa clave de API o la ha suspendido

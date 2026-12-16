@@ -1704,7 +1704,9 @@ impl MilkdropPanel {
                             div()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(rox_i18n::t!("milkdrop-scanning"))
+                                .child(rox_panel_api::spin::working(rox_i18n::t!(
+                                    "milkdrop-scanning"
+                                )))
                                 .into_any_element()
                         });
                     }

@@ -85,6 +85,7 @@ impl SettingsWindow {
         let on = settings::acoustic_analysis();
         let auto = self.acoustic_auto;
         let note = on.then(|| self.acoustic_note());
+        let working = self.acoustic_job.is_some() || self.coverage_wait().is_some();
         let ml_label = self.acoustic_ml_source.label();
         let installed = self.acoustic_ml_source.installed();
         Section::new(
@@ -152,7 +153,7 @@ impl SettingsWindow {
                 match note {
                     Some(note) => rows
                         .custom(&["coverage", "analyze", "missing", "progress"], || {
-                            coverage_note(note).into_any_element()
+                            note_for(note, working).into_any_element()
                         }),
                     None => rows,
                 }
@@ -312,6 +313,7 @@ impl SettingsWindow {
         let on = settings::tempo_analysis();
         let auto = self.tempo_auto;
         let note = on.then(|| self.tempo_note());
+        let working = self.tempo_job.is_some() || self.coverage_wait().is_some();
         Section::new(
             q,
             icons::CLOCK,
@@ -333,7 +335,7 @@ impl SettingsWindow {
                 match note {
                     Some(note) => rows.custom(
                         &["coverage", "analyze", "missing", "refused", "progress"],
-                        || coverage_note(note).into_any_element(),
+                        || note_for(note, working).into_any_element(),
                     ),
                     None => rows,
                 }

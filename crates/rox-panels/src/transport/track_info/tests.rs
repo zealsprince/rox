@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use super::{
     CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-    RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
+    RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, icons, opening_alpha, reveal_alphas,
+    row_bits,
 };
 use crate::panel::Align;
 
@@ -527,4 +528,36 @@ fn spacers_and_dividers_load_every_saved_form() {
             ]
     );
     assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
+}
+
+#[test]
+fn the_opening_line_holds_back_then_eases_in() {
+    let ms = Duration::from_millis;
+    assert_eq!(opening_alpha(ms(0), false), 0.0);
+    assert_eq!(opening_alpha(ms(149), false), 0.0);
+    assert_eq!(opening_alpha(ms(150), false), 0.0);
+
+    let partway = opening_alpha(ms(300), false);
+    assert!(partway > 0.0 && partway < 1.0, "{partway}");
+    assert!(opening_alpha(ms(400), false) > partway);
+    assert_eq!(opening_alpha(ms(2_000), false), 1.0);
+}
+
+#[test]
+fn reduce_motion_shows_the_opening_line_whole_once_held_back() {
+    let ms = Duration::from_millis;
+    assert_eq!(opening_alpha(ms(100), true), 0.0);
+    assert_eq!(opening_alpha(ms(151), true), 1.0);
+}
+
+#[test]
+fn the_opening_line_leaves_before_the_track_arrives() {
+    assert_eq!(reveal_alphas(0.0), (0.0, 1.0));
+    assert_eq!(reveal_alphas(0.5), (0.0, 0.0));
+    assert_eq!(reveal_alphas(1.0), (1.0, 0.0));
+
+    for step in 0..=20 {
+        let (track, line) = reveal_alphas(step as f32 / 20.0);
+        assert!(track == 0.0 || line == 0.0, "both show at step {step}");
+    }
 }

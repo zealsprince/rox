@@ -573,7 +573,10 @@ impl ConvertDialog {
                     .flex_col()
                     .gap(px(2.))
                     .text_xs()
-                    .child(div().text_color(color).child(line))
+                    .child(div().text_color(color).map(|d| match self.check {
+                        Check::Checking => d.child(rox_panel_api::spin::working(line)),
+                        _ => d.child(line),
+                    }))
                     .child(
                         div()
                             .text_color(palette::text_faint())

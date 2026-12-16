@@ -230,5 +230,9 @@ pub(super) fn key_check_line(check: &KeyCheck) -> Div {
         ),
     };
 
-    div().text_xs().text_color(color).child(text)
+    let line = div().text_xs().text_color(color);
+    match check {
+        KeyCheck::Checking => line.child(rox_panel_api::spin::working(text)),
+        _ => line.child(text),
+    }
 }

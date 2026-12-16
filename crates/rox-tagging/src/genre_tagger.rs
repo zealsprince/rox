@@ -940,7 +940,9 @@ impl GenreTagger {
                     .text_color(palette::text_faint())
                     .map(|d| {
                         if self.looking_up {
-                            d.child(rox_i18n::t!("tag-genres-looking-up"))
+                            d.child(rox_panel_api::spin::working(rox_i18n::t!(
+                                "tag-genres-looking-up"
+                            )))
                         } else if let Some(note) = self.lookup_note.clone() {
                             d.child(note)
                         } else {

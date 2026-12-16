@@ -404,8 +404,16 @@ impl LyricsMatch {
         None
     }
 
+    fn waiting(&self) -> bool {
+        matches!(self.phase, Phase::Searching) || self.saving
+    }
+
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let hint = match self.blocker() {
+            Some(reason) if self.waiting() => div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(rox_panel_api::spin::working(reason)),
             Some(reason) => div()
                 .text_xs()
                 .text_color(palette::tone_warn())
@@ -456,7 +464,9 @@ impl Render for LyricsMatch {
         });
 
         let content = match &self.phase {
-            Phase::Searching => note(rox_i18n::t!("lyrics-matcher-searching")),
+            Phase::Searching => {
+                rox_panel_api::spin::wait_face(rox_i18n::t!("lyrics-matcher-searching"))
+            }
             Phase::Failed(e) => rox_panel_api::openers::console_notice(e.clone()),
             Phase::Ready(found) if found.is_empty() => {
                 note(rox_i18n::t!("lyrics-matcher-no-matches"))

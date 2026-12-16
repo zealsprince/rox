@@ -552,7 +552,12 @@ impl Duplicates {
                 d.child(div().text_color(palette::text_muted()).child(result))
             })
             .when_some(warn, |d, warn| {
-                d.child(div().text_color(palette::tone_warn()).child(warn))
+                d.child(match self.trashing && self.error.is_none() {
+                    true => div()
+                        .text_color(palette::text_muted())
+                        .child(rox_panel_api::spin::working(warn)),
+                    false => div().text_color(palette::tone_warn()).child(warn),
+                })
             });
         div()
             .flex()

@@ -1534,6 +1534,17 @@ fn coverage_note(text: String) -> Div {
         .child(text)
 }
 
+/// A coverage note, with the mark beside it while the job it reports is under way.
+fn note_for(text: String, working: bool) -> Div {
+    match working {
+        true => div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_panel_api::spin::working(text)),
+        false => coverage_note(text),
+    }
+}
+
 fn readout(value: String) -> Div {
     div().text_color(palette::text_muted()).child(value)
 }

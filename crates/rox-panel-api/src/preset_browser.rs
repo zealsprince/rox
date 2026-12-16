@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Asset as _, Context, Div, Entity, EventEmitter, ImageAssetLoader, ImageCache,
+    AnyElement, App, Asset as _, Context, Div, Entity, EventEmitter, ImageAssetLoader, ImageCache,
     ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
     RenderImage, Resource, ScrollStrategy, SharedString, Stateful, Subscription,
     UniformListScrollHandle, WeakEntity, Window, canvas, div, hash, image_cache, img, prelude::*,
@@ -494,13 +494,13 @@ pub fn preset_folders<V: 'static>(scan: &Scan, cx: &mut Context<V>) -> Div {
         .map(|(index, root)| folder_row(scan, index == 0, root, cx))
         .collect::<Vec<_>>();
 
-    let mut notes: Vec<SharedString> = Vec::new();
+    let mut notes: Vec<AnyElement> = Vec::new();
     if scan.pending {
-        notes.push(rox_i18n::t!("milkdrop-scanning"));
+        notes.push(crate::spin::working(rox_i18n::t!("milkdrop-scanning")).into_any_element());
     }
-    notes.extend(skipped_line(&scan.skipped));
+    notes.extend(skipped_line(&scan.skipped).map(IntoElement::into_any_element));
     if skipped_archive(&scan.skipped) {
-        notes.push(rox_i18n::t!("milkdrop-skipped-archive"));
+        notes.push(rox_i18n::t!("milkdrop-skipped-archive").into_any_element());
     }
 
     div()

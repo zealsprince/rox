@@ -1,0 +1,83 @@
+A virtual list measures its first item only when its item sizes change.
+
+request_layout built item 0 and laid it out as a root every frame, but
+the size it measured is read only where the item sizes changed. A
+table nests a horizontal list in every visible row, so each frame paid
+for one extra cell a row and one extra row. Droppable if upstream moves
+the measure.
+
+--- a/src/virtual_list.rs
++++ b/src/virtual_list.rs
+@@ -231,12 +231,13 @@
+     scroll_handle: VirtualListScrollHandle,
+     items_count: usize,
+     item_sizes: Rc<Vec<Size<Pixels>>>,
+-    render_items: Box<
+-        dyn for<'a> Fn(Range<usize>, &'a mut Window, &'a mut App) -> SmallVec<[AnyElement; 64]>,
+-    >,
++    render_items: RenderItems,
+     sizing_behavior: ListSizingBehavior,
+ }
+ 
++type RenderItems =
++    Box<dyn for<'a> Fn(Range<usize>, &'a mut Window, &'a mut App) -> SmallVec<[AnyElement; 64]>>;
++
+ impl Styled for VirtualList {
+     fn style(&mut self) -> &mut StyleRefinement {
+         self.base.style()
+@@ -317,18 +318,21 @@
+     }
+ 
+     /// Ref from: https://github.com/zed-industries/zed/blob/83f9f9d9e3f5914392cab9a09e3472711a1d7b38/crates/gpui/src/elements/uniform_list.rs#L660
++    // rox patch: a free function over the two fields it reads, so
++    // request_layout can call it while the base is borrowed.
+     fn measure_item(
+-        &self,
++        items_count: usize,
++        render_items: &RenderItems,
+         list_width: Option<Pixels>,
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Size<Pixels> {
+-        if self.items_count == 0 {
++        if items_count == 0 {
+             return Size::default();
+         }
+ 
+         let item_ix = 0;
+-        let mut items = (self.render_items)(item_ix..item_ix + 1, window, cx);
++        let mut items = (render_items)(item_ix..item_ix + 1, window, cx);
+         let Some(mut item_to_measure) = items.pop() else {
+             return Size::default();
+         };
+@@ -391,7 +395,8 @@
+         let rem_size = window.rem_size();
+         let font_size = window.text_style().font_size.to_pixels(rem_size);
+         let mut size_layout = ItemSizeLayout::default();
+-        let longest_item_size = self.measure_item(None, window, cx);
++        let items_count = self.items_count;
++        let render_items = &self.render_items;
+ 
+         let layout_id = self.base.interactivity().request_layout(
+             global_id,
+@@ -401,7 +406,7 @@
+             |style, window, cx| {
+                 size_layout = window.with_element_state(
+                     global_id.unwrap(),
+-                    |state: Option<ItemSizeLayout>, _window| {
++                    |state: Option<ItemSizeLayout>, window| {
+                         let mut state = state.unwrap_or(ItemSizeLayout::default());
+ 
+                         // Including the gap between items for calculate the item size
+@@ -417,6 +422,11 @@
+                             && state.items_sizes != self.item_sizes
+                         {
+                             state.items_sizes = self.item_sizes.clone();
++                            // rox patch: measured only here, where it's read. Measuring
++                            // every frame built and laid out item 0 again for nothing, and
++                            // a table runs one of these per visible row.
++                            let longest_item_size =
++                                Self::measure_item(items_count, render_items, None, window, cx);
+                             // Prepare each item's size by axis
+                             state.sizes = Rc::new(
+                                 self.item_sizes

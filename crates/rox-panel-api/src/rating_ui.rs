@@ -1,7 +1,10 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use gpui::{
-    AnyElement, App, Div, MouseButton, Pixels, SharedString, Window, div, prelude::*, px, svg,
+    AnyElement, App, Bounds, Div, EntityId, MouseButton, Pixels, SharedString, Window, div,
+    prelude::*, px, svg,
 };
 
 use rox_library::rating;
@@ -22,21 +25,114 @@ fn hover_star(key: u64) -> u8 {
     }
 }
 
-fn set_hover(key: u64, star: u8, window: &mut Window) {
+// The preview is drawn by the view the stars sit in, so only that view needs to draw again. A
+// window refresh would redraw every cached panel in the window for it.
+fn set_hover(key: u64, star: u8, view: EntityId, cx: &mut App) {
     if HOVER_KEY.load(Ordering::Relaxed) == key && HOVER_STAR.load(Ordering::Relaxed) == star {
         return;
     }
     HOVER_KEY.store(key, Ordering::Relaxed);
     HOVER_STAR.store(star, Ordering::Relaxed);
-    window.refresh();
+    cx.notify(view);
 }
 
-fn clear_hover(key: u64, window: &mut Window) {
+fn clear_hover(key: u64, view: EntityId, cx: &mut App) {
     if HOVER_KEY.load(Ordering::Relaxed) != key {
         return;
     }
     HOVER_STAR.store(0, Ordering::Relaxed);
-    window.refresh();
+    cx.notify(view);
+}
+
+/// The five stars as the last prepaint laid them out, and the view that drew them.
+#[derive(Default)]
+struct Laid {
+    stars: Vec<Bounds<Pixels>>,
+    view: Option<EntityId>,
+}
+
+/// The star under `x`, counted from 1, or in the half stars style the half star. None in the
+/// gap between two stars.
+fn place_at(x: Pixels, stars: &[Bounds<Pixels>], halves: bool) -> Option<u8> {
+    let (ix, star) = stars
+        .iter()
+        .enumerate()
+        .find(|(_, star)| x >= star.left() && x < star.right())?;
+    let place = ix as u8 + 1;
+    if !halves {
+        return Some(place);
+    }
+
+    let left = x < star.center().x;
+    Some(place * 2 - u8::from(left))
+}
+
+/// What a click on `place` sets.
+fn place_value(place: u8, halves: bool) -> u8 {
+    if !halves {
+        return place * 20;
+    }
+
+    half_value(place.div_ceil(2), place % 2 == 1)
+}
+
+/// A row of five faces that rates on a click and previews on hover. The row takes the pointer
+/// as one hitbox and finds the star from where it sits, since a list draws one of these on
+/// every row and each hitbox and listener there is paid again on every frame.
+fn star_strip(
+    key: u64,
+    halves: bool,
+    faces: impl IntoIterator<Item = AnyElement>,
+    set: impl Fn(u8, &mut Window, &mut App) + 'static,
+) -> Div {
+    let laid = Rc::new(RefCell::new(Laid::default()));
+
+    let stars = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(1.))
+        .cursor_pointer()
+        .children(faces)
+        .on_children_prepainted({
+            let laid = laid.clone();
+            move |stars, window, _| {
+                *laid.borrow_mut() = Laid {
+                    stars,
+                    view: Some(window.current_view()),
+                };
+            }
+        })
+        .id(("rating-stars", key as usize))
+        .on_mouse_move({
+            let laid = laid.clone();
+            move |event, _, cx| {
+                let laid = laid.borrow();
+                // The gap between two stars keeps the preview, as leaving the row clears it.
+                if let Some(view) = laid.view
+                    && let Some(place) = place_at(event.position.x, &laid.stars, halves)
+                {
+                    set_hover(key, place, view, cx);
+                }
+            }
+        })
+        .on_hover({
+            let laid = laid.clone();
+            move |hovering, _, cx| {
+                if !*hovering && let Some(view) = laid.borrow().view {
+                    clear_hover(key, view, cx);
+                }
+            }
+        })
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let place = place_at(event.position.x, &laid.borrow().stars, halves);
+            if let Some(place) = place {
+                cx.stop_propagation();
+                set(place_value(place, halves), window, cx);
+            }
+        });
+
+    div().flex().items_center().child(stars)
 }
 
 pub fn fmt(value: u8) -> SharedString {
@@ -170,98 +266,36 @@ pub fn control(
             let shown = rating::stars(current);
             let dots = rating_dots();
             let hovered = hover_star(key);
-            let mut stars = div()
-                .id(("rating-stars", key as usize))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(1.))
-                .on_hover(move |hovering, window, _| {
-                    if !hovering {
-                        clear_hover(key, window);
-                    }
-                });
-            for star in 1..=5u8 {
-                let filled = star <= shown;
-                let set = set.clone();
-                let face = if star <= hovered {
+            let faces = (1..=5u8).map(|star| {
+                if star <= hovered {
                     svg()
                         .path(icons::STAR)
                         .size(STAR)
                         .text_color(palette::accent())
                         .into_any_element()
                 } else {
-                    face(filled, dots)
-                };
-                stars = stars.child(
-                    div()
-                        .cursor_pointer()
-                        .on_mouse_move(move |_, window, _| set_hover(key, star, window))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            set(star * 20, window, cx);
-                        })
-                        .child(face),
-                );
-            }
+                    face(star <= shown, dots)
+                }
+            });
 
-            div().flex().items_center().child(stars)
+            star_strip(key, false, faces, set)
         }
 
         RatingStyle::HalfStars => {
             let lit = rating::halves(current);
             let dots = rating_dots();
             let hovered = hover_star(key);
-            let mut stars = div()
-                .id(("rating-stars", key as usize))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(1.))
-                .on_hover(move |hovering, window, _| {
-                    if !hovering {
-                        clear_hover(key, window);
-                    }
-                });
-
-            for star in 1..=5u8 {
-                let face = if star * 2 <= hovered {
+            let faces = (1..=5u8).map(|star| {
+                if star * 2 <= hovered {
                     preview_face(false)
                 } else if star * 2 - 1 == hovered {
                     preview_face(true)
                 } else {
                     half_face(star, lit, dots)
-                };
+                }
+            });
 
-                let half = |left: bool| {
-                    let set = set.clone();
-                    let place = star * 2 - u8::from(left);
-                    div()
-                        .absolute()
-                        .top_0()
-                        .when(left, |d| d.left_0())
-                        .when(!left, |d| d.right_0())
-                        .w(STAR * 0.5)
-                        .h(STAR)
-                        .on_mouse_move(move |_, window, _| set_hover(key, place, window))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            set(half_value(star, left), window, cx);
-                        })
-                };
-
-                stars = stars.child(
-                    div()
-                        .relative()
-                        .size(STAR)
-                        .cursor_pointer()
-                        .child(face)
-                        .child(half(true))
-                        .child(half(false)),
-                );
-            }
-
-            div().flex().items_center().child(stars)
+            star_strip(key, true, faces, set)
         }
 
         RatingStyle::Numeric => {
@@ -332,6 +366,45 @@ mod tests {
         assert_eq!(half_value(3, false), 60);
         assert_eq!(half_value(5, true), 90);
         assert_eq!(half_value(5, false), 100);
+    }
+
+    fn strip() -> Vec<Bounds<Pixels>> {
+        // Five 14 px stars a pixel apart, as `star_strip` lays them out.
+        (0..5)
+            .map(|ix| {
+                Bounds::new(
+                    gpui::point(px(100. + ix as f32 * 15.), px(10.)),
+                    gpui::size(STAR, STAR),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_pointer_finds_its_star_by_position() {
+        let stars = strip();
+        assert_eq!(place_at(px(100.), &stars, false), Some(1));
+        assert_eq!(place_at(px(113.9), &stars, false), Some(1));
+        assert_eq!(place_at(px(114.5), &stars, false), None, "the gap");
+        assert_eq!(place_at(px(115.), &stars, false), Some(2));
+        assert_eq!(place_at(px(173.), &stars, false), Some(5));
+        assert_eq!(place_at(px(99.), &stars, false), None);
+        assert_eq!(place_at(px(174.), &stars, false), None);
+    }
+
+    #[test]
+    fn a_half_star_is_found_by_its_side_and_sets_the_same_as_before() {
+        let stars = strip();
+        assert_eq!(place_at(px(101.), &stars, true), Some(1));
+        assert_eq!(place_at(px(108.), &stars, true), Some(2));
+        assert_eq!(place_at(px(131.), &stars, true), Some(5));
+        assert_eq!(place_at(px(138.), &stars, true), Some(6));
+
+        for star in 1..=5u8 {
+            assert_eq!(place_value(star * 2 - 1, true), half_value(star, true));
+            assert_eq!(place_value(star * 2, true), half_value(star, false));
+            assert_eq!(place_value(star, false), star * 20);
+        }
     }
 
     #[test]

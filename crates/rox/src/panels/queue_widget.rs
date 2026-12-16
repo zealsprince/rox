@@ -384,7 +384,9 @@ impl Render for QueueWidgetPanel {
                                         .text_color(palette::text_on_accent())
                                         .text_size(px(9.))
                                         .line_height(px(12.))
-                                        .child(SharedString::from(count.to_string())),
+                                        .child(SharedString::from(rox_i18n::format::format_int(
+                                            count as i64,
+                                        ))),
                                 )
                             }),
                     )

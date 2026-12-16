@@ -639,7 +639,7 @@ fn rail_entry(
                         .text_xs()
                         .font_weight(FontWeight::NORMAL)
                         .text_color(palette::text_muted())
-                        .child(n.to_string())
+                        .child(rox_i18n::format::format_int(n as i64))
                 }))
         })
         .when(folded, |d| {

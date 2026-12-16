@@ -1641,7 +1641,7 @@ impl PresetBrowser {
                             div()
                                 .flex_none()
                                 .text_color(palette::text_muted())
-                                .child(count.to_string()),
+                                .child(rox_i18n::format::format_int(*count as i64)),
                         ),
                 )
                 .on_click(

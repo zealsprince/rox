@@ -100,3 +100,15 @@ count names its kind first (albums, artists, playlists), then the showing view, 
 rest. A view whose library list follows the selection asks the grid beside it to publish
 what it has picked when the view shows, since the selection is shared and another view may
 have changed it while this one was hidden.
+
+**Amended 2026-12-15: a plugin's view can draw the plugin's own icon.** Andrew added his
+TIDAL browser to a rail and found only built-in glyphs on offer. A view's icon can be a
+token, `plugin:<id>`, resolved when the rail draws through the icon the plugin's source
+declares, and the plug glyph when the plugin isn't running. An External Sources view of a
+running plugin with a source icon draws it by default. The catalogue stays the only set a
+saved path can name: the token carries no path, and the only bytes it reaches are a plain
+SVG the plugin loader accepted from the plugin's own folder. The general icon picker offers
+the catalogue alone, and only the Navigation view's picker adds the plugin's row, built by
+the host from a running plugin. The alternatives were storing the icon's asset path, which
+carries the folder hash and breaks whenever the plugin changes, and opening the picker to
+any plugin's icon, which offers marks unrelated to the view.

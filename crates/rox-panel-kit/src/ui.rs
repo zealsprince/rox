@@ -1237,6 +1237,7 @@ pub fn select_field(
             .cursor_pointer(),
         label: label.into(),
         placeholder,
+        glyph: None,
         open: false,
     }
 }
@@ -1246,7 +1247,16 @@ pub struct SelectField {
     base: Stateful<Div>,
     label: SharedString,
     placeholder: bool,
+    glyph: Option<SharedString>,
     open: bool,
+}
+
+impl SelectField {
+    /// An icon drawn before the label.
+    pub fn glyph(mut self, path: Option<SharedString>) -> Self {
+        self.glyph = path;
+        self
+    }
 }
 
 impl Styled for SelectField {
@@ -1280,6 +1290,7 @@ impl RenderOnce for SelectField {
             base,
             label,
             placeholder,
+            glyph,
             open,
         } = self;
         base.border_color(if open {
@@ -1288,6 +1299,15 @@ impl RenderOnce for SelectField {
             palette::border()
         })
         .hover(|d| d.bg(palette::bg_control_hover()))
+        .when_some(glyph, |d, path| {
+            d.child(
+                svg()
+                    .path(path)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(palette::text()),
+            )
+        })
         .child(
             div()
                 .flex_1()

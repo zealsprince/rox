@@ -30,7 +30,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use rox_panel_api::pin::Pin;
 
-use super::{CountSource, FOLDED_W, NavigationPanel, steer};
+use super::{CountSource, FOLDED_W, NavigationPanel, StripEntry, add_view_item, steer};
 use crate::composite;
 
 /// A pin or a playlist on an open rail: a cover beside a name over a small line.
@@ -644,7 +644,8 @@ impl NavigationPanel {
         }
     }
 
-    /// A pin's own menu, outside design mode too: Unpin, and the moves in design mode.
+    /// A pin's own menu, outside design mode too: Unpin, and Add View and the moves in design
+    /// mode.
     fn pin_menu(
         &self,
         at: usize,
@@ -654,14 +655,35 @@ impl NavigationPanel {
     ) -> AnyElement {
         let weak = cx.entity().downgrade();
         let count = self.deck.config.pins.len();
+        let heading = self.deck.config.strip.iter().position(|entry| {
+            matches!(
+                entry,
+                StripEntry::Heading {
+                    block: Some(Block::Pins),
+                    ..
+                }
+            )
+        });
+        let state = self.state.clone();
+        let workspace = self.workspace.clone();
+        let host = cx.entity_id();
         div()
             .id(("navigation-pin-menu", at))
             .flex_none()
-            .child(
-                body.context_menu(move |menu, _, _| {
-                    pin_menu(menu, weak.clone(), at, count, &shown)
-                }),
-            )
+            .child(body.context_menu(move |menu, window, cx| {
+                let add = settings::design_mode().then(|| {
+                    add_view_item(
+                        weak.clone(),
+                        state.clone(),
+                        workspace.clone(),
+                        host,
+                        heading,
+                        window,
+                        cx,
+                    )
+                });
+                pin_menu(menu, weak.clone(), at, count, &shown, add)
+            }))
             .into_any_element()
     }
 
@@ -745,10 +767,15 @@ fn pin_menu(
     at: usize,
     count: usize,
     shown: &Shown,
+    add: Option<PopupMenuItem>,
 ) -> PopupMenu {
     let pin = shown.pin.clone();
     let unpin = weak.clone();
-    let menu = menu.label(SharedString::from(shown.name.clone())).item(
+    let mut menu = menu.label(SharedString::from(shown.name.clone()));
+    if let Some(add) = add {
+        menu = menu.item(add).separator();
+    }
+    let menu = menu.item(
         PopupMenuItem::new(rox_i18n::t!("navigation-unpin"))
             .icon(Icon::default().path(icons::PIN_OFF))
             .on_click(move |_, _, cx| {

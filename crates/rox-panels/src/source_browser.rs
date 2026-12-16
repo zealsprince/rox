@@ -888,7 +888,7 @@ impl SourceBrowserPanel {
         panel
     }
 
-    fn source(&self) -> &str {
+    pub fn source(&self) -> &str {
         &self.config.source
     }
 

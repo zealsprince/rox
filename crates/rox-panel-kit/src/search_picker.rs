@@ -48,6 +48,24 @@ where
     P: 'static,
     A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
 {
+    picker(id, rows, label, current, placeholder, empty, apply, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn picker<P, A>(
+    id: &'static str,
+    rows: Arc<Vec<PickRow>>,
+    label: SharedString,
+    current: Option<SharedString>,
+    placeholder: SharedString,
+    empty: SharedString,
+    apply: A,
+    cx: &mut Context<P>,
+) -> SearchPicker
+where
+    P: 'static,
+    A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
+{
     let host = cx.entity().downgrade();
     SearchPicker {
         id,
@@ -56,6 +74,8 @@ where
         current,
         placeholder,
         empty,
+        glyph: None,
+        width: None,
         pick: Rc::new(move |value, cx| {
             if let Some(host) = host.upgrade() {
                 host.update(cx, |this, cx| apply(this, value, cx));
@@ -176,14 +196,34 @@ impl Search {
 }
 
 #[derive(IntoElement)]
-struct SearchPicker {
+pub(crate) struct SearchPicker {
     id: &'static str,
     rows: Arc<Vec<PickRow>>,
     label: SharedString,
     current: Option<SharedString>,
     placeholder: SharedString,
     empty: SharedString,
+    glyph: Option<SharedString>,
+    width: Option<Pixels>,
     pick: Pick,
+}
+
+impl SearchPicker {
+    /// Draws `path` at the trigger's start, for a pick that is itself a glyph.
+    pub(crate) fn glyph(mut self, path: Option<SharedString>) -> Self {
+        self.glyph = path;
+        self
+    }
+
+    pub(crate) fn label(mut self, label: SharedString) -> Self {
+        self.label = label;
+        self
+    }
+
+    pub(crate) fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
 }
 
 impl RenderOnce for SearchPicker {
@@ -206,7 +246,11 @@ impl RenderOnce for SearchPicker {
         Popover::new((self.id, 0usize))
             .appearance(false)
             .track_focus(&focus)
-            .trigger(settings_ui::select_field(self.id, self.label, false))
+            .trigger(
+                settings_ui::select_field(self.id, self.label, false)
+                    .glyph(self.glyph)
+                    .when_some(self.width, |field, width| field.w(width)),
+            )
             .on_open_change({
                 let search = search.clone();
                 let current = current.clone();

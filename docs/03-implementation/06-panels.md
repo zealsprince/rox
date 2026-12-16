@@ -1518,7 +1518,13 @@ named for its tab name or its kind, numbered when the name is taken. A strip ref
 a view that's missing or kept off the strip is dropped, and a view on the strip with no
 reference is added at the end. An entry, a strip item or a header button this build can't
 read is dropped alone. A view's icon draws only when it's in the icon catalogue, since a
-layout can come from anyone, and the catalogue icon of the view's kind draws otherwise.
+layout can come from anyone, and the catalogue icon of the view's kind draws otherwise. The
+one other value is a plugin token, `"icon": "plugin:<id>"`, which draws the icon that
+plugin's source declares, through `plugins::icon`, while the plugin runs, and the plug glyph
+when it doesn't. The token names a plugin and never a path, so the bytes come only from an
+SVG the plugin loader accepted from the plugin's folder. An External Sources view browsing a
+running plugin with a source icon draws that icon while its own icon is unset, so a plugin
+view added to a rail carries the plugin's mark without a pick.
 
 A command entry, `{ "command": "open_quick_play", "name": "Search", "icon":
 "icons/search.svg" }`, runs a global command from the keymap's list (`keymap::dispatch`)
@@ -1553,18 +1559,34 @@ Tab moves the focus into the showing view.
 
 In design mode the arrangement floats an Add View button, a button for the showing view
 and one for the end slot, as the other arrangements do. A top tab strip makes room at
-each end for them. A right-click on a view's entry offers Rename and Change Icon (both open
-the settings page at its Views section), a Count submenu, Move Up, Move Down, Hide from
-Strip, Replace, Panel Settings and Remove. A heading or a divider offers the moves and
-Remove, and a command Rename, the moves and Remove. A right-click on empty strip space offers
-Add Command, with a submenu per command group listing the commands that take no argument,
-Add Heading, Add Divider, Add Pinned and Add Playlists while the strip has no such block, Show on Strip for a view kept off it, and
-Add End Slot while there's none. The settings page holds the strip's edge, rail width, the
-fold, Fold Below, the fold button, Back and Forward, counts, letter case, the active mark
-and the end slot's size, and a Views section with each view's name, icon, count and strip
-switch, each command's name and icon, and each heading's label, block and + switch. A Views row drops its controls under
-its label when the settings window is too narrow for both, and the controls wrap among
-themselves after that.
+each end for them. Every right-click menu on the strip opens with an Add View submenu, the
+same picker as the floating button with its Plugins section, so a view can be added from
+wherever the strip is clicked. Added from an entry's menu, the view's entry goes right after
+that entry: after a view, a command or a divider, at the end of a heading's section (before
+the next heading or divider), and right under a block's list for a heading that carries one
+(`NavigationConfig::add_spot`). The block's rows answer with their heading's menu, and a pin
+keeps its own menu with Add View leading it. Added from the floating button or from empty
+strip space, the entry goes at the strip's end.
+
+A right-click on a view's entry also offers Rename and Change Icon (both open the settings
+page at its Views section), a Count submenu, Move Up, Move Down, Hide from Strip, Replace,
+Panel Settings and Remove. A heading or a divider offers the moves and Remove, and a
+command Rename, the moves and Remove. A right-click on empty strip space offers Add View,
+Add Heading, Add Divider, Add Command, with a submenu per command group listing the
+commands that take no argument, Add Pinned and Add Playlists while the strip has no such
+block, Show on Strip for a view kept off it, and Add End Slot while there's none.
+
+The settings page holds the strip's edge, rail width, the fold, Fold Below, the fold button,
+Back and Forward, counts, letter case, the active mark and the end slot's size, and a Views
+section. The Views section is one table in the strip's order, with views kept off the strip
+after it, under the columns Name, Icon, Shows and On Strip. Each row has its name field
+over its kind in dim text: the panel kind for a view, Heading, or the command a command
+entry runs. A divider is a rule across the table. The Icon column is a narrow picker that
+shows the glyph, and for an External Sources view of a running plugin with a source icon
+its first row is the plugin's own icon. A heading's Icon cell holds the toggle for its +.
+Shows is a view's count or a heading's block. A cell a row has no control for stays empty,
+so the columns line up at the settings window's minimum width. Order changes through the
+strip's Move Up and Move Down.
 
 Folded, the rail draws the end slot as one more square entry at its end: the end panel's
 catalogue icon, with the panel's name in a tooltip (`NavigationConfig::end_as_icon`). A

@@ -1,12 +1,14 @@
-//! The built-in catalog is the whole offerable set. Never render user-supplied bytes as a glyph.
+//! The built-in catalog is the whole set a saved value can name. Never render user-supplied bytes
+//! as a glyph: an [`OwnIcon`]'s path comes from the host, which hands over only icons the plugin
+//! loader has already checked.
 
 use std::sync::{Arc, OnceLock};
 
-use gpui::{Context, SharedString, prelude::*};
+use gpui::{Context, Pixels, SharedString, prelude::*};
 
 use rox_design::assets::icons;
 
-use crate::search_picker::{PickRow, search_picker};
+use crate::search_picker::{PickRow, SearchPicker, picker};
 
 pub fn icon_picker<P, A>(
     id: &'static str,
@@ -18,12 +20,50 @@ where
     P: 'static,
     A: Fn(&mut P, SharedString, &mut Context<P>) + Clone + 'static,
 {
-    let rows = rows();
+    build(id, current, None, apply, cx)
+}
 
-    let current: Option<SharedString> = icons::CATALOG
-        .iter()
-        .find(|path| **path == current)
-        .map(|path| SharedString::from(*path));
+/// A choice offered above the catalog for an icon the host already holds as an asset, such as
+/// a running plugin's own. Its path comes from the host, never from `current`, so a saved value
+/// still can't name a glyph outside the catalog.
+#[derive(Clone)]
+pub struct OwnIcon {
+    pub label: SharedString,
+    /// What `apply` receives and `current` matches against, a token rather than a path.
+    pub value: SharedString,
+    pub path: SharedString,
+}
+
+/// A narrow picker that shows the glyph alone, with `own` as its first row.
+pub fn compact_icon_picker<P, A>(
+    id: &'static str,
+    current: &str,
+    own: Option<OwnIcon>,
+    width: Pixels,
+    apply: A,
+    cx: &mut Context<P>,
+) -> impl IntoElement + use<P, A>
+where
+    P: 'static,
+    A: Fn(&mut P, SharedString, &mut Context<P>) + Clone + 'static,
+{
+    build(id, current, own, apply, cx)
+        .label(SharedString::default())
+        .width(width)
+}
+
+fn build<P, A>(
+    id: &'static str,
+    current: &str,
+    own: Option<OwnIcon>,
+    apply: A,
+    cx: &mut Context<P>,
+) -> SearchPicker
+where
+    P: 'static,
+    A: Fn(&mut P, SharedString, &mut Context<P>) + Clone + 'static,
+{
+    let (rows, current, glyph) = offered(current, own);
 
     let label = rows
         .iter()
@@ -31,7 +71,7 @@ where
         .map(|row| row.label.clone())
         .unwrap_or_else(|| rox_i18n::t!("picker-icon-none"));
 
-    search_picker(
+    picker(
         id,
         rows,
         label,
@@ -45,6 +85,40 @@ where
         },
         cx,
     )
+    .glyph(glyph)
+}
+
+/// The rows, and the value and glyph `current` resolves to. A value that's neither a catalog
+/// path nor `own`'s token resolves to nothing.
+fn offered(
+    current: &str,
+    own: Option<OwnIcon>,
+) -> (
+    Arc<Vec<PickRow>>,
+    Option<SharedString>,
+    Option<SharedString>,
+) {
+    let catalog = icons::CATALOG
+        .iter()
+        .find(|path| **path == current)
+        .map(|path| SharedString::from(*path));
+    let Some(own) = own else {
+        return (rows(), catalog.clone(), catalog);
+    };
+
+    let mine = own.value == current;
+    let mut offered = vec![PickRow {
+        label: own.label,
+        value: Some(own.value.clone()),
+        terms: Vec::new(),
+        icon: Some(own.path.clone()),
+    }];
+    offered.extend(rows().iter().cloned());
+
+    match mine {
+        true => (Arc::new(offered), Some(own.value), Some(own.path)),
+        false => (Arc::new(offered), catalog.clone(), catalog),
+    }
 }
 
 fn rows() -> Arc<Vec<PickRow>> {
@@ -100,6 +174,43 @@ mod tests {
             assert!(!label.contains(".svg"), "{label} kept its extension");
             assert!(!label.contains('/'), "{label} kept its folder");
         }
+    }
+
+    fn own() -> OwnIcon {
+        OwnIcon {
+            label: "Tones's icon".into(),
+            value: "plugin:tones".into(),
+            path: "plugin-icons/tones-0123456789abcdef.svg".into(),
+        }
+    }
+
+    #[test]
+    fn an_own_icon_leads_the_catalog_and_resolves_by_its_token() {
+        let (rows, current, glyph) = offered("plugin:tones", Some(own()));
+
+        assert_eq!(rows.len(), icons::CATALOG.len() + 1);
+        assert_eq!(rows[0].value, Some("plugin:tones".into()));
+        assert_eq!(current, Some("plugin:tones".into()));
+        assert_eq!(
+            glyph,
+            Some("plugin-icons/tones-0123456789abcdef.svg".into())
+        );
+
+        let (_, current, glyph) = offered(icons::SKIP_BACK, Some(own()));
+        assert_eq!(current, Some(icons::SKIP_BACK.into()));
+        assert_eq!(glyph, Some(icons::SKIP_BACK.into()));
+    }
+
+    #[test]
+    fn a_saved_path_outside_the_catalog_draws_nothing() {
+        let path = "plugin-icons/tones-0123456789abcdef.svg";
+        assert_eq!(offered(path, Some(own())).2, None);
+        assert_eq!(offered(path, None).2, None);
+        assert_eq!(
+            offered("plugin:tones", None).2,
+            None,
+            "no own icon, no token"
+        );
     }
 
     #[test]

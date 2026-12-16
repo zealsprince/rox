@@ -29,7 +29,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{self, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Disableable as _, Icon, Sizable as _};
+use gpui_component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use rox_dock::{Panel, PanelEvent, PanelState, PanelView, TabPanel};
 use rox_library::order::Cut;
 use serde::de::DeserializeOwned;
@@ -43,11 +43,14 @@ use rox_core::settings;
 use rox_design::assets::icons;
 use rox_design::palette::{self, LetterCase, deferred};
 use rox_design::tokens;
+use rox_library::cue::PLUGIN_PREFIX;
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
 use rox_panel_api::panel_settings;
 use rox_panel_kit::ui as settings_ui;
-use rox_panel_kit::{ScrubState, choices_shared, icon_picker, picker};
+use rox_panel_kit::{OwnIcon, ScrubState, choices_shared, compact_icon_picker, picker};
+use rox_panels::source_browser::SourceBrowserPanel;
 use rox_services::catalog::LibraryEvent;
+use rox_services::plugins;
 
 /// Short on purpose: a view change is a swap in place, and a long fade reads as lag.
 const FADE_SECS: f32 = 0.16;
@@ -452,6 +455,27 @@ impl NavigationConfig {
         self.views.insert(ix, view);
     }
 
+    /// Where a view added from strip entry `at`'s menu goes: right after a view, command or
+    /// divider, at the end of a heading's section, and right under a block's list.
+    pub fn add_spot(&self, at: usize) -> usize {
+        match self.strip.get(at) {
+            None => self.strip.len(),
+
+            // A heading's section runs to the next heading or divider.
+            Some(StripEntry::Heading { block: None, .. }) => self.strip[at + 1..]
+                .iter()
+                .position(|entry| {
+                    matches!(
+                        entry,
+                        StripEntry::Heading { .. } | StripEntry::Divider { .. }
+                    )
+                })
+                .map_or(self.strip.len(), |n| at + 1 + n),
+
+            Some(_) => at + 1,
+        }
+    }
+
     pub fn move_entry(&mut self, at: usize, up: bool) {
         let other = if up { at.wrapping_sub(1) } else { at + 1 };
         if at < self.strip.len() && other < self.strip.len() {
@@ -511,12 +535,30 @@ impl NavigationConfig {
     }
 }
 
+/// The plugin source an External Sources view browses, as the `plugin:` id that names it.
+fn plugin_source(child: &Arc<dyn PanelView>, cx: &App) -> Option<String> {
+    let browser = child.view().downcast::<SourceBrowserPanel>().ok()?;
+    let source = browser.read(cx).source();
+    source
+        .starts_with(PLUGIN_PREFIX)
+        .then(|| source.to_string())
+}
+
+/// A plugin source's own icon while the plugin runs. `plugins::icon` answers for any folder
+/// that loaded, switched on or not.
+fn running_icon(source: &str) -> Option<SharedString> {
+    let id = source.strip_prefix(PLUGIN_PREFIX)?;
+    plugins::is_running(id)
+        .then(|| plugins::icon(source))
+        .flatten()
+}
+
 /// A view or command row on a rail: an icon, and its name and count unless folded. `active`
 /// carries the mark and edge when it's the showing view.
 fn rail_entry(
     id: impl Into<gpui::ElementId>,
     label: SharedString,
-    icon: &'static str,
+    icon: impl Into<SharedString>,
     count: Option<usize>,
     active: Option<(ActiveMark, NavEdge)>,
     folded: bool,
@@ -582,7 +624,13 @@ fn rail_entry(
                 )
             },
         )
-        .child(svg().path(icon).size(px(16.)).flex_none().text_color(glyph))
+        .child(
+            svg()
+                .path(icon.into())
+                .size(px(16.))
+                .flex_none()
+                .text_color(glyph),
+        )
         .when(!folded, |d| {
             d.child(div().flex_1().min_w_0().truncate().child(label.clone()))
                 .children(count.map(|n| {
@@ -826,11 +874,13 @@ impl Deck {
         self.leaving = None;
     }
 
-    /// Adds a view named for `panel` at the end. Returns its index.
-    pub fn add(&mut self, panel: Arc<dyn PanelView>, cx: &App) -> usize {
+    /// Adds a view named for `panel`, its strip entry where a view added from entry `after`'s
+    /// menu goes, or at the strip's end. Returns its index.
+    pub fn add(&mut self, panel: Arc<dyn PanelView>, after: Option<usize>, cx: &App) -> usize {
         let name = composite::child_name(&panel, cx);
         let ix = self.views.len();
-        self.config.insert_view(ix, NavView::named(name), None);
+        let at = after.map(|at| self.config.add_spot(at));
+        self.config.insert_view(ix, NavView::named(name), at);
         self.views.push(panel);
         self.settle();
         ix
@@ -934,8 +984,8 @@ struct Counts {
 enum Row {
     View(usize),
     Heading(usize, SharedString, Option<AddAction>),
-    /// The list a heading carries, drawn under it on a rail.
-    Block(Block),
+    /// The list the heading at a strip index carries, drawn under it on a rail.
+    Block(usize, Block),
     Divider(usize),
     Command(usize),
 }
@@ -1185,8 +1235,14 @@ impl NavigationPanel {
         cx.notify();
     }
 
-    fn add(&mut self, panel: Arc<dyn PanelView>, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = self.deck.add(panel, cx);
+    fn add(
+        &mut self,
+        panel: Arc<dyn PanelView>,
+        after: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ix = self.deck.add(panel, after, cx);
         self.children_changed(cx);
         if ix == 0 {
             self.deck.views[0].set_active(true, window, cx);
@@ -1261,22 +1317,51 @@ impl NavigationPanel {
         }
     }
 
-    fn icon_of(&self, ix: usize, cx: &App) -> &'static str {
+    fn icon_of(&self, ix: usize, cx: &App) -> SharedString {
         let saved = self
             .deck
             .config
             .views
             .get(ix)
             .and_then(|view| view.icon.as_deref());
-        // Only a catalog glyph draws: the path comes from a layout anyone could have written.
-        if let Some(path) = saved.and_then(|path| icons::CATALOG.iter().find(|p| **p == path)) {
-            return path;
+
+        // Only a catalog glyph or a running plugin's own icon draws: the value comes from a
+        // layout anyone could have written, and a plugin token names an icon, never a path.
+        if let Some(saved) = saved {
+            if let Some(path) = icons::CATALOG.iter().find(|p| **p == saved) {
+                return SharedString::from(*path);
+            }
+            if saved.starts_with(PLUGIN_PREFIX) {
+                return running_icon(saved).unwrap_or_else(|| icons::PLUG.into());
+            }
         }
-        self.deck
-            .views
-            .get(ix)
+
+        let child = self.deck.views.get(ix);
+        if let Some(own) = child
+            .and_then(|child| plugin_source(child, cx))
+            .and_then(|source| running_icon(&source))
+        {
+            return own;
+        }
+        child
             .and_then(|child| catalog::def_for(child.panel_name(cx)))
             .map_or(icons::SQUARE_DASHED, |def| def.icon)
+            .into()
+    }
+
+    /// The icon of the plugin a view browses, offered beside the catalog while it runs.
+    fn own_icon(&self, ix: usize, cx: &App) -> Option<OwnIcon> {
+        let source = plugin_source(self.deck.views.get(ix)?, cx)?;
+        let path = running_icon(&source)?;
+        let (_, label) = plugins::live_sources()
+            .into_iter()
+            .find(|(live, _)| *live == source)?;
+
+        Some(OwnIcon {
+            label: rox_i18n::t!("navigation-icon-own", plugin = label),
+            value: source.into(),
+            path,
+        })
     }
 
     /// The command a strip entry runs, with the name and icon its row draws.
@@ -1327,7 +1412,7 @@ impl NavigationPanel {
                     block,
                 } => {
                     rows.push(Row::Heading(at, SharedString::from(heading.clone()), *add));
-                    rows.extend(block.map(Row::Block));
+                    rows.extend(block.map(|block| Row::Block(at, block)));
                 }
 
                 StripEntry::Divider { .. } => rows.push(Row::Divider(at)),
@@ -1412,7 +1497,7 @@ impl NavigationPanel {
                 cx.entity_id(),
                 move |panel, window, cx| {
                     if let Some(this) = weak.upgrade() {
-                        this.update(cx, |this, cx| this.add(panel, window, cx));
+                        this.update(cx, |this, cx| this.add(panel, None, window, cx));
                     }
                 },
             );
@@ -1776,7 +1861,12 @@ impl NavigationPanel {
                 self.with_menu(("navigation-heading", at), body, EntryMenu::Heading(at), cx)
             }
 
-            Row::Block(block) => self.block(*block, folded, cx),
+            // The block answers with its heading's menu, so a right-click on a playlist reaches
+            // Add View too. A pin keeps its own menu over it.
+            Row::Block(at, block) => {
+                let body = div().child(self.block(*block, folded, cx));
+                self.with_menu(("navigation-block", *at), body, EntryMenu::Heading(*at), cx)
+            }
 
             Row::Divider(at) => {
                 let at = *at;
@@ -1850,7 +1940,7 @@ impl NavigationPanel {
     fn tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let edge = self.deck.config.edge;
         let mut rows = self.rows();
-        rows.retain(|row| !matches!(row, Row::Block(_)));
+        rows.retain(|row| !matches!(row, Row::Block(..)));
         let end_w = self.end_width(cx);
         let (pad_l, pad_r) = self.chrome_pad();
 
@@ -2014,7 +2104,7 @@ impl NavigationPanel {
 
     fn tab(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match row {
-            Row::Block(_) => div().into_any_element(),
+            Row::Block(..) => div().into_any_element(),
 
             Row::Heading(at, label, _) => {
                 let body = div()
@@ -2468,7 +2558,7 @@ impl NavigationPanel {
                         cx,
                         move |panel, window, cx| {
                             if let Some(this) = add_weak.upgrade() {
-                                this.update(cx, |this, cx| this.add(panel, window, cx));
+                                this.update(cx, |this, cx| this.add(panel, None, window, cx));
                             }
                         },
                     )
@@ -2635,198 +2725,315 @@ impl NavigationPanel {
 
     fn views_section(&mut self, q: &Query, window: &mut Window, cx: &mut Context<Self>) -> Section {
         let inputs = self.fields(window, cx);
-        let views = self.deck.config.views.clone();
-        let kinds: Vec<String> = self
-            .deck
-            .views
-            .iter()
-            .map(|child| composite::kind_label(child.panel_name(cx)))
-            .collect();
-        let extras: Vec<(usize, Extra)> = self
-            .deck
-            .config
-            .strip
-            .iter()
-            .enumerate()
-            .filter_map(|(at, entry)| match entry {
-                StripEntry::Heading { block, add, .. } => Some((at, Extra::Heading(*block, *add))),
-                StripEntry::Command { command, .. } => {
-                    let icon = self.command_row(at).map(|(_, _, icon)| icon)?;
-                    Some((at, Extra::Command(command.clone(), icon)))
+        let config = self.deck.config.clone();
+
+        // fields() lists the views first, then each heading and command in strip order.
+        let mut extra_inputs = inputs.iter().skip(config.views.len());
+        let mut lines = Vec::new();
+        for (at, entry) in config.strip.iter().enumerate() {
+            match entry {
+                StripEntry::View { view } => lines.extend(config.view_index(view).map(Line::View)),
+
+                StripEntry::Heading { block, add, .. } => {
+                    if let Some(input) = extra_inputs.next() {
+                        lines.push(Line::Heading(at, input.clone(), *block, *add));
+                    }
                 }
-                _ => None,
-            })
+
+                StripEntry::Command { command, .. } => {
+                    let Some(input) = extra_inputs.next() else {
+                        continue;
+                    };
+                    if let Some((_, _, icon)) = self.command_row(at) {
+                        lines.push(Line::Command(at, input.clone(), command.clone(), icon));
+                    }
+                }
+
+                StripEntry::Divider { .. } => lines.push(Line::Divider),
+            }
+        }
+        // A view off the strip has no place in its order, so it goes last.
+        lines.extend(
+            config
+                .views
+                .iter()
+                .enumerate()
+                .filter(|(_, view)| !view.strip)
+                .map(|(ix, _)| Line::View(ix)),
+        );
+
+        let mut keywords: Vec<String> = ["view", "icon", "count", "strip", "heading", "command"]
+            .into_iter()
+            .map(str::to_string)
             .collect();
-        let count_options = count_options();
-        let icons: Vec<&'static str> = (0..views.len()).map(|ix| self.icon_of(ix, cx)).collect();
+        let mut rows: Vec<AnyElement> = vec![views_header().into_any_element()];
+        for line in lines {
+            let row = match line {
+                Line::View(ix) => {
+                    let kind = self
+                        .deck
+                        .views
+                        .get(ix)
+                        .map(|child| composite::kind_label(child.panel_name(cx)))
+                        .unwrap_or_default();
+                    keywords.push(config.views[ix].name.to_lowercase());
+                    keywords.push(kind.to_lowercase());
+                    self.view_line(ix, inputs[ix].clone(), kind.into(), cx)
+                        .into_any_element()
+                }
+
+                Line::Heading(at, input, block, add) => {
+                    heading_line(at, input, block, add, cx).into_any_element()
+                }
+
+                Line::Command(at, input, command, icon) => {
+                    let kind = rox_i18n::t!(
+                        "navigation-kind-command",
+                        command = crate::keymap::action_label(&command).to_string()
+                    );
+                    let picker = compact_icon_picker(
+                        "navigation-command-icon",
+                        icon,
+                        None,
+                        ICON_COL_W,
+                        move |this: &mut Self, path: SharedString, cx| {
+                            this.edit(cx, |config| {
+                                if let Some(StripEntry::Command { icon, .. }) =
+                                    config.strip.get_mut(at)
+                                {
+                                    *icon = Some(path.to_string());
+                                }
+                            });
+                        },
+                        cx,
+                    );
+                    views_row(("navigation-command-line", at), &input, kind)
+                        .child(cell(ICON_COL_W).child(picker))
+                        .child(cell(SHOWS_COL_W))
+                        .child(cell(STRIP_COL_W))
+                        .into_any_element()
+                }
+
+                Line::Divider => div()
+                    .h(px(9.))
+                    .flex()
+                    .items_center()
+                    .child(div().h(px(1.)).w_full().bg(palette::border()))
+                    .into_any_element(),
+            };
+            rows.push(row);
+        }
+
+        let intro = div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("navigation-views-intro"));
+        let table = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(intro)
+            .child(div().flex().flex_col().children(rows));
+        let keywords: Vec<&str> = keywords.iter().map(String::as_str).collect();
 
         Section::new(
             q,
             icons::PANEL_LEFT,
             rox_i18n::t!("navigation-section-views"),
             None,
-            |mut rows| {
-                for (ix, view) in views.iter().enumerate() {
-                    let input = inputs[ix].clone();
-                    let picker_icon = icon_picker(
-                        "navigation-view-icon",
-                        icons[ix],
-                        move |this: &mut Self, path: SharedString, cx| {
-                            this.edit(cx, |config| {
-                                if let Some(view) = config.views.get_mut(ix) {
-                                    view.icon = Some(path.to_string());
-                                }
-                            });
-                        },
-                        cx,
-                    );
-                    let count = picker(
-                        "navigation-view-count",
-                        view.count,
-                        count_options.clone(),
-                        false,
-                        move |this: &mut Self, count, cx| {
-                            this.edit(cx, |config| {
-                                if let Some(view) = config.views.get_mut(ix) {
-                                    view.count = count;
-                                }
-                            });
-                        },
-                        cx,
-                    );
-                    let shown = panel::toggle(
-                        view.strip,
-                        move |this: &mut Self, on, cx| {
-                            this.edit(cx, |config| config.set_on_strip(ix, on));
-                        },
-                        cx,
-                    );
-                    let control = div()
-                        .id(("navigation-view-fields", ix))
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_end()
-                        .items_center()
-                        .gap(tokens::SPACE_SM)
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(140.))
-                                .child(Input::new(&input).small()),
-                        )
-                        .child(div().flex_none().child(picker_icon))
-                        .child(div().flex_none().child(count))
-                        .child(div().flex_none().child(shown));
-                    rows = rows.row_wrap(kinds[ix].clone(), None, control);
-                }
-                for (n, (at, extra)) in extras.iter().enumerate() {
-                    let at = *at;
-                    let Some(input) = inputs.get(views.len() + n).cloned() else {
-                        continue;
-                    };
-                    let (block, add) = match extra {
-                        Extra::Heading(block, add) => (*block, *add),
-                        Extra::Command(command, icon) => {
-                            let picker_icon = icon_picker(
-                                "navigation-command-icon",
-                                icon,
-                                move |this: &mut Self, path: SharedString, cx| {
-                                    this.edit(cx, |config| {
-                                        if let Some(StripEntry::Command { icon, .. }) =
-                                            config.strip.get_mut(at)
-                                        {
-                                            *icon = Some(path.to_string());
-                                        }
-                                    });
-                                },
-                                cx,
-                            );
-                            let control = div()
-                                .id(("navigation-command-field", at))
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .justify_end()
-                                .items_center()
-                                .gap(tokens::SPACE_SM)
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(140.))
-                                        .child(Input::new(&input).small()),
-                                )
-                                .child(div().flex_none().child(picker_icon));
-                            rows = rows.row_wrap(
-                                rox_i18n::t!("navigation-command"),
-                                Some(crate::keymap::action_label(command)),
-                                control,
-                            );
-                            continue;
-                        }
-                    };
-                    let block = picker(
-                        "navigation-heading-block",
-                        block,
-                        block_options(),
-                        false,
-                        move |this: &mut Self, block, cx| {
-                            this.edit(cx, |config| {
-                                if let Some(StripEntry::Heading { block: kept, .. }) =
-                                    config.strip.get_mut(at)
-                                {
-                                    *kept = block;
-                                }
-                            });
-                        },
-                        cx,
-                    );
-                    let plus = panel::toggle(
-                        add.is_some(),
-                        move |this: &mut Self, on, cx| {
-                            this.edit(cx, |config| {
-                                if let Some(StripEntry::Heading { add, .. }) =
-                                    config.strip.get_mut(at)
-                                {
-                                    *add = on.then_some(AddAction::Playlist);
-                                }
-                            });
-                        },
-                        cx,
-                    );
-                    let control = div()
-                        .id(("navigation-heading-field", at))
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_end()
-                        .items_center()
-                        .gap(tokens::SPACE_SM)
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(140.))
-                                .child(Input::new(&input).small()),
-                        )
-                        .child(div().flex_none().child(block))
-                        .child(div().flex_none().child(plus));
-                    rows = rows.row_wrap(
-                        rox_i18n::t!("navigation-heading"),
-                        Some(rox_i18n::t!("navigation-heading-row")),
-                        control,
-                    );
-                }
-                rows
-            },
+            |rows| rows.custom(&keywords, || table.into_any_element()),
         )
         .named("navigation-views")
     }
+
+    /// A view's row on the Views page: its name, icon, count, and whether it's on the strip.
+    fn view_line(
+        &self,
+        ix: usize,
+        input: Entity<InputState>,
+        kind: SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let view = &self.deck.config.views[ix];
+        let own = self.own_icon(ix, cx);
+        let current = match (&own, view.icon.as_deref()) {
+            (Some(own), Some(saved)) if own.value == saved => saved.to_string(),
+            (Some(own), None) => own.value.to_string(),
+            _ => self.icon_of(ix, cx).to_string(),
+        };
+
+        let glyphs = compact_icon_picker(
+            "navigation-view-icon",
+            &current,
+            own,
+            ICON_COL_W,
+            move |this: &mut Self, path: SharedString, cx| {
+                this.edit(cx, |config| {
+                    if let Some(view) = config.views.get_mut(ix) {
+                        view.icon = Some(path.to_string());
+                    }
+                });
+            },
+            cx,
+        );
+        let count = picker(
+            "navigation-view-count",
+            view.count,
+            count_options(),
+            false,
+            move |this: &mut Self, count, cx| {
+                this.edit(cx, |config| {
+                    if let Some(view) = config.views.get_mut(ix) {
+                        view.count = count;
+                    }
+                });
+            },
+            cx,
+        );
+        let shown = panel::toggle(
+            view.strip,
+            move |this: &mut Self, on, cx| {
+                this.edit(cx, |config| config.set_on_strip(ix, on));
+            },
+            cx,
+        );
+
+        views_row(("navigation-view-line", ix), &input, kind)
+            .child(cell(ICON_COL_W).child(glyphs))
+            .child(cell(SHOWS_COL_W).child(count))
+            .child(cell(STRIP_COL_W).child(shown))
+    }
 }
 
-/// A strip entry the Views page lists after the views, in strip order.
-enum Extra {
-    Heading(Option<Block>, Option<AddAction>),
-    Command(String, &'static str),
+const ICON_COL_W: Pixels = px(48.);
+const SHOWS_COL_W: Pixels = px(104.);
+const STRIP_COL_W: Pixels = px(56.);
+
+/// An entry on the Views page, in strip order.
+enum Line {
+    View(usize),
+    Heading(usize, Entity<InputState>, Option<Block>, Option<AddAction>),
+    Command(usize, Entity<InputState>, String, &'static str),
+    Divider,
+}
+
+fn cell(width: Pixels) -> Div {
+    div().w(width).flex_none().flex().items_center()
+}
+
+fn views_header() -> Div {
+    let shows = div()
+        .id("navigation-col-shows")
+        .child(rox_i18n::t!("navigation-col-shows"))
+        .tooltip(|window, cx| {
+            Tooltip::new(rox_i18n::t!("navigation-col-shows-tip")).build(window, cx)
+        });
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .pb(tokens::SPACE_XS)
+        .border_b_1()
+        .border_color(palette::border())
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(rox_i18n::t!("navigation-col-name")),
+        )
+        .child(cell(ICON_COL_W).child(rox_i18n::t!("navigation-col-icon")))
+        .child(cell(SHOWS_COL_W).child(shows))
+        .child(cell(STRIP_COL_W).child(rox_i18n::t!("navigation-col-strip")))
+}
+
+/// A row's name field over its kind, the cells to its right added by the caller.
+fn views_row(
+    id: (&'static str, usize),
+    input: &Entity<InputState>,
+    kind: SharedString,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .py(tokens::SPACE_XS)
+        .border_b_1()
+        .border_color(palette::alpha(palette::border(), 0x80))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(Input::new(input).small().w_full())
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_dim())
+                        .truncate()
+                        .child(kind),
+                ),
+        )
+}
+
+/// A heading's row: its name, the + it can carry in the icon column, and the list under it.
+fn heading_line(
+    at: usize,
+    input: Entity<InputState>,
+    block: Option<Block>,
+    add: Option<AddAction>,
+    cx: &mut Context<NavigationPanel>,
+) -> gpui::Stateful<Div> {
+    let weak = cx.entity().downgrade();
+    let plus = Button::new(("navigation-heading-plus", at))
+        .icon(Icon::default().path(icons::PLUS))
+        .small()
+        .ghost()
+        .selected(add.is_some())
+        .tooltip(rox_i18n::t!("navigation-heading-plus"))
+        .on_click(move |_, _, cx| {
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |this, cx| {
+                    this.edit(cx, |config| {
+                        if let Some(StripEntry::Heading { add, .. }) = config.strip.get_mut(at) {
+                            *add = match add {
+                                Some(_) => None,
+                                None => Some(AddAction::Playlist),
+                            };
+                        }
+                    });
+                });
+            }
+        });
+    let list = picker(
+        "navigation-heading-block",
+        block,
+        block_options(),
+        false,
+        move |this: &mut NavigationPanel, block, cx| {
+            this.edit(cx, |config| {
+                if let Some(StripEntry::Heading { block: kept, .. }) = config.strip.get_mut(at) {
+                    *kept = block;
+                }
+            });
+        },
+        cx,
+    );
+
+    views_row(
+        ("navigation-heading-line", at),
+        &input,
+        rox_i18n::t!("navigation-heading"),
+    )
+    .child(cell(ICON_COL_W).child(plus))
+    .child(cell(SHOWS_COL_W).child(list))
+    .child(cell(STRIP_COL_W))
 }
 
 fn block_options() -> Vec<(Option<Block>, SharedString)> {
@@ -2871,6 +3078,37 @@ enum EntryMenu {
     Command(usize),
 }
 
+/// The Add View submenu: the corner +'s picks, the new view going where one added from strip
+/// entry `after` goes, or to the strip's end.
+fn add_view_item(
+    weak: WeakEntity<NavigationPanel>,
+    state: AppState,
+    workspace: WeakEntity<Workspace>,
+    host: EntityId,
+    after: Option<usize>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenuItem {
+    let picker = PopupMenu::build(window, cx, move |menu, window, cx| {
+        let weak = weak.clone();
+        composite::pick_items(
+            menu,
+            state.clone(),
+            workspace.clone(),
+            host,
+            window,
+            cx,
+            move |panel, window, cx| {
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, |this, cx| this.add(panel, after, window, cx));
+                }
+            },
+        )
+    });
+    PopupMenuItem::submenu(rox_i18n::t!("navigation-add"), picker)
+        .icon(Icon::default().path(icons::PLUS))
+}
+
 /// The rows a strip entry's right-click offers in design mode.
 #[allow(clippy::too_many_arguments)]
 fn entry_menu(
@@ -2912,11 +3150,29 @@ fn entry_menu(
         }
     };
 
+    let label = match which {
+        EntryMenu::View(ix) => SharedString::from(config.views[ix].name.clone()),
+        EntryMenu::Heading(_) => rox_i18n::t!("navigation-heading"),
+        EntryMenu::Divider(_) => rox_i18n::t!("navigation-divider"),
+        EntryMenu::Command(at) => match config.strip.get(at) {
+            Some(StripEntry::Command { command, .. }) => crate::keymap::action_label(command),
+            _ => rox_i18n::t!("navigation-command"),
+        },
+    };
+    let add = add_view_item(
+        weak.clone(),
+        state.clone(),
+        workspace.clone(),
+        host,
+        at,
+        window,
+        cx,
+    );
+    let menu = menu.label(label).item(add).separator();
+
     let mut menu = match which {
         EntryMenu::View(ix) => {
-            let view = &config.views[ix];
             let mut menu = menu
-                .label(SharedString::from(view.name.clone()))
                 .item(
                     PopupMenuItem::new(rox_i18n::t!("navigation-entry-rename"))
                         .icon(Icon::default().path(icons::PENCIL))
@@ -2927,7 +3183,7 @@ fn entry_menu(
                         .icon(Icon::default().path(icons::IMAGE))
                         .on_click(open_views),
                 );
-            let current = view.count;
+            let current = config.views[ix].count;
             let counts = PopupMenu::build(window, cx, {
                 let weak = weak.clone();
                 move |mut menu, _, _| {
@@ -2953,25 +3209,13 @@ fn entry_menu(
             menu
         }
 
-        EntryMenu::Heading(_) => menu.label(rox_i18n::t!("navigation-heading")).item(
+        EntryMenu::Divider(_) => menu,
+
+        EntryMenu::Heading(_) | EntryMenu::Command(_) => menu.item(
             PopupMenuItem::new(rox_i18n::t!("navigation-entry-rename"))
                 .icon(Icon::default().path(icons::PENCIL))
                 .on_click(open_views),
         ),
-
-        EntryMenu::Divider(_) => menu.label(rox_i18n::t!("navigation-divider")),
-
-        EntryMenu::Command(at) => {
-            let label = match config.strip.get(at) {
-                Some(StripEntry::Command { command, .. }) => crate::keymap::action_label(command),
-                _ => rox_i18n::t!("navigation-command"),
-            };
-            menu.label(label).item(
-                PopupMenuItem::new(rox_i18n::t!("navigation-entry-rename"))
-                    .icon(Icon::default().path(icons::PENCIL))
-                    .on_click(open_views),
-            )
-        }
     };
 
     if let Some(at) = at {
@@ -3098,10 +3342,20 @@ fn strip_menu(
         (hidden, this.deck.end.is_some(), absent)
     };
 
+    let add = add_view_item(
+        weak.clone(),
+        state.clone(),
+        workspace.clone(),
+        host,
+        None,
+        window,
+        cx,
+    );
     let heading = weak.clone();
     let divider = weak.clone();
     let mut menu = menu
         .label(rox_i18n::t!("navigation-title"))
+        .item(add)
         .item(
             PopupMenuItem::new(rox_i18n::t!("navigation-add-heading"))
                 .icon(Icon::default().path(icons::A_LARGE_SMALL))
@@ -3955,6 +4209,53 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_view_added_under_a_heading_joins_its_section(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|window, cx| {
+            let mut deck = deck_from(&saved(), window, cx);
+            let dump: PanelState = serde_json::from_value(leaf_dump("playlists")).unwrap();
+            let panel: Arc<dyn PanelView> = Arc::from(PanelRegistry::build_panel(
+                "playlists",
+                gpui::WeakEntity::new_invalid(),
+                &dump,
+                &dump.info,
+                window,
+                cx,
+            ));
+
+            let ix = deck.add(panel.clone(), Some(0), cx);
+            let name = deck.config.views[ix].name.clone();
+            assert_eq!(
+                deck.views()[ix].view().entity_id(),
+                panel.view().entity_id()
+            );
+            assert_eq!(
+                deck.config.strip[3],
+                StripEntry::View { view: name },
+                "after Albums, ahead of the divider"
+            );
+            assert_eq!(deck.config.strip_order(), [0, 1, ix]);
+
+            let other: Arc<dyn PanelView> = Arc::from(PanelRegistry::build_panel(
+                "playlists",
+                gpui::WeakEntity::new_invalid(),
+                &dump,
+                &dump.info,
+                window,
+                cx,
+            ));
+            let last = deck.add(other, None, cx);
+            assert_eq!(
+                deck.config.strip.last(),
+                Some(&StripEntry::View {
+                    view: deck.config.views[last].name.clone()
+                }),
+                "the corner + still adds at the end"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn back_and_forward_retrace_the_switches_without_adding_any(cx: &mut TestAppContext) {
         let cx = window(cx);
         cx.update(|window, cx| {
@@ -4338,6 +4639,73 @@ mod tests {
         assert_eq!(config.strip_order(), [1, 2]);
         config.set_on_strip(0, true);
         assert_eq!(config.strip_order(), [1, 2, 0]);
+    }
+
+    /// Home, Search, then a Library heading over Songs and Albums, a divider, Settings, and a
+    /// Playlists block with a view under it.
+    fn sectioned() -> NavigationConfig {
+        let mut config: NavigationConfig = serde_json::from_value(json!({
+            "views": [
+                { "name": "Home" }, { "name": "Songs" }, { "name": "Albums" },
+                { "name": "Settings" }, { "name": "Mixes" },
+            ],
+            "strip": [
+                { "view": "Home" },
+                { "command": "open_quick_play" },
+                { "heading": "Library" },
+                { "view": "Songs" },
+                { "view": "Albums" },
+                { "divider": true },
+                { "view": "Settings" },
+                { "heading": "Playlists", "add": "playlist", "block": "playlists" },
+                { "view": "Mixes" },
+            ],
+        }))
+        .unwrap();
+        config.normalize();
+        config
+    }
+
+    #[test]
+    fn a_view_added_from_an_entry_lands_right_after_it() {
+        let config = sectioned();
+        assert_eq!(config.add_spot(0), 1, "after a view");
+        assert_eq!(config.add_spot(1), 2, "after a command");
+        assert_eq!(config.add_spot(5), 6, "after a divider");
+        assert_eq!(config.add_spot(8), 9, "after the last entry");
+        assert_eq!(
+            config.add_spot(99),
+            9,
+            "an entry that's gone sends it to the end"
+        );
+    }
+
+    #[test]
+    fn a_view_added_from_a_heading_ends_its_section() {
+        let mut config = sectioned();
+        assert_eq!(
+            config.add_spot(2),
+            5,
+            "before the divider that closes Library"
+        );
+
+        config.strip.truncate(5);
+        assert_eq!(
+            config.add_spot(2),
+            5,
+            "a heading with nothing after its section"
+        );
+
+        let mut config = sectioned();
+        config.strip.insert(5, StripEntry::heading("More"));
+        assert_eq!(config.add_spot(2), 5, "before the next heading");
+        assert_eq!(config.add_spot(5), 6, "an empty heading takes it first");
+    }
+
+    #[test]
+    fn a_view_added_from_a_block_lands_right_under_its_list() {
+        let config = sectioned();
+        assert_eq!(config.add_spot(7), 8, "ahead of the views under the block");
     }
 
     #[test]

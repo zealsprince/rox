@@ -4452,8 +4452,11 @@ genre-grid-show-names = Mostrar nombres
     .description = Escribe el género bajo cada mosaico en vez de solo al pasar el cursor
 genre-grid-smooth-description = Deslízate hasta el género en vez de saltar
 genre-grid-tally = { $albums ->
-    [one] { $albums } álbum, { $tracks } pista(s)
-   *[other] { $albums } álbumes, { $tracks } pista(s)
+    [one] { $albums } álbum
+   *[other] { $albums } álbumes
+}, { $tracks ->
+    [one] { $tracks } pista
+   *[other] { $tracks } pistas
 }
 genre-grid-tile-face = Cara del mosaico
     .description = Qué muestra un mosaico: las carátulas de los álbumes del género, las carátulas bañadas en el color propio del género, o una tarjeta de color plano con el nombre encima
@@ -4488,8 +4491,11 @@ artist-grid-show-names = Mostrar nombres
     .description = Escribe el artista bajo cada mosaico en vez de solo al pasar el cursor
 artist-grid-smooth-description = Deslízate hasta el artista en vez de saltar
 artist-grid-tally = { $albums ->
-    [one] { $albums } álbum, { $tracks } pista(s)
-   *[other] { $albums } álbumes, { $tracks } pista(s)
+    [one] { $albums } álbum
+   *[other] { $albums } álbumes
+}, { $tracks ->
+    [one] { $tracks } pista
+   *[other] { $tracks } pistas
 }
 artist-grid-track-artist = Artista de la pista
 artist-grid-preset-spotlight = Foco

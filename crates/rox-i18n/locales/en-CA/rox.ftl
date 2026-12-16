@@ -4438,8 +4438,11 @@ genre-grid-show-names = Show Names
     .description = Print the genre under every tile instead of only on hover
 genre-grid-smooth-description = Glide to the genre instead of jumping
 genre-grid-tally = { $albums ->
-    [one] { $albums } album, { $tracks } track(s)
-   *[other] { $albums } albums, { $tracks } track(s)
+    [one] { $albums } album
+   *[other] { $albums } albums
+}, { $tracks ->
+    [one] { $tracks } track
+   *[other] { $tracks } tracks
 }
 genre-grid-tile-face = Tile Face
     .description = What a tile shows: the genre's album covers, the covers washed in the genre's own color, or a flat color card with the name set on it
@@ -4475,8 +4478,11 @@ artist-grid-show-names = Show Names
     .description = Print the artist under every tile instead of only on hover
 artist-grid-smooth-description = Glide to the artist instead of jumping
 artist-grid-tally = { $albums ->
-    [one] { $albums } album, { $tracks } track(s)
-   *[other] { $albums } albums, { $tracks } track(s)
+    [one] { $albums } album
+   *[other] { $albums } albums
+}, { $tracks ->
+    [one] { $tracks } track
+   *[other] { $tracks } tracks
 }
 artist-grid-track-artist = Track Artist
 artist-grid-preset-spotlight = Spotlight

@@ -885,6 +885,26 @@ impl Panel for CoverArtPanel {
     }
 }
 
+/// Takes the square a cover would, so a track without one leaves no hole in the layout.
+fn stand_in(icon: &'static str, rounding: Option<f32>) -> Div {
+    let mut sleeve = div()
+        .w_full()
+        .max_h_full()
+        .rounded(rounding.map_or(tokens::RADIUS, px))
+        .bg(palette::bg_control())
+        .flex()
+        .items_center()
+        .justify_center();
+    sleeve.style().aspect_ratio = Some(1.0);
+
+    sleeve.child(
+        svg()
+            .path(icon)
+            .size(relative(0.3))
+            .text_color(palette::text_faint()),
+    )
+}
+
 /// gpui content masks stay rectangular, so the art applies the theme's rounding itself.
 fn layer(
     slide: &Slide,
@@ -927,40 +947,8 @@ fn layer(
             )
         }
 
-        Slide::Disc => {
-            let mut frame = div()
-                .w_full()
-                .max_h_full()
-                .flex()
-                .items_center()
-                .justify_center();
-            frame.style().aspect_ratio = Some(1.0);
-            base.p(tokens::SPACE_SM).child(
-                frame.child(
-                    svg()
-                        .path(crate::assets::icons::DISC)
-                        .size(px(48.))
-                        .text_color(palette::text_faint()),
-                ),
-            )
-        }
-        Slide::Radio => {
-            let mut frame = div()
-                .w_full()
-                .max_h_full()
-                .flex()
-                .items_center()
-                .justify_center();
-            frame.style().aspect_ratio = Some(1.0);
-            base.p(tokens::SPACE_SM).child(
-                frame.child(
-                    svg()
-                        .path(crate::assets::icons::RADIO)
-                        .size(px(48.))
-                        .text_color(palette::text_faint()),
-                ),
-            )
-        }
+        Slide::Disc => base.child(stand_in(crate::assets::icons::DISC, rounding)),
+        Slide::Radio => base.child(stand_in(crate::assets::icons::RADIO, rounding)),
         Slide::Live(image, _) if fit != CoverFit::Letterbox => base.child(
             img(image.clone())
                 .object_fit(fit.object_fit())

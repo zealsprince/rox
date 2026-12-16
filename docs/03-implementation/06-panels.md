@@ -1468,6 +1468,8 @@ Without a Biography) folds the same way with no track, no artist tag, or a looku
 found nothing or failed. A lookup keeps its size, and a credit or similar artist the user
 clicked to stays open with nothing found. A Queue with `"playing_row": false` leaves the playing
 track off its top, which makes it a list of what's next.
+A Queue whose `min_height` and `max_height` are equal shows whole rows only, so its last one
+isn't sliced at any text size.
 
 Cells never shrink below their minimums. When they add up to more than the Group has, a Group
 with a cell free to grow (a Spacer, or any panel without a maximum) keeps its first cells in

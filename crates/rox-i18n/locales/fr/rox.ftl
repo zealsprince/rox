@@ -4445,8 +4445,11 @@ genre-grid-show-names = Afficher les noms
     .description = Afficher le genre sous chaque tuile au lieu de seulement au survol
 genre-grid-smooth-description = Glisser jusqu'au genre au lieu de sauter
 genre-grid-tally = { $albums ->
-    [one] { $albums } album, { $tracks } piste(s)
-   *[other] { $albums } albums, { $tracks } piste(s)
+    [one] { $albums } album
+   *[other] { $albums } albums
+}, { $tracks ->
+    [one] { $tracks } piste
+   *[other] { $tracks } pistes
 }
 genre-grid-tile-face = Image de la tuile
     .description = Ce qu'affiche une tuile : les pochettes d'albums du genre, les pochettes teintées de la couleur du genre, ou une carte unie avec le nom posé dessus
@@ -4481,8 +4484,11 @@ artist-grid-show-names = Afficher les noms
     .description = Afficher l'artiste sous chaque tuile au lieu de seulement au survol
 artist-grid-smooth-description = Glisser jusqu'à l'artiste au lieu de sauter
 artist-grid-tally = { $albums ->
-    [one] { $albums } album, { $tracks } piste(s)
-   *[other] { $albums } albums, { $tracks } piste(s)
+    [one] { $albums } album
+   *[other] { $albums } albums
+}, { $tracks ->
+    [one] { $tracks } piste
+   *[other] { $tracks } pistes
 }
 artist-grid-track-artist = Artiste de la piste
 artist-grid-preset-spotlight = Projecteur

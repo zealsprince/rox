@@ -4383,8 +4383,11 @@ genre-grid-show-names = Mostrar nomes
     .description = Imprimir o gênero sob cada bloco em vez de só ao passar o mouse
 genre-grid-smooth-description = Deslizar até o gênero em vez de saltar
 genre-grid-tally = { $albums ->
-    [one] { $albums } álbum, { $tracks } faixa(s)
-   *[other] { $albums } álbuns, { $tracks } faixa(s)
+    [one] { $albums } álbum
+   *[other] { $albums } álbuns
+}, { $tracks ->
+    [one] { $tracks } faixa
+   *[other] { $tracks } faixas
 }
 genre-grid-tile-face = Face do bloco
     .description = O que um bloco mostra: as capas dos álbuns do gênero, as capas banhadas na cor do próprio gênero, ou um cartão de cor chapada com o nome escrito nele
@@ -4419,8 +4422,11 @@ artist-grid-show-names = Mostrar nomes
     .description = Imprimir o artista sob cada bloco em vez de só ao passar o mouse
 artist-grid-smooth-description = Deslizar até o artista em vez de saltar
 artist-grid-tally = { $albums ->
-    [one] { $albums } álbum, { $tracks } faixa(s)
-   *[other] { $albums } álbuns, { $tracks } faixa(s)
+    [one] { $albums } álbum
+   *[other] { $albums } álbuns
+}, { $tracks ->
+    [one] { $tracks } faixa
+   *[other] { $tracks } faixas
 }
 artist-grid-track-artist = Artista da faixa
 artist-grid-preset-spotlight = Destaque

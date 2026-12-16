@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use gpui::{
     App, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
-    Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString, Stateful, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, svg, uniform_list,
+    Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollStrategy, SharedString, Stateful,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, canvas, div, prelude::*, px, svg,
+    uniform_list,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -113,6 +114,14 @@ pub struct QueueConfig {
     pub query: String,
     #[serde(skip_serializing_if = "is_true")]
     pub playing_row: bool,
+}
+
+/// The most of `room` that whole rows fill, or all of it when not even one fits.
+fn whole_rows(room: Pixels, row: Pixels) -> Pixels {
+    // The half pixel lets rows through that fill the room but for rounding.
+    let rows = ((room + px(0.5)) / row).floor();
+
+    if rows >= 1. { row * rows } else { room }
 }
 
 fn is_true(flag: &bool) -> bool {
@@ -318,6 +327,8 @@ pub struct QueuePanel {
     cursor: Option<u64>,
     menu_row: Option<u64>,
     scroll: UniformListScrollHandle,
+    /// The height the rows have, in a panel fixed to one height.
+    room: Option<Pixels>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _player_changed: Subscription,
@@ -401,6 +412,7 @@ impl QueuePanel {
             cursor: None,
             menu_row: None,
             scroll: UniformListScrollHandle::new(),
+            room: None,
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             _player_changed,
@@ -1027,6 +1039,32 @@ impl QueuePanel {
             .update(cx, |player, cx| player.enqueue(keys, cx));
     }
 
+    fn measured(&mut self, room: Pixels, cx: &mut Context<Self>) {
+        let moved = self
+            .room
+            .is_none_or(|had| (f32::from(had) - f32::from(room)).abs() > 0.5);
+        if moved {
+            self.room = Some(room);
+            cx.notify();
+        }
+    }
+
+    fn ruler(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+
+        canvas(
+            move |bounds, _, cx| {
+                let room = bounds.size.height;
+                cx.defer(move |cx| {
+                    view.update(cx, |this, cx| this.measured(room, cx)).ok();
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
     fn list_rows(
         &mut self,
         range: std::ops::Range<usize>,
@@ -1642,10 +1680,18 @@ impl QueuePanel {
             )
         } else {
             let this = cx.entity().downgrade();
+            let fixed = self.config.chrome.min_height.is_some()
+                && self.config.chrome.min_height == self.config.chrome.max_height;
+            let rows_h = self
+                .room
+                .filter(|_| fixed)
+                .map(|room| whole_rows(room, palette::scaled_px(ROW_H)));
+
             div()
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .when(fixed, |d| d.child(self.ruler(cx)))
                 .child(
                     uniform_list("queue-rows", self.rows.len(), move |range, _, cx| {
                         this.upgrade()
@@ -1653,7 +1699,8 @@ impl QueuePanel {
                             .unwrap_or_default()
                     })
                     .track_scroll(self.scroll.clone())
-                    .size_full(),
+                    .size_full()
+                    .when_some(rows_h, |list, h| list.h(h)),
                 )
                 .child(
                     div()
@@ -1767,6 +1814,14 @@ fn file_label(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_height_shows_whole_rows() {
+        assert_eq!(whole_rows(px(120.), px(30.)), px(120.));
+        assert_eq!(whole_rows(px(120.), px(26.25)), px(105.));
+        assert_eq!(whole_rows(px(119.8), px(30.)), px(120.));
+        assert_eq!(whole_rows(px(20.), px(30.)), px(20.));
+    }
 
     #[test]
     fn builtin_presets_round_trip_through_the_dump() {

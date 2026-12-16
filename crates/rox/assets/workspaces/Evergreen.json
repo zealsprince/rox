@@ -409,6 +409,11 @@
                                   "fill": true
                                 },
                                 {
+                                  "key": "artist",
+                                  "width": 140.0,
+                                  "fill": true
+                                },
+                                {
                                   "key": "album",
                                   "width": 160.0,
                                   "fill": true
@@ -1409,7 +1414,7 @@
     "border": "#c8d6cc",
     "border_light": "#d8e3db",
     "gridline": "#dbe5de",
-    "highlight": "#cdeedb",
+    "highlight": "#0e4a2b",
     "text": "#16211a",
     "text_bright": "#0a110d",
     "text_dim": "#738379",

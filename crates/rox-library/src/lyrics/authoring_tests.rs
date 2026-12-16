@@ -196,6 +196,28 @@ fn a_reading_goes_over_the_kanji_under_the_cursor_or_selection() {
 }
 
 #[test]
+fn a_selection_of_spaces_is_not_kanji() {
+    let sheet = "[00:01.00]私が 歌う  夜";
+    let gap = sheet.find("  ").unwrap();
+
+    assert_eq!(
+        reading_spot(sheet, gap..gap + 2),
+        Err(ReadingIssue::NotKanji)
+    );
+
+    let one = sheet.find(" 歌").unwrap();
+    assert_eq!(
+        reading_spot(sheet, one..one + 1),
+        Err(ReadingIssue::NotKanji)
+    );
+
+    // Spaces around kanji still trim to the kanji.
+    let around = sheet.find(" 歌").unwrap();
+    let spot = reading_spot(sheet, around..around + 1 + "歌".len()).unwrap();
+    assert_eq!(&sheet[spot.base], "歌");
+}
+
+#[test]
 fn setting_a_reading_moves_on_to_the_next_bare_kanji() {
     let sheet = "[00:01.00]私が歌う\n[>en]I sing\n[00:02.00]夜[よる]の空";
     let spot = reading_spot(sheet, 10..10).unwrap();

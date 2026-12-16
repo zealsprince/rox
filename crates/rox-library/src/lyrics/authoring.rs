@@ -404,7 +404,10 @@ pub fn reading_spot(text: &str, selection: Range<usize>) -> Result<ReadingSpot, 
 fn selected_kanji(line: &str, range: Range<usize>) -> Result<Range<usize>, ReadingIssue> {
     let picked = &line[range.clone()];
     let lead = picked.len() - picked.trim_start().len();
-    let mut base = range.start + lead..range.start + picked.trim_end().len();
+    let from = range.start + lead;
+
+    // A selection of only spaces trims to an empty run, which reads as no kanji.
+    let mut base = from..from + picked.trim().len();
 
     // A selection that takes the reading along with its kanji means the kanji.
     if let Some(open) = line[base.clone()].find('[')

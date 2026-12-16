@@ -5934,6 +5934,8 @@ addons-version = Версия
 addons-published = Опубликовано
 addons-license = Лицензия
 addons-size = Размер
+addons-platforms = Платформы
+addons-runs-on = Работает на { $platforms }
 addons-tags = Теги
 addons-needs = Требует
 addons-homepage = Сайт
@@ -6111,14 +6113,14 @@ addons-loose-only = Всё на этой вкладке работает с ва
 addons-none-sandboxed = Ничего в песочнице не найдено по запросу «{ $text }»
 addons-no-sandbox-here = У rox нет песочницы на этой системе, поэтому здесь все они работают с вашими правами.
 addons-source = Источник
-addons-no-build = Нет сборки для этого компьютера
-addons-no-build-why = Для этого компьютера, { $platform }, сборки нет. Есть сборки для { $platforms }.
-addons-no-build-none = Для этого компьютера, { $platform }, сборки нет.
+addons-no-build = Не работает на этом компьютере
+addons-no-build-why = На этом компьютере, { $platform }, не работает. Работает на { $platforms }.
+addons-no-build-none = На этом компьютере, { $platform }, не работает.
 addons-no-build-count = { $count ->
-    [one] У { $count } пакета нет сборки для этого компьютера
-    [few] У { $count } пакетов нет сборки для этого компьютера
-    [many] У { $count } пакетов нет сборки для этого компьютера
-   *[other] У { $count } пакета нет сборки для этого компьютера
+    [one] { $count } пакет не работает на этом компьютере
+    [few] { $count } пакета не работают на этом компьютере
+    [many] { $count } пакетов не работают на этом компьютере
+   *[other] { $count } пакета не работают на этом компьютере
 }
 addons-update-wider-mark = Просит больше
 addons-update-wider = Это обновление просит больше, чем ваша версия:

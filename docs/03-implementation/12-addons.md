@@ -152,8 +152,13 @@ A row and the card word a tier as the enable card's banner does, with its icon a
 
 A program the entry names is looked up on the search path a package gets
 (`find_program`), found or not, and nothing is run. An entry whose `platforms` don't
-hold this computer's key reads "No build for this computer" on its row, lists after the
-rest with a count under the list, and its Install is off with the builds it has named.
+hold this computer's key reads "Doesn't run on this computer" on its row, lists after the
+rest with a count under the list, and its Install is off with the platforms it has named.
+The install refuses it too (`builds_here`, `rox/src/addons.rs`), so a script gets the same
+answer as the window.
+
+A row shows a mark for each system in `platforms`, once whatever its processors, and the
+details name each platform. An entry without the field shows none.
 
 The source shows as text with Copy beside it, and its `source_url` as a link labelled
 with its host. rox holds no table of forges: the index builds the URL, and rox only

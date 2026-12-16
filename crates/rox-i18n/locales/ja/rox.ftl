@@ -5653,6 +5653,8 @@ addons-version = バージョン
 addons-published = 公開日
 addons-license = ライセンス
 addons-size = サイズ
+addons-platforms = 対応環境
+addons-runs-on = 対応: { $platforms }
 addons-tags = タグ
 addons-needs = 必要なもの
 addons-homepage = ホームページ
@@ -5811,11 +5813,11 @@ addons-loose-only = このタブのものはすべてあなたの権限で動き
 addons-none-sandboxed = 「{ $text }」に一致するサンドボックス内のものはありません
 addons-no-sandbox-here = このシステムでは rox にサンドボックスがないため、ここではすべてあなたの権限で動きます。
 addons-source = ソース
-addons-no-build = このコンピューター用のビルドなし
-addons-no-build-why = このコンピューター ({ $platform }) 用のビルドはありません。ビルドがあるのは { $platforms } です。
-addons-no-build-none = このコンピューター ({ $platform }) 用のビルドはありません。
+addons-no-build = このコンピューターでは動きません
+addons-no-build-why = このコンピューター ({ $platform }) では動きません。対応しているのは { $platforms } です。
+addons-no-build-none = このコンピューター ({ $platform }) では動きません。
 addons-no-build-count = { $count ->
-   *[other] { $count } 件はこのコンピューター用のビルドがありません
+   *[other] { $count } 件はこのコンピューターでは動きません
 }
 addons-update-wider-mark = 求めるものが増える
 addons-update-wider = この更新は、今あるバージョンより多くを求めます:

@@ -1,6 +1,10 @@
-The icons in this directory, apart from window-close.svg, come from Lucide:
-https://lucide.dev. heart-half.svg is drawn from Lucide's heart.svg, the same
-path with its left half filled. window-close.svg isn't from Lucide.
+The icons in this directory, apart from window-close.svg and the platform-*.svg
+files, come from Lucide: https://lucide.dev. heart-half.svg is drawn from
+Lucide's heart.svg, the same path with its left half filled.
+
+platform-linux.svg and platform-macos.svg are from Simple Icons, under CC0 1.0:
+https://simpleicons.org. platform-windows.svg is drawn for rox. The marks belong
+to their owners and only name the system an add-on runs on.
 
 Lucide is distributed under the ISC License, with the icons it derives from the
 Feather project under the MIT License. Both are reproduced below.

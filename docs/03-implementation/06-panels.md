@@ -1156,9 +1156,10 @@ other, so saving, exporting, importing and applying need nothing of their own:
 The name is the icon's file name under `icons/` without `.svg`, rather than its path, so
 it names the icon and not where rox keeps it. Every `icons/*.svg` the app serves counts:
 rox's own set and the widget library's beneath it (`rox_design::assets::replaceable_icons`,
-195 names). Two are fixed and never replaced, `triangle-alert` and `shield-off`, since a
-look that redrew the warning or the unconfined mark could pass a risk off as something
-safe. A plugin's icon, the app logo, a workspace preview and anything else outside
+195 names). Five are fixed and never replaced. `triangle-alert` and `shield-off` are, since
+a look that redrew the warning or the unconfined mark could pass a risk off as something
+safe, and so are the three `platform-*` marks, which say what an add-on runs on. A
+plugin's icon, the app logo, a workspace preview and anything else outside
 `icons/` can't be named at all.
 
 Each replacement meets `rox_core::settings::icons::check`: an asset of kind `svg` whose

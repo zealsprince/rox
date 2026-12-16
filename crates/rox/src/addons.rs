@@ -36,6 +36,7 @@ pub(crate) enum Problem {
     NoIndex,
     NoSuchPackage(String),
     TooNew { need: Version, have: Version },
+    NoBuild { here: String, builds: Vec<String> },
     Busy(String),
     Package(String),
     Interrupted(&'static str),
@@ -54,6 +55,14 @@ impl std::fmt::Display for Problem {
                     "this package needs rox {need} or newer, and this is {have}"
                 )
             }
+            Problem::NoBuild { here, builds } if builds.is_empty() => {
+                write!(f, "this package doesn't run on {here}")
+            }
+            Problem::NoBuild { here, builds } => write!(
+                f,
+                "this package doesn't run on {here}, only on {}",
+                builds.join(", ")
+            ),
             Problem::Busy(id) => write!(f, "{id} is still installing"),
             Problem::Package(detail) | Problem::Other(detail) => write!(f, "{detail}"),
             Problem::Interrupted(why) => write!(f, "{why}"),
@@ -733,6 +742,22 @@ pub(crate) fn runs_here(min_rox: &str, current: &str) -> Result<(), Problem> {
     Ok(())
 }
 
+/// An entry that names no platforms fits them all: a workspace, or an index that doesn't say.
+pub(crate) fn built_for(platforms: Option<&[String]>, here: &str) -> bool {
+    platforms.is_none_or(|keys| keys.iter().any(|key| key == here))
+}
+
+fn builds_here(summary: &Summary, here: &str) -> Result<(), Problem> {
+    if built_for(summary.platforms.as_deref(), here) {
+        return Ok(());
+    }
+
+    Err(Problem::NoBuild {
+        here: here.to_string(),
+        builds: summary.platforms.clone().unwrap_or_default(),
+    })
+}
+
 // ── Install ──
 
 #[derive(Default)]
@@ -858,6 +883,7 @@ fn fetch_and_store(
         .get(kind, id)
         .ok_or_else(|| Problem::NoSuchPackage(wire::name(kind, id)))?;
     runs_here(&summary.latest.min_rox, CURRENT)?;
+    builds_here(summary, &platform())?;
 
     let origin = origin()?;
     let url = origin
@@ -1264,6 +1290,26 @@ mod tests {
 
         let index = index(&[("ahead", NEW, &newer)]);
         assert!(updates_in(&index, &[installed("ahead", OLD)], CURRENT, "").is_empty());
+    }
+
+    #[test]
+    fn an_install_for_another_platform_is_refused_with_the_ones_it_has() {
+        let mut summary = package("glow", "renderer", NEW);
+        assert!(builds_here(&summary, "linux-x86_64").is_ok());
+
+        summary.platforms = Some(vec!["macos-aarch64".into(), "windows-x86_64".into()]);
+        assert!(builds_here(&summary, "windows-x86_64").is_ok());
+
+        let e = builds_here(&summary, "linux-x86_64").unwrap_err();
+        assert!(matches!(e, Problem::NoBuild { .. }), "{e}");
+        let e = e.to_string();
+        assert!(
+            e.contains("linux-x86_64") && e.contains("macos-aarch64"),
+            "{e}"
+        );
+
+        summary.platforms = Some(Vec::new());
+        assert!(builds_here(&summary, "linux-x86_64").is_err());
     }
 
     #[test]

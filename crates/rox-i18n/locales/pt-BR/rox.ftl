@@ -5870,6 +5870,8 @@ addons-version = Versão
 addons-published = Publicado
 addons-license = Licença
 addons-size = Tamanho
+addons-platforms = Plataformas
+addons-runs-on = Funciona em { $platforms }
 addons-tags = Tags
 addons-needs = Precisa de
 addons-homepage = Site
@@ -6036,12 +6038,12 @@ addons-loose-only = Tudo nesta aba roda com as suas permissões
 addons-none-sandboxed = Nada numa sandbox corresponde a "{ $text }"
 addons-no-sandbox-here = O rox não tem sandbox neste sistema, então aqui todos rodam com as suas permissões.
 addons-source = Origem
-addons-no-build = Sem versão para este computador
-addons-no-build-why = Não há uma versão dele para este computador, { $platform }. Há versões para { $platforms }.
-addons-no-build-none = Não há uma versão dele para este computador, { $platform }.
+addons-no-build = Não funciona neste computador
+addons-no-build-why = Ele não funciona neste computador, { $platform }. Funciona em { $platforms }.
+addons-no-build-none = Ele não funciona neste computador, { $platform }.
 addons-no-build-count = { $count ->
-    [one] Um não tem versão para este computador
-   *[other] { $count } não têm versão para este computador
+    [one] Um não funciona neste computador
+   *[other] { $count } não funcionam neste computador
 }
 addons-update-wider-mark = Pede mais
 addons-update-wider = Esta atualização pede mais que a versão que você tem:

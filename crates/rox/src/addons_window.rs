@@ -265,9 +265,19 @@ fn entry(summary: &Summary) -> Entry {
         .take(TAGS_MAX)
         .collect();
 
+    let platforms: Option<Vec<String>> = summary
+        .platforms
+        .as_ref()
+        .map(|keys| keys.iter().map(|key| line(key, TAG_MAX)).collect());
+    let systems: Vec<String> = systems(platforms.as_deref().unwrap_or_default())
+        .into_iter()
+        .map(|system| system_name(system).to_string())
+        .collect();
+
     let haystack = [&name, &author, &text]
         .into_iter()
         .chain(&tags)
+        .chain(&systems)
         .map(|field| field.to_lowercase())
         .collect::<Vec<_>>()
         .join("\n");
@@ -292,10 +302,7 @@ fn entry(summary: &Summary) -> Entry {
             .iter()
             .map(|program| line(program, PROGRAM_MAX))
             .collect(),
-        platforms: summary
-            .platforms
-            .as_ref()
-            .map(|keys| keys.iter().map(|key| line(key, TAG_MAX)).collect()),
+        platforms,
         source: line(&summary.source, SOURCE_MAX),
         source_url: summary.source_url.clone(),
         haystack,
@@ -325,10 +332,7 @@ fn loose(entry: &Entry, sandbox_here: bool) -> bool {
 }
 
 fn builds_here(entry: &Entry, platform: &str) -> bool {
-    entry
-        .platforms
-        .as_ref()
-        .is_none_or(|keys| keys.iter().any(|key| key == platform))
+    addons::built_for(entry.platforms.as_deref(), platform)
 }
 
 fn matches(entry: &Entry, query: &str) -> bool {
@@ -555,6 +559,7 @@ fn why(problem: &addons::Problem) -> SharedString {
         Problem::TooNew { need, .. } => {
             rox_i18n::t!("addons-why-too-new", version = need.to_string())
         }
+        Problem::NoBuild { here, builds } => no_build_words(here, builds),
         Problem::Busy(_) => rox_i18n::t!("addons-why-busy"),
         Problem::Package(text) if text == rox_package::NOT_A_PACKAGE => {
             rox_i18n::t!("addons-why-not-a-package")
@@ -1520,7 +1525,7 @@ impl AddonsWindow {
                             .text_color(palette::text_faint())
                             .child(SharedString::from(entry.summary.clone())),
                     )
-                    .children(row_marks(entry, listing)),
+                    .children(row_marks(ix, entry, listing)),
             )
             .into_any_element()
     }
@@ -1814,23 +1819,10 @@ impl AddonsWindow {
                 column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
 
                 if let Some(listing) = unbuilt {
-                    let builds = entry
-                        .platforms
-                        .iter()
-                        .flatten()
-                        .map(|key| platform_name(key))
-                        .collect::<Vec<_>>();
-                    let said = match builds.is_empty() {
-                        true => rox_i18n::t!(
-                            "addons-no-build-none",
-                            platform = platform_name(&listing.platform)
-                        ),
-                        false => rox_i18n::t!(
-                            "addons-no-build-why",
-                            platform = platform_name(&listing.platform),
-                            platforms = builds.join(", ")
-                        ),
-                    };
+                    let said = no_build_words(
+                        &listing.platform,
+                        entry.platforms.as_deref().unwrap_or_default(),
+                    );
                     column = column.child(
                         div()
                             .text_xs()
@@ -1987,6 +1979,12 @@ impl AddonsWindow {
             facts.push((rox_i18n::t!("addons-license"), text(entry.license.clone())));
         }
         facts.push((rox_i18n::t!("addons-size"), text(fmt_bytes(entry.bytes))));
+        if let Some(platforms) = entry.platforms.as_ref().filter(|keys| !keys.is_empty()) {
+            facts.push((
+                rox_i18n::t!("addons-platforms"),
+                platform_list(platforms).into_any_element(),
+            ));
+        }
         if !entry.tags.is_empty() {
             facts.push((rox_i18n::t!("addons-tags"), text(entry.tags.join(", "))));
         }

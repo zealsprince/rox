@@ -5956,6 +5956,8 @@ addons-version = Версія
 addons-published = Опубліковано
 addons-license = Ліцензія
 addons-size = Розмір
+addons-platforms = Платформи
+addons-runs-on = Працює на { $platforms }
 addons-tags = Теги
 addons-needs = Потребує
 addons-homepage = Сайт
@@ -6133,14 +6135,14 @@ addons-loose-only = Усе на цій вкладці працює з вашим
 addons-none-sandboxed = Нічого в пісочниці не знайдено за запитом «{ $text }»
 addons-no-sandbox-here = У rox немає пісочниці на цій системі, тож тут усі вони працюють з вашими правами.
 addons-source = Джерело
-addons-no-build = Немає збірки для цього комп'ютера
-addons-no-build-why = Для цього комп'ютера, { $platform }, збірки немає. Є збірки для { $platforms }.
-addons-no-build-none = Для цього комп'ютера, { $platform }, збірки немає.
+addons-no-build = Не працює на цьому комп'ютері
+addons-no-build-why = На цьому комп'ютері, { $platform }, не працює. Працює на { $platforms }.
+addons-no-build-none = На цьому комп'ютері, { $platform }, не працює.
 addons-no-build-count = { $count ->
-    [one] { $count } пакет не має збірки для цього комп'ютера
-    [few] { $count } пакети не мають збірки для цього комп'ютера
-    [many] { $count } пакетів не мають збірки для цього комп'ютера
-   *[other] { $count } пакета не мають збірки для цього комп'ютера
+    [one] { $count } пакет не працює на цьому комп'ютері
+    [few] { $count } пакети не працюють на цьому комп'ютері
+    [many] { $count } пакетів не працюють на цьому комп'ютері
+   *[other] { $count } пакета не працюють на цьому комп'ютері
 }
 addons-update-wider-mark = Просить більше
 addons-update-wider = Це оновлення просить більше, ніж ваша версія:

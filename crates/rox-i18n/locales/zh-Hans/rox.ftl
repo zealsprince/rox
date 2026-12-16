@@ -5652,6 +5652,8 @@ addons-version = 版本
 addons-published = 发布于
 addons-license = 许可
 addons-size = 大小
+addons-platforms = 平台
+addons-runs-on = 适用于 { $platforms }
 addons-tags = 标签
 addons-needs = 需要
 addons-homepage = 主页
@@ -5810,11 +5812,11 @@ addons-loose-only = 这个标签页里的都以你的权限运行
 addons-none-sandboxed = 没有在沙盒中的内容与“{ $text }”匹配
 addons-no-sandbox-here = rox 在这个系统上没有沙盒，所以这些在这里都以你的权限运行。
 addons-source = 来源
-addons-no-build = 没有适用于这台电脑的版本
-addons-no-build-why = 没有适用于这台电脑（{ $platform }）的版本。现有版本适用于 { $platforms }。
-addons-no-build-none = 没有适用于这台电脑（{ $platform }）的版本。
+addons-no-build = 无法在这台电脑上运行
+addons-no-build-why = 无法在这台电脑（{ $platform }）上运行。适用于 { $platforms }。
+addons-no-build-none = 无法在这台电脑（{ $platform }）上运行。
 addons-no-build-count = { $count ->
-   *[other] 有 { $count } 个没有适用于这台电脑的版本
+   *[other] 有 { $count } 个无法在这台电脑上运行
 }
 addons-update-wider-mark = 要求更多
 addons-update-wider = 这个更新比你现有的版本要求更多：

@@ -182,6 +182,9 @@ pub mod icons {
     pub const LOCK_OPEN: &str = "icons/lock-open.svg";
 
     pub const SHIELD_OFF: &str = "icons/shield-off.svg";
+    pub const PLATFORM_LINUX: &str = "icons/platform-linux.svg";
+    pub const PLATFORM_MACOS: &str = "icons/platform-macos.svg";
+    pub const PLATFORM_WINDOWS: &str = "icons/platform-windows.svg";
     pub const POINTER: &str = "icons/mouse-pointer-2.svg";
     pub const PIN: &str = "icons/pin.svg";
     pub const PIN_OFF: &str = "icons/pin-off.svg";
@@ -317,6 +320,9 @@ pub mod icons {
         LOCK,
         LOCK_OPEN,
         SHIELD_OFF,
+        PLATFORM_LINUX,
+        PLATFORM_MACOS,
+        PLATFORM_WINDOWS,
         POINTER,
         PIN,
         PIN_OFF,
@@ -442,8 +448,15 @@ static PREVIEW_ICON_BYTES: LazyLock<RwLock<HashMap<String, Arc<[u8]>>>> =
     LazyLock::new(Default::default);
 
 /// Never replaced: a workspace that redrew the warning or the unconfined mark could pass a risk
-/// off as something safe.
-const FIXED_ICONS: &[&str] = &[icons::ALERT, icons::SHIELD_OFF];
+/// off as something safe, and one that redrew a system's mark could pass an add-on off as running
+/// on it.
+const FIXED_ICONS: &[&str] = &[
+    icons::ALERT,
+    icons::SHIELD_OFF,
+    icons::PLATFORM_LINUX,
+    icons::PLATFORM_MACOS,
+    icons::PLATFORM_WINDOWS,
+];
 
 /// Every icon `load` serves from the app itself: rox's own set and the widget library's under it.
 fn builtin_icon_paths() -> BTreeSet<String> {
@@ -732,6 +745,7 @@ mod tests {
         assert!(replaceable_icon("star-half"));
         assert!(!replaceable_icon("triangle-alert"));
         assert!(!replaceable_icon("shield-off"));
+        assert!(!replaceable_icon("platform-linux"));
         assert!(!replaceable_icon("rox-music"));
         assert!(!replaceable_icon("../app/rox-music"));
         assert!(!replaceable_icon("play.svg"));

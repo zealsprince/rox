@@ -1,7 +1,8 @@
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, Rgba, SharedString, div, prelude::*, px,
-    relative, svg,
+    AnyElement, App, Div, FontWeight, MouseButton, Rgba, SharedString, Stateful, Svg, div,
+    prelude::*, px, relative, svg,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable as _};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -50,7 +51,7 @@ pub(super) fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
         .child(div().truncate().child(said))
 }
 
-pub(super) fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
+pub(super) fn row_marks(ix: usize, entry: &Entry, listing: &Listing) -> Option<Div> {
     let tier = entry.tier.as_ref()?;
     let (icon, said, color) = tier_words(tier, listing.unavailable.is_none());
 
@@ -59,7 +60,11 @@ pub(super) fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
         .flex_wrap()
         .items_center()
         .gap_x(tokens::SPACE_SM)
-        .child(mark(icon, said, color));
+        .child(mark(icon, said, color))
+        .children(system_marks(
+            ix,
+            entry.platforms.as_deref().unwrap_or_default(),
+        ));
 
     if !builds_here(entry, &listing.platform) {
         marks = marks.child(mark(
@@ -373,14 +378,100 @@ pub(super) fn moved_block(moved: Moved) -> Div {
     }
 }
 
-pub(super) fn platform_name(key: &str) -> String {
-    let (os, arch) = key.split_once('-').unwrap_or((key, ""));
-    let os = match os {
+pub(super) fn systems(platforms: &[String]) -> Vec<&str> {
+    let mut systems = Vec::new();
+    for key in platforms {
+        let system = key.split('-').next().unwrap_or(key);
+        if !systems.contains(&system) {
+            systems.push(system);
+        }
+    }
+
+    systems
+}
+
+pub(super) fn system_name(system: &str) -> &str {
+    match system {
         "linux" => "Linux",
         "macos" => "macOS",
         "windows" => "Windows",
-        os => os,
-    };
+        system => system,
+    }
+}
+
+fn system_icon(system: &str) -> &'static str {
+    match system {
+        "linux" => icons::PLATFORM_LINUX,
+        "macos" => icons::PLATFORM_MACOS,
+        "windows" => icons::PLATFORM_WINDOWS,
+        _ => icons::APP_WINDOW,
+    }
+}
+
+fn system_mark(system: &str) -> Svg {
+    svg()
+        .path(system_icon(system))
+        .size(px(12.))
+        .flex_none()
+        .text_color(palette::text_muted())
+}
+
+/// A row names each system once, whatever its processors. The details name those too.
+fn system_marks(ix: usize, platforms: &[String]) -> Option<Stateful<Div>> {
+    let systems = systems(platforms);
+    if systems.is_empty() {
+        return None;
+    }
+
+    let names: Vec<&str> = systems.iter().map(|system| system_name(system)).collect();
+    let tip = rox_i18n::t!("addons-runs-on", platforms = names.join(", "));
+
+    Some(
+        div()
+            .id(("addons-systems", ix))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(systems.into_iter().map(system_mark))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+    )
+}
+
+pub(super) fn platform_list(platforms: &[String]) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_x(tokens::SPACE_SM)
+        .gap_y(px(2.))
+        .children(platforms.iter().map(|key| {
+            let system = key.split('-').next().unwrap_or(key);
+
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(system_mark(system))
+                .child(SharedString::from(platform_name(key)))
+        }))
+}
+
+pub(super) fn no_build_words(here: &str, builds: &[String]) -> SharedString {
+    let here = platform_name(here);
+    if builds.is_empty() {
+        return rox_i18n::t!("addons-no-build-none", platform = here);
+    }
+
+    let builds: Vec<String> = builds.iter().map(|key| platform_name(key)).collect();
+    rox_i18n::t!(
+        "addons-no-build-why",
+        platform = here,
+        platforms = builds.join(", ")
+    )
+}
+
+pub(super) fn platform_name(key: &str) -> String {
+    let (os, arch) = key.split_once('-').unwrap_or((key, ""));
+    let os = system_name(os);
     let arch = match arch {
         "x86_64" => "x86-64",
         "aarch64" => "ARM",

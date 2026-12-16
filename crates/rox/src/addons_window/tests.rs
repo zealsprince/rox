@@ -519,6 +519,32 @@ fn an_addons_entry_headline_is_the_one_its_card_will_show() {
 }
 
 #[test]
+fn a_row_names_each_system_once_and_a_search_finds_it() {
+    let keys = ["linux-aarch64", "linux-x86_64", "windows-x86_64"].map(String::from);
+    assert_eq!(systems(&keys), ["linux", "windows"]);
+    assert!(systems(&[]).is_empty());
+
+    let listing = mixed();
+    let far = listing.entries.iter().find(|e| e.id == "far").unwrap();
+    assert!(matches(far, "macos"));
+    assert!(!matches(far, "windows"));
+}
+
+#[test]
+fn a_refused_install_names_this_computer_and_what_it_runs_on() {
+    rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+    let said = why(&addons::Problem::NoBuild {
+        here: "linux-x86_64".into(),
+        builds: vec!["macos-aarch64".into()],
+    });
+    assert!(
+        said.contains("Linux (x86-64)") && said.contains("macOS (ARM)"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_platform_reads_as_its_systems_name() {
     assert_eq!(platform_name("linux-x86_64"), "Linux (x86-64)");
     assert_eq!(platform_name("macos-aarch64"), "macOS (ARM)");

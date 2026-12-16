@@ -23,6 +23,26 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens Quick Play if it's closed, and puts `query` in it when there is one.
+    pub(crate) fn show_quick_play(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quick_play.is_none() {
+            self.toggle_quick_play(window, cx);
+        }
+        let Some(modal) = self.quick_play.clone() else {
+            return;
+        };
+
+        if !query.is_empty() {
+            modal.update(cx, |modal, cx| modal.set_query(query, window, cx));
+        }
+        window.focus(&modal.read(cx).focus_handle(cx));
+    }
+
     pub(super) fn toggle_goto(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.goto.take().is_some() {
             self._goto_dismissed = None;

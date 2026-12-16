@@ -304,6 +304,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 action: MenuAction::ToggleArtTheming,
             }),
             MenuEntry::Item(MenuItem {
+                label: "menu-song-tint-surfaces",
+                icon: icons::LAYERS,
+                action: MenuAction::ToggleArtTint,
+            }),
+            MenuEntry::Item(MenuItem {
                 label: "menu-overlay-shader",
                 icon: icons::BLEND,
                 action: MenuAction::TogglePostShader,
@@ -608,6 +613,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::ToggleDecorations => "toggle_decorations",
         MenuAction::ToggleDesignMode => "toggle_design_mode",
         MenuAction::ToggleArtTheming => "toggle_art_theming",
+        MenuAction::ToggleArtTint => "toggle_art_tint",
         MenuAction::OpenSettings => "open_settings",
         MenuAction::OpenStats => "open_stats",
         MenuAction::OpenHealth => "open_health",

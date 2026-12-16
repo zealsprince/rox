@@ -156,7 +156,6 @@ pub(super) fn text_rows(
     let font_row = panel::font_picker(
         "canvas-text-font",
         font,
-        rox_i18n::t!("picker-font-default"),
         move |this: &mut CanvasPanel, family: Option<String>, cx| {
             this.change_later(
                 "text.font",

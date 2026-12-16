@@ -33,14 +33,14 @@ use crate::workspace::{
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
     ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward,
-    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleBackdropAllWindows,
-    ToggleBackdropShader, ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade,
-    ToggleCrossfadeAlbums, ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq,
-    ToggleExclusiveOutput, ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop,
-    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
-    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
-    ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown,
-    VolumeUp,
+    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
+    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
+    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
+    ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini,
+    ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings, ToggleResizeLock,
+    ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders,
+    TrashSelection, VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -1333,6 +1333,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleArtTheming,
             "keymap-toggle-art-theming.description"
+        ),
+        command!(
+            "toggle_art_tint",
+            "keymap-toggle-art-tint",
+            Group::View,
+            WORKSPACE,
+            &[],
+            ToggleArtTint,
+            "keymap-toggle-art-tint.description"
         ),
         command!(
             "toggle_seams",

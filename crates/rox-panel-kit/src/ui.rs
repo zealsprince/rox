@@ -526,6 +526,23 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// A row whose control drops under its label when the two don't fit side by side.
+    pub fn row_wrap(
+        mut self,
+        label: impl Into<SharedString>,
+        description: Option<SharedString>,
+        control: impl IntoElement,
+    ) -> Self {
+        let label = label.into();
+        if self.keep(&[], &label, description.as_ref().map(|d| d.as_ref())) {
+            self.body = self
+                .body
+                .child(crate::setting_row_wrap(label, description, control));
+            self.hits += 1;
+        }
+        self
+    }
+
     pub fn keyed(
         mut self,
         key: &'static str,

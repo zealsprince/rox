@@ -501,6 +501,7 @@ impl MenuPanel {
             MenuAction::ToggleDecorations => settings::os_decorations(),
             MenuAction::ToggleQuitToTray => settings::quit_to_tray(),
             MenuAction::ToggleArtTheming => palette::art_theming(),
+            MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
             MenuAction::TogglePostShader => settings::post_shader_on(),
             _ => false,
         };

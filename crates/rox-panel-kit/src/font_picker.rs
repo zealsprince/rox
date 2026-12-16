@@ -6,11 +6,9 @@ use rox_design::fonts;
 
 use crate::search_picker::{PickRow, search_picker};
 
-/// `default` names the unset row: what an unset choice draws in.
 pub fn font_picker<P, A>(
     id: &'static str,
     current: Option<String>,
-    default: SharedString,
     apply: A,
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P, A>
@@ -18,10 +16,12 @@ where
     P: 'static,
     A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
 {
-    let label = shown(current.as_deref(), &default);
+    // The OS font saved by name is what Default draws, so it shows as Default.
+    let current = current.filter(|family| family != fonts::SYSTEM);
+    let label = shown(current.as_deref());
     search_picker(
         id,
-        families(default, cx),
+        families(cx),
         label,
         current.map(SharedString::from),
         rox_i18n::t!("picker-font-search"),
@@ -31,10 +31,9 @@ where
     )
 }
 
-fn shown(current: Option<&str>, default: &SharedString) -> SharedString {
+fn shown(current: Option<&str>) -> SharedString {
     match current {
-        None => default.clone(),
-        Some(fonts::SYSTEM) => rox_i18n::t!("picker-font-system"),
+        None | Some(fonts::SYSTEM) => rox_i18n::t!("picker-font-default"),
         Some(family) => SharedString::from(family.to_string()),
     }
 }
@@ -48,42 +47,35 @@ pub fn fonts_changed() {
 struct Families {
     rev: u64,
     locale: &'static str,
-    default: SharedString,
     rows: Arc<Vec<PickRow>>,
 }
 
-fn families(default: SharedString, cx: &mut App) -> Arc<Vec<PickRow>> {
-    static FONTS: Mutex<Vec<Families>> = Mutex::new(Vec::new());
+fn families(cx: &mut App) -> Arc<Vec<PickRow>> {
+    static FONTS: Mutex<Option<Families>> = Mutex::new(None);
 
     let rev = FONTS_REV.load(Ordering::Relaxed);
     let locale = rox_i18n::locale();
     let mut cache = FONTS.lock().unwrap_or_else(|e| e.into_inner());
-    cache.retain(|held| held.rev == rev && held.locale == locale);
-    if let Some(held) = cache.iter().find(|held| held.default == default) {
+    if let Some(held) = cache.as_ref()
+        && held.rev == rev
+        && held.locale == locale
+    {
         return held.rows.clone();
     }
 
     // gpui lists its own dot-names (".SystemUIFont", ".ZedSans") among the families. The system
-    // one gets a row of its own, and the rest only stand in for fonts that may not be installed.
+    // one is what Default draws, and the rest only stand in for fonts that may not be installed.
     let mut names = cx.text_system().all_font_names();
     names.retain(|name| !name.starts_with('.'));
     names.sort();
     names.dedup();
 
-    let mut rows = vec![
-        PickRow {
-            label: default.clone(),
-            value: None,
-            terms: Vec::new(),
-            icon: None,
-        },
-        PickRow {
-            label: rox_i18n::t!("picker-font-system"),
-            value: Some(SharedString::new_static(fonts::SYSTEM)),
-            terms: vec!["system".into(), "os".into(), "native".into()],
-            icon: None,
-        },
-    ];
+    let mut rows = vec![PickRow {
+        label: rox_i18n::t!("picker-font-default"),
+        value: None,
+        terms: vec!["system".into(), "os".into(), "native".into()],
+        icon: None,
+    }];
     rows.extend(names.into_iter().map(|name| {
         let name = SharedString::from(name);
         PickRow {
@@ -95,10 +87,9 @@ fn families(default: SharedString, cx: &mut App) -> Arc<Vec<PickRow>> {
     }));
 
     let rows = Arc::new(rows);
-    cache.push(Families {
+    *cache = Some(Families {
         rev,
         locale,
-        default,
         rows: rows.clone(),
     });
 
@@ -110,19 +101,13 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn the_os_font_is_a_row_of_its_own(cx: &mut gpui::TestAppContext) {
-        let default = SharedString::from("Default (Inter)");
-        let rows = cx.update(|cx| families(default.clone(), cx));
+    fn default_is_the_only_row_without_a_family(cx: &mut gpui::TestAppContext) {
+        let rows = cx.update(families);
 
         assert_eq!(rows[0].value, None);
-        assert_eq!(rows[0].label, default);
-        assert_eq!(
-            rows[1].value.as_ref().map(|v| v.as_ref()),
-            Some(fonts::SYSTEM)
-        );
-        assert_eq!(rows[1].label, rox_i18n::t!("picker-font-system"));
+        assert_eq!(rows[0].label, rox_i18n::t!("picker-font-default"));
         assert!(
-            rows[2..]
+            rows[1..]
                 .iter()
                 .all(|row| !row.label.starts_with('.') && row.value.is_some()),
             "gpui's dot-names stay out of the list"
@@ -131,12 +116,14 @@ mod tests {
 
     #[test]
     fn a_saved_choice_shows_as_its_family() {
-        let default = SharedString::from("Default (Inter)");
-        assert_eq!(shown(None, &default), default);
-        assert_eq!(shown(Some("Noto Sans"), &default).as_ref(), "Noto Sans");
+        let default = rox_i18n::t!("picker-font-default");
+        assert_eq!(shown(None), default);
         assert_eq!(
-            shown(Some(fonts::SYSTEM), &default),
-            rox_i18n::t!("picker-font-system")
+            shown(Some(fonts::SYSTEM)),
+            default,
+            "the OS font saved by name"
         );
+        assert_eq!(shown(Some("Inter")).as_ref(), "Inter");
+        assert_eq!(shown(Some("Noto Sans")).as_ref(), "Noto Sans");
     }
 }

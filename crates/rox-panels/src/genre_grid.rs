@@ -1241,6 +1241,11 @@ impl GenreGridPanel {
 
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
+        // The list spaced its lines by the last cross, so the tiles keep it until the redraw
+        // the new one asks for, or they overlap for a frame.
+        let lanes = self.lanes();
+        let side = self.tile_side();
+
         let measured = self
             .core
             .scroll
@@ -1252,8 +1257,6 @@ impl GenreGridPanel {
             self.core.cross = measured;
             cx.notify();
         }
-        let lanes = self.lanes();
-        let side = self.tile_side();
         let gap = px(self.config.gap);
         let vertical = self.config.vertical;
         let lines = range

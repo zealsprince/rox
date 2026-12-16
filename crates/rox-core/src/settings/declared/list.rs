@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8};
 
 use gpui::App;
-use rox_design::palette;
+use rox_design::palette::{self, ArtTint};
 
 use super::{Bounds, Choice, Live, Range, Seed, Toggle};
 use crate::settings::{
@@ -51,6 +51,23 @@ pub static ART_THEMING: Toggle<AppearanceBundle> = Toggle {
     live: Live::Elsewhere {
         load: palette::art_theming,
         store: palette::set_art_theming,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+/// Palette is the default, the first name.
+pub static ART_TINT: Choice<AppearanceBundle, ArtTint> = Choice {
+    name: "art_tint",
+    label: "settings-appearance-song-tint",
+    search: &["album art", "tint", "surfaces", "accent", "background"],
+    shape: (),
+    get: |a| a.art_tint,
+    put: |a, tint| a.art_tint = tint,
+    live: Live::Elsewhere {
+        load: palette::art_tint,
+        store: palette::set_art_tint,
     },
     after: nothing,
     socket: true,
@@ -156,6 +173,7 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
 pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &SEAMS,
     &ART_THEMING,
+    &ART_TINT,
     &RATING_STYLE,
     &RATING_DOTS,
     &HIDE_MENUBAR,

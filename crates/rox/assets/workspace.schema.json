@@ -136,6 +136,7 @@
         },
         "seams": true,
         "art_theming": false,
+        "art_tint": "palette",
         "keep_theme": false,
         "rating_style": "stars",
         "rating_dots": false,
@@ -882,6 +883,11 @@
           "type": "boolean",
           "default": false
         },
+        "art_tint": {
+          "description": "What that tint reaches: the whole palette, or only the surfaces and borders.",
+          "$ref": "#/$defs/ArtTint",
+          "default": "palette"
+        },
         "keep_theme": {
           "description": "Keep song theming from swapping between light and dark.",
           "type": "boolean",
@@ -897,7 +903,7 @@
           "minimum": 0
         },
         "app_font": {
-          "description": "The app-wide font family. None draws in Inter, which rox ships, and\n`.SystemUIFont` asks for the operating system's interface font.",
+          "description": "The app-wide font family. None draws in the operating system's interface font.\nInter ships with rox, so a look can name it on any machine.",
           "type": [
             "string",
             "null"
@@ -1034,6 +1040,21 @@
               "type": "number"
             }
           }
+        }
+      ]
+    },
+    "ArtTint": {
+      "description": "What song theming tints with the cover's colour.",
+      "oneOf": [
+        {
+          "description": "Every role takes the cover's hue, the accent and the text included.",
+          "type": "string",
+          "const": "palette"
+        },
+        {
+          "description": "The surfaces and borders lean toward the cover's hue and the accent and highlight take\nit. The text keeps the look's own colours.",
+          "type": "string",
+          "const": "surfaces"
         }
       ]
     },

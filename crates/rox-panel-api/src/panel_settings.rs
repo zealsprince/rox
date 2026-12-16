@@ -2880,7 +2880,6 @@ impl PanelSettingsWindow {
                             panel::font_picker(
                                 "panel-font",
                                 theme.font.clone(),
-                                rox_i18n::t!("picker-font-default"),
                                 |this: &mut Self, font, cx| {
                                     this.update_theme(|theme| theme.font = font, cx)
                                 },

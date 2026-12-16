@@ -1031,6 +1031,14 @@ impl PlaylistsPanel {
             art_margin: palette::scaled_px(self.art_margin),
             art_rounding: self.art_rounding,
             font_scale: self.head_text / HEAD_TEXT_STOCK,
+            album_leads: if self.config.headers == Headers::Expanded {
+                group_head::album_leads([
+                    self.header_name_line.as_slice(),
+                    self.header_meta_line.as_slice(),
+                ])
+            } else {
+                group_head::album_leads([self.header_compact.as_slice()])
+            },
         }
     }
 

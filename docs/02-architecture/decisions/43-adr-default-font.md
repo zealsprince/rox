@@ -42,6 +42,19 @@ platform's terms. On Linux the System choice is gpui's mapping (IBM Plex Sans, t
 fallback list), not fontconfig's sans-serif alias, and where that list lands on a variable
 font, System draws every weight as its default instance.
 
+**Amended 2026-12-15: the system font is the default again, and Inter ships for the looks
+that name it.** Andrew's call: Inter was only ever meant for Evergreen. Unset `app_font`
+draws in `.SystemUIFont` on every platform, as it did before this ADR, and the picker's
+Default row is that font. The separate System row is gone, and a saved `.SystemUIFont`
+shows as Default. Inter is still embedded and registered at startup, so any look or user
+can name it on a machine that doesn't have it installed, and it's pickable by name like
+any installed family. Evergreen sets `"app_font": "Inter"` in its appearance, the way
+Phosphor names Consolas, and picking another look sets that look's font or none. A user
+who saved Inter keeps Inter, and one with no saved font gets the system font. The g3
+fallback patch, g4's published default family and the letter case below all stay. On a
+Linux machine without IBM Plex Sans the default once more lands on gpui's fallback list,
+which the g3 patch now keeps at the weight asked for.
+
 ## Letter case
 
 A panel's theme can set its text in capitals (`PanelTheme::letter_case`: unset,

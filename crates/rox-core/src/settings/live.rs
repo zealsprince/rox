@@ -477,7 +477,8 @@ pub fn set_acoustic_described(described: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The family rox's text draws in: the app font setting's pick, or Inter when it's left unset.
+/// The family rox's text draws in: the app font setting's pick, or the OS interface font when
+/// it's left unset.
 pub fn app_font() -> SharedString {
     rox_design::fonts::family()
 }

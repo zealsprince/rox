@@ -434,6 +434,146 @@ fn the_shipped_cinema_button_switches_to_cinema() {
     }
 }
 
+/// Every panel named `name` under a node, as its saved config, without the mutable walk.
+fn configs_named(node: &serde_json::Value, name: &str, out: &mut Vec<serde_json::Value>) {
+    if node.get("panel_name").and_then(|n| n.as_str()) == Some(name) {
+        out.push(node["info"]["panel"].clone());
+    }
+
+    for child in node
+        .get("children")
+        .and_then(|kids| kids.as_array())
+        .into_iter()
+        .flatten()
+    {
+        configs_named(child, name, out);
+    }
+}
+
+#[test]
+fn evergreen_ships_its_two_layouts_and_the_surface_tint() {
+    use rox_design::palette::ArtTint;
+
+    let (bundle, _) = shipped_bundle("Evergreen").expect("Evergreen ships");
+
+    let names: Vec<&str> = bundle.layouts.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Evergreen", "Evergreen Mini"]);
+    assert_eq!(bundle.primary_layout.as_deref(), Some("Evergreen"));
+    assert_eq!(bundle.mini_layout.as_deref(), Some("Evergreen Mini"));
+
+    assert!(bundle.appearance.art_theming);
+    assert_eq!(bundle.appearance.art_tint, ArtTint::Surfaces);
+    assert_eq!(bundle.meta.author, "zealsprince");
+    assert_eq!(
+        bundle.appearance.app_font.as_deref(),
+        Some(rox_design::fonts::INTER),
+        "Evergreen names the face rox ships"
+    );
+
+    // Both palettes name every role, so neither side falls back to the stock ladder.
+    for side in [&bundle.palette_dark, &bundle.palette_light] {
+        for role in palette::ROLES {
+            assert!(side.contains_key(role.name), "no {}", role.name);
+        }
+    }
+}
+
+#[test]
+fn evergreens_search_entry_opens_quick_play() {
+    use crate::panels::navigation::{NavEdge, NavigationConfig, StripEntry};
+
+    let (bundle, _) = shipped_bundle("Evergreen").expect("Evergreen ships");
+    let mut navs = Vec::new();
+    configs_named(&bundle.layouts[0].dump["center"], "navigation", &mut navs);
+    let rail: NavigationConfig = navs
+        .into_iter()
+        .map(|saved| serde_json::from_value::<NavigationConfig>(saved).unwrap())
+        .find(|nav| nav.edge == NavEdge::Left)
+        .expect("Evergreen has a rail");
+
+    let commands: Vec<&str> = rail
+        .strip
+        .iter()
+        .filter_map(|entry| match entry {
+            StripEntry::Command { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands, ["open_quick_play"]);
+    assert!(crate::keymap::global_commands().any(|c| c.id == "open_quick_play"));
+    assert!(
+        rail.views.iter().all(|view| view.name != "Search"),
+        "the rail entry replaces the Search view"
+    );
+}
+
+#[test]
+fn evergreens_bar_buttons_show_the_side_columns_views() {
+    use crate::panels::controls::ControlsConfig;
+    use crate::panels::navigation::{NavEdge, NavigationConfig};
+
+    let (bundle, _) = shipped_bundle("Evergreen").expect("Evergreen ships");
+    let layout = &bundle.layouts[0];
+
+    let mut navs = Vec::new();
+    configs_named(&layout.dump["center"], "navigation", &mut navs);
+    let navs: Vec<NavigationConfig> = navs
+        .into_iter()
+        .map(|saved| serde_json::from_value(saved).unwrap())
+        .collect();
+    let [rail, side] = navs.as_slice() else {
+        panic!("Evergreen holds the rail and the side column");
+    };
+    assert_eq!(rail.edge, NavEdge::Left);
+    assert_eq!(side.edge, NavEdge::None);
+
+    let side_views: Vec<&str> = side.views.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(side_views, ["Now Playing", "Lyrics", "Queue"]);
+
+    let mut found = Vec::new();
+    configs_named(&layout.dump["center"], "custom controls", &mut found);
+    let [controls] = found.as_slice() else {
+        panic!("Evergreen's bar holds one strip of custom controls");
+    };
+    let config: ControlsConfig = serde_json::from_value(controls.clone()).unwrap();
+    let actions: Vec<&str> = config.buttons.iter().map(|b| b.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        [
+            "show_view:Now Playing",
+            "show_view:Lyrics",
+            "show_view:Queue"
+        ]
+    );
+
+    let spec = crate::panels::controls::state_spec(rox_panel_api::buttons::VIEW_STATE)
+        .expect("a known state");
+    for button in &config.buttons {
+        assert_eq!(button.state, rox_panel_api::buttons::VIEW_STATE);
+        assert!(crate::keymap::dispatches(&button.action));
+
+        for case in spec.cases {
+            assert!(
+                button.cases.iter().any(|held| held.when == case.id),
+                "{} has no look for {}",
+                button.action,
+                case.id
+            );
+        }
+    }
+
+    // Every view the rail's strip names is one of its own.
+    let rail_views: Vec<&str> = rail.views.iter().map(|v| v.name.as_str()).collect();
+    for entry in &rail.strip {
+        if let crate::panels::navigation::StripEntry::View { view } = entry {
+            assert!(
+                rail_views.contains(&view.as_str()),
+                "the strip names {view}"
+            );
+        }
+    }
+}
+
 /// Every Milkdrop panel's config under a node, however deep a drawer or canvas holds it.
 fn milkdrop_configs(node: &serde_json::Value, out: &mut Vec<rox_panels::milkdrop::MilkdropConfig>) {
     match node {
@@ -2718,7 +2858,7 @@ fn kept(saved: &serde_json::Value, written: &serde_json::Value) {
 }
 
 #[test]
-fn a_shipped_album_grid_opens_in_base_order_with_its_config_kept() {
+fn a_shipped_album_grid_opens_in_the_order_it_saved_with_its_config_kept() {
     use rox_panels::grid::GridConfig;
 
     let mut seen = 0;
@@ -2728,10 +2868,21 @@ fn a_shipped_album_grid_opens_in_base_order_with_its_config_kept() {
         panels_named(&mut bundle, "album grid", &mut |saved| {
             let config: GridConfig =
                 serde_json::from_value(saved.clone()).unwrap_or_else(|err| panic!("{stem}: {err}"));
-            assert!(config.order.is_base(), "{stem}");
-
             let written = serde_json::to_value(&config).unwrap();
-            assert!(written.get("order").is_none(), "{stem}");
+
+            // A shelf saves the order it shows; every other grid opens in base order.
+            match saved.get("order") {
+                Some(order) => {
+                    assert!(!config.order.is_base(), "{stem}");
+                    assert_eq!(written.get("order"), Some(order), "{stem}");
+                }
+
+                None => {
+                    assert!(config.order.is_base(), "{stem}");
+                    assert!(written.get("order").is_none(), "{stem}");
+                }
+            }
+
             kept(saved, &written);
             seen += 1;
         });
@@ -2889,8 +3040,20 @@ fn every_shipped_library_table_opens_unsorted_under_its_saved_headings() {
     assert_eq!(
         seen,
         [
-            "CaTRoX", "Critters", "Default", "Default", "Diffuse", "Foobar", "Llama", "Metro",
-            "Metro", "Metro", "Phosphor"
+            "CaTRoX",
+            "Critters",
+            "Default",
+            "Default",
+            "Diffuse",
+            "Evergreen",
+            "Evergreen",
+            "Evergreen",
+            "Foobar",
+            "Llama",
+            "Metro",
+            "Metro",
+            "Metro",
+            "Phosphor"
         ]
     );
 }
@@ -2960,6 +3123,13 @@ fn the_sort_button_shows_in_the_shipped_panels_that_have_a_row_for_it() {
         ("Default", "library", false),
         ("Default", "library", true),
         ("Diffuse", "library", true),
+        ("Evergreen", "album grid", false),
+        ("Evergreen", "album grid", false),
+        ("Evergreen", "album grid", false),
+        ("Evergreen", "artist grid", false),
+        ("Evergreen", "library", false),
+        ("Evergreen", "library", false),
+        ("Evergreen", "library", false),
         ("Foobar", "library", false),
         ("Llama", "library", true),
         ("Metro", "album grid", true),

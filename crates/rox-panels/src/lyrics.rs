@@ -160,6 +160,9 @@ pub struct LyricsConfig {
     pub auto_search: bool,
     pub show_name: bool,
     pub hide_notices: bool,
+    /// With no track or no lyrics the panel asks for no room, so a Group closes up around it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub hide_empty: bool,
     pub show_title: bool,
     pub rest_mark: RestMark,
     pub furigana: bool,
@@ -199,6 +202,7 @@ impl Default for LyricsConfig {
             auto_search: false,
             show_name: false,
             hide_notices: false,
+            hide_empty: false,
             show_title: false,
             rest_mark: RestMark::default(),
             furigana: true,
@@ -207,6 +211,10 @@ impl Default for LyricsConfig {
             voice_colours: true,
         }
     }
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
@@ -294,6 +302,7 @@ pub struct LyricsPanel {
     value_edit: panel::ValueEdit,
     empty_size: Size<Pixels>,
     line_box: Pixels,
+    blank: bool,
     auto_tried: Option<Subject>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -367,6 +376,7 @@ impl LyricsPanel {
             value_edit: panel::ValueEdit::default(),
             empty_size: Size::default(),
             line_box: px(0.),
+            blank: true,
             auto_tried: None,
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
@@ -1090,6 +1100,18 @@ impl PanelSettings for LyricsPanel {
                 ),
             )
             .keyed(
+                "lyrics-hide-empty",
+                &["empty", "fold", "collapse", "no lyrics", "room"],
+                panel::toggle(
+                    self.config.hide_empty,
+                    |this: &mut Self, on, cx| {
+                        this.config.hide_empty = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
                 "lyrics-title-unsynced",
                 &["title", "plain"],
                 panel::toggle(
@@ -1156,7 +1178,6 @@ impl PanelSettings for LyricsPanel {
                     panel::font_picker(
                         "lyrics-font",
                         self.config.font.clone(),
-                        rox_i18n::t!("picker-font-default"),
                         |this: &mut Self, font, cx| {
                             this.config.font = font;
                             cx.notify();
@@ -1233,7 +1254,29 @@ impl Panel for LyricsPanel {
         )
     }
 
-    rox_panel_api::chrome_panel!();
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        self.config.chrome.title.clone().map(SharedString::from)
+    }
+
+    fn locked(&self, _cx: &App) -> bool {
+        self.config.chrome.locked
+    }
+
+    fn max_size(&self, cx: &App) -> gpui::Size<Pixels> {
+        let max = crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx));
+        if self.folded_away() {
+            return gpui::size(max.width, px(0.));
+        }
+        max
+    }
+
+    fn dump(&self, _cx: &App) -> rox_dock::PanelState {
+        let mut state = rox_dock::PanelState::new(self);
+        state.info = rox_dock::PanelInfo::panel(
+            serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null),
+        );
+        state
+    }
 
     fn title_suffix(
         &mut self,
@@ -1258,13 +1301,17 @@ impl Panel for LyricsPanel {
     }
 
     fn min_size(&self, _cx: &App) -> gpui::Size<Pixels> {
-        crate::panel::chrome_min_size(
+        let min = crate::panel::chrome_min_size(
             &self.config.chrome,
             gpui::size(
                 rox_dock::resizable::PANEL_MIN_SIZE,
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
-        )
+        );
+        if self.folded_away() {
+            return gpui::size(min.width, px(0.));
+        }
+        min
     }
 
     fn on_added_to(
@@ -1432,8 +1479,26 @@ impl LyricsPanel {
         .size_full()
     }
 
+    /// A change only redraws when it moves the panel's size; the host reads the size on its
+    /// next draw.
+    fn set_blank(&mut self, blank: bool, cx: &mut Context<Self>) {
+        if self.blank == blank {
+            return;
+        }
+
+        self.blank = blank;
+        if self.config.hide_empty {
+            cx.notify();
+        }
+    }
+
+    fn folded_away(&self) -> bool {
+        self.config.hide_empty && self.blank
+    }
+
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
+            self.set_blank(true, cx);
             return if self.config.show_name || self.config.hide_notices {
                 div().size_full()
             } else {
@@ -1447,6 +1512,7 @@ impl LyricsPanel {
 
         self.ensure_loaded(&subject, cx);
         let Some(lyrics) = self.lyrics_for(&subject).cloned() else {
+            // A load keeps the size it had, so the column doesn't jump while lyrics arrive.
             return if self.pending.as_ref() == Some(&subject) {
                 loading()
             } else {
@@ -1454,6 +1520,7 @@ impl LyricsPanel {
             };
         };
 
+        self.set_blank(false, cx);
         if lyrics.synced && self.can_sync(&key, cx) {
             self.synced_face(&key, &lyrics, window, cx)
         } else {
@@ -1467,6 +1534,7 @@ impl LyricsPanel {
         subject: Option<&Subject>,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.set_blank(true, cx);
         if let Some(subject) = subject {
             self.maybe_auto_search(subject, cx);
         }

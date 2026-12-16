@@ -79,3 +79,24 @@ pin whose item the library no longer holds stays on the strip, faded, until it's
 The alternatives were opening through the shared query, which changes what every view
 beside it shows, and dropping a missing pin without a word, which leaves the user no way to
 tell it from one they removed.
+
+**Amended 2026-12-15: a strip entry can run a command.** Andrew found Evergreen's Search
+entry odd: it switched to a Search view while the top bar's search opened Quick Play. The
+strip gains a fourth kind beside views, headings and dividers, `{"command": "<id>"}` with
+an optional `name` and `icon`, which runs a global command from the keymap's list. It draws
+like a view row, icon and name, on a rail and folded, is never marked active, and on tabs
+draws as a muted tab. Its name defaults to the command's own label and its icon to the
+command group's. Only commands that take no argument are offered. A strip saved before the
+kind existed loads as it did, and an entry naming nothing this build reads is dropped
+alone. Evergreen's Search entry is `{"command": "open_quick_play"}`, and its Search view is
+gone. The alternatives were a Search view that opens Quick Play when shown, which leaves a
+blank view behind the prompt, and a special case for Quick Play, which the next command
+someone wants on a rail would need again.
+
+**Amended 2026-12-15, the same day: a pin prefers the view that counts its kind, and a
+view shown again restates its selection.** Evergreen's Home holds album grids as shelves,
+so a pinned album opened on Home whenever Home was showing. A pin now tries the view whose
+count names its kind first (albums, artists, playlists), then the showing view, then the
+rest. A view whose library list follows the selection asks the grid beside it to publish
+what it has picked when the view shows, since the selection is shared and another view may
+have changed it while this one was hidden.

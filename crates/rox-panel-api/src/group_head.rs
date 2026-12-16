@@ -189,6 +189,17 @@ pub struct HeadLook {
     pub art_margin: Pixels,
     pub art_rounding: f32,
     pub font_scale: f32,
+    /// The album name comes before the artist, so it takes the bright, larger face.
+    pub album_leads: bool,
+}
+
+/// Whether the album comes before the artist in reading order across `lines`.
+pub fn album_leads<'a>(lines: impl IntoIterator<Item = &'a [HeadPiece]>) -> bool {
+    lines
+        .into_iter()
+        .flatten()
+        .find(|piece| matches!(piece, HeadPiece::Artist | HeadPiece::Album))
+        == Some(&HeadPiece::Album)
 }
 
 pub fn khz(hz: u32) -> String {
@@ -460,6 +471,30 @@ fn flush_stats(row: Div, stats: &mut Vec<String>) -> Div {
     )
 }
 
+/// The name that leads a head: bright, and a step larger on an expanded head.
+fn lead_name(name: impl IntoElement, look: &HeadLook, expanded: bool) -> Div {
+    div()
+        .text_color(palette::text_bright())
+        .map(|d| {
+            if expanded {
+                d.min_w_0()
+                    .truncate()
+                    .text_size(rems(1.125 * look.font_scale))
+            } else {
+                d.flex_none()
+            }
+        })
+        .child(name)
+}
+
+fn second_name(name: impl IntoElement) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(palette::text_secondary())
+        .child(name)
+}
+
 pub fn line_content(
     pieces: &[HeadPiece],
     head: &GroupHead,
@@ -500,40 +535,23 @@ pub fn line_content(
                         );
                     }
                 } else {
-                    row = row.child(
-                        div()
-                            .text_color(palette::text_bright())
-                            .map(|d| {
-                                if expanded {
-                                    d.min_w_0()
-                                        .truncate()
-                                        .text_size(rems(1.125 * look.font_scale))
-                                } else {
-                                    d.flex_none()
-                                }
-                            })
-                            .child(crate::panel::named(
-                                &head.name,
-                                &head.name_reading,
-                                readings,
-                            )),
-                    );
+                    let name = crate::panel::named(&head.name, &head.name_reading, readings);
+                    row = row.child(if look.album_leads {
+                        second_name(name)
+                    } else {
+                        lead_name(name, look, expanded)
+                    });
                 }
             }
             HeadPiece::Album => {
                 row = flush_stats(row, &mut stats);
                 if !head.album.is_empty() {
-                    row = row.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(palette::text_secondary())
-                            .child(crate::panel::named(
-                                &head.album,
-                                &head.album_reading,
-                                readings,
-                            )),
-                    );
+                    let name = crate::panel::named(&head.album, &head.album_reading, readings);
+                    row = row.child(if look.album_leads {
+                        lead_name(name, look, expanded)
+                    } else {
+                        second_name(name)
+                    });
                 }
             }
             HeadPiece::Year => {
@@ -631,7 +649,11 @@ pub fn fmt_total(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{khz, quality, stream_format};
+    use super::{
+        HeadPiece, album_leads, khz, quality, stock_compact, stock_meta_line, stock_name_line,
+        stream_format,
+    };
+    use crate::panel::GapLength;
 
     #[test]
     fn a_rate_reads_as_khz() {
@@ -672,5 +694,26 @@ mod tests {
         assert_eq!(quality(None, 192, 320, 0, 0), "192-320 kbps");
         assert_eq!(quality(None, 0, 0, 0, 0), "");
         assert_eq!(quality(Some("wav"), 0, 0, 16, 48000), "wav 16/48 kHz");
+    }
+
+    #[test]
+    fn the_name_read_first_leads_the_head() {
+        let stock = [stock_name_line(), stock_meta_line()];
+        assert!(!album_leads(stock.iter().map(Vec::as_slice)));
+        assert!(!album_leads([stock_compact().as_slice()]));
+
+        let album_first = [
+            vec![HeadPiece::Album],
+            vec![
+                HeadPiece::Artist,
+                HeadPiece::Spacer(GapLength::Stretch),
+                HeadPiece::Year,
+            ],
+        ];
+        assert!(album_leads(album_first.iter().map(Vec::as_slice)));
+
+        assert!(!album_leads([
+            [HeadPiece::Year, HeadPiece::Tracks].as_slice()
+        ]));
     }
 }

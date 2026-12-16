@@ -1,6 +1,7 @@
 use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
+use rox_design::palette::ArtTint;
 
 impl SettingsWindow {
     pub(super) fn role_edited(
@@ -28,6 +29,11 @@ impl SettingsWindow {
 
     fn set_art_theming(&mut self, on: bool, cx: &mut Context<Self>) {
         declared::ART_THEMING.set(on, cx);
+        cx.notify();
+    }
+
+    fn set_art_tint(&mut self, tint: ArtTint, cx: &mut Context<Self>) {
+        declared::ART_TINT.set(tint, cx);
         cx.notify();
     }
 
@@ -814,6 +820,25 @@ impl SettingsWindow {
                         panel::toggle(declared::ART_THEMING.now(), Self::set_art_theming, cx),
                     )
                     .keyed(
+                        "settings-appearance-song-tint",
+                        &["album art", "tint", "surfaces", "background"],
+                        panel::choices_shared(
+                            &[
+                                (
+                                    rox_i18n::t!("settings-appearance-song-tint-palette"),
+                                    ArtTint::Palette,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-appearance-song-tint-surfaces"),
+                                    ArtTint::Surfaces,
+                                ),
+                            ],
+                            declared::ART_TINT.now(),
+                            Self::set_art_tint,
+                            cx,
+                        ),
+                    )
+                    .keyed(
                         "settings-appearance-keep-theme",
                         &["dark", "light", "lock", "pin"],
                         panel::toggle(self.keep_theme, Self::set_keep_theme, cx),
@@ -832,10 +857,6 @@ impl SettingsWindow {
                         panel::font_picker(
                             "app-font",
                             settings::app_font_choice().map(|font| font.to_string()),
-                            rox_i18n::t!(
-                                "picker-font-default-named",
-                                font = rox_design::fonts::INTER
-                            ),
                             Self::set_app_font,
                             cx,
                         ),

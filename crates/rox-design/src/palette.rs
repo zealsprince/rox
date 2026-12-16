@@ -439,6 +439,20 @@ pub enum LetterCase {
     Upper,
 }
 
+/// What song theming tints with the cover's colour.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtTint {
+    /// Every role takes the cover's hue, the accent and the text included.
+    #[default]
+    Palette,
+    /// The surfaces and borders lean toward the cover's hue and the accent and highlight take
+    /// it. The text keeps the look's own colours.
+    Surfaces,
+}
+
 impl LetterCase {
     pub fn text_case(self) -> gpui::TextCase {
         match self {
@@ -1044,6 +1058,7 @@ struct Base {
     light: Palette,
     mode: Mode,
     art_theming: bool,
+    art_tint: ArtTint,
     keep_theme: bool,
     surface_opacity: f32,
     backdrop_strength: f32,
@@ -1272,6 +1287,7 @@ static BASE: LazyLock<RwLock<Base>> = LazyLock::new(|| {
         light: Palette::light(),
         mode: Mode::Dark,
         art_theming: false,
+        art_tint: ArtTint::Palette,
         keep_theme: false,
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
@@ -1512,6 +1528,22 @@ pub fn art_theming() -> bool {
     BASE.read().unwrap().art_theming
 }
 
+pub fn set_art_tint(tint: ArtTint, cx: &mut App) {
+    {
+        let mut base = BASE.write().unwrap();
+        if base.art_tint == tint {
+            return;
+        }
+        base.art_tint = tint;
+    }
+    retarget_edit();
+    drive(cx);
+}
+
+pub fn art_tint() -> ArtTint {
+    BASE.read().unwrap().art_tint
+}
+
 pub fn set_keep_theme(on: bool, cx: &mut App) {
     {
         let mut base = BASE.write().unwrap();
@@ -1679,6 +1711,21 @@ const CHROMATIC: f32 = 0.05;
 
 const BORDER_TINT: f32 = 0.6;
 
+const SURFACE_PULL: f32 = 0.6;
+const SURFACE_CHROMA_DARK: f32 = 0.034;
+const SURFACE_CHROMA_LIGHT: f32 = 0.022;
+/// Covers below the first chroma move nothing, and from the second on the pull is full.
+const SURFACE_COVER_CHROMA: (f32, f32) = (0.04, 0.14);
+
+/// A cover under this chroma reads as grey, so the accent keeps the look's own hue.
+const ACCENT_COVER_CHROMA: f32 = 0.06;
+/// WCAG's floor for UI parts and large text, held against the panel and the raised surface.
+const ACCENT_ON_GROUND: f32 = 3.0;
+/// WCAG's floor for body text, held by the ink drawn on the accent.
+const INK_ON_ACCENT: f32 = 4.5;
+const ACCENT_STEP: f32 = 0.005;
+const ACCENT_STEPS: usize = 160;
+
 const LIGHT_COVER: f32 = 0.70;
 
 const HIGHLIGHT_DARK_BAND: (f32, f32) = (0.60, 0.85);
@@ -1766,6 +1813,12 @@ fn derive(base: &Base, seed: Option<Seed>) -> Palette {
         Mode::Dark => base.dark,
         Mode::Light => base.light,
     };
+    if base.art_tint == ArtTint::Surfaces {
+        return match seed.primary {
+            Some(primary) => turn_accent(lean_surfaces(&ladder, primary), &ladder, primary),
+            None => ladder,
+        };
+    }
     let Some(primary) = seed.primary else {
         return ladder.map(|color| {
             let (lightness, chroma, hue) = rgba_to_oklch(color);
@@ -1809,6 +1862,122 @@ fn derive(base: &Base, seed: Option<Seed>) -> Palette {
         derived.highlight = oklch_to_rgba(lightness.clamp(lo, hi), chroma, hue, ladder.highlight.a);
     }
     derived
+}
+
+/// Pulls each surface and border toward the cover's hue at a chroma a dark or a light surface
+/// can carry, so a coloured cover clearly changes the room. The pull runs in OKLab, so a cover
+/// across the wheel passes through grey on the way rather than spinning the look's hue round.
+/// Lightness never moves, so the contrast stays the look's. A grey cover moves nothing.
+fn lean_surfaces(ladder: &Palette, primary: Rgba) -> Palette {
+    let (_, seed_chroma, seed_hue) = rgba_to_oklch(primary);
+    let (low, high) = SURFACE_COVER_CHROMA;
+    let t = ((seed_chroma - low) / (high - low)).clamp(0.0, 1.0);
+    let pull = SURFACE_PULL * t * t * (3.0 - 2.0 * t);
+    if pull <= 0.0 {
+        return *ladder;
+    }
+
+    let mut leaned = *ladder;
+    for role in ROLES {
+        let leans = matches!(role.group, "surfaces" | "tints")
+            || matches!(role.name, "border" | "border_light");
+        if !leans {
+            continue;
+        }
+
+        let color = (role.get)(ladder);
+        let (lightness, chroma, hue) = rgba_to_oklch(color);
+        let carried = if lightness < 0.6 {
+            SURFACE_CHROMA_DARK
+        } else {
+            SURFACE_CHROMA_LIGHT
+        };
+        let target = chroma.max(carried);
+
+        let (a, b) = (chroma * hue.cos(), chroma * hue.sin());
+        let a = a + (target * seed_hue.cos() - a) * pull;
+        let b = b + (target * seed_hue.sin() - b) * pull;
+        (role.set)(
+            &mut leaned,
+            oklch_to_rgba(lightness, a.hypot(b), b.atan2(a), color.a),
+        );
+    }
+    leaned
+}
+
+/// Gives the accent, its hover, the highlight and the ink on the accent the cover's hue. Each
+/// keeps the look's lightness and chroma, and the accent and its hover leave that lightness only
+/// as far as their contrast floors need, so a dark, pale or vivid cover still reads as an accent
+/// on the look's surfaces. A near-grey cover leaves the look's own.
+fn turn_accent(leaned: Palette, ladder: &Palette, primary: Rgba) -> Palette {
+    let (_, cover_chroma, hue) = rgba_to_oklch(primary);
+    if cover_chroma < ACCENT_COVER_CHROMA {
+        return leaned;
+    }
+
+    let rehue = |color: Rgba| {
+        let (lightness, chroma, _) = rgba_to_oklch(color);
+        oklch_to_rgba(lightness, chroma, hue, color.a)
+    };
+    let mut turned = leaned;
+    turned.text_on_accent = rehue(ladder.text_on_accent);
+    turned.highlight = rehue(ladder.highlight);
+
+    let grounds = [turned.bg_panel, turned.bg_elevated];
+    let (accent_l, accent_c, _) = rgba_to_oklch(ladder.accent);
+    turned.accent = legible_accent(
+        oklch_to_rgba(accent_l, accent_c, hue, ladder.accent.a),
+        &grounds,
+        turned.text_on_accent,
+    );
+
+    // The hover sits as far from the accent as the look puts it, then meets the same floors.
+    let (hover_l, hover_c, _) = rgba_to_oklch(ladder.accent_hover);
+    let (settled_l, ..) = rgba_to_oklch(turned.accent);
+    turned.accent_hover = legible_accent(
+        oklch_to_rgba(
+            settled_l + hover_l - accent_l,
+            hover_c,
+            hue,
+            ladder.accent_hover.a,
+        ),
+        &grounds,
+        turned.text_on_accent,
+    );
+    turned
+}
+
+/// The lightness nearest `color`'s that holds the accent at [`ACCENT_ON_GROUND`] against every
+/// ground and the ink on it at [`INK_ON_ACCENT`]. When no lightness holds both, the one that
+/// comes closest.
+fn legible_accent(color: Rgba, grounds: &[Rgba], ink: Rgba) -> Rgba {
+    let (lightness, chroma, hue) = rgba_to_oklch(color);
+    let margin = |candidate: Rgba| {
+        grounds
+            .iter()
+            .map(|&ground| contrast(candidate, ground) / ACCENT_ON_GROUND)
+            .fold(contrast(candidate, ink) / INK_ON_ACCENT, f32::min)
+    };
+
+    let mut best = (margin(color), color);
+    for step in 0..=ACCENT_STEPS {
+        for sign in [1.0, -1.0] {
+            let at = lightness + sign * step as f32 * ACCENT_STEP;
+            if !(0.0..=1.0).contains(&at) {
+                continue;
+            }
+
+            let candidate = oklch_to_rgba(at, chroma, hue, color.a);
+            let held = margin(candidate);
+            if held >= 1.0 {
+                return candidate;
+            }
+            if held > best.0 {
+                best = (held, candidate);
+            }
+        }
+    }
+    best.1
 }
 
 static PUMP: AtomicU64 = AtomicU64::new(0);

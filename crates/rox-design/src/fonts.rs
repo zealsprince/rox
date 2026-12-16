@@ -1,7 +1,7 @@
-//! The typeface rox ships and draws in unless the app font setting names another, and the family
-//! every window's root text takes. Inter comes as static faces, so each weight is a face of its
-//! own on every platform rather than an instance of a variable font. Registering them with gpui
-//! is the app's job, beside the fonts a workspace bundles.
+//! The typeface rox ships for the looks that name it, and the family every window's root text
+//! takes. Inter comes as static faces, so each weight is a face of its own on every platform
+//! rather than an instance of a variable font. Registering them with gpui is the app's job,
+//! beside the fonts a workspace bundles.
 
 use std::borrow::Cow;
 use std::sync::RwLock;
@@ -11,11 +11,12 @@ use gpui_component::Theme;
 
 use crate::assets::Assets;
 
-/// The family rox draws in when the app font setting is left at its default.
+/// The family rox ships, there on every machine for a look that names it.
 pub const INTER: &str = "Inter";
 
-/// gpui's name for the OS interface font: San Francisco on macOS, the system UI font on Windows,
-/// and on Linux gpui's own pick, falling back through its stack of common desktop families.
+/// gpui's name for the OS interface font, which rox draws in when the app font setting is left at
+/// its default: San Francisco on macOS, the system UI font on Windows, and on Linux gpui's own
+/// pick, falling back through its stack of common desktop families.
 pub const SYSTEM: &str = ".SystemUIFont";
 
 /// The weights and styles rox's own text draws in. A weight between two of these takes the
@@ -42,9 +43,9 @@ pub fn chosen() -> Option<SharedString> {
     CHOSEN.read().unwrap().clone()
 }
 
-/// The family rox's text draws in: the setting's pick, or Inter.
+/// The family rox's text draws in: the setting's pick, or the OS interface font.
 pub fn family() -> SharedString {
-    chosen().unwrap_or_else(|| SharedString::new_static(INTER))
+    chosen().unwrap_or_else(|| SharedString::new_static(SYSTEM))
 }
 
 pub fn set_chosen(font: Option<SharedString>, cx: &mut App) {
@@ -79,8 +80,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_family_is_inter() {
+    fn the_default_family_is_the_os_font() {
         assert_eq!(chosen(), None);
-        assert_eq!(family().as_ref(), INTER);
+        assert_eq!(family().as_ref(), SYSTEM);
     }
 }

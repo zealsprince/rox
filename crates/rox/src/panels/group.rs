@@ -14,10 +14,13 @@ use crate::composite::{self, DividerState, Slot};
 use crate::workspace::Workspace;
 use rox_design::assets::icons;
 use rox_design::palette;
+use rox_design::tokens;
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings};
 use rox_panel_api::panel_settings;
 
 const DIVIDER_W: f32 = 5.0;
+
+const TITLE_H: f32 = 40.0;
 
 const SHARE_MIN: f32 = 0.05;
 
@@ -36,6 +39,9 @@ pub struct GroupConfig {
     pub ratio: f32,
     #[serde(default)]
     pub dividers: Vec<f32>,
+    /// Each cell whose panel has a custom title shows it as a heading above the panel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub titles: bool,
 }
 
 impl Default for GroupConfig {
@@ -45,6 +51,7 @@ impl Default for GroupConfig {
             stacked: false,
             ratio: default_ratio(),
             dividers: Vec::new(),
+            titles: false,
         }
     }
 }
@@ -206,9 +213,45 @@ impl GroupPanel {
         cx.notify();
     }
 
+    fn title(&self, ix: usize, cx: &App) -> Option<gpui::SharedString> {
+        if !self.config.titles {
+            return None;
+        }
+        let child = self.slots[ix].as_ref()?;
+
+        // A panel folded away to nothing takes its heading with it.
+        if child.max_size(cx).height <= gpui::px(0.) {
+            return None;
+        }
+        child.tab_name(cx)
+    }
+
+    /// A child's own bounds, grown by the heading above it.
+    fn cell_bounds(
+        &self,
+        ix: usize,
+        cx: &App,
+    ) -> Option<(gpui::Size<gpui::Pixels>, gpui::Size<gpui::Pixels>)> {
+        let child = self.slots[ix].as_ref()?;
+        let (mut min, mut max) = (child.min_size(cx), child.max_size(cx));
+        if self.title(ix, cx).is_some() {
+            min.height += px(TITLE_H);
+            if max.height < gpui::Pixels::MAX {
+                max.height += px(TITLE_H);
+            }
+        }
+        Some((min, max))
+    }
+
     fn cell(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match &self.slots[ix] {
-            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, window, cx),
+            Some(child) => {
+                let slot = composite::menu_routed_slot(child, &self.tab_panel, window, cx);
+                match self.title(ix, cx) {
+                    Some(title) => titled(title, slot),
+                    None => slot,
+                }
+            }
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -324,7 +367,13 @@ impl GroupPanel {
                 cx,
             ));
 
-        composite::clamp_to_panel(cell, &self.slots[ix], cx)
+        let Some((min, max)) = self.cell_bounds(ix, cx) else {
+            return cell;
+        };
+        cell.min_w(min.width)
+            .min_h(min.height)
+            .when(max.width < gpui::Pixels::MAX, |d| d.max_w(max.width))
+            .when(max.height < gpui::Pixels::MAX, |d| d.max_h(max.height))
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -373,10 +422,20 @@ impl GroupPanel {
         let live = !rox_dock::resize_locked();
 
         let count = self.slots.len();
+
+        // A cell free to grow leaves no room to center, so the alignment only decides where
+        // cells that can't fit go. Off the far end, the column keeps its top.
+        let open = (0..count).any(|ix| {
+            self.cell_bounds(ix, cx).is_none_or(|(_, max)| match axis {
+                Axis::Horizontal => max.width >= gpui::Pixels::MAX,
+                Axis::Vertical => max.height >= gpui::Pixels::MAX,
+            })
+        });
         let mut row = div()
             .size_full()
             .flex()
-            .justify_center()
+            .when(open, |d| d.justify_start())
+            .when(!open, |d| d.justify_center())
             .map(|d| match axis {
                 Axis::Horizontal => d.flex_row(),
                 Axis::Vertical => d.flex_col(),
@@ -384,7 +443,7 @@ impl GroupPanel {
         for ix in 0..count {
             let start = if ix == 0 { 0.0 } else { seams[ix - 1] };
             let end = if ix + 1 == count { 1.0 } else { seams[ix] };
-            let cap = self.slots[ix].as_ref().map(|child| child.max_size(cx));
+            let cap = self.cell_bounds(ix, cx).map(|(_, max)| max);
             row = row.child(share(
                 self.cell(ix, window, cx),
                 (end - start).max(0.0),
@@ -484,6 +543,31 @@ impl GroupPanel {
             .child(row)
             .children(parent)
     }
+}
+
+/// Sits on the panel's own inset, so the heading lines up with what the panel draws under it.
+fn titled(title: gpui::SharedString, slot: Div) -> Div {
+    let inset = rox_core::settings::app_frame().margin.positive().left;
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .h(px(TITLE_H))
+                .flex()
+                .items_end()
+                .pb(tokens::SPACE_XS)
+                .pl(px(inset) + tokens::SPACE_SM)
+                .pr(tokens::SPACE_SM)
+                .text_lg()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(palette::text_bright())
+                .child(div().truncate().child(title)),
+        )
+        .child(div().flex_1().min_h_0().child(slot))
 }
 
 impl PanelSettings for GroupPanel {
@@ -712,6 +796,21 @@ impl GroupPanel {
                         }
                     }),
             );
+        let titles = cx.entity().downgrade();
+        let menu = menu.item(
+            PopupMenuItem::new(rox_i18n::t!("group-panel-show-titles"))
+                .checked(self.config.titles)
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = titles.upgrade() {
+                        this.update(cx, |this, cx| {
+                            composite::edit_config(&mut this.config, &this.tab_panel, cx, |c| {
+                                c.titles = !c.titles
+                            });
+                            cx.notify();
+                        });
+                    }
+                }),
+        );
         if self.slots.len() != 2 {
             return menu;
         }

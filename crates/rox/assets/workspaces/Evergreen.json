@@ -1,0 +1,1450 @@
+{
+  "version": 2,
+  "name": "Evergreen",
+  "layouts": [
+    {
+      "name": "Evergreen",
+      "dump": {
+        "version": 1,
+        "center": {
+          "panel_name": "StackPanel",
+          "children": [
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "menu",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 48.0,
+                          "align": "left"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "spacer",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 84.0,
+                          "min_width": 84.0
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "spacer",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "search",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "anchor": true,
+                          "max_width": 480.0,
+                          "chips": "inline",
+                          "quick_play": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "spacer",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "window controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 132.0,
+                          "min_width": 132.0,
+                          "style": "icons",
+                          "items": [
+                            "mini",
+                            "minimize",
+                            "maximize",
+                            "close"
+                          ],
+                          "pin_mini_only": false,
+                          "align": "right"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    48.0,
+                    84.0,
+                    428.0,
+                    480.0,
+                    428.0,
+                    132.0
+                  ],
+                  "axis": 0
+                }
+              }
+            },
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "navigation",
+                      "children": [
+                        {
+                          "panel_name": "group",
+                          "children": [
+                            {
+                              "panel_name": "album grid",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "theme": {
+                                    "padding": {
+                                      "top": 16.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 16.0
+                                    }
+                                  },
+                                  "query_source": "global",
+                                  "vertical": true,
+                                  "tile": 184.0,
+                                  "sort_button": false,
+                                  "rounding": 8.0,
+                                  "gap": 16.0,
+                                  "labels": true,
+                                  "label_artist": true,
+                                  "follow_playing": false,
+                                  "select_playing": true
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "library",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "theme": {
+                                    "padding": {
+                                      "top": 16.0,
+                                      "right": 16.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "min_width": 320.0,
+                                  "max_width": 440.0,
+                                  "query_source": "selection",
+                                  "headers": "expanded",
+                                  "group_by": "album",
+                                  "header_lines": [
+                                    [
+                                      "album"
+                                    ],
+                                    [
+                                      "artist",
+                                      "spacer",
+                                      "year"
+                                    ]
+                                  ],
+                                  "sort_button": false,
+                                  "column_layout": [
+                                    {
+                                      "key": "track",
+                                      "width": 36.0
+                                    },
+                                    {
+                                      "key": "title",
+                                      "width": 160.0,
+                                      "fill": true
+                                    },
+                                    {
+                                      "key": "duration",
+                                      "width": 60.0
+                                    }
+                                  ],
+                                  "column_headers": false,
+                                  "row_height": 30.0,
+                                  "row_spacing": 4.0,
+                                  "stripes": false,
+                                  "row_borders": false,
+                                  "art_rounding": 6.0
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "panel": {
+                              "dividers": [
+                                0.62
+                              ],
+                              "ratio": 0.62
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "group",
+                          "children": [
+                            {
+                              "panel_name": "artist grid",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "theme": {
+                                    "padding": {
+                                      "top": 16.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 16.0
+                                    }
+                                  },
+                                  "query_source": "global",
+                                  "vertical": true,
+                                  "tile": 168.0,
+                                  "sort_button": false,
+                                  "portraits": true,
+                                  "gap": 16.0,
+                                  "pick_filters": false,
+                                  "select_playing": true
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "library",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "theme": {
+                                    "padding": {
+                                      "top": 16.0,
+                                      "right": 16.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "min_width": 320.0,
+                                  "max_width": 440.0,
+                                  "query_source": "selection",
+                                  "headers": "expanded",
+                                  "group_by": "album",
+                                  "header_lines": [
+                                    [
+                                      "album"
+                                    ],
+                                    [
+                                      "artist",
+                                      "spacer",
+                                      "year"
+                                    ]
+                                  ],
+                                  "sort_button": false,
+                                  "column_layout": [
+                                    {
+                                      "key": "track",
+                                      "width": 36.0
+                                    },
+                                    {
+                                      "key": "title",
+                                      "width": 160.0,
+                                      "fill": true
+                                    },
+                                    {
+                                      "key": "duration",
+                                      "width": 60.0
+                                    }
+                                  ],
+                                  "column_headers": false,
+                                  "row_height": 30.0,
+                                  "row_spacing": 4.0,
+                                  "stripes": false,
+                                  "row_borders": false,
+                                  "art_rounding": 6.0
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "panel": {
+                              "dividers": [
+                                0.62
+                              ],
+                              "ratio": 0.62
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "playlists",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "theme": {
+                                "padding": {
+                                  "top": 12.0,
+                                  "right": 12.0,
+                                  "bottom": 0.0,
+                                  "left": 12.0
+                                }
+                              },
+                              "headers": "expanded",
+                              "columns": [
+                                "number",
+                                "name",
+                                "artist",
+                                "album",
+                                "duration"
+                              ],
+                              "row_height": 30.0,
+                              "art_rounding": 4.0,
+                              "stripes": false,
+                              "row_borders": false,
+                              "header_gap_above": 8.0
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "library",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "query_source": "global",
+                              "headers": "off",
+                              "group_by": "track",
+                              "sort_button": false,
+                              "column_layout": [
+                                {
+                                  "key": "track",
+                                  "width": 36.0
+                                },
+                                {
+                                  "key": "cover",
+                                  "width": 44.0,
+                                  "label": " "
+                                },
+                                {
+                                  "key": "title",
+                                  "width": 200.0,
+                                  "fill": true
+                                },
+                                {
+                                  "key": "album",
+                                  "width": 160.0,
+                                  "fill": true
+                                },
+                                {
+                                  "key": "added",
+                                  "width": 110.0
+                                },
+                                {
+                                  "key": "duration",
+                                  "width": 64.0
+                                }
+                              ],
+                              "row_height": 30.0,
+                              "row_spacing": 4.0,
+                              "stripes": false,
+                              "row_borders": false,
+                              "art_rounding": 4.0,
+                              "select_playing": true
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "group",
+                          "children": [
+                            {
+                              "panel_name": "greeting",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "max_height": 96.0,
+                                  "show_totals": true,
+                                  "text_size": 30.0
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "stats widget",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "max_height": 104.0,
+                                  "min_height": 104.0,
+                                  "layout": "cards",
+                                  "range": "month",
+                                  "open_on_click": true
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "album grid",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "title": "Jump back in",
+                                  "theme": {
+                                    "padding": {
+                                      "top": 0.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "query": "",
+                                  "search": false,
+                                  "query_source": "local",
+                                  "vertical": false,
+                                  "tile": 480.0,
+                                  "sort_button": false,
+                                  "rounding": 8.0,
+                                  "gap": 16.0,
+                                  "labels": true,
+                                  "label_artist": true,
+                                  "max_height": 248.0,
+                                  "order": [
+                                    {
+                                      "key": "LastPlayed",
+                                      "descending": true
+                                    }
+                                  ]
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "album grid",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "title": "Recently added",
+                                  "theme": {
+                                    "padding": {
+                                      "top": 0.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "query": "",
+                                  "search": false,
+                                  "query_source": "local",
+                                  "vertical": false,
+                                  "tile": 480.0,
+                                  "sort_button": false,
+                                  "rounding": 8.0,
+                                  "gap": 16.0,
+                                  "labels": true,
+                                  "label_artist": true,
+                                  "max_height": 248.0,
+                                  "order": [
+                                    {
+                                      "key": "Added",
+                                      "descending": true
+                                    }
+                                  ]
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "spacer",
+                              "children": [],
+                              "info": {
+                                "panel": {}
+                              }
+                            }
+                          ],
+                          "info": {
+                            "panel": {
+                              "stacked": true,
+                              "titles": true,
+                              "dividers": [
+                                0.14,
+                                0.28,
+                                0.61,
+                                0.94
+                              ],
+                              "ratio": 0.14
+                            }
+                          }
+                        }
+                      ],
+                      "info": {
+                        "panel": {
+                          "theme": {
+                            "colors": {
+                              "bg_root": "bg_panel"
+                            }
+                          },
+                          "edge": "left",
+                          "rail_width": 232.0,
+                          "fold_below": 900.0,
+                          "active_mark": "pill",
+                          "counts": true,
+                          "header": [
+                            "back",
+                            "forward",
+                            "fold"
+                          ],
+                          "active": 4,
+                          "strip": [
+                            {
+                              "view": "Home"
+                            },
+                            {
+                              "command": "open_quick_play",
+                              "name": "Search",
+                              "icon": "icons/search.svg"
+                            },
+                            {
+                              "heading": "Library"
+                            },
+                            {
+                              "view": "Songs"
+                            },
+                            {
+                              "view": "Albums"
+                            },
+                            {
+                              "view": "Artists"
+                            },
+                            {
+                              "view": "Playlists"
+                            },
+                            {
+                              "heading": "Pinned",
+                              "block": "pins"
+                            },
+                            {
+                              "heading": "Playlists",
+                              "add": "playlist",
+                              "block": "playlists"
+                            }
+                          ],
+                          "views": [
+                            {
+                              "name": "Albums",
+                              "icon": "icons/layout-grid.svg",
+                              "count": "albums"
+                            },
+                            {
+                              "name": "Artists",
+                              "icon": "icons/user-round.svg",
+                              "count": "artists"
+                            },
+                            {
+                              "name": "Playlists",
+                              "icon": "icons/list-music.svg",
+                              "count": "playlists"
+                            },
+                            {
+                              "name": "Songs",
+                              "icon": "icons/music.svg",
+                              "count": "tracks"
+                            },
+                            {
+                              "name": "Home",
+                              "icon": "icons/layout-dashboard.svg"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "navigation",
+                      "children": [
+                        {
+                          "panel_name": "group",
+                          "children": [
+                            {
+                              "panel_name": "cover art",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "source": "playing",
+                                  "align": "center",
+                                  "max_height": 340.0,
+                                  "min_height": 300.0,
+                                  "theme": {
+                                    "rounding": 8.0
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "track info",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "max_height": 72.0,
+                                  "align": "left",
+                                  "marquee": "scroll",
+                                  "items": [
+                                    "title",
+                                    "favourite",
+                                    "break",
+                                    "artist"
+                                  ],
+                                  "scales": [
+                                    1.25,
+                                    1.0
+                                  ],
+                                  "min_height": 72.0
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "lyrics",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "max_height": 56.0,
+                                  "one_line": true,
+                                  "align": "left",
+                                  "font_size": 15.0,
+                                  "fade_lines": false,
+                                  "hide_notices": true,
+                                  "hide_empty": true
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "queue",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "title": "Next up",
+                                  "max_height": 132.0,
+                                  "min_height": 132.0,
+                                  "theme": {
+                                    "padding": {
+                                      "top": 0.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "headers": "off",
+                                  "columns": [
+                                    "cover",
+                                    "name",
+                                    "artist"
+                                  ],
+                                  "playing_row": false
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "biography",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "title": "About the artist",
+                                  "max_height": 360.0,
+                                  "min_height": 100.0,
+                                  "theme": {
+                                    "padding": {
+                                      "top": 0.0,
+                                      "right": 8.0,
+                                      "bottom": 0.0,
+                                      "left": 8.0
+                                    }
+                                  },
+                                  "source": "playing",
+                                  "portrait": true,
+                                  "header_aspect": false,
+                                  "header_height": 140.0,
+                                  "cycle": false,
+                                  "profile": false,
+                                  "flag": false,
+                                  "stats": false,
+                                  "tags": false,
+                                  "top_tracks": false,
+                                  "similar": false
+                                }
+                              }
+                            },
+                            {
+                              "panel_name": "spacer",
+                              "children": [],
+                              "info": {
+                                "panel": {}
+                              }
+                            }
+                          ],
+                          "info": {
+                            "panel": {
+                              "stacked": true,
+                              "dividers": [
+                                0.4,
+                                0.48,
+                                0.62,
+                                0.8,
+                                0.98
+                              ],
+                              "ratio": 0.4,
+                              "titles": true
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "lyrics",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "theme": {
+                                "padding": {
+                                  "top": 24.0,
+                                  "right": 8.0,
+                                  "bottom": 0.0,
+                                  "left": 8.0
+                                }
+                              },
+                              "align": "left",
+                              "font_size": 24.0,
+                              "bold": true,
+                              "line_spacing": 1.6,
+                              "fade_lines": true,
+                              "dim": 0.15,
+                              "dim_edge": "both",
+                              "hide_notices": false
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "queue",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "theme": {
+                                "padding": {
+                                  "top": 8.0,
+                                  "right": 8.0,
+                                  "bottom": 0.0,
+                                  "left": 8.0
+                                }
+                              },
+                              "headers": "off",
+                              "columns": [
+                                "number",
+                                "name",
+                                "artist",
+                                "duration"
+                              ]
+                            }
+                          }
+                        }
+                      ],
+                      "info": {
+                        "panel": {
+                          "theme": {
+                            "colors": {
+                              "bg_root": "bg_panel"
+                            }
+                          },
+                          "edge": "none",
+                          "active": 0,
+                          "header": [],
+                          "views": [
+                            {
+                              "name": "Now Playing",
+                              "icon": "icons/disc-3.svg"
+                            },
+                            {
+                              "name": "Lyrics",
+                              "icon": "icons/mic.svg"
+                            },
+                            {
+                              "name": "Queue",
+                              "icon": "icons/list-ordered.svg"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    1240.0,
+                    360.0
+                  ],
+                  "axis": 0
+                }
+              }
+            },
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "cover art",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 88.0,
+                          "min_width": 88.0,
+                          "min_height": 88.0,
+                          "source": "playing",
+                          "align": "center",
+                          "theme": {
+                            "rounding": 10.0
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "track info",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 312.0,
+                          "min_width": 312.0,
+                          "align": "left",
+                          "marquee": "scroll",
+                          "items": [
+                            "title",
+                            "favourite",
+                            "break",
+                            "artist"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "group",
+                      "children": [
+                        {
+                          "panel_name": "playback",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "max_height": 40.0,
+                              "align": "center",
+                              "play_highlight": "circle",
+                              "items": [
+                                "shuffle",
+                                "prev",
+                                "play",
+                                "next",
+                                "repeat"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "seek",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "max_height": 24.0,
+                              "show_total": false,
+                              "thickness": 4.0,
+                              "rounding": 4.0,
+                              "playhead_width": 12.0,
+                              "playhead_max": 12.0,
+                              "items": [
+                                "elapsed",
+                                "strip",
+                                "ending"
+                              ]
+                            }
+                          }
+                        }
+                      ],
+                      "info": {
+                        "panel": {
+                          "stacked": true,
+                          "locked": true,
+                          "min_height": 88.0,
+                          "dividers": [
+                            0.55
+                          ],
+                          "ratio": 0.55
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "custom controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 248.0,
+                          "min_width": 248.0,
+                          "align": "right",
+                          "buttons": [
+                            {
+                              "id": 1,
+                              "action": "show_view:Now Playing",
+                              "state": "app.view",
+                              "cases": [
+                                {
+                                  "when": "inactive",
+                                  "icon": "icons/disc-3.svg",
+                                  "color": "text_muted",
+                                  "tip": "Now Playing"
+                                },
+                                {
+                                  "when": "active",
+                                  "icon": "icons/disc-3.svg",
+                                  "color": "accent",
+                                  "tip": "Now Playing"
+                                }
+                              ]
+                            },
+                            {
+                              "id": 2,
+                              "action": "show_view:Lyrics",
+                              "state": "app.view",
+                              "cases": [
+                                {
+                                  "when": "inactive",
+                                  "icon": "icons/mic.svg",
+                                  "color": "text_muted",
+                                  "tip": "Lyrics"
+                                },
+                                {
+                                  "when": "active",
+                                  "icon": "icons/mic.svg",
+                                  "color": "accent",
+                                  "tip": "Lyrics"
+                                }
+                              ]
+                            },
+                            {
+                              "id": 3,
+                              "action": "show_view:Queue",
+                              "state": "app.view",
+                              "cases": [
+                                {
+                                  "when": "inactive",
+                                  "icon": "icons/list-ordered.svg",
+                                  "color": "text_muted",
+                                  "tip": "Queue"
+                                },
+                                {
+                                  "when": "active",
+                                  "icon": "icons/list-ordered.svg",
+                                  "color": "accent",
+                                  "tip": "Queue"
+                                }
+                              ]
+                            }
+                          ],
+                          "items": [
+                            1,
+                            2,
+                            3
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "volume",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 152.0,
+                          "min_width": 152.0,
+                          "align": "left",
+                          "items": [
+                            "icon",
+                            "slider"
+                          ],
+                          "theme": {
+                            "padding": {
+                              "top": 0.0,
+                              "right": 14.0,
+                              "bottom": 0.0,
+                              "left": 0.0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    88.0,
+                    312.0,
+                    800.0,
+                    248.0,
+                    152.0
+                  ],
+                  "axis": 0
+                }
+              }
+            }
+          ],
+          "info": {
+            "stack": {
+              "sizes": [
+                48.0,
+                864.0,
+                88.0
+              ],
+              "axis": 1
+            }
+          }
+        }
+      },
+      "size": {
+        "width": 1600.0,
+        "height": 1000.0
+      }
+    },
+    {
+      "name": "Evergreen Mini",
+      "dump": {
+        "version": 1,
+        "center": {
+          "panel_name": "StackPanel",
+          "children": [
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "spacer",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "window controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "anchor": true,
+                          "max_width": 72.0,
+                          "min_width": 72.0,
+                          "style": "icons",
+                          "items": [
+                            "mini",
+                            "close"
+                          ],
+                          "pin_mini_only": false,
+                          "align": "right"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    248.0,
+                    72.0
+                  ],
+                  "axis": 0
+                }
+              }
+            },
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                {
+                  "panel_name": "cover art",
+                  "children": [],
+                  "info": {
+                    "panel": {
+                      "locked": true,
+                      "anchor": true,
+                      "source": "playing",
+                      "align": "center",
+                      "theme": {
+                        "rounding": 10.0
+                      }
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "tabs": {
+                  "active_index": 0
+                }
+              }
+            },
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                {
+                  "panel_name": "track info",
+                  "children": [],
+                  "info": {
+                    "panel": {
+                      "locked": true,
+                      "anchor": true,
+                      "align": "center",
+                      "marquee": "scroll",
+                      "items": [
+                        "title",
+                        "break",
+                        "artist"
+                      ],
+                      "scales": [
+                        1.15,
+                        1.0
+                      ]
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "tabs": {
+                  "active_index": 0
+                }
+              }
+            },
+            {
+              "panel_name": "TabPanel",
+              "children": [
+                {
+                  "panel_name": "seek",
+                  "children": [],
+                  "info": {
+                    "panel": {
+                      "locked": true,
+                      "max_height": 24.0,
+                      "show_total": false,
+                      "thickness": 4.0,
+                      "rounding": 4.0,
+                      "playhead_width": 12.0,
+                      "playhead_max": 12.0,
+                      "items": [
+                        "elapsed",
+                        "strip",
+                        "ending"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "tabs": {
+                  "active_index": 0
+                }
+              }
+            },
+            {
+              "panel_name": "StackPanel",
+              "children": [
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "playback",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_height": 40.0,
+                          "align": "center",
+                          "play_highlight": "circle",
+                          "items": [
+                            "prev",
+                            "play",
+                            "next"
+                          ]
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                }
+              ],
+              "info": {
+                "stack": {
+                  "sizes": [
+                    320.0
+                  ],
+                  "axis": 0
+                }
+              }
+            }
+          ],
+          "info": {
+            "stack": {
+              "sizes": [
+                32.0,
+                320.0,
+                64.0,
+                32.0,
+                48.0
+              ],
+              "axis": 1
+            }
+          }
+        }
+      },
+      "size": {
+        "width": 320.0,
+        "height": 496.0
+      }
+    }
+  ],
+  "primary_layout": "Evergreen",
+  "mini_layout": "Evergreen Mini",
+  "palette_dark": {
+    "accent": "#34c27a",
+    "accent_hover": "#4fd790",
+    "bg_control": "#17241d",
+    "bg_control_active": "#24372c",
+    "bg_control_hover": "#1d2c24",
+    "bg_elevated": "#132019",
+    "bg_header": "#0f1813",
+    "bg_input": "#09100c",
+    "bg_menu": "#15221b",
+    "bg_menu_hover": "#1d2d24",
+    "bg_menubar": "#0a110d",
+    "bg_panel": "#0f1813",
+    "bg_root": "#0a110d",
+    "bg_toolbar": "#0d1511",
+    "border": "#1d2b23",
+    "border_light": "#283b30",
+    "gridline": "#18251e",
+    "highlight": "#cdeedc",
+    "text": "#e2ebe5",
+    "text_bright": "#f3f8f4",
+    "text_dim": "#6c7d72",
+    "text_faint": "#4b5a50",
+    "text_muted": "#899a8f",
+    "text_on_accent": "#03130a",
+    "text_secondary": "#b6c5bb"
+  },
+  "palette_light": {
+    "accent": "#1d8a52",
+    "accent_hover": "#167444",
+    "bg_control": "#e3ebe5",
+    "bg_control_active": "#cbd9cf",
+    "bg_control_hover": "#d8e3db",
+    "bg_elevated": "#ffffff",
+    "bg_header": "#f6f9f7",
+    "bg_input": "#ffffff",
+    "bg_menu": "#f3f7f4",
+    "bg_menu_hover": "#e2ebe5",
+    "bg_menubar": "#e9f0eb",
+    "bg_panel": "#f6f9f7",
+    "bg_root": "#e9f0eb",
+    "bg_toolbar": "#eef3ef",
+    "border": "#c8d6cc",
+    "border_light": "#d8e3db",
+    "gridline": "#dbe5de",
+    "highlight": "#cdeedb",
+    "text": "#16211a",
+    "text_bright": "#0a110d",
+    "text_dim": "#738379",
+    "text_faint": "#9aa89f",
+    "text_muted": "#5a6a60",
+    "text_on_accent": "#ffffff",
+    "text_secondary": "#38483e"
+  },
+  "meta": {
+    "author": "zealsprince",
+    "description": "A rail of views on the left, the playing track along the bottom, and a column on the right for the cover, the lyrics or the queue. Deep green, with each cover tinting the surfaces and the accent toward its own colour.",
+    "created": "2026-12-14",
+    "updated": "2026-12-14"
+  },
+  "appearance": {
+    "surface_opacity": 1.0,
+    "backdrop_strength": 1.0,
+    "frame": {
+      "margin": 6.0,
+      "padding": 0.0,
+      "rounding": 10.0,
+      "border": 0.0
+    },
+    "seams": false,
+    "art_theming": true,
+    "art_tint": "surfaces",
+    "keep_theme": true,
+    "app_font": "Inter",
+    "rating_style": "stars",
+    "quick_play": {
+      "show_cover": true,
+      "show_subtitle": true,
+      "show_duration": true,
+      "comfortable": true
+    },
+    "hide_menubar": true,
+    "os_decorations": false
+  }
+}

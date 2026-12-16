@@ -95,6 +95,19 @@ impl panel::PanelSettings for LibraryPanel {
                     },
                     cx,
                 )
+                .row(
+                    rox_i18n::t!("tracking-select"),
+                    Some(rox_i18n::t!("library-select-description")),
+                    panel::toggle(
+                        self.select_playing,
+                        |this: &mut Self, on, cx| {
+                            this.select_playing = on;
+                            this.select_due = on;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
             },
         );
 

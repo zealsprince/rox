@@ -156,6 +156,9 @@ pub struct GridConfig {
     pub follow_playing: bool,
 
     #[serde(default)]
+    pub select_playing: bool,
+
+    #[serde(default)]
     pub resume_playing: bool,
 
     #[serde(default)]
@@ -217,6 +220,7 @@ impl Default for GridConfig {
             letters_side: LetterSide::default(),
             tile: default_tile(),
             follow_playing: false,
+            select_playing: false,
             resume_playing: false,
             smooth_follow: false,
             dim_playing: false,
@@ -476,7 +480,8 @@ impl GridPanel {
             this.sync_playing(cx)
         });
 
-        let restore = (!config.follow_playing && config.scroll > 0).then_some(config.scroll);
+        let restore = (!config.follow_playing && !config.select_playing && config.scroll > 0)
+            .then_some(config.scroll);
         let focus = cx.focus_handle().tab_stop(true);
         let panel = cx.weak_entity();
         let _type_ahead_blur = window.on_focus_out(&focus, cx, move |_, _, cx| {
@@ -523,6 +528,9 @@ impl GridPanel {
         if self.config.follow_playing {
             self.follow_playing(cx);
         }
+        if self.config.select_playing {
+            self.core.select_due = true;
+        }
         cx.notify();
     }
 
@@ -552,7 +560,34 @@ impl GridPanel {
         self.follow_playing(cx);
     }
 
+    /// Picks the playing album when Select Playing has one due. Runs from a render, so a grid
+    /// that isn't showing catches up when it's shown.
+    fn select_playing(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.core.pick_playing() {
+            return false;
+        }
+
+        self.publish_selection(cx);
+        cx.notify();
+        true
+    }
+
+    /// Hands the grid's pick to the shared selection again, picking the playing album first
+    /// when one is due.
+    pub fn restate_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.select_playing(cx) {
+            self.publish_selection(cx);
+        }
+    }
+
+    fn toggle_select_playing(&mut self, cx: &mut Context<Self>) {
+        self.config.select_playing = !self.config.select_playing;
+        self.core.select_due = self.config.select_playing;
+        cx.notify();
+    }
+
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
+        self.core.touch();
         if self.config.resume_playing {
             self.core.resume_idle.touch(cx, Self::resume_to_playing);
         }
@@ -768,6 +803,9 @@ impl GridPanel {
             return false;
         };
 
+        // A pin's pick holds until the next track change.
+        self.core.select_due = false;
+        self.core.follow_cell = None;
         self.core.select_only(ix);
         self.publish_selection(cx);
         self.core.scroll_to_cell(ix, self.lanes(), cx);
@@ -805,7 +843,9 @@ impl GridPanel {
         cx.notify();
     }
 
-    fn publish_selection(&mut self, cx: &mut Context<Self>) {
+    /// Hands the tiles picked here to the shared selection, the same ones again when nothing
+    /// changed, so a list following the selection shows them.
+    pub fn publish_selection(&mut self, cx: &mut Context<Self>) {
         let ixs = self.core.sorted_selection();
         let ids: Vec<i64> = ixs.iter().flat_map(|&ix| self.ids_for(ix, cx)).collect();
         let source = cx.entity_id();
@@ -1369,6 +1409,11 @@ impl GridPanel {
 
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
+        // The list spaced its lines by the last cross, so the tiles keep it until the redraw
+        // the new one asks for, or they overlap for a frame.
+        let lanes = self.lanes();
+        let side = self.tile_side();
+
         let measured = self
             .core
             .scroll
@@ -1380,8 +1425,6 @@ impl GridPanel {
             self.core.cross = measured;
             cx.notify();
         }
-        let lanes = self.lanes();
-        let side = self.tile_side();
         let gap = px(self.config.gap);
         let vertical = self.config.vertical;
         let lines = range
@@ -1570,7 +1613,9 @@ impl Panel for GridPanel {
     ) -> PopupMenu {
         let weak = cx.entity().downgrade();
         let weak_f = cx.entity().downgrade();
+        let weak_s = cx.entity().downgrade();
         let follow = self.config.follow_playing;
+        let select = self.config.select_playing;
 
         let menu = menu
             .check_side(Side::Right)
@@ -1590,6 +1635,16 @@ impl Panel for GridPanel {
                     .on_click(move |_, _, cx| {
                         if let Some(this) = weak_f.upgrade() {
                             this.update(cx, |this, cx| this.toggle_follow_playing(cx));
+                        }
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(rox_i18n::t!("tracking-select"))
+                    .icon(Icon::default().path(icons::LIST_CHECKS))
+                    .checked(select)
+                    .on_click(move |_, _, cx| {
+                        if let Some(this) = weak_s.upgrade() {
+                            this.update(cx, |this, cx| this.toggle_select_playing(cx));
                         }
                     }),
             );
@@ -1733,11 +1788,18 @@ impl GridPanel {
             self.sync_query_box(window, cx);
         }
 
+        if self.core.select_due {
+            cx.defer_in(window, |this, _, cx| {
+                this.select_playing(cx);
+            });
+        }
+
         self.core.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
         let side = self.tile_side();
+        self.core.settle_follow(lanes);
 
         let dt = self.core.last_tick.elapsed().as_secs_f32().min(0.05);
         self.core.last_tick = Instant::now();
@@ -2214,6 +2276,20 @@ mod tests {
         let base = serde_json::to_value(GridConfig::default()).unwrap();
         assert!(base.get("order").is_none());
         assert!(base.get("sort").is_none());
+    }
+
+    #[test]
+    fn select_playing_is_off_unless_a_layout_asks() {
+        let older: GridConfig =
+            panel::config_from_info(&rox_dock::PanelInfo::panel(serde_json::json!({})));
+        assert!(!older.select_playing);
+
+        let on: GridConfig = panel::config_from_info(&rox_dock::PanelInfo::panel(
+            serde_json::json!({ "select_playing": true }),
+        ));
+        assert!(on.select_playing);
+        let saved = serde_json::to_value(&on).unwrap();
+        assert_eq!(saved["select_playing"], serde_json::json!(true));
     }
 
     #[test]

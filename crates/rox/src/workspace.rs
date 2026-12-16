@@ -463,6 +463,19 @@ pub(crate) fn workspace_for_window(window: &Window, cx: &App) -> Option<WeakEnti
     Some(typed_workspace(&entry.workspace)?.downgrade())
 }
 
+/// A popped-out window holds no workspace to raise the prompt in, so the front one does.
+pub(crate) fn open_quick_play(query: String, window: &mut Window, cx: &mut App) {
+    if let Some(ws) = workspace_for_window(window, cx).and_then(|ws| ws.upgrade()) {
+        ws.update(cx, |ws, cx| ws.show_quick_play(&query, window, cx));
+        return;
+    }
+
+    with_front_workspace(cx, move |ws, window, cx| {
+        window.activate_window();
+        ws.show_quick_play(&query, window, cx);
+    });
+}
+
 /// Bump on incompatible panel or schema changes; a dump from another version is ignored.
 pub(crate) const LAYOUT_VERSION: usize = 1;
 

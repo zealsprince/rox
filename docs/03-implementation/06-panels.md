@@ -773,6 +773,69 @@ The 30 frames are the scan's own progress poll redrawing the window ten times a 
 Most of the process figure is off the main thread and the same in both builds. Once rows arrived the frames fell back to
 30 while the scan ran on, and to none when it ended.
 
+## Library columns that fill
+
+The library list's columns have fixed widths, saved in `column_layout`. A column with
+`"fill": true` also takes a share of the room the columns leave, in proportion to its own
+width, so the list meets the panel's edge at any window size
+(`columns::filled_widths`). Its saved `width` is the least it draws at, and the list
+scrolls sideways only when the own widths don't fit. Dragging a filling column's edge moves
+its own width by as much as it moved the drawn one. A header's menu turns it on and off as
+Fill Width. A layout without `fill` draws as before.
+
+```json
+"column_layout": [
+  { "key": "track", "width": 36.0 },
+  { "key": "cover", "width": 44.0, "label": " " },
+  { "key": "title", "width": 200.0, "fill": true },
+  { "key": "album", "width": 160.0, "fill": true }
+]
+```
+
+A `label` of a single space leaves a header blank, as the Rename dialog does.
+
+A list with `"query_source": "selection"` shows the tracks of whatever another panel has
+selected. With nothing selected it says so in the middle of the panel
+(`library-selection-empty`) rather than drawing an empty list. Evergreen pairs one with the
+album grid and one with the artist grid, so a tile's songs show beside it.
+
+A group head draws the artist bright and a step larger and the album in the secondary ink
+when the artist comes first across its lines, as every stock head has it. When the album
+comes first, the two swap and the album leads (`group_head::album_leads`). Evergreen's
+lists put the album on the first line and the artist and year under it.
+
+## Selecting the playing item
+
+The album grid, the artist grid and the library list each have Select Playing
+(`"select_playing": true`), off by default, in the panel's menu and in its settings under
+Tracking. On a track change it selects the playing track's album, artist or row and
+scrolls to it, so a list following the selection shows what's playing. Follow Playing only
+scrolls, and the two are separate switches. A panel's own render picks the new item
+(`GridCore::pick_playing`, `LibraryPanel::select_playing`), so a view that isn't showing
+picks nothing until it's shown and then catches up without a jump. A panel shown for the
+first time picks the playing item the same way. A pick waits for the library to place the
+playing track, and with nothing playing the selection stays as it is.
+
+The user picks freely between track changes. A scroll, press or key in the panel drops a
+pick still waiting, and when it came within the last 3 seconds (`grid_core::HANDS_ON`) a
+track change selects without scrolling, so the view stays where the user put it. A pin's
+click selects its own item and drops a waiting pick, so the pin's choice holds until the
+next track change. The artist grid publishes the pick to the shared selection only and
+leaves the query alone, as a pin does. When a Navigation shows a view whose list follows
+the selection, the grid there picks the playing item first if one is waiting
+(`restate_selection`), so the list never shows a stale pick in between. Evergreen turns it
+on for Albums, Artists and Songs.
+
+## The search panel's Quick Play mode
+
+The search panel types into the shared query (ADR 15). With `"quick_play": true` it
+doesn't: focusing its box raises Quick Play over the window, and any text already typed
+is handed over as Quick Play's query and cleared from the box. The box stays empty while
+the shared query changes elsewhere. The panel's menu turns it on and off as Opens Quick
+Play, and the call goes up through `openers::quick_play`, which opens the prompt if it's
+closed rather than toggling it. A config without the key writes none, so the box filters
+as before.
+
 ## Workspaces
 
 A layout is one arrangement of panels and their configs. A workspace is the wider
@@ -859,6 +922,40 @@ headless sway at 1920x1080, design mode off, nothing playing, `theme_ease` 600,
 drew 57 or 58 at 4.8 to 5.3 ms (worst 9), against 31 at rest, its paced drift, and 56 to
 58 at 1.7 to 2.5 ms when only its canvas items faded and the panels cut. Under Reduce Motion it drew 2 across a
 switch and none at rest.
+
+Song theming has two reaches, the look's `art_tint` (`palette::ArtTint`). `palette`, the
+default and what a look that leaves it out reads, rehues every role toward the cover, the
+accent and the text included. `surfaces` leans the surface and tint roles and the two
+borders toward the cover, gives the accent family the cover's hue, and leaves the text
+ladder as the look has it. Each leaning role is pulled toward the cover's hue in OKLab, 60% of the way
+(`SURFACE_PULL`), to a chroma a surface can carry: at least 0.034 for a dark role and
+0.022 for a light one (`SURFACE_CHROMA_DARK`, `SURFACE_CHROMA_LIGHT`), or the role's own
+if it's higher. The pull scales with how coloured the cover is, from nothing at an OKLCH
+chroma of 0.04 to full at 0.14 (`SURFACE_COVER_CHROMA`), so a grey or nearly grey cover
+moves nothing. Because the pull is a straight line in OKLab rather than a turn of the hue,
+a cover across the wheel from the look passes through grey on the way and lands on its own
+hue at a lower chroma, instead of spinning the look's hue round. Under a red cover
+Evergreen's dark panel goes from #0f1813 to #1c130f. Lightness never moves, so the
+contrast ladder is the look's own.
+
+The accent, `accent_hover`, `highlight` and `text_on_accent` take the cover's hue at the
+look's lightness and chroma (`turn_accent`). A cover under an OKLCH chroma of 0.06
+(`ACCENT_COVER_CHROMA`) reads as grey and leaves them as the look has them. The accent and
+its hover then leave the look's lightness only as far as they must to hold 3:1 against the
+panel and the raised surface (`ACCENT_ON_GROUND`, WCAG's floor for UI parts and large
+text) and to keep `text_on_accent` at 4.5:1 on them (`INK_ON_ACCENT`). They take the
+nearest lightness that holds both, in steps of 0.005, and the one that comes closest when
+none does. The hover keeps the look's distance from the accent before it meets the same
+floors, and white ink has no hue to take. Under Evergreen's dark palette a red cover's
+accent is #f97a67 at 6.95:1 on the leaned panel and a blue one's #79a2ff at 7.29:1. In the
+light palette they're #b35345 at 4.63:1 and #4f71c0 at 4.45:1. The accent eases with the
+rest of the ink on a track change. The choice sits under Song Theming in Settings,
+Appearance (Song Tint), in the Window menu as Surface and Accent Theming, and in the keymap
+as `toggle_art_tint`:
+
+```json
+"appearance": { "art_theming": true, "art_tint": "surfaces" }
+```
 
 Saved workspaces are `.roxw` files under `workspaces/` in the data directory, which makes
 the folder the collection: drop a shared file in and it's in the list, delete it and it's
@@ -1349,6 +1446,23 @@ Slide that's showing. A Group's divider saves once, when its drag ends, not on e
 move. A nested arrangement's tab group is its outer one's, so a change deep inside saves
 the same way.
 
+A Group with `titles` on heads each cell whose panel carries a custom title with that title, in
+the large bold text, and the cell's size limits grow by the heading's 40 units
+(`group::TITLE_H`). A cell with no custom title draws no heading. The Group's menu turns it
+on and off as Show Titles.
+
+A Group reads its children's size limits on every draw, and a child's redraw redraws the
+Group, so a panel whose limits follow its content reshapes the column. A Lyrics panel with
+`hide_empty` (Fold Away Without Lyrics) asks for no height with no track or no lyrics, and
+keeps its size while lyrics load. Its cell closes to nothing, the uncapped cells take the
+room, and a heading over it goes too. A Queue with `"playing_row": false` leaves the playing
+track off its top, which makes it a list of what's next.
+
+Cells never shrink below their minimums. When they add up to more than the Group has, a Group
+with a cell free to grow (a Spacer, or any panel without a maximum) keeps its first cells in
+place and lets the last ones run off the far end. A Group whose every cell is capped centers
+them, and an overflow there loses both ends.
+
 Arrangements nest: any of the six can sit in a slot of the five. `composite::MAX_NESTING`
 (4) caps how deep they go in one dock, and `composite::level` counts a panel's depth by
 walking the `Hosts` chain up. A slot picker greys out the Arrangement entries and any
@@ -1371,8 +1485,8 @@ set to none there's no strip, and only a caller switches views. Its children are
 in order, then the end slot's panel when `end_slot` is set. Each view has an entry in
 `views` with a name, an icon, a count source and whether it shows on the strip. The name
 is the view's key: the strip and any caller name a view, so reordering the children
-breaks no reference. The strip itself is `strip`, a list of view references, headings and
-dividers, in the order drawn.
+breaks no reference. The strip itself is `strip`, a list of view references, commands,
+headings and dividers, in the order drawn.
 
 ```json
 {
@@ -1398,6 +1512,13 @@ a view that's missing or kept off the strip is dropped, and a view on the strip 
 reference is added at the end. An entry, a strip item or a header button this build can't
 read is dropped alone. A view's icon draws only when it's in the icon catalogue, since a
 layout can come from anyone, and the catalogue icon of the view's kind draws otherwise.
+
+A command entry, `{ "command": "open_quick_play", "name": "Search", "icon":
+"icons/search.svg" }`, runs a global command from the keymap's list (`keymap::dispatch`)
+with the focus on the strip. It draws like a view row, folded too, and is never marked
+active. On tabs it's a muted tab, and in the chevron menu it runs as it would from the
+strip. Its name defaults to the command's label and its icon to its command group's, and
+neither is written while left at the default.
 
 The rail folds to icons from its header button, from the arrangement's menu, and on its
 own when the arrangement is narrower than `fold_below`. A width fold draws folded and
@@ -1428,12 +1549,15 @@ and one for the end slot, as the other arrangements do. A top tab strip makes ro
 each end for them. A right-click on a view's entry offers Rename and Change Icon (both open
 the settings page at its Views section), a Count submenu, Move Up, Move Down, Hide from
 Strip, Replace, Panel Settings and Remove. A heading or a divider offers the moves and
-Remove. A right-click on empty strip space offers Add Heading, Add Divider, Add Pinned and
-Add Playlists while the strip has no such block, Show on Strip for a view kept off it, and
+Remove, and a command Rename, the moves and Remove. A right-click on empty strip space offers
+Add Command, with a submenu per command group listing the commands that take no argument,
+Add Heading, Add Divider, Add Pinned and Add Playlists while the strip has no such block, Show on Strip for a view kept off it, and
 Add End Slot while there's none. The settings page holds the strip's edge, rail width, the
 fold, Fold Below, the fold button, Back and Forward, counts, letter case, the active mark
 and the end slot's size, and a Views section with each view's name, icon, count and strip
-switch and each heading's label, block and + switch.
+switch, each command's name and icon, and each heading's label, block and + switch. A Views row drops its controls under
+its label when the settings window is too narrow for both, and the controls wrap among
+themselves after that.
 
 Folded, the rail draws the end slot as one more square entry at its end: the end panel's
 catalogue icon, with the panel's name in a tooltip (`NavigationConfig::end_as_icon`). A
@@ -1442,6 +1566,11 @@ width fold can't be clicked open, since the rail would fold again on the next dr
 there the click floats the end panel beside the rail, as wide as the unfolded rail and as
 tall as the end slot, with the focus in it (`end_click`). A press outside it or Escape
 puts it away, and widening past `fold_below` closes it.
+
+A view showing again restates the selection when it holds a library list following the
+selection (`"query_source": "selection"`): the first album or artist grid in the view
+publishes what it has picked, so the list shows that grid's pick even after another view
+changed the shared selection.
 
 Whatever steps through the views calls `NavigationPanel::show_view` with a name, or
 `request_view` when it has no window at hand, and reads the change from
@@ -1476,7 +1605,8 @@ no pins writes no `pins` key, and a heading with neither writes neither.
 Each pin draws the cover the grids use for it beside its name and a line naming its kind. A
 playlist's cover is its first track's, an album's its first track's, and an artist's the
 first of their tracks on an album, drawn round. Folded, a pin is its cover alone with its
-name in a tooltip. A pin whose playlist, album or artist the library no longer holds stays
+name in a tooltip. An open rail with no pins draws a dim line under the Pinned heading
+saying how to pin something (`navigation-pins-empty`); the first pin takes its place. A pin whose playlist, album or artist the library no longer holds stays
 on the strip, faded, with "Not in the library" under it and an x that removes it. Its click
 does nothing. A playlist row draws its cover, its name and its track count.
 
@@ -1490,8 +1620,9 @@ design mode.
 
 A click on a pin shows the view that holds a panel fitting its kind and opens the pin's
 subject there: a playlist in a Playlists panel, an album in an album grid, or in a library
-list when no view holds a grid, and an artist in an artist grid. The showing view is
-tried first, then the others in the order of `views`, and a panel inside an arrangement in a view
+list when no view holds a grid, and an artist in an artist grid. The view whose count
+names the pin's kind is tried first, so a pinned album skips Home's album shelves for the
+Albums view, then the showing view, then the others in the order of `views`, and a panel inside an arrangement in a view
 counts, revealed as a found panel is. The Playlists panel opens the playlist's section
 and scrolls it to the top. The album grid selects the album and scrolls to it, as a click
 on its tile does, and the library list selects the album's rows, or its folded group.
@@ -2542,4 +2673,7 @@ pointer and ease rows),
 rest), `crates/rox/src/canvas/pace.rs` (frames for time-only motion),
 `crates/rox/src/integrations/motion.rs` (the desktop's reduced-motion preference),
 `crates/rox/src/canvas/cost.rs` (the weight line),
+`crates/rox-panels/src/grid_core.rs` (`pick_playing`, `settle_follow`, `HANDS_ON`) with
+`grid.rs`, `artist_grid.rs` and `library.rs` (Select Playing),
+`crates/rox-panel-api/src/group_head.rs` (`album_leads`, `line_content`),
 and `Workspace::docks` in `crates/rox/src/workspace.rs`.

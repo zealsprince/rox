@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use rox_design::palette::ArtTint;
 use rox_design::tokens::SliderLook;
 use rox_package::kind::Kind;
 use rox_viz::signal::Signal;
@@ -313,14 +314,17 @@ pub struct AppearanceBundle {
     pub seams: bool,
     /// Whether the playing track's art re-tints the palette.
     pub art_theming: bool,
+    /// What that tint reaches: the whole palette, or only the surfaces and borders.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub art_tint: ArtTint,
     /// Keep song theming from swapping between light and dark.
     pub keep_theme: bool,
     /// How long a light and dark switch fades every window, in
     /// milliseconds, up to 5000. Left out takes the app's 350.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme_ease: Option<u32>,
-    /// The app-wide font family. None draws in Inter, which rox ships, and
-    /// `.SystemUIFont` asks for the operating system's interface font.
+    /// The app-wide font family. None draws in the operating system's interface font.
+    /// Inter ships with rox, so a look can name it on any machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_font: Option<String>,
     /// How ratings read and click.
@@ -364,6 +368,7 @@ impl Default for AppearanceBundle {
             frame: Frame::DEFAULT,
             seams: true,
             art_theming: false,
+            art_tint: ArtTint::Palette,
             keep_theme: false,
             theme_ease: None,
             app_font: None,

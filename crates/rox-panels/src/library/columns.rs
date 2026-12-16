@@ -297,10 +297,48 @@ pub fn label_overrides(layout: &[ColumnSpec]) -> HashMap<String, String> {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ColumnSpec {
     pub key: String,
+    /// For a column that fills, the least it draws at.
     pub width: f32,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+
+    /// Takes a share of the room the columns leave in the panel.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fill: bool,
+}
+
+/// The own widths of the columns in `layout` that fill, by key.
+pub fn fill_widths(layout: &[ColumnSpec]) -> HashMap<String, f32> {
+    layout
+        .iter()
+        .filter(|spec| spec.fill)
+        .map(|spec| (spec.key.clone(), spec.width))
+        .collect()
+}
+
+/// The widths `columns`, each its own width and whether it fills, draw at in `room`. The room
+/// the columns leave goes to the ones that fill, in proportion to their own widths, and none
+/// draws narrower than its own.
+pub fn filled_widths(columns: &[(f32, bool)], room: f32) -> Vec<f32> {
+    let used: f32 = columns.iter().map(|(width, _)| width).sum();
+    let filling: f32 = columns
+        .iter()
+        .filter(|(_, fill)| *fill)
+        .map(|(width, _)| width.max(1.))
+        .sum();
+    let spare = (room - used).max(0.);
+
+    columns
+        .iter()
+        .map(|&(width, fill)| {
+            if fill && filling > 0. {
+                width + spare * width.max(1.) / filling
+            } else {
+                width
+            }
+        })
+        .collect()
 }
 
 fn default_layout() -> Vec<ColumnSpec> {
@@ -311,6 +349,7 @@ fn default_layout() -> Vec<ColumnSpec> {
             key: c.key.to_string(),
             width: c.default_width,
             label: None,
+            fill: false,
         })
         .collect()
 }
@@ -603,6 +642,8 @@ pub struct LibraryConfig {
     pub scroll_row: usize,
     #[serde(default)]
     pub follow_playing: bool,
+    #[serde(default)]
+    pub select_playing: bool,
 
     #[serde(default)]
     pub resume_playing: bool,
@@ -691,6 +732,7 @@ impl Default for LibraryConfig {
             sort_button: true,
             scroll_row: 0,
             follow_playing: false,
+            select_playing: false,
             resume_playing: false,
             smooth_follow: false,
             art_rounding: 0.,
@@ -726,6 +768,7 @@ fn preset_layout(keys: &[&str]) -> Vec<ColumnSpec> {
             key: def.key.to_string(),
             width: def.default_width,
             label: None,
+            fill: false,
         })
         .collect()
 }
@@ -902,7 +945,8 @@ mod tests {
     use super::{
         BTreeMap, ColumnSort, ColumnSpec, HEAD_HEIGHT_MAX, HEAD_LINE_SLOTS, HashMap, HeadPiece,
         Headers, Kind, LibraryConfig, Order, ROW_HEIGHT_MIN, SortKey, click_target, column_sort,
-        fold_head_lines, fold_sorting, label_overrides, mark_sorts, reword, track_columns,
+        fill_widths, filled_widths, fold_head_lines, fold_sorting, label_overrides, mark_sorts,
+        reword, track_columns,
     };
     use crate::panel::{DividerStyle, GapLength};
     use crate::settings::ui as settings_ui;
@@ -926,6 +970,7 @@ mod tests {
                 key: key.to_string(),
                 width: 64.,
                 label: None,
+                fill: false,
             })
             .collect();
         rox_i18n::pin_thread_locale("en-CA");
@@ -979,16 +1024,19 @@ mod tests {
                 key: "title".to_string(),
                 width: 64.,
                 label: Some("Song".to_string()),
+                fill: false,
             },
             ColumnSpec {
                 key: "artist".to_string(),
                 width: 64.,
                 label: Some(String::new()),
+                fill: false,
             },
             ColumnSpec {
                 key: "year".to_string(),
                 width: 64.,
                 label: None,
+                fill: false,
             },
         ];
         let labels = label_overrides(&layout);
@@ -1026,6 +1074,7 @@ mod tests {
                 key: key.to_string(),
                 width: 64.,
                 label: None,
+                fill: false,
             })
             .collect();
         let mut columns = track_columns(&layout, &HashMap::new());
@@ -1064,6 +1113,7 @@ mod tests {
                 key: key.to_string(),
                 width: 64.,
                 label: None,
+                fill: false,
             })
             .collect();
         let sorting = folded(r#"{"sort_key": "similar", "sort_desc": true}"#);
@@ -1560,6 +1610,7 @@ mod tests {
             key: "composer".into(),
             width: 220.,
             label: None,
+            fill: false,
         });
         let back: LibraryConfig =
             serde_json::from_value(serde_json::to_value(&on).unwrap()).unwrap();
@@ -1637,5 +1688,52 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["header_compact"], line);
         assert_eq!(saved["header_lines"], serde_json::json!([["artist"], line]));
+    }
+
+    #[test]
+    fn the_room_left_goes_to_the_columns_that_fill() {
+        let columns = [(40., false), (300., true), (200., true), (60., false)];
+
+        assert_eq!(
+            filled_widths(&columns, 1100.),
+            [40., 600., 400., 60.],
+            "in proportion to their own widths"
+        );
+        assert_eq!(
+            filled_widths(&columns, 400.),
+            [40., 300., 200., 60.],
+            "never under their own widths"
+        );
+        assert_eq!(
+            filled_widths(&[(40., false), (60., false)], 900.),
+            [40., 60.],
+            "nothing fills, nothing moves"
+        );
+    }
+
+    #[test]
+    fn a_fill_saves_only_where_its_set() {
+        let layout: Vec<ColumnSpec> = serde_json::from_value(serde_json::json!([
+            { "key": "title", "width": 280.0, "fill": true },
+            { "key": "cover", "width": 48.0, "label": " " },
+        ]))
+        .unwrap();
+
+        assert_eq!(
+            fill_widths(&layout),
+            HashMap::from([("title".to_string(), 280.)])
+        );
+        assert_eq!(
+            label_overrides(&layout)["cover"],
+            " ",
+            "a blank header is kept"
+        );
+        assert_eq!(
+            serde_json::to_value(&layout).unwrap(),
+            serde_json::json!([
+                { "key": "title", "width": 280.0, "fill": true },
+                { "key": "cover", "width": 48.0, "label": " " },
+            ])
+        );
     }
 }

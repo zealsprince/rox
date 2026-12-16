@@ -109,6 +109,19 @@ impl PanelSettings for GridPanel {
                     },
                     cx,
                 )
+                .row(
+                    rox_i18n::t!("tracking-select"),
+                    Some(rox_i18n::t!("grid-select-description")),
+                    toggle(
+                        self.config.select_playing,
+                        |this: &mut Self, on, cx| {
+                            this.config.select_playing = on;
+                            this.core.select_due = on;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
             },
         );
 

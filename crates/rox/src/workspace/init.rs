@@ -63,6 +63,7 @@ actions!(
         ToggleDesignMode,
         ToggleResizeLock,
         ToggleArtTheming,
+        ToggleArtTint,
         ToggleTheme,
         ClosePanelAction,
         ToggleContinuation,
@@ -582,6 +583,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ToggleDecorations, cx| run_menu_action(MenuAction::ToggleDecorations, cx));
     cx.on_action(|_: &ToggleDesignMode, cx| run_menu_action(MenuAction::ToggleDesignMode, cx));
     cx.on_action(|_: &ToggleArtTheming, cx| run_menu_action(MenuAction::ToggleArtTheming, cx));
+    cx.on_action(|_: &ToggleArtTint, cx| run_menu_action(MenuAction::ToggleArtTint, cx));
 
     cx.on_action(|_: &ToggleTheme, cx| {
         let next = match palette::mode() {

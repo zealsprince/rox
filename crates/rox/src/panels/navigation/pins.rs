@@ -30,7 +30,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use rox_panel_api::pin::Pin;
 
-use super::{FOLDED_W, NavigationPanel, steer};
+use super::{CountSource, FOLDED_W, NavigationPanel, steer};
 use crate::composite;
 
 /// A pin or a playlist on an open rail: a cover beside a name over a small line.
@@ -41,7 +41,7 @@ const FOLDED_COVER: Pixels = px(28.);
 const MISSING_OPACITY: f32 = 0.45;
 
 /// Arrangements nest a few deep; this only stops a cycle from spinning.
-const DEEPEST: usize = 16;
+pub(super) const DEEPEST: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,19 +94,30 @@ pub fn kinds(pin: &Pin) -> &'static [&'static str] {
     }
 }
 
+/// What a view counts on the strip when it's the place for this kind of pin.
+pub fn counted(pin: &Pin) -> CountSource {
+    match pin {
+        Pin::Playlist(_) => CountSource::Playlists,
+        Pin::Album { .. } => CountSource::Albums,
+        Pin::Artist(_) => CountSource::Artists,
+    }
+}
+
 /// The view holding a panel of one of `kinds`, and the way down to it: the view, any
 /// arrangements between, the panel last. Every view is tried for the first kind before any for
-/// the next, the showing view first.
+/// the next, the views in `first` before the rest.
 pub fn holder(
     views: &[Arc<dyn PanelView>],
-    active: usize,
+    first: &[usize],
     kinds: &[&str],
     cx: &App,
 ) -> Option<(usize, Vec<Arc<dyn PanelView>>)> {
-    let order: Vec<usize> = std::iter::once(active)
-        .filter(|ix| *ix < views.len())
-        .chain((0..views.len()).filter(|ix| *ix != active))
-        .collect();
+    let mut order: Vec<usize> = Vec::new();
+    for ix in first.iter().copied().chain(0..views.len()) {
+        if ix < views.len() && !order.contains(&ix) {
+            order.push(ix);
+        }
+    }
 
     kinds.iter().find_map(|kind| {
         order
@@ -399,8 +410,17 @@ impl NavigationPanel {
     /// Shows the view holding a panel that fits `pin` and opens what it names there. False when
     /// no view holds one.
     pub fn open_pin(&mut self, pin: &Pin, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((ix, path)) = holder(&self.deck.views, self.deck.config.active, kinds(pin), cx)
-        else {
+        // A view counting this kind on the strip is where the look lists it, so it goes before
+        // the showing view, which may only hold a shelf of a few.
+        let config = &self.deck.config;
+        let first: Vec<usize> = config
+            .views
+            .iter()
+            .position(|view| view.count == Some(counted(pin)))
+            .into_iter()
+            .chain([config.active])
+            .collect();
+        let Some((ix, path)) = holder(&self.deck.views, &first, kinds(pin), cx) else {
             return false;
         };
 
@@ -450,6 +470,17 @@ impl NavigationPanel {
                     .collect(),
             }
         };
+
+        // An empty Pinned block says how to fill it, or its heading reads as broken.
+        if block == Block::Pins && entries.is_empty() && !folded {
+            return div()
+                .px(tokens::SPACE_SM)
+                .pb(tokens::SPACE_XS)
+                .text_xs()
+                .text_color(palette::text_dim())
+                .child(rox_i18n::t!("navigation-pins-empty"))
+                .into_any_element();
+        }
 
         let rows: Vec<AnyElement> = entries
             .into_iter()

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Div, Entity, EntityId, IntoElement, Modifiers, Pixels, ScrollStrategy,
@@ -15,6 +15,9 @@ use crate::design::{palette, tokens};
 use crate::panel::{self, AppState, FlickState, RailLabel, ResumeIdle, ScrubState};
 use crate::player::Player;
 use crate::query::search::SearchBox;
+
+/// How long after the user's own scroll a Select Playing pick leaves the view where it is.
+pub(crate) const HANDS_ON: Duration = Duration::from_secs(3);
 
 /// The runtime state the album, genre and artist grids share. None of it is persisted: each
 /// panel's config keeps its own fields, since moving or renaming one would need a migration.
@@ -39,6 +42,12 @@ pub(crate) struct GridCore {
     pub(crate) playing_key: Option<TrackKey>,
     pub(crate) playing_ix: Option<usize>,
     pub(crate) playing: bool,
+    /// The track changed under Select Playing and the grid hasn't picked the new tile yet.
+    pub(crate) select_due: bool,
+    /// A picked tile to glide to once the grid knows how many lanes it has.
+    pub(crate) follow_cell: Option<usize>,
+    /// When the user last scrolled, pressed or typed in the grid.
+    pub(crate) handled_at: Option<Instant>,
     pub(crate) dim_fading: bool,
     pub(crate) tile_scrub: ScrubState,
     pub(crate) rounding_scrub: ScrubState,
@@ -74,6 +83,9 @@ impl GridCore {
             playing_key: None,
             playing_ix: None,
             playing: false,
+            select_due: false,
+            follow_cell: None,
+            handled_at: None,
             dim_fading: false,
             tile_scrub: ScrubState::default(),
             rounding_scrub: ScrubState::default(),
@@ -198,6 +210,53 @@ impl GridCore {
         self.playing_key = path;
         self.dim_fading = true;
         true
+    }
+
+    /// Notes the user's own hands on the grid. It also drops a pick still waiting for the
+    /// playing tile, since the user picks freely until the next track change.
+    pub(crate) fn touch(&mut self) {
+        self.handled_at = Some(Instant::now());
+        self.select_due = false;
+    }
+
+    pub(crate) fn hands_on(&self) -> bool {
+        self.handled_at.is_some_and(|at| at.elapsed() < HANDS_ON)
+    }
+
+    /// Picks the playing tile for Select Playing. False while nothing is due or the playing
+    /// tile isn't placed yet, which keeps it due. Nothing playing drops it and leaves the
+    /// selection alone.
+    pub(crate) fn pick_playing(&mut self) -> bool {
+        if !self.select_due {
+            return false;
+        }
+        if self.playing_key.is_none() {
+            self.select_due = false;
+            return false;
+        }
+        let Some(ix) = self.playing_ix else {
+            return false;
+        };
+
+        self.select_due = false;
+        self.select_only(ix);
+        // A user mid-scroll keeps the view they scrolled to.
+        if !self.hands_on() {
+            self.follow_cell = Some(ix);
+        }
+        true
+    }
+
+    /// Turns a picked tile into a glide once the grid has been laid out.
+    pub(crate) fn settle_follow(&mut self, lanes: usize) {
+        if self.cross <= px(0.) {
+            return;
+        }
+        if let Some(ix) = self.follow_cell.take() {
+            self.letter_hold = None;
+            self.restore = None;
+            self.glide_to = Some(ix / lanes.max(1));
+        }
     }
 
     pub(crate) fn follow(&mut self, lanes: usize, cx: &mut App) {
@@ -490,4 +549,95 @@ pub(crate) fn header_row(
             }))
             .children(order),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use gpui::{EntityId, px};
+
+    use super::{GridCore, HANDS_ON};
+
+    fn core() -> GridCore {
+        let mut core = GridCore::new(EntityId::from(1u64), None, Vec::new());
+        core.playing_key = Some(PathBuf::from("/music/a.flac").into());
+        core.playing_ix = Some(5);
+        core.select_due = true;
+        core
+    }
+
+    #[test]
+    fn a_due_pick_selects_the_playing_tile_and_glides_to_it() {
+        let mut core = core();
+        core.selected.insert(2);
+
+        assert!(core.pick_playing());
+        assert_eq!(core.sorted_selection(), vec![5]);
+        assert!(!core.select_due);
+        assert_eq!(core.follow_cell, Some(5));
+
+        // The glide waits for the grid's first layout, then lands on the tile's line.
+        core.settle_follow(4);
+        assert_eq!(core.glide_to, None);
+        core.cross = px(600.);
+        core.settle_follow(4);
+        assert_eq!(core.glide_to, Some(1));
+        assert_eq!(core.follow_cell, None);
+
+        assert!(!core.pick_playing(), "nothing is due after the pick");
+    }
+
+    #[test]
+    fn hands_on_the_grid_selects_without_scrolling() {
+        let mut core = core();
+        core.handled_at = Some(Instant::now());
+
+        assert!(core.pick_playing());
+        assert_eq!(core.sorted_selection(), vec![5]);
+        assert_eq!(core.follow_cell, None);
+
+        let mut core = self::core();
+        core.handled_at = Instant::now().checked_sub(HANDS_ON + Duration::from_millis(50));
+        assert!(core.pick_playing());
+        assert_eq!(core.follow_cell, Some(5));
+    }
+
+    #[test]
+    fn nothing_playing_leaves_the_selection_alone() {
+        let mut core = core();
+        core.selected.insert(2);
+        core.playing_key = None;
+        core.playing_ix = None;
+
+        assert!(!core.pick_playing());
+        assert_eq!(core.sorted_selection(), vec![2]);
+        assert!(!core.select_due);
+    }
+
+    #[test]
+    fn a_pick_waits_for_the_library_to_place_the_track() {
+        let mut core = core();
+        core.playing_ix = None;
+
+        assert!(!core.pick_playing());
+        assert!(core.select_due, "the pick stays due");
+
+        core.playing_ix = Some(3);
+        assert!(core.pick_playing());
+        assert_eq!(core.sorted_selection(), vec![3]);
+    }
+
+    #[test]
+    fn the_users_own_touch_drops_a_waiting_pick() {
+        let mut core = core();
+        core.playing_ix = None;
+        core.touch();
+
+        assert!(!core.select_due);
+        assert!(core.hands_on());
+        core.playing_ix = Some(5);
+        assert!(!core.pick_playing());
+    }
 }

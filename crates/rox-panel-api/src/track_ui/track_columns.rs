@@ -373,6 +373,7 @@ pub fn stock_head_look() -> group_head::HeadLook {
         art_margin: px(0.),
         art_rounding: 0.,
         font_scale: 1.,
+        album_leads: false,
     }
 }
 

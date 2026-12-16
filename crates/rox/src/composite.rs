@@ -1168,27 +1168,6 @@ pub fn empty_slot(
         })
 }
 
-pub fn clamp_to_panel(cell: Div, child: &Slot, cx: &App) -> Div {
-    let Some(child) = child else { return cell };
-    let (min, max) = (child.min_size(cx), child.max_size(cx));
-    cell.min_w(min.width)
-        .min_h(min.height)
-        .map(|d| {
-            if max.width < Pixels::MAX {
-                d.max_w(max.width)
-            } else {
-                d
-            }
-        })
-        .map(|d| {
-            if max.height < Pixels::MAX {
-                d.max_h(max.height)
-            } else {
-                d
-            }
-        })
-}
-
 /// Nested arrangements drop their floating controls a row per level, so an outer one's never
 /// covers an inner one's in the same corner.
 pub(crate) fn nest_offset(level: usize) -> Pixels {

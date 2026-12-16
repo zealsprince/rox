@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use gpui::App;
+use rox_design::palette::ArtTint;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -216,6 +217,13 @@ impl Pick for ChromeStyle {
     const NAMES: &'static [(Self, &'static str)] = &[
         (ChromeStyle::Icons, "icons"),
         (ChromeStyle::Traffic, "traffic"),
+    ];
+}
+
+impl Pick for ArtTint {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (ArtTint::Palette, "palette"),
+        (ArtTint::Surfaces, "surfaces"),
     ];
 }
 

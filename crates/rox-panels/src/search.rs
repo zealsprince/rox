@@ -23,12 +23,19 @@ pub enum ChipsPlacement {
     Below,
 }
 
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SearchConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     #[serde(default)]
     pub chips: ChipsPlacement,
+    /// The box raises Quick Play with what was typed, and leaves the shared query alone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quick_play: bool,
 }
 
 pub struct SearchPanel {
@@ -122,12 +129,23 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
+            SearchEvent::Changed if self.config.quick_play => {
+                self.hand_to_quick_play(window, cx);
+            }
+
             SearchEvent::Changed => {
                 let text = search.read(cx).query().to_string();
                 self.state.query.update(cx, |q, cx| q.set(text, cx));
                 cx.notify();
                 panel::refresh_tab_panel(&self.tab_panel, cx);
             }
+
+            SearchEvent::FocusChanged
+                if self.config.quick_play && search.read(cx).is_focused(window, cx) =>
+            {
+                self.hand_to_quick_play(window, cx);
+            }
+
             SearchEvent::FocusChanged => {
                 cx.notify();
                 panel::refresh_tab_panel(&self.tab_panel, cx);
@@ -139,6 +157,19 @@ impl SearchPanel {
             }
             SearchEvent::Submitted => {}
         }
+    }
+
+    /// Empties the box into Quick Play, which takes the focus with it.
+    fn hand_to_quick_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).query().to_string();
+        if !text.is_empty() {
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+        }
+
+        rox_panel_api::openers::quick_play(text, window, cx);
+        cx.notify();
+        panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
     fn chips_menu(
@@ -167,9 +198,17 @@ impl SearchPanel {
             }
             submenu
         });
-        menu.item(PopupMenuItem::submenu(
+        let menu = menu.item(PopupMenuItem::submenu(
             rox_i18n::t!("search-filter-chips"),
             submenu,
+        ));
+
+        menu.item(panel::check_row(
+            rox_i18n::t!("search-opens-quick-play"),
+            None,
+            |this: &Self| this.config.quick_play,
+            |this, _| this.config.quick_play = !this.config.quick_play,
+            &cx.entity(),
         ))
     }
 }
@@ -293,7 +332,9 @@ impl SearchPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.resync_box {
             self.resync_box = false;
-            self.sync_box(window, cx);
+            if !self.config.quick_play {
+                self.sync_box(window, cx);
+            }
         }
         let input = self.search.update(cx, |search, cx| search.element(cx));
         let chips = crate::query::shared_query::filter_chips(&self.state.query, cx);

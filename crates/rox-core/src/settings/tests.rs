@@ -287,6 +287,35 @@ fn a_looks_theme_ease_round_trips_and_stays_out_of_older_files() {
 }
 
 #[test]
+fn an_older_look_loads_with_the_whole_palette_tint() {
+    let text = r#"{"art_theming":true,"keep_theme":false,"seams":true}"#;
+    let older: AppearanceBundle = serde_json::from_str(text).unwrap();
+    assert!(older.art_theming);
+    assert_eq!(older.art_tint, rox_design::palette::ArtTint::Palette);
+
+    let saved = serde_json::to_value(&older).unwrap();
+    assert_eq!(saved["art_tint"], serde_json::json!("palette"));
+
+    let junk: AppearanceBundle = serde_json::from_str(r#"{"art_tint":"sideways"}"#).unwrap();
+    assert_eq!(junk.art_tint, rox_design::palette::ArtTint::Palette);
+}
+
+#[test]
+fn a_looks_surfaces_tint_round_trips() {
+    let appearance = AppearanceBundle {
+        art_theming: true,
+        art_tint: rox_design::palette::ArtTint::Surfaces,
+        ..AppearanceBundle::default()
+    };
+    let json = serde_json::to_value(&appearance).unwrap();
+    assert_eq!(json["art_tint"], serde_json::json!("surfaces"));
+
+    let back: AppearanceBundle = serde_json::from_value(json).unwrap();
+    assert_eq!(back.art_tint, rox_design::palette::ArtTint::Surfaces);
+    assert!(back.art_theming);
+}
+
+#[test]
 fn a_saved_app_font_loads_as_it_was_saved() {
     for saved in ["Noto Sans", ".SystemUIFont", "Inter"] {
         let text = format!(r#"{{"app_font":"{saved}"}}"#);

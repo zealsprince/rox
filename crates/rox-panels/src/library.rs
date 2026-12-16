@@ -1,14 +1,16 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, KeyDownEvent, ModifiersChangedEvent, MouseButton, ScrollStrategy, ScrollWheelEvent,
-    SharedString, Stateful, Subscription, WeakEntity, Window, WindowHandle, div, prelude::*, px,
-    rems, svg,
+    SharedString, Stateful, Subscription, WeakEntity, Window, WindowHandle, canvas, div,
+    prelude::*, px, rems, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -34,6 +36,7 @@ use crate::assets::icons;
 use crate::catalog::{LibraryEvent, Phase};
 use crate::continuation;
 use crate::design::{palette, tokens};
+use crate::grid_core::HANDS_ON;
 use crate::group_head::{
     self, ArtSide, HeadPiece, Headers, MOSAIC, TileFace, effective_head_lines,
 };
@@ -431,6 +434,9 @@ struct TrackTable {
     cursor: Option<usize>,
     columns: Vec<Column>,
     labels: HashMap<String, String>,
+    /// The own widths of the columns that fill, by key. Their drawn widths add a share of the
+    /// room the columns leave.
+    fill: HashMap<String, f32>,
     sort_on_click: bool,
     columns_locale: &'static str,
     playing_id: Option<i64>,
@@ -1087,6 +1093,7 @@ impl TrackTable {
                 self.art_rounding
             },
             font_scale: self.head_font_scale(),
+            album_leads: group_head::album_leads(self.head_lines.iter().map(Vec::as_slice)),
         }
     }
 
@@ -1761,6 +1768,7 @@ impl TableDelegate for TrackTable {
         let panel = self.panel.clone();
         let key = self.columns[col_ix].key.to_string();
         let renamed = self.labels.contains_key(&key);
+        let fills = self.fill.contains_key(&key);
         let sorts = self.sort_on_click && columns::sortable(&key);
         let arrow =
             sorts
@@ -1829,6 +1837,18 @@ impl TableDelegate for TrackTable {
                             }),
                     );
                 }
+                let filling = panel.clone();
+                let key_for_fill = key.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(rox_i18n::t!("library-column-fill"))
+                        .checked(fills)
+                        .on_click(move |_, _, cx| {
+                            if let Some(panel) = filling.upgrade() {
+                                let key = key_for_fill.clone();
+                                panel.update(cx, |panel, cx| panel.toggle_fill(key, cx));
+                            }
+                        }),
+                );
                 menu = menu.separator();
                 for def in columns::offered() {
                     let key = def.key;
@@ -2229,6 +2249,33 @@ impl TableDelegate for TrackTable {
     }
 }
 
+fn nothing_selected() -> impl IntoElement {
+    div()
+        .flex_1()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(tokens::SPACE_XS)
+        .p(tokens::SPACE_MD)
+        .text_center()
+        .child(
+            div()
+                .text_color(palette::text())
+                .child(rox_i18n::t!("library-selection-empty")),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("library-selection-empty-note")),
+        )
+}
+
+/// The narrowest a filling column's own width drags down to.
+const FILL_MIN: f32 = 40.;
+
 pub struct LibraryPanel {
     state: AppState,
     table: Entity<TableState<TrackTable>>,
@@ -2246,6 +2293,11 @@ pub struct LibraryPanel {
     type_ahead_at: Option<std::time::Instant>,
     restore_scroll: Option<usize>,
     follow_playing: bool,
+    select_playing: bool,
+    /// The track changed under Select Playing and the list hasn't picked the new row yet.
+    select_due: bool,
+    /// When the user last scrolled, pressed or typed in the list.
+    handled_at: Option<Instant>,
     smooth_follow: bool,
     followed_row: Option<usize>,
     follow_on_view: bool,
@@ -2296,6 +2348,8 @@ pub struct LibraryPanel {
     column_headers: bool,
     sort_on_click: bool,
     column_rename: Option<(String, WindowHandle<Root>)>,
+    /// The panel's width as last laid out, which the filling columns share out.
+    width: Rc<Cell<f32>>,
     chrome: PanelChrome,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _tabs_changed: Option<Subscription>,
@@ -2398,6 +2452,7 @@ impl LibraryPanel {
             anchor: None,
             cursor: None,
             columns: track_columns(&config.column_layout, &labels),
+            fill: fill_widths(&config.column_layout),
             labels,
             sort_on_click: config.sort_on_click,
             columns_locale: rox_i18n::locale(),
@@ -2485,6 +2540,7 @@ impl LibraryPanel {
             show_search: config.search,
             query_source: config.query_source,
             resync_box: false,
+            width: Rc::new(Cell::new(0.)),
             selection_ids,
             error: None,
             playing_key: None,
@@ -2493,6 +2549,9 @@ impl LibraryPanel {
             type_ahead_at: None,
             restore_scroll: (config.scroll_row > 0).then_some(config.scroll_row),
             follow_playing: config.follow_playing,
+            select_playing: config.select_playing,
+            select_due: false,
+            handled_at: None,
             smooth_follow: config.smooth_follow,
             followed_row: None,
             follow_on_view: false,
@@ -2597,6 +2656,9 @@ impl LibraryPanel {
         if !moved {
             return;
         }
+        if self.select_playing {
+            self.select_due = true;
+        }
         if self.follow_playing {
             self.follow_playing(cx);
         }
@@ -2695,7 +2757,44 @@ impl LibraryPanel {
         }
     }
 
+    /// Picks the playing row when Select Playing has one due. Runs from a render, so a list
+    /// that isn't showing catches up when it's shown. It scrolls to the row unless the user had
+    /// their hands on the list within [`HANDS_ON`]. Nothing playing leaves the selection alone,
+    /// and a row the view hasn't placed yet keeps the pick due.
+    fn select_playing(&mut self, cx: &mut Context<Self>) {
+        if !self.select_due {
+            return;
+        }
+        if self.playing_key.is_none() {
+            self.select_due = false;
+            return;
+        }
+        // A folded group opens first, and the pick lands once the view is rebuilt.
+        if self.reveal_playing(cx) {
+            return;
+        }
+        let Some(row) = self.table.read(cx).delegate().playing_row else {
+            return;
+        };
+
+        self.select_due = false;
+        self.place_cursor(row, false, false, cx);
+        let hands_on = self.handled_at.is_some_and(|at| at.elapsed() < HANDS_ON);
+        if !hands_on {
+            self.scroll_to_playing(cx);
+        }
+    }
+
+    fn toggle_select_playing(&mut self, cx: &mut Context<Self>) {
+        self.select_playing = !self.select_playing;
+        self.select_due = self.select_playing;
+        cx.notify();
+    }
+
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
+        // The user picks freely until the next track change.
+        self.handled_at = Some(Instant::now());
+        self.select_due = false;
         if self.resume_playing {
             self.resume_idle.touch(cx, Self::resume_to_playing);
         }
@@ -2854,6 +2953,10 @@ impl LibraryPanel {
     }
 
     fn set_cursor(&mut self, ix: usize, extend: bool, cx: &mut Context<Self>) {
+        self.place_cursor(ix, extend, true, cx);
+    }
+
+    fn place_cursor(&mut self, ix: usize, extend: bool, scroll: bool, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             let Some(ix) = delegate.stop_at(ix) else {
@@ -2877,7 +2980,9 @@ impl LibraryPanel {
             }
             delegate.sel_gen += 1;
             table.delegate().publish_selection(cx);
-            table.scroll_to_row(ix, cx);
+            if scroll {
+                table.scroll_to_row(ix, cx);
+            }
             cx.notify();
         });
 
@@ -2887,6 +2992,8 @@ impl LibraryPanel {
     /// Selects the rows showing `ids` and scrolls to the first, or to the folded head that
     /// hides them. False when the list shows none of them.
     pub fn reveal_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) -> bool {
+        // A pin's pick holds until the next track change.
+        self.select_due = false;
         let wanted: HashSet<i64> = ids.iter().copied().collect();
         let (shown, hidden) = {
             let delegate = self.table.read(cx).delegate();
@@ -3156,6 +3263,10 @@ impl LibraryPanel {
     }
 
     fn on_view_installed(&mut self, cx: &mut Context<Self>) {
+        // A pick waiting on the playing row lands on the next render.
+        if self.select_due {
+            cx.notify();
+        }
         let (len, folds, playing_row, hidden) = {
             let delegate = self.table.read(cx).delegate();
             let folds = (delegate.collapsible && !delegate.groups.is_empty()).then(|| {
@@ -3315,8 +3426,13 @@ impl LibraryPanel {
             TableEvent::ColumnWidthsChanged(widths) => {
                 let widths = widths.clone();
                 self.table.update(cx, |table, _| {
-                    let columns = &mut table.delegate_mut().columns;
-                    for (column, width) in columns.iter_mut().zip(widths) {
+                    let delegate = table.delegate_mut();
+                    for (column, width) in delegate.columns.iter_mut().zip(widths) {
+                        // A drag moves a filling column's own width by as much as it moved the
+                        // drawn one.
+                        if let Some(own) = delegate.fill.get_mut(column.key.as_ref()) {
+                            *own = (*own + f32::from(width - column.width)).max(FILL_MIN);
+                        }
                         column.width = width;
                     }
                 });
@@ -3333,10 +3449,14 @@ impl LibraryPanel {
         delegate
             .columns
             .iter()
-            .map(|column| ColumnSpec {
-                key: column.key.to_string(),
-                width: f32::from(column.width),
-                label: delegate.labels.get(column.key.as_ref()).cloned(),
+            .map(|column| {
+                let own = delegate.fill.get(column.key.as_ref()).copied();
+                ColumnSpec {
+                    key: column.key.to_string(),
+                    width: own.unwrap_or(f32::from(column.width)),
+                    label: delegate.labels.get(column.key.as_ref()).cloned(),
+                    fill: own.is_some(),
+                }
             })
             .collect()
     }
@@ -3368,6 +3488,7 @@ impl LibraryPanel {
             sort_button: self.sort_button,
             scroll_row: self.scroll_row(cx),
             follow_playing: self.follow_playing,
+            select_playing: self.select_playing,
             resume_playing: self.resume_playing,
             smooth_follow: self.smooth_follow,
             art_rounding: self.art_rounding,
@@ -3451,6 +3572,7 @@ impl LibraryPanel {
                 // Never drop the last column: an empty table has no header to bring one back from.
                 if delegate.columns.len() > 1 {
                     delegate.columns.remove(ix);
+                    delegate.fill.remove(key);
 
                     // A sort with no header left to show it or to end it goes with the column.
                     sort_cleared = delegate.forget_sort(key);
@@ -3625,6 +3747,7 @@ impl LibraryPanel {
             let delegate = table.delegate_mut();
 
             delegate.columns = track_columns(&[], &delegate.labels);
+            delegate.fill.clear();
             delegate.mark_sorts();
             table.refresh(cx);
         });
@@ -3831,6 +3954,17 @@ impl LibraryPanel {
                 d.child(div().flex_1())
             })
             .children(order)
+    }
+
+    /// Whether this list follows the selection and nothing is selected.
+    fn awaits_selection(&self) -> bool {
+        self.query_source == QuerySource::Selection && self.selection_ids.is_empty()
+    }
+
+    /// Whether this list shows what the selection holds, for an arrangement deciding whether
+    /// to hand it a selection again.
+    pub fn follows_selection(&self) -> bool {
+        self.query_source == QuerySource::Selection
     }
 
     fn track_list(&self) -> impl IntoElement + use<> {
@@ -4278,7 +4412,9 @@ impl Panel for LibraryPanel {
     ) -> PopupMenu {
         let weak = cx.entity().downgrade();
         let weak_f = cx.entity().downgrade();
+        let weak_s = cx.entity().downgrade();
         let follow = self.follow_playing;
+        let select = self.select_playing;
 
         let menu = menu
             .check_side(Side::Right)
@@ -4298,6 +4434,16 @@ impl Panel for LibraryPanel {
                     .on_click(move |_, _, cx| {
                         if let Some(this) = weak_f.upgrade() {
                             this.update(cx, |this, cx| this.toggle_follow_playing(cx));
+                        }
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(rox_i18n::t!("tracking-select"))
+                    .icon(Icon::default().path(icons::LIST_CHECKS))
+                    .checked(select)
+                    .on_click(move |_, _, cx| {
+                        if let Some(this) = weak_s.upgrade() {
+                            this.update(cx, |this, cx| this.toggle_select_playing(cx));
                         }
                     }),
             );
@@ -4490,7 +4636,11 @@ impl LibraryPanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
+        if self.select_due {
+            cx.defer_in(window, |this, _, cx| this.select_playing(cx));
+        }
         self.watch_similarity(cx);
+        self.fit_columns(cx);
 
         let dt = self.glide_tick.elapsed().as_secs_f32().min(0.05);
         self.glide_tick = Instant::now();
@@ -4533,6 +4683,11 @@ impl LibraryPanel {
             Phase::Empty { folders } => {
                 library_wait::prompt(folders, &self.state.library).into_any_element()
             }
+
+            // A list that follows the selection is blank until something's picked, which reads
+            // as broken beside the grid it follows.
+            Phase::Filled if self.awaits_selection() => nothing_selected().into_any_element(),
+
             _ => self.track_list().into_any_element(),
         };
 
@@ -4578,10 +4733,102 @@ impl LibraryPanel {
                 headerless && (self.show_search || self.error.is_some() || order.is_some()),
                 |d| d.child(self.toolbar(order, window, cx)),
             )
-            .child(div().flex_1().min_h_0().relative().child(body).children(
-                panel::type_ahead_overlay(&self.type_ahead_display(), self.type_ahead_at),
-            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(body)
+                    .children(panel::type_ahead_overlay(
+                        &self.type_ahead_display(),
+                        self.type_ahead_at,
+                    ))
+                    .child(self.width_probe(cx)),
+            )
             .children(order_anchor)
+    }
+
+    /// Notes the width the list lays out at, and draws again when it moved while a column
+    /// fills.
+    fn width_probe(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.width.clone();
+        let filling = !self.table.read(cx).delegate().fill.is_empty();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.width);
+                if (width.get() - now).abs() < 0.5 {
+                    return;
+                }
+                width.set(now);
+                if filling {
+                    window.on_next_frame(move |_, cx| {
+                        weak.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Shares the room the columns leave between the ones that fill.
+    fn fit_columns(&mut self, cx: &mut Context<Self>) {
+        // A hair under the width, or rounding brings up a sideways scrollbar.
+        let room = self.width.get() - 2.;
+        if room <= 0. {
+            return;
+        }
+
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            if delegate.fill.is_empty() {
+                return;
+            }
+
+            let spans: Vec<(f32, bool)> = delegate
+                .columns
+                .iter()
+                .map(|column| match delegate.fill.get(column.key.as_ref()) {
+                    Some(own) => (*own, true),
+                    None => (f32::from(column.width), false),
+                })
+                .collect();
+            let widths = filled_widths(&spans, room);
+            let moved = delegate
+                .columns
+                .iter()
+                .zip(&widths)
+                .any(|(column, width)| (f32::from(column.width) - width).abs() >= 0.5);
+            if !moved {
+                return;
+            }
+
+            for (column, width) in delegate.columns.iter_mut().zip(widths) {
+                column.width = px(width);
+            }
+            table.refresh(cx);
+        });
+    }
+
+    fn toggle_fill(&mut self, key: String, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            let Some(column) = delegate.columns.iter_mut().find(|c| c.key.as_ref() == key) else {
+                return;
+            };
+
+            match delegate.fill.remove(&key) {
+                Some(own) => column.width = px(own),
+                None => {
+                    delegate.fill.insert(key, f32::from(column.width));
+                }
+            }
+            table.refresh(cx);
+        });
+        self.request_layout_save(cx);
+        cx.notify();
     }
 }
 

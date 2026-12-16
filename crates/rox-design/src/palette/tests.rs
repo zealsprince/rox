@@ -6,6 +6,7 @@ fn base(mode: Mode) -> Base {
         light: Palette::light(),
         mode,
         art_theming: false,
+        art_tint: ArtTint::Palette,
         keep_theme: false,
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
@@ -445,6 +446,7 @@ fn test_base(keep_theme: bool) -> Base {
         light: Palette::light(),
         mode: Mode::Dark,
         art_theming: true,
+        art_tint: ArtTint::Palette,
         keep_theme,
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
@@ -515,6 +517,364 @@ fn achromatic_cover_neutralizes_accent() {
     let (text_l, ..) = rgba_to_oklch(derived.text);
     let (base_text_l, ..) = rgba_to_oklch(base.text);
     assert!((text_l - base_text_l).abs() < 0.02, "text drifted");
+}
+
+const EVERGREEN_DARK: [(&str, &str); 25] = [
+    ("accent", "#34c27a"),
+    ("accent_hover", "#4fd790"),
+    ("bg_control", "#17241d"),
+    ("bg_control_active", "#24372c"),
+    ("bg_control_hover", "#1d2c24"),
+    ("bg_elevated", "#132019"),
+    ("bg_header", "#0f1813"),
+    ("bg_input", "#09100c"),
+    ("bg_menu", "#15221b"),
+    ("bg_menu_hover", "#1d2d24"),
+    ("bg_menubar", "#0a110d"),
+    ("bg_panel", "#0f1813"),
+    ("bg_root", "#0a110d"),
+    ("bg_toolbar", "#0d1511"),
+    ("border", "#1d2b23"),
+    ("border_light", "#283b30"),
+    ("gridline", "#18251e"),
+    ("highlight", "#cdeedc"),
+    ("text", "#e2ebe5"),
+    ("text_bright", "#f3f8f4"),
+    ("text_dim", "#6c7d72"),
+    ("text_faint", "#4b5a50"),
+    ("text_muted", "#899a8f"),
+    ("text_on_accent", "#03130a"),
+    ("text_secondary", "#b6c5bb"),
+];
+
+const EVERGREEN_LIGHT: [(&str, &str); 25] = [
+    ("accent", "#1d8a52"),
+    ("accent_hover", "#167444"),
+    ("bg_control", "#e3ebe5"),
+    ("bg_control_active", "#cbd9cf"),
+    ("bg_control_hover", "#d8e3db"),
+    ("bg_elevated", "#ffffff"),
+    ("bg_header", "#f6f9f7"),
+    ("bg_input", "#ffffff"),
+    ("bg_menu", "#f3f7f4"),
+    ("bg_menu_hover", "#e2ebe5"),
+    ("bg_menubar", "#e9f0eb"),
+    ("bg_panel", "#f6f9f7"),
+    ("bg_root", "#e9f0eb"),
+    ("bg_toolbar", "#eef3ef"),
+    ("border", "#c8d6cc"),
+    ("border_light", "#d8e3db"),
+    ("gridline", "#dbe5de"),
+    ("highlight", "#cdeedb"),
+    ("text", "#16211a"),
+    ("text_bright", "#0a110d"),
+    ("text_dim", "#738379"),
+    ("text_faint", "#9aa89f"),
+    ("text_muted", "#5a6a60"),
+    ("text_on_accent", "#ffffff"),
+    ("text_secondary", "#38483e"),
+];
+
+fn evergreen(roles: &[(&str, &str)]) -> Palette {
+    let mut palette = Palette::default();
+    for (role, hex) in roles {
+        let role = ROLES.iter().find(|r| r.name == *role).unwrap();
+        (role.set)(&mut palette, parse_hex(hex).unwrap());
+    }
+    palette
+}
+
+fn surfaces_base() -> Base {
+    Base {
+        dark: evergreen(&EVERGREEN_DARK),
+        light: evergreen(&EVERGREEN_LIGHT),
+        art_tint: ArtTint::Surfaces,
+        ..test_base(true)
+    }
+}
+
+fn surfaces_day() -> Base {
+    Base {
+        mode: Mode::Light,
+        ..surfaces_base()
+    }
+}
+
+fn hue_gap(from: f32, to: f32) -> f32 {
+    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+fn leans(role: &Role) -> bool {
+    matches!(role.group, "surfaces" | "tints") || matches!(role.name, "border" | "border_light")
+}
+
+fn turns(role: &Role) -> bool {
+    matches!(
+        role.name,
+        "accent" | "accent_hover" | "highlight" | "text_on_accent"
+    )
+}
+
+/// Red, orange, blue, violet, yellow and magenta, then a dark, a pale and a light one.
+const COVERS: [u32; 9] = [
+    0xd03020, 0xe07818, 0x2050e0, 0x7a3cd8, 0xe0c000, 0xd020a0, 0x4a1810, 0xdca0b8, 0xf4e8a0,
+];
+
+#[test]
+fn a_surfaces_tint_keeps_the_text() {
+    for base in [surfaces_base(), surfaces_day()] {
+        let seed = Seed {
+            primary: Some(rgb(0xd03020)),
+            secondary: Some(rgb(0x2050e0)),
+            lightness: 0.4,
+            parts: Parts::default(),
+        };
+        let derived = derive(&base, Some(seed));
+
+        for role in ROLES.iter().filter(|role| !leans(role) && !turns(role)) {
+            assert_eq!(
+                to_hex((role.get)(&derived)),
+                to_hex((role.get)(base.active())),
+                "{} moved",
+                role.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_surfaces_tint_turns_the_accent_to_the_cover() {
+    for base in [surfaces_base(), surfaces_day()] {
+        for cover in COVERS.map(rgb) {
+            let (_, _, cover_h) = rgba_to_oklch(cover);
+            let derived = derive(&base, Some(dark_seed(cover)));
+
+            for role in ROLES.iter().filter(|role| turns(role)) {
+                let (_, chroma, hue) = rgba_to_oklch((role.get)(&derived));
+                // White ink on the accent has no hue to turn.
+                if chroma < 0.01 {
+                    continue;
+                }
+                assert!(
+                    hue_gap(hue, cover_h).abs() < 0.12,
+                    "{} sits {} off {}",
+                    role.name,
+                    hue_gap(hue, cover_h),
+                    to_hex(cover)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turned_accent_holds_its_contrast_floors() {
+    for base in [surfaces_base(), surfaces_day()] {
+        for cover in COVERS.map(rgb) {
+            let derived = derive(&base, Some(dark_seed(cover)));
+
+            for (name, accent) in [
+                ("accent", derived.accent),
+                ("accent_hover", derived.accent_hover),
+            ] {
+                for ground in [derived.bg_panel, derived.bg_elevated] {
+                    let ratio = contrast(accent, ground);
+                    assert!(
+                        ratio >= ACCENT_ON_GROUND,
+                        "{name} on {} is {ratio} under {}",
+                        to_hex(ground),
+                        to_hex(cover)
+                    );
+                }
+                let ink = contrast(derived.text_on_accent, accent);
+                assert!(
+                    ink >= INK_ON_ACCENT,
+                    "ink on {name} is {ink} under {}",
+                    to_hex(cover)
+                );
+            }
+
+            // The playing row washes the highlight over the panel, and the text has to hold on it.
+            let wash = mix(derived.bg_panel, derived.highlight, 0x12 as f32 / 255.0);
+            let ratio = contrast(derived.text, wash);
+            assert!(
+                ratio >= 4.5,
+                "text on the highlight is {ratio} under {}",
+                to_hex(cover)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_turned_accent_keeps_the_looks_lightness_where_it_can() {
+    let base = surfaces_base();
+    let derived = derive(&base, Some(dark_seed(rgb(0xd03020))));
+    let (look_l, look_c, _) = rgba_to_oklch(base.dark.accent);
+    let (l, c, _) = rgba_to_oklch(derived.accent);
+    assert!(
+        (l - look_l).abs() < 0.01,
+        "the accent moved off {look_l} to {l}"
+    );
+    assert!(
+        (c - look_c).abs() < 0.03,
+        "the accent's chroma went from {look_c} to {c}"
+    );
+
+    let (look_l, ..) = rgba_to_oklch(base.dark.highlight);
+    let (l, ..) = rgba_to_oklch(derived.highlight);
+    assert!(
+        (l - look_l).abs() < 0.01,
+        "the highlight moved off {look_l} to {l}"
+    );
+}
+
+#[test]
+fn a_near_grey_cover_keeps_the_looks_green() {
+    for base in [surfaces_base(), surfaces_day()] {
+        for grey in [0x808080, 0x9a8a74, 0x8a7a8e, 0x6e8290] {
+            let cover = rgb(grey);
+            let (_, chroma, _) = rgba_to_oklch(cover);
+            assert!(
+                chroma < ACCENT_COVER_CHROMA,
+                "premise: {grey:06x} is near grey"
+            );
+
+            let derived = derive(&base, Some(dark_seed(cover)));
+            for role in ROLES.iter().filter(|role| turns(role)) {
+                assert_eq!(
+                    to_hex((role.get)(&derived)),
+                    to_hex((role.get)(base.active())),
+                    "{} moved under {grey:06x}",
+                    role.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_whole_palette_tint_turns_the_accent_as_before() {
+    let seed = dark_seed(rgb(0x2050e0));
+    let whole = derive(
+        &Base {
+            art_tint: ArtTint::Palette,
+            ..surfaces_base()
+        },
+        Some(seed),
+    );
+    let look = surfaces_base().dark;
+    let (look_l, ..) = rgba_to_oklch(look.accent);
+    let (l, _, h) = rgba_to_oklch(whole.accent);
+    let (.., seed_h) = rgba_to_oklch(rgb(0x2050e0));
+    assert!((l - look_l).abs() < 0.02, "the accent's lightness moved");
+    assert!(hue_gap(h, seed_h).abs() < 0.05, "the accent missed the hue");
+}
+
+#[test]
+fn a_surfaces_tint_pulls_toward_the_cover_and_keeps_the_lightness() {
+    let base = surfaces_base();
+    for cover in [rgb(0xd03020), rgb(0x2050e0), rgb(0xe0b000), rgb(0xd020a0)] {
+        let (_, _, seed_h) = rgba_to_oklch(cover);
+        let derived = derive(&base, Some(dark_seed(cover)));
+
+        for role in ROLES.iter().filter(|role| leans(role)) {
+            let (l0, _, h0) = rgba_to_oklch((role.get)(&base.dark));
+            let (l1, c1, h1) = rgba_to_oklch((role.get)(&derived));
+
+            assert!((l1 - l0).abs() < 0.01, "{} lightness drifted", role.name);
+            // A role the look left grey has no hue of its own to turn from.
+            if rgba_to_oklch((role.get)(&base.dark)).1 > 0.01 {
+                assert!(
+                    hue_gap(h1, seed_h).abs() < hue_gap(h0, seed_h).abs(),
+                    "{} didn't turn toward the cover",
+                    role.name
+                );
+            }
+            assert!(
+                c1 < SURFACE_CHROMA_DARK + 0.01,
+                "{} took on {c1} chroma",
+                role.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_red_cover_clearly_warms_a_green_look() {
+    let base = surfaces_base();
+    let derived = derive(&base, Some(dark_seed(rgb(0xdc0a0a))));
+    assert_eq!(to_hex(base.dark.bg_panel), "#0f1813");
+    assert_eq!(to_hex(derived.bg_panel), "#1c130f");
+
+    let mut day = Palette::light();
+    day.bg_panel = parse_hex("#f6f9f7").unwrap();
+    let leaned = lean_surfaces(&day, rgb(0xdc0a0a));
+    assert_eq!(to_hex(leaned.bg_panel), "#fff6f4");
+
+    let (_, chroma, hue) = rgba_to_oklch(derived.bg_panel);
+    let (_, _, red) = rgba_to_oklch(rgb(0xdc0a0a));
+    assert!(
+        hue_gap(hue, red).abs() < 0.35,
+        "the panel sits off red by {hue}"
+    );
+    assert!(chroma > 0.015, "the panel carries only {chroma} chroma");
+}
+
+#[test]
+fn a_cover_across_the_wheel_lands_on_its_own_hue() {
+    let base = surfaces_base();
+    let (_, _, green) = rgba_to_oklch(base.dark.bg_panel);
+    let (_, _, magenta) = rgba_to_oklch(rgb(0xd020a0));
+    assert!(
+        hue_gap(green, magenta).abs() > 2.5,
+        "premise: across the wheel"
+    );
+
+    let derived = derive(&base, Some(dark_seed(rgb(0xd020a0))));
+    let (_, chroma, leaned) = rgba_to_oklch(derived.bg_panel);
+    assert!(
+        hue_gap(leaned, magenta).abs() < 0.35,
+        "the panel sits off magenta by {}",
+        hue_gap(leaned, magenta)
+    );
+    assert!(chroma > 0.01, "the panel went grey at {chroma}");
+}
+
+#[test]
+fn a_surfaces_tint_leaves_a_grey_cover_and_a_bare_one_alone() {
+    let base = surfaces_base();
+    for seed in [
+        dark_seed(rgb(0x808080)),
+        dark_seed(rgb(0x9a8a74)),
+        Seed {
+            primary: None,
+            secondary: None,
+            lightness: 0.3,
+            parts: Parts::default(),
+        },
+    ] {
+        let derived = derive(&base, Some(seed));
+        for role in ROLES {
+            assert_eq!(
+                to_hex((role.get)(&derived)),
+                to_hex((role.get)(&base.dark)),
+                "{} moved",
+                role.name
+            );
+        }
+    }
+}
+
+#[test]
+fn the_whole_palette_tint_is_still_the_default() {
+    assert_eq!(ArtTint::default(), ArtTint::Palette);
+
+    let seed = dark_seed(rgb(0xd03020));
+    let whole = derive(&test_base(false), Some(seed));
+    let (.., accent_h) = rgba_to_oklch(whole.accent);
+    let (.., seed_h) = rgba_to_oklch(rgb(0xd03020));
+    assert!((accent_h - seed_h).abs() < 0.05, "the accent kept its hue");
 }
 
 #[test]

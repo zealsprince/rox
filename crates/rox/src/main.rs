@@ -274,6 +274,7 @@ fn install_openers() {
         dock_back_home: workspace::dock_back_home,
         panel_window_closed: workspace::closed::window_closed,
         pin_item: panels::navigation::pins::pin_item,
+        quick_play: workspace::open_quick_play,
     });
 }
 
@@ -596,6 +597,7 @@ fn hook_settings() {
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());
     declared::ART_THEMING.on_change(workspace::native_menu::rebuild);
+    declared::ART_TINT.on_change(workspace::native_menu::rebuild);
     declared::CHROME_STYLE.on_change(workspace::refresh_all_windows);
     declared::CHROME_SIDE.on_change(workspace::refresh_all_windows);
     declared::TRACK_NOTIFICATIONS.on_change(|cx| {

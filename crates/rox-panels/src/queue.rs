@@ -111,6 +111,12 @@ pub struct QueueConfig {
     pub query_source: QuerySource,
     #[serde(default)]
     pub query: String,
+    #[serde(skip_serializing_if = "is_true")]
+    pub playing_row: bool,
+}
+
+fn is_true(flag: &bool) -> bool {
+    *flag
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -128,6 +134,7 @@ impl Default for QueueConfig {
             search: false,
             query_source: QuerySource::default(),
             query: String::new(),
+            playing_row: true,
         }
     }
 }
@@ -1327,6 +1334,19 @@ impl PanelSettings for QueuePanel {
                     cx,
                 ),
             )
+            .keyed(
+                "queue-playing-row",
+                &["playing", "current", "now", "top"],
+                panel::toggle(
+                    self.config.playing_row,
+                    |this: &mut Self, on, cx| {
+                        this.config.playing_row = on;
+                        this.save_config(cx);
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
         }))
     }
 
@@ -1541,7 +1561,8 @@ impl QueuePanel {
                 cx,
             ));
 
-        let root = if let Some(p) = self.playing.as_ref() {
+        let playing = self.playing.as_ref().filter(|_| self.config.playing_row);
+        let root = if let Some(p) = playing {
             let has_track = p.track_id.is_some();
             let favourite = p
                 .track_id

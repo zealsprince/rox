@@ -147,6 +147,13 @@ impl Workspace {
             MenuAction::ToggleArtTheming => {
                 declared::ART_THEMING.set(!palette::art_theming(), cx);
             }
+            MenuAction::ToggleArtTint => {
+                let next = match palette::art_tint() {
+                    palette::ArtTint::Palette => palette::ArtTint::Surfaces,
+                    palette::ArtTint::Surfaces => palette::ArtTint::Palette,
+                };
+                declared::ART_TINT.set(next, cx);
+            }
             MenuAction::TogglePostShader => {
                 crate::workspace::toggle_post_shader(cx);
                 native_menu::rebuild(cx);
@@ -1515,6 +1522,7 @@ impl Workspace {
             MenuAction::ToggleDecorations => settings::os_decorations(),
             MenuAction::ToggleQuitToTray => settings::quit_to_tray(),
             MenuAction::ToggleArtTheming => palette::art_theming(),
+            MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
             MenuAction::TogglePostShader => settings::post_shader_on(),
             _ => false,
         };

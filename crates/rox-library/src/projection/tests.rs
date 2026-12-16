@@ -287,6 +287,21 @@ fn hyphen_rows() -> Projection {
 }
 
 #[test]
+fn only_a_shared_untagged_bucket_keeps_the_placeholder() {
+    let p = hyphen_rows();
+    let row = |title: &str| {
+        (0..p.len() as u32)
+            .find(|&row| p.resolve(row).title == title)
+            .unwrap()
+    };
+
+    let bare = p.resolve(row("Bare"));
+    assert!(bare.wears_art(1), "a lone untagged track");
+    assert!(!bare.wears_art(2), "the untagged bucket");
+    assert!(p.resolve(row("Tagged")).wears_art(2));
+}
+
+#[test]
 fn absence_terms_find_the_missing_values() {
     let p = hyphen_rows();
     for query in ["-year", "-genre", "-artist", "-albumartist", "-album"] {

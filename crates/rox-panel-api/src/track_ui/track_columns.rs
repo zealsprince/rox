@@ -299,6 +299,14 @@ pub struct AlbumGroup {
     pub art: Option<Option<PathBuf>>,
 }
 
+impl AlbumGroup {
+    /// A run with no album tag keeps the placeholder over whichever loose track's art comes back
+    /// first, but a lone track has no one to misrepresent.
+    pub fn wears_art(&self) -> bool {
+        self.tracks == 1 || !self.album.is_empty()
+    }
+}
+
 pub struct GroupTrack<'a> {
     pub album: &'a str,
     pub album_artist: &'a str,
@@ -403,7 +411,8 @@ fn tile<P: 'static>(
     let path = match group.art.clone() {
         Some(path) => path,
         None => {
-            let path = (!group.album.is_empty())
+            let path = group
+                .wears_art()
                 .then(|| {
                     state
                         .library
@@ -620,4 +629,32 @@ pub fn headings_submenu<P: HeadingHost>(
         }
         submenu
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(album: &'static str, track_id: i64) -> GroupTrack<'static> {
+        GroupTrack {
+            album,
+            album_artist: "",
+            artist: "Artist",
+            year: 0,
+            genre: "",
+            codec: "",
+            bitrate_kbps: 0,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            duration_ms: 0,
+            track_id,
+        }
+    }
+
+    #[test]
+    fn only_a_run_of_loose_tracks_keeps_the_placeholder() {
+        assert!(album_group(&[track("Album", 1), track("Album", 2)]).wears_art());
+        assert!(album_group(&[track("", 1)]).wears_art());
+        assert!(!album_group(&[track("", 1), track("", 2)]).wears_art());
+    }
 }

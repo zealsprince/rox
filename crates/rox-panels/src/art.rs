@@ -903,7 +903,7 @@ impl ArtPanel {
                 let projection = library.projection()?;
                 let row = *self.view.get(cell.start)?;
 
-                if projection.resolve(row).untagged() {
+                if !projection.resolve(row).wears_art(cell.len as usize) {
                     return None;
                 }
                 Some(projection.db_id[row as usize])

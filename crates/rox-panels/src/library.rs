@@ -1216,7 +1216,7 @@ impl TrackTable {
                 .map(|(group, projection)| {
                     let v = projection.resolve(group.first);
                     match self.group_by {
-                        Kind::Album if !v.untagged() => {
+                        Kind::Album if v.wears_art(group.members.len()) => {
                             vec![projection.db_id[group.first as usize]]
                         }
                         Kind::Artist if !v.album_artist.is_empty() => {

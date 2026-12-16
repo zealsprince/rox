@@ -804,6 +804,13 @@ when the artist comes first across its lines, as every stock head has it. When t
 comes first, the two swap and the album leads (`group_head::album_leads`). Evergreen's
 lists put the album on the first line and the artist and year under it.
 
+An album's tile in the Album Grid and the Album Carousel, and its head in the library
+list, wear its first track's art. The bucket of tracks with neither an album nor an album
+artist keeps the placeholder, since its tracks share nothing, unless it holds a single
+track (`RowView::wears_art`). The album heads in the queue, history and playlists go by
+the album tag alone: a run of tracks with no album keeps the placeholder unless it's one
+track long (`AlbumGroup::wears_art`).
+
 ## Selecting the playing item
 
 The album grid, the artist grid and the library list each have Select Playing

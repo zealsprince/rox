@@ -155,6 +155,13 @@ impl RowView<'_> {
     pub fn untagged(&self) -> bool {
         self.album.is_empty() && self.album_artist.is_empty()
     }
+
+    /// Whether a group of `tracks` led by this row wears the row's art. The untagged bucket keeps
+    /// the placeholder, since its tracks share nothing, but a lone track has no one to
+    /// misrepresent.
+    pub fn wears_art(&self, tracks: usize) -> bool {
+        tracks == 1 || !self.untagged()
+    }
 }
 
 pub struct RowView<'a> {

@@ -64,7 +64,8 @@ the menu panel and on the macOS bar (`MENUS`, `bar_menus` and `menu_shows` in
 bar can't add and drop a menu by state or grey a row, so there the Panels menu stays and,
 with design mode off, holds only Composition and a row that turns design mode on
 (`gated_items`, `workspace/native_menu.rs`). An empty window keeps its own panel list in
-either state, since an empty window has nothing else to do.
+either state, since an empty window has nothing else to do. Opening one turns design
+mode on, so its buttons are there to build with (`Workspace::run`, `workspace/menubar.rs`).
 
 Below Composition the menu runs in three headed parts. Built-in Panels holds the
 catalog's groups. Add-on Panels holds Plugins and Renderers and shows only while one of

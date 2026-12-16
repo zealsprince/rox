@@ -36,7 +36,12 @@ impl Workspace {
     pub(crate) fn run(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             MenuAction::NewWindow => crate::open_workspace(cx),
-            MenuAction::EmptyWindow => crate::open_workspace_with(WorkspaceStart::Empty, cx),
+            MenuAction::EmptyWindow => {
+                crate::open_workspace_with(WorkspaceStart::Empty, cx);
+
+                // An empty window has nothing to click until design mode shows its buttons.
+                declared::DESIGN_MODE.set(true, cx);
+            }
             MenuAction::TogglePlayback => {
                 self.state
                     .player

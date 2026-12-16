@@ -112,7 +112,7 @@ impl Units {
 
             (Cut::Album, _) => p.albums.sort_key(held as u32 as usize),
 
-            (Cut::Artist, _) => p.album_artists.sort_key(held as usize),
+            (Cut::Artist | Cut::ArtistHeading, _) => p.album_artists.sort_key(held as usize),
 
             (Cut::TrackArtist, _) => p.artists.sort_key(held as usize),
 

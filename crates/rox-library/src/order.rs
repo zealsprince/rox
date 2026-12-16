@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::projection::{Projection, RowView, SortKey};
+use crate::projection::{Projection, RowView, SortKey, SymTable};
 use crate::sort::natural_cmp;
 use crate::year::Date;
 
@@ -379,6 +379,10 @@ pub enum Cut {
     Album,
     /// Tracks sharing an album artist.
     Artist,
+    /// Tracks whose album artists read the same once case, accents, spacing and
+    /// punctuation are set aside: the headings of a list grouped by artist. A unit goes by
+    /// the first of those names, as written.
+    ArtistHeading,
     /// Tracks sharing their own artist.
     TrackArtist,
     /// Tracks sharing a genre tag, taken whole.
@@ -391,13 +395,13 @@ pub enum Cut {
 }
 
 impl Cut {
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 
     pub fn kind(self) -> Kind {
         match self {
             Cut::Album => Kind::Album,
 
-            Cut::Artist | Cut::TrackArtist => Kind::Artist,
+            Cut::Artist | Cut::ArtistHeading | Cut::TrackArtist => Kind::Artist,
 
             Cut::Genre | Cut::GenreTerm => Kind::Genre,
 
@@ -414,7 +418,7 @@ impl Cut {
 
             Kind::Album => Some(Cut::Album),
 
-            Kind::Artist => Some(Cut::Artist),
+            Kind::Artist => Some(Cut::ArtistHeading),
 
             Kind::Genre => Some(Cut::Genre),
 
@@ -601,6 +605,18 @@ impl Units {
                 (order.clone(), start, key, nameless)
             }
 
+            Cut::ArtistHeading => {
+                let artists = p.album_artist_ranks();
+                let heads = artist_heads(&p.album_artists, artists);
+
+                gathered(
+                    order,
+                    |row, out| out.push(heads[p.album_artist[row] as usize] as u64),
+                    |key| rank(artists[key as usize]),
+                    last,
+                )
+            }
+
             Cut::TrackArtist => {
                 let ranks = p.artist_ranks();
 
@@ -756,7 +772,7 @@ impl Units {
         match self.cut {
             Cut::Album => &p.albums.strings[key as u32 as usize],
 
-            Cut::Artist => &p.album_artists.strings[key as usize],
+            Cut::Artist | Cut::ArtistHeading => &p.album_artists.strings[key as usize],
 
             Cut::TrackArtist => &p.artists.strings[key as usize],
 
@@ -944,7 +960,7 @@ impl Units {
         match self.cut {
             Cut::Album => Cow::Borrowed(&p.albums.lower[key as u32 as usize]),
 
-            Cut::Artist => Cow::Borrowed(&p.album_artists.lower[key as usize]),
+            Cut::Artist | Cut::ArtistHeading => Cow::Borrowed(&p.album_artists.lower[key as usize]),
 
             Cut::TrackArtist => Cow::Borrowed(&p.artists.lower[key as usize]),
 
@@ -991,7 +1007,7 @@ impl Units {
             (self.cut, key),
             (Cut::Album, SortKey::Album)
                 | (
-                    Cut::Artist | Cut::TrackArtist,
+                    Cut::Artist | Cut::ArtistHeading | Cut::TrackArtist,
                     SortKey::AlbumArtist | SortKey::Artist
                 )
                 | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
@@ -1032,7 +1048,10 @@ impl Units {
 
             (Cut::Album, SortKey::Album) => self.ranked(p.album_ranks(), |key| key as u32 as usize),
 
-            (Cut::Artist | Cut::TrackArtist, SortKey::AlbumArtist | SortKey::Artist)
+            (
+                Cut::Artist | Cut::ArtistHeading | Cut::TrackArtist,
+                SortKey::AlbumArtist | SortKey::Artist,
+            )
             | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
             | (Cut::Year, SortKey::Year)
             | (Cut::Composer, SortKey::Composer) => self
@@ -1191,6 +1210,30 @@ fn runs(order: &[u32], key: impl Fn(usize) -> u64) -> (Vec<u32>, Vec<u64>) {
 }
 
 type Gathered = (Arc<Vec<u32>>, Vec<u32>, Vec<u64>, Vec<bool>);
+
+/// The album artist each one heads under: the first in name order of those that read the
+/// same by letters and digits alone, case and accents folded. A name with neither, or
+/// none, heads itself.
+fn artist_heads(names: &SymTable, ranks: &[u32]) -> Vec<u32> {
+    let mut by_name: Vec<u32> = (0..ranks.len() as u32).collect();
+    by_name.sort_unstable_by_key(|&sym| (ranks[sym as usize], sym));
+
+    let mut heads: Vec<u32> = (0..ranks.len() as u32).collect();
+    let mut first: HashMap<String, u32> = HashMap::new();
+    for sym in by_name {
+        let key: String = names.lower[sym as usize]
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        if key.is_empty() {
+            continue;
+        }
+
+        heads[sym as usize] = *first.entry(key).or_insert(sym);
+    }
+
+    heads
+}
 
 /// Gathers the rows of `order` under every key `keys` gives each, the keys coming in the
 /// order `place` puts them. A stable sort keeps a key's rows in the order they came.

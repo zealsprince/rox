@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Image, ObjectFit,
     ScrollHandle, SharedString, Stateful, Subscription, Window, WindowHandle, div, img,
@@ -102,20 +103,30 @@ impl StatsRange {
         }
     }
 
-    /// The histogram's (since, bucket, end): All spans from the first listen.
-    fn chart(self, now: i64, first: Option<i64>) -> (i64, i64, i64) {
+    /// The histogram's bars. All spans from the first listen.
+    fn chart<Tz: TimeZone>(self, now: i64, first: Option<i64>, tz: &Tz) -> Chart {
         match self {
-            StatsRange::Week => (now - 7 * DAY, DAY / 4, now),
-            StatsRange::Month => (now - 30 * DAY, DAY, now),
-            StatsRange::Year => (now - 365 * DAY, 7 * DAY, now),
+            StatsRange::Week => local_bars(now - 7 * DAY, now, TimeDelta::hours(6), tz),
+
+            StatsRange::Month => local_bars(now - 30 * DAY, now, TimeDelta::days(1), tz),
+
+            StatsRange::Year => local_bars(now - 365 * DAY, now, TimeDelta::days(7), tz),
+
             StatsRange::All => match first {
                 Some(first) if first < now => {
-                    let span = (now - first).max(DAY);
-                    (first, (span / 48).max(DAY), now)
+                    let days = ((now - first) as u64 / DAY as u64).div_ceil(48).max(1);
+                    local_bars(first, now, TimeDelta::days(days as i64), tz)
                 }
-                _ => (now - 30 * DAY, DAY, now),
+                _ => StatsRange::Month.chart(now, None, tz),
             },
-            StatsRange::Span { since, until } => (since, ((until - since) / 24).max(60), until - 1),
+
+            StatsRange::Span { since, until } => {
+                let bucket = ((until - since) / 24).max(60);
+                let mut edges: Vec<i64> = (since..until).step_by(bucket as usize).collect();
+                edges.push(until);
+
+                Chart { edges, bucket }
+            }
         }
     }
 
@@ -212,6 +223,15 @@ pub fn open(state: AppState, cx: &mut App) {
     cx.set_global(OpenStats(handle));
 }
 
+/// Bar `i` counts the listens in `[edges[i], edges[i + 1])`, and `bucket` is the length
+/// the bars are named by. A local day can run 23 or 25 hours, so a bar's own length is
+/// its edges'.
+#[derive(Clone, Default)]
+struct Chart {
+    edges: Vec<i64>,
+    bucket: i64,
+}
+
 #[derive(Default)]
 struct StatsData {
     week: u64,
@@ -221,8 +241,7 @@ struct StatsData {
     range_total: u64,
     imported: u64,
     bars: Vec<u64>,
-    chart_since: i64,
-    bucket: i64,
+    chart: Chart,
     tracks: usize,
     heap_bytes: usize,
     artists: Vec<NamePlays>,
@@ -319,12 +338,12 @@ impl StatsWindow {
             cx,
             |this| &mut this.listened_read,
             move |conn| {
-                let chart = range.chart(now, listens::earliest(conn)?);
+                let chart = range.chart(now, listens::earliest(conn)?, &chrono::Local);
                 let ask = ListenAsk {
                     now,
                     since: range.since(now),
                     until: range.until(),
-                    chart,
+                    chart: chart.edges.clone(),
                     names: TOP_NAMES,
                     genres: TOP_GENRES,
                     recents: RECENT_ROWS,
@@ -336,11 +355,10 @@ impl StatsWindow {
         );
     }
 
-    fn land(&mut self, chart: (i64, i64, i64), stats: ListenStats, cx: &mut Context<Self>) {
+    fn land(&mut self, chart: Chart, stats: ListenStats, cx: &mut Context<Self>) {
         let library = self.state.library.read(cx);
         let recent_files = local_files(library, &stats.recents);
         let top_files = local_files(library, &stats.top_tracks);
-        let (chart_since, bucket, _) = chart;
 
         self.data = StatsData {
             week: stats.week,
@@ -350,8 +368,7 @@ impl StatsWindow {
             range_total: stats.range_total,
             imported: stats.imported,
             bars: stats.bars,
-            chart_since,
-            bucket,
+            chart,
             artists: stats.artists,
             albums: stats.albums,
             genres: stats.genres,
@@ -500,11 +517,12 @@ impl StatsWindow {
     }
 
     fn pick_bar(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.data.bars.len() {
+        let edges = &self.data.chart.edges;
+        let (Some(&began), Some(&ended)) = (edges.get(ix), edges.get(ix + 1)) else {
             return;
-        }
-        let began = self.data.chart_since + ix as i64 * self.data.bucket;
-        let range = if self.data.bucket <= DAY {
+        };
+
+        let range = if self.data.chart.bucket <= DAY {
             let Some((since, until)) = local_day(began) else {
                 return;
             };
@@ -512,7 +530,7 @@ impl StatsWindow {
         } else {
             StatsRange::Span {
                 since: began,
-                until: began + self.data.bucket,
+                until: ended,
             }
         };
         self.set_range(range, cx);
@@ -691,9 +709,9 @@ impl StatsWindow {
         let pickable = !self.range.single_day();
         let picked = self.bar_hover.index().and_then(|ix| {
             let count = *self.data.bars.get(ix)?;
-            let began = self.data.chart_since + ix as i64 * self.data.bucket;
+            let began = *self.data.chart.edges.get(ix)?;
             let ago = fmt_ago(now - began);
-            let date = if self.data.bucket < DAY {
+            let date = if self.data.chart.bucket < DAY {
                 fmt_stamp(began)
             } else {
                 fmt_date(began)
@@ -743,7 +761,7 @@ impl StatsWindow {
             );
         section(
             rox_i18n::t!("stats-section-listens-over-time"),
-            Some(bars_note(self.data.bucket, pickable)),
+            Some(bars_note(self.data.chart.bucket, pickable)),
             body,
         )
     }
@@ -997,7 +1015,7 @@ fn heap_size(bytes: usize) -> String {
 }
 
 fn fmt_stamp(unix: i64) -> String {
-    use chrono::{Datelike, Local, TimeZone, Timelike};
+    use chrono::{Datelike, Local, Timelike};
     let Some(local) = Local.timestamp_opt(unix, 0).single() else {
         return String::new();
     };
@@ -1033,18 +1051,49 @@ fn bars_note(bucket: i64, pickable: bool) -> AnyElement {
 }
 
 fn local_day(unix: i64) -> Option<(i64, i64)> {
-    use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
+    use chrono::{Days, Local};
     let date = Local.timestamp_opt(unix, 0).single()?.date_naive();
-    let midnight = |date: NaiveDate| {
-        date.and_time(NaiveTime::MIN)
-            .and_local_timezone(Local)
-            .earliest()
-            .map(|t| t.timestamp())
-    };
+    let midnight = |date: NaiveDate| local_instant(date.and_time(NaiveTime::MIN), &Local);
     Some((
         midnight(date)?,
         midnight(date.checked_add_days(Days::new(1))?)?,
     ))
+}
+
+/// Bars `step` long on the local clock, from the midnight that starts `since`'s day until
+/// one holds `now`. Stepping the wall clock keeps a day bar on midnight across a daylight
+/// saving change, where stepping seconds would slide it an hour.
+fn local_bars<Tz: TimeZone>(since: i64, now: i64, step: TimeDelta, tz: &Tz) -> Chart {
+    const MOST_BARS: usize = 400;
+
+    let bucket = step.num_seconds();
+    let Some(first) = tz.timestamp_opt(since, 0).single() else {
+        return Chart::default();
+    };
+
+    let mut at = first.date_naive().and_time(NaiveTime::MIN);
+    let mut edges = Vec::new();
+    while let Some(edge) = local_instant(at, tz) {
+        edges.push(edge);
+        if edge > now || edges.len() > MOST_BARS {
+            break;
+        }
+        at += step;
+    }
+
+    Chart { edges, bucket }
+}
+
+/// The instant a local wall-clock time names. A clock that skips past it, as some zones
+/// do at midnight on a daylight saving change, starts the day at the hour after.
+fn local_instant<Tz: TimeZone>(at: NaiveDateTime, tz: &Tz) -> Option<i64> {
+    tz.from_local_datetime(&at)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(at + TimeDelta::hours(1)))
+                .earliest()
+        })
+        .map(|t| t.timestamp())
 }
 
 fn stat_card(
@@ -1474,5 +1523,151 @@ impl Render for StatsWindow {
                 .children(self.clear_overlay(window, cx))
                 .into_any_element()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Days, FixedOffset, Timelike};
+    use rox_library::listens::Listen;
+    use rox_library::rusqlite::Connection;
+    use rox_library::store;
+
+    use super::*;
+
+    fn listens_at(times: &[i64]) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+
+        for &played_at in times {
+            let listen = Listen {
+                track_id: 0,
+                played_at,
+                title: "t".into(),
+                artist: "a".into(),
+                album: "b".into(),
+                genre: String::new(),
+                path: "/m/t.flac".into(),
+            };
+            listens::append(&conn, &listen).unwrap();
+        }
+        conn
+    }
+
+    fn local(tz: &FixedOffset, unix: i64) -> NaiveDateTime {
+        tz.timestamp_opt(unix, 0).unwrap().naive_local()
+    }
+
+    #[test]
+    fn a_daily_bar_counts_one_local_day_and_its_hours_add_up_to_it() {
+        // Five hours behind UTC, mid-afternoon.
+        let tz = FixedOffset::west_opt(5 * 3600).unwrap();
+        let now = tz
+            .with_ymd_and_hms(2026, 12, 14, 15, 0, 0)
+            .unwrap()
+            .timestamp();
+
+        // Listens a minute or two either side of each of the last ten local midnights.
+        let today = local(&tz, now).date();
+        let mut times = Vec::new();
+        for back in 0..10 {
+            let day = today.checked_sub_days(Days::new(back)).unwrap();
+            let midnight = local_instant(day.and_time(NaiveTime::MIN), &tz).unwrap();
+            times.extend([midnight - 120, midnight + 60, midnight + 120]);
+        }
+        let conn = listens_at(&times);
+
+        let chart = StatsRange::Month.chart(now, None, &tz);
+        let bars = listens::histogram(&conn, &chart.edges, i64::MAX).unwrap();
+        let own: Vec<u64> = chart
+            .edges
+            .windows(2)
+            .map(|bar| {
+                let day = local(&tz, bar[0]).date();
+                times
+                    .iter()
+                    .filter(|&&t| local(&tz, t).date() == day)
+                    .count() as u64
+            })
+            .collect();
+        assert_eq!(
+            bars, own,
+            "each bar counts the listens of its own local day"
+        );
+        assert_eq!(bars.iter().sum::<u64>(), times.len() as u64);
+
+        for (ix, &count) in bars.iter().enumerate() {
+            let (began, ended) = (chart.edges[ix], chart.edges[ix + 1]);
+            let day = local(&tz, began);
+            assert_eq!(
+                day.time(),
+                NaiveTime::MIN,
+                "bar {ix} starts on a local midnight"
+            );
+
+            // Picking the bar shows that day by the hour.
+            let hours = StatsRange::Span {
+                since: began,
+                until: ended,
+            }
+            .chart(now, None, &tz);
+            let hourly = listens::histogram(&conn, &hours.edges, ended).unwrap();
+            assert_eq!(hourly.len(), 24);
+            assert_eq!(hourly.iter().sum::<u64>(), count, "bar {ix}'s hours");
+        }
+    }
+
+    #[test]
+    fn every_range_lays_its_bars_on_the_local_clock() {
+        // Half an hour off the hour, early morning.
+        let tz = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let now = tz
+            .with_ymd_and_hms(2026, 12, 14, 3, 10, 0)
+            .unwrap()
+            .timestamp();
+        let first = now - 400 * DAY;
+
+        for range in [
+            StatsRange::Week,
+            StatsRange::Month,
+            StatsRange::Year,
+            StatsRange::All,
+        ] {
+            let chart = range.chart(now, Some(first), &tz);
+            let edges = &chart.edges;
+
+            assert!(edges.windows(2).all(|bar| bar[0] < bar[1]));
+            assert!(
+                edges[0] <= range.since(now).max(first),
+                "the bars reach back over the range"
+            );
+            assert!(
+                edges[edges.len() - 2] <= now && now < edges[edges.len() - 1],
+                "the last bar holds now"
+            );
+            if range == StatsRange::All {
+                assert!(edges.len() <= 50, "All has {} bars", edges.len() - 1);
+            }
+
+            for &edge in edges {
+                let at = local(&tz, edge);
+                let hours: &[u32] = if chart.bucket < DAY {
+                    &[0, 6, 12, 18]
+                } else {
+                    &[0]
+                };
+                assert!(
+                    at.minute() == 0 && hours.contains(&at.hour()),
+                    "{at} is a bar edge"
+                );
+            }
+        }
+
+        let fresh = StatsRange::All.chart(now, Some(now - 3600), &tz);
+        assert_eq!(
+            fresh.edges.len(),
+            2,
+            "a first listen this morning makes one day bar"
+        );
     }
 }

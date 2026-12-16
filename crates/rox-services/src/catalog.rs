@@ -186,13 +186,13 @@ pub struct ListenStats {
     pub recents: Vec<listens::TrackPlays>,
 }
 
-/// The window's own query shapes: `since`/`until` for the range, `chart` as
-/// (since, bucket, end) for the histogram, and the row limits.
+/// The window's own query shapes: `since`/`until` for the range, `chart` as the
+/// histogram's bar edges, and the row limits.
 pub struct ListenAsk {
     pub now: i64,
     pub since: i64,
     pub until: i64,
-    pub chart: (i64, i64, i64),
+    pub chart: Vec<i64>,
     pub names: usize,
     pub genres: usize,
     pub recents: usize,
@@ -203,7 +203,6 @@ pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<List
     const DAY: i64 = 86_400;
     let (since, until) = (ask.since, ask.until);
     let rollup = |by, limit| listens::rollup(conn, by, since, until, limit, ask.fold);
-    let (chart_since, bucket, chart_end) = ask.chart;
 
     Ok(ListenStats {
         week: listens::count_between(conn, ask.now - 7 * DAY, i64::MAX)?,
@@ -212,7 +211,7 @@ pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<List
         total: listens::count_between(conn, 0, i64::MAX)?,
         range_total: listens::count_between(conn, since, until)?,
         imported: listens::tally(conn)?.imported,
-        bars: listens::histogram(conn, chart_since, bucket, chart_end, until)?,
+        bars: listens::histogram(conn, &ask.chart, until)?,
         artists: rollup(listens::Rollup::Artist, ask.names)?,
         albums: rollup(listens::Rollup::Album, ask.names)?,
         genres: rollup(listens::Rollup::Genre, ask.genres)?,
@@ -1883,8 +1882,8 @@ impl Library {
             .flatten()
     }
 
-    pub fn listen_histogram(&self, since: i64, bucket: i64, end: i64, until: i64) -> Vec<u64> {
-        self.listen_query(|conn| listens::histogram(conn, since, bucket, end, until))
+    pub fn listen_histogram(&self, edges: &[i64], until: i64) -> Vec<u64> {
+        self.listen_query(|conn| listens::histogram(conn, edges, until))
     }
 
     pub fn ids_for_rollup(&self, by: listens::Rollup, name: &str, limit: usize) -> Vec<i64> {
@@ -4033,7 +4032,7 @@ mod tests {
             now,
             since: now - 30 * DAY,
             until: i64::MAX,
-            chart: (now - 30 * DAY, DAY, now),
+            chart: (0..=31).map(|day| now - 30 * DAY + day * DAY).collect(),
             names: 10,
             genres: 8,
             recents: 50,
@@ -4061,10 +4060,7 @@ mod tests {
         assert_eq!(stats.total, library.listens_since(0));
         assert_eq!(stats.range_total, library.listens_between(since, until));
         assert_eq!(stats.imported, library.listens_tally().imported);
-        assert_eq!(
-            stats.bars,
-            library.listen_histogram(now - 30 * DAY, DAY, now, until)
-        );
+        assert_eq!(stats.bars, library.listen_histogram(&ask.chart, until));
         for (got, by, limit) in [
             (&stats.artists, Rollup::Artist, 10),
             (&stats.albums, Rollup::Album, 10),

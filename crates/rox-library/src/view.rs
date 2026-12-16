@@ -979,6 +979,50 @@ mod tests {
     }
 
     #[test]
+    fn artist_headings_set_case_spacing_and_punctuation_aside() {
+        let tagged =
+            |path: &str, artist: &str| track(path, artist, path, 0, 1, 0, "flac", 900, 44100, 16);
+        let shelf = Shelf::of(projection(&[
+            tagged("/m/1.flac", "Alpha; Beta"),
+            tagged("/m/2.flac", "alpha, beta"),
+            tagged("/m/3.flac", "Alpha/Beta"),
+            tagged("/m/4.flac", "Alpha Bet"),
+            tagged("/m/5.flac", "Gamma"),
+            tagged("/m/6.flac", "GAMMA."),
+            tagged("/m/7.flac", "!!!"),
+            tagged("/m/8.flac", "?!"),
+        ]));
+
+        let artists = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Artist, 1))));
+        assert_eq!(
+            named(&shelf.laid(Kind::Artist, &artists)),
+            [
+                ("!!!", vec!["/m/7.flac"]),
+                ("?!", vec!["/m/8.flac"]),
+                ("Alpha Bet", vec!["/m/4.flac"]),
+                ("alpha, beta", vec!["/m/2.flac", "/m/3.flac", "/m/1.flac"]),
+                ("Gamma", vec!["/m/5.flac", "/m/6.flac"]),
+            ],
+            "one heading per name, called as its first spelling is written"
+        );
+        assert_eq!(
+            shelf.index.units(&shelf.p, Cut::Artist).len(),
+            8,
+            "the album artist cut keeps every spelling apart"
+        );
+
+        let mut folded = CollapseState::default();
+        folded.flip(GroupName::Name("alpha, beta".into()));
+        let keys = folded.keys(Kind::Artist, &shelf.p);
+        let collapsed: Vec<bool> = artists
+            .groups
+            .iter()
+            .map(|group| keys.collapsed(group.key))
+            .collect();
+        assert_eq!(collapsed, [false, false, false, true, false]);
+    }
+
+    #[test]
     fn a_track_with_two_composers_is_in_both_groups() {
         let shelf = Shelf::of(mixed());
         let view = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Composer, 1))));

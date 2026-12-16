@@ -105,6 +105,16 @@ rules aren't on the stack; its rename is, since the dialog saves through the sam
 The heart is its own toggle and stays off the stack. The stack is session-only and
 holds 200 steps.
 
+### Listens over time
+
+The Stats window's chart counts listens between bar edges it places itself
+(`listens::histogram`), one indexed count per bar. Edges sit on the local clock: a day
+bar runs from one local midnight to the next, a week bar is seven local days, the Week
+range's bars are quarter days from 00:00, and All steps whole days from the day of the
+first listen. The edges step the wall clock, so a day bar is 23 or 25 hours long across a
+daylight saving change and still starts at midnight. The last bar holds the present and
+ends past it. Picking a day bar opens that local day in 24 bars, which add up to it.
+
 ## The projection
 
 The read model per ADR 5, columnar rather than a vector of row structs. Every column
@@ -239,6 +249,14 @@ in their own order, each one whole under its heading, and each group's tracks ru
 tracks' order. A search or a filter narrows the tracks a group shows, and the group
 stays where the whole unit sorts. Headings fold while no search is typed. A sort by
 likeness to the playing track lists the tracks flat.
+
+Headings by artist come from their own cut, `Cut::ArtistHeading`. It gathers album
+artists whose names read the same by their letters and digits alone, case and accents
+folded, so "Alpha; Beta", "alpha, beta" and "Alpha/Beta" share one heading. The heading
+is named by the first of those in name order, spelled as its tag has it, and every track
+keeps its own spelling. A name with no letter or digit, such as "!!!", gets a heading of
+its own. `Cut::Artist` keeps every spelling apart, so an artist grid and a filter column
+list each one on its own, and a pick there filters by that spelling.
 
 ## The scan pipeline
 

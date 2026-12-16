@@ -886,31 +886,19 @@ pub fn earliest(conn: &Connection) -> rusqlite::Result<Option<i64>> {
     conn.query_row("SELECT MIN(played_at) FROM listens", [], |row| row.get(0))
 }
 
-pub fn histogram(
-    conn: &Connection,
-    since: i64,
-    bucket: i64,
-    end: i64,
-    until: i64,
-) -> rusqlite::Result<Vec<u64>> {
-    if bucket <= 0 {
-        return Ok(Vec::new());
-    }
-    let n = ((end - since) / bucket).max(0) as usize + 1;
-    let mut counts = vec![0u64; n];
-    let mut stmt = conn.prepare_cached(
-        "SELECT (played_at - ?1) / ?2 AS bucket, COUNT(*) FROM listens
-         WHERE played_at >= ?1 AND played_at < ?3 GROUP BY bucket",
-    )?;
-    let rows = stmt.query_map([since, bucket, until], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? as u64))
-    })?;
-    for row in rows {
-        let (index, count) = row?;
-        let index = (index.max(0) as usize).min(n - 1);
-        counts[index] += count;
-    }
-    Ok(counts)
+/// Listens per bar, bar `i` counting `[edges[i], edges[i + 1])` and nothing at or past
+/// `until`. The caller places the edges, so a bar can be a local calendar day of any length.
+pub fn histogram(conn: &Connection, edges: &[i64], until: i64) -> rusqlite::Result<Vec<u64>> {
+    let mut stmt = conn
+        .prepare_cached("SELECT COUNT(*) FROM listens WHERE played_at >= ?1 AND played_at < ?2")?;
+
+    edges
+        .windows(2)
+        .map(|bar| {
+            stmt.query_row([bar[0], bar[1].min(until)], |row| row.get::<_, i64>(0))
+                .map(|n| n as u64)
+        })
+        .collect()
 }
 
 pub fn ids_for_name(
@@ -1271,19 +1259,24 @@ mod tests {
 
         assert_eq!(earliest(&conn).unwrap(), Some(100));
         assert_eq!(
-            histogram(&conn, 100, 100, 400, i64::MAX).unwrap(),
+            histogram(&conn, &[100, 200, 300, 400, 500], i64::MAX).unwrap(),
             [1, 1, 1, 0],
-            "one count per bucket, empty buckets included"
+            "one count per bar, empty bars included"
         );
         assert_eq!(
-            histogram(&conn, 0, 1000, 400, i64::MAX).unwrap(),
+            histogram(&conn, &[0, 1000], i64::MAX).unwrap(),
             [3],
-            "one bucket swallows everything"
+            "one bar swallows everything"
         );
         assert_eq!(
-            histogram(&conn, 100, 100, 299, 300).unwrap(),
+            histogram(&conn, &[100, 150, 400], i64::MAX).unwrap(),
+            [1, 2],
+            "bars needn't share a length"
+        );
+        assert_eq!(
+            histogram(&conn, &[100, 200, 400], 300).unwrap(),
             [1, 1],
-            "a bounded span stops at its edge instead of folding the rest in"
+            "a bounded span stops at its edge"
         );
     }
 

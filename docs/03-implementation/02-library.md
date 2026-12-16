@@ -392,6 +392,46 @@ those ids back through the same hop. Cover cells take it too: the thumbnail cach
 on the path, so a surface resolves each newly painted row once and keeps the answer in
 a memo that lives as long as its view and clears when a new projection lands.
 
+## Linked recordings
+
+Tracks on different releases that are the same recording can be linked, and then share one
+rating, one heart, one lyrics sheet and one play count
+([ADR 40](../02-architecture/decisions/40-adr-linked-recordings.md)). A link is made three
+ways:
+
+| Way | When |
+| --- | --- |
+| Link matching recordings, on the Library settings page, off by default | When the library loads, scans or re-reads a file, local files that carry the same MusicBrainz recording id or the same ISRC are linked (`links::settle`) |
+| Link in the duplicates window | One click on a set whose copies are on different albums, never on its own |
+| Link as Same Recording in a track's menu | On two to eight selected tracks |
+
+Unlink Recording in the same menu takes a track out of its group. It's kept apart from then
+on, so the next scan doesn't link it back, and linking it by hand puts it in a group again.
+A track keeps the rating and the heart it had while linked.
+
+`track_links` holds a row per linked track with its group's number, and 0 for a track the
+user unlinked. A group's members come back original first (`links::members`): a track under
+its own artist before one under Various Artists, then the earliest year, then the row the
+library has held longest. Each kind of shared value uses the group its own way:
+
+| Shared | How |
+| --- | --- |
+| Rating | Copied to every member's row, and to its file through the rating write queue. A new group takes the first rating set, original first |
+| Heart | Copied to every member, so Favourites lists each copy. One heart in a new group hearts them all |
+| Play count, last played | Summed, or the latest, as they're read (`fold_counts`, `fold_last_played`). The listens stay on the track that played |
+| Lyrics | One sheet, read and saved under the first local member that has a sidecar or a store entry, else the original (`shared_subject`) |
+
+The metadata panel's Linked recordings field lists a track's group and marks the original.
+
+A row also keeps its track's source and path. When a rescan gives a file a new id, the link
+moves to it (`links::reattach`).
+
+A file with neither id can be looked up. Recording lookup, in the Tasks window, fingerprints
+it and asks AcoustID, one request a file. It asks only about a file that shares its title
+and artist with a track on another album, and not again after a miss. The answer goes on
+the library row and never in the file. It needs Link matching recordings on and an AcoustID
+application key on the Providers page (`rox/src/recordings_job.rs`).
+
 ## Lyrics sheets
 
 A track's sheet comes from the first home that has one: the No Lyrics mark, then a

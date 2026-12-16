@@ -1,6 +1,6 @@
 # ADR 40: Linked recordings share a rating, a heart, a sheet and a count
 
-**Status:** Proposed
+**Status:** Decided
 
 Decision: tracks the library holds on more than one release that are the same
 recording can be linked into a group. A group's members share one rating, one

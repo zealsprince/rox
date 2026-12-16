@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, Global, Task};
-use semver::Version;
+use semver::{Prerelease, Version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -720,7 +720,13 @@ pub(crate) fn runs_here(min_rox: &str, current: &str) -> Result<(), Problem> {
     let have = Version::parse(current)
         .map_err(|_| Problem::Other(format!("this build's version {current} doesn't read")))?;
 
-    if need > have {
+    // Semver puts 2.0.0-rc.1 before 2.0.0, and a candidate has to run what its release will.
+    let release = Version {
+        pre: Prerelease::EMPTY,
+        ..have.clone()
+    };
+
+    if need > release {
         return Err(Problem::TooNew { need, have });
     }
 
@@ -1258,6 +1264,17 @@ mod tests {
 
         let index = index(&[("ahead", NEW, &newer)]);
         assert!(updates_in(&index, &[installed("ahead", OLD)], CURRENT, "").is_empty());
+    }
+
+    #[test]
+    fn a_candidate_runs_what_its_release_will() {
+        assert!(runs_here("2.0.0", "2.0.0-rc.1").is_ok());
+        assert!(runs_here("1.9.0", "2.0.0-rc.1").is_ok());
+
+        for newer in ["2.0.1", "2.1.0", "3.0.0"] {
+            let e = runs_here(newer, "2.0.0-rc.1").unwrap_err().to_string();
+            assert!(e.contains(newer) && e.contains("2.0.0-rc.1"), "{e}");
+        }
     }
 
     fn offered(id: &str, sha256: &str) -> Offered {

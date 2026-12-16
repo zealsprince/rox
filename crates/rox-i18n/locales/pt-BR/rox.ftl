@@ -3805,6 +3805,7 @@ lyrics-edit-reading-kana = Escreva a leitura em hiragana ou katakana
 lyrics-edit-reading-kanji-only = Uma leitura fica sobre os kanji sozinhos, então selecione só os kanji
 lyrics-edit-reading-pick = Selecione kanji na letra, ou coloque o cursor ao lado deles, para dar uma leitura
 lyrics-edit-reading-placeholder = Como se lê, em kana
+lyrics-edit-saves-beside = Salva como { $format } em { $file }, o arquivo { $old } continua
 lyrics-edit-saves-sidecar = Salva como { $format } em { $file }
 lyrics-edit-saves-store = Salva como { $format } na pasta de letras do rox
 lyrics-edit-saves-tag = Salva como { $format } na tag de letra da faixa

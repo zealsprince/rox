@@ -401,6 +401,13 @@ it with the home it came from, and `lyrics::home` points a save back at that hom
 edit or an Apply replaces what the panel shows. A track with no sheet saves to the home
 picked on the Providers settings page, Store by default.
 
+A sidecar sheet that LRC can't carry, by the same `is_xlrc` test the parser answers, is
+written to an `.xlrc` beside the track (`sidecar_path`). The `.lrc` or `.txt` it was found
+in is left untouched, so other players keep a file they can read, and since `.xlrc` is
+read first the new file is the sheet from then on. A sheet that stays plain LRC saves back
+to the file it came from. The store and the tag take XLRC text as they take LRC, under the
+same `<hash>.lrc` name and the same tag.
+
 One parser reads LRC, enhanced LRC and [XLRC](https://github.com/Boof2015/xlrc) 0.1-draft
 (`parse_sheet`, with the XLRC grammar helpers in `lyrics/xlrc.rs`). It keeps:
 
@@ -497,8 +504,8 @@ digits of each stamp. The editor registers its own language instead: JSON's pars
 an empty query, so the sheet stays uncoloured.
 
 Over the sheet the editor shows the save's home and format: the sidecar's name from
-`sidecar_path`, which matches the `.xlrc` a new `.lrc` sidecar becomes, the store, or the
-lyrics tag.
+`sidecar_path`, the store, or the lyrics tag. When the save lands in an `.xlrc` beside an
+existing `.lrc` or `.txt`, the line says the old file stays.
 
 ## Reference
 

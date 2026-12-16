@@ -3847,6 +3847,7 @@ lyrics-edit-reading-kana = Write the reading in hiragana or katakana
 lyrics-edit-reading-kanji-only = A reading goes over kanji alone, so select just the kanji
 lyrics-edit-reading-pick = Select kanji in the lyrics, or put the cursor beside them, to give them a reading
 lyrics-edit-reading-placeholder = How it's read, in kana
+lyrics-edit-saves-beside = Saves as { $format } to { $file }, the { $old } file stays
 lyrics-edit-saves-sidecar = Saves as { $format } to { $file }
 lyrics-edit-saves-store = Saves as { $format } in rox's lyrics folder
 lyrics-edit-saves-tag = Saves as { $format } in the track's lyrics tag

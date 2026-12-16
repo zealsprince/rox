@@ -3661,6 +3661,7 @@ lyrics-edit-reading-kana = 読みはひらがなかカタカナで書いてく�
 lyrics-edit-reading-kanji-only = 読みは漢字だけに付くので、漢字だけを選んでください
 lyrics-edit-reading-pick = 読みを付けるには、歌詞の漢字を選ぶか、そのそばにカーソルを置いてください
 lyrics-edit-reading-placeholder = かなで読みを入力
+lyrics-edit-saves-beside = { $format } として { $file } に保存、{ $old } ファイルはそのまま残ります
 lyrics-edit-saves-sidecar = { $format } として { $file } に保存
 lyrics-edit-saves-store = { $format } として rox の歌詞フォルダーに保存
 lyrics-edit-saves-tag = { $format } として曲の歌詞タグに保存

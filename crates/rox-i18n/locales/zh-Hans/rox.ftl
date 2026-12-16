@@ -3660,6 +3660,7 @@ lyrics-edit-reading-kana = 请用平假名或片假名写读音
 lyrics-edit-reading-kanji-only = 读音只标在汉字上，请只选中汉字
 lyrics-edit-reading-pick = 在歌词里选中汉字，或把光标放在它们旁边，即可为其标注读音
 lyrics-edit-reading-placeholder = 用假名写出读音
+lyrics-edit-saves-beside = 以 { $format } 格式保存到 { $file }，{ $old } 文件保留
 lyrics-edit-saves-sidecar = 以 { $format } 格式保存到 { $file }
 lyrics-edit-saves-store = 以 { $format } 格式保存到 rox 的歌词文件夹
 lyrics-edit-saves-tag = 以 { $format } 格式保存到曲目的歌词标签

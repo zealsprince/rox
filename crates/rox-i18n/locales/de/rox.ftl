@@ -3787,6 +3787,7 @@ lyrics-edit-reading-kana = Schreib die Lesung in Hiragana oder Katakana
 lyrics-edit-reading-kanji-only = Eine Lesung steht nur über Kanji, markiere also nur die Kanji
 lyrics-edit-reading-pick = Markiere Kanji im Songtext oder setze den Cursor daneben, um ihnen eine Lesung zu geben
 lyrics-edit-reading-placeholder = Wie es gelesen wird, in Kana
+lyrics-edit-saves-beside = Speichert als { $format } in { $file }, die { $old }-Datei bleibt
 lyrics-edit-saves-sidecar = Speichert als { $format } in { $file }
 lyrics-edit-saves-store = Speichert als { $format } im Songtextordner von rox
 lyrics-edit-saves-tag = Speichert als { $format } im Songtext-Tag des Titels

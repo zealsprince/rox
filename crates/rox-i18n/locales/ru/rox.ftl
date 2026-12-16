@@ -3835,6 +3835,7 @@ lyrics-edit-reading-kana = Запишите чтение хираганой ил
 lyrics-edit-reading-kanji-only = Чтение ставится только над кандзи, поэтому выделите одни кандзи
 lyrics-edit-reading-pick = Выделите кандзи в тексте или поставьте курсор рядом, чтобы задать им чтение
 lyrics-edit-reading-placeholder = Как читается, каной
+lyrics-edit-saves-beside = Сохраняется как { $format } в { $file }, файл { $old } остаётся
 lyrics-edit-saves-sidecar = Сохраняется как { $format } в { $file }
 lyrics-edit-saves-store = Сохраняется как { $format } в папке текстов rox
 lyrics-edit-saves-tag = Сохраняется как { $format } в теге текста трека

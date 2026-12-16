@@ -471,13 +471,28 @@ impl LyricsEdit {
         let format = format.to_string();
 
         Some(match &self.target {
-            Source::Sidecar(file) => {
-                let file = lyrics::sidecar_path(file, &self.text(cx), self.target_exists);
+            Source::Sidecar(found) => {
+                let file = lyrics::sidecar_path(found, &self.text(cx));
                 let name = file
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| file.display().to_string());
-                rox_i18n::t!("lyrics-edit-saves-sidecar", format = format, file = name)
+                let old = found
+                    .extension()
+                    .filter(|_| self.target_exists && &file != found)
+                    .map(|ext| format!(".{}", ext.to_string_lossy()));
+
+                match old {
+                    Some(old) => rox_i18n::t!(
+                        "lyrics-edit-saves-beside",
+                        format = format,
+                        file = name,
+                        old = old
+                    ),
+                    None => {
+                        rox_i18n::t!("lyrics-edit-saves-sidecar", format = format, file = name)
+                    }
+                }
             }
             Source::Store(_) => rox_i18n::t!("lyrics-edit-saves-store", format = format),
             Source::Tag => rox_i18n::t!("lyrics-edit-saves-tag", format = format),

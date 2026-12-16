@@ -362,7 +362,7 @@ pub fn save(
                 }],
             )?;
         }
-        Source::Sidecar(file) => save_file(&sidecar_for(file, text), text, false)?,
+        Source::Sidecar(file) => save_file(&sidecar_path(file, text), text, false)?,
         Source::Store(file) => save_file(file, text, true)?,
     }
 
@@ -425,15 +425,12 @@ pub fn default_sidecar(path: &Path) -> PathBuf {
     path.with_extension("lrc")
 }
 
-fn sidecar_for(file: &Path, text: &str) -> PathBuf {
-    sidecar_path(file, text, file.exists())
-}
-
-/// A new `.lrc` sidecar whose words use XLRC is written as `.xlrc`, so other players read it
-/// as what it is. A sidecar that already `exists` keeps its name.
-pub fn sidecar_path(file: &Path, text: &str, exists: bool) -> PathBuf {
-    let new_lrc = file.extension().is_some_and(|ext| ext == "lrc") && !exists;
-    if new_lrc && parse_sheet(text).is_xlrc() {
+/// Where a sidecar save lands. A sheet LRC can't carry goes to an `.xlrc` beside the track,
+/// which rox reads ahead of `.lrc` and `.txt`. The `.lrc` or `.txt` it came from is never
+/// rewritten, so other players keep the file they could read.
+pub fn sidecar_path(file: &Path, text: &str) -> PathBuf {
+    let xlrc = file.extension().is_some_and(|ext| ext == "xlrc");
+    if !xlrc && parse_sheet(text).is_xlrc() {
         return file.with_extension("xlrc");
     }
 
@@ -1444,27 +1441,60 @@ mod tests {
         assert!(!lrc.exists());
         assert_eq!(fs::read_to_string(&xlrc).unwrap(), sheet);
 
-        // A sidecar the user already has keeps its name, whatever goes into it.
-        fs::remove_file(&xlrc).unwrap();
-        fs::write(&lrc, "[00:01.00]old").unwrap();
-        save(&subject, &Source::Sidecar(lrc.clone()), sheet, None).unwrap();
-        assert_eq!(fs::read_to_string(&lrc).unwrap(), sheet);
-        assert!(!xlrc.exists());
-
         wipe(&subject, None).unwrap();
         assert!(!lrc.exists() && !xlrc.exists());
     }
 
     #[test]
-    fn the_sidecar_name_shown_before_a_save_matches_the_one_written() {
+    fn an_xlrc_sheet_from_a_txt_sidecar_saves_beside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-xlrc-beside");
+        let subject = Subject::File(dir.join("track.flac"));
+        let txt = dir.join("track.txt");
+        let xlrc = dir.join("track.xlrc");
+        fs::write(&txt, "君は\n").unwrap();
+
+        let found = load(&subject, None).unwrap();
+        assert_eq!(found.source, Source::Sidecar(txt.clone()));
+
+        let sheet = "[00:01.00]君は\n[>en]You are\n";
+        save(&subject, &home(Some(&found), Source::Tag), sheet, None).unwrap();
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "君は\n");
+        assert_eq!(fs::read_to_string(&xlrc).unwrap(), sheet);
+
+        // The new file is the sheet from here on, and later saves go to it.
+        let found = load(&subject, None).unwrap();
+        assert_eq!(found.source, Source::Sidecar(xlrc.clone()));
+        let edited = "[00:02.00]君は\n[>en]You are\n";
+        save(&subject, &home(Some(&found), Source::Tag), edited, None).unwrap();
+        assert_eq!(fs::read_to_string(&xlrc).unwrap(), edited);
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "君は\n");
+
+        wipe(&subject, None).unwrap();
+        assert!(!txt.exists() && !xlrc.exists());
+    }
+
+    #[test]
+    fn a_sidecar_save_takes_xlrc_only_when_lrc_cannot_carry_the_sheet() {
+        let txt = Path::new("/music/track.txt");
         let lrc = Path::new("/music/track.lrc");
+        let named = Path::new("/music/track.flac.lrc");
         let xlrc = Path::new("/music/track.xlrc");
+        let plain = "[00:01.00]words";
         let sheet = "[00:01.00]君[きみ]は\n[>en]You are";
 
-        assert_eq!(sidecar_path(lrc, "[00:01.00]words", false), lrc);
-        assert_eq!(sidecar_path(lrc, sheet, false), xlrc);
-        assert_eq!(sidecar_path(lrc, sheet, true), lrc);
-        assert_eq!(sidecar_path(xlrc, "[00:01.00]words", false), xlrc);
+        assert_eq!(sidecar_path(txt, sheet), xlrc);
+        assert_eq!(sidecar_path(lrc, sheet), xlrc);
+        assert_eq!(
+            sidecar_path(named, sheet),
+            Path::new("/music/track.flac.xlrc")
+        );
+
+        assert_eq!(sidecar_path(lrc, plain), lrc);
+        assert_eq!(sidecar_path(txt, "words\nmore"), txt);
+
+        assert_eq!(sidecar_path(xlrc, sheet), xlrc);
+        assert_eq!(sidecar_path(xlrc, plain), xlrc);
     }
 
     #[test]

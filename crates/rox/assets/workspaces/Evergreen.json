@@ -750,7 +750,8 @@
                                   "stats": false,
                                   "tags": false,
                                   "top_tracks": false,
-                                  "similar": false
+                                  "similar": false,
+                                  "hide_empty": true
                                 }
                               }
                             },

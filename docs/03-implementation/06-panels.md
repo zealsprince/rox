@@ -1462,7 +1462,10 @@ A Group reads its children's size limits on every draw, and a child's redraw red
 Group, so a panel whose limits follow its content reshapes the column. A Lyrics panel with
 `hide_empty` (Fold Away Without Lyrics) asks for no height with no track or no lyrics, and
 keeps its size while lyrics load. Its cell closes to nothing, the uncapped cells take the
-room, and a heading over it goes too. A Queue with `"playing_row": false` leaves the playing
+room, and a heading over it goes too. A Biography panel with `hide_empty` (Fold Away
+Without a Biography) folds the same way with no track, no artist tag, or a lookup that
+found nothing or failed. A lookup keeps its size, and a credit or similar artist the user
+clicked to stays open with nothing found. A Queue with `"playing_row": false` leaves the playing
 track off its top, which makes it a list of what's next.
 
 Cells never shrink below their minimums. When they add up to more than the Group has, a Group

@@ -84,6 +84,14 @@ pub struct BiographyConfig {
     pub top_tracks: bool,
     pub top_tracks_count: usize,
     pub similar: bool,
+    /// With no track, no artist tag or nothing found the panel asks for no room, so a Group
+    /// closes up around it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub hide_empty: bool,
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 impl Default for BiographyConfig {
@@ -111,6 +119,7 @@ impl Default for BiographyConfig {
             top_tracks: true,
             top_tracks_count: 5,
             similar: true,
+            hide_empty: false,
         }
     }
 }
@@ -205,6 +214,7 @@ pub struct BiographyPanel {
     loaded: Option<(String, Option<Artist>)>,
     pending: Option<String>,
     error: Option<(String, SharedString)>,
+    blank: bool,
     resolved: ResolvedTrack,
     generation: u64,
     header_ix: usize,
@@ -294,6 +304,7 @@ impl BiographyPanel {
             loaded: None,
             pending: None,
             error: None,
+            blank: true,
             resolved: ResolvedTrack::default(),
             generation: 0,
             header_ix: 0,
@@ -932,6 +943,26 @@ impl PanelSettings for BiographyPanel {
                 ),
             );
 
+            let rows = rows.keyed(
+                "biography-hide-empty",
+                &[
+                    "empty",
+                    "fold",
+                    "collapse",
+                    "no biography",
+                    "not found",
+                    "room",
+                ],
+                panel::toggle(
+                    self.config.hide_empty,
+                    |this: &mut Self, on, cx| {
+                        this.config.hide_empty = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            );
+
             let rows = flag(
                 rows,
                 "biography-header-image",
@@ -1146,20 +1177,46 @@ impl Panel for BiographyPanel {
         )
     }
 
-    rox_panel_api::chrome_panel!();
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        self.config.chrome.title.clone().map(SharedString::from)
+    }
+
+    fn locked(&self, _cx: &App) -> bool {
+        self.config.chrome.locked
+    }
+
+    fn max_size(&self, cx: &App) -> gpui::Size<gpui::Pixels> {
+        let max = crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx));
+        if self.folded_away() {
+            return gpui::size(max.width, px(0.));
+        }
+        max
+    }
+
+    fn dump(&self, _cx: &App) -> rox_dock::PanelState {
+        let mut state = rox_dock::PanelState::new(self);
+        state.info = rox_dock::PanelInfo::panel(
+            serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null),
+        );
+        state
+    }
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
 
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
-        crate::panel::chrome_min_size(
+        let min = crate::panel::chrome_min_size(
             &self.config.chrome,
             gpui::size(
                 rox_dock::resizable::PANEL_MIN_SIZE,
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
-        )
+        );
+        if self.folded_away() {
+            return gpui::size(min.width, px(0.));
+        }
+        min
     }
 
     fn on_added_to(
@@ -1258,15 +1315,21 @@ impl BiographyPanel {
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let root = div().size_full().bg(palette::bg_root());
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
+            self.set_blank(true, cx);
             return root.child(quiet(rox_i18n::t!("content-no-track")));
         };
         let names = self.credits_for(&key, cx);
         let name = self.shown();
         if name.is_empty() {
+            self.set_blank(true, cx);
             return root.child(quiet(rox_i18n::t!("biography-no-artist-tag")));
         }
         self.ensure_loaded(&name, false, cx);
         let key = providers::normalize(&name);
+
+        // A name the user clicked to stays open when it has nothing, so the chips back stay
+        // in reach.
+        let chosen = self.pick != 0 || !self.trail.is_empty();
 
         let trail = self.trail.clone();
         let picker = (names.len() > 1 || !trail.is_empty()).then(|| {
@@ -1328,22 +1391,47 @@ impl BiographyPanel {
         match &self.loaded {
             Some((k, Some(artist))) if *k == key => {
                 let artist = artist.clone();
+                self.set_blank(false, cx);
                 root.child(self.sheet(&artist, &key, window, cx))
             }
-            Some((k, None)) if *k == key => root.child(quiet(rox_i18n::t!(
-                "biography-not-found",
-                name = name.clone()
-            ))),
+            Some((k, None)) if *k == key => {
+                self.set_blank(!chosen, cx);
+                root.child(quiet(rox_i18n::t!(
+                    "biography-not-found",
+                    name = name.clone()
+                )))
+            }
             _ => match &self.error {
                 Some((k, error)) if *k == key => {
-                    root.child(rox_panel_api::openers::console_notice(error.clone()))
+                    let error = error.clone();
+                    self.set_blank(!chosen, cx);
+                    root.child(rox_panel_api::openers::console_notice(error))
                 }
+                // A lookup keeps the size the last one left, so a track change doesn't open
+                // and close the panel while it runs.
                 _ => root.child(loading(rox_i18n::t!(
                     "biography-looking-up",
                     name = name.clone()
                 ))),
             },
         }
+    }
+
+    /// A change only redraws when it moves the panel's size; the host reads the size on its
+    /// next draw.
+    fn set_blank(&mut self, blank: bool, cx: &mut Context<Self>) {
+        if self.blank == blank {
+            return;
+        }
+
+        self.blank = blank;
+        if self.config.hide_empty {
+            cx.notify();
+        }
+    }
+
+    fn folded_away(&self) -> bool {
+        self.config.hide_empty && self.blank
     }
 
     fn header_band(&self, ratio: f32) -> Div {
@@ -2468,7 +2556,37 @@ mod tests {
             assert_eq!(back.top_tracks, config.top_tracks, "{key}");
             assert_eq!(back.top_tracks_count, config.top_tracks_count, "{key}");
             assert_eq!(back.similar, config.similar, "{key}");
+            assert_eq!(back.hide_empty, config.hide_empty, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_saved_config_without_hide_empty_loads_with_it_off() {
+        let old = serde_json::json!({
+            "title": "About the artist",
+            "source": "playing",
+            "portrait": true,
+            "similar": false
+        });
+        let back: BiographyConfig = panel::config_from_info(&rox_dock::PanelInfo::panel(old));
+
+        assert!(!back.hide_empty);
+        assert!(!back.similar);
+        assert_eq!(back.chrome.title.as_deref(), Some("About the artist"));
+    }
+
+    #[test]
+    fn hide_empty_is_written_only_when_on() {
+        let off = serde_json::to_value(BiographyConfig::default()).unwrap();
+        assert!(off.get("hide_empty").is_none());
+
+        let on = BiographyConfig {
+            hide_empty: true,
+            ..BiographyConfig::default()
+        };
+        let info = rox_dock::PanelInfo::panel(serde_json::to_value(&on).unwrap());
+        let back: BiographyConfig = panel::config_from_info(&info);
+        assert!(back.hide_empty);
     }
 }

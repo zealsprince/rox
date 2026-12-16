@@ -1126,6 +1126,19 @@
         "post_shader": "fe90ea3848a7f4c24077a5632628a2444f3232b88355c5bc8b341deb5f5c481a",
         "primary_layout": "2675e8eca4303b9ebe172aa91e98047b51b9b97be82782139b160ea7c3c0dd96"
       }
+    },
+    {
+      "print": "ddec95b768d05a0c6cb5a74e4d743f5e9c437f3234c9d538c59e9c69e2385bc8",
+      "layouts": [
+        [
+          "Evergreen",
+          "3721ac7a843685e9f49b34080ea3530ff2ef8537969f5b3ca483ab50e493d2f8"
+        ],
+        [
+          "Evergreen Mini",
+          "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
+        ]
+      ]
     }
   ],
   "Foobar": [

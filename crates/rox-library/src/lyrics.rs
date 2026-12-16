@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use crate::writer::{self, Change, Field, WriteError};
 
-const SIDECAR_EXTS: [&str; 2] = ["lrc", "txt"];
+mod xlrc;
+
+/// In the order a load tries them, so an `.xlrc` beside an `.lrc` wins.
+const SIDECAR_EXTS: [&str; 3] = ["xlrc", "lrc", "txt"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -68,12 +71,101 @@ pub struct Word {
     pub range: Range<usize>,
 }
 
+/// A reading set over `range` of its line's text: furigana over a run of kanji.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ruby {
+    pub range: Range<usize>,
+    pub reading: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Translation {
+    pub lang: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Line {
     pub at: Option<f64>,
     pub text: String,
     pub words: Vec<Word>,
     pub end: Option<f64>,
+    pub voice: Option<String>,
+    pub ruby: Vec<Ruby>,
+    pub translations: Vec<Translation>,
+}
+
+impl Line {
+    pub fn translation(&self, lang: &str) -> Option<&Translation> {
+        self.translations.iter().find(|t| t.lang == lang)
+    }
+}
+
+/// The sheet's header tags. Only `offset` changes how the sheet plays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub length: Option<String>,
+    pub by: Option<String>,
+    pub offset_ms: Option<f64>,
+    pub lang: Option<String>,
+    pub langs: Vec<String>,
+    pub version: Option<String>,
+    pub other: Vec<(String, String)>,
+}
+
+/// What the parser stepped over. A sheet with warnings still plays whatever it could read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Warning {
+    MalformedOffset,
+    OrphanTranslation,
+    MalformedTranslation,
+    TranslationVoice,
+    MalformedTimestamp,
+    MalformedWordTimestamp,
+    MalformedFurigana,
+    EmptyVoice,
+    UnrecognizedLine,
+}
+
+impl Warning {
+    /// The reference parser's code for the same warning.
+    pub fn code(self) -> &'static str {
+        match self {
+            Warning::MalformedOffset => "malformed-offset",
+            Warning::OrphanTranslation => "orphan-translation",
+            Warning::MalformedTranslation => "malformed-translation",
+            Warning::TranslationVoice => "translation-voice",
+            Warning::MalformedTimestamp => "malformed-timestamp",
+            Warning::MalformedWordTimestamp => "malformed-word-timestamp",
+            Warning::MalformedFurigana => "malformed-furigana",
+            Warning::EmptyVoice => "empty-voice",
+            Warning::UnrecognizedLine => "unrecognized-line",
+        }
+    }
+}
+
+/// A parsed sheet. `warnings` pairs each with its 1-based row in the text.
+#[derive(Clone, Debug, Default)]
+pub struct Sheet {
+    pub lines: Vec<Line>,
+    pub synced: bool,
+    pub meta: Meta,
+    pub warnings: Vec<(usize, Warning)>,
+}
+
+impl Sheet {
+    /// Whether the sheet uses anything LRC can't carry.
+    pub fn is_xlrc(&self) -> bool {
+        let meta = &self.meta;
+        let lines = self.lines.iter().any(|line| {
+            line.voice.is_some() || !line.ruby.is_empty() || !line.translations.is_empty()
+        });
+
+        lines || meta.lang.is_some() || !meta.langs.is_empty() || meta.version.is_some()
+    }
 }
 
 pub struct Lyrics {
@@ -81,6 +173,47 @@ pub struct Lyrics {
     pub text: String,
     pub lines: Vec<Line>,
     pub synced: bool,
+    pub meta: Meta,
+}
+
+impl Lyrics {
+    pub fn from_text(text: String, source: Source) -> Lyrics {
+        let sheet = parse_sheet(&text);
+        Lyrics {
+            source,
+            text,
+            lines: sheet.lines,
+            synced: sheet.synced,
+            meta: sheet.meta,
+        }
+    }
+
+    /// Every translation language the sheet carries, in the order its `langs` header lists
+    /// them and then as they first appear.
+    pub fn languages(&self) -> Vec<String> {
+        let mut found: Vec<&str> = Vec::new();
+        for line in &self.lines {
+            for translation in &line.translations {
+                if !found.contains(&translation.lang.as_str()) {
+                    found.push(&translation.lang);
+                }
+            }
+        }
+
+        let mut ordered: Vec<String> = self
+            .meta
+            .langs
+            .iter()
+            .filter(|lang| found.contains(&lang.as_str()))
+            .cloned()
+            .collect();
+        for lang in found {
+            if !ordered.iter().any(|known| known == lang) {
+                ordered.push(lang.to_string());
+            }
+        }
+        ordered
+    }
 }
 
 pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
@@ -96,7 +229,7 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
             if let Ok(text) = fs::read_to_string(&side)
                 && !text.trim().is_empty()
             {
-                return Some(build(text, Source::Sidecar(side)));
+                return Some(Lyrics::from_text(text, Source::Sidecar(side)));
             }
         }
     }
@@ -105,10 +238,10 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
         if let Ok(text) = fs::read_to_string(&file)
             && !text.trim().is_empty()
         {
-            return Some(build(text, Source::Store(file)));
+            return Some(Lyrics::from_text(text, Source::Store(file)));
         }
     }
-    Some(build(tag_lyrics(subject.file()?)?, Source::Tag))
+    Some(Lyrics::from_text(tag_lyrics(subject.file()?)?, Source::Tag))
 }
 
 pub fn has_sheet_file(subject: &Subject, store_dir: Option<&Path>) -> bool {
@@ -207,7 +340,7 @@ pub fn save(
                 }],
             )?;
         }
-        Source::Sidecar(file) => save_file(file, text, false)?,
+        Source::Sidecar(file) => save_file(&sidecar_for(file, text), text, false)?,
         Source::Store(file) => save_file(file, text, true)?,
     }
 
@@ -215,6 +348,12 @@ pub fn save(
         set_marked_none(subject, dir, text.trim().is_empty())?;
     }
     Ok(())
+}
+
+/// Where a save lands: over the sheet a load found, since a save into any other home sits
+/// under that sheet and never shows. With no sheet, the home the user chose.
+pub fn home(found: Option<&Lyrics>, chosen: Source) -> Source {
+    found.map_or(chosen, |sheet| sheet.source.clone())
 }
 
 pub fn marked_none(subject: &Subject, store_dir: Option<&Path>) -> bool {
@@ -262,6 +401,17 @@ fn store_entry(dir: &Path, subject: &Subject, ext: &str) -> PathBuf {
 
 pub fn default_sidecar(path: &Path) -> PathBuf {
     path.with_extension("lrc")
+}
+
+/// A new `.lrc` sidecar whose words use XLRC is written as `.xlrc`, so other players read it
+/// as what it is. A sidecar that already exists keeps its name.
+fn sidecar_for(file: &Path, text: &str) -> PathBuf {
+    let new_lrc = file.extension().is_some_and(|ext| ext == "lrc") && !file.exists();
+    if new_lrc && parse_sheet(text).is_xlrc() {
+        return file.with_extension("xlrc");
+    }
+
+    file.to_path_buf()
 }
 
 pub fn format_stamp(secs: f64) -> String {
@@ -315,13 +465,16 @@ pub fn shift_stamps(text: &str, delta: f64) -> String {
 }
 
 pub fn stamp_rows(text: &str) -> Vec<(usize, f64)> {
-    let offset = text.lines().find_map(offset_tag).unwrap_or(0.0) / 1000.0;
+    let offset = parse_meta(text).0.offset_ms.unwrap_or(0.0) / 1000.0;
     let mut rows: Vec<(usize, f64)> = text
         .lines()
         .enumerate()
         .flat_map(|(row, raw)| {
-            scan_times(raw)
-                .0
+            let times = match scan_head(raw) {
+                Head::Timed { times, .. } => times,
+                Head::Untimed | Head::Malformed => Vec::new(),
+            };
+            times
                 .into_iter()
                 .map(move |at| (row, (at - offset).max(0.0)))
         })
@@ -351,16 +504,6 @@ pub fn strip_leading_stamps(line: &str) -> &str {
     }
 }
 
-fn build(text: String, source: Source) -> Lyrics {
-    let (lines, synced) = parse(&text);
-    Lyrics {
-        source,
-        text,
-        lines,
-        synced,
-    }
-}
-
 pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(SIDECAR_EXTS.len() * 2);
     for ext in SIDECAR_EXTS {
@@ -374,36 +517,111 @@ pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {
 }
 
 pub fn parse(text: &str) -> (Vec<Line>, bool) {
-    let offset = text.lines().find_map(offset_tag).unwrap_or(0.0) / 1000.0;
+    let sheet = parse_sheet(text);
+    (sheet.lines, sheet.synced)
+}
 
-    let mut timed = Vec::new();
-    for raw in text.lines() {
-        let (times, body) = scan_times(raw);
-        let (body, words, end) = scan_words(&body);
+/// One parser for LRC and XLRC, since XLRC's base layer is LRC. A sheet with no timed line
+/// falls back to plain text, one line per row.
+pub fn parse_sheet(text: &str) -> Sheet {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (meta, mut warnings) = parse_meta(text);
+    let offset = meta.offset_ms.unwrap_or(0.0) / 1000.0;
 
+    let mut timed: Vec<Line> = Vec::new();
+    // The lines the last timed row made, which the translation rows under it attach to.
+    let mut parent = 0..0;
+
+    for (ix, raw) in text.lines().enumerate() {
+        let row = ix + 1;
+        let line = raw.trim_end();
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        if let Some(found) = xlrc::translation(line) {
+            match found {
+                Ok(_) if parent.is_empty() => warnings.push((row, Warning::OrphanTranslation)),
+
+                Ok((translation, voice)) => {
+                    warnings.extend(voice.map(|w| (row, w)));
+                    for lyric in &mut timed[parent.clone()] {
+                        lyric.translations.push(translation.clone());
+                    }
+                }
+
+                Err(warning) => {
+                    warnings.push((row, warning));
+                    parent = 0..0;
+                }
+            }
+            continue;
+        }
+
+        let (times, voice, body) = match scan_head(line) {
+            Head::Timed { times, voice, body } => (times, voice, body),
+
+            Head::Malformed => {
+                warnings.push((row, Warning::MalformedTimestamp));
+                parent = 0..0;
+                continue;
+            }
+
+            Head::Untimed => {
+                if xlrc::header(line).is_none() {
+                    warnings.push((row, Warning::UnrecognizedLine));
+                }
+                parent = 0..0;
+                continue;
+            }
+        };
+
+        let voice = match voice {
+            Some(label) if label.trim().is_empty() => {
+                warnings.push((row, Warning::EmptyVoice));
+                None
+            }
+            label => label.map(str::to_string),
+        };
+        let body = scan_body(body, row, &mut warnings);
+
+        // A repeated stamp sings the line again, so its word clock moves with it.
+        let from = timed.len();
         let first = times.first().copied();
         for at in times {
             let shift = at - first.unwrap_or(at);
             timed.push(Line {
                 at: Some((at - offset).max(0.0)),
-                text: body.clone(),
-                words: words
+                text: body.text.clone(),
+                words: body
+                    .words
                     .iter()
                     .map(|word| Word {
                         at: (word.at + shift - offset).max(0.0),
                         range: word.range.clone(),
                     })
                     .collect(),
-                end: end.map(|end| (end + shift - offset).max(0.0)),
+                end: body.end.map(|end| (end + shift - offset).max(0.0)),
+                voice: voice.clone(),
+                ruby: body.ruby.clone(),
+                translations: Vec::new(),
             });
         }
+        parent = from..timed.len();
     }
+    warnings.sort_by_key(|(row, _)| *row);
+
     if !timed.is_empty() {
         timed.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
-        return (timed, true);
+        return Sheet {
+            lines: timed,
+            synced: true,
+            meta,
+            warnings,
+        };
     }
 
-    let plain = text
+    let lines = text
         .lines()
         .map(|line| Line {
             at: None,
@@ -411,57 +629,163 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
             ..Line::default()
         })
         .collect();
-    (plain, false)
+    Sheet {
+        lines,
+        synced: false,
+        meta,
+        warnings,
+    }
 }
 
-fn scan_times(line: &str) -> (Vec<f64>, String) {
-    let mut rest = line;
-    let mut times = Vec::new();
-    loop {
-        let trimmed = rest.trim_start();
-        let Some(inner_end) = trimmed.strip_prefix('[').and_then(|r| r.find(']')) else {
-            rest = trimmed;
-            break;
+/// Header tags anywhere in the sheet, so an `[offset:]` below the first line still shifts
+/// every stamp.
+fn parse_meta(text: &str) -> (Meta, Vec<(usize, Warning)>) {
+    let mut meta = Meta::default();
+    let mut warnings = Vec::new();
+    for (ix, line) in text.lines().enumerate() {
+        let Some((key, value)) = xlrc::header(line) else {
+            continue;
         };
-        let inner = &trimmed[1..=inner_end];
-        if let Some(secs) = parse_time(inner) {
-            times.push(secs);
+        if let Err(warning) = xlrc::apply_header(&mut meta, key, value) {
+            warnings.push((ix + 1, warning));
         }
-        rest = &trimmed[inner_end + 2..];
     }
-    (times, rest.trim_end().to_string())
+    (meta, warnings)
 }
 
-fn scan_words(body: &str) -> (String, Vec<Word>, Option<f64>) {
-    if !body.contains('<') {
-        return (body.trim_end().to_string(), Vec::new(), None);
+enum Head<'a> {
+    Timed {
+        times: Vec<f64>,
+        voice: Option<&'a str>,
+        body: &'a str,
+    },
+    Untimed,
+    Malformed,
+}
+
+/// The stamps that open a line, then an optional `[v:label]`. The first other bracket starts
+/// the body, so `[Chorus]` after a stamp stays in the words.
+fn scan_head(line: &str) -> Head<'_> {
+    let mut rest = line.trim_start();
+    let mut times = Vec::new();
+    while let Some(inner) = bracket(rest) {
+        match parse_time(inner) {
+            Some(at) => times.push(at),
+            None if looks_like_time(inner) => return Head::Malformed,
+            None => break,
+        }
+        rest = rest[inner.len() + 2..].trim_start();
+    }
+    if times.is_empty() {
+        return Head::Untimed;
     }
 
+    let voice = bracket(rest).and_then(|inner| inner.strip_prefix("v:"));
+    if let Some(label) = voice {
+        rest = rest["[v:".len() + label.len() + 1..].trim_start();
+    }
+
+    Head::Timed {
+        times,
+        voice,
+        body: rest,
+    }
+}
+
+fn bracket(text: &str) -> Option<&str> {
+    let (inner, _) = text.strip_prefix('[')?.split_once(']')?;
+    Some(inner)
+}
+
+/// Minutes and the first digit of the seconds, which is all it takes to be read as a stamp
+/// that went wrong rather than as words in brackets.
+fn looks_like_time(inner: &str) -> bool {
+    let Some((mins, secs)) = inner.trim_start().split_once(':') else {
+        return false;
+    };
+
+    !mins.is_empty()
+        && mins.bytes().all(|b| b.is_ascii_digit())
+        && secs.bytes().next().is_some_and(|b| b.is_ascii_digit())
+}
+
+struct Body {
+    text: String,
+    words: Vec<Word>,
+    ruby: Vec<Ruby>,
+    end: Option<f64>,
+}
+
+/// The words of a timed line: word stamps come out as ranges into the text, furigana as
+/// readings over its kanji. A stamp also bounds the kanji run a reading can cover, since a
+/// reading belongs to the word its stamp opens.
+fn scan_body(body: &str, row: usize, warnings: &mut Vec<(usize, Warning)>) -> Body {
     let mut text = String::with_capacity(body.len());
     let mut words: Vec<Word> = Vec::new();
+    let mut ruby: Vec<Ruby> = Vec::new();
     let mut open: Option<(f64, usize)> = None;
+    let mut floor = 0;
+    // A `<...>` that isn't a stamp warns once, however many `<` sit inside it.
+    let mut warned_to = 0;
     let mut rest = body;
 
-    while let Some(bracket) = rest.find('<') {
-        text.push_str(&rest[..bracket]);
-        let after = &rest[bracket..];
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '<' => {
+                let Some(close) = rest.find('>') else {
+                    text.push_str(rest);
+                    break;
+                };
 
-        let Some(close) = after.find('>') else {
-            text.push_str(after);
-            rest = "";
-            break;
-        };
+                if let Some(at) = parse_time(&rest[1..close]) {
+                    push_word(&mut words, open.take(), &text);
+                    open = Some((at, text.len()));
+                    floor = text.len();
+                    rest = &rest[close + 1..];
+                    continue;
+                }
 
-        match parse_time(&after[1..close]) {
-            Some(at) => {
-                push_word(&mut words, open.take(), &text);
-                open = Some((at, text.len()));
+                let here = body.len() - rest.len();
+                if here >= warned_to {
+                    warnings.push((row, Warning::MalformedWordTimestamp));
+                    warned_to = here + close;
+                }
+                text.push('<');
+                rest = &rest[1..];
             }
-            None => text.push_str(&after[..=close]),
+
+            '[' => {
+                let reading = bracket(rest);
+                let before = text.chars().next_back();
+                let follows = before.is_some_and(|b| !b.is_whitespace() && b != ']');
+
+                if let Some(reading) = reading.filter(|r| follows && xlrc::is_kana(r)) {
+                    if let Some(start) = xlrc::ruby_base(&text, floor) {
+                        ruby.push(Ruby {
+                            range: start..text.len(),
+                            reading: reading.to_string(),
+                        });
+                        floor = text.len();
+                        rest = &rest[reading.len() + 2..];
+                        continue;
+                    }
+                    if xlrc::mixed_base(&text, floor) {
+                        warnings.push((row, Warning::MalformedFurigana));
+                    }
+                } else if reading.is_some() && follows && before.is_some_and(xlrc::is_kanji) {
+                    warnings.push((row, Warning::MalformedFurigana));
+                }
+
+                text.push('[');
+                rest = &rest[1..];
+            }
+
+            _ => {
+                text.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
         }
-        rest = &after[close + 1..];
     }
-    text.push_str(rest);
 
     let end = match open {
         Some((at, start)) if text[start..].trim().is_empty() => Some(at),
@@ -470,7 +794,14 @@ fn scan_words(body: &str) -> (String, Vec<Word>, Option<f64>) {
             None
         }
     };
-    (text.trim_end().to_string(), words, end)
+    text.truncate(text.trim_end().len());
+
+    Body {
+        text,
+        words,
+        ruby,
+        end,
+    }
 }
 
 fn push_word(words: &mut Vec<Word>, open: Option<(f64, usize)>, text: &str) {
@@ -494,15 +825,6 @@ fn parse_time(inner: &str) -> Option<f64> {
     let mins: f64 = mins.trim().parse().ok()?;
     let secs: f64 = secs.trim().parse().ok()?;
     (mins >= 0.0 && (0.0..60.0).contains(&secs)).then_some(mins * 60.0 + secs)
-}
-
-fn offset_tag(line: &str) -> Option<f64> {
-    let inner = line.trim().strip_prefix('[')?.strip_suffix(']')?;
-    let (key, value) = inner.split_once(':')?;
-    key.trim()
-        .eq_ignore_ascii_case("offset")
-        .then(|| value.trim().parse().ok())
-        .flatten()
 }
 
 const REST_HOLD_SECS: f64 = 4.0;
@@ -532,6 +854,7 @@ pub fn weave_rests(raw: &Arc<Lyrics>, intro: bool, gap: bool, gap_secs: f64) -> 
         text: raw.text.clone(),
         lines,
         synced: raw.synced,
+        meta: raw.meta.clone(),
     })
 }
 
@@ -1047,5 +1370,187 @@ mod tests {
             let head = read_head(line, at, Some(14.0));
             assert!(line.text.is_char_boundary(head), "cut at {head} at {at}");
         }
+    }
+
+    #[test]
+    fn an_xlrc_sidecar_wins_over_an_lrc_beside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-xlrc-first");
+        let track = dir.join("track.flac");
+        fs::write(dir.join("track.lrc"), "[00:01.00]plain words").unwrap();
+        fs::write(
+            dir.join("track.flac.xlrc"),
+            "[00:01.00]私[わたし]\n[>en]I\n",
+        )
+        .unwrap();
+
+        let loaded = load(&Subject::File(track.clone()), None).unwrap();
+        assert_eq!(loaded.source, Source::Sidecar(dir.join("track.flac.xlrc")));
+        assert_eq!(loaded.lines[0].text, "私");
+        assert_eq!(loaded.lines[0].translations[0].text, "I");
+
+        let candidates = sidecar_candidates(&track);
+        assert_eq!(candidates[0], dir.join("track.xlrc"));
+        assert!(candidates.contains(&dir.join("track.flac.lrc")));
+        assert!(has_sheet_file(&Subject::File(track), None));
+    }
+
+    #[test]
+    fn a_new_sidecar_takes_xlrc_when_its_words_need_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-xlrc-name");
+        let subject = Subject::File(dir.join("track.flac"));
+        let lrc = dir.join("track.lrc");
+        let xlrc = dir.join("track.xlrc");
+
+        save(
+            &subject,
+            &Source::Sidecar(lrc.clone()),
+            "[00:01.00]words",
+            None,
+        )
+        .unwrap();
+        assert!(lrc.is_file() && !xlrc.exists());
+
+        fs::remove_file(&lrc).unwrap();
+        let sheet = "[00:01.00][v:A]君は\n[>en]You are\n";
+        save(&subject, &Source::Sidecar(lrc.clone()), sheet, None).unwrap();
+        assert!(!lrc.exists());
+        assert_eq!(fs::read_to_string(&xlrc).unwrap(), sheet);
+
+        // A sidecar the user already has keeps its name, whatever goes into it.
+        fs::remove_file(&xlrc).unwrap();
+        fs::write(&lrc, "[00:01.00]old").unwrap();
+        save(&subject, &Source::Sidecar(lrc.clone()), sheet, None).unwrap();
+        assert_eq!(fs::read_to_string(&lrc).unwrap(), sheet);
+        assert!(!xlrc.exists());
+
+        wipe(&subject, None).unwrap();
+        assert!(!lrc.exists() && !xlrc.exists());
+    }
+
+    #[test]
+    fn an_xlrc_sheet_comes_back_from_every_home_as_it_went_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-xlrc-round-trip");
+        let store = dir.join("store");
+        let sheet = "[ti:Duet]\n[lang:ja]\n[langs:ja,en]\n\n\
+                     [00:12.40]<00:12.40>私[わたし]<00:12.90>が<00:13.10>歌[うた]う<00:14.00>\n\
+                     [>en]I sing\n[00:15.00][v:B]僕は\n[>en]I am\n";
+
+        for (name, home) in [("tag", 0), ("sidecar", 1), ("store", 2)] {
+            let track = crate::writer::flac_file(&dir, &format!("{name}.flac"));
+            let subject = Subject::File(track.clone());
+            let target = match home {
+                0 => Source::Tag,
+                1 => Source::Sidecar(track.with_extension("xlrc")),
+                _ => Source::Store(store_file(&store, &subject)),
+            };
+
+            save(&subject, &target, sheet, Some(&store)).unwrap();
+            let loaded = load(&subject, Some(&store)).unwrap();
+            assert_eq!(loaded.source, target, "{name}");
+            assert_eq!(loaded.text.trim_end(), sheet.trim_end(), "{name}");
+            assert_eq!(loaded.meta.langs, ["ja", "en"], "{name}");
+
+            let first = &loaded.lines[0];
+            assert_eq!(first.text, "私が歌う", "{name}");
+            assert_eq!(first.words.len(), 3, "{name}");
+            assert_eq!(first.ruby.len(), 2, "{name}");
+            assert_eq!(first.end, Some(14.0), "{name}");
+            assert_eq!(loaded.lines[1].voice.as_deref(), Some("B"), "{name}");
+        }
+    }
+
+    /// A save straight into the chosen home sits under a sheet that outranks it, so the
+    /// track shows the old words. Through `home` it replaces that sheet where it is.
+    #[test]
+    fn a_save_through_home_shows_whichever_home_the_track_already_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-home");
+        let store = dir.join("store");
+        let track = crate::writer::opus_file(&dir, "track.opus");
+        let subject = Subject::File(track.clone());
+        let side = track.with_extension("lrc");
+        let stored = Source::Store(store_file(&store, &subject));
+
+        let found = load(&subject, Some(&store));
+        let target = home(found.as_ref(), Source::Sidecar(side.clone()));
+        assert_eq!(
+            target,
+            Source::Sidecar(side.clone()),
+            "no sheet: the chosen home"
+        );
+        save(&subject, &target, "[00:01.00]first", Some(&store)).unwrap();
+        assert_eq!(
+            load(&subject, Some(&store)).unwrap().text,
+            "[00:01.00]first"
+        );
+
+        save(&subject, &Source::Tag, "[00:01.00]shadowed", Some(&store)).unwrap();
+        let shown = load(&subject, Some(&store)).unwrap();
+        assert_eq!(
+            shown.text, "[00:01.00]first",
+            "the sidecar outranks the tag"
+        );
+
+        let found = load(&subject, Some(&store));
+        let target = home(found.as_ref(), Source::Tag);
+        assert_eq!(target, Source::Sidecar(side.clone()));
+        save(&subject, &target, "[00:01.00]second", Some(&store)).unwrap();
+        assert_eq!(
+            load(&subject, Some(&store)).unwrap().text,
+            "[00:01.00]second"
+        );
+
+        fs::remove_file(&side).unwrap();
+        writer::commit(
+            &track,
+            &[Change {
+                field: Field::Lyrics,
+                value: None,
+            }],
+        )
+        .unwrap();
+        let found = load(&subject, Some(&store));
+        assert!(found.is_none());
+        let target = home(found.as_ref(), stored.clone());
+        save(&subject, &target, "[00:01.00]third", Some(&store)).unwrap();
+        let shown = load(&subject, Some(&store)).unwrap();
+        assert_eq!(
+            (shown.source, shown.text.as_str()),
+            (stored, "[00:01.00]third")
+        );
+    }
+
+    #[test]
+    fn a_bracket_after_the_stamps_stays_in_the_words() {
+        let (lines, _) = parse("[00:10.00] [00:20.00] [Chorus] la\n[00:30.00][v:A] lead\n");
+        assert_eq!(lines[0].text, "[Chorus] la");
+        assert_eq!(lines[1].at, Some(20.0));
+        assert_eq!(lines[2].text, "lead");
+        assert_eq!(lines[2].voice.as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn a_translation_follows_its_line_through_the_sort() {
+        let sheet = parse_sheet("[00:20.00]second\n[>en]two\n[00:10.00]first\n[>en]one\n");
+        let read: Vec<(&str, &str)> = sheet
+            .lines
+            .iter()
+            .map(|l| (l.text.as_str(), l.translations[0].text.as_str()))
+            .collect();
+        assert_eq!(read, [("first", "one"), ("second", "two")]);
+    }
+
+    #[test]
+    fn languages_follow_the_header_then_first_use() {
+        let lyrics = Lyrics::from_text(
+            "[langs:ja,ja-Latn,en]\n[00:01.00]a\n[>en]A\n[>ko]에이\n[>ja-Latn]a\n".into(),
+            Source::Tag,
+        );
+        assert_eq!(lyrics.languages(), ["ja-Latn", "en", "ko"]);
+        assert_eq!(lyrics.lines[0].translation("ko").unwrap().text, "에이");
+        assert!(lyrics.lines[0].translation("de").is_none());
     }
 }

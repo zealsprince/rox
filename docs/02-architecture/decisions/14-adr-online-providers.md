@@ -114,3 +114,18 @@ timeouts, since the shared agent's ten seconds (`rox-net/src/providers/mod.rs:30
 is sized for a lookup and a package can run to megabytes. The background index fetch
 follows the app update check's switch and interval, and opening the Add-ons window
 fetches because the user asked.
+
+**Amended 2026-12-15: XLRC sheets, and saves over the sheet a track has.** A sheet may be
+[XLRC](https://github.com/Boof2015/xlrc) (spec 0.1-draft), an LRC superset that adds
+word timing, per-line translations, furigana and voice labels. Every LRC sheet is
+already a valid XLRC one, so rox reads both through one parser, and no home or provider
+carries a format flag. The store and the tag hold whichever text they're given. The
+sidecar candidates run `.xlrc`, `.lrc`, `.txt`, so an `.xlrc` beside an `.lrc` wins. A
+new sidecar whose text uses anything LRC can't carry is written as `.xlrc`, and an
+existing sidecar keeps its name. XLRC names no tag of its own, and its reference tooling
+reads the standard lyrics fields, so embedded XLRC lives in the same field as LRC.
+
+A save goes over the sheet the track already shows, in whatever home it was found. The
+chosen home applies only to a track with no sheet. Load order puts a sidecar over the
+store over the tag, so a save into a lower home succeeds and never shows, which is what
+the match window's Apply did with a sidecar or store sheet in place.

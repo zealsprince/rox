@@ -120,10 +120,7 @@ impl LyricsEdit {
             let subject = subject.clone();
             move |_, cx| crate::lyrics::preview(&subject, None, cx)
         });
-        let save_to = match subject.file() {
-            Some(_) => Source::Tag,
-            None => save_target(&subject),
-        };
+        let save_to = save_target(&subject);
         let now_art = state.now_art.clone();
         let this = LyricsEdit {
             state,
@@ -179,9 +176,7 @@ impl LyricsEdit {
                     return;
                 }
                 let text = read.as_ref().map(|l| l.text.clone()).unwrap_or_default();
-                if let Some(loaded) = &read {
-                    this.target = loaded.source.clone();
-                }
+                this.target = lyrics::home(read.as_ref(), this.target.clone());
                 this.input
                     .update(cx, |input, cx| input.set_value(text.clone(), window, cx));
                 this.baseline = Some(text);

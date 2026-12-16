@@ -392,6 +392,59 @@ those ids back through the same hop. Cover cells take it too: the thumbnail cach
 on the path, so a surface resolves each newly painted row once and keeps the answer in
 a memo that lives as long as its view and clears when a new projection lands.
 
+## Lyrics sheets
+
+A track's sheet comes from the first home that has one: the No Lyrics mark, then a
+sidecar (`.xlrc`, `.lrc`, `.txt` beside the file, in that order), then rox's store
+(`<hash>.lrc` in the lyrics folder), then the file's lyrics tag. `lyrics::load` returns
+it with the home it came from, and `lyrics::home` points a save back at that home, so an
+edit or an Apply replaces what the panel shows. A track with no sheet saves to the home
+picked on the Providers settings page, Store by default.
+
+One parser reads LRC, enhanced LRC and [XLRC](https://github.com/Boof2015/xlrc) 0.1-draft
+(`parse_sheet`, with the XLRC grammar helpers in `lyrics/xlrc.rs`). It keeps:
+
+| XLRC feature | Read into | Shown |
+| --- | --- | --- |
+| `[ti]`, `[ar]`, `[al]`, `[length]`, `[by]`, `[xlrc]`, unknown keys | `Meta` | Not shown |
+| `[offset:±ms]` | Applied to line and word times | Shifts every stamp |
+| `[lang]`, `[langs]` | `Meta`, and the order of `Lyrics::languages` | The Translation menu lists them |
+| `[mm:ss.xx]` lines, repeated stamps | `Line`, one per stamp, sorted by time | As before |
+| Blank timed lines | An instrumental `Line` with no text | The rest mark |
+| `<mm:ss.xx>` word stamps | `Line::words` | Fill or Build read head |
+| `[>lang]` translation rows | `Line::translations` | A smaller dim row under the line |
+| `kanji[kana]` furigana | `Line::ruby`, byte ranges into the text | Small readings over the base |
+| `[v:label]` voices | `Line::voice` | A tint per voice when two or more sing |
+
+Malformed input never stops a parse. Each problem becomes a `Warning` with the reference
+parser's code and the row it sits on, and the text around it is kept as words. The
+editor saves the text as typed, so a round trip keeps everything the file held,
+including headers rox doesn't use.
+
+Where the reference and the spec leave room, rox picks:
+
+- Headers count anywhere in the sheet, since LRC files put `[offset]` and `[ti]` lower
+  down.
+- `[offset]` takes decimals, and the first valid one wins.
+- Repeated line stamps clone the line and shift its word stamps by the same gap.
+- Whitespace may sit between leading stamps. A bracket after them that isn't a time or
+  a voice stays in the words, so `[Chorus]` shows.
+- A reading attaches to the kanji run before it, bounded by the last word stamp, so a
+  word stamp splits a compound.
+- A translation row carrying `[v:...]` drops the label with a warning, since a
+  translation follows its line's voice.
+- Translation text is trimmed, and a header or a stray row ends a translation block.
+- An untimed sheet stays plain lines: readings and translations need a timed line to
+  attach to.
+
+The panel lays a line with readings out as a row of pieces, each a reading over its
+base, so the readings ride the wrap with their text (`ruby_runs`,
+`rox-panels/src/lyrics.rs`). Plain text between readings breaks per word, or per
+character in CJK scripts. GPUI has no ruby layout, and this keeps every base on one
+baseline at the cost of kerning across a piece edge. Readings and translations each drop out
+where the panel is too short to hold a whole row with them. The one-line face shows the
+base text alone.
+
 ## Reference
 
 The service is in `crates/rox-library`: `store.rs` (schema, upsert, range reads),

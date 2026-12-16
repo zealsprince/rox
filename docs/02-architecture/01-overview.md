@@ -136,7 +136,7 @@ Each ADR records the call, the alternatives weighed, and what it costs. They're 
 | [11 - Play history](decisions/11-adr-play-history.md) | Append-only listen events in the library store | Decided; Unknown rows for unmatched scrobbles and loves added by its amendment |
 | [12 - Design tokens](decisions/12-adr-design-tokens.md) | Non-color tokens as consts beside the palette | Decided |
 | [13 - Panel theming](decisions/13-adr-panel-theming.md) | Sparse palette override per panel in config | Decided |
-| [14 - Online providers](decisions/14-adr-online-providers.md) | Per-domain provider traits for online enrichment | Decided; plugins behind the traits added by its amendment, the Add-ons fetches added with 36 |
+| [14 - Online providers](decisions/14-adr-online-providers.md) | Per-domain provider traits for online enrichment | Decided; plugins behind the traits added by its amendment, the Add-ons fetches added with 36, XLRC sheets and saves over the found sheet by its 2026-12-15 amendment |
 | [15 - Shared query](decisions/15-adr-global-filter.md) | App-wide search entity panels follow by default, opt out per view | Decided |
 | [16 - Play queue](decisions/16-adr-play-queue.md) | Mutable timeline the engine owns, playlists in the library store | Decided |
 | [17 - Queue continuation](decisions/17-adr-queue-continuation.md) | Single provider feeding the live timeline | Decided; a context bringing its own provider added by its amendment |

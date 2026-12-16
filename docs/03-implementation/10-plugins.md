@@ -826,7 +826,9 @@ UI thread, for rows with no stored thumbnail and for the track a cover panel is 
 < {"jsonrpc":"2.0","id":11,"result":{"text":"[00:00.00]A3\n[00:05.00]C4\n[00:10.00]E4","synced":true}}
 ```
 
-A track's sheet: LRC when `synced`, plain lines otherwise, or `null` for none. Sent only
+A track's sheet: LRC when `synced`, plain lines otherwise, or `null` for none. A synced
+sheet may be XLRC, which rox reads with the same parser (see
+[Lyrics sheets](02-library.md#lyrics-sheets)). Sent only
 to a plugin whose manifest declares `lyrics` and whose user switched Lyrics on for it
 (`lyrics_from`, `rox-services/src/plugins.rs`). The text has its own cap, `MAX_LYRICS`
 (256 KiB), since an enhanced sheet runs well past `MAX_STRING`; a blank one is refused,
@@ -856,8 +858,8 @@ Sheets for any track in the library, found by its tags. `params` are `TrackQuery
 fields (`rox-net/src/providers/mod.rs`), with `duration_secs` `null` when unknown. Sent
 only to a plugin whose manifest declares `providers.lyrics` and whose user switched
 Lyrics on for it, the same switch `source.lyrics` waits on (`providers_on`,
-`rox-services/src/plugins.rs`). A hit's `text` is LRC when `synced` and plain lines
-otherwise, never blank and at most `MAX_LYRICS`. `artist`, `title` and `album` take
+`rox-services/src/plugins.rs`). A hit's `text` is LRC or XLRC when `synced` and plain
+lines otherwise, never blank and at most `MAX_LYRICS`. `artist`, `title` and `album` take
 `MAX_STRING`, a list holds at most `MAX_CANDIDATES` (50), and `confidence` is optional
 and has to sit in 0 to 1 (`LyricsCandidates`, `wire.rs`). `null` or an empty list says
 none.

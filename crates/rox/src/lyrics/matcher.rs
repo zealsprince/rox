@@ -219,9 +219,11 @@ impl LyricsMatch {
                 .spawn({
                     let subject = subject.clone();
                     async move {
-                        let target = save_target(&subject);
+                        let dir = lyrics_dir();
+                        let found = lyrics::load(&subject, Some(&dir));
+                        let target = lyrics::home(found.as_ref(), save_target(&subject));
 
-                        lyrics::save(&subject, &target, &text, Some(&lyrics_dir()))
+                        lyrics::save(&subject, &target, &text, Some(&dir))
                     }
                 })
                 .await;

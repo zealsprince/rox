@@ -140,19 +140,25 @@ These all ship in the box, one click away on the welcome window or in settings:
     <td valign="top"><img src="crates/rox/assets/workspaces/Diffuse_Dark.png" alt="Diffuse" width="100%"></td>
   </tr>
   <tr>
+    <th>Evergreen</th>
     <th>Foobar</th>
-    <th>Llama (WinAmp)</th>
   </tr>
   <tr>
+    <td valign="top"><img src="crates/rox/assets/workspaces/Evergreen_Dark.png" alt="Evergreen" width="100%"></td>
     <td valign="top"><img src="crates/rox/assets/workspaces/Foobar_Light.png" alt="Foobar" width="100%"></td>
-    <td valign="top"><img src="crates/rox/assets/workspaces/Llama_Dark.png" alt="Llama" width="100%"></td>
   </tr>
   <tr>
+    <th>Llama (WinAmp)</th>
     <th>Metro</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="crates/rox/assets/workspaces/Llama_Dark.png" alt="Llama" width="100%"></td>
+    <td valign="top"><img src="crates/rox/assets/workspaces/Metro_Dark.png" alt="Metro" width="100%"></td>
+  </tr>
+  <tr>
     <th>Phosphor</th>
   </tr>
   <tr>
-    <td valign="top"><img src="crates/rox/assets/workspaces/Metro_Dark.png" alt="Metro" width="100%"></td>
     <td valign="top"><img src="crates/rox/assets/workspaces/Phosphor_Dark.png" alt="Phosphor" width="100%"></td>
   </tr>
 </table>

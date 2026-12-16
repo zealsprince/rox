@@ -41,14 +41,46 @@ pub fn root_listable(root: &Path) -> bool {
     std::fs::read_dir(root).is_ok()
 }
 
+/// An unmounted drive leaves its mount point behind, listable and empty, so a root has to hold
+/// something. Reads one entry, never the whole folder.
+pub fn root_present(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// A root that won't list, or an empty one the library still holds tracks under. A fresh empty
+/// folder is just empty.
+pub fn root_unreachable(conn: &Connection, root: &Path) -> rusqlite::Result<bool> {
+    if !root_listable(root) {
+        return Ok(true);
+    }
+
+    if root_present(root) {
+        return Ok(false);
+    }
+
+    Ok(!store::ids_under(conn, root)?.is_empty())
+}
+
 pub fn scan(
     conn: &mut Connection,
     root: &Path,
     exclude: &Exclusions,
     progress: impl Fn(usize, usize, &Path) -> bool + Sync,
 ) -> rusqlite::Result<ScanSummary> {
+    let mut summary = ScanSummary::default();
+
+    // Nothing to walk and nothing a walk could tell apart from a deleted folder, so every row
+    // under it stays as it is, cue tracks included.
+    if !root_present(root) {
+        summary.unreachable = usize::from(root_unreachable(conn, root)?);
+        return Ok(summary);
+    }
+
     let mut known = store::local_files(conn)?;
-    let stored_cues = store::cue_subs(conn)?;
+
+    // Only this root's images: another root's would read as unclaimed and lose their tracks.
+    let mut stored_cues = store::cue_subs(conn)?;
+    stored_cues.retain(|path, _| Path::new(path).starts_with(root));
     let mut walk = Walk::default();
     collect(root, root, exclude, &mut walk);
     crate::writer::sweep_clones(root, &walk.clones);
@@ -75,7 +107,6 @@ pub fn scan(
         .collect();
     let total = files.len() + claimed.len();
 
-    let mut summary = ScanSummary::default();
     let scanned = AtomicUsize::new(0);
     let cancelled = AtomicBool::new(false);
     for chunk in files.chunks(BATCH) {
@@ -156,18 +187,18 @@ pub fn scan(
         }
     }
 
-    if !summary.aborted {
+    // A root that went away during the walk reads as empty too. Never prune after an aborted
+    // walk either, which stopped short of files that are still there.
+    let present = root_present(root);
+    if !present {
+        summary.unreachable = 1;
+    } else if !summary.aborted {
         for path in stored_cues.keys() {
             if !claimed.contains_key(Path::new(path)) {
                 store::retain_subs(conn, path, &[0])?;
             }
         }
-    }
 
-    // Never prune after an aborted walk, which stopped short of files that are still there.
-    if !root_listable(root) {
-        summary.unreachable = 1;
-    } else if !summary.aborted {
         summary.removed = store::prune_missing(conn, root, &walk.audio)?;
     }
 
@@ -1197,6 +1228,90 @@ mod tests {
         assert_eq!(store::count(&conn).unwrap(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_mount_point_keeps_its_rows_and_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Media");
+        std::fs::create_dir_all(root.join("Album")).unwrap();
+        std::fs::write(root.join("Album/a.mp3"), b"not audio").unwrap();
+
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+
+        // What an unmounted drive leaves behind: the mount point, listable and empty.
+        std::fs::remove_dir_all(root.join("Album")).unwrap();
+        let s = scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+
+        assert_eq!(s.removed, 0, "an empty root reads as unmounted");
+        assert_eq!(s.unreachable, 1);
+        assert_eq!(store::count(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn an_empty_root_with_nothing_in_the_library_is_just_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Fresh");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        let s = scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+
+        assert_eq!((s.indexed, s.removed, s.unreachable), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_missing_or_empty_root_keeps_its_cue_tracks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-unmounted");
+        let root = dir.join("Media");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::rename(dir.join("disc.wav"), root.join("disc.wav")).unwrap();
+        std::fs::write(root.join("disc.cue"), SHEET).unwrap();
+        scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(store::count(&conn).unwrap(), 3);
+
+        let parked = dir.join("parked");
+        std::fs::rename(&root, &parked).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let s = scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(s.unreachable, 1);
+        assert_eq!(store::count(&conn).unwrap(), 3, "an empty root keeps them");
+
+        std::fs::remove_dir_all(&root).unwrap();
+        let s = scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(s.unreachable, 1);
+        assert_eq!(store::count(&conn).unwrap(), 3, "a missing root keeps them");
+        assert_eq!(store::cue_spans(&conn).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn scanning_one_root_leaves_another_roots_cue_tracks_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-two-roots");
+        let (a, b) = (dir.join("A"), dir.join("B"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::rename(dir.join("disc.wav"), a.join("disc.wav")).unwrap();
+        std::fs::write(a.join("disc.cue"), SHEET).unwrap();
+        std::fs::write(b.join("tone.wav"), pcm_wav(44100, 16, 2, 1)).unwrap();
+
+        scan(&mut conn, &a, &Exclusions::default(), |_, _, _| true).unwrap();
+        let ids_in_a = |conn: &Connection| {
+            let mut ids = store::ids_under(conn, &a).unwrap();
+            ids.sort_unstable();
+            ids
+        };
+        let ids = ids_in_a(&conn);
+        assert_eq!(ids.len(), 3);
+
+        scan(&mut conn, &b, &Exclusions::default(), |_, _, _| true).unwrap();
+
+        assert_eq!(ids_in_a(&conn), ids, "same rows, same ids");
+        assert_eq!(store::count(&conn).unwrap(), 4);
     }
 
     #[test]

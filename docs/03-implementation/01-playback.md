@@ -348,7 +348,24 @@ at a boundary nothing is flushed: the push loop waits until the ring has drained
 
 Failure shapes:
 
-- Unreadable or unprobeable file: log, fall forward to the next queue entry.
+- Unreadable or unprobeable local file: log it, publish a `failure::Failure` with the
+  reason (`Why`: missing, folder unreachable, permission denied, a format rox can't read,
+  damaged, or the error's own text), and fall forward to the next queue entry. The
+  workspace toasts it with the track on one line and the reason on the next.
+- A local file that's missing or unreachable under a library folder that is itself gone
+  or empty: one log line, one `Failure::Folder`, and playback stops on that track
+  instead of failing down the queue. `scanner::root_present` is the check, one
+  directory entry read on the decode thread. The engine learns the folders from
+  `StartQueue::roots` and `Cmd::SetRoots`, which the player keeps in step with the
+  library.
+- Three unreadable local files in a row stop on the third, with one `Failure::Run`
+  naming it.
+- A stop is a `Halt`. It's due from the failed open, so a crossfade that can't open the
+  next track lets the playing one finish first. Whatever is already in the ring plays
+  out, then the engine pauses with the failed track as the audible one. Play or
+  `Cmd::Retry` opens that track again, and a navigation or seek drops the stop.
+- A stream or plugin entry that won't open (`StreamState::Dropped`) is skipped with a
+  refusal, and never counts toward a run or stops the queue.
 - Corrupt packet (`DecodeError` / `IoError`): skip the packet, keep the track.
 - Any other decode error: end the track, boundary logic takes over.
 - Seek failure (unseekable source): position unchanged, error logged, playback

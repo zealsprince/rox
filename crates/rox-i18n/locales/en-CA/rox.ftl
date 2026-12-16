@@ -4936,6 +4936,25 @@ track-info-preset-rotating = Rotating
 # than this file's.
 player-stream-refused = Skipped a track: { $reason }
 
+# A local track that wouldn't play, toasted by the workspace. The headline names
+# the track or the folder and the line under it says why, so a long file name
+# never hides the reason. player-why-other is the error's own words.
+player-failed-skipped = Skipped { $track }
+player-failed-run = { $count ->
+    [one] Couldn't open { $count } track
+   *[other] Couldn't open { $count } tracks in a row
+}
+player-failed-run-last = Stopped on { $track }. { $reason }
+player-failed-folder = Can't reach { $folder }
+player-failed-folder-stopped = Stopped on { $track } until the folder is back.
+player-failed-retry = Retry
+player-why-missing = The file is missing.
+player-why-unreachable = Its folder can't be reached.
+player-why-denied = rox isn't allowed to read it.
+player-why-unsupported = rox can't read this format.
+player-why-damaged = The file is damaged.
+player-why-other = { $error }
+
 
 ## Seek panel
 

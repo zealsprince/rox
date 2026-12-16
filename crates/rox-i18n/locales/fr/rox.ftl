@@ -4925,6 +4925,21 @@ track-info-preset-rotating = Alterné
 ## Playback failures
 
 player-stream-refused = Piste ignorée : { $reason }
+player-failed-skipped = Piste ignorée : { $track }
+player-failed-run = { $count ->
+    [one] Impossible d'ouvrir { $count } piste
+   *[other] Impossible d'ouvrir { $count } pistes d'affilée
+}
+player-failed-run-last = Arrêt sur { $track }. { $reason }
+player-failed-folder = { $folder } est inaccessible
+player-failed-folder-stopped = Arrêt sur { $track } jusqu'au retour du dossier.
+player-failed-retry = Réessayer
+player-why-missing = Le fichier est introuvable.
+player-why-unreachable = Son dossier est inaccessible.
+player-why-denied = rox n'a pas le droit de le lire.
+player-why-unsupported = rox ne sait pas lire ce format.
+player-why-damaged = Le fichier est endommagé.
+player-why-other = { $error }
 
 ## Seek panel
 seek-ending = Fin

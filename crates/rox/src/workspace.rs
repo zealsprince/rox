@@ -678,6 +678,8 @@ impl Workspace {
             rox_services::sources::sync_at_launch(&library, cx);
             offer_fresh_library(&library, &player, cx);
             toast_failed_writes(&library, cx);
+            toast_play_failures(&player, cx);
+            follow_library_roots(&library, &player, cx);
 
             let thumbs = cx.new(|cx| Thumbs::new(&library, cx));
             let radio = cx.new(|cx| Radio::new(&player, &library, &thumbs, cx));

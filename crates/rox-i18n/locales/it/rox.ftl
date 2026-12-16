@@ -4898,6 +4898,21 @@ track-info-preset-rotating = A rotazione
 ## Playback failures
 
 player-stream-refused = Traccia saltata: { $reason }
+player-failed-skipped = Traccia saltata: { $track }
+player-failed-run = { $count ->
+    [one] Impossibile aprire { $count } traccia
+   *[other] Impossibile aprire { $count } tracce di fila
+}
+player-failed-run-last = Fermato su { $track }. { $reason }
+player-failed-folder = { $folder } non è raggiungibile
+player-failed-folder-stopped = Fermato su { $track } finché la cartella non torna.
+player-failed-retry = Riprova
+player-why-missing = Il file manca.
+player-why-unreachable = La sua cartella non è raggiungibile.
+player-why-denied = rox non ha il permesso di leggerlo.
+player-why-unsupported = rox non sa leggere questo formato.
+player-why-damaged = Il file è danneggiato.
+player-why-other = { $error }
 
 ## Seek panel
 seek-ending = Fine

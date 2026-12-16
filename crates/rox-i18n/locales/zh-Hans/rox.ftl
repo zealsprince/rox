@@ -4687,6 +4687,18 @@ track-info-preset-rotating = 轮播
 ## Playback failures
 
 player-stream-refused = 已跳过曲目：{ $reason }
+player-failed-skipped = 已跳过 { $track }
+player-failed-run = 连续 { $count } 首曲目无法打开
+player-failed-run-last = 已停在 { $track }。{ $reason }
+player-failed-folder = 无法访问 { $folder }
+player-failed-folder-stopped = 已停在 { $track }，等文件夹恢复后再试。
+player-failed-retry = 重试
+player-why-missing = 文件不存在。
+player-why-unreachable = 所在文件夹无法访问。
+player-why-denied = rox 没有读取它的权限。
+player-why-unsupported = rox 无法读取这种格式。
+player-why-damaged = 文件已损坏。
+player-why-other = { $error }
 
 ## Seek panel
 seek-ending = 结尾

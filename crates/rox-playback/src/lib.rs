@@ -7,6 +7,7 @@ pub mod convolver;
 pub mod download;
 pub mod engine;
 pub mod eq;
+pub mod failure;
 pub mod fingerprint;
 pub mod gain;
 pub mod growing;

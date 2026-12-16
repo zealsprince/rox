@@ -2,7 +2,7 @@
 //! encoder delay and padding as packet trims ([`count_frames`] checks it), except Opus's pre-skip.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -23,6 +23,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
+use crate::failure::{Failure, OpenError, RUN_STOPS_AT};
 use crate::gain;
 use crate::http::StationInfo;
 use crate::icy::TitleSink;
@@ -85,6 +86,10 @@ pub enum Cmd {
     SetReadAhead(ReadAhead),
     SetGainRule(gain::GainRule),
     SwapOutput(Producer<f32>),
+    /// The library's folders, so a missing file can be told from a missing drive.
+    SetRoots(Vec<PathBuf>),
+    /// Opens the track playback stopped on, if it's still stopped there.
+    Retry,
     Quit,
 }
 
@@ -172,7 +177,18 @@ enum Prefetched {
 enum LocalPlan {
     Direct,
     Ahead(Box<crate::local::Loaded>),
-    Failed(String),
+    Failed(OpenError),
+}
+
+/// Stopped on a track that wouldn't open. What was already ringed plays out first, then the
+/// track is held paused, so a play or a retry opens it again.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Halt {
+    /// By entry id: a queue edit can land before the stop is taken up. A crossfade's failed
+    /// open leaves the playing track to finish first.
+    Due(u64),
+    Draining,
+    Held,
 }
 
 /// Integer math, so consecutive spans share a frame and splice exactly.
@@ -244,6 +260,8 @@ pub struct Engine {
     marks_rev: u64,
     marks_at: Instant,
     paused_since: Option<Instant>,
+    roots: Vec<PathBuf>,
+    halt: Option<Halt>,
 }
 
 struct Fade {
@@ -273,6 +291,7 @@ pub struct StartQueue {
     pub live_buffer_secs: u32,
     pub read_ahead: ReadAhead,
     pub opener: Option<Opener>,
+    pub roots: Vec<PathBuf>,
 }
 
 impl Engine {
@@ -293,6 +312,7 @@ impl Engine {
             live_buffer_secs,
             read_ahead,
             opener,
+            roots,
         } = queue;
 
         let order = (0..queue.len())
@@ -349,6 +369,8 @@ impl Engine {
             marks_rev: 0,
             marks_at: Instant::now(),
             paused_since: None,
+            roots,
+            halt: None,
         }
     }
 
@@ -390,6 +412,11 @@ impl Engine {
                             flush_to = None;
                         } else if source.is_none() && self.hung_up.is_some() {
                             source = self.rejoin();
+                        } else if source.is_none()
+                            && self.halted()
+                            && !self.shared.playing.load(Ordering::Relaxed)
+                        {
+                            source = self.retry_halt();
                         } else {
                             let now = self.shared.playing.load(Ordering::Relaxed);
                             self.shared.playing.store(!now, Ordering::Relaxed);
@@ -453,7 +480,7 @@ impl Engine {
                     Cmd::SetLoop(mode) => {
                         self.loop_mode = mode;
 
-                        if source.is_none() {
+                        if source.is_none() && !self.halted() {
                             nav = match mode {
                                 LoopMode::One => self.id_at(self.pos),
                                 LoopMode::All => self.id_at(0),
@@ -501,7 +528,7 @@ impl Engine {
                     } => {
                         let at = self.insert(after, locators, groups, gains, spans, explicit);
 
-                        let ended = source.is_none() && self.hung_up.is_none();
+                        let ended = source.is_none() && self.hung_up.is_none() && !self.halted();
                         let played_out = ended && self.ring_drained();
                         if and_play || (ended && !(restore && played_out)) {
                             nav = at.and_then(|p| self.id_at(p));
@@ -551,6 +578,12 @@ impl Engine {
                     Cmd::SwapOutput(producer) => {
                         source = self.swap_output(producer, source.take());
                     }
+                    Cmd::SetRoots(roots) => self.roots = roots,
+                    Cmd::Retry => {
+                        if source.is_none() && self.halted() {
+                            source = self.retry_halt();
+                        }
+                    }
                     Cmd::Quit => return,
                 }
             }
@@ -567,6 +600,7 @@ impl Engine {
             if let Some(action) = flush_to {
                 if !matches!(action, FlushAction::SeekLive(_)) {
                     self.hung_up = None;
+                    self.halt = None;
                 }
                 match action {
                     FlushAction::Track { pos, back, at } => {
@@ -602,7 +636,7 @@ impl Engine {
 
             // Stale runahead already in the ring still plays: cutting the audible track mid-note would be worse.
             // Never while hung up, which would reconnect under a pause.
-            if reopen_runahead && self.hung_up.is_none() {
+            if reopen_runahead && self.hung_up.is_none() && !self.halted() {
                 let next = self.audible_pos() + 1;
                 self.pending.clear();
                 self.pending_pos = 0;
@@ -678,6 +712,8 @@ impl Engine {
                         source = if self.stop_after {
                             self.stop_pending = true;
                             None
+                        } else if matches!(self.halt, Some(Halt::Due(_))) {
+                            None
                         } else {
                             self.next_pos().and_then(|p| self.open_at(p))
                         };
@@ -686,6 +722,22 @@ impl Engine {
 
                 None if self.hung_up.is_some() => {
                     self.nap(IDLE_NAP);
+                }
+
+                None if self.halt.is_some() => {
+                    self.drop_fade();
+                    self.settle_halt();
+
+                    match self.halt {
+                        Some(Halt::Held) => self.nap(IDLE_NAP),
+                        Some(_) if self.ring_drained() => self.hold_halt(),
+                        Some(_) => {
+                            let nap = self.ring_nap(false);
+                            self.nap(nap);
+                        }
+                        // Its entry was removed: the next pass ends the queue as usual.
+                        None => {}
+                    }
                 }
 
                 None => {
@@ -770,7 +822,12 @@ impl Engine {
     }
 
     fn open_file_at(&mut self, mut p: usize) -> Option<(Source, usize, TrackInfo)> {
-        let mut unreadable = None;
+        // A fresh open decides for itself whether to stop again.
+        if matches!(self.halt, Some(Halt::Due(_))) {
+            self.halt = None;
+        }
+
+        let mut unreadable = 0;
 
         while p < self.order.len() {
             let i = self.order[p].idx;
@@ -825,26 +882,125 @@ impl Engine {
                     src.level(self.gains[i], &self.rule);
                     return Some((src, p, info));
                 }
-                Err(e) => {
-                    if streamed {
-                        self.shared.publish_stream(i, StreamState::Dropped);
+                Err(e) if streamed => {
+                    self.shared.publish_stream(i, StreamState::Dropped);
 
-                        self.shared.publish_refusal(e.clone());
-                    } else {
-                        unreadable = Some(format!("{}: {e}", self.queue[i].label()));
-                    }
+                    self.shared.publish_refusal(e.detail.clone());
 
                     log::warn!("skipping {}: {e}", self.queue[i].label());
+                    p += 1;
+                }
+
+                Err(e) => {
+                    unreadable += 1;
+                    if self.refuse_local(p, i, e, unreadable) {
+                        return None;
+                    }
+
                     p += 1;
                 }
             }
         }
 
-        if let Some(reason) = unreadable {
-            self.shared.publish_refusal(reason);
+        None
+    }
+
+    /// Says why a local track wouldn't open, and whether playback stops on it: when its library
+    /// folder is gone, every track after it would fail the same way, and a run of unreadable
+    /// tracks is likely to go on.
+    fn refuse_local(&mut self, p: usize, i: usize, e: OpenError, run: usize) -> bool {
+        let track = self.queue[i].label();
+
+        let gone = e
+            .why
+            .asks_after_the_folder()
+            .then(|| self.unreachable_root(i))
+            .flatten();
+        if let Some(root) = gone {
+            log::warn!(
+                "{} can't be reached, stopping on {track}: {e}",
+                root.display()
+            );
+            self.shared.publish_failure(Failure::Folder { root, track });
+            self.halt = self.id_at(p).map(Halt::Due);
+
+            return true;
         }
 
-        None
+        if run >= RUN_STOPS_AT {
+            log::warn!("stopping on {track} after {run} unreadable tracks in a row: {e}");
+            self.shared.publish_failure(Failure::Run {
+                count: run,
+                track,
+                why: e.why,
+            });
+            self.halt = self.id_at(p).map(Halt::Due);
+
+            return true;
+        }
+
+        log::warn!("skipping {track}: {e}");
+        self.shared
+            .publish_failure(Failure::Skipped { track, why: e.why });
+
+        false
+    }
+
+    /// The library folder holding this track, when it's missing or empty. An unmounted drive
+    /// leaves an empty mount point; a dropped one leaves nothing at all. One directory entry
+    /// read, on the decode thread.
+    fn unreachable_root(&self, i: usize) -> Option<PathBuf> {
+        let Locator::Local(path) = &self.queue[i] else {
+            return None;
+        };
+
+        let root = self
+            .roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())?;
+
+        (!rox_library::scanner::root_present(root)).then(|| root.clone())
+    }
+
+    /// Takes up a stop an open asked for, once nothing is left decoding.
+    fn settle_halt(&mut self) {
+        let Some(Halt::Due(id)) = self.halt else {
+            return;
+        };
+
+        let Some(p) = self.find(id) else {
+            self.halt = None;
+            return;
+        };
+
+        self.pos = p;
+        self.idx = self.order[p].idx;
+        self.halt = Some(Halt::Draining);
+        self.shared.ended.store(false, Ordering::Relaxed);
+    }
+
+    fn hold_halt(&mut self) {
+        self.halt = Some(Halt::Held);
+        self.shared.playing.store(false, Ordering::Relaxed);
+        self.register_segment(0.0);
+    }
+
+    fn retry_halt(&mut self) -> Option<Source> {
+        self.halt = None;
+        self.shared.playing.store(true, Ordering::Relaxed);
+        self.shared.ended.store(false, Ordering::Relaxed);
+
+        self.shared
+            .publish_opening(self.order.get(self.pos).map(|e| e.idx));
+        let source = self.open_at(self.pos);
+        self.shared.publish_opening(None);
+
+        source
+    }
+
+    fn halted(&self) -> bool {
+        matches!(self.halt, Some(Halt::Draining | Halt::Held))
     }
 
     fn local_plan(&mut self, i: usize) -> LocalPlan {
@@ -875,7 +1031,7 @@ impl Engine {
         match loaded {
             Ok(Some(loaded)) => LocalPlan::Ahead(Box::new(loaded)),
             Ok(None) => LocalPlan::Direct,
-            Err(e) => LocalPlan::Failed(e.to_string()),
+            Err(e) => LocalPlan::Failed(OpenError::io(e)),
         }
     }
 
@@ -2285,7 +2441,7 @@ impl Source {
         interrupt: Arc<AtomicBool>,
         live_buffer_secs: u32,
         opener: Option<&Opener>,
-    ) -> Result<(Source, TrackInfo, Option<StationInfo>), String> {
+    ) -> Result<(Source, TrackInfo, Option<StationInfo>), OpenError> {
         let began = Instant::now();
         let streamed = !matches!(locator, Locator::Local(_));
 
@@ -2297,7 +2453,7 @@ impl Source {
             Locator::Local(path) => {
                 let mss = match local {
                     LocalPlan::Direct => {
-                        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                        let file = std::fs::File::open(path).map_err(OpenError::io)?;
                         MediaSourceStream::new(Box::new(file), Default::default())
                     }
 
@@ -2483,7 +2639,7 @@ impl Source {
         began: Instant,
         remote: bool,
         tape: Option<Arc<Tape>>,
-    ) -> Result<(Source, TrackInfo), String> {
+    ) -> Result<(Source, TrackInfo), OpenError> {
         let probe_began = Instant::now();
         let format = guard_decode("probe", &origin, || {
             symphonia::default::get_probe().probe(
@@ -2493,7 +2649,7 @@ impl Source {
                 MetadataOptions::default(),
             )
         })?
-        .map_err(|e| format!("probe: {e}"))?;
+        .map_err(|e| OpenError::decode("probe", e))?;
 
         if remote {
             log::debug!(
@@ -2505,7 +2661,7 @@ impl Source {
 
         let track = format
             .default_track(TrackType::Audio)
-            .ok_or("no audio track")?;
+            .ok_or_else(|| OpenError::unsupported("no audio track"))?;
         let track_id = track.id;
         let time_base = track.time_base;
 
@@ -2537,7 +2693,7 @@ impl Source {
         let decoder = guard_decode("decoder setup", &origin, || {
             crate::codecs::registry().make_audio_decoder(params, &AudioDecoderOptions::default())
         })?
-        .map_err(|e| format!("decoder: {e}"))?;
+        .map_err(|e| OpenError::decode("decoder", e))?;
 
         // The span on the file's frame clock: cut after resampling, the boundary would miss by a sample or two.
         let span_frames = span.map(|s| SpanFrames {
@@ -2600,7 +2756,7 @@ impl Source {
         };
 
         if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
-            return Err(format!("seek to span start {start_secs}s failed"));
+            return Err(format!("seek to span start {start_secs}s failed").into());
         }
 
         Ok((source, info))
@@ -2932,6 +3088,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::failure::Why;
     use crate::plugin::Opened;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicU64;
@@ -4037,21 +4194,283 @@ mod tests {
         assert!(e.shared.crossfade().is_none());
     }
 
+    fn engine_under(root: &Path, locators: Vec<Locator>) -> Engine {
+        let mut e = engine_over(locators);
+        e.roots = vec![root.to_path_buf()];
+        e
+    }
+
     #[test]
-    fn a_missing_file_says_why_only_when_nothing_after_it_opens() {
-        let fx = Fixtures::new("missing-refusal");
-        let mut e = engine_over(vec![
-            local(fx.missing("gone.wav")),
-            local(fx.wav("b.wav", 1.0)),
-            local(fx.missing("also-gone.wav")),
-        ]);
+    fn a_missing_file_is_skipped_and_says_why() {
+        let fx = Fixtures::new("missing-skip");
+        let mut e = engine_under(
+            &fx.0,
+            vec![
+                local(fx.missing("gone.wav")),
+                local(fx.wav("b.wav", 1.0)),
+                local(fx.missing("also-gone.wav")),
+            ],
+        );
 
         assert!(e.open_at(0).is_some());
-        assert_eq!(e.shared.take_refusal(), None, "b.wav played over the skip");
+        assert_eq!(e.pos, 1, "b.wav played over the skip");
+        assert_eq!(e.halt, None);
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Skipped {
+                track: "gone.wav".into(),
+                why: Why::Missing,
+            })
+        );
+        assert_eq!(
+            e.shared.take_refusal(),
+            None,
+            "a stream's channel stays quiet"
+        );
 
         assert!(e.open_at(2).is_none());
-        let reason = e.shared.take_refusal().expect("a dead end says why");
-        assert!(reason.starts_with("also-gone.wav: "), "{reason}");
+        assert_eq!(e.halt, None, "one bad file at the end just ends the queue");
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Skipped {
+                track: "also-gone.wav".into(),
+                why: Why::Missing,
+            })
+        );
+    }
+
+    #[test]
+    fn a_queue_under_a_missing_root_stops_on_its_first_track() {
+        let fx = Fixtures::new("missing-root");
+        let root = fx.0.join("Media");
+        let mut e = engine_under(
+            &root,
+            (1..=4)
+                .map(|n| local(root.join(format!("Album/{n}.wav"))))
+                .collect(),
+        );
+
+        assert!(e.open_at(0).is_none());
+        assert_eq!(e.halt, Some(Halt::Due(0)), "stopped on the first track");
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Folder {
+                root: root.clone(),
+                track: "1.wav".into(),
+            }),
+            "named after the first track, so nothing after it was tried"
+        );
+        assert_eq!(e.shared.take_failure(), None);
+    }
+
+    #[test]
+    fn a_queue_under_an_empty_mount_point_stops_on_its_first_track() {
+        let fx = Fixtures::new("empty-root");
+        let root = fx.0.join("Media");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut e = engine_under(
+            &root,
+            vec![
+                local(fx.wav("before.wav", 0.25)),
+                local(root.join("Album/1.wav")),
+                local(root.join("Album/2.wav")),
+            ],
+        );
+
+        assert!(e.open_at(1).is_none());
+        assert_eq!(e.halt, Some(Halt::Due(1)));
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Folder {
+                root,
+                track: "1.wav".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn three_unreadable_tracks_in_a_row_stop_on_the_third() {
+        let fx = Fixtures::new("unreadable-run");
+        let mut e = engine_under(
+            &fx.0,
+            vec![
+                local(fx.missing("1.wav")),
+                local(fx.missing("2.wav")),
+                local(fx.missing("3.wav")),
+                local(fx.wav("4.wav", 0.25)),
+            ],
+        );
+
+        assert!(e.open_at(0).is_none(), "4.wav never opens");
+        assert_eq!(e.halt, Some(Halt::Due(2)), "stopped on the third");
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Run {
+                count: 3,
+                track: "3.wav".into(),
+                why: Why::Missing,
+            })
+        );
+    }
+
+    #[test]
+    fn two_unreadable_tracks_skip_on_to_the_next() {
+        let fx = Fixtures::new("unreadable-pair");
+        let mut e = engine_under(
+            &fx.0,
+            vec![
+                local(fx.missing("1.wav")),
+                local(fx.missing("2.wav")),
+                local(fx.wav("3.wav", 0.25)),
+            ],
+        );
+
+        assert!(e.open_at(0).is_some());
+        assert_eq!((e.pos, e.halt), (2, None));
+        assert!(matches!(
+            e.shared.take_failure(),
+            Some(Failure::Skipped { track, .. }) if track == "2.wav"
+        ));
+    }
+
+    #[test]
+    fn a_file_that_isnt_audio_says_rox_cant_read_it() {
+        let fx = Fixtures::new("not-audio");
+        let junk = fx.0.join("notes.mp3");
+        std::fs::write(&junk, b"these are liner notes, not audio").unwrap();
+        let mut e = engine_under(&fx.0, vec![local(junk), local(fx.wav("b.wav", 0.25))]);
+
+        assert!(e.open_at(0).is_some());
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Skipped {
+                track: "notes.mp3".into(),
+                why: Why::Unsupported,
+            })
+        );
+    }
+
+    #[test]
+    fn a_truncated_file_says_its_damaged() {
+        let fx = Fixtures::new("truncated");
+        let whole = std::fs::read(fx.wav("whole.wav", 0.25)).unwrap();
+        let cut = fx.0.join("cut.wav");
+        std::fs::write(&cut, &whole[..30]).unwrap();
+        let mut e = engine_under(&fx.0, vec![local(cut), local(fx.wav("b.wav", 0.25))]);
+
+        assert!(e.open_at(0).is_some());
+        assert_eq!(
+            e.shared.take_failure(),
+            Some(Failure::Skipped {
+                track: "cut.wav".into(),
+                why: Why::Damaged,
+            })
+        );
+    }
+
+    #[test]
+    fn refused_streams_skip_as_before_and_never_stop_the_queue() {
+        let fx = Fixtures::new("streams-refused");
+        let mut e = engine_under(
+            &fx.0,
+            vec![
+                plugin("a.wav"),
+                plugin("b.wav"),
+                plugin("c.wav"),
+                plugin("d.wav"),
+                local(fx.wav("e.wav", 0.25)),
+            ],
+        );
+
+        assert!(e.open_at(0).is_some(), "the local file after them opens");
+        assert_eq!((e.pos, e.halt), (4, None));
+        assert_eq!(
+            e.shared.take_refusal().as_deref(),
+            Some("plugin:test: no plugin opener")
+        );
+        assert_eq!(
+            e.shared.take_failure(),
+            None,
+            "streams aren't local failures"
+        );
+        for i in 0..4 {
+            assert_eq!(e.shared.stream_state(i), Some(StreamState::Dropped));
+        }
+    }
+
+    #[test]
+    fn a_halt_plays_out_holds_paused_and_retries_the_same_track() {
+        let fx = Fixtures::new("halt-retry");
+        let root = fx.0.join("Media");
+        let parked = fx.0.join("parked");
+        std::fs::create_dir_all(parked.join("Album")).unwrap();
+        let tone = fx.wav("tone.wav", 0.25);
+        std::fs::copy(&tone, parked.join("Album/1.wav")).unwrap();
+        std::fs::copy(&tone, parked.join("Album/2.wav")).unwrap();
+
+        let locators = vec![
+            local(tone.clone()),
+            local(root.join("Album/1.wav")),
+            local(root.join("Album/2.wav")),
+        ];
+        let roots = vec![root.clone()];
+        let mut run = Running::configured(locators, move |e| e.roots = roots);
+
+        let shared = Arc::clone(&run.shared);
+        wait_for("the stop to hold", || {
+            run.pump();
+            !shared.playing.load(Ordering::Relaxed)
+        });
+        assert!(!shared.ended.load(Ordering::Relaxed), "held, not ended");
+        assert_eq!(run.audible(), Some(1), "on the track that wouldn't open");
+        assert!(matches!(
+            shared.take_failure(),
+            Some(Failure::Folder { track, .. }) if track == "1.wav"
+        ));
+
+        // The drive comes back.
+        std::fs::rename(&parked, &root).unwrap();
+        send_queued(&run, Cmd::Retry);
+        wait_for("the retried track to open", || {
+            run.pump();
+            shared.tracks.lock().unwrap()[1].is_some()
+        });
+        assert!(shared.playing.load(Ordering::Relaxed));
+
+        run.play_out();
+        assert_eq!(shared.take_failure(), None);
+        run.quit();
+    }
+
+    #[test]
+    fn a_retry_while_the_folder_is_still_gone_stops_again() {
+        let fx = Fixtures::new("halt-retry-gone");
+        let root = fx.0.join("Media");
+        let roots = vec![root.clone()];
+        let mut run = Running::configured(
+            vec![local(root.join("1.wav")), local(root.join("2.wav"))],
+            move |e| e.roots = roots,
+        );
+
+        let shared = Arc::clone(&run.shared);
+        wait_for("the stop to hold", || {
+            run.pump();
+            !shared.playing.load(Ordering::Relaxed)
+        });
+        assert!(shared.take_failure().is_some());
+
+        send_queued(&run, Cmd::TogglePause);
+        wait_for("the second stop to hold", || {
+            run.pump();
+            shared.failure_pending.load(Ordering::Acquire)
+                && !shared.playing.load(Ordering::Relaxed)
+        });
+        assert!(matches!(
+            shared.take_failure(),
+            Some(Failure::Folder { track, .. }) if track == "1.wav"
+        ));
+        assert_eq!(run.audible(), Some(0), "still on the first track");
+        run.quit();
     }
 
     #[test]

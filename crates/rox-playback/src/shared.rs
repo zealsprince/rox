@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use rox_library::locator::Locator;
 
 use crate::download::Buffered;
+use crate::failure::Failure;
 use crate::http::StationInfo;
 use crate::icy::IcyTitle;
 
@@ -144,6 +145,8 @@ pub struct Shared {
     pub live_gaps: Mutex<Vec<LiveGap>>,
     pub refusal: Mutex<Option<String>>,
     pub refusal_pending: AtomicBool,
+    pub failure: Mutex<Option<Failure>>,
+    pub failure_pending: AtomicBool,
     pub buffered: Mutex<HashMap<usize, Weak<dyn Buffered>>>,
     pub opening: AtomicU64,
 }
@@ -185,6 +188,8 @@ impl Shared {
             live_gaps: Mutex::new(Vec::new()),
             refusal: Mutex::new(None),
             refusal_pending: AtomicBool::new(false),
+            failure: Mutex::new(None),
+            failure_pending: AtomicBool::new(false),
             buffered: Mutex::new(HashMap::new()),
             opening: AtomicU64::new(u64::MAX),
         }
@@ -229,6 +234,24 @@ impl Shared {
         }
 
         self.refusal.lock().unwrap().take()
+    }
+
+    /// The newest wins, as with a refusal: the UI keys its toast, so a run of skips reads as one.
+    pub fn publish_failure(&self, failure: Failure) {
+        *self.failure.lock().unwrap() = Some(failure);
+        self.failure_pending
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn take_failure(&self) -> Option<Failure> {
+        if !self
+            .failure_pending
+            .swap(false, std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+
+        self.failure.lock().unwrap().take()
     }
 
     pub fn publish_title(&self, idx: usize, title: IcyTitle) {

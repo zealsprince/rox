@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Task};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Subscription, Task,
+};
 
 use rox_core::QUEUE_CAP;
 use rox_core::settings::{
@@ -32,6 +34,7 @@ pub use rox_playback::convolver::{
 };
 use rox_playback::engine::{self, Cmd, StartQueue, shuffle_head, shuffle_slice};
 use rox_playback::eq::{Eq, EqParams};
+use rox_playback::failure::{Failure, Why};
 use rox_playback::gain;
 use rox_playback::output::{self, Mode, Negotiated, Request};
 use rox_playback::rtrb::Consumer;
@@ -594,6 +597,7 @@ fn answers_now(cmd: &Cmd) -> bool {
             | Cmd::Next
             | Cmd::Prev
             | Cmd::Jump { .. }
+            | Cmd::Retry
             | Cmd::RemoveMany { .. }
             | Cmd::Quit
             | Cmd::Insert { and_play: true, .. }
@@ -803,6 +807,11 @@ impl OutputStatus {
 }
 
 pub type QueueStatePersist = (Vec<(TrackKey, bool)>, usize, f64);
+
+/// A local track that wouldn't play, for the UI to toast.
+pub struct PlayFailed(pub Failure);
+
+impl EventEmitter<PlayFailed> for Player {}
 
 pub type PlayOrder = (Vec<(u64, TrackKey, bool)>, usize);
 
@@ -2210,6 +2219,7 @@ impl Player {
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
                 read_ahead: self.settings.read_ahead.mode(),
                 opener: crate::openers::current(),
+                roots: self.settings.library_roots.clone(),
             },
             queue,
             self.effective_volume(),
@@ -2336,6 +2346,7 @@ impl Player {
                     this.reseed_on_boundary(cx);
                     this.track_song_start();
                     this.take_refusal(cx);
+                    this.take_failure(cx);
                     this.swap_moved_audible(cx);
                     let key = this.pump_key(entry);
                     let playing = key.view.playing;
@@ -3084,6 +3095,22 @@ impl Player {
         self.send(Cmd::SetReadAhead(mode.mode()));
         self.persist_playback_soon(cx);
         cx.notify();
+    }
+
+    /// The library's folders as they stand, so the engine can tell a missing file from a
+    /// missing drive.
+    pub fn set_library_roots(&mut self, roots: Vec<PathBuf>) {
+        if self.settings.library_roots == roots {
+            return;
+        }
+
+        self.settings.library_roots = roots.clone();
+        self.send(Cmd::SetRoots(roots));
+    }
+
+    /// Opens the track playback stopped on again, if it is still stopped there.
+    pub fn retry(&self) {
+        self.send(Cmd::Retry);
     }
 
     pub fn live_bytes_per_sec(&self) -> Option<f64> {
@@ -4258,6 +4285,22 @@ impl Player {
         cx.notify();
     }
 
+    fn take_failure(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+
+        let Some(failure) = session.shared.take_failure() else {
+            return;
+        };
+
+        let (title, body) = failure_lines(&failure);
+        self.error = Some(format!("{title}. {body}").into());
+
+        cx.emit(PlayFailed(failure));
+        cx.notify();
+    }
+
     pub fn error(&self) -> Option<SharedString> {
         self.error.clone()
     }
@@ -4284,6 +4327,42 @@ impl Player {
             fade: self.crossfade(),
             title_rev: self.title_rev().unwrap_or(0),
         }
+    }
+}
+
+/// A failure's headline and the line under it. The track sits on one line and the reason on the
+/// other, so a long file name never pushes the reason out of sight.
+pub fn failure_lines(failure: &Failure) -> (SharedString, SharedString) {
+    match failure {
+        Failure::Skipped { track, why } => (
+            rox_i18n::t!("player-failed-skipped", track = track.clone()),
+            why_line(why),
+        ),
+
+        Failure::Run { count, track, why } => (
+            rox_i18n::t!("player-failed-run", count = *count as u64),
+            rox_i18n::t!(
+                "player-failed-run-last",
+                track = track.clone(),
+                reason = why_line(why).to_string()
+            ),
+        ),
+
+        Failure::Folder { root, track } => (
+            rox_i18n::t!("player-failed-folder", folder = root.display().to_string()),
+            rox_i18n::t!("player-failed-folder-stopped", track = track.clone()),
+        ),
+    }
+}
+
+fn why_line(why: &Why) -> SharedString {
+    match why {
+        Why::Missing => rox_i18n::t!("player-why-missing"),
+        Why::Unreachable => rox_i18n::t!("player-why-unreachable"),
+        Why::Denied => rox_i18n::t!("player-why-denied"),
+        Why::Unsupported => rox_i18n::t!("player-why-unsupported"),
+        Why::Damaged => rox_i18n::t!("player-why-damaged"),
+        Why::Other(error) => rox_i18n::t!("player-why-other", error = error.clone()),
     }
 }
 

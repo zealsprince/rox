@@ -595,7 +595,9 @@ impl SettingsWindow {
                     let conn = rox_library::store::open(&db).ok()?;
                     let unreachable = roots
                         .iter()
-                        .filter(|root| !rox_library::scanner::root_listable(root))
+                        .filter(|root| {
+                            rox_library::scanner::root_unreachable(&conn, root).unwrap_or(false)
+                        })
                         .cloned()
                         .collect::<Vec<_>>();
                     let stats = roots

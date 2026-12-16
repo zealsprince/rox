@@ -297,6 +297,60 @@ pub(super) fn toast_failed_writes(library: &Entity<Library>, cx: &mut App) {
     .detach();
 }
 
+/// Keyed, so a run of skips, or the stop after them, replaces the toast before it.
+pub(super) fn toast_play_failures(player: &Entity<Player>, cx: &mut App) {
+    use rox_playback::failure::Failure;
+    use rox_services::player::{PlayFailed, failure_lines};
+
+    cx.subscribe(player, |player, PlayFailed(failure), cx| {
+        let (title, body) = failure_lines(failure);
+        let tone = match failure {
+            Failure::Skipped { .. } => panel::Tone::Warn,
+            Failure::Run { .. } | Failure::Folder { .. } => panel::Tone::Bad,
+        };
+        let retries = matches!(failure, Failure::Folder { .. });
+        let player = player.downgrade();
+
+        with_front_workspace(cx, move |_, window, cx| {
+            let mut toast = rox_panel_api::toast::Toast::new(tone, body)
+                .title(title)
+                .key("play-failed");
+
+            if retries {
+                toast = toast.action(
+                    rox_i18n::t!("player-failed-retry"),
+                    icons::REFRESH_CW,
+                    move |_, cx| {
+                        player.update(cx, |player, _| player.retry()).ok();
+                    },
+                );
+            }
+
+            toast.show(window, cx);
+        });
+    })
+    .detach();
+}
+
+/// The engine checks a missing file's library folder, so it hears of every change to the list.
+pub(super) fn follow_library_roots(
+    library: &Entity<Library>,
+    player: &Entity<Player>,
+    cx: &mut App,
+) {
+    let roots = library.read(cx).roots();
+    player.update(cx, |player, _| player.set_library_roots(roots));
+
+    let player = player.downgrade();
+    cx.observe(library, move |library, cx| {
+        let roots = library.read(cx).roots();
+        player
+            .update(cx, |player, _| player.set_library_roots(roots))
+            .ok();
+    })
+    .detach();
+}
+
 fn ask_fresh_library(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     let ask = rox_panel_api::openers::Confirm {
         title: rox_i18n::t!("library-damaged-title"),

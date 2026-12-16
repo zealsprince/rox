@@ -259,6 +259,14 @@ pipeline, per ADR 4's single metadata layer:
    so the library never silently loses a playable file.
 5. Upsert in batches of 512 rows, one transaction each.
 
+A root that won't list, or one that lists empty while the library holds tracks under
+it, is unreachable (`scanner::root_unreachable`). That's how an unplugged drive or an
+unmounted mount point looks, and the scan leaves every row under it alone, cue tracks
+included, and counts it in `unreachable`. A cue cleanup only ever touches images under
+the root being scanned. The watcher can't delete them either: an unmount reaches inotify
+as `IN_UNMOUNT` and `IN_IGNORED`, which notify passes on as no event at all, and a
+removal only applies to a path strictly inside a root.
+
 The scan returns a `ScanSummary` (`indexed`, `unchanged`, `untagged`) for the status
 line. Tag fields read: title, artist, album artist, album, genre, date (the year, with the
 month and day when the tag has them, in any order a tagger writes), disc

@@ -4688,6 +4688,18 @@ track-info-preset-rotating = 切り替え
 ## Playback failures
 
 player-stream-refused = トラックをスキップしました: { $reason }
+player-failed-skipped = { $track } をスキップしました
+player-failed-run = 連続 { $count } 曲を開けませんでした
+player-failed-run-last = { $track } で停止しました。{ $reason }
+player-failed-folder = { $folder } にアクセスできません
+player-failed-folder-stopped = フォルダーが戻るまで { $track } で停止しています。
+player-failed-retry = 再試行
+player-why-missing = ファイルが見つかりません。
+player-why-unreachable = フォルダーにアクセスできません。
+player-why-denied = rox にこのファイルを読む権限がありません。
+player-why-unsupported = rox はこの形式を読めません。
+player-why-damaged = ファイルが壊れています。
+player-why-other = { $error }
 
 ## Seek panel
 seek-ending = 終わり方

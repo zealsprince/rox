@@ -4937,6 +4937,18 @@ track-info-preset-rotating = Чергування
 ## Playback failures
 
 player-stream-refused = Трек пропущено: { $reason }
+player-failed-skipped = Пропущено: { $track }
+player-failed-run = Не відкрилося треків поспіль: { $count }
+player-failed-run-last = Зупинено на { $track }. { $reason }
+player-failed-folder = Немає доступу до { $folder }
+player-failed-folder-stopped = Зупинено на { $track }, доки тека не повернеться.
+player-failed-retry = Повторити
+player-why-missing = Файл відсутній.
+player-why-unreachable = Його тека недоступна.
+player-why-denied = rox не має дозволу читати файл.
+player-why-unsupported = rox не вміє читати цей формат.
+player-why-damaged = Файл пошкоджено.
+player-why-other = { $error }
 
 ## Seek panel
 seek-ending = Кінець

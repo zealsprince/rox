@@ -81,7 +81,7 @@ pub(super) fn translation(line: &str) -> Option<Result<(Translation, Option<Warn
 
 /// BCP 47 in shape only: alphanumeric subtags joined by hyphens. Parsers keep any code that
 /// fits, known or not.
-fn language_tag(tag: &str) -> bool {
+pub(super) fn language_tag(tag: &str) -> bool {
     !tag.is_empty()
         && tag
             .split('-')

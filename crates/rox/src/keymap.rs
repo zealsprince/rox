@@ -9,8 +9,8 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    CloseWindow, FocusSearch, JumpToPlaying, PickOrder, SeekBackward, SeekForward, TogglePlayback,
-    TypeAheadNext, TypeAheadPrev,
+    CloseWindow, FocusSearch, JumpToPlaying, PickOrder, SeekBackward, SeekForward, StampWord,
+    TogglePlayback, TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
@@ -1485,6 +1485,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             Reach::Panel
         ),
         command!(
+            "stamp_word",
+            "keymap-stamp-word",
+            Group::Editing,
+            LYRICS,
+            &["alt-enter"],
+            StampWord,
+            "keymap-stamp-word.description",
+            Reach::Panel
+        ),
+        command!(
             "canvas_undo",
             "canvas-key-undo",
             Group::Editing,
@@ -2136,6 +2146,7 @@ mod tests {
         "open_panel_settings",
         "toggle_zoom",
         "stamp_line",
+        "stamp_word",
         "canvas_undo",
         "canvas_redo",
         "canvas_delete",

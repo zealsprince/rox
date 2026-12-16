@@ -445,6 +445,61 @@ baseline at the cost of kerning across a piece edge. Readings and translations e
 where the panel is too short to hold a whole row with them. The one-line face shows the
 base text alone.
 
+### The editor
+
+Edit Lyrics (`rox/src/lyrics/edit.rs`) is a text input over the sheet as typed, with
+tools that write the XLRC for the user. Each tool builds the new text with a pure helper
+in `lyrics/authoring.rs` and hands the input one splice over the span that changed, so
+every tool edit lands in the undo history and the view stays where it was.
+
+| Tool | Writes | Then |
+| --- | --- | --- |
+| Stamp, Shift+Enter | `[mm:ss.xx]` on the cursor's line, replacing a leading stamp | The next lyric line |
+| Stamp Word, Alt+Enter | `<mm:ss.xx>` before the line's next unstamped word, and a line stamp if it has none | The next word, or the next line after the last |
+| Translation | The `[>lang]` row under the lyric line, added, replaced, or removed when empty. A new language joins an existing `[langs]` | The next lyric line |
+| Reading | `kanji[kana]` on the selected kanji, or the run beside the cursor | The next kanji without a reading |
+| Voice | `[v:label]` after the stamps of the cursor's line or every selected line, or no voice | The next lyric line |
+| Details | `ti`, `ar`, `al`, `length`, `by`, `lang` in place or at the top. `langs` follows the translations, and `xlrc:0.1` joins once the sheet uses XLRC | Stays put |
+| Clear | Word stamps alone, or every stamp | Stays put |
+| Offset | Every stamp shifted by the step | Stays put |
+
+Stamp and Translation skip translation rows and headers, so tapping down an XLRC sheet
+touches lyric lines only. A blank row still takes a stamp, which is how a gap gets its
+rest mark. A word is a run between spaces. Japanese with kana also breaks where kanji
+follow kana, and a reading rides with its kanji. Chinese without kana breaks per
+character.
+
+The stamp buttons sit in the section header beside the offset nudge, and the other tools
+open one at a time in a panel over the sheet. Details fills from the track's tags on
+request, writes nothing until Apply, and closes once applied. The Translation tool starts
+on a language the sheet already carries, or else on rox's own language when the song
+isn't sung in it.
+
+Both stamps read the song clock the Lyrics panel follows (`song_clock` over
+`NowPlaying::position_secs`), so a stamp lands where the panel will light the line. That
+clock counts frames as the output callback takes them, which leaves the decode read-ahead
+out of it. It leads what's audible by about one device period plus the hardware's
+latency and steps once per callback. Each tap reads it fresh, so the error doesn't build
+up over a song. Reaction time and output latency push every stamp late by about the same
+amount, which the offset nudge takes off all of them at once.
+
+The sheet's warnings show in plain words. Each warned row is underlined with its message
+on hover, and a strip under the sheet names the first warning from the cursor down, with
+a step to the next. A sheet with no times hides untimed-line and stray-translation
+warnings, since that's every row of a plain sheet. Every warning takes the input's
+Warning style, because rox's theme lends the Info style its accent and the two clash. A
+plain sheet carrying translations or voices says they show once the lines have times.
+
+The input runs in code-editor mode, because that mode draws diagnostics, and diagnostics
+only draw under a highlighter. The vendored gpui-component is built without its language
+pack, so every language name resolves to JSON and its highlight query would paint the
+digits of each stamp. The editor registers its own language instead: JSON's parser with
+an empty query, so the sheet stays uncoloured.
+
+Over the sheet the editor shows the save's home and format: the sidecar's name from
+`sidecar_path`, which matches the `.xlrc` a new `.lrc` sidecar becomes, the store, or the
+lyrics tag.
+
 ## Reference
 
 The service is in `crates/rox-library`: `store.rs` (schema, upsert, range reads),

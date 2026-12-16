@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::writer::{self, Change, Field, WriteError};
 
+pub mod authoring;
 mod xlrc;
 
 /// In the order a load tries them, so an `.xlrc` beside an `.lrc` wins.
@@ -166,6 +167,27 @@ impl Sheet {
 
         lines || meta.lang.is_some() || !meta.langs.is_empty() || meta.version.is_some()
     }
+
+    pub fn format(&self) -> Format {
+        match (self.is_xlrc(), self.synced) {
+            (true, _) => Format::Xlrc,
+            (false, true) => Format::Lrc,
+            (false, false) => Format::Plain,
+        }
+    }
+}
+
+/// What a sheet's text amounts to, which is what a save writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Xlrc,
+    Lrc,
+    Plain,
+}
+
+/// A BCP 47 tag in shape, which is all a `[>lang]` row checks.
+pub fn is_language_tag(tag: &str) -> bool {
+    xlrc::language_tag(tag)
 }
 
 pub struct Lyrics {
@@ -403,10 +425,14 @@ pub fn default_sidecar(path: &Path) -> PathBuf {
     path.with_extension("lrc")
 }
 
-/// A new `.lrc` sidecar whose words use XLRC is written as `.xlrc`, so other players read it
-/// as what it is. A sidecar that already exists keeps its name.
 fn sidecar_for(file: &Path, text: &str) -> PathBuf {
-    let new_lrc = file.extension().is_some_and(|ext| ext == "lrc") && !file.exists();
+    sidecar_path(file, text, file.exists())
+}
+
+/// A new `.lrc` sidecar whose words use XLRC is written as `.xlrc`, so other players read it
+/// as what it is. A sidecar that already `exists` keeps its name.
+pub fn sidecar_path(file: &Path, text: &str, exists: bool) -> PathBuf {
+    let new_lrc = file.extension().is_some_and(|ext| ext == "lrc") && !exists;
     if new_lrc && parse_sheet(text).is_xlrc() {
         return file.with_extension("xlrc");
     }
@@ -1427,6 +1453,28 @@ mod tests {
 
         wipe(&subject, None).unwrap();
         assert!(!lrc.exists() && !xlrc.exists());
+    }
+
+    #[test]
+    fn the_sidecar_name_shown_before_a_save_matches_the_one_written() {
+        let lrc = Path::new("/music/track.lrc");
+        let xlrc = Path::new("/music/track.xlrc");
+        let sheet = "[00:01.00]君[きみ]は\n[>en]You are";
+
+        assert_eq!(sidecar_path(lrc, "[00:01.00]words", false), lrc);
+        assert_eq!(sidecar_path(lrc, sheet, false), xlrc);
+        assert_eq!(sidecar_path(lrc, sheet, true), lrc);
+        assert_eq!(sidecar_path(xlrc, "[00:01.00]words", false), xlrc);
+    }
+
+    #[test]
+    fn a_sheet_names_its_format() {
+        assert_eq!(parse_sheet("words\nmore").format(), Format::Plain);
+        assert_eq!(parse_sheet("[00:01.00]words").format(), Format::Lrc);
+        assert_eq!(
+            parse_sheet("[00:01.00]words\n[>en]words").format(),
+            Format::Xlrc
+        );
     }
 
     #[test]

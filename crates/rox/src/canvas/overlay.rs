@@ -884,7 +884,8 @@ fn command_row(
         )
     } else if controls::takes_view(&item.action) {
         let here = panel.here(cx);
-        let names = crate::panels::navigation::steer::view_names(window, cx, Some(&here));
+        let names =
+            crate::panels::navigation::steer::view_names(window.window_handle(), cx, Some(&here));
         (
             "canvas-item-view",
             rox_i18n::t!("button-editor-view"),

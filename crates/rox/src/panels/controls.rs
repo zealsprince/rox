@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Rgba,
-    SharedString, Stateful, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    MouseButton, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, div, prelude::*,
+    px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -527,6 +528,8 @@ pub struct ControlsPanel {
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
     marks: MarkCache,
+    /// The window the panel draws in, for its editor, which draws in a window of its own.
+    window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
     _scrobbler_changed: Subscription,
     _discord_changed: Subscription,
@@ -564,6 +567,7 @@ impl ControlsPanel {
             tips: HashMap::new(),
             open: HashSet::new(),
             marks: MarkCache::default(),
+            window: None,
             _player_changed,
             _scrobbler_changed,
             _discord_changed,
@@ -585,7 +589,7 @@ impl ControlsPanel {
             .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_views(&def.state)));
         let mut shell = shell(window, cx);
         if views {
-            shell.views = steer::showing(window, cx, None);
+            shell.views = steer::showing(window.window_handle(), cx, None);
         }
         let live = buttons::Live {
             player: self.state.player.read(cx),
@@ -687,7 +691,8 @@ impl ControlsPanel {
                     .child(rox_i18n::t!("button-editor-empty")),
             );
         }
-        let views = steer::view_names(window, cx, None);
+        let own = self.window.unwrap_or_else(|| window.window_handle());
+        let views = steer::view_names(own, cx, None);
         for index in 0..self.config.buttons.len() {
             list = list.child(self.button_block(index, &views, cx));
         }
@@ -1349,6 +1354,7 @@ impl Panel for ControlsPanel {
 
 impl Render for ControlsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(window, cx))
     }

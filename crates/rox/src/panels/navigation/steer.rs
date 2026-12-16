@@ -11,6 +11,7 @@ use gpui::{
     WeakEntity, Window, actions,
 };
 use rox_dock::{DockArea, PanelView, StackPanel, TabPanel};
+use rox_panel_api::windows::WorkspaceWindows;
 
 use super::NavigationPanel;
 use crate::composite;
@@ -88,7 +89,7 @@ pub(crate) fn show_view_named(name: &str, window: &mut Window, cx: &mut App) -> 
 }
 
 fn holding(name: &str, window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
-    let navs = in_window(window, cx, None);
+    let navs = in_window(window.window_handle(), cx, None);
     let holds = |nav: &Entity<NavigationPanel>| nav.read(cx).view_names().iter().any(|n| n == name);
 
     last_used(&navs, window, cx)
@@ -97,7 +98,7 @@ fn holding(name: &str, window: &Window, cx: &App) -> Option<Entity<NavigationPan
 }
 
 fn keyboard_target(window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
-    let navs = in_window(window, cx, None);
+    let navs = in_window(window.window_handle(), cx, None);
     last_used(&navs, window, cx).or_else(|| navs.into_iter().next())
 }
 
@@ -110,11 +111,11 @@ pub(crate) struct Here {
 
 /// The window's Navigations in the order the docks hold them, nested ones after their host.
 pub(crate) fn in_window(
-    window: &Window,
+    window: AnyWindowHandle,
     cx: &App,
     here: Option<&Here>,
 ) -> Vec<Entity<NavigationPanel>> {
-    let Some(workspace) = crate::workspace::workspace_for_window(window, cx)
+    let Some(workspace) = crate::workspace::workspace_for_handle(window, cx)
         .and_then(|workspace| workspace.upgrade())
     else {
         return Vec::new();
@@ -180,9 +181,39 @@ impl Walk<'_> {
     }
 }
 
-/// The views showing in the window's Navigations, one per Navigation.
-pub(crate) fn showing(window: &Window, cx: &App, here: Option<&Here>) -> Vec<SharedString> {
-    in_window(window, cx, here)
+/// The Navigations a button in `own` reaches: its own window's, or the front workspace
+/// window's when `own` holds no workspace, as a popped-out panel's doesn't. A press makes its
+/// own workspace window the front one, so `show_view` lands where this looked.
+fn reached(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<Entity<NavigationPanel>> {
+    let open: Vec<AnyWindowHandle> = cx
+        .try_global::<WorkspaceWindows>()
+        .map(|windows| {
+            windows
+                .open
+                .iter()
+                .filter(|w| w.workspace.is_upgradable())
+                .map(|w| w.handle)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    match reach(own, &open) {
+        Some(window) => in_window(window, cx, here),
+        None => Vec::new(),
+    }
+}
+
+/// `open` is the workspace windows, the front one first.
+fn reach(own: AnyWindowHandle, open: &[AnyWindowHandle]) -> Option<AnyWindowHandle> {
+    open.iter()
+        .find(|handle| **handle == own)
+        .or(open.first())
+        .copied()
+}
+
+/// The views showing in the Navigations a button in `own` reaches, one per Navigation.
+pub(crate) fn showing(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<SharedString> {
+    reached(own, cx, here)
         .iter()
         .filter_map(|nav| {
             nav.read(cx)
@@ -192,10 +223,10 @@ pub(crate) fn showing(window: &Window, cx: &App, here: Option<&Here>) -> Vec<Sha
         .collect()
 }
 
-/// Every view name the window's Navigations hold, once each, for a picker.
-pub(crate) fn view_names(window: &Window, cx: &App, here: Option<&Here>) -> Vec<String> {
+/// Every view name the Navigations a button in `own` reaches hold, once each, for a picker.
+pub(crate) fn view_names(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for nav in in_window(window, cx, here) {
+    for nav in reached(own, cx, here) {
         for name in nav.read(cx).view_names() {
             if !names.contains(&name) {
                 names.push(name);
@@ -276,7 +307,7 @@ fn by_use(
 
 /// Where "Pin to Navigation" pins: the last used Navigation with a Pinned block.
 pub(crate) fn pin_target(window: &Window, cx: &App) -> Option<Entity<NavigationPanel>> {
-    by_use(in_window(window, cx, None), window, cx)
+    by_use(in_window(window.window_handle(), cx, None), window, cx)
         .into_iter()
         .find(|nav| nav.read(cx).deck.config.has_block(super::Block::Pins))
 }
@@ -296,4 +327,30 @@ pub(crate) fn views_changed(cx: &mut App) {
 /// Redraws a panel whose buttons follow the view showing.
 pub(crate) fn observe_views<V: 'static>(cx: &mut Context<V>) -> Subscription {
     cx.observe_global::<ViewsChanged>(|_, cx| cx.notify())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_button_reaches_its_own_workspace_window_or_else_the_front_one(cx: &mut TestAppContext) {
+        let mut window = || {
+            cx.add_empty_window()
+                .update(|window, _| window.window_handle())
+        };
+        let (front, back, popped) = (window(), window(), window());
+        let open = [front, back];
+
+        assert!(
+            reach(back, &open) == Some(back),
+            "its own window, front or not"
+        );
+        assert!(
+            reach(popped, &open) == Some(front),
+            "a popped-out panel's window has no Navigations of its own"
+        );
+        assert!(reach(popped, &[]).is_none());
+    }
 }

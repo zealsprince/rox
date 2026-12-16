@@ -454,7 +454,13 @@ pub(crate) fn is_workspace_window(window: &Window, cx: &mut App) -> bool {
 }
 
 pub(crate) fn workspace_for_window(window: &Window, cx: &App) -> Option<WeakEntity<Workspace>> {
-    let handle = window.window_handle();
+    workspace_for_handle(window.window_handle(), cx)
+}
+
+pub(crate) fn workspace_for_handle(
+    handle: AnyWindowHandle,
+    cx: &App,
+) -> Option<WeakEntity<Workspace>> {
     let entry = cx
         .try_global::<WorkspaceWindows>()?
         .open

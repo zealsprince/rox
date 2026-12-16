@@ -787,11 +787,11 @@
                                 "padding": {
                                   "top": 24.0,
                                   "right": 8.0,
-                                  "bottom": 0.0,
+                                  "bottom": 24.0,
                                   "left": 8.0
                                 }
                               },
-                              "align": "left",
+                              "align": "center",
                               "font_size": 24.0,
                               "bold": true,
                               "line_spacing": 1.6,

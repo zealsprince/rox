@@ -1688,7 +1688,9 @@ The commands live in `navigation/steer.rs` and the keymap's View group:
 | `toggle_navigation_fold` | none | Flips the saved fold |
 | `show_view:<name>` | none | Shows the view by that name |
 
-Each runs in the front window. A window can hold several Navigations, so the keyboard
+Each runs in the front window, the workspace window last activated. A Custom Controls
+button, a canvas item or a Navigation strip entry that runs one makes its own workspace window
+the front one first. A window can hold several Navigations, so the keyboard
 commands go to the one last used: the last to switch views, take a press anywhere inside
 it, or hold the focus in its strip, its showing view or its end slot. With none used yet,
 it's the first in dock order, a nested one after its host. `show_view` tries the last used
@@ -1706,9 +1708,12 @@ field's context is deeper. `alt-left` and `alt-right` move by word in a field on
 macOS, where the view steps use the `cmd` chords.
 
 `show_view` takes its argument after a colon, as `switch_layout` does, through the
-`Takes::View` kind. The button editor and the canvas inspector show a picker of the
-window's view names under it, with a name no Navigation holds kept and marked missing. The
-`app.view` state reads the button's own view: `active` while any Navigation in the window
+`Takes::View` kind. The button editor and the canvas inspector show a picker of the view
+names in the button's window under it, with a name no Navigation holds kept and marked
+missing. The button's window is the one its panel draws in, which Custom Controls records on
+each render, since its editor opens in a window of its own. A popped-out panel's window holds
+no Navigations, so a button there lists, lights and shows the front workspace window's views.
+The `app.view` state reads the button's own view: `active` while any Navigation in that window
 shows a view by that name, `inactive` otherwise. A button that picks `show_view` with no
 state follows `app.view`. A view switch sets the `ViewsChanged` global, which Custom
 Controls and canvases observe to relight. Reading the views walks the window's panels, so

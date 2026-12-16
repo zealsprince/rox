@@ -226,6 +226,9 @@ pub fn dispatch(action: &str, window: &mut Window, cx: &mut App) -> bool {
         },
     };
 
+    // Window-wide commands land in the front workspace window. A press makes its own the front
+    // one, so a view button shows the view where its picker found it.
+    rox_panel_api::windows::note_activated(window.window_handle(), cx);
     window.dispatch_action(action, cx);
     true
 }

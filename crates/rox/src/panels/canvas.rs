@@ -1572,7 +1572,7 @@ impl CanvasPanel {
 
         let mut shell = controls::shell(window, cx);
         if states::needs_views(&self.config.canvas) {
-            shell.views = steer::showing(window, cx, Some(&self.here(cx)));
+            shell.views = steer::showing(window.window_handle(), cx, Some(&self.here(cx)));
         }
         let live = buttons::Live {
             player: self.state.player.read(cx),

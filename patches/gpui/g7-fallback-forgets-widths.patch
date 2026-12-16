@@ -1,0 +1,127 @@
+A character's width is measured again once its fallback font is found.
+
+`LineWrapper` keeps the width of every character it has measured, and
+`TextSystem` keeps the wrappers for the life of the app. On Linux a
+character the font doesn't have is drawn as the missing glyph until the
+coverage thread finds a face for it (f9), so a wrapper that measured one
+before then held the missing glyph's width. Japanese titles in an
+Inter window came out narrower than they draw, so a tile's title was
+clipped through a character instead of being cut with an ellipsis.
+
+The task that clears every window's line layouts when a lookup lands
+drops the pooled wrappers too. The pool's keys stay, since a wrapper
+that's out returns itself under its own key.
+
+A unit test in text_system.rs changes a width between two cuts.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -709,6 +709,7 @@
+                         for window in cx.windows.values().flatten() {
+                             window.text_system().clear_layouts();
+                         }
++                        cx.text_system().forget_wrapper_widths();
+                         cx.refresh_windows();
+                     });
+                     if updated.is_err() {
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -325,6 +325,14 @@
+         }
+     }
+ 
++    // rox patch: a character measured before its fallback font was found has the missing glyph's
++    // width. The keys stay, since a wrapper that's out looks its own up when it's dropped.
++    pub(crate) fn forget_wrapper_widths(&self) {
++        for wrappers in self.wrapper_pool.lock().values_mut() {
++            wrappers.clear();
++        }
++    }
++
+     /// Get the rasterized size and location of a specific, rendered glyph.
+     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
+         let raster_bounds = self.raster_bounds.upgradable_read();
+@@ -1134,6 +1142,81 @@
+         );
+     }
+ 
++    /// Lays every character out at the width it's set to.
++    struct OneWidth(Mutex<Pixels>);
++
++    impl PlatformTextSystem for OneWidth {
++        fn add_fonts(&self, _fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
++            Ok(())
++        }
++
++        fn all_font_names(&self) -> Vec<String> {
++            Vec::new()
++        }
++
++        fn font_id(&self, _font: &Font) -> Result<FontId> {
++            Ok(FontId(1))
++        }
++
++        fn font_metrics(&self, font_id: FontId) -> FontMetrics {
++            NoopTextSystem.font_metrics(font_id)
++        }
++
++        fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
++            NoopTextSystem.typographic_bounds(font_id, glyph_id)
++        }
++
++        fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
++            NoopTextSystem.advance(font_id, glyph_id)
++        }
++
++        fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
++            NoopTextSystem.glyph_for_char(font_id, ch)
++        }
++
++        fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
++            NoopTextSystem.glyph_raster_bounds(params)
++        }
++
++        fn rasterize_glyph(
++            &self,
++            params: &RenderGlyphParams,
++            raster_bounds: Bounds<DevicePixels>,
++        ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
++            NoopTextSystem.rasterize_glyph(params, raster_bounds)
++        }
++
++        fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++            LineLayout {
++                width: *self.0.lock() * text.chars().count() as f32,
++                ..NoopTextSystem.layout_line(text, font_size, runs)
++            }
++        }
++    }
++
++    #[test]
++    fn a_width_measured_before_its_fallback_landed_is_forgotten() {
++        let platform = Arc::new(OneWidth(Mutex::new(px(5.))));
++        let text_system = Arc::new(TextSystem::new(platform.clone()));
++        let cut = |text_system: &Arc<TextSystem>| {
++            text_system
++                .line_wrapper(font("any"), px(13.))
++                .truncate_line("音楽集音楽集".into(), px(40.), "…", &mut Vec::new())
++        };
++        assert_eq!(cut(&text_system).as_ref(), "音楽集音楽集");
++
++        *platform.0.lock() = px(13.);
++        assert_eq!(cut(&text_system).as_ref(), "音楽集音楽集", "the old width");
++
++        // One that's out while the widths go still has a place to return to.
++        let out = text_system.line_wrapper(font("any"), px(13.));
++        text_system.forget_wrapper_widths();
++        drop(out);
++
++        text_system.forget_wrapper_widths();
++        assert_eq!(cut(&text_system).as_ref(), "音楽…");
++    }
++
+     #[test]
+     fn a_missing_family_walks_the_stack_once() {
+         let text_system = TextSystem::new(Arc::new(OneFamily {

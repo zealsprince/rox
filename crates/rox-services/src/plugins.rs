@@ -630,7 +630,16 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
                     continue;
                 }
             };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let confine =
+            match crate::renderers::plugin_confinement(&folder, tier.as_ref(), &record.config) {
+                Ok(confine) => confine,
+                Err(e) => {
+                    log::warn!("{source}: not started, {e}");
+                    continue;
+                }
+            };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         if tier.as_ref().is_some_and(|tier| tier.sandboxed()) {
             log::warn!("{source}: not started, the sandbox can't be applied here");
             continue;
@@ -649,6 +658,10 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
 
         config.locale = rox_i18n::locale().to_string();
         #[cfg(target_os = "linux")]
+        {
+            config.confine = confine;
+        }
+        #[cfg(target_os = "macos")]
         {
             config.confine = confine;
         }

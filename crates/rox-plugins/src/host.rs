@@ -62,6 +62,9 @@ pub struct HostConfig {
     pub confine: Option<(crate::sandbox::Profile, u32)>,
     #[cfg(target_os = "linux")]
     pub net: Arc<dyn crate::proxy::Net>,
+    /// A start that can't be confined fails rather than run unconfined.
+    #[cfg(target_os = "macos")]
+    pub confine: Option<crate::sandbox::Profile>,
 }
 
 impl HostConfig {
@@ -78,6 +81,8 @@ impl HostConfig {
             confine: None,
             #[cfg(target_os = "linux")]
             net: Arc::new(crate::proxy::System),
+            #[cfg(target_os = "macos")]
+            confine: None,
         }
     }
 }
@@ -448,7 +453,24 @@ impl Host {
         )
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
+        let config = &self.0.config;
+        let Some(profile) = &config.confine else {
+            return process::spawn(id, command, &config.dir);
+        };
+
+        process::spawn_confined(
+            "plugin",
+            id,
+            command,
+            &config.dir,
+            process::Extra::None,
+            profile,
+        )
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
         process::spawn(id, command, &self.0.config.dir)
     }

@@ -284,7 +284,13 @@ pub fn support() -> Support {
         support
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        static PROBED: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
+        PROBED.get_or_init(macos::probe).clone()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         Support::Unavailable(Unavailable::Platform)
     }
@@ -367,6 +373,12 @@ pub fn note_network_failure(why: &str) {
 
 #[cfg(target_os = "linux")]
 pub use linux::{Prepared, Profile, interpreter_install, prepare, program_installs};
+
+#[cfg(target_os = "macos")]
+pub use macos::{Profile, interpreter_install, program_installs};
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(target_os = "linux")]
 mod linux {

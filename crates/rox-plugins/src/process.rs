@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use crate::env;
 #[cfg(target_os = "linux")]
 use crate::sandbox;
+#[cfg(target_os = "macos")]
+use crate::sandbox;
 
 /// Without it every plugin start pops a console window.
 #[cfg(windows)]
@@ -112,6 +114,35 @@ pub fn spawn_confined(
     env::prepare(&mut command, Some(dir));
     profile.environment(&mut command)?;
     start(kind, id, command, dir, extra, Some((profile, abi)))
+}
+
+/// When the sandbox can't be applied the child never runs, and nothing is started in its place.
+#[cfg(target_os = "macos")]
+pub fn spawn_confined(
+    kind: &'static str,
+    id: &str,
+    mut command: Command,
+    dir: &Path,
+    extra: Extra,
+    profile: &sandbox::Profile,
+) -> Result<(Process, Pipes), String> {
+    env::prepare(&mut command, Some(dir));
+    profile.environment(&mut command)?;
+
+    profile.check().map_err(|why| {
+        sandbox::note_failure(&why);
+        format!("the sandbox couldn't be applied: {why}")
+    })?;
+
+    // Before `start` hangs the lent fds on the command: a `pre_exec` can't be carried over to the
+    // command sandbox-exec runs.
+    let wrapped = profile.wrap(&command);
+    log::info!(
+        "{kind} {id}: sandboxed by Seatbelt: {}",
+        profile.granted().join(", ")
+    );
+
+    start(kind, id, wrapped, dir, extra, None)
 }
 
 #[cfg(target_os = "linux")]

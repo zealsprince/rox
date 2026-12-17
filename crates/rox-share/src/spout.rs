@@ -42,6 +42,12 @@ pub(crate) use send::Sender;
 
 pub(crate) const AVAILABLE: bool = true;
 
+pub(crate) fn own_app() -> String {
+    String::new()
+}
+
+pub(crate) const LISTS_OWN: bool = true;
+
 const NAME_LEN: usize = 256;
 const MAX_SENDERS: usize = 64;
 const INFO_LEN: usize = 280;

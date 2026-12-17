@@ -4,6 +4,12 @@ use crate::{Error, Frame, Picture, SenderId, Status};
 
 pub(crate) const AVAILABLE: bool = false;
 
+pub(crate) fn own_app() -> String {
+    String::new()
+}
+
+pub(crate) const LISTS_OWN: bool = false;
+
 pub(crate) struct Directory;
 
 impl Directory {

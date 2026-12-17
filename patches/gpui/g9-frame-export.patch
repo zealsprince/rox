@@ -42,7 +42,8 @@ its logical size by the same amount, so a never-shown window can draw its
 content larger in the same device pixels. It lives in the shared part and
 touches no platform.
 
-Only the Windows window exports. Everything else answers false and None.
+The Windows window exports here, and h0 adds the macOS one. Everything else
+answers false and None.
 
 Not a backport. A gpui bump carries this forward with f8.
 

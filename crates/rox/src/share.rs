@@ -1,5 +1,6 @@
 //! Sending panels to other programs on this computer, and showing what other programs send, in
-//! render targets. Spout on Windows, nothing elsewhere: with no backend none of it shows.
+//! render targets. Spout on Windows, Syphon on macOS, nothing elsewhere: with no backend none of
+//! it shows.
 
 mod send;
 mod store;
@@ -20,7 +21,13 @@ use std::sync::Mutex;
 use rox_share::{Directory, SenderId};
 
 /// The system's name in words a user reads, never translated.
-pub(crate) const SYSTEM: &str = if cfg!(windows) { "Spout" } else { "" };
+pub(crate) const SYSTEM: &str = if cfg!(windows) {
+    "Spout"
+} else if cfg!(target_os = "macos") {
+    "Syphon"
+} else {
+    ""
+};
 
 thread_local! {
     static DIRECTORY: RefCell<Option<Directory>> = const { RefCell::new(None) };
@@ -41,18 +48,23 @@ fn note_adapter(luid: [u8; 8]) {
 
 /// Senders other programs offer now. The list is watched from the first time it's asked for.
 pub(crate) fn others() -> Vec<SenderId> {
+    listed().into_iter().filter(|id| !own(id)).collect()
+}
+
+fn listed() -> Vec<SenderId> {
     if !rox_share::available() {
         return Vec::new();
     }
 
-    let senders = DIRECTORY
-        .with_borrow_mut(|directory| directory.get_or_insert_with(Directory::watch).senders());
-    senders.into_iter().filter(|id| !own(id)).collect()
+    DIRECTORY.with_borrow_mut(|directory| directory.get_or_insert_with(Directory::watch).senders())
 }
 
 /// One of the names rox itself sends under. rox never reads its own picture back.
 pub(crate) fn own(id: &SenderId) -> bool {
-    id.app.is_empty() && send::own_names().contains(&id.name)
+    let ours = id.app == rox_share::own_app() && send::own_names().contains(&id.name);
+
+    // Where the list leaves this process out, the same name in it is a second rox's.
+    ours && (rox_share::lists_own() || !listed().contains(id))
 }
 
 pub(crate) fn agreed(id: &SenderId) -> bool {

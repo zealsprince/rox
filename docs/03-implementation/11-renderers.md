@@ -832,13 +832,15 @@ and otherwise the backdrop stays empty with its Status line saying why.
 
 ## Showing another program's picture
 
-A canvas target, the Renderer panel and the backdrop can show what another program on the same computer sends, in place of a renderer. On Windows that's any Spout sender, picked from the live list under the renderers in the target's picker. On other systems there's no backend yet, and the list holds renderers only. rox's own senders never appear in it, since rox doesn't read its own picture back.
+A canvas target, the Renderer panel and the backdrop can show what another program on the same computer sends, in place of a renderer. On Windows that's any Spout sender and on macOS any Syphon server, picked from the live list under the renderers in the target's picker. On Linux there's no backend yet, and the list holds renderers only. rox's own senders never appear in it, since rox doesn't read its own picture back.
 
-A target saves the sender as its `owner`: `share:` followed by the sender's program and name as a JSON pair, `share:["","Composition"]`. The program half is empty for Spout, which names senders only. The target waits while nothing sends under that name and shows the picture as soon as something does.
+A target saves the sender as its `owner`: `share:` followed by the sender's program and name as a JSON pair, `share:["","Composition"]`. The program half is empty for Spout, which names senders only. Syphon names a server by its program and by a name that may be empty, `share:["Simple Server",""]`. Two Syphon servers under the same pair are two lines in the list, and a target saved with that pair shows the first. The target waits while nothing sends under that name and shows the picture as soon as something does.
 
 Picking a sender from the list is agreeing to show it. A workspace from elsewhere that names a sender shows nothing until the user presses Show It on the target, and that agreement is kept in `send.json` in rox's data folder by the sender's name pair. It's the same idea as a renderer's Switch On, with nothing to approve beyond the name: no program of the sender's runs under rox.
 
 The picture arrives as pixels. rox opens the sender's texture on a Direct3D 11 device of its own, on a thread of its own and on the graphics card rox draws on. It copies each new frame to a staging texture, reads it back and hands the pixels to the target, which uploads them as it would a renderer's frame. At 1920 by 1080 that's about 8 MB a frame read back from the card and 8 MB uploaded again. Nothing the other program made is ever opened on the device rox draws with. rox tries the sender's locks once and skips a frame when one is held, and refuses a picture wider or taller than 8192.
+
+On macOS rox joins the server as a Syphon client on a thread of its own and looks up the surface the server names. Before a byte is read, the surface has to be one plane of four bytes a pixel, BGRA or with no format named as older Syphon servers leave it, no wider or taller than 8192, with every row inside its own allocation. rox then copies the bytes out under the surface's lock and turns the rows top first. No Metal or OpenGL object is ever made from another program's surface. What a server sends is held to size too: an announcement's strings to 256 characters, and a message to one short archive of the one class it should hold. A server that retires or whose port stops answering leaves the target waiting for that name again.
 
 A target that can't show the sender says why: nothing is sending under that name, the sender draws on another graphics card, its picture is too large, or the device reading it stopped answering. rox doesn't look for the sender on other cards. A device that stopped answering offers Start Again.
 
@@ -1803,7 +1805,7 @@ rox sends a renderer pointer moves, presses, releases, scrolls and leaves, and n
 event, so the enable card has no line for keys. Sending keys would take a target that can
 hold keyboard focus, a `key` line on the wire, and a grant with a card line of its own,
 since a focused target would read whatever the user types into it. A render target's
-source is a renderer rox starts or, on Windows, a Spout sender another program runs. A
+source is a renderer rox starts, or a Spout or Syphon sender another program runs. A
 sender gets nothing from rox.
 
 The spectrum says how loud each frequency was, about 61 times a second, and nothing else

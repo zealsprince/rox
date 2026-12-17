@@ -7386,6 +7386,7 @@ name = "rox-share"
 version = "2.0.0-rc.1"
 dependencies = [
  "log",
+ "objc2",
  "windows 0.61.3",
 ]
 

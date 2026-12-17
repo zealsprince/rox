@@ -55,7 +55,8 @@ fn sanitized(mut stored: Stored) -> Stored {
     }
 
     stored.agreed.retain(|agreed| {
-        !agreed.name.is_empty() && agreed.name.len() < 256 && agreed.app.len() < 256
+        let named = !agreed.name.is_empty() || !agreed.app.is_empty();
+        named && agreed.name.len() < 256 && agreed.app.len() < 256
     });
     stored.agreed.truncate(AGREED_MAX);
     stored

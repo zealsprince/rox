@@ -7,6 +7,11 @@ license.workspace = true
 [lib]
 doctest = false
 
+# Its own harness: see the file.
+[[test]]
+name = "syphon"
+harness = false
+
 # Spout is spoken directly on Direct3D 11 and Win32: every Spout crate links
 # the C++ SDK, whose reader waits 67 ms on each lock and walks the sender list
 # past the end of a short map.
@@ -22,3 +27,10 @@ windows = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Threading",
 ] }
+
+# Syphon is spoken on its wire, with no framework to ship: CoreFoundation and
+# IOSurface by hand, and Objective-C only for the keyed archives its messages
+# carry.
+[target.'cfg(target_os = "macos")'.dependencies]
+log = "0.4"
+objc2 = "0.6.4"

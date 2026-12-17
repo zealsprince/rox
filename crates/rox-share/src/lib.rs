@@ -20,9 +20,16 @@ mod spout;
 #[cfg(windows)]
 use spout as backend;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod syphon;
+#[cfg(target_os = "macos")]
+use syphon as backend;
+#[cfg(target_os = "macos")]
+pub use syphon::Surface;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod none;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use none as backend;
 
 /// The largest picture a receiver copies out, per side, whatever the sender made.
@@ -33,8 +40,22 @@ pub fn available() -> bool {
     backend::AVAILABLE
 }
 
+/// The app part of the ids this program's own senders are listed under: empty with Spout, the
+/// app's name with Syphon.
+pub fn own_app() -> String {
+    backend::own_app()
+}
+
+/// Whether a [`Directory`] lists this process's own senders and a [`Receiver`] can open one.
+/// Spout's list is by name alone, so it does. Syphon tells each server apart and leaves this
+/// process's out, so a sender listed there under one of this program's names is another copy
+/// of the program.
+pub fn lists_own() -> bool {
+    backend::LISTS_OWN
+}
+
 /// One sender as other programs see it. Spout names a sender only by `name` and leaves `app`
-/// empty. Syphon names a server by both.
+/// empty. Syphon names a server by both, and its `name` may be empty.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SenderId {
     pub app: String,
@@ -54,6 +75,8 @@ impl fmt::Display for SenderId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.app.is_empty() {
             f.write_str(&self.name)
+        } else if self.name.is_empty() {
+            f.write_str(&self.app)
         } else {
             write!(f, "{} - {}", self.app, self.name)
         }
@@ -135,8 +158,21 @@ pub struct Texture {
     pub alpha: Alpha,
 }
 
-/// A texture rox made, for a sender to copy from. Only Windows has one so far.
-#[cfg(not(windows))]
+/// A surface rox made, for a sender to copy each new frame out of.
+#[cfg(target_os = "macos")]
+pub struct Texture {
+    /// BGRA, rows top first, written under the surface's own lock. Its seed changes with
+    /// every frame, which is how the sender tells a new one.
+    pub surface: Surface,
+    pub width: u32,
+    pub height: u32,
+    /// Changes whenever the surface does.
+    pub generation: u64,
+    pub alpha: Alpha,
+}
+
+/// A texture rox made, for a sender to copy from. There's none where there's no backend.
+#[cfg(not(any(windows, target_os = "macos")))]
 pub struct Texture {
     pub width: u32,
     pub height: u32,

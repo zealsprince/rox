@@ -185,6 +185,14 @@ python3 examples/renderers/standin.py --palette --spectrum path/to/dots
 The stand-in grants everything the flags ask for and runs the renderer unconfined, so
 run it only on code you trust, and test the sandbox in rox itself.
 
+On macOS the shared memory is a POSIX shared memory object, and two habits from Linux
+fail on one: a map of length 0 and a length read with `lseek`. Map it with its own
+length from `fstat`, which is the block's or up to a page more. A rox opened from Finder
+or the Dock doesn't have a terminal's `PATH` either, so an interpreter from Homebrew or
+Nix shows as missing on the renderer's row until its folder is listed under Program
+Folders on the Renderers page. Say so where the people installing your renderer will
+read it.
+
 A renderer that asks for the playing track's tags, with `"tags": true` beside `label`,
 gets a `tags` line when it starts and each time the track or its tags change:
 

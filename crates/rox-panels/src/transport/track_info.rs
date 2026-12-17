@@ -729,6 +729,9 @@ struct ScrobbleCounts {
     track: Option<u64>,
 }
 
+static FETCHED: std::sync::Mutex<Option<(ScrobbleAsk, ScrobbleCounts)>> =
+    std::sync::Mutex::new(None);
+
 enum RowBit {
     Run(Vec<(String, bool)>),
     Fixed(InfoPiece),
@@ -1069,6 +1072,15 @@ impl TrackInfoPanel {
             return ScrobbleCounts::default();
         }
 
+        // A sent copy shows what the panel it was sent from fetched, and asks Last.fm nothing.
+        if rox_panel_api::share::mirrored(cx.entity_id()) {
+            let fetched = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+            return match fetched.as_ref() {
+                Some((held, counts)) if *held == ask => *counts,
+                _ => ScrobbleCounts::default(),
+            };
+        }
+
         self.scrobbles_pending = Some(ask.clone());
         cx.spawn(async move |this, cx| {
             let fetch = ask.clone();
@@ -1100,6 +1112,7 @@ impl TrackInfoPanel {
                     return;
                 }
                 this.scrobbles_pending = None;
+                *FETCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some((ask.clone(), counts));
                 this.scrobbles = Some((ask, counts));
                 cx.notify();
             })

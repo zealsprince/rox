@@ -510,6 +510,7 @@ impl SettingsWindow {
 
         let mut dump = preset.dump;
         crate::workspace::denoise_f32(&mut dump);
+        rox_core::settings::scrub_dump_send_keys(&mut dump);
         let home = dirs::home_dir().unwrap_or_default();
         let file = format!("{name}.json");
         let rx = rox_core::desktop::prompt_for_new_path(
@@ -547,13 +548,14 @@ impl SettingsWindow {
             let Some(path) = paths.pop() else {
                 return;
             };
-            let Some(dump) = std::fs::read_to_string(&path)
+            let Some(mut dump) = std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
                 .filter(|value| serde_json::from_value::<DockAreaState>(value.clone()).is_ok())
             else {
                 return;
             };
+            rox_core::settings::scrub_dump_send_keys(&mut dump);
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())

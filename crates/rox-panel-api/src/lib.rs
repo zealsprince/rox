@@ -20,6 +20,7 @@ pub mod position_bound;
 pub mod preset_browser;
 pub mod query;
 pub mod rating_ui;
+pub mod share;
 pub mod signal_ui;
 pub mod source;
 pub mod spin;

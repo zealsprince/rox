@@ -406,3 +406,27 @@ where
         .items
         .insert(panel_name.to_string(), Arc::new(deserialize));
 }
+
+type MarkFn = dyn Fn(&dyn PanelView, &mut Window, &mut App) -> Option<AnyElement>;
+
+/// What the app shows beside a panel's name on its tab or header, such as a mark that the panel
+/// is being sent to another program.
+struct TabMarks(std::rc::Rc<MarkFn>);
+
+impl Global for TabMarks {}
+
+pub fn set_tab_marks(
+    mark: impl Fn(&dyn PanelView, &mut Window, &mut App) -> Option<AnyElement> + 'static,
+    cx: &mut App,
+) {
+    cx.set_global(TabMarks(std::rc::Rc::new(mark)));
+}
+
+pub(crate) fn tab_mark(
+    panel: &dyn PanelView,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let mark = cx.try_global::<TabMarks>()?.0.clone();
+    mark(panel, window, cx)
+}

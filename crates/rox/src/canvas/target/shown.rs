@@ -199,6 +199,11 @@ impl Shown {
                 cx,
             ));
         }
+        if self.target.is_none()
+            && let Some(id) = share_id(&self.key.owner)
+        {
+            self.target = Some(Target::share(id, place.max_fps, cx));
+        }
         if let Some(target) = &self.target {
             target.configure(place.settings);
             target.max_fps(place.max_fps);
@@ -557,7 +562,7 @@ impl Targets {
         else {
             return Vec::new();
         };
-        let picked = renderer_id(&key.owner).is_some();
+        let picked = renderer_id(&key.owner).is_some() || share_id(&key.owner).is_some();
         let installed = !design && *prompt && !picked && self.any_installed();
         let ceiling = match key.size {
             Sizing::Follow(percent) => ceiling(cx, device, percent),
@@ -624,7 +629,9 @@ impl Targets {
 
     pub(crate) fn status(&self, item: &CanvasItem) -> Option<Status> {
         let key = key_of(&item.content, self.device())?;
-        renderer_id(&key.owner)?;
+        if renderer_id(&key.owner).is_none() && share_id(&key.owner).is_none() {
+            return None;
+        }
 
         let target = self
             .shown

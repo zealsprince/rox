@@ -169,7 +169,12 @@ mod tests {
         rust_sources(&crates, &mut sources);
 
         let opens = [".open", "_window("].concat();
-        let allowed = ["rox-panel-api/src/panel.rs", "rox/src/main.rs"];
+        // A sent panel's window is never shown, and chrome would be drawn into what it sends.
+        let allowed = [
+            "rox-panel-api/src/panel.rs",
+            "rox/src/main.rs",
+            "rox/src/share/send.rs",
+        ];
 
         for path in &sources {
             let text = std::fs::read_to_string(path).unwrap();

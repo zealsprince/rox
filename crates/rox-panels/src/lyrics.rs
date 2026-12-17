@@ -1640,6 +1640,11 @@ impl LyricsPanel {
     }
 
     fn maybe_auto_search(&mut self, subject: &Subject, cx: &mut Context<Self>) {
+        // The panel it was sent from searches and saves. A save reaches this one too.
+        if rox_panel_api::share::mirrored(cx.entity_id()) {
+            return;
+        }
+
         let Some(cache) = self.target.as_ref() else {
             return;
         };

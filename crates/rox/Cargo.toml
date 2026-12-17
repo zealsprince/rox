@@ -62,6 +62,7 @@ rox-canvas = { path = "../rox-canvas" }
 # The frame mapping a render target reads its renderer's frames from.
 rox-frames = { path = "../rox-frames" }
 rox-services = { path = "../rox-services" }
+rox-share = { path = "../rox-share" }
 # The tag editor, cover editor and genre tagger.
 rox-tagging = { path = "../rox-tagging" }
 rox-viz = { path = "../rox-viz" }

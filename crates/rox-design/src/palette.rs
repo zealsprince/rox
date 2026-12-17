@@ -327,7 +327,7 @@ macro_rules! tokens {
                     .unwrap_or_else(|| active_role(|p| p.$irole));
                 let bright = scope_color("text_bright")
                     .unwrap_or_else(|| active_role(|p| p.text_bright));
-                let opacity = effective_opacity();
+                let opacity = ink_opacity();
                 mix(color, bright, 1.0 - opacity)
             }
         )*
@@ -944,9 +944,38 @@ pub fn backdropped<R>(on: bool, f: impl FnOnce() -> R) -> R {
     })
 }
 
+thread_local! {
+    static CLEARED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Surfaces drawn inside `f` are fully transparent: a panel sent out of rox keeps only what it
+/// shows, never its background. Ink keeps the colors it has in rox.
+pub fn cleared<R>(f: impl FnOnce() -> R) -> R {
+    CLEARED.with(|flag| {
+        let prior = flag.replace(true);
+        let out = f();
+        flag.set(prior);
+        out
+    })
+}
+
+pub fn is_cleared() -> bool {
+    CLEARED.with(std::cell::Cell::get)
+}
+
 const CHILD_SURFACE_FLOOR: f32 = 0.75;
 
 fn effective_opacity() -> f32 {
+    if CLEARED.with(std::cell::Cell::get) {
+        return 0.0;
+    }
+
+    ink_opacity()
+}
+
+/// The opacity ink lifts against. `cleared` doesn't count: lifted all the way, every lyric line
+/// is as bright as the one being sung.
+fn ink_opacity() -> f32 {
     window_opacity(
         BACKDROPPED.with(std::cell::Cell::get),
         BASE.read().unwrap().backdrop_all_windows,

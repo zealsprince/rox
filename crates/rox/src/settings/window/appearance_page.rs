@@ -380,6 +380,10 @@ impl SettingsWindow {
     ) {
         match fix {
             target::Fix::SwitchOn => self.ask_backdrop_renderer_card(cx),
+            target::Fix::Agree => {
+                target::agree(&crate::backdrop_renderer::config().owner);
+                cx.refresh_windows();
+            }
             target::Fix::Settings => self.open_page(Page::Renderers, window, cx),
             target::Fix::StartAgain => {
                 crate::backdrop_renderer::start_again(cx);
@@ -1518,21 +1522,22 @@ impl SettingsWindow {
             .collect();
         let owner = config.owner.clone();
         if !choices.iter().any(|(listed, _)| *listed == owner) {
-            let shown = match target::renderer_id(&owner) {
-                Some(id) => rox_i18n::t!("canvas-target-not-installed", id = id),
-                None => rox_i18n::t!("canvas-target-renderer-none"),
-            };
+            let shown = target::absent_label(&owner);
             choices.insert(0, (owner.clone(), shown));
         }
 
-        let status = config.renderer().map(|id| {
-            crate::backdrop_renderer::status(cx).unwrap_or_else(|| {
-                match rox_services::renderers::refusal(id) {
-                    Some(refused) => target::Status::Stopped(Some(refused)),
-                    None => target::Status::Starting(None),
-                }
+        let status = if target::share_id(&config.owner).is_some() {
+            crate::backdrop_renderer::status(cx)
+        } else {
+            config.renderer().map(|id| {
+                crate::backdrop_renderer::status(cx).unwrap_or_else(|| {
+                    match rox_services::renderers::refusal(id) {
+                        Some(refused) => target::Status::Stopped(Some(refused)),
+                        None => target::Status::Starting(None),
+                    }
+                })
             })
-        });
+        };
         let status_row = status.map(|status| {
             let fix = target::status_fix(config.renderer(), &status)
                 .map(|fix| target::fix_button(fix, Self::fix_backdrop_renderer, cx));

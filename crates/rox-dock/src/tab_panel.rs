@@ -1001,6 +1001,7 @@ impl TabPanel {
 
             let title_suffix = panel.title_suffix(window, cx);
             let title_style = panel.title_style(cx);
+            let mark = crate::panel::tab_mark(panel.as_ref(), window, cx);
 
             return h_flex()
                 .justify_between()
@@ -1102,6 +1103,7 @@ impl TabPanel {
                             })
                         }),
                 )
+                .children(mark)
                 .children(title_suffix)
                 .children(right_dock_button)
                 .into_any_element();
@@ -1152,6 +1154,10 @@ impl TabPanel {
                                 this.child(panel.title(window, cx))
                             }
                         })
+                        .when_some(
+                            crate::panel::tab_mark(panel.as_ref(), window, cx),
+                            |this, mark| this.suffix(mark),
+                        )
                         .selected(active)
                         .on_mouse_down(
                             MouseButton::Middle,

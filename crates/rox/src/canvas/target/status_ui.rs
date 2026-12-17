@@ -22,6 +22,7 @@ impl Readiness {
     }
 }
 
+/// The renderers, then whatever other programs on this computer are sending.
 pub(crate) fn renderer_choices(renderers: &[renderers::Renderer]) -> Vec<Choice> {
     renderers
         .iter()
@@ -30,6 +31,7 @@ pub(crate) fn renderer_choices(renderers: &[renderers::Renderer]) -> Vec<Choice>
             label: renderer_label(renderer),
             ready: Readiness::of(&renderer.id),
         })
+        .chain(share_choices())
         .collect()
 }
 
@@ -51,6 +53,18 @@ impl Choice {
     }
 }
 
+/// What a picker shows for the saved owner when it isn't among the choices now.
+pub(crate) fn absent_label(owner: &str) -> SharedString {
+    if let Some(id) = share_id(owner) {
+        return rox_i18n::t!("canvas-target-share-absent", name = id.to_string());
+    }
+
+    match renderer_id(owner) {
+        Some(id) => rox_i18n::t!("canvas-target-not-installed", id = id),
+        None => rox_i18n::t!("canvas-target-renderer-none"),
+    }
+}
+
 pub(crate) fn renderer_label(renderer: &renderers::Renderer) -> String {
     match renderer.label.trim().is_empty() {
         true => renderer.name.clone(),
@@ -59,6 +73,10 @@ pub(crate) fn renderer_label(renderer: &renderers::Renderer) -> String {
 }
 
 pub(crate) fn status_words(id: Option<&str>, status: &Status) -> SharedString {
+    if let Status::Held(held) = status {
+        return held.words();
+    }
+
     let never = matches!(status, Status::Stopped(Some(Refused::NotApproved)))
         && id.is_some_and(renderers::never_approved);
 
@@ -102,6 +120,7 @@ pub(super) fn worded(status: &Status, never: bool) -> SharedString {
         Status::Paused => rox_i18n::t!("canvas-target-paused"),
         Status::Resting => rox_i18n::t!("canvas-target-resting"),
         Status::Stopped(None) => rox_i18n::t!("canvas-target-stopped"),
+        Status::Held(held) => held.words(),
         Status::Stopped(Some(refused)) => match refused {
             Refused::Missing => rox_i18n::t!("canvas-target-refused-missing"),
             Refused::Broken(_) => rox_i18n::t!("canvas-target-refused-broken"),
@@ -132,6 +151,8 @@ pub(super) fn worded(status: &Status, never: bool) -> SharedString {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fix {
     SwitchOn,
+    /// Agree to show another program's picture here.
+    Agree,
     Settings,
     StartAgain,
     Addons,
@@ -139,6 +160,7 @@ pub(crate) enum Fix {
 
 pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
     match status {
+        Status::Held(held) => held.fix(),
         Status::Stopped(Some(Refused::Off | Refused::NotApproved | Refused::Tier)) => {
             Some(Fix::SwitchOn)
         }
@@ -160,6 +182,11 @@ fn fix_words(fix: Fix) -> (SharedString, &'static str, &'static str) {
             rox_i18n::t!("canvas-target-switch-on"),
             icons::POWER,
             "canvas-target-switch-on",
+        ),
+        Fix::Agree => (
+            rox_i18n::t!("canvas-target-share-agree"),
+            icons::CAST,
+            "canvas-target-share-agree",
         ),
         Fix::Settings => (
             rox_i18n::t!("canvas-target-open-settings"),
@@ -230,10 +257,12 @@ pub(crate) fn prompt_for(
             words: rox_i18n::t!("canvas-target-panel-empty"),
             ask: Some(Ask::Pick),
         }),
-        Some(status @ (Status::Stopped(_) | Status::Starting(Some(_)))) => Some(Prompt {
-            words: status_words(id, status),
-            ask: status_fix(id, status).map(Ask::Fix),
-        }),
+        Some(status @ (Status::Stopped(_) | Status::Starting(Some(_)) | Status::Held(_))) => {
+            Some(Prompt {
+                words: status_words(id, status),
+                ask: status_fix(id, status).map(Ask::Fix),
+            })
+        }
         Some(_) => None,
     }
 }

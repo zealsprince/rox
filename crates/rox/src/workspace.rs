@@ -215,6 +215,9 @@ pub(crate) fn apply_decorations(cx: &mut App) {
         let main = settings::window_decorations();
         let child = settings::child_window_decorations();
         for handle in cx.windows() {
+            if rox_panel_api::share::mirror_window(handle.window_id()) {
+                continue;
+            }
             if workspaces.contains(&handle) {
                 handle
                     .update(cx, |_, window, _| window.request_decorations(main))
@@ -255,6 +258,9 @@ pub(crate) fn apply_resize_border(cx: &mut App) {
     cx.defer(|cx| {
         let on = settings::resize_border();
         for handle in cx.windows() {
+            if rox_panel_api::share::mirror_window(handle.window_id()) {
+                continue;
+            }
             handle
                 .update(cx, |_, window, _| window.set_resize_border(on))
                 .ok();

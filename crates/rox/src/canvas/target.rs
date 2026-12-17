@@ -33,6 +33,8 @@ use crate::canvas::texture::{Fill, Frame, Kept, Lender, Picture, TextureView, WH
 mod wire;
 
 mod files;
+mod share;
+pub(crate) use share::{agree, share_choices, share_id};
 pub(crate) use wire::*;
 mod status_ui;
 pub(crate) use status_ui::*;
@@ -600,6 +602,8 @@ pub(crate) enum Status {
     Paused,
     Resting,
     Stopped(Option<Refused>),
+    /// Another program's picture that isn't showing, and why.
+    Held(share::Held),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2107,9 +2111,17 @@ impl Rate {
 }
 
 pub(crate) struct Target {
-    source: Source,
-    executor: BackgroundExecutor,
-    _wake: Task<()>,
+    inner: Inner,
+}
+
+enum Inner {
+    Renderer {
+        source: Source,
+        executor: BackgroundExecutor,
+        _wake: Task<()>,
+    },
+    /// Another program's picture, through `rox_share`.
+    Share(share::Incoming),
 }
 
 impl Target {
@@ -2151,103 +2163,179 @@ impl Target {
         });
 
         Target {
-            source: Source::spawn_with(
-                id,
-                Box::new(host),
-                spec,
-                within_limits(want),
-                stored.clone(),
-                max_fps,
-                LIMITS,
-                notify,
-            ),
-            executor: cx.background_executor().clone(),
-            _wake: wake,
+            inner: Inner::Renderer {
+                source: Source::spawn_with(
+                    id,
+                    Box::new(host),
+                    spec,
+                    within_limits(want),
+                    stored.clone(),
+                    max_fps,
+                    LIMITS,
+                    notify,
+                ),
+                executor: cx.background_executor().clone(),
+                _wake: wake,
+            },
+        }
+    }
+
+    pub(crate) fn share<V: 'static>(
+        id: rox_share::SenderId,
+        max_fps: Option<u32>,
+        cx: &mut Context<V>,
+    ) -> Target {
+        Target {
+            inner: Inner::Share(share::Incoming::new(id, max_fps, cx)),
         }
     }
 
     pub(crate) fn take(&self) -> Option<Picture> {
-        self.source.take()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.take(),
+            Inner::Share(incoming) => incoming.take(),
+        }
     }
 
     pub(crate) fn texture_resizes(&self) -> bool {
-        self.source.shared.lock().texture_resizes
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.shared.lock().texture_resizes,
+            Inner::Share(_) => false,
+        }
     }
 
     pub(crate) fn texture_asked(&self) -> bool {
-        self.source.shared.asked().is_some()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.shared.asked().is_some(),
+            Inner::Share(_) => false,
+        }
     }
 
     pub(crate) fn texture_released(&self) -> bool {
-        self.source.shared.lock().released
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.shared.lock().released,
+            Inner::Share(_) => false,
+        }
     }
 
     pub(crate) fn lender(&self) -> Arc<dyn Lender> {
-        self.source.shared.clone()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.shared.clone(),
+            Inner::Share(incoming) => incoming.lender(),
+        }
     }
 
     pub(crate) fn hold(&self) {
-        self.source.hold();
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.hold(),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn rest(&self, on: bool) {
-        self.source.rest(on);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.rest(on),
+            Inner::Share(incoming) => incoming.rest(on),
+        };
     }
 
     pub(crate) fn feed(&self, feed: &Feed) {
-        self.source.feed(feed);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.feed(feed),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn resize(&self, want: [u32; 2]) {
-        self.source.resize(want);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.resize(want),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn configure(&self, stored: &serde_json::Value) {
-        self.source.configure(stored);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.configure(stored),
+            Inner::Share(_) => {}
+        };
     }
 
     /// Told to a running session at once, or at the end of a pause.
     pub(crate) fn max_fps(&self, max_fps: Option<u32>) {
-        self.source.max_fps(max_fps);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.max_fps(max_fps),
+            Inner::Share(incoming) => incoming.max_fps(max_fps),
+        };
     }
 
     pub(crate) fn point(&self, pointer: Pointer) {
-        self.source.point(pointer);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.point(pointer),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn cover(&self, ask: &CoverAsk) {
-        self.source.cover(ask);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.cover(ask),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn tempo(&self, tempo: &Tempo) {
-        self.source.tempo(tempo);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.tempo(tempo),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn tags(&self, tags: &Tags) {
-        self.source.tags(tags);
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.tags(tags),
+            Inner::Share(_) => {}
+        };
     }
 
     pub(crate) fn name(&self) -> Option<String> {
-        self.source.name()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.name(),
+            Inner::Share(incoming) => incoming.name(),
+        }
     }
 
     pub(crate) fn status(&self) -> Status {
-        self.source.status()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.status(),
+            Inner::Share(incoming) => incoming.status(),
+        }
     }
 
     pub(crate) fn counts(&self) -> Counts {
-        self.source.counts()
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.counts(),
+            Inner::Share(incoming) => incoming.counts(),
+        }
     }
 
     pub(crate) fn start_again(&self) {
-        self.source.start_again();
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.start_again(),
+            Inner::Share(incoming) => incoming.start_again(),
+        };
     }
 }
 
 impl Drop for Target {
     fn drop(&mut self) {
-        if let Some(thread) = self.source.stop() {
-            self.executor
+        let Inner::Renderer {
+            source, executor, ..
+        } = &mut self.inner
+        else {
+            return;
+        };
+
+        if let Some(thread) = source.stop() {
+            executor
                 .spawn(async move {
                     let _ = thread.join();
                 })

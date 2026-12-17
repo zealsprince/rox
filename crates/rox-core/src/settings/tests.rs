@@ -1446,6 +1446,39 @@ fn an_export_drops_the_places_a_source_browser_remembers_orders_for() {
 }
 
 #[test]
+fn a_panel_send_key_never_leaves_this_computer() {
+    let key = "0123456789abcdef0123456789abcdef";
+    let sent = |name: &str| {
+        serde_json::json!({
+            "panel_name": name,
+            "info": { "panel": { "send": key, "font_size": 18.0 }},
+        })
+    };
+    let mut bundle = WorkspaceBundle {
+        layouts: vec![NamedLayout {
+            name: "staged".to_string(),
+            size: None,
+            dump: serde_json::json!({
+                "panel_name": "StackPanel",
+                "children": [{ "panel_name": "TabPanel", "children": [sent("lyrics")] }],
+            }),
+        }],
+        panel_presets: vec![PanelPreset {
+            name: "Lyrics".to_string(),
+            panel: sent("lyrics"),
+        }],
+        ..WorkspaceBundle::default()
+    };
+
+    assert!(bundle.scrub_places());
+    assert!(!bundle.scrub_send_keys(), "nothing is left the second time");
+
+    let out = serde_json::to_string(&bundle).unwrap();
+    assert!(!out.contains(key), "{out}");
+    assert!(out.contains("font_size"), "only the key goes: {out}");
+}
+
+#[test]
 fn an_exported_object_drops_the_places_a_source_browser_remembers_orders_for() {
     let mut item = browsed_in_a_canvas();
     roxo::scrub(&mut item);

@@ -54,6 +54,9 @@ pub fn handler(method: &str) -> Option<Handler> {
 fn windows(cx: &mut App) -> Result<Value, RpcError> {
     let mut rows = Vec::new();
     for handle in cx.windows() {
+        if rox_panel_api::share::mirror_window(handle.window_id()) {
+            continue;
+        }
         let id = handle.window_id().as_u64();
         let row = handle.update(cx, |_, window, _| {
             let size = window.viewport_size();

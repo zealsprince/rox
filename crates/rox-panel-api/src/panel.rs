@@ -15,7 +15,7 @@ use gpui_component::button::Button;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Root};
 use rox_design::palette::deferred;
-use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelView, TabPanel};
+use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
@@ -570,7 +570,7 @@ pub fn popout_item<P: Panel>(
     )
 }
 
-pub fn duplicate_item<P: Panel>(
+pub fn duplicate_item<P: PanelSettings>(
     menu: PopupMenu,
     panel: &Entity<P>,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -589,6 +589,8 @@ pub fn duplicate_item<P: Panel>(
                     return;
                 };
                 let dup = cx.new(|cx| make(&this, window, cx));
+                // A copy sends nothing until it's switched on, under a key of its own.
+                dup.update(cx, |dup, _| dup.chrome_mut().send = None);
                 tabs.update(cx, |tabs, cx| tabs.add_panel(Arc::new(dup), window, cx));
             }),
     )
@@ -1246,6 +1248,27 @@ pub fn open_panel_window(panel: Arc<dyn PanelView>, state: AppState, cx: &mut Ap
 
 static PANEL_WINDOWS: RwLock<BTreeMap<u64, bool>> = RwLock::new(BTreeMap::new());
 
+thread_local! {
+    static POPOUTS: std::cell::RefCell<Vec<WeakEntity<PopoutHost>>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+/// The panels in pop-out windows, each with the state it was popped out with.
+pub fn popped_out(cx: &App) -> Vec<(PanelState, AppState)> {
+    POPOUTS.with_borrow_mut(|popouts| {
+        popouts.retain(|host| host.upgrade().is_some());
+        popouts
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .map(|host| {
+                let host = host.read(cx);
+                (host.panel_view.dump(cx), host.state.clone())
+            })
+            .collect()
+    })
+}
+
 fn dock_back_offered(window: &Window) -> bool {
     PANEL_WINDOWS
         .read()
@@ -1303,6 +1326,7 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
             }
         });
         host.read(cx).focus.clone().focus(window);
+        POPOUTS.with_borrow_mut(|popouts| popouts.push(host.downgrade()));
         let framed = crate::fallback_chrome::wrap(host, cx);
         cx.new(|cx| Root::new(framed, window, cx))
     })
@@ -1428,6 +1452,10 @@ pub struct PanelChrome {
     /// `plugin:<id>` for a panel added from a plugin: how a saved workspace knows its plugins.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub owner: String,
+    /// The key to this computer's send settings for the panel (`share`). Stripped wherever a
+    /// layout leaves this computer or arrives from elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send: Option<String>,
 }
 
 impl PanelChrome {
@@ -1686,6 +1714,7 @@ pub fn chrome_bar(bar: Div) -> Div {
 pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     let theme = &chrome.theme;
     let anchor = chrome.anchor;
+    let probe = chrome.send.clone();
 
     let app = rox_core::settings::app_frame();
     // Through `positive`: layout dumps aren't sanitized, and a negative inset escapes the cell.
@@ -1751,6 +1780,9 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
             };
             if anchor {
                 root = arm_window_move(root);
+            }
+            if let Some(key) = probe {
+                root = root.relative().child(crate::share::size_probe(&key));
             }
             root.into_any_element()
         }

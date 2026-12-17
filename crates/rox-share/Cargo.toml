@@ -1,0 +1,24 @@
+[package]
+name = "rox-share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+# Spout is spoken directly on Direct3D 11 and Win32: every Spout crate links
+# the C++ SDK, whose reader waits 67 ms on each lock and walks the sender list
+# past the end of a short map.
+[target.'cfg(windows)'.dependencies]
+log = "0.4"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }

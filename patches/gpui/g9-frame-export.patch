@@ -1,0 +1,540 @@
+Frame export: a window copies each finished frame into a texture another
+device of the app's own reads, and keeps drawing while it isn't shown.
+
+rox sends one panel to Spout by hosting it in a window that's never shown
+and handing that window's frames to a thread with its own Direct3D 11
+device, which does the Spout side. Nothing here knows about Spout.
+
+`Window::set_frame_export(true)` turns it on and `Window::frame_export`
+hands over the texture as a `FrameExport`, whose `SharedFrame` is the one
+platform-specific part. On Windows it's `DXGI_FORMAT_B8G8R8A8_UNORM`, the
+swapchain's own format, made with `SHARED_NTHANDLE | SHARED_KEYEDMUTEX`
+and exported once through `CreateSharedHandle` with no name and no
+inheritance. Each call gives the caller a handle of its own. Its
+generation changes with a resize, a lost device, or export turned off and
+on, and the caller opens the new texture then.
+
+After the frame's last pass and before present, the window takes the
+keyed mutex with a zero timeout, key 0 (the reader took the last frame)
+or key 1 (it hasn't, and this one replaces it), copies the back buffer
+in and releases with key 1. When the reader holds it the frame is
+skipped, so the window never waits on the reader. `AcquireSync` reports
+a timeout as `WAIT_TIMEOUT`, a success code, so it's called through the
+vtable to tell the two apart.
+
+gpui's blend states add alpha up (destination alpha factor ONE), so two
+half-transparent layers come out opaque. A window's own swapchain hides
+that, an exported frame composed over something else doesn't. While
+export is on, the window's pipelines use "over" for alpha instead
+(INV_SRC_ALPHA). Colour blending is unchanged, and every window that
+doesn't export draws exactly as before.
+
+A hidden window gets no WM_PAINT, so a 16 ms timer asks for its frames
+while export is on and the window isn't visible. gpui still draws only
+when something invalidated the window. A lost device drops the texture
+and the next frame makes another.
+
+Windows keeps a window to about the screen's size, so an exporting
+window answers WM_GETMINMAXINFO with room up to 16384 pixels a side.
+
+`Window::set_scale_boost` multiplies the window's scale factor and divides
+its logical size by the same amount, so a never-shown window can draw its
+content larger in the same device pixels. It lives in the shared part and
+touches no platform.
+
+Only the Windows window exports. Everything else answers false and None.
+
+Not a backport. A gpui bump carries this forward with f8.
+
+--- a/src/platform/windows/directx_renderer.rs
++++ b/src/platform/windows/directx_renderer.rs
+@@ -56,6 +56,20 @@
+     // stays the swapchain and the whole thing costs nothing.
+     shaders: DirectXUserShaders,
+     main_target_view: [Option<ID3D11RenderTargetView>; 1],
++    // rox patch: each finished frame copied into a texture another device of
++    // the app's own reads. See `export_frame`.
++    export_on: bool,
++    export: Option<ExportTexture>,
++    export_generation: u64,
++}
++
++// rox patch: the frame export's texture, shared by NT handle within the app.
++struct ExportTexture {
++    texture: ID3D11Texture2D,
++    mutex: IDXGIKeyedMutex,
++    handle: std::os::windows::io::OwnedHandle,
++    width: u32,
++    height: u32,
+ }
+ 
+ /// Direct3D objects
+@@ -188,6 +202,9 @@
+             font_info: Self::get_font_info(),
+             shaders,
+             main_target_view,
++            export_on: false,
++            export: None,
++            export_generation: 0,
+         })
+     }
+ 
+@@ -275,6 +292,9 @@
+ 
+     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
+         let disable_direct_composition = self.direct_composition.is_none();
++        // rox patch: the export belongs to the old device. The next frame
++        // makes another under a new generation.
++        self.export = None;
+ 
+         unsafe {
+             #[cfg(debug_assertions)]
+@@ -329,6 +349,11 @@
+         self.resources = resources;
+         self.globals = globals;
+         self.pipelines = pipelines;
++        if self.export_on {
++            self.pipelines
++                .set_alpha_over(&self.devices.device, true)
++                .log_err();
++        }
+         self.direct_composition = direct_composition;
+         self.main_target_view = self.resources.render_target_view.clone();
+ 
+@@ -415,9 +440,97 @@
+             }
+         }
+ 
++        if self.export_on {
++            self.export_frame();
++        }
++
+         self.present()
+     }
+ 
++    /// rox patch: whether this window's frames are exported.
++    pub(crate) fn exporting(&self) -> bool {
++        self.export_on
++    }
++
++    /// rox patch: turns the frame export on or off. Off lets the texture go.
++    pub(crate) fn set_frame_export(&mut self, on: bool) {
++        if on != self.export_on {
++            self.pipelines
++                .set_alpha_over(&self.devices.device, on)
++                .log_err();
++        }
++        self.export_on = on;
++        if !on {
++            self.export = None;
++        }
++    }
++
++    /// rox patch: the texture frames are exported into, with a handle of the
++    /// caller's own. The generation changes whenever the texture does.
++    pub(crate) fn frame_export(&self) -> Option<crate::FrameExport> {
++        let export = self.export.as_ref()?;
++        let handle = export.handle.try_clone().log_err()?;
++
++        // SAFETY: GetDesc1 fills a plain struct.
++        let luid = unsafe { self.devices.adapter.GetDesc1() }.log_err()?.AdapterLuid;
++        let mut adapter_luid = [0u8; 8];
++        adapter_luid[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
++        adapter_luid[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
++
++        Some(crate::FrameExport {
++            width: export.width,
++            height: export.height,
++            generation: self.export_generation,
++            shared: crate::SharedFrame::Dxgi {
++                handle,
++                adapter_luid,
++            },
++        })
++    }
++
++    /// rox patch: copies the finished frame into the export texture.
++    ///
++    /// The texture's keyed mutex is the only lock, and both sides are this
++    /// app's. Key 1 means a frame the reader hasn't taken, key 0 one it has.
++    /// The window takes either with a zero timeout and skips the frame when
++    /// the reader holds it, so a slow reader never stalls a paint.
++    fn export_frame(&mut self) {
++        let (width, height) = (self.resources.width, self.resources.height);
++        let stale = self
++            .export
++            .as_ref()
++            .is_none_or(|export| export.width != width || export.height != height);
++        if stale {
++            self.export = None;
++            match create_export_texture(&self.devices.device, width, height) {
++                Ok(export) => {
++                    self.export = Some(export);
++                    self.export_generation += 1;
++                }
++                Err(err) => {
++                    log::error!("frame export at {width}x{height}: {err:#}");
++                    self.export_on = false;
++                    return;
++                }
++            }
++        }
++
++        let Some(export) = self.export.as_ref() else {
++            return;
++        };
++        if !try_acquire(&export.mutex, 0) && !try_acquire(&export.mutex, 1) {
++            return;
++        }
++
++        // SAFETY: both textures are this device's, the same size and format.
++        unsafe {
++            self.devices
++                .device_context
++                .CopyResource(&export.texture, &*self.resources.render_target);
++            export.mutex.ReleaseSync(1).log_err();
++        }
++    }
++
+     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
+         let width = new_size.width.0.max(1) as u32;
+         let height = new_size.height.0.max(1) as u32;
+@@ -866,6 +979,32 @@
+ }
+ 
+ impl DirectXRenderPipelines {
++    /// rox patch: gpui adds alpha up, which a window's own swapchain hides but
++    /// an exported frame doesn't: two half-transparent layers export as opaque.
++    /// "Over" for the exported window only, so every other window draws as before.
++    fn set_alpha_over(&mut self, device: &ID3D11Device, over: bool) -> Result<()> {
++        let dest_alpha = if over {
++            D3D11_BLEND_INV_SRC_ALPHA
++        } else {
++            D3D11_BLEND_ONE
++        };
++        let straight = create_blend_state_with(device, D3D11_BLEND_SRC_ALPHA, dest_alpha)?;
++        let premultiplied = create_blend_state_with(device, D3D11_BLEND_ONE, dest_alpha)?;
++
++        for state in [
++            &mut self.shadow_pipeline.blend_state,
++            &mut self.quad_pipeline.blend_state,
++            &mut self.underline_pipeline.blend_state,
++            &mut self.mono_sprites.blend_state,
++            &mut self.poly_sprites.blend_state,
++            &mut self.tex_sprites.blend_state,
++        ] {
++            *state = straight.clone();
++        }
++        self.path_sprite_pipeline.blend_state = premultiplied;
++        Ok(())
++    }
++
+     pub fn new(device: &ID3D11Device) -> Result<Self> {
+         let shadow_pipeline = PipelineState::new(
+             device,
+@@ -1408,6 +1547,29 @@
+     }
+ }
+ 
++// rox patch: `create_blend_state` and `create_blend_state_for_path_sprite` with
++// the source colour factor and the destination alpha factor chosen.
++fn create_blend_state_with(
++    device: &ID3D11Device,
++    src: D3D11_BLEND,
++    dest_alpha: D3D11_BLEND,
++) -> Result<ID3D11BlendState> {
++    let mut desc = D3D11_BLEND_DESC::default();
++    desc.RenderTarget[0].BlendEnable = true.into();
++    desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
++    desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
++    desc.RenderTarget[0].SrcBlend = src;
++    desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
++    desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
++    desc.RenderTarget[0].DestBlendAlpha = dest_alpha;
++    desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
++    unsafe {
++        let mut state = None;
++        device.CreateBlendState(&desc, Some(&mut state))?;
++        Ok(state.unwrap())
++    }
++}
++
+ #[inline]
+ fn create_blend_state_for_path_rasterization(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+     // If the feature level is set to greater than D3D_FEATURE_LEVEL_9_3, the display
+@@ -3801,3 +3963,61 @@
+         ))
+     }
+ }
++
++// rox patch: the frame export's texture, the swapchain's format, shared by NT
++// handle with a keyed mutex. The handle has no name and isn't inheritable.
++fn create_export_texture(device: &ID3D11Device, width: u32, height: u32) -> Result<ExportTexture> {
++    let desc = D3D11_TEXTURE2D_DESC {
++        Width: width,
++        Height: height,
++        MipLevels: 1,
++        ArraySize: 1,
++        Format: RENDER_TARGET_FORMAT,
++        SampleDesc: DXGI_SAMPLE_DESC {
++            Count: 1,
++            Quality: 0,
++        },
++        Usage: D3D11_USAGE_DEFAULT,
++        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
++        CPUAccessFlags: 0,
++        MiscFlags: (D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0
++            | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.0) as u32,
++    };
++
++    // SAFETY: `desc` is complete and `texture` is written by the call.
++    let texture = unsafe {
++        let mut texture = None;
++        device.CreateTexture2D(&desc, None, Some(&mut texture))?;
++        texture.context("no texture")?
++    };
++    let mutex: IDXGIKeyedMutex = texture.cast()?;
++    let resource: IDXGIResource1 = texture.cast()?;
++
++    // SAFETY: no security attributes and no name. The handle is ours to close.
++    let handle = unsafe {
++        let raw = resource.CreateSharedHandle(
++            None,
++            (DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE).0,
++            windows::core::PCWSTR::null(),
++        )?;
++        <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(
++            raw.0,
++        )
++    };
++
++    Ok(ExportTexture {
++        texture,
++        mutex,
++        handle,
++        width,
++        height,
++    })
++}
++
++// rox patch: `AcquireSync` answers a timeout with WAIT_TIMEOUT, a success
++// code the wrapper's `Result` can't tell from S_OK, so the raw call it is.
++fn try_acquire(mutex: &IDXGIKeyedMutex, key: u64) -> bool {
++    // SAFETY: the vtable call on a live interface, with its own pointer.
++    let hr = unsafe { (Interface::vtable(mutex).AcquireSync)(Interface::as_raw(mutex), key, 0) };
++    hr == windows::core::HRESULT(0)
++}
+--- a/src/platform/windows/events.rs
++++ b/src/platform/windows/events.rs
+@@ -32,6 +32,11 @@
+ 
+ const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+ const TOUCH_MOMENTUM_TIMER_ID: usize = 2;
++// rox patch: see `set_frame_export` in window.rs.
++pub(crate) const FRAME_EXPORT_TIMER_ID: usize = 3;
++pub(crate) const FRAME_EXPORT_INTERVAL_MS: u32 = 16;
++// rox patch: past any size rox sends, with room for a frame.
++pub(crate) const FRAME_EXPORT_MAX_SIDE: i32 = 16384;
+ const AUTO_HIDE_TASKBAR_THICKNESS_PX: i32 = 1;
+ 
+ impl WindowsWindowInner {
+@@ -170,6 +175,19 @@
+ 
+     fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
+         let lock = self.state.borrow();
++
++        // rox patch: Windows caps a window at about the screen's size. An
++        // exporting window is never shown and sends at the size it's given.
++        if lock.renderer.exporting() {
++            drop(lock);
++            unsafe {
++                let minmax_info = &mut *(lparam.0 as *mut MINMAXINFO);
++                minmax_info.ptMaxTrackSize.x = FRAME_EXPORT_MAX_SIDE;
++                minmax_info.ptMaxTrackSize.y = FRAME_EXPORT_MAX_SIDE;
++            }
++            return Some(0);
++        }
++
+         let min_size = lock.min_size?;
+         let scale_factor = lock.scale_factor;
+         let boarder_offset = lock.border_offset;
+@@ -271,6 +289,12 @@
+             self.handle_paint_msg(handle)
+         } else if wparam.0 == TOUCH_MOMENTUM_TIMER_ID {
+             self.handle_touch_momentum_tick(handle)
++        } else if wparam.0 == FRAME_EXPORT_TIMER_ID {
++            if unsafe { IsWindowVisible(handle) }.as_bool() {
++                None
++            } else {
++                self.draw_window(handle, false)
++            }
+         } else {
+             None
+         }
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -1161,6 +1161,29 @@
+         self.0.state.borrow_mut().renderer.release_user_texture(id);
+     }
+ 
++    // rox patch: a hidden window gets no WM_PAINT, so a timer asks for its
++    // frames. A shown one keeps painting on the vsync thread's clock.
++    fn set_frame_export(&self, on: bool) -> bool {
++        self.0.state.borrow_mut().renderer.set_frame_export(on);
++        unsafe {
++            if on {
++                SetTimer(
++                    Some(self.0.hwnd),
++                    super::events::FRAME_EXPORT_TIMER_ID,
++                    super::events::FRAME_EXPORT_INTERVAL_MS,
++                    None,
++                );
++            } else {
++                KillTimer(Some(self.0.hwnd), super::events::FRAME_EXPORT_TIMER_ID).log_err();
++            }
++        }
++        true
++    }
++
++    fn frame_export(&self) -> Option<crate::FrameExport> {
++        self.0.state.borrow().renderer.frame_export()
++    }
++
+     fn set_post_shader(&self, chain: Option<&[ChainPassDesc]>) {
+         self.0.state.borrow_mut().renderer.set_post_shader(chain);
+     }
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -498,6 +498,38 @@
+     pub rgba: Vec<u8>,
+ }
+ 
++/// rox patch: the texture a window copies each finished frame into, see
++/// [`Window::set_frame_export`].
++#[derive(Debug)]
++pub struct FrameExport {
++    /// In device pixels, the window's drawable width.
++    pub width: u32,
++    /// In device pixels.
++    pub height: u32,
++    /// Changes whenever the window makes a new texture: a resize, a lost
++    /// device, or export switched off and on again.
++    pub generation: u64,
++    /// How another part of the app reaches the texture, which differs per platform.
++    pub shared: SharedFrame,
++}
++
++/// rox patch: the platform's handle to a [`FrameExport`]'s texture. Every
++/// kind holds premultiplied alpha.
++#[derive(Debug)]
++#[non_exhaustive]
++pub enum SharedFrame {
++    /// An NT handle to a `DXGI_FORMAT_B8G8R8A8_UNORM` texture with a keyed
++    /// mutex. Key 1 holds a frame not yet taken. A reader takes it with key 1
++    /// and gives it back with key 0, never waiting.
++    #[cfg(target_os = "windows")]
++    Dxgi {
++        /// Owned by the caller.
++        handle: std::os::windows::io::OwnedHandle,
++        /// `DXGI_ADAPTER_DESC1::AdapterLuid`, low part first.
++        adapter_luid: [u8; 8],
++    },
++}
++
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+ pub(crate) struct RequestFrameOptions {
+     pub(crate) require_presentation: bool,
+@@ -751,6 +783,14 @@
+         false
+     }
+     fn release_user_texture(&self, _id: u32) {}
++    /// rox patch: copy each finished frame out, and keep drawing while the
++    /// window isn't shown. False where the platform can't.
++    fn set_frame_export(&self, _on: bool) -> bool {
++        false
++    }
++    fn frame_export(&self) -> Option<FrameExport> {
++        None
++    }
+     fn set_post_shader(&self, _chain: Option<&[ChainPassDesc]>) {}
+     fn set_post_signals(&self, _signals: [f32; 16], _meta: [f32; 8], _mouse: [f32; 4]) {}
+     fn set_post_mouse(&self, _mouse: [f32; 4]) {}
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -859,6 +859,8 @@
+     modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
++    // rox patch: see `Window::set_scale_boost`.
++    scale_boost: f32,
+     pub(crate) bounds_observers: SubscriberSet<(), AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SubscriberSet<(), AnyObserver>,
+@@ -1257,6 +1259,7 @@
+             modifiers,
+             capslock,
+             scale_factor,
++            scale_boost: 1.0,
+             bounds_observers: SubscriberSet::new(),
+             appearance,
+             appearance_observers: SubscriberSet::new(),
+@@ -1701,8 +1704,7 @@
+     }
+ 
+     fn bounds_changed(&mut self, cx: &mut App) {
+-        self.scale_factor = self.platform_window.scale_factor();
+-        self.viewport_size = self.platform_window.content_size();
++        self.apply_scale_boost();
+         self.display_id = self.platform_window.display().map(|display| display.id());
+ 
+         self.refresh();
+@@ -3631,6 +3633,49 @@
+         asked
+     }
+ 
++    /// rox patch: copies every frame this window draws into a texture
++    /// another device of the app's own can read, and keeps the window drawing
++    /// on a timer while it isn't shown. False where the platform can't.
++    pub fn set_frame_export(&mut self, on: bool) -> bool {
++        let done = self.platform_window.set_frame_export(on);
++        if done && on {
++            self.refresh();
++        }
++        done
++    }
++
++    /// rox patch: draws everything `boost` times larger in the same device
++    /// pixels, as a display with that much more scale would, so the window's
++    /// logical size shrinks by as much. 1.0 undoes it. For a window that's
++    /// never shown, where nothing else reads its scale.
++    pub fn set_scale_boost(&mut self, boost: f32) {
++        let boost = if boost.is_finite() { boost.clamp(0.25, 8.0) } else { 1.0 };
++        if boost == self.scale_boost {
++            return;
++        }
++
++        self.scale_boost = boost;
++        self.apply_scale_boost();
++        self.refresh();
++    }
++
++    // At 1.0 the platform's numbers go through untouched.
++    fn apply_scale_boost(&mut self) {
++        let boost = self.scale_boost;
++        self.scale_factor = self.platform_window.scale_factor();
++        self.viewport_size = self.platform_window.content_size();
++        if boost != 1.0 {
++            self.scale_factor *= boost;
++            self.viewport_size = self.viewport_size.map(|side| side / boost);
++        }
++    }
++
++    /// rox patch: the texture [`Window::set_frame_export`] copies into, once
++    /// a frame has been drawn.
++    pub fn frame_export(&self) -> Option<crate::FrameExport> {
++        self.platform_window.frame_export()
++    }
++
+     /// rox patch: the frame [`Window::request_frame_capture`] asked for,
+     /// once it's been drawn and read.
+     pub fn take_frame_capture(&mut self) -> Option<crate::FrameCapture> {

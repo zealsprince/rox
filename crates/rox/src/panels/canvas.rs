@@ -1073,6 +1073,10 @@ impl CanvasPanel {
         match ask {
             target::Ask::Pick => self.open_target_picker(id, window, cx),
             target::Ask::Fix(target::Fix::SwitchOn) => self.ask_enable(&owner, false, window, cx),
+            target::Ask::Fix(target::Fix::Agree) => {
+                target::agree(&owner);
+                cx.notify();
+            }
             target::Ask::Fix(target::Fix::Settings) => {
                 panel_settings::open_app_page(RENDERERS_PAGE, window, cx)
             }

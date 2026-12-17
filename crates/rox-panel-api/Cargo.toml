@@ -21,6 +21,7 @@ rox-panel-kit = { path = "../rox-panel-kit" }
 rox-playback = { path = "../rox-playback" }
 rox-services = { path = "../rox-services" }
 rox-viz = { path = "../rox-viz" }
+getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"

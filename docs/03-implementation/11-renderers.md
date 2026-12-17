@@ -830,6 +830,18 @@ names it when it isn't installed or switched on here, even for a hand-written lo
 switches anything on: the renderer runs if it's already switched on and approved here,
 and otherwise the backdrop stays empty with its Status line saying why.
 
+## Showing another program's picture
+
+A canvas target, the Renderer panel and the backdrop can show what another program on the same computer sends, in place of a renderer. On Windows that's any Spout sender, picked from the live list under the renderers in the target's picker. On other systems there's no backend yet, and the list holds renderers only. rox's own senders never appear in it, since rox doesn't read its own picture back.
+
+A target saves the sender as its `owner`: `share:` followed by the sender's program and name as a JSON pair, `share:["","Composition"]`. The program half is empty for Spout, which names senders only. The target waits while nothing sends under that name and shows the picture as soon as something does.
+
+Picking a sender from the list is agreeing to show it. A workspace from elsewhere that names a sender shows nothing until the user presses Show It on the target, and that agreement is kept in `send.json` in rox's data folder by the sender's name pair. It's the same idea as a renderer's Switch On, with nothing to approve beyond the name: no program of the sender's runs under rox.
+
+The picture arrives as pixels. rox opens the sender's texture on a Direct3D 11 device of its own, on a thread of its own and on the graphics card rox draws on. It copies each new frame to a staging texture, reads it back and hands the pixels to the target, which uploads them as it would a renderer's frame. At 1920 by 1080 that's about 8 MB a frame read back from the card and 8 MB uploaded again. Nothing the other program made is ever opened on the device rox draws with. rox tries the sender's locks once and skips a frame when one is held, and refuses a picture wider or taller than 8192.
+
+A target that can't show the sender says why: nothing is sending under that name, the sender draws on another graphics card, its picture is too large, or the device reading it stopped answering. rox doesn't look for the sender on other cards. A device that stopped answering offers Start Again.
+
 ## The mapping
 
 One block of shared memory per session, little-endian, made by rox
@@ -1791,7 +1803,8 @@ rox sends a renderer pointer moves, presses, releases, scrolls and leaves, and n
 event, so the enable card has no line for keys. Sending keys would take a target that can
 hold keyboard focus, a `key` line on the wire, and a grant with a card line of its own,
 since a focused target would read whatever the user types into it. A render target's
-source is always a renderer rox starts: there's no receiver for a Spout or Syphon sender.
+source is a renderer rox starts or, on Windows, a Spout sender another program runs. A
+sender gets nothing from rox.
 
 The spectrum says how loud each frequency was, about 61 times a second, and nothing else
 about the audio. From it a renderer can work out the tempo, the loudness and the timbre,
@@ -2031,7 +2044,8 @@ a focused Switch On ignores Enter and Space, and Escape cancels (`switch_on_butt
 |---|---|---|
 | Sandboxed | Linux with Landlock and seccomp, or Windows, and no `unconfined` | Sandboxed: it can't read your files or use the network. Then: It can use the graphics card and a cache folder of its own. With an ask, the first line names what it reads and reaches instead: Sandboxed: it can't read your files. It can reach any computer on the network. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders listed below. It can reach any computer on the network. Each ask is a row under "It asks for" |
 | Unconfined | The manifest says `"unconfined": true` | Asks to run outside the sandbox, as a program on this computer with your permissions. It can read and change your files, use the network, and reach your desktop and the other programs you run. |
-| Your permissions | macOS and Windows | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. Then: It can read and change your files, use the network, and reach your desktop and the other programs you run. |
+| Your permissions | macOS | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. Then: It can read and change your files, use the network, and reach your desktop and the other programs you run. |
+| Your permissions | Windows with rox's data folder on a drive that keeps no permissions, or on a network drive | rox can't sandbox it on this system: rox's data folder is on a drive that keeps no permissions, such as FAT or exFAT. (or: rox's data folder is on a network drive.), then the same line as above on what it can reach |
 | Your permissions | Linux that can't sandbox: no Landlock, Landlock off, no seccomp, or applying it failed this session | rox can't sandbox it on this system: the kernel has no Landlock. If you switch it on, it runs as a program with your permissions. (or: Landlock is switched off in the kernel; the kernel can't filter what a program asks of it; rox couldn't sandbox it: the reason, until rox quits), then the same line as above on what it can reach |
 
 A kernel older than the newest Landlock still sandboxes, with the rules it knows. Before

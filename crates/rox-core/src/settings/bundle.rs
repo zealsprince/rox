@@ -543,6 +543,31 @@ pub fn scrub_dump_places(value: &mut serde_json::Value) -> bool {
     }
 }
 
+/// Drops every panel's send key. The key points into this computer's own send settings, so a
+/// dump leaving this computer or arriving from another never carries one.
+pub fn scrub_dump_send_keys(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut dropped = false;
+            // Panel configs flatten their chrome, so the key sits beside the panel's own fields.
+            if map.contains_key("panel_name")
+                && let Some(serde_json::Value::Object(panel)) =
+                    map.get_mut("info").and_then(|info| info.get_mut("panel"))
+            {
+                dropped = panel.remove("send").is_some();
+            }
+
+            map.values_mut().fold(dropped, |dropped, child| {
+                scrub_dump_send_keys(child) | dropped
+            })
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .fold(false, |dropped, item| scrub_dump_send_keys(item) | dropped),
+        _ => false,
+    }
+}
+
 /// One of four walks over the same shapes. Whatever gets added to one belongs in all of them.
 pub fn dump_shader_sources(value: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
@@ -755,9 +780,23 @@ impl WorkspaceBundle {
             .iter_mut()
             .map(|preset| &mut preset.panel);
 
+        let places = layouts
+            .chain(presets)
+            .fold(false, |dropped, dump| scrub_dump_places(dump) | dropped);
+        self.scrub_send_keys() | places
+    }
+
+    /// What goes on every export and every import: no panel's send key.
+    pub fn scrub_send_keys(&mut self) -> bool {
+        let layouts = self.layouts.iter_mut().map(|layout| &mut layout.dump);
+        let presets = self
+            .panel_presets
+            .iter_mut()
+            .map(|preset| &mut preset.panel);
+
         layouts
             .chain(presets)
-            .fold(false, |dropped, dump| scrub_dump_places(dump) | dropped)
+            .fold(false, |dropped, dump| scrub_dump_send_keys(dump) | dropped)
     }
 
     pub fn apply_to(mut self, s: &mut Settings) {

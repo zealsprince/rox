@@ -298,7 +298,11 @@ fn sweep_shaded_children(cx: &mut App) {
         })
         .flatten();
     for handle in cx.windows() {
-        if workspaces.contains(&handle) || Some(handle) == confirm || shaded.contains(&handle) {
+        if workspaces.contains(&handle)
+            || Some(handle) == confirm
+            || shaded.contains(&handle)
+            || rox_panel_api::share::mirror_window(handle.window_id())
+        {
             continue;
         }
         let installed = handle

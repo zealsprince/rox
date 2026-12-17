@@ -345,6 +345,8 @@ impl Workspace {
             return;
         };
 
+        // The saved layout's first group can be a strip as thin as a search bar, where a new panel
+        // is too short to see.
         let tabs = if let Some(tabs) = self.canvas_tabs(cx) {
             tabs
         } else if let Some(tabs) = self.dock.read(cx).largest_group(cx) {
@@ -420,7 +422,7 @@ impl Workspace {
     }
 }
 
-pub(super) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>, cx: &mut App) {
+pub(crate) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>, cx: &mut App) {
     let s = state.clone();
     register_panel(cx, "library", move |_, _, info, window, cx| {
         let config: LibraryConfig = panel::config_from_info(info);

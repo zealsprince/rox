@@ -36,6 +36,8 @@ use rox_panel_kit::ui::{
 };
 use rox_viz::signal::Route;
 
+mod send;
+
 actions!(panel_settings, [Rename, SavePreset]);
 
 #[macro_export]
@@ -1444,6 +1446,7 @@ struct PanelSettingsWindow {
     _backdrop_changed: Subscription,
     opened: Option<PanelPreset>,
     opened_named: Option<PanelPreset>,
+    send: send::SendFields,
 }
 
 impl PanelSettingsWindow {
@@ -1558,6 +1561,7 @@ impl PanelSettingsWindow {
                 SearchEvent::Submitted | SearchEvent::FocusChanged => {}
             },
         );
+        let send = send::SendFields::new(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
 
@@ -1604,6 +1608,7 @@ impl PanelSettingsWindow {
             _backdrop_changed,
             opened,
             opened_named,
+            send,
         }
     }
 
@@ -3249,7 +3254,8 @@ impl PanelSettingsWindow {
                         },
                     )
                 };
-                let extra = self.panel.sections(Sections::Behavior, q, window, cx);
+                let mut extra = self.panel.sections(Sections::Behavior, q, window, cx);
+                extra.extend(self.send_section(q, window, cx));
                 let extra = self.land(extra, window, cx);
                 self.behavior_page(
                     q,

@@ -755,7 +755,10 @@ impl SpectrogramPanel {
     pub fn new(state: AppState, config: SpectrogramConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
             crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
-                this.pace.notify(pace::fps(this.config.max_fps), cx)
+                this.pace.notify(
+                    rox_panel_api::share::fps(cx.entity_id(), this.config.max_fps),
+                    cx,
+                )
             });
         SpectrogramPanel {
             config,
@@ -885,8 +888,11 @@ impl SpectrogramPanel {
 
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.view.lock().unwrap().alive {
-            self.pace
-                .next_frame(pace::fps(self.config.max_fps), window, cx);
+            self.pace.next_frame(
+                rox_panel_api::share::fps(cx.entity_id(), self.config.max_fps),
+                window,
+                cx,
+            );
         }
 
         let config = self.config.clone();

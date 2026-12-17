@@ -278,10 +278,7 @@ pub(super) fn target_rows(
         .map(|choice| (choice.owner.clone(), choice.shown()))
         .collect();
     if !choices.iter().any(|(listed, _)| listed == owner) {
-        let shown = match crate::canvas::target::renderer_id(owner) {
-            Some(id) => rox_i18n::t!("canvas-target-not-installed", id = id),
-            None => rox_i18n::t!("canvas-target-renderer-none"),
-        };
+        let shown = crate::canvas::target::absent_label(owner);
         choices.insert(0, (owner.to_string(), shown));
     }
 
@@ -514,6 +511,10 @@ fn target_status(
             fix,
             move |this: &mut CanvasPanel, fix, window, cx| match fix {
                 target::Fix::SwitchOn => this.ask_enable(&owner, false, window, cx),
+                target::Fix::Agree => {
+                    target::agree(&owner);
+                    cx.notify();
+                }
                 target::Fix::Settings => {
                     panel_settings::open_app_page(canvas::RENDERERS_PAGE, window, cx)
                 }

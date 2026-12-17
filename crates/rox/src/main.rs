@@ -50,6 +50,7 @@ mod romanize_job;
 mod search_window;
 mod settings;
 mod shader_editor;
+mod share;
 mod signals_window;
 mod smart_playlist;
 mod sortnames_job;
@@ -508,6 +509,7 @@ fn main() {
         rox_panel_api::windows::follow_foreground(cx);
         rox_dock::init(cx);
         workspace::init(cx);
+        share::init(cx);
         let settings = Settings::load();
 
         set_language(settings.language.as_deref(), cx);

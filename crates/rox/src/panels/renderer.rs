@@ -479,7 +479,7 @@ impl RendererPanel {
 
     fn picture(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let owner = self.config.chrome.owner.clone();
-        if target::renderer_id(&owner).is_none() {
+        if target::renderer_id(&owner).is_none() && target::share_id(&owner).is_none() {
             if let Some(old) = self.shown.take() {
                 old.release(window, cx);
             }
@@ -538,7 +538,9 @@ impl RendererPanel {
     }
 
     fn status(&self) -> Option<target::Status> {
-        self.renderer()?;
+        if self.renderer().is_none() && target::share_id(&self.config.chrome.owner).is_none() {
+            return None;
+        }
 
         Some(
             self.shown
@@ -625,6 +627,10 @@ impl RendererPanel {
     fn fix(&mut self, fix: Fix, window: &mut Window, cx: &mut Context<Self>) {
         match fix {
             Fix::SwitchOn => self.ask_enable(window, cx),
+            Fix::Agree => {
+                target::agree(&self.config.chrome.owner);
+                cx.notify();
+            }
             Fix::Settings => panel_settings::open_app_page(RENDERERS_PAGE, window, cx),
             Fix::StartAgain => {
                 if let Some(target) = self.shown.as_ref().and_then(Shown::target) {
@@ -846,10 +852,7 @@ impl PanelSettings for RendererPanel {
                 .collect();
         let owner = self.config.chrome.owner.clone();
         if !rows.iter().any(|(listed, _)| *listed == owner) {
-            let shown = match target::renderer_id(&owner) {
-                Some(id) => rox_i18n::t!("canvas-target-not-installed", id = id),
-                None => rox_i18n::t!("canvas-target-renderer-none"),
-            };
+            let shown = target::absent_label(&owner);
             rows.insert(0, (owner.clone(), shown));
         }
 

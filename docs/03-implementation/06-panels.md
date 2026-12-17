@@ -789,6 +789,30 @@ Coming back is symmetric. The host's context menu offers Dock Back, which re-add
 panel to the last live tab host and removes the window; the dock's middle-drag-out hook
 sends a panel dragged out of the window straight into `pop_out_view`.
 
+## Sending a panel to another program
+
+A panel can be shown in another program on the same computer, such as OBS or Resolume, with a transparent background. On Windows it goes out through Spout as a sender of its own. On other systems there's no backend yet, and the Sending section doesn't appear in a panel's settings.
+
+The panel's Behavior page has the switch, the sender name, the size in pixels and a scale. The size starts at the panel's own size in rox when sending is first switched on. The scale runs from 100 to 400 percent and draws everything in the panel larger inside the same picture, as a display with more scale would, so a 1920 by 1080 picture of lyrics isn't tiny. A change to the panel's settings reaches the sent picture without a blank frame: the rebuilt instance draws unseen for a moment, then replaces the old one.
+
+Sending starts when the switch goes on and again each time rox starts. It stops when the panel closes or its workspace is replaced. A small cast mark beside the panel's tab name says whether it's starting, sending or stopped, and the settings show the name the sender went out under. When another program already sends under that name, Spout's own rule applies and rox sends as `name_1`, `name_2` and so on.
+
+### Where the switch lives
+
+The switch and its settings are kept in `send.json` in rox's data folder, never in a workspace, a layout or a preset. The panel carries only a random key, `send` in its config, that points there. The key is made when sending is first switched on, and a duplicated panel gets none. Every way a panel's config leaves the computer drops it: workspace export, sharing through Add-ons, layout export and import, saving a panel preset, and workspace import, so a workspace from somewhere else can never start sending.
+
+### The second instance
+
+The sent picture is a second instance of the panel, built in a window that's never shown, with every surface's opacity at zero. Cover art and a panel's own shader surface still draw. The window draws on a timer of its own while it's hidden, so the picture keeps coming while rox is minimised or covered and while the panel's tab isn't the one showing. It follows Maximum Frame Rate and the panel's own limit, and ignores Lower in the Background. It never shows in rox's window lists, the Composition window, toasts or window switching, and it doesn't count toward quitting on the last window.
+
+A panel that's sent has to do nothing twice. `rox_panel_api::share::mirrored(cx.entity_id())` is true in the second instance, and anything that fetches, writes or reports checks it: lyrics don't search on their own, the cover takes the thumbnail and asks for no full-size art, and track info reads the scrobble counts the original fetched. A visual panel takes its frame rate from `rox_panel_api::share::fps` instead of `pace::fps`, so a sent panel ignores the background limit.
+
+Only panels on the sendable list in `crates/rox/src/share/send.rs` can be sent: lyrics, cover art, track info, seek, status, playback, volume, spectrum, spectrogram, oscilloscope, VU meter, shader, greeting and the queue widget. Metadata and biography look things up, the waveform decodes the track itself, the canvas, the Renderer panel and Milkdrop start programs and sessions of their own, and the library and list panels hold selection and focus, so none of them can be sent.
+
+### In OBS and elsewhere
+
+The picture is premultiplied: each pixel's colour is already multiplied by its alpha. In OBS, add a Spout2 Capture source and set its Composite mode to Premultiplied Alpha. Its default, Opaque, drops the transparency. In another program, pick the setting that treats the input as premultiplied where it has one. A program that takes it as straight alpha shows the edges of text and soft shapes slightly darker than they should be.
+
 ## Library panels before their first rows
 
 The panels that list the library (Library, Album Grid, Album Carousel, Artist Grid, Genre

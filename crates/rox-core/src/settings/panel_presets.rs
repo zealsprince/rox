@@ -1,7 +1,8 @@
 use serde_json::{Map, Value};
 
 use crate::settings::{
-    NamedShader, PanelPreset, SHADER_PANEL, Settings, scrub_dump_places, shader_pool,
+    NamedShader, PanelPreset, SHADER_PANEL, Settings, scrub_dump_places, scrub_dump_send_keys,
+    shader_pool,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,9 +73,10 @@ pub fn save_to(scope: SaveScope, name: String, panel: Value) {
 }
 
 /// What a preset keeps of a panel's dump. A preset goes onto other panels and out in
-/// exports, so it never holds the places a source browser remembers.
+/// exports, so it never holds the places a source browser remembers or a send key.
 fn kept(scope: SaveScope, mut panel: Value) -> Value {
     scrub_dump_places(&mut panel);
+    scrub_dump_send_keys(&mut panel);
 
     if scope == SaveScope::Global {
         detach_dump(&mut panel, &shader_pool());

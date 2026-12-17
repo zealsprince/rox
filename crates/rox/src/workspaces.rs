@@ -1047,6 +1047,8 @@ pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle,
     for dropped in icons::keep_checked(&mut bundle, read) {
         log::warn!("workspace import {}: {dropped}", path.display());
     }
+    // A send key names this computer's send settings: one from elsewhere could start sending.
+    bundle.scrub_send_keys();
 
     if bundle.name.trim().is_empty() {
         // The file's own name came from outside too.
@@ -1073,6 +1075,7 @@ pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle,
 pub(crate) fn replace_file(path: &Path, into: &Path) -> Result<WorkspaceBundle, String> {
     let mut bundle = roxw::read_bundle(path)?;
     bundle.name = kept_name(into)?;
+    bundle.scrub_send_keys();
 
     let files = Files {
         archives: vec![path.to_path_buf()],

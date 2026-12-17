@@ -149,7 +149,7 @@ impl ShaderPanel {
     pub fn new(state: AppState, config: ShaderConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
             crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
-                let fps = pace::fps(this.config.max_fps);
+                let fps = rox_panel_api::share::fps(cx.entity_id(), this.config.max_fps);
                 this.pace.borrow_mut().notify(fps, cx)
             });
         ShaderPanel {
@@ -875,7 +875,7 @@ impl ShaderPanel {
         let hub = self.state.signals.clone();
         let compiled = self.compiled.clone();
         let panel = cx.entity().entity_id();
-        let fps = pace::fps(self.config.max_fps);
+        let fps = rox_panel_api::share::fps(cx.entity_id(), self.config.max_fps);
         let paced = self.pace.clone();
 
         div()

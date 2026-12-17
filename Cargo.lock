@@ -6969,6 +6969,7 @@ dependencies = [
  "rox-plugins",
  "rox-romanize",
  "rox-services",
+ "rox-share",
  "rox-tagging",
  "rox-viz",
  "semver",
@@ -7230,6 +7231,7 @@ name = "rox-panel-api"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "getrandom 0.3.4",
  "gpui",
  "gpui-component",
  "image",
@@ -7377,6 +7379,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "rox-share"
+version = "2.0.0"
+dependencies = [
+ "log",
+ "windows 0.61.3",
 ]
 
 [[package]]

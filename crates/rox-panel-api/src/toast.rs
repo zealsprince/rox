@@ -92,7 +92,8 @@ impl Toast {
     }
 
     pub fn post(self, origin: AnyWindowHandle, cx: &mut App) {
-        let open = cx.windows();
+        let mut open = cx.windows();
+        open.retain(|handle| !crate::share::mirror_window(handle.window_id()));
         let target = [Some(origin), cx.active_window()]
             .into_iter()
             .flatten()

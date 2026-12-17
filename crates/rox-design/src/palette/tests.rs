@@ -1064,6 +1064,17 @@ fn muted_ink_keeps_its_contrast_on_a_clear_surface() {
 }
 
 #[test]
+fn a_sent_panel_loses_its_surfaces_and_keeps_its_ink() {
+    let (muted, faint) = (text_muted(), text_faint());
+
+    cleared(|| {
+        assert_eq!(bg_root().a, 0.0);
+        assert_rgb_eq(text_muted(), muted, "muted");
+        assert_rgb_eq(text_faint(), faint, "faint");
+    });
+}
+
+#[test]
 fn scope_reference_follows_role() {
     let mut theme = PanelTheme::default();
     theme.set_reference("bg_root", "accent");

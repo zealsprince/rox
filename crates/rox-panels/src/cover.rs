@@ -384,6 +384,9 @@ impl CoverArtPanel {
         let kind = self.config.art.kind();
         let disc = self.disc_mode();
         let remote = source.is_some();
+        // A sent copy shows the stored thumbnail and leaves the full cover to the panel it was
+        // sent from, so a source is never asked twice.
+        let source = source.filter(|_| !rox_panel_api::share::mirrored(cx.entity_id()));
         let thumbs = remote
             .then(|| self.state.thumbs.read(cx).store_conn())
             .flatten();

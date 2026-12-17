@@ -55,7 +55,7 @@ plugin wrote to its data folder stays either way.
 
 ## Trust
 
-A plugin runs in a sandbox on Linux, the one a renderer runs in, and reaches only what
+A plugin runs in a sandbox on Linux and macOS, the one a renderer runs in, and reaches only what
 its manifest asks for. One that asks for nothing gets its own folder, a data folder and
 the system's libraries, and nothing of yours. The enable card says what it runs as
 before anything runs: the plugin's description first, set apart under "The author's
@@ -275,12 +275,18 @@ updates, says so.
 The approval records the tier the card read out, every ask in it, and what this system's
 kernel can and can't hold. A manifest that asks for more, and a system that can enforce
 more or less than it could, each switch the plugin off until you say yes again. A
-changed host list is a change too. On a system rox can't sandbox, macOS and Windows among
+changed host list is a change too. On a system rox can't sandbox, Windows among
 them, a plugin shows a card that says it will run with your permissions here, and its
 row reads Not sandboxed on this system. One approved as sandboxed never runs unconfined:
 if the sandbox can't be applied, it doesn't start. Where the kernel can't give a plugin
 a network of its own, its card lists reaching computers it doesn't list as something
 this system can't stop.
+
+#### On macOS
+
+A plugin runs sandboxed on macOS as well, held to its package, its home and data folders,
+the folders it asked to read, and the network or none. macOS can't hold a plugin to a
+list of hosts, so one that lists hosts reaches any computer there and its card says so.
 
 Switching a plugin on approves exactly the files in it, by a SHA-256 hash over every
 file in its package or folder. A package hashes the same as the folder it was packed
@@ -1479,16 +1485,16 @@ differ:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| The sandbox | holds the plugin to what its card lists | none: the plugin has your permissions | none: the plugin has your permissions |
-| A host it doesn't list under `network` | can't be reached | can be reached | can be reached |
-| `HOME` | a folder of the plugin's own | yours | yours, as `USERPROFILE` |
+| The sandbox | holds the plugin to what its card lists | holds it to its files and folders, and to the network or none | none: the plugin has your permissions |
+| A host it doesn't list under `network` | can't be reached | can be reached, and its card says so | can be reached |
+| `HOME` | a folder of the plugin's own | a folder of the plugin's own | yours, as `USERPROFILE` |
 | `python3` is looked up as | `python3`, then `python` | the same as Linux | `py -3`, then `python3`, then `python` |
 | A launcher in `bin/` | a script with its executable bit | the same as Linux | a `.cmd` or an `.exe`, found ahead of a file with no ending |
 | A path in a message | `/home/you/Music` | `/Users/you/Music` | `C:\\Users\\you\\Music` in JSON, with a drive letter |
 
-Since only Linux holds a plugin to its asks, one that reaches a computer or a folder it
-never listed works on macOS and Windows and fails on Linux. Test it on Linux before you
-share it. Build paths with your language's path functions, and take `data_dir` and the
+Since only Linux holds a plugin to every ask, one that reaches a computer it never
+listed works on macOS and Windows and fails on Linux, and one that reads a folder it
+never listed works on Windows alone. Test it on Linux before you share it. Build paths with your language's path functions, and take `data_dir` and the
 paths rox sends as they come.
 
 The Flatpak build runs plugins inside rox's own sandbox, which can't see programs on

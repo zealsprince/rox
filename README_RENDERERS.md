@@ -130,9 +130,22 @@ folders and `music`, `pictures`, `videos`, `documents` or `downloads` for your o
 read-only. `"unconfined": true` asks to run outside the sandbox with your permissions,
 and its card says so in plain words.
 
-On macOS and Windows, and on a Linux whose kernel can't sandbox, a renderer runs as a
-program with your permissions. The line at the top of the Renderers page says which one
-your system is, and why.
+On Windows, and on a Linux whose kernel can't sandbox, a renderer runs as a program with
+your permissions. The line at the top of the Renderers page says which one your system
+is, and why.
+
+### On macOS
+
+A renderer runs confined on macOS too, under a Seatbelt profile, with the same asks and
+the same card. It reads and runs its package, the system's software and Homebrew's,
+writes its cache folder and uses the graphics card through Metal. Your files, the
+clipboard and your other apps are out of reach. Two things differ from Linux:
+
+- The Nix store isn't readable as a whole. An interpreter from it gets the store paths it
+  needs, and a native renderer built in a Nix shell gets the `lib` folders its libraries
+  are in. A release build that links only the system's libraries needs neither.
+- A refusal is `EPERM`, and macOS writes each one to the system log as a Sandbox `deny`
+  line that names what was refused.
 
 ## Writing your first renderer
 
@@ -228,7 +241,7 @@ arrives isn't:
 | The cover and the spectrum | `fd` in their part of `hello` | the same as Linux | `handle` in their part of `hello` |
 | Mapping them | `mmap` with the length from `fstat` | the same, and the length can be up to a page more | `MapViewOfFile`, with the length worked out |
 | The GPU texture | Vulkan's, `"opaque-fd"` | none | Direct3D 11's, `"d3d11-texture"`, with other keys |
-| The sandbox | yes | no: your permissions | no: your permissions |
+| The sandbox | yes | yes | no: your permissions |
 
 `texture` in `hello` has different keys on Linux and Windows. A parser that demands one
 system's keys throws away the whole first line on the other, and the renderer never draws.

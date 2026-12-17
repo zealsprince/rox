@@ -147,8 +147,9 @@ fn python3() -> Option<&'static str> {
 const WATCHER: &str = r#"
 import json, mmap, os, select, struct, sys
 
-spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
-cover = mmap.mmap(int(os.environ["ROX_COVER_FD"]), 0, prot=mmap.PROT_READ)
+whole = lambda fd, **how: mmap.mmap(fd, os.fstat(fd).st_size, **how)
+spectrum = whole(int(os.environ["ROX_SPECTRUM_FD"]), prot=mmap.PROT_READ)
+cover = whole(int(os.environ["ROX_COVER_FD"]), prot=mmap.PROT_READ)
 out = open(sys.argv[1], "w")
 last = {}
 
@@ -351,7 +352,8 @@ const FIXED: &str = r#"
 import mmap, os, select, struct, sys, time
 
 w, h = int(os.environ["ROX_FRAMES_WIDTH"]), int(os.environ["ROX_FRAMES_HEIGHT"])
-mem = mmap.mmap(int(os.environ["ROX_FRAMES_FD"]), 0)
+fd = int(os.environ["ROX_FRAMES_FD"])
+mem = mmap.mmap(fd, os.fstat(fd).st_size)
 (slot_bytes,) = struct.unpack_from("<Q", mem, 24)
 n = 0
 while True:

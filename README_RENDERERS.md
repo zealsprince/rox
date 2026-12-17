@@ -184,6 +184,14 @@ python3 examples/renderers/standin.py --palette --spectrum path/to/dots
 The stand-in grants everything the flags ask for and runs the renderer unconfined, so
 run it only on code you trust, and test the sandbox in rox itself.
 
+On macOS the shared memory is a POSIX shared memory object, and two habits from Linux
+fail on one: a map of length 0 and a length read with `lseek`. Map it with its own
+length from `fstat`, which is the block's or up to a page more. A rox opened from Finder
+or the Dock doesn't have a terminal's `PATH` either, so an interpreter from Homebrew or
+Nix shows as missing on the renderer's row until its folder is listed under Program
+Folders on the Renderers page. Say so where the people installing your renderer will
+read it.
+
 A renderer that asks for the playing track's tags, with `"tags": true` beside `label`,
 gets a `tags` line when it starts and each time the track or its tags change:
 
@@ -218,7 +226,7 @@ arrives isn't:
 |---|---|---|---|
 | The shared memory | an fd, in `ROX_FRAMES_FD` | an fd, in `ROX_FRAMES_FD` | a handle's value, `handle` in `hello`, and no `ROX_*_FD` |
 | The cover and the spectrum | `fd` in their part of `hello` | the same as Linux | `handle` in their part of `hello` |
-| Mapping them | `mmap` | `mmap` | `MapViewOfFile`, with the length worked out |
+| Mapping them | `mmap` with the length from `fstat` | the same, and the length can be up to a page more | `MapViewOfFile`, with the length worked out |
 | The GPU texture | Vulkan's, `"opaque-fd"` | none | Direct3D 11's, `"d3d11-texture"`, with other keys |
 | The sandbox | yes | no: your permissions | no: your permissions |
 

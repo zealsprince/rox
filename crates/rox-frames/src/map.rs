@@ -61,7 +61,8 @@ impl Mapping {
     }
 }
 
-#[cfg(test)]
+// Both tests are of what the platform enforces, and macOS enforces neither.
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
 

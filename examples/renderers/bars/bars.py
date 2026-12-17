@@ -80,15 +80,21 @@ def lent(hello, frames_width, frames_height):
     if "ROX_FRAMES_FD" not in os.environ:
         fail("no ROX_FRAMES_FD: rox lends the block as an fd on Linux and macOS")
 
-    # rox made the block and sized it. Length 0 maps all of it, read and write.
-    frames = mmap.mmap(int(os.environ["ROX_FRAMES_FD"]), 0)
+    # rox made the block and sized it, so the length is the fd's own. Length 0 would ask mmap to
+    # work it out, which fails on macOS, where the block is a shared memory object.
+    frames = whole(int(os.environ["ROX_FRAMES_FD"]))
 
     # The spectrum, lent only when the approved manifest asks for it. rox
     # writes it and this end can only read it.
     spectrum = None
     if "ROX_SPECTRUM_FD" in os.environ:
-        spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
+        spectrum = whole(int(os.environ["ROX_SPECTRUM_FD"]), prot=mmap.PROT_READ)
     return frames, spectrum
+
+
+def whole(fd, **how):
+    """All of a block rox lent, mapped from its start."""
+    return mmap.mmap(fd, os.fstat(fd).st_size, **how)
 
 
 def map_section(handle, access, length):
@@ -271,7 +277,9 @@ if __name__ == "__main__":
     magic, version, w, h, stride, slots, slot_bytes = struct.unpack_from("<4sIIIIIQ", mem, 0)
     if (magic, version, w, h, stride, slots) != (b"RXF1", 1, frames_width, frames_height, frames_width * 4, 2):
         fail("the mapping's header isn't the one this example knows")
-    if len(mem) != HEADER + 2 * slot_bytes:
+
+    # macOS rounds the block up to its page, so there it can be longer than its two slots.
+    if len(mem) < HEADER + 2 * slot_bytes:
         fail("the mapping isn't the size its header says")
 
     if spectrum:

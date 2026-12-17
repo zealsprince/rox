@@ -149,6 +149,29 @@ fn seal_cover(fd: BorrowedFd<'_>) -> Result<bool, Error> {
     Ok(false)
 }
 
+/// Whether an object `size` bytes long is the `len` bytes rox made.
+#[cfg(all(
+    any(test, feature = "writer", feature = "cover-reader"),
+    not(target_os = "macos")
+))]
+fn holds(size: libc::off_t, len: usize) -> bool {
+    usize::try_from(size).ok() == Some(len)
+}
+
+/// macOS rounds a shared memory object up to its page, 16 KiB on Apple silicon, and fstat answers
+/// with the rounded length. A block is a multiple of 4096, so an exact match there refuses most
+/// of them.
+#[cfg(all(
+    any(test, feature = "writer", feature = "cover-reader"),
+    target_os = "macos"
+))]
+fn holds(size: libc::off_t, len: usize) -> bool {
+    // SAFETY: sysconf reads a constant.
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(0);
+
+    usize::try_from(size).is_ok_and(|size| size >= len && size - len < page)
+}
+
 #[cfg(any(test, feature = "cover-reader"))]
 pub(crate) fn map_readable(fd: BorrowedFd<'_>, len: usize) -> Result<View, Error> {
     // SAFETY: an all-zero stat is a valid value, and fstat fills the one we
@@ -161,7 +184,7 @@ pub(crate) fn map_readable(fd: BorrowedFd<'_>, len: usize) -> Result<View, Error
     if got != 0 {
         return Err(Error::os("fstat"));
     }
-    if usize::try_from(stat.st_size).ok() != Some(len) {
+    if !holds(stat.st_size, len) {
         return Err(Error::Mismatch);
     }
 
@@ -345,7 +368,7 @@ pub(crate) unsafe fn map_writable(fd: BorrowedFd<'_>, spec: &Spec) -> Result<Vie
     if got != 0 {
         return Err(Error::os("fstat"));
     }
-    if usize::try_from(stat.st_size).ok() != Some(spec.bytes()) {
+    if !holds(stat.st_size, spec.bytes()) {
         return Err(Error::Mismatch);
     }
 

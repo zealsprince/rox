@@ -1,4 +1,4 @@
-# Checks every PR on Linux: fmt, clippy, tests. Pushes to main run the same job
+# Checks every PR: fmt, clippy and tests on Linux, clippy and tests on macOS. Pushes to main run the same jobs
 # so the default-branch build cache stays warm, which is what PR runs restore
 # from; a cold build compiles the whole vendored gpui tree.
 name: CI
@@ -76,3 +76,29 @@ jobs:
             echo "$left"
             exit 1
           fi
+
+  # macOS is the one system where a shared memory block comes back longer than
+  # what was asked for, and nothing on Linux exercises that. Tests and clippy
+  # only: the Linux job already holds the formatting and the left-files check.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: vendor
+
+      - name: Vendor patched crates and libprojectM
+        run: |
+          scripts/vendor-gpui.sh
+          scripts/vendor-projectm.sh
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace

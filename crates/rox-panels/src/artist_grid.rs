@@ -1999,7 +1999,7 @@ impl ArtistGridPanel {
         let searching = !self.effective_query(cx).is_empty() || !self.browse_filter(cx).is_empty();
         let face = library_wait::face(phase, !self.cells.is_empty(), searching);
         let content: AnyElement = if face == Face::Wait {
-            library_wait::wait(&self.wait).into_any_element()
+            library_wait::shared_wait(&self.wait).into_any_element()
         } else if let Face::Prompt { folders } = face {
             library_wait::prompt(folders, &self.state.library).into_any_element()
         } else if face != Face::Rows {

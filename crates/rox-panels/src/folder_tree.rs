@@ -2332,7 +2332,7 @@ impl FolderTreePanel {
                 !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();
             let message =
                 match library_wait::face(self.state.library.read(cx).phase(), false, searching) {
-                    Face::Wait => return root.child(library_wait::wait(&self.wait)),
+                    Face::Wait => return root.child(library_wait::shared_wait(&self.wait)),
                     Face::Prompt { folders } => {
                         return root.child(library_wait::prompt(folders, &self.state.library));
                     }

@@ -2245,7 +2245,7 @@ impl TableDelegate for TrackTable {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        library_wait::wait(&self.wait)
+        library_wait::shared_wait(&self.wait)
     }
 }
 

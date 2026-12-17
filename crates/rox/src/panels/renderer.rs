@@ -1175,7 +1175,7 @@ impl Render for RendererPanel {
                 });
                 let up = pressed.clone();
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
-                    if phase.bubble() {
+                    if phase.capture() {
                         up.set(false);
                     }
                 });

@@ -375,7 +375,7 @@ pub fn note_network_failure(why: &str) {
 pub use linux::{Prepared, Profile, interpreter_install, prepare, program_installs};
 
 #[cfg(target_os = "macos")]
-pub use macos::{Profile, interpreter_install, program_installs};
+pub use macos::{Profile, interpreter_install, program_installs, user_cache_of};
 
 #[cfg(target_os = "macos")]
 mod macos;

@@ -191,16 +191,7 @@ impl Profile {
     /// The folder of its own a renderer gets under the user's cache folder, named for its cache
     /// path. Metal's shader caches land in it, apart from every other program's.
     pub fn user_dir_suffix(&self) -> Option<String> {
-        use sha2::{Digest, Sha256};
-
-        if !self.graphics {
-            return None;
-        }
-
-        let hash = Sha256::digest(self.cache.as_os_str().as_encoded_bytes());
-        let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
-
-        Some(format!("rox-{hex}"))
+        self.graphics.then(|| suffix_of(&self.cache))
     }
 
     fn user_dirs(&self) -> Option<PathBuf> {
@@ -470,6 +461,22 @@ const TLS: &str = r#"(allow file-read* (subpath "/private/etc/ssl"))
 const DEVELOPER: &str = r#"(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))
 (allow user-preference-read (preference-domain "com.apple.dt.Xcode"))
 "#;
+
+/// The same cache path gives the same name at every start, so an update keeps its shaders.
+fn suffix_of(cache: &Path) -> String {
+    use sha2::{Digest, Sha256};
+
+    let hash = Sha256::digest(cache.as_os_str().as_encoded_bytes());
+    let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+
+    format!("rox-{hex}")
+}
+
+/// The folder under the user's cache folder that a renderer with this cache path was given.
+/// It's outside rox's data folder, so whoever removes the cache removes this too.
+pub fn user_cache_of(cache: &Path) -> Option<PathBuf> {
+    Some(user_cache_dir()?.join(suffix_of(cache)))
+}
 
 fn user_cache_dir() -> Option<PathBuf> {
     let mut buf = vec![0u8; libc::PATH_MAX as usize];
@@ -884,6 +891,23 @@ mod tests {
         let mut other = renderer();
         other.cache = PathBuf::from("/Users/someone/other");
         assert_ne!(other.user_dir_suffix(), Some(suffix));
+    }
+
+    #[test]
+    fn the_folder_to_remove_is_the_one_the_renderer_was_given() {
+        let profile = renderer();
+        let (_, params) = profile.text(None);
+        let given = &params
+            .iter()
+            .find(|(name, _)| name.starts_with("USER"))
+            .expect("a renderer has one")
+            .1;
+
+        assert_eq!(user_cache_of(&profile.cache).as_ref(), Some(given));
+        assert_ne!(
+            user_cache_of(Path::new("/Users/someone/other")).as_ref(),
+            Some(given)
+        );
     }
 
     #[test]

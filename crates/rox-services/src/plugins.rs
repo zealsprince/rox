@@ -1189,7 +1189,20 @@ fn caches_of(kind: Kind, id: &str) -> Vec<PathBuf> {
     // The plain-name check keeps each delete in its own folder, the kind off the other kind's.
     match (rox_plugins::manifest::valid_id(id), kind) {
         (false, _) => Vec::new(),
+        #[cfg(not(target_os = "macos"))]
         (true, Kind::Renderer) => vec![settings::renderer_cache_dir(id)],
+
+        // On macOS its compiled shaders are in a folder of its own under the user's cache
+        // folder, outside rox's data folder and named for the cache path.
+        #[cfg(target_os = "macos")]
+        (true, Kind::Renderer) => {
+            let cache = settings::renderer_cache_dir(id);
+
+            rox_plugins::sandbox::user_cache_of(&cache)
+                .into_iter()
+                .chain([cache])
+                .collect()
+        }
         (true, Kind::Plugin) => vec![settings::plugin_home_dir(id)],
     }
 }

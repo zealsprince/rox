@@ -139,6 +139,11 @@ An entry that runs code is held back on its tab when its tier isn't sandboxed, w
 runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspaces and
 the Updates tab hold nothing back.
 
+On a system rox has no sandbox for, that rule would hold back every renderer and plugin
+there is. The window has no Sandboxed only switch there and lists them all
+(`never_sandboxes`). Each row keeps its tier's icon, and the enable card says what the
+package can reach before anything runs.
+
 | Where | What it does |
 |---|---|
 | All, Renderers, Plugins | What is sandboxed and runs on this computer, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. Two switches beside the tabs, Sandboxed only and Runs on this computer, are on at every open (`Shows`). Off, what each held back lists after the rest. A line under the list counts the matches they hide |

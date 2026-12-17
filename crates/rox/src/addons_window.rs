@@ -486,6 +486,12 @@ struct View {
     hidden: usize,
 }
 
+/// rox has no sandbox to offer on this system, so holding back what isn't sandboxed would hold
+/// back every package that runs code. What each one can do stays on its row and its card.
+fn never_sandboxes(listing: &Listing) -> bool {
+    listing.unavailable == Some(Unavailable::Platform)
+}
+
 /// What the Renderers and Plugins tabs list besides what's sandboxed and runs here.
 #[derive(Clone, Copy, Default)]
 struct Shows {
@@ -496,6 +502,7 @@ struct Shows {
 fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option<&str>) -> View {
     let filtered = tab.filtered();
     let sandbox_here = listing.unavailable.is_none();
+    let unsandboxed = shows.unsandboxed || never_sandboxes(listing);
     let mut view = View::default();
     let mut hits = Vec::new();
 
@@ -507,8 +514,7 @@ fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option
         let loose = filtered && loose(entry, sandbox_here);
         let unbuilt = !builds_here(entry, &listing.platform);
 
-        let left_out =
-            (loose && !shows.unsandboxed) || (filtered && unbuilt && !shows.other_systems);
+        let left_out = (loose && !unsandboxed) || (filtered && unbuilt && !shows.other_systems);
         if left_out && selected != Some(entry.key.as_str()) {
             view.hidden += 1;
             continue;
@@ -1322,7 +1328,9 @@ impl AddonsWindow {
             .items_center()
             .gap_x(tokens::SPACE_MD)
             .gap_y(tokens::SPACE_XS)
-            .child(sandboxed)
+            .when(!self.listing.as_ref().is_some_and(never_sandboxes), |d| {
+                d.child(sandboxed)
+            })
             .child(compatible)
     }
 

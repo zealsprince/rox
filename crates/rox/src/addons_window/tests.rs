@@ -446,9 +446,22 @@ fn updates_hold_nothing_back() {
 }
 
 #[test]
-fn without_a_sandbox_here_everything_that_runs_code_is_held_back() {
+fn a_system_rox_never_sandboxes_lists_what_runs_there() {
     let mut listing = mixed();
     listing.unavailable = Some(Unavailable::Platform);
+
+    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    assert_eq!(
+        ids(&listing, &shown),
+        vec!["loose", "silent", "tones", "radio"]
+    );
+    assert_eq!(shown.hidden, 1, "the one with no build for this system");
+}
+
+#[test]
+fn without_the_kernels_sandbox_everything_that_runs_code_is_held_back() {
+    let mut listing = mixed();
+    listing.unavailable = Some(Unavailable::NoLandlock);
 
     let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
     assert!(shown.hits.is_empty());

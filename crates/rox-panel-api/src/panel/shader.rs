@@ -857,6 +857,11 @@ pub fn hot_source(panel: EntityId) -> Option<String> {
         .and_then(|(_, live)| live.hot.clone())
 }
 
+thread_local! {
+    static PACES: std::cell::RefCell<HashMap<EntityId, crate::pace::Pace>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
 pub struct PanelSurface {
     source: String,
     name: Option<String>,
@@ -977,7 +982,10 @@ impl PanelSurface {
         // Cached panels need `request_animation_frame` to animate. A window `refresh` rebuilds
         // every view uncached and stalls the frame loop.
         if live || self.run_when_idle || (cursor && meta[6] > 0.0) {
-            window.request_animation_frame();
+            let fps = crate::pace::fps(None);
+            PACES.with_borrow_mut(|paces| {
+                paces.entry(panel).or_default().next_frame(fps, window, cx)
+            });
         }
 
         Some(screen)

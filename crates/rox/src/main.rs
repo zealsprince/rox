@@ -498,6 +498,7 @@ fn main() {
         gpui_component::init(cx);
         workspace_fonts::register_shipped(cx);
         rox_panel_kit::ui::init(cx);
+        rox_panel_api::windows::follow_foreground(cx);
         rox_dock::init(cx);
         workspace::init(cx);
         let settings = Settings::load();

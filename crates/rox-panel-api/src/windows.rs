@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::RwLock;
+use std::time::Duration;
 
 use gpui::{
     AnyWeakEntity, AnyWindowHandle, App, Bounds, FocusHandle, Global, KeyDownEvent, Pixels, Point,
@@ -38,6 +39,45 @@ pub fn front_workspace(cx: &mut App) -> Option<(AnyWindowHandle, AppState)> {
         .iter()
         .find(|w| w.workspace.is_upgradable())
         .map(|w| (w.handle, w.state.clone()))
+}
+
+/// A switch between two rox windows deactivates one before the other activates, and on Wayland
+/// the two arrive as separate events. The check waits this long so the switch never reads as rox
+/// going to the background.
+const FOREGROUND_SETTLE: Duration = Duration::from_millis(150);
+
+struct ForegroundCheck(#[allow(dead_code)] Task<()>);
+
+impl Global for ForegroundCheck {}
+
+/// Keeps `visuals::in_background` true while no rox window is active. Every rox window has a
+/// gpui-component `Root` at its base, so watching each new one reaches them all.
+pub fn follow_foreground(cx: &mut App) {
+    cx.observe_new::<gpui_component::Root>(|_, window, cx| {
+        if let Some(window) = window {
+            cx.observe_window_activation(window, |_, _, cx| check_foreground(cx))
+                .detach();
+        }
+    })
+    .detach();
+}
+
+fn check_foreground(cx: &mut App) {
+    let check = cx.spawn(async move |cx| {
+        cx.background_executor().timer(FOREGROUND_SETTLE).await;
+
+        cx.update(|cx| {
+            let front = cx.windows().into_iter().any(|handle| {
+                handle
+                    .update(cx, |_, window, _| window.is_window_active())
+                    .unwrap_or(false)
+            });
+            rox_core::settings::visuals::set_in_background(!front, cx);
+        })
+        .ok();
+    });
+
+    cx.set_global(ForegroundCheck(check));
 }
 
 /// gpui has no `get_title` off macOS, so every title goes through [`set_window_title`].

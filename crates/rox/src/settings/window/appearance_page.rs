@@ -1,7 +1,9 @@
 use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
+use rox_core::settings::visuals;
 use rox_design::palette::ArtTint;
+use rox_panel_api::pace::{self, VisualRows as _};
 
 impl SettingsWindow {
     pub(super) fn role_edited(
@@ -934,6 +936,7 @@ impl SettingsWindow {
                     )
                 },
             ))
+            .section(self.visuals_section(q, cx))
             .section(self.backdrop_visual_section(q, cx))
             .section(self.backdrop_renderer_section(q, cx))
             .section(Section::new(
@@ -1038,6 +1041,93 @@ impl SettingsWindow {
                 panel::setting_block(label, None, Some(actions.into_any_element()), list)
                     .into_any_element()
             },
+        )
+    }
+
+    /// The limits every visual draws under, and a line on what's in force.
+    fn visuals_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
+        let limit = declared::LIMIT_FRAME_RATE.now();
+        let background = declared::LOWER_IN_BACKGROUND.now();
+
+        let max_fps = Self::rate_switch(
+            &self.visuals_fps_scrub,
+            &self.value_edit,
+            limit.then(|| declared::MAX_FPS.now()),
+            |on, cx| declared::LIMIT_FRAME_RATE.set(on, cx),
+            |fps, cx| declared::MAX_FPS.set(fps, cx),
+            cx,
+        );
+        let behind = Self::rate_switch(
+            &self.visuals_background_scrub,
+            &self.value_edit,
+            background.then(|| declared::BACKGROUND_FPS.now()),
+            |on, cx| declared::LOWER_IN_BACKGROUND.set(on, cx),
+            |fps, cx| declared::BACKGROUND_FPS.set(fps, cx),
+            cx,
+        );
+
+        let mut now = vec![match visuals::app_limit() {
+            Some(fps) => rox_i18n::t!("settings-visuals-now-max", fps = fps.to_string()),
+            None => rox_i18n::t!("settings-visuals-now-free"),
+        }];
+        let front = visuals::app_limit();
+        if let Some(fps) = visuals::background_limit().filter(|b| front.is_none_or(|f| *b < f)) {
+            now.push(rox_i18n::t!(
+                "settings-visuals-now-background",
+                fps = fps.to_string()
+            ));
+        }
+        let seen = visuals::scale_seen();
+        if seen > 1.0 {
+            let scale = format!("{seen:.1}");
+            now.push(match declared::HIGH_DPI.now() {
+                true => rox_i18n::t!("settings-visuals-now-full", scale = scale),
+                false => rox_i18n::t!("settings-visuals-now-dense", scale = scale),
+            });
+        }
+
+        Section::new(
+            q,
+            icons::GAUGE,
+            rox_i18n::t!("settings-appearance-section-visuals"),
+            None,
+            move |rows| {
+                rows.keyed(declared::MAX_FPS.label, declared::MAX_FPS.search, max_fps)
+                    .keyed(
+                        declared::BACKGROUND_FPS.label,
+                        declared::BACKGROUND_FPS.search,
+                        behind,
+                    )
+                    .toggle(&declared::HIGH_DPI, cx)
+                    .custom(&["fps", "frame rate", "visual", "resolution"], || {
+                        pace::note(now).into_any_element()
+                    })
+            },
+        )
+    }
+
+    /// A switch and the rate beside it while it's on, for a declared pair.
+    fn rate_switch(
+        scrub: &ScrubState,
+        edit: &rox_panel_api::panel::ValueEdit,
+        rate: Option<u32>,
+        switch: fn(bool, &mut App),
+        set: fn(u32, &mut App),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        pace::max_fps_control(
+            scrub,
+            edit,
+            rate,
+            move |_: &mut Self, fps, cx| {
+                match fps {
+                    Some(fps) if rate.is_some() => set(fps, cx),
+                    Some(_) => switch(true, cx),
+                    None => switch(false, cx),
+                }
+                cx.notify();
+            },
+            cx,
         )
     }
 
@@ -1276,9 +1366,16 @@ impl SettingsWindow {
                         &["milkdrop", "beat", "cut", "switch"],
                         panel::toggle(config.hard_cuts, Self::set_backdrop_visual_hard_cuts, cx),
                     )
-                    .keyed(
+                    .max_fps_row(
                         "settings-appearance-milkdrop-fps",
-                        &["milkdrop", "visual", "frame rate", "performance", "cost"],
+                        &[
+                            "milkdrop",
+                            "visual",
+                            "frame rate",
+                            "performance",
+                            "cost",
+                            "fps",
+                        ],
                         settings_ui::scalar(
                             &self.backdrop_visual_fps_scrub,
                             &self.value_edit,
@@ -1292,8 +1389,9 @@ impl SettingsWindow {
                             Self::set_backdrop_visual_fps,
                             cx,
                         ),
+                        Some(config.fps),
                     )
-                    .keyed(
+                    .scale_row(
                         "settings-appearance-milkdrop-scale",
                         &["milkdrop", "visual", "resolution", "performance", "cost"],
                         settings_ui::scalar(
@@ -1542,7 +1640,7 @@ impl SettingsWindow {
                             status,
                         )
                     })
-                    .keyed(
+                    .scale_row(
                         "canvas-target-scale",
                         &["renderer", "resolution", "performance", "cost", "percent"],
                         panel::choices_shared(
@@ -1553,6 +1651,20 @@ impl SettingsWindow {
                             },
                             cx,
                         ),
+                    )
+                    .max_fps_row(
+                        "panel-max-fps",
+                        &["renderer", "frame rate", "fps", "performance", "cost"],
+                        pace::max_fps_control(
+                            &self.backdrop_renderer_fps_scrub,
+                            &self.value_edit,
+                            config.max_fps,
+                            |this: &mut Self, fps, cx| {
+                                this.backdrop_renderer_edit(cx, |config| config.max_fps = fps)
+                            },
+                            cx,
+                        ),
+                        config.max_fps,
                     )
                     .keyed(
                         "settings-appearance-renderer-strength",

@@ -1,0 +1,2 @@
+{"hello":1,"width":1280,"height":720,"handle":420,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":420,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080},"max_fps":30,"settings":{"look":"rainbow","rate":60},"cover":{"handle":424,"width":256,"height":256},"texture":{"handle":428,"width":1920,"height":1080,"handle_type":"d3d11-texture","format":27,"view_formats":[29,28],"bind_flags":168,"misc_flags":2050,"adapter_luid":"1032547601000000"},"spectrum":{"handle":432,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}

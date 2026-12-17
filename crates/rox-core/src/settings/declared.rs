@@ -139,6 +139,43 @@ impl Held for f32 {
     }
 }
 
+/// A whole number, such as a rate in frames a second. It rides the socket as a number.
+impl Held for u32 {
+    type Cell = AtomicU32;
+    type Shape = Bounds;
+
+    fn load(cell: &AtomicU32) -> u32 {
+        cell.load(Ordering::Relaxed)
+    }
+
+    fn store(cell: &AtomicU32, value: u32) {
+        cell.store(value, Ordering::Relaxed);
+    }
+
+    fn kind(bounds: &Bounds) -> Kind {
+        Kind::Number {
+            min: bounds.min as f64,
+            max: bounds.max as f64,
+        }
+    }
+
+    fn val(self) -> Val {
+        Val::Number(self as f64)
+    }
+
+    fn from_val(value: &Val) -> u32 {
+        value.number().round().max(0.0) as u32
+    }
+
+    fn first() -> u32 {
+        0
+    }
+
+    fn bound(self, bounds: &Bounds, _stock: u32) -> u32 {
+        self.clamp(bounds.min as u32, bounds.max as u32)
+    }
+}
+
 /// An enum offered as a choice: each variant beside the name the socket uses, in the order it
 /// lists them. Its own running copy is the variant's index.
 pub trait Pick: Copy + PartialEq + Serialize + Send + Sync + 'static {
@@ -269,6 +306,7 @@ pub struct Declared<S: Shard, V: Held> {
 
 pub type Toggle<S> = Declared<S, bool>;
 pub type Range<S> = Declared<S, f32>;
+pub type Count<S> = Declared<S, u32>;
 pub type Choice<S, T> = Declared<S, T>;
 
 // A read before anything wrote the running copy gets the stock value. The library's job starts

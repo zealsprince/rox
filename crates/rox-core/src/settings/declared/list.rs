@@ -1,13 +1,14 @@
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 
 use gpui::App;
 use rox_design::palette::{self, ArtTint};
 
-use super::{Bounds, Choice, Live, Range, Seed, Toggle};
+use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
     AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RatingStyle, ReduceMotion,
     Settings, Theme, menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme,
+    visuals,
 };
 
 fn nothing(_: &mut App) {}
@@ -449,6 +450,112 @@ pub static PANEL_DRAGGED: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static LIMIT_FRAME_RATE: Toggle<Settings> = Toggle {
+    name: "limit_frame_rate",
+    label: "settings-visuals-max-fps",
+    search: &[
+        "fps",
+        "frame rate",
+        "frames",
+        "performance",
+        "battery",
+        "cap",
+    ],
+    shape: (),
+    get: |s| s.limit_frame_rate,
+    put: |s, on| s.limit_frame_rate = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static MAX_FPS: Count<Settings> = Count {
+    name: "max_fps",
+    label: "settings-visuals-max-fps",
+    search: &[
+        "fps",
+        "frame rate",
+        "frames",
+        "performance",
+        "battery",
+        "cap",
+    ],
+    shape: Bounds {
+        min: visuals::FPS_MIN as f32,
+        max: visuals::FPS_MAX as f32,
+    },
+    get: |s| s.max_fps,
+    put: |s, fps| s.max_fps = fps,
+    live: Live::Own(AtomicU32::new(visuals::MAX_FPS)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static LOWER_IN_BACKGROUND: Toggle<Settings> = Toggle {
+    name: "lower_in_background",
+    label: "settings-visuals-background",
+    search: &[
+        "fps",
+        "frame rate",
+        "focus",
+        "unfocused",
+        "battery",
+        "background",
+    ],
+    shape: (),
+    get: |s| s.lower_in_background,
+    put: |s, on| s.lower_in_background = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static BACKGROUND_FPS: Count<Settings> = Count {
+    name: "background_fps",
+    label: "settings-visuals-background",
+    search: &[
+        "fps",
+        "frame rate",
+        "focus",
+        "unfocused",
+        "battery",
+        "background",
+    ],
+    shape: Bounds {
+        min: visuals::FPS_MIN as f32,
+        max: visuals::FPS_MAX as f32,
+    },
+    get: |s| s.background_fps,
+    put: |s, fps| s.background_fps = fps,
+    live: Live::Own(AtomicU32::new(visuals::BACKGROUND_FPS)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static HIGH_DPI: Toggle<Settings> = Toggle {
+    name: "high_dpi",
+    label: "settings-visuals-high-dpi",
+    search: &[
+        "retina",
+        "hidpi",
+        "resolution",
+        "render scale",
+        "sharp",
+        "performance",
+    ],
+    shape: (),
+    get: |s| s.high_dpi,
+    put: |s, on| s.high_dpi = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
@@ -466,6 +573,11 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &DESIGN_MODE,
     &RESIZE_LOCK,
     &PANEL_DRAGGED,
+    &LIMIT_FRAME_RATE,
+    &MAX_FPS,
+    &LOWER_IN_BACKGROUND,
+    &BACKGROUND_FPS,
+    &HIGH_DPI,
 ];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {

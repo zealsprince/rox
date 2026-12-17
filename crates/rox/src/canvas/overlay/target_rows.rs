@@ -2,6 +2,7 @@ use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 use rox_canvas::{CanvasItem, CanvasState, Content, ImageFit, TargetSize};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_panel_api::pace;
 use rox_panel_api::panel::{self, PanelSettings, setting_block, setting_row};
 use rox_panel_api::panel_settings;
 use rox_panel_kit::ui as settings_ui;
@@ -35,13 +36,23 @@ fn edit(
     }
 }
 
-pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel>) -> AnyElement {
+pub(super) fn sizing(
+    panel: &CanvasPanel,
+    item: &CanvasItem,
+    fixed: Div,
+    cx: &mut Context<CanvasPanel>,
+) -> AnyElement {
     let Content::Target {
-        sizing, scale, fit, ..
+        sizing,
+        scale,
+        fit,
+        max_fps,
+        ..
     } = &item.content
     else {
         return div().into_any_element();
     };
+    let max_fps = *max_fps;
 
     let modes = [
         (
@@ -92,6 +103,31 @@ pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel
         cx,
     );
 
+    let id = item.id.clone();
+    let rate = pace::max_fps_control(
+        &panel.inspector.scrub("target.max_fps"),
+        &panel.inspector.edit,
+        max_fps,
+        move |this: &mut CanvasPanel, fps, cx| {
+            let id = id.clone();
+            this.change_later(
+                "target.max_fps",
+                move |canvas: &mut CanvasState| {
+                    if let Some(CanvasItem {
+                        content: Content::Target { max_fps, .. },
+                        ..
+                    }) = canvas.find_mut(&id)
+                    {
+                        *max_fps = fps;
+                    }
+                },
+                cx,
+            )
+        },
+        cx,
+    );
+    let limits = pace::limit_notes(max_fps);
+
     let follows = *sizing == TargetSize::Follow;
     div()
         .flex()
@@ -110,12 +146,19 @@ pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel
                 None,
                 scales,
             ))
+            .children(pace::scale_note().map(|line| pace::note(vec![line])))
         })
         .child(setting_row(
             rox_i18n::t!("canvas-target-fit"),
             rox_i18n::try_translate("canvas-target-fit.description"),
             fits,
         ))
+        .child(setting_row(
+            rox_i18n::t!("panel-max-fps"),
+            rox_i18n::try_translate("panel-max-fps.description"),
+            rate,
+        ))
+        .when(!limits.is_empty(), |d| d.child(pace::note(limits)))
         .into_any_element()
 }
 
@@ -393,6 +436,7 @@ pub(super) fn target_rows(
             renderer,
         ))
         .child(sizing(
+            panel,
             item,
             setting_block(
                 rox_i18n::t!("canvas-target-resolution"),

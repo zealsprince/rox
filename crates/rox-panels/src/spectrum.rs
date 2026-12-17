@@ -20,6 +20,8 @@ use rox_viz::analysis::{
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
+use rox_panel_api::pace::{self, Pace, VisualRows as _};
+
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, Rows, ScrubState, Section,
     choices, choices_shared, toggle,
@@ -404,6 +406,10 @@ pub struct SpectrumConfig {
     pub release_ms: f32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub level_marks: bool,
+
+    /// The most frames a second it draws. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
 }
 
 fn is_floor_default(db: &f32) -> bool {
@@ -464,6 +470,7 @@ impl Default for SpectrumConfig {
             attack_ms: ATTACK_MS,
             release_ms: RELEASE_MS,
             level_marks: false,
+            max_fps: None,
         }
     }
 }
@@ -1351,6 +1358,8 @@ pub struct SpectrumPanel {
     attack_scrub: ScrubState,
     release_scrub: ScrubState,
     value_edit: panel::ValueEdit,
+    fps_scrub: ScrubState,
+    pace: Pace,
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
     focus: FocusHandle,
@@ -1361,7 +1370,9 @@ pub struct SpectrumPanel {
 impl SpectrumPanel {
     pub fn new(state: AppState, config: SpectrumConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                this.pace.notify(pace::fps(this.config.max_fps), cx)
+            });
         SpectrumPanel {
             config,
             feed: state.player.read(cx).feed(),
@@ -1382,6 +1393,8 @@ impl SpectrumPanel {
             attack_scrub: ScrubState::default(),
             release_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
+            fps_scrub: ScrubState::default(),
+            pace: Pace::default(),
             ramp_pickers: None,
             _ramp_changes: Vec::new(),
             focus: cx.focus_handle().tab_stop(true),
@@ -1547,6 +1560,20 @@ impl PanelSettings for SpectrumPanel {
         let gradient = self.config.gradient;
         let ramp_pickers = self.ramp_pickers.clone();
 
+        let max_fps = self.config.max_fps;
+
+        let rate = pace::max_fps_control(
+            &self.fps_scrub,
+            &self.value_edit,
+            max_fps,
+            |this: &mut Self, fps, cx| {
+                this.config.max_fps = fps;
+
+                cx.notify();
+            },
+            cx,
+        );
+
         PageBody::new()
             .section(Section::new(
                 q,
@@ -1554,7 +1581,13 @@ impl PanelSettings for SpectrumPanel {
                 rox_i18n::t!("viz-section-analysis"),
                 None,
                 |rows| {
-                    rows.row(
+                    rows.max_fps_row(
+                        "panel-max-fps",
+                        &["fps", "frame rate", "maximum", "performance"],
+                        rate,
+                        max_fps,
+                    )
+                    .row(
                         rox_i18n::t!("signal-low-bound"),
                         Some(rox_i18n::t!("spectrum-low-bound-description")),
                         self.freq_slider(
@@ -2067,7 +2100,8 @@ impl SpectrumPanel {
         let playing = player.is_playing();
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.bars.lock().unwrap().alive {
-            window.request_animation_frame();
+            self.pace
+                .next_frame(pace::fps(self.config.max_fps), window, cx);
         }
 
         let config = self.config.clone();

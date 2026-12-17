@@ -13,10 +13,12 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{ImageFit, Projected};
+use rox_core::settings::visuals;
 use rox_design::assets::icons;
 use rox_design::palette::deferred;
 use rox_design::{palette, tokens};
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_panel_api::pace::{self, VisualRows as _};
 use rox_panel_api::panel::{
     self, AppState, PanelChrome, PanelSettings, Query, ScrubState, ValueEdit,
 };
@@ -65,6 +67,10 @@ pub struct RendererConfig {
 
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_frame_rate: bool,
+
+    /// The most frames a second it shows. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
 }
 
 impl Default for RendererConfig {
@@ -80,6 +86,7 @@ impl Default for RendererConfig {
             settings: serde_json::Value::Null,
             aside: BTreeMap::new(),
             show_frame_rate: false,
+            max_fps: None,
         }
     }
 }
@@ -127,6 +134,7 @@ pub struct RendererPanel {
     prompt: Option<Prompt>,
     size_inputs: Option<SizeInputs>,
     scrubs: HashMap<String, ScrubState>,
+    fps_scrub: ScrubState,
     value_edit: ValueEdit,
     rate: Readout,
     rate_tick: Option<Task<()>>,
@@ -178,6 +186,7 @@ impl RendererPanel {
             prompt: None,
             size_inputs: None,
             scrubs: HashMap::new(),
+            fps_scrub: ScrubState::default(),
             value_edit: ValueEdit::default(),
             rate: Readout::default(),
             rate_tick: None,
@@ -239,6 +248,7 @@ impl RendererPanel {
                 torn = torn.to_string(),
                 refused = refused.to_string()
             ),
+            pace::held_line(visuals::frame_cap(self.config.max_fps)),
         );
         Some(chip.into_any_element())
     }
@@ -480,7 +490,8 @@ impl RendererPanel {
             Sizing::Fixed => target::Sizing::Fixed([self.config.width, self.config.height]),
             Sizing::Panel => target::Sizing::Follow(self.config.scale),
         };
-        let key = Key { owner, size };
+        let device = visuals::density(window.scale_factor());
+        let key = Key::new(owner, size, device);
         if self.shown.as_ref().is_some_and(|shown| *shown.key() != key)
             && let Some(old) = self.shown.take()
         {
@@ -493,7 +504,6 @@ impl RendererPanel {
             return None;
         }
 
-        let device = window.scale_factor();
         let ceiling = match size {
             target::Sizing::Follow(percent) => target::ceiling(cx, device, percent),
             target::Sizing::Fixed(size) => size,
@@ -516,6 +526,7 @@ impl RendererPanel {
             ceiling,
             settings: &self.config.settings,
             fill: true,
+            max_fps: pace::fps(self.config.max_fps),
         };
         let rest = self.config.rests && !self.reading.playing();
 
@@ -920,6 +931,15 @@ impl PanelSettings for RendererPanel {
             cx,
         );
 
+        let max_fps = self.config.max_fps;
+        let rate = pace::max_fps_control(
+            &self.fps_scrub,
+            &self.value_edit,
+            max_fps,
+            |this: &mut Self, fps, cx| this.edit(cx, |config| config.max_fps = fps),
+            cx,
+        );
+
         let settings = self.setting_rows(cx);
 
         let page = PageBody::new().section(Section::new(
@@ -951,7 +971,7 @@ impl PanelSettings for RendererPanel {
                     )
                 })
                 .when(!fixed, |rows| {
-                    rows.keyed(
+                    rows.scale_row(
                         "canvas-target-scale",
                         &["scale", "resolution", "sharp", "percent"],
                         scale,
@@ -966,6 +986,12 @@ impl PanelSettings for RendererPanel {
                     "canvas-target-rests",
                     &["pause", "music", "stop", "idle"],
                     rests,
+                )
+                .max_fps_row(
+                    "panel-max-fps",
+                    &["fps", "frame rate", "maximum", "performance", "cost"],
+                    rate,
+                    max_fps,
                 )
                 .keyed(
                     "canvas-target-panel-frame-rate",
@@ -1173,6 +1199,7 @@ impl Render for RendererPanel {
                         down.set(true);
                     }
                 });
+                // Capture: dropping a dragged tab stops the release before it bubbles here.
                 let up = pressed.clone();
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
                     if phase.capture() {

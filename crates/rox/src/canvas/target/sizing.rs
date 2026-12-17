@@ -4,6 +4,23 @@ use super::*;
 pub(crate) struct Key {
     pub(crate) owner: String,
     pub(crate) size: Sizing,
+    /// The density a follow size draws at, in hundredths, so a change starts the session again
+    /// at a ceiling to match. Zero for a fixed size, which no density moves.
+    pub(crate) density: u32,
+}
+
+impl Key {
+    pub(crate) fn new(owner: String, size: Sizing, device: f32) -> Key {
+        let density = match size {
+            Sizing::Fixed(_) => 0,
+            Sizing::Follow(_) => (device * 100.).round().max(0.) as u32,
+        };
+        Key {
+            owner,
+            size,
+            density,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +37,7 @@ pub(super) const SETTLE: Duration = Duration::from_millis(250);
 
 const NO_DISPLAY: [f32; 2] = [1920., 1080.];
 
-pub(super) fn key_of(content: &Content) -> Option<Key> {
+pub(super) fn key_of(content: &Content, device: f32) -> Option<Key> {
     match content {
         Content::Target {
             owner,
@@ -29,13 +46,14 @@ pub(super) fn key_of(content: &Content) -> Option<Key> {
             sizing,
             scale,
             ..
-        } => Some(Key {
-            owner: owner.clone(),
-            size: match sizing {
+        } => Some(Key::new(
+            owner.clone(),
+            match sizing {
                 TargetSize::Fixed => Sizing::Fixed([*width, *height]),
                 TargetSize::Follow => Sizing::Follow(*scale),
             },
-        }),
+            device,
+        )),
         _ => None,
     }
 }

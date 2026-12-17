@@ -8,6 +8,8 @@ pub(crate) struct Place<'a> {
     pub(crate) ceiling: [u32; 2],
     pub(crate) settings: &'a serde_json::Value,
     pub(crate) fill: bool,
+    /// The frame rate limit holding it, None with no limit.
+    pub(crate) max_fps: Option<u32>,
 }
 
 pub(super) const HOLD_MAX: Duration = Duration::from_secs(1);
@@ -192,12 +194,14 @@ impl Shown {
                 ceiling,
                 want,
                 place.settings,
+                place.max_fps,
                 self.host,
                 cx,
             ));
         }
         if let Some(target) = &self.target {
             target.configure(place.settings);
+            target.max_fps(place.max_fps);
         }
 
         if let Some(target) = &self.target {
@@ -235,6 +239,9 @@ impl Shown {
             }
         };
         let showing = picture.is_some();
+        if showing && !rest {
+            rox_core::settings::visuals::note_drawn();
+        }
         let face = match place.fill {
             true => place.face,
             false => self.fitted.on(place.face),
@@ -443,7 +450,11 @@ pub(crate) fn holds_resting(canvas: &CanvasState) -> bool {
 
 impl Targets {
     pub(crate) fn window(&mut self, window: &Window) {
-        self.device = window.scale_factor();
+        self.device = rox_core::settings::visuals::density(window.scale_factor());
+    }
+
+    fn device(&self) -> f32 {
+        if self.device > 0. { self.device } else { 1. }
     }
 
     pub(crate) fn read(
@@ -531,7 +542,8 @@ impl Targets {
         press: impl Fn(&mut V, &str, Ask, &mut Window, &mut Context<V>) + 'static,
         cx: &mut Context<V>,
     ) -> Vec<AnyElement> {
-        let Some(key) = key_of(&item.content) else {
+        let device = self.device();
+        let Some(key) = key_of(&item.content, device) else {
             return Vec::new();
         };
         let Content::Target {
@@ -539,6 +551,7 @@ impl Targets {
             fit,
             config,
             prompt,
+            max_fps,
             ..
         } = &item.content
         else {
@@ -546,7 +559,6 @@ impl Targets {
         };
         let picked = renderer_id(&key.owner).is_some();
         let installed = !design && *prompt && !picked && self.any_installed();
-        let device = if self.device > 0. { self.device } else { 1. };
         let ceiling = match key.size {
             Sizing::Follow(percent) => ceiling(cx, device, percent),
             Sizing::Fixed(size) => size,
@@ -573,6 +585,7 @@ impl Targets {
             ceiling,
             settings: config,
             fill: false,
+            max_fps: rox_panel_api::pace::fps(*max_fps),
         };
         let resting = *rests && !self.reading.playing();
         let (view, showing) = shown.paint(place, resting, self.reading.feed(), cx);
@@ -610,7 +623,7 @@ impl Targets {
     }
 
     pub(crate) fn status(&self, item: &CanvasItem) -> Option<Status> {
-        let key = key_of(&item.content)?;
+        let key = key_of(&item.content, self.device())?;
         renderer_id(&key.owner)?;
 
         let target = self
@@ -638,10 +651,11 @@ impl Targets {
     }
 
     pub(crate) fn keep(&mut self, canvas: &CanvasState, window: &mut Window, cx: &mut App) {
+        let device = self.device();
         self.shown.retain(|id, shown| {
             let kept = canvas
                 .find(id)
-                .and_then(|item| key_of(&item.content))
+                .and_then(|item| key_of(&item.content, device))
                 .is_some_and(|key| key == shown.key);
 
             if !kept {

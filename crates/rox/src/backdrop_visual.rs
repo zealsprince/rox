@@ -9,11 +9,13 @@ use gpui::{
     UserTextureId, Window, canvas, div, prelude::*, px,
 };
 
+use rox_core::settings::visuals::{self, Holder};
 use rox_core::settings::{self, BackdropVisualConfig, Settings};
 use rox_design::assets::icons;
 use rox_design::palette;
 use rox_milkdrop::library::Shuffle;
 use rox_milkdrop::{Command, Engine, EngineOptions, Event, PresetLibrary, Rotation, Status};
+use rox_panel_api::pace::{self, Pace};
 use rox_panel_api::panel::Tone;
 use rox_panel_api::panel::shader as surface;
 use rox_panel_api::preset_browser::{
@@ -141,12 +143,22 @@ impl Applied {
             lists_gen: settings::milkdrop_gen(),
             locked: config.locked,
             duration_secs: config.duration_secs,
-            fps: config.fps,
+            fps: fps(config),
             beat_sensitivity: config.beat_sensitivity,
             hard_cuts: config.hard_cuts,
             rotation_folder: config.rotation_folder.clone(),
         }
     }
+}
+
+/// The backdrop's own rate, or a lower one the application's limits hold it to.
+fn fps(config: &BackdropVisualConfig) -> u32 {
+    pace::fps(Some(config.fps)).unwrap_or(config.fps)
+}
+
+thread_local! {
+    /// One per window: each paints the backdrop on frames of its own.
+    static PACES: std::cell::RefCell<HashMap<u64, Pace>> = std::cell::RefCell::new(HashMap::new());
 }
 
 fn rotation(visual: &mut Visual, config: &BackdropVisualConfig) -> Rotation {
@@ -606,7 +618,7 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
     let wants = render_size(
         f32::from(bounds.size.width),
         f32::from(bounds.size.height),
-        window.scale_factor(),
+        visuals::density(window.scale_factor()),
         config.scale,
     );
 
@@ -663,6 +675,7 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
             .map(|h| h.window_id().as_u64())
             .collect();
         visual.forget_closed(&live);
+        PACES.with_borrow_mut(|paces| paces.retain(|id, _| live.contains(id)));
 
         if !config.enabled || !allowed {
             release(visual, id, window);
@@ -844,11 +857,21 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
     Grade::new(mode, ground, texels.is_some()).write(&mut signals);
 
     let still = visual.parked && !running && !easing && visual.pending.is_none();
+    let moving = running || easing || visual.pending.is_some();
+    if !visual.parked {
+        visuals::note_drawn();
+    }
     drop(guard);
     window.paint_screen_shader(bounds, shader, INSTANCE, signals, meta);
-    if !still {
-        window.request_animation_frame();
+    if still {
+        return;
     }
+
+    // Only a limit from the application paces the paint, and a fade or an ease never waits.
+    let paced = visuals::frame_cap(Some(config.fps))
+        .filter(|cap| cap.by != Holder::Panel && !moving)
+        .map(|cap| cap.fps);
+    PACES.with_borrow_mut(|paces| paces.entry(id).or_default().next_frame(paced, window, cx));
 }
 
 fn release(visual: &mut Visual, id: u64, window: &mut Window) {
@@ -920,7 +943,7 @@ fn start(visual: &mut Visual, player: &Entity<Player>, size: (u32, u32), cx: &Ap
         feed: player.read(cx).feed(),
         library,
         preset,
-        fps: config.fps,
+        fps: fps(&config),
         width: size.0,
         height: size.1,
     });

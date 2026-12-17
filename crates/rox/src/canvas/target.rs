@@ -20,6 +20,7 @@ use rox_design::tokens;
 use rox_frames::cover::{self, Cover};
 use rox_frames::{ANNOUNCE_MAX, Mapping, Refusal, Spec};
 use rox_library::cue::TrackKey;
+use rox_panel_api::pace::Clock;
 use rox_panel_api::panel::AppState;
 use rox_plugins::process::{self, Line};
 use rox_plugins::renderer_settings::{self, RendererSetting};
@@ -127,6 +128,7 @@ trait Host: Send + 'static {
         texture: Option<&gpui::ExternalTexture>,
         draw: [u32; 2],
         stored: &serde_json::Value,
+        max_fps: Option<u32>,
     ) -> Result<Started, Refused>;
 
     fn wants_texture(&self) -> bool {
@@ -177,6 +179,7 @@ impl Host for Renderer {
         texture: Option<&gpui::ExternalTexture>,
         draw: [u32; 2],
         stored: &serde_json::Value,
+        max_fps: Option<u32>,
     ) -> Result<Started, Refused> {
         let asks_cover = renderers::asks(&self.id).is_some_and(|asks| asks.cover);
         let cover = asks_cover
@@ -203,6 +206,7 @@ impl Host for Renderer {
             sizes,
             stored,
             self.host,
+            max_fps,
         )?;
         let spectrum = spectrum.filter(|_| session.asks().spectrum);
 
@@ -533,6 +537,7 @@ struct State {
     want: [u32; 2],
     stored: serde_json::Value,
     stored_seq: u64,
+    max_fps: Option<u32>,
     texture_resizes: bool,
 }
 
@@ -621,12 +626,14 @@ struct Source {
 }
 
 impl Source {
+    #[allow(clippy::too_many_arguments)]
     fn spawn_with(
         tag: &str,
         host: Box<dyn Host>,
         ceiling: Spec,
         want: [u32; 2],
         stored: serde_json::Value,
+        max_fps: Option<u32>,
         limits: Limits,
         notify: Box<dyn Fn() + Send>,
     ) -> Source {
@@ -657,6 +664,7 @@ impl Source {
                 want,
                 stored,
                 stored_seq: 0,
+                max_fps,
                 texture_resizes: false,
             }),
             wake: Condvar::new(),
@@ -801,6 +809,17 @@ impl Source {
         }
 
         state.want = want;
+        drop(state);
+        self.shared.wake.notify_all();
+    }
+
+    fn max_fps(&self, max_fps: Option<u32>) {
+        let mut state = self.shared.lock();
+        if state.max_fps == max_fps {
+            return;
+        }
+
+        state.max_fps = max_fps;
         drop(state);
         self.shared.wake.notify_all();
     }
@@ -966,6 +985,7 @@ enum Job {
     Pause(bool),
     Size([u32; 2]),
     Settings(serde_json::Value, u64),
+    MaxFps(Option<u32>),
     Send(String),
     Cover(CoverAsk),
     Flush,
@@ -992,9 +1012,14 @@ impl Supervisor {
             }
 
             let resizes = self.host.resizes();
-            let (want, stored, seen) = {
+            let (want, stored, seen, max_fps) = {
                 let state = self.shared.lock();
-                (state.want, state.stored.clone(), state.stored_seq)
+                (
+                    state.want,
+                    state.stored.clone(),
+                    state.stored_seq,
+                    state.max_fps,
+                )
             };
             let spec = match resizes {
                 true => Ok(self.ceiling),
@@ -1021,7 +1046,9 @@ impl Supervisor {
             if self.shared.lock().stop {
                 return;
             }
-            let started = self.host.start(&mapping, texture.as_deref(), want, &stored);
+            let started = self
+                .host
+                .start(&mapping, texture.as_deref(), want, &stored, max_fps);
             drop(texture);
 
             let Started {
@@ -1085,6 +1112,7 @@ impl Supervisor {
                 extent,
                 settings,
                 seen,
+                max_fps,
             };
             let exit = match &reader {
                 Ok(_) => self.drive(
@@ -1301,6 +1329,9 @@ impl Supervisor {
         let mut resend_at: Option<Instant> = None;
         let mut refused = 0u32;
         let mut last_seq = 0u64;
+        // A renderer that draws past the limit is held to it here: its newest frame is taken no
+        // more often than the limit allows, and the frames between are never copied.
+        let mut taking = Clock::default();
 
         loop {
             let job = {
@@ -1350,6 +1381,9 @@ impl Supervisor {
                         if !paused && state.stored_seq != told.seen {
                             break Job::Settings(state.stored.clone(), state.stored_seq);
                         }
+                        if !paused && state.max_fps != told.max_fps {
+                            break Job::MaxFps(state.max_fps);
+                        }
                         if !paused
                             && cover.is_some()
                             && let Some(ask) = state.out.take_cover()
@@ -1369,10 +1403,13 @@ impl Supervisor {
                         Some(Announced::Slot(_)) => self.pool.has_free(),
                         _ => true,
                     };
+                    let held_until = taking.due(state.max_fps, now);
                     if copy
                         && free
+                        && held_until.is_none()
                         && let Some(announced) = state.pending.take()
                     {
+                        taking.went(state.max_fps, now);
                         break Job::Copy(announced);
                     }
 
@@ -1388,7 +1425,7 @@ impl Supervisor {
                         soonest(at);
                     }
                     if copy {
-                        soonest(now + POOL_RETRY);
+                        soonest(held_until.unwrap_or(now + POOL_RETRY));
                     }
                     if paused {
                         soonest(now + PAUSED_CHECK);
@@ -1430,6 +1467,10 @@ impl Supervisor {
                         Settle::Line(line) => Some(line),
                         Settle::Same => None,
                     }
+                }
+                Job::MaxFps(max_fps) => {
+                    told.max_fps = max_fps;
+                    Some(max_fps_line(max_fps))
                 }
                 Job::Send(line) => Some(line),
                 Job::Flush => None,
@@ -1612,6 +1653,7 @@ struct Told {
     extent: [u32; 2],
     settings: Option<Settled>,
     seen: u64,
+    max_fps: Option<u32>,
 }
 
 enum Settle {
@@ -1664,6 +1706,10 @@ fn size_line([width, height]: [u32; 2]) -> String {
 
 fn settings_line(values: &serde_json::Map<String, serde_json::Value>) -> String {
     format!("{}\n", serde_json::json!({ "settings": values }))
+}
+
+fn max_fps_line(max_fps: Option<u32>) -> String {
+    format!("{}\n", serde_json::json!({ "max_fps": max_fps }))
 }
 
 enum Copied {
@@ -2010,6 +2056,7 @@ impl Target {
         ceiling: [u32; 2],
         want: [u32; 2],
         stored: &serde_json::Value,
+        max_fps: Option<u32>,
         host: HostKind,
         cx: &mut Context<V>,
     ) -> Target {
@@ -2048,6 +2095,7 @@ impl Target {
                 spec,
                 within_limits(want),
                 stored.clone(),
+                max_fps,
                 LIMITS,
                 notify,
             ),
@@ -2094,6 +2142,11 @@ impl Target {
 
     pub(crate) fn configure(&self, stored: &serde_json::Value) {
         self.source.configure(stored);
+    }
+
+    /// Told to a running session at once, or at the end of a pause.
+    pub(crate) fn max_fps(&self, max_fps: Option<u32>) {
+        self.source.max_fps(max_fps);
     }
 
     pub(crate) fn point(&self, pointer: Pointer) {

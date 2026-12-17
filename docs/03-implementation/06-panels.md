@@ -686,6 +686,59 @@ is written only when set:
 { "font": "Noto Sans", "font_scale": 1.25, "letter_case": "upper" }
 ```
 
+## Frame rate limits and High DPI
+
+Settings > Appearance > Visuals holds three core settings (`rox-core/src/settings.rs`, read
+through `settings/visuals.rs`). Maximum Frame Rate is `limit_frame_rate` and `max_fps`, off
+by default, 10 to 240 when on. Lower in the Background is `lower_in_background` and
+`background_fps`, off by default with a rate of 15, in force while no rox window is active.
+High DPI is `high_dpi`, off by default. A settings file from before them loads with the
+defaults, and all five go over the socket.
+
+They cover Milkdrop in a panel and as the backdrop, renderers in all three hosts (the
+Renderer panel, a canvas render target and the backdrop renderer), the Shader panel, a
+panel's shader backdrop, the screen shader, and the spectrum, oscilloscope, spectrogram and
+VU panels. Interface motion stays uncapped: fades, eases, the art backdrop and the
+waveform's playhead.
+
+Each covered panel has its own Maximum Frame Rate, `max_fps` in its config, written only
+when set. Milkdrop keeps its `fps` key and its 60 default under the new name. A canvas
+render target stores `max_fps` on its `Content::Target` and the backdrop renderer on
+`BackdropRendererConfig`. The panel shader backdrop and the screen shader have no row of
+their own and follow the application's limits. A panel's limit can sit above the
+application's and is kept. `visuals::lowest` takes the lowest of the panel's limit, the
+application's and, while rox is in the background, the background rate, and says which one
+holds. On a tie the panel's holds, then the application's.
+
+`pace::Pace` (`rox-panel-api/src/pace.rs`) stands in for `request_animation_frame` and
+`cx.notify()`. With no limit it makes exactly that call and nothing more. Under a limit a
+request inside the current frame's slot becomes one timer that notifies the view when the
+slot comes, so the frame a visual settles on is never dropped. Each slot follows the last by
+one frame length, so a late timer doesn't drift the rate down. Milkdrop's engine takes the
+rate itself through `Command::SetFps`, and its paint paces only under an application limit.
+A renderer is told the rate (`max_fps` on the wire), and rox takes its newest frame no more
+often than the limit as well.
+
+`rox-panel-api/src/windows.rs` `follow_foreground` watches every window's `Root` for
+activation. A change waits 150 ms before it reads whether any rox window is active, so
+moving between two rox windows doesn't count as leaving rox.
+
+The limit shows in four places. A Maximum Frame Rate row has a note under it while the
+application's limit is lower or the background rate would cut in. A frame rate chip adds a
+third line naming the limit that holds. The menubar shows a gauge icon with the background
+rate in its tooltip while that rate holds and a covered visual drew in the last two
+seconds. The Visuals section ends with what's in force.
+
+With High DPI off, a display past 1x has Milkdrop and renderers draw at one pixel per
+logical pixel, times their render scale. `visuals::density` gives the pixels per logical
+pixel and every one of those hosts reads it where it read `window.scale_factor()`. A canvas
+target's `Key` carries the density, so turning the switch starts a follow-size session
+again at a ceiling to match, the way a render scale change does. A fixed-size target isn't
+affected. Placement on screen stays in logical pixels and the pointer goes as a fraction of
+the box, so neither moves. Shaders always draw at full resolution: gpui runs the last pass
+of a user shader chain at the window's device resolution. A Render Scale row has a note
+under it while the picture draws below the display's resolution.
+
 ## Customize windows
 
 Settings split by scope. The app settings window edits the app-wide state, which is

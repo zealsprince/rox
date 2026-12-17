@@ -442,6 +442,9 @@ pub struct BackdropRendererConfig {
     pub rests: bool,
     /// Child windows draw it too, each with a session of its own.
     pub all_windows: bool,
+    /// The most frames a second it draws. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
     /// The renderer's settings by key, as its manifest declares them.
     #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
@@ -461,6 +464,7 @@ impl Default for BackdropRendererConfig {
             strength: 1.0,
             rests: false,
             all_windows: false,
+            max_fps: None,
             settings: serde_json::Value::Null,
             aside: BTreeMap::new(),
         }
@@ -483,6 +487,9 @@ impl BackdropRendererConfig {
         } else {
             1.0
         };
+        self.max_fps = self
+            .max_fps
+            .map(|fps| fps.clamp(super::visuals::FPS_MIN, super::visuals::FPS_MAX));
         self
     }
 }

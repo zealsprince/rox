@@ -94,7 +94,8 @@ pub fn ticking<V: 'static>(
 }
 
 /// Top left, clear of the preset banner and the controls a Milkdrop panel keeps at the bottom.
-pub fn chip(head: SharedString, detail: SharedString) -> Div {
+/// `held` names the limit holding the rate, when one does.
+pub fn chip(head: SharedString, detail: SharedString, held: Option<SharedString>) -> Div {
     div()
         .absolute()
         .left(tokens::SPACE_MD)
@@ -113,6 +114,7 @@ pub fn chip(head: SharedString, detail: SharedString) -> Div {
         .text_color(palette::text())
         .child(head)
         .child(div().text_color(palette::text_muted()).child(detail))
+        .children(held.map(|held| div().text_color(palette::text_muted()).child(held)))
 }
 
 #[cfg(test)]

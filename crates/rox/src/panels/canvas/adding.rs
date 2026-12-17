@@ -119,6 +119,7 @@ pub(crate) fn made(what: &NewItem, name: String, canvas: &CanvasState) -> Canvas
                 scale: 100,
                 fit: rox_canvas::ImageFit::Cover,
                 prompt: true,
+                max_fps: None,
             },
             Some(TARGET_UNITS),
         ),

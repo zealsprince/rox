@@ -17,6 +17,8 @@ use rox_viz::analysis::hz_ladder;
 
 use crate::assets::icons;
 use crate::design::palette;
+use rox_panel_api::pace::{self, Pace, VisualRows as _};
+
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section, choices,
     choices_shared, toggle,
@@ -126,6 +128,10 @@ pub struct SpectrogramConfig {
     pub grid: bool,
     pub labels: bool,
     pub freeze: bool,
+
+    /// The most frames a second it draws. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
 }
 
 impl Default for SpectrogramConfig {
@@ -145,6 +151,7 @@ impl Default for SpectrogramConfig {
             grid: true,
             labels: true,
             freeze: true,
+            max_fps: None,
         }
     }
 }
@@ -737,6 +744,8 @@ pub struct SpectrogramPanel {
     speed_scrub: ScrubState,
     history_scrub: ScrubState,
     value_edit: panel::ValueEdit,
+    fps_scrub: ScrubState,
+    pace: Pace,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _player_changed: Subscription,
@@ -745,7 +754,9 @@ pub struct SpectrogramPanel {
 impl SpectrogramPanel {
     pub fn new(state: AppState, config: SpectrogramConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                this.pace.notify(pace::fps(this.config.max_fps), cx)
+            });
         SpectrogramPanel {
             config,
             feed: state.player.read(cx).feed(),
@@ -758,6 +769,8 @@ impl SpectrogramPanel {
             speed_scrub: ScrubState::default(),
             history_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
+            fps_scrub: ScrubState::default(),
+            pace: Pace::default(),
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             _player_changed,
@@ -872,7 +885,8 @@ impl SpectrogramPanel {
 
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.view.lock().unwrap().alive {
-            window.request_animation_frame();
+            self.pace
+                .next_frame(pace::fps(self.config.max_fps), window, cx);
         }
 
         let config = self.config.clone();
@@ -926,6 +940,20 @@ impl PanelSettings for SpectrogramPanel {
         let speed = self.config.speed();
         let history = self.config.history() as f32;
 
+        let max_fps = self.config.max_fps;
+
+        let rate = pace::max_fps_control(
+            &self.fps_scrub,
+            &self.value_edit,
+            max_fps,
+            |this: &mut Self, fps, cx| {
+                this.config.max_fps = fps;
+
+                cx.notify();
+            },
+            cx,
+        );
+
         PageBody::new()
             .section(Section::new(
                 q,
@@ -933,7 +961,13 @@ impl PanelSettings for SpectrogramPanel {
                 rox_i18n::t!("viz-section-analysis"),
                 None,
                 |rows| {
-                    rows.keyed(
+                    rows.max_fps_row(
+                        "panel-max-fps",
+                        &["fps", "frame rate", "maximum", "performance"],
+                        rate,
+                        max_fps,
+                    )
+                    .keyed(
                         "spectrogram-fft-size",
                         &[],
                         choices(

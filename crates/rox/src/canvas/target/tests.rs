@@ -80,6 +80,7 @@ struct FakeHost {
     resizes: bool,
     settings: Vec<RendererSetting>,
     starts: Starts,
+    hellos: Arc<Mutex<Vec<Option<u32>>>>,
 }
 
 impl Host for FakeHost {
@@ -97,11 +98,13 @@ impl Host for FakeHost {
         texture: Option<&gpui::ExternalTexture>,
         draw: [u32; 2],
         stored: &serde_json::Value,
+        max_fps: Option<u32>,
     ) -> Result<Started, Refused> {
         if let Some(refused) = self.refuse.lock().unwrap().clone() {
             return Err(refused);
         }
         self.starts.lock().unwrap().push((draw, stored.clone()));
+        self.hellos.lock().unwrap().push(max_fps);
 
         let textured = texture.is_some() && self.gpu;
 
@@ -213,6 +216,7 @@ impl Rig {
             ceiling: spec,
             want: [SIZE.0, SIZE.1],
             stored: serde_json::Value::Null,
+            max_fps: None,
         })
     }
 
@@ -227,6 +231,7 @@ impl Rig {
             ceiling: Spec::new(ceiling.0, ceiling.1).unwrap(),
             want,
             stored: serde_json::Value::Null,
+            max_fps: None,
         })
     }
 
@@ -241,6 +246,23 @@ impl Rig {
             ceiling: Spec::new(SIZE.0, SIZE.1).unwrap(),
             want: [SIZE.0, SIZE.1],
             stored,
+            max_fps: None,
+        })
+    }
+
+    fn limited(max_fps: Option<u32>) -> Rig {
+        let spec = Spec::new(SIZE.0, SIZE.1).unwrap();
+        Rig::built(Build {
+            limits: slow(),
+            refused: None,
+            wants: Wants::default(),
+            gpu: false,
+            resizes: false,
+            settings: Vec::new(),
+            ceiling: spec,
+            want: [SIZE.0, SIZE.1],
+            stored: serde_json::Value::Null,
+            max_fps,
         })
     }
 
@@ -255,6 +277,7 @@ impl Rig {
             ceiling,
             want,
             stored,
+            max_fps,
         } = build;
         let (tx, sessions) = mpsc::channel();
         let cover = wants.cover.then(|| Cover::create().unwrap());
@@ -274,6 +297,7 @@ impl Rig {
             resizes,
             settings,
             starts: Arc::default(),
+            hellos: Arc::default(),
         };
         let wakes = Arc::new(AtomicUsize::new(0));
         let counted = wakes.clone();
@@ -283,6 +307,7 @@ impl Rig {
             ceiling,
             want,
             stored,
+            max_fps,
             limits,
             Box::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
@@ -364,6 +389,7 @@ struct Build {
     ceiling: Spec,
     want: [u32; 2],
     stored: serde_json::Value,
+    max_fps: Option<u32>,
 }
 
 #[cfg(not(windows))]
@@ -2752,4 +2778,77 @@ fn a_renderer_never_switched_on_says_so_in_every_place() {
     let off = Status::Stopped(Some(Refused::Off));
     assert_eq!(worded(&off, true), worded(&off, false));
     assert_eq!(status_words(None, &refused), worded(&refused, false));
+}
+
+#[test]
+fn the_hello_carries_the_limit_and_a_change_is_told_once() {
+    let rig = Rig::limited(Some(30));
+    let fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+    assert_eq!(*rig.host.hellos.lock().unwrap(), vec![Some(30)]);
+
+    rig.source.max_fps(Some(30));
+    settle();
+    assert!(
+        fake.stdin.try_recv().is_err(),
+        "the same limit isn't told again"
+    );
+
+    rig.source.max_fps(Some(20));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"max_fps":20}"#));
+
+    rig.source.max_fps(None);
+    assert_eq!(fake.told().as_deref(), Some(r#"{"max_fps":null}"#));
+    assert_eq!(
+        rig.host.starts.lock().unwrap().len(),
+        1,
+        "never started again"
+    );
+    rig.finish();
+}
+
+#[test]
+fn a_limit_changed_during_a_pause_goes_on_the_resume_newest_first() {
+    let rig = Rig::new(slow());
+    let fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+    assert_eq!(*rig.host.hellos.lock().unwrap(), vec![None]);
+
+    rig.source.hold();
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
+    rig.source.max_fps(Some(24));
+    rig.source.max_fps(Some(12));
+    settle();
+    assert!(
+        fake.stdin.try_recv().is_err(),
+        "a paused session hears nothing"
+    );
+
+    rig.source.take();
+    assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
+    assert_eq!(fake.told().as_deref(), Some(r#"{"max_fps":12}"#));
+    settle();
+    assert!(fake.stdin.try_recv().is_err(), "only the newest limit goes");
+    rig.finish();
+}
+
+#[test]
+fn frames_past_the_limit_are_taken_no_more_often_than_it() {
+    let rig = Rig::limited(Some(10));
+    let mut fake = rig.session();
+    until("running", || rig.source.status() == Status::Running);
+
+    fake.writer.frame_at(0, SIZE.0, SIZE.1, pattern(1));
+    fake.announce("f 0 0\n");
+    until("the first frame", || rig.copies() == 1);
+    rig.source.take();
+
+    fake.writer.frame_at(1, SIZE.0, SIZE.1, pattern(2));
+    fake.announce("f 1 1\n");
+    std::thread::sleep(Duration::from_millis(40));
+    assert_eq!(rig.copies(), 1, "the next frame waits out the limit");
+
+    until("the held frame", || rig.copies() == 2);
+    assert_eq!(rig.peek().map(|f| f.seq), Some(2));
+    rig.finish();
 }

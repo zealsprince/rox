@@ -1,0 +1,2 @@
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080},"max_fps":30,"settings":{"look":"rainbow","rate":60},"cover":{"fd":4,"width":256,"height":256},"spectrum":{"fd":5,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}

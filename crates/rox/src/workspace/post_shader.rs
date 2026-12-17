@@ -396,6 +396,7 @@ pub(super) struct PostShaderDriver {
     uses_cover: bool,
     pub(super) reads_cursor: bool,
     cover: u64,
+    pace: rox_panel_api::pace::Pace,
 }
 
 impl Workspace {
@@ -429,6 +430,7 @@ impl Workspace {
             uses_cover: false,
             reads_cursor: false,
             cover: 0,
+            pace: Default::default(),
         };
         driver.stamp = driver.path.as_deref().and_then(settings::file_stamp);
         let (source, ctx) = match post_shader_program(&config) {
@@ -567,7 +569,7 @@ impl Workspace {
         if !live && !was_live && !settling && !stale_meta {
             if run_when_idle || cursor_live {
                 window.set_post_mouse();
-                window.request_animation_frame();
+                self.next_post_frame(window, cx);
                 if primary {
                     cx.defer(push_child_mouse);
                 }
@@ -579,10 +581,18 @@ impl Workspace {
         }
         window.set_post_signals(signals, meta);
         if live || settling || run_when_idle || cursor_live {
-            window.request_animation_frame();
+            self.next_post_frame(window, cx);
         }
         if primary {
             cx.defer(move |cx| push_child_signals(signals, meta, cx));
+        }
+    }
+
+    fn next_post_frame(&mut self, window: &mut Window, cx: &mut App) {
+        let fps = rox_panel_api::pace::fps(None);
+        match self.post_shader.as_mut() {
+            Some(driver) => driver.pace.next_frame(fps, window, cx),
+            None => window.request_animation_frame(),
         }
     }
 }

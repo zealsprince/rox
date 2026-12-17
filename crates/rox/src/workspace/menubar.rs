@@ -1105,6 +1105,7 @@ impl Workspace {
             .when(buttons.tasks, |d| {
                 d.child(bar_control(crate::tasks_window::control(cx)))
             })
+            .children(lowered_mark())
             .when(buttons.sleep, |d| {
                 d.child(bar_control(self.sleep_control(cx)))
             })
@@ -2841,4 +2842,27 @@ mod alt_tap_tests {
             AltTapKind::None
         );
     }
+}
+
+/// Shown while rox is in the background with its visuals lowered and one of them on screen.
+fn lowered_mark() -> Option<impl IntoElement> {
+    use rox_core::settings::visuals;
+
+    let fps = visuals::lowered()?;
+    if !visuals::drawn_lately() {
+        return None;
+    }
+
+    let tip = rox_i18n::t!("menubar-lowered-tip", fps = fps.to_string());
+    Some(
+        panel::Tip::keyed("menubar-lowered", tip).apply(
+            div().flex_none().p(tokens::ICON_PAD).child(
+                svg()
+                    .path(icons::GAUGE)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(palette::text_muted()),
+            ),
+        ),
+    )
 }

@@ -19,6 +19,8 @@ use rox_viz::pitch::{self, PitchTracker};
 
 use crate::assets::icons;
 use crate::design::palette;
+use rox_panel_api::pace::{self, Pace, VisualRows as _};
+
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
     choices_shared, toggle,
@@ -145,6 +147,10 @@ pub struct OscilloscopeConfig {
     pub gradient_curve: f32,
     pub persistence: f32,
     pub freeze: bool,
+
+    /// The most frames a second it draws. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
 }
 
 impl Default for OscilloscopeConfig {
@@ -165,6 +171,7 @@ impl Default for OscilloscopeConfig {
             gradient_curve: CURVE_DEFAULT,
             persistence: 0.0,
             freeze: true,
+            max_fps: None,
         }
     }
 }
@@ -700,6 +707,8 @@ pub struct OscilloscopePanel {
     persist_scrub: ScrubState,
     curve_scrub: ScrubState,
     value_edit: panel::ValueEdit,
+    fps_scrub: ScrubState,
+    pace: Pace,
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
     focus: FocusHandle,
@@ -710,7 +719,9 @@ pub struct OscilloscopePanel {
 impl OscilloscopePanel {
     pub fn new(state: AppState, config: OscilloscopeConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                this.pace.notify(pace::fps(this.config.max_fps), cx)
+            });
         OscilloscopePanel {
             config,
             feed: state.player.read(cx).feed(),
@@ -723,6 +734,8 @@ impl OscilloscopePanel {
             persist_scrub: ScrubState::default(),
             curve_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
+            fps_scrub: ScrubState::default(),
+            pace: Pace::default(),
             ramp_pickers: None,
             _ramp_changes: Vec::new(),
             focus: cx.focus_handle().tab_stop(true),
@@ -806,7 +819,8 @@ impl OscilloscopePanel {
 
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.scope.lock().unwrap().alive {
-            window.request_animation_frame();
+            self.pace
+                .next_frame(pace::fps(self.config.max_fps), window, cx);
         }
 
         let config = self.config.clone();
@@ -885,6 +899,20 @@ impl PanelSettings for OscilloscopePanel {
         let line_w = self.config.line_w();
         let persistence = self.config.persistence();
 
+        let max_fps = self.config.max_fps;
+
+        let rate = pace::max_fps_control(
+            &self.fps_scrub,
+            &self.value_edit,
+            max_fps,
+            |this: &mut Self, fps, cx| {
+                this.config.max_fps = fps;
+
+                cx.notify();
+            },
+            cx,
+        );
+
         PageBody::new()
             .section(Section::new(
                 q,
@@ -892,7 +920,13 @@ impl PanelSettings for OscilloscopePanel {
                 rox_i18n::t!("viz-section-signal"),
                 None,
                 |rows| {
-                    rows.keyed(
+                    rows.max_fps_row(
+                        "panel-max-fps",
+                        &["fps", "frame rate", "maximum", "performance"],
+                        rate,
+                        max_fps,
+                    )
+                    .keyed(
                         "oscilloscope-window",
                         &[],
                         settings_ui::scalar(

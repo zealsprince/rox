@@ -20,6 +20,7 @@ pub mod shown;
 mod snapshot;
 pub mod stamp;
 mod state;
+pub mod visuals;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -174,6 +175,11 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient::or_default")]
     pub reduce_motion: ReduceMotion,
     pub app_font_size: f32,
+    pub limit_frame_rate: bool,
+    pub max_fps: u32,
+    pub lower_in_background: bool,
+    pub background_fps: u32,
+    pub high_dpi: bool,
     pub restore_last_track: bool,
     pub scrobbling: bool,
     pub scrobble_threshold: f32,
@@ -1677,6 +1683,11 @@ impl Default for Settings {
             language: None,
             reduce_motion: ReduceMotion::default(),
             app_font_size: palette::FONT_SIZE_DEFAULT,
+            limit_frame_rate: false,
+            max_fps: visuals::MAX_FPS,
+            lower_in_background: false,
+            background_fps: visuals::BACKGROUND_FPS,
+            high_dpi: false,
             restore_last_track: true,
             scrobbling: true,
             scrobble_threshold: 0.5,

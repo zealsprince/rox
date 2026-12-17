@@ -181,6 +181,7 @@ struct Layer {
     leaving: bool,
     strength: f32,
     settings: serde_json::Value,
+    max_fps: Option<u32>,
 }
 
 impl Layer {
@@ -191,6 +192,7 @@ impl Layer {
             leaving: false,
             strength: 1.0,
             settings: serde_json::Value::Null,
+            max_fps: None,
         }
     }
 
@@ -239,6 +241,7 @@ impl Layer {
             ceiling: target::ceiling(cx, device, self.scale()),
             settings: &self.settings,
             fill: false,
+            max_fps: rox_panel_api::pace::fps(self.max_fps),
         };
         let (view, showing) = self.shown.paint(place, rest, feed, cx);
 
@@ -375,10 +378,10 @@ impl BackdropRenderer {
 impl Render for BackdropRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let want = wanted(window, cx);
-        let key = want.as_ref().map(|config| Key {
-            owner: config.owner.clone(),
-            size: Sizing::Follow(config.scale),
-        });
+        let device = rox_core::settings::visuals::density(window.scale_factor());
+        let key = want
+            .as_ref()
+            .map(|config| Key::new(config.owner.clone(), Sizing::Follow(config.scale), device));
 
         if self
             .current
@@ -398,6 +401,7 @@ impl Render for BackdropRenderer {
         if let (Some(layer), Some(config)) = (self.current.as_mut(), want.as_ref()) {
             layer.strength = config.strength;
             layer.settings = config.settings.clone();
+            layer.max_fps = config.max_fps;
         }
 
         let viewport = window.viewport_size();
@@ -407,7 +411,6 @@ impl Render for BackdropRenderer {
         }
 
         self.read(cx);
-        let device = window.scale_factor();
         let rest = want.as_ref().is_some_and(|config| config.rests) && !self.reading.playing();
 
         let Self {
@@ -506,10 +509,7 @@ mod tests {
 
     #[test]
     fn a_new_session_starts_dark_until_its_first_picture() {
-        let layer = Layer::new(Key {
-            owner: "plugin:bars".into(),
-            size: Sizing::Follow(50),
-        });
+        let layer = Layer::new(Key::new("plugin:bars".into(), Sizing::Follow(50), 2.0));
         assert_eq!(layer.scale(), 50);
         assert!(layer.dark(), "nothing shows before its first picture");
         assert!(!layer.stopped(), "no session yet is not a stopped one");

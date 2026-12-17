@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,10 +16,12 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
+use rox_core::settings::visuals::{self, Holder};
 use rox_core::settings::{self as core_settings, MilkdropColors, MilkdropGround, MilkdropTone};
 use rox_milkdrop::{
     Command, Engine, EngineOptions, Event, NoteKind, PresetLibrary, Rotation, Status,
 };
+use rox_panel_api::pace::{self, Pace, VisualRows as _};
 use rox_panel_api::preset_browser::{
     PresetHost, PresetNote, Scan, Thumb, Thumbnails, failure_text, find_folder_by_relative,
     folder_label, note_lines, preset_folder_actions, preset_folders, preset_label,
@@ -408,6 +412,7 @@ pub struct MilkdropPanel {
     lists_gen: u64,
     current: Option<PathBuf>,
     draw: Arc<Mutex<Draw>>,
+    pace: Rc<RefCell<Pace>>,
     banner: Option<(String, Instant)>,
     notice: Option<(SharedString, String, Instant)>,
     asked: Option<PathBuf>,
@@ -434,6 +439,7 @@ pub struct MilkdropPanel {
     ground_at: Instant,
     rate: Readout,
     rate_tick: Option<gpui::Task<()>>,
+    told_fps: u32,
     fps_scrub: ScrubState,
     duration_scrub: ScrubState,
     sensitivity_scrub: ScrubState,
@@ -494,6 +500,7 @@ impl MilkdropPanel {
             lists_gen: core_settings::milkdrop_gen(),
             current: None,
             draw: Arc::new(Mutex::new(Draw::default())),
+            pace: Rc::default(),
             banner: None,
             notice: None,
             asked: None,
@@ -520,6 +527,7 @@ impl MilkdropPanel {
             ground_at: Instant::now(),
             rate: Readout::default(),
             rate_tick: None,
+            told_fps: 0,
             fps_scrub: ScrubState::default(),
             duration_scrub: ScrubState::default(),
             sensitivity_scrub: ScrubState::default(),
@@ -574,10 +582,24 @@ impl MilkdropPanel {
             rox_i18n::t!("panel-frame-rate", fps = shown.to_string()),
             rox_i18n::t!(
                 "milkdrop-frame-rate-detail",
-                target = self.config.fps.to_string(),
+                target = self.fps().to_string(),
                 made = made.to_string()
             ),
+            pace::held_line(visuals::frame_cap(Some(self.config.fps))),
         ))
+    }
+
+    /// The panel's own rate, or a lower one the application's limits hold it to.
+    fn fps(&self) -> u32 {
+        pace::fps(Some(self.config.fps)).unwrap_or(self.config.fps)
+    }
+
+    fn follow_fps(&mut self) {
+        let fps = self.fps();
+        if self.engine.is_some() && self.told_fps != fps {
+            self.told_fps = fps;
+            self.send(Command::SetFps(fps));
+        }
     }
 
     fn roots(&self) -> Vec<PathBuf> {
@@ -831,10 +853,11 @@ impl MilkdropPanel {
             feed: self.state.player.read(cx).feed(),
             library,
             preset,
-            fps: self.config.fps,
+            fps: self.fps(),
             width: size.0,
             height: size.1,
         });
+        self.told_fps = self.fps();
 
         engine.send(Command::SetPresetDuration(self.config.duration_secs));
         engine.send(Command::SetBeatSensitivity(self.config.beat_sensitivity));
@@ -1346,7 +1369,7 @@ fn paint(
     cx: &mut App,
     scale: f32,
     look: Look,
-    animate: bool,
+    animate: Option<(Option<u32>, &RefCell<Pace>)>,
     engine: Option<&Engine>,
     draw: &Mutex<Draw>,
     panel: EntityId,
@@ -1357,7 +1380,7 @@ fn paint(
     let want = render_size(
         f32::from(bounds.size.width),
         f32::from(bounds.size.height),
-        window.scale_factor(),
+        visuals::density(window.scale_factor()),
         scale,
     );
     let mut draw = draw.lock().unwrap();
@@ -1514,10 +1537,11 @@ fn paint(
     signals[SLOT_FLIP_V] = if look.flip_vertical { 1.0 } else { 0.0 };
     window.paint_screen_shader(bounds, shader, panel.as_u64(), signals, meta);
 
-    if animate {
+    if let Some((fps, pace)) = animate {
         // A docked panel replays a cached pass with its old values, so animating needs the view
         // dirtied every frame.
-        window.request_animation_frame();
+        drop(draw);
+        pace.borrow_mut().next_frame(fps, window, cx);
     }
 }
 
@@ -1811,11 +1835,8 @@ impl MilkdropPanel {
             config.fps as f32,
             crate::settings::ui::span(FPS_MIN as f32, FPS_MAX as f32, " fps").hard(),
             |this: &mut Self, fps, cx| {
-                let fps = (fps.round() as u32).clamp(FPS_MIN, FPS_MAX);
-                if this.config.fps != fps {
-                    this.config.fps = fps;
-                    this.send(Command::SetFps(fps));
-                }
+                this.config.fps = (fps.round() as u32).clamp(FPS_MIN, FPS_MAX);
+                this.follow_fps();
                 cx.notify();
             },
             cx,
@@ -1954,8 +1975,13 @@ impl MilkdropPanel {
                         cx,
                     ),
                 )
-                .keyed("milkdrop-fps", &["frame rate", "speed"], fps)
-                .keyed("milkdrop-scale", &["zoom", "size"], scale)
+                .max_fps_row(
+                    "milkdrop-fps",
+                    &["frame rate", "speed", "fps", "maximum"],
+                    fps,
+                    Some(config.fps),
+                )
+                .scale_row("milkdrop-scale", &["zoom", "size", "resolution"], scale)
                 .keyed("milkdrop-color", &["palette", "cover", "hue"], colors)
                 .keyed(
                     "milkdrop-ground",
@@ -2324,20 +2350,28 @@ impl MilkdropPanel {
         self.drain_events(cx);
         self.follow_lists(cx);
         self.park_or_resume(window, cx);
+        self.follow_fps();
         let tinting = self.step_tint();
         let ramp = self.step_ramp();
         let ground = self.step_ground();
 
         let fading = self.fading();
-        let animate = fading
-            || tinting
-            || self.ramp.easing()
-            || self.ground.easing()
-            || (!self.parked
-                && matches!(
-                    self.engine.as_ref().map(Engine::status),
-                    Some(Status::Starting) | Some(Status::Running { .. })
-                ));
+        let easing = fading || tinting || self.ramp.easing() || self.ground.easing();
+        let running = !self.parked
+            && matches!(
+                self.engine.as_ref().map(Engine::status),
+                Some(Status::Starting) | Some(Status::Running { .. })
+            );
+        let animate = easing || running;
+
+        // Only a limit from the application paces the paint, so a panel with its own rate alone
+        // repaints as it always has. An ease is interface motion and never waits.
+        let paced = visuals::frame_cap(Some(self.config.fps))
+            .filter(|cap| cap.by != Holder::Panel && !easing)
+            .map(|cap| cap.fps);
+        if running {
+            visuals::note_drawn();
+        }
 
         let opacity = self.opacity();
         let show = opacity > 0.0 || fading;
@@ -2394,6 +2428,7 @@ impl MilkdropPanel {
         let scale = self.config.scale;
         let engine = self.engine.clone();
         let draw = self.draw.clone();
+        let pace = self.pace.clone();
         let panel = cx.entity().entity_id();
 
         div().size_full().relative().bg(palette::bg_root()).child(
@@ -2418,7 +2453,7 @@ impl MilkdropPanel {
                                     cx,
                                     scale,
                                     look,
-                                    animate,
+                                    animate.then_some((paced, &pace)),
                                     engine.as_ref(),
                                     &draw,
                                     panel,

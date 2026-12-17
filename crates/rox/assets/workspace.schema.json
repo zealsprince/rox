@@ -827,6 +827,15 @@
           "type": "boolean",
           "default": false
         },
+        "max_fps": {
+          "description": "The most frames a second it draws. None leaves it to the application's limits.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "settings": {
           "description": "The renderer's settings by key, as its manifest declares them.",
           "type": [

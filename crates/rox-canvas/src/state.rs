@@ -554,6 +554,9 @@ pub enum Content {
         fit: ImageFit,
         #[serde(default = "prompts", skip_serializing_if = "is_prompting")]
         prompt: bool,
+        /// The most frames a second it shows. None leaves it to the application's limits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_fps: Option<u32>,
     },
     #[serde(skip)]
     Unknown(Value),
@@ -1137,6 +1140,7 @@ mod tests {
                 scale: 100,
                 fit: ImageFit::Cover,
                 prompt: true,
+                max_fps: None,
             },
             ..CanvasItem::default()
         }

@@ -10,6 +10,7 @@ pub mod library_wait;
 pub mod marks;
 pub mod openers;
 pub mod order;
+pub mod pace;
 pub mod panel;
 pub mod panel_settings;
 pub mod pin;

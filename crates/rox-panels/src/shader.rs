@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui::{
@@ -15,6 +16,8 @@ use rox_viz::signal::Route;
 use crate::assets::icons;
 use crate::design::{palette, tokens};
 use crate::panel::shader::{self as surface, SlotTargets, SourceWatch};
+use rox_panel_api::pace::{self, Pace, VisualRows as _};
+
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section, ValueEdit,
     toggle,
@@ -43,6 +46,10 @@ pub struct ShaderConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<(u8, f32)>,
     pub run_when_idle: bool,
+
+    /// The most frames a second it draws. None leaves it to the application's limits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
 }
 
 impl Default for ShaderConfig {
@@ -56,6 +63,7 @@ impl Default for ShaderConfig {
             routes: Vec::new(),
             manual: Vec::new(),
             run_when_idle: false,
+            max_fps: None,
         }
     }
 }
@@ -130,6 +138,8 @@ pub struct ShaderPanel {
     slot_scrubs: Vec<ScrubState>,
     shader_name: panel_settings::ShaderNameField,
     value_edit: ValueEdit,
+    fps_scrub: ScrubState,
+    pace: Rc<RefCell<Pace>>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _player_changed: Subscription,
@@ -138,7 +148,10 @@ pub struct ShaderPanel {
 impl ShaderPanel {
     pub fn new(state: AppState, config: ShaderConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                let fps = pace::fps(this.config.max_fps);
+                this.pace.borrow_mut().notify(fps, cx)
+            });
         ShaderPanel {
             state,
             config,
@@ -149,6 +162,8 @@ impl ShaderPanel {
             slot_scrubs: (0..surface::SLOTS).map(|_| ScrubState::default()).collect(),
             shader_name: panel_settings::ShaderNameField::default(),
             value_edit: ValueEdit::default(),
+            fps_scrub: ScrubState::default(),
+            pace: Rc::default(),
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             _player_changed,
@@ -580,6 +595,18 @@ impl ShaderPanel {
             ),
         });
 
+        let max_fps = self.config.max_fps;
+        let rate = pace::max_fps_control(
+            &self.fps_scrub,
+            &self.value_edit,
+            max_fps,
+            |this: &mut Self, fps, cx| {
+                this.config.max_fps = fps;
+                cx.notify();
+            },
+            cx,
+        );
+
         let mut page = PageBody::new();
         if let Some(body) = pending {
             page = page.section(Section::new(
@@ -632,6 +659,12 @@ impl ShaderPanel {
                         banner.into_any_element()
                     })
                 })
+                .max_fps_row(
+                    "panel-max-fps",
+                    &["shader", "fps", "frame rate", "maximum", "performance"],
+                    rate,
+                    max_fps,
+                )
                 .row_dyn(
                     &["shader", "idle", "pause", "freeze", "silent"],
                     rox_i18n::t!("panel-run-when-idle"),
@@ -842,6 +875,8 @@ impl ShaderPanel {
         let hub = self.state.signals.clone();
         let compiled = self.compiled.clone();
         let panel = cx.entity().entity_id();
+        let fps = pace::fps(self.config.max_fps);
+        let paced = self.pace.clone();
 
         div()
             .size_full()
@@ -863,6 +898,7 @@ impl ShaderPanel {
                             &hub,
                             &compiled,
                             panel,
+                            (fps, &paced),
                         );
                     },
                 )
@@ -934,6 +970,7 @@ fn paint(
     hub: &Arc<rox_viz::signal::SignalHub>,
     compiled: &Mutex<Compiled>,
     panel: EntityId,
+    (fps, paced): (Option<u32>, &RefCell<Pace>),
 ) {
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) || source.trim().is_empty() {
         return;
@@ -999,7 +1036,7 @@ fn paint(
     }
 
     if hub.live() || hub.settling() || run_when_idle || (cursor && meta[6] > 0.0) {
-        window.request_animation_frame();
+        paced.borrow_mut().next_frame(fps, window, cx);
     }
 }
 
@@ -1045,6 +1082,7 @@ mod tests {
             ],
             manual: vec![(3, 0.5)],
             run_when_idle: true,
+            max_fps: Some(24),
         }
     }
 
@@ -1067,6 +1105,17 @@ mod tests {
         assert_eq!(read.routes[1].target, "slot11");
         assert_eq!(read.routes[1].to, 2.0);
         assert_eq!(read.manual, vec![(3, 0.5)]);
+        assert_eq!(read.max_fps, Some(24));
+    }
+
+    #[test]
+    fn a_dump_with_no_limit_names_none() {
+        let dumped = serde_json::to_value(ShaderConfig::default()).expect("dump");
+        assert!(dumped.get("max_fps").is_none());
+
+        let read: ShaderConfig = serde_json::from_value(serde_json::json!({ "source": "" }))
+            .expect("a dump from before the limit reads");
+        assert_eq!(read.max_fps, None);
     }
 
     #[test]

@@ -9,7 +9,6 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::App;
-use serde_json::json;
 
 use rox_core::settings::{self, PluginRecord, Settings};
 use rox_plugins::host::{BACKOFF, CRASH_WINDOW};
@@ -19,6 +18,10 @@ use rox_plugins::renderer_settings::{self, RendererSetting};
 use rox_plugins::sandbox::{self, Support, Tier};
 use rox_plugins::{Kind, Loaded, manifest};
 use rox_viz::signal::{Signal, Source};
+
+pub mod hello;
+
+use hello::{At, Blocks, Hello};
 
 pub const API: u32 = 1;
 
@@ -535,6 +538,7 @@ pub fn start(
     sizes: Sizes,
     stored: &serde_json::Value,
     host: HostKind,
+    max_fps: Option<u32>,
 ) -> Result<Session, Refused> {
     if !sizes.fits() {
         return Err(Refused::Size);
@@ -596,6 +600,7 @@ pub fn start(
         settings: (!asks.settings.is_empty()).then_some(&settings),
         host,
         locale: rox_i18n::locale(),
+        max_fps,
     };
     let cache = settings::renderer_cache_dir(&folder.id);
     let started = launch(
@@ -640,14 +645,6 @@ pub fn start(
         stdout: Some(stdout),
         run,
     })
-}
-
-struct Hello<'a> {
-    sizes: Sizes,
-    resizes: bool,
-    settings: Option<&'a serde_json::Map<String, serde_json::Value>>,
-    host: HostKind,
-    locale: &'a str,
 }
 
 type Launched = (Process, ChildStdin, ChildStdout);
@@ -711,37 +708,17 @@ fn launch(
     let (mut process, pipes) = spawn(folder, tier, cache, command, Extra::Handles(lent))?;
     let mut stdin = pipes.stdin;
 
-    let [width, height] = said.sizes.draw;
-    let mut hello = json!({
-        "hello": API,
-        "width": width,
-        "height": height,
-        "handle": process.handle().unwrap_or(0),
-        "host": said.host.key(),
-        "locale": said.locale,
-    });
-    if said.resizes {
-        hello["frames"] = json!({ "width": frames_w, "height": frames_h });
-    }
-    if let Some(settings) = said.settings {
-        hello["settings"] = serde_json::Value::Object(settings.clone());
-    }
-    if let Some(fd) = fds.cover {
-        hello["cover"] = cover_hello(&process, fd);
-    }
-    if let (Some(texture), Some(fd)) = (texture, fds.texture) {
-        #[cfg(not(windows))]
-        {
-            hello["texture"] = texture_hello(texture, fd);
-        }
-        #[cfg(windows)]
-        {
-            hello["texture"] = texture_hello(texture, lent_value(&process, fd));
-        }
-    }
-    if let Some(fd) = fds.spectrum {
-        hello["spectrum"] = spectrum_hello(&process, fd);
-    }
+    let hello = hello::hello(
+        said,
+        &Blocks {
+            frames: placed(&process, fds.frames),
+            cover: fds.cover.map(|place| placed(&process, place)),
+            texture: texture
+                .zip(fds.texture)
+                .map(|(texture, place)| described(texture, placed(&process, place))),
+            spectrum: fds.spectrum.map(|place| placed(&process, place)),
+        },
+    );
     let line = format!("{hello}\n");
     if let Err(e) = stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()) {
         process.kill();
@@ -881,46 +858,12 @@ fn places(cover: bool, texture: bool, spectrum: bool) -> Places {
 /// render target pins the two equal.
 pub const COVER_SIDE: u32 = 256;
 
-#[cfg(unix)]
-fn cover_hello(_process: &Process, fd: u32) -> serde_json::Value {
-    json!({ "fd": fd, "width": COVER_SIDE, "height": COVER_SIDE })
-}
-
-#[cfg(windows)]
-fn cover_hello(process: &Process, fd: u32) -> serde_json::Value {
-    let handle = lent_value(process, fd);
-    json!({ "handle": handle, "width": COVER_SIDE, "height": COVER_SIDE })
-}
-
 /// The constants of `rox_frames::spectrum`, which this crate doesn't link. A
 /// test in the render target pins them equal.
 pub const SPECTRUM_BYTES: u32 = 4096;
 pub const SPECTRUM_LOG_BINS: u32 = 128;
 pub const SPECTRUM_LINEAR_BINS: u32 = 512;
 pub const SPECTRUM_RATE: f32 = 62.5;
-
-#[cfg(unix)]
-fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
-    json!({
-        "fd": fd,
-        "bytes": SPECTRUM_BYTES,
-        "log_bins": SPECTRUM_LOG_BINS,
-        "linear_bins": SPECTRUM_LINEAR_BINS,
-        "rate": SPECTRUM_RATE,
-    })
-}
-
-#[cfg(windows)]
-fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
-    let handle = lent_value(process, fd);
-    json!({
-        "handle": handle,
-        "bytes": SPECTRUM_BYTES,
-        "log_bins": SPECTRUM_LOG_BINS,
-        "linear_bins": SPECTRUM_LINEAR_BINS,
-        "rate": SPECTRUM_RATE,
-    })
-}
 
 #[cfg(unix)]
 fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
@@ -940,52 +883,55 @@ fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
     })
 }
 
-/// A handle's value in the renderer, by the place `places` gave it.
+#[cfg(unix)]
+fn placed(_process: &Process, place: u32) -> At {
+    At::Fd(place)
+}
+
 #[cfg(windows)]
-fn lent_value(process: &Process, place: u32) -> u64 {
+fn placed(process: &Process, place: u32) -> At {
     let at = (place - FIRST_FD) as usize;
-    process.handles().get(at).copied().unwrap_or(0)
+
+    At::Handle(process.handles().get(at).copied().unwrap_or(0))
 }
 
-#[cfg(not(windows))]
-fn texture_hello(texture: &gpui::ExternalTexture, fd: u32) -> serde_json::Value {
-    json!({
-        "fd": fd,
-        "width": texture.width,
-        "height": texture.height,
-        "allocation_size": texture.allocation_size,
-        "memory_type": texture.memory_type,
-        "handle_type": "opaque-fd",
-        "format": texture.format,
-        "view_formats": texture.view_formats,
-        "flags": texture.flags,
-        "usage": texture.usage,
-        "tiling": texture.tiling,
-        "layout": texture.layout,
-        "device_uuid": hex(&texture.device_uuid),
-        "driver_uuid": hex(&texture.driver_uuid),
-    })
+#[cfg(unix)]
+fn described(texture: &gpui::ExternalTexture, at: At) -> hello::Texture {
+    hello::Texture::Vulkan {
+        fd: match at {
+            At::Fd(fd) => fd,
+            At::Handle(_) => 0,
+        },
+        width: texture.width,
+        height: texture.height,
+        allocation_size: texture.allocation_size,
+        memory_type: texture.memory_type,
+        format: texture.format,
+        view_formats: texture.view_formats.clone(),
+        flags: texture.flags,
+        usage: texture.usage,
+        tiling: texture.tiling,
+        layout: texture.layout,
+        device_uuid: texture.device_uuid,
+        driver_uuid: texture.driver_uuid,
+    }
 }
 
-/// What an importer repeats: the texture's description as raw Direct3D 11
-/// numbers, and the adapter to open it on.
 #[cfg(windows)]
-fn texture_hello(texture: &gpui::ExternalTexture, handle: u64) -> serde_json::Value {
-    json!({
-        "handle": handle,
-        "width": texture.width,
-        "height": texture.height,
-        "handle_type": "d3d11-texture",
-        "format": texture.format,
-        "view_formats": texture.view_formats,
-        "bind_flags": texture.bind_flags,
-        "misc_flags": texture.misc_flags,
-        "adapter_luid": hex(&texture.adapter_luid),
-    })
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+fn described(texture: &gpui::ExternalTexture, at: At) -> hello::Texture {
+    hello::Texture::Direct3d11 {
+        handle: match at {
+            At::Handle(handle) => handle,
+            At::Fd(_) => 0,
+        },
+        width: texture.width,
+        height: texture.height,
+        format: texture.format,
+        view_formats: texture.view_formats.clone(),
+        bind_flags: texture.bind_flags,
+        misc_flags: texture.misc_flags,
+        adapter_luid: texture.adapter_luid,
+    }
 }
 
 impl Session {
@@ -1285,6 +1231,7 @@ const TRIGGER_SEED: f32 = 0.5;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn stand_in(name: &str) -> u64 {
         let source = include_str!("../../../examples/renderers/standin.py");
@@ -1348,8 +1295,9 @@ mod tests {
     #[test]
     fn a_declared_program_that_isnt_found_is_named_and_one_that_is_isnt() {
         let mut folder = renderer("needs-tools");
+        let everywhere = if cfg!(windows) { "cmd" } else { "sh" };
         if let Some(manifest) = folder.manifest.as_mut() {
-            manifest.programs = vec!["sh".into(), "rox-no-such-program-k1".into()];
+            manifest.programs = vec![everywhere.into(), "rox-no-such-program-k1".into()];
         }
 
         assert_eq!(missing_programs(&folder), ["rox-no-such-program-k1"]);
@@ -1919,70 +1867,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_texture_in_hello_says_everything_an_importer_repeats() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp
-            .path()
-            .join(format!("rox-renderers-hello-{}", std::process::id()));
-        std::fs::write(&path, "texture").unwrap();
-        let texture = external(&path);
-        let _ = std::fs::remove_file(&path);
-
-        assert_eq!(
-            texture_hello(&texture, 5),
-            json!({
-                "fd": 5,
-                "width": 1920,
-                "height": 1080,
-                "allocation_size": 8_355_840,
-                "memory_type": 7,
-                "handle_type": "opaque-fd",
-                "format": 37,
-                "view_formats": [43, 37],
-                "flags": 8,
-                "usage": 31,
-                "tiling": 0,
-                "layout": 1,
-                "device_uuid": "abababababababababababababababab",
-                "driver_uuid": "30313233343536373839616263646566",
-            })
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_texture_in_hello_says_what_a_direct3d_importer_needs() {
-        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
-        let texture = gpui::ExternalTexture {
-            handle: file.into(),
-            access: 0x8000_0001,
-            width: 1920,
-            height: 1080,
-            format: 27,
-            view_formats: vec![29, 28],
-            bind_flags: 0xa8,
-            misc_flags: 0x802,
-            adapter_luid: [0x10, 0x32, 0x54, 0x76, 1, 0, 0, 0],
-        };
-
-        assert_eq!(
-            texture_hello(&texture, 0x1a4),
-            json!({
-                "handle": 420,
-                "width": 1920,
-                "height": 1080,
-                "handle_type": "d3d11-texture",
-                "format": 27,
-                "view_formats": [29, 28],
-                "bind_flags": 168,
-                "misc_flags": 2050,
-                "adapter_luid": "1032547601000000",
-            })
-        );
-    }
-
     #[test]
     fn the_handles_land_in_a_fixed_order() {
         let at = |cover, texture, spectrum| {
@@ -2037,6 +1921,7 @@ mod tests {
             settings: None,
             host: HostKind::Panel,
             locale: "en-CA",
+            max_fps: None,
         };
         spawned_with(tag, cover, texture, spectrum, &fixed)
     }
@@ -2146,6 +2031,7 @@ done
             settings: None,
             host: HostKind::Panel,
             locale: "en-CA",
+            max_fps: None,
         };
         let (mut process, stdin, mut stdout) = launch(
             &folder,
@@ -2281,6 +2167,7 @@ done
             settings: Some(&settings),
             host: HostKind::Target,
             locale: "pt-BR",
+            max_fps: None,
         };
         let (hello, vars, _) = spawned_with("resizes", false, false, false, &said);
 
@@ -2319,6 +2206,7 @@ done
                 settings: None,
                 host,
                 locale: "de",
+                max_fps: None,
             };
             let (hello, _, _) = spawned_with(&format!("host-{word}"), false, false, false, &said);
             assert_eq!(hello["host"], word);

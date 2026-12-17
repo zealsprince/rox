@@ -287,6 +287,10 @@ it stops:
   that remaps the bars still applies, because the feed keeps the last window and the
   frame re-analyzes at the new mapping.
 
+Both clocks go through `pace::Pace` with the panel's frame rate limit, so under a
+limit the repaint waits for its slot. With none set the calls are the plain ones. The
+limits are in [Panels](06-panels.md#frame-rate-limits-and-high-dpi).
+
 A track loaded paused has never pushed anything into the tap, so the frozen bars would
 have nothing to show. `Player::prime_feed` closes that: it decodes one window at the
 current position off-thread (`engine::decode_window`, resampled to the device rate,
@@ -767,14 +771,17 @@ it, read the snapshot for a compile failure, dump a frame.
 config and off by default, puts a chip in the panel's top left corner. Its big number is
 frames shown, the uploads the paint closure counts in step 2, since that's what reaches
 the screen. The line under it is the rate the render thread reaches, counted on
-`Engine::seq`, against the config's `fps`. The two differ when the window draws slower
+`Engine::seq`, against the rate the engine was given: the config's `fps`, or a lower application
+limit. The two differ when the window draws slower
 than the engine: the slot keeps only the newest frame, and the ones it replaced are
 never uploaded. A 120 fps target in a window drawing about 61 frames a second reads 62
 shown and 120 rendered. Parked or paused, both read 0. Both counts are kept whether the
 chip is on or not, so it adds no work per frame. `frame_rate::ticking`
 (`crates/rox-panel-kit/src/frame_rate.rs`) reads them on its own timer every 250 ms,
 `Rate` averages each over the last second so one late frame doesn't swing the digits,
-and the panel repaints for the chip only when a rounded number changes. Switching it off
+and the panel repaints for the chip only when a rounded number changes. While a frame
+rate limit holds the rate, a third line names it and where it comes from: the panel, the
+application, or the background rate. Switching it off
 drops the timer. The chip is a plain child of the panel rather than a deferred one, so a
 dialog's scrim covers it as it covers the visual.
 

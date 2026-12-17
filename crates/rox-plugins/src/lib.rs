@@ -7,7 +7,7 @@ pub mod loader;
 pub mod manifest;
 pub mod package;
 pub mod process;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod proxy;
 pub mod renderer_settings;
 pub mod sandbox;

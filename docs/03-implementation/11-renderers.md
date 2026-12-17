@@ -2103,8 +2103,8 @@ finds out it's confined when an open, a socket or an exec fails with `EPERM`.
 | A native program in the package linked against the Nix store | The `lib` folder of each store path its libraries need, read from the program's load commands, and nothing else of those paths |
 | A `/usr/bin` shim such as `python3` | The developer tools it finds its program in. xcrun's shared cache of tool paths is out of reach, and `xcrun_db` points it at one in the cache folder |
 | Writes | Its cache folder, which is its `HOME` and holds its `TMPDIR`. Nothing written there runs or is mapped as code |
-| The GPU | Metal, and the two folders macOS keeps the user's compiled shaders in. Without them every start compiles its pipelines again |
-| `access.network` | Any computer, and listening on this machine alone |
+| The GPU | Metal, and a folder of its own under the user's cache folder for its compiled shaders, which `DIRHELPER_USER_DIR_SUFFIX` moves them into. The first start compiles its pipelines and later ones read them back. The folders every other program's shaders are in stay out of reach |
+| `access.network` | Any computer, and listening on this machine alone. With it, the certificates Homebrew's OpenSSL reads under `etc` |
 | `access.read` | Each folder, read-only |
 | Signals | Itself alone |
 
@@ -2112,8 +2112,9 @@ Out of reach under every tier: the user's files, the pasteboard, Apple Events to
 other apps, the user's preferences, and other programs' services. `stat` on any
 path works, as on Linux.
 
-Seatbelt can't hold a list of hosts, so a plugin that lists hosts under `network`
-reaches any computer on macOS and its card says so
+A plugin that lists hosts under `network` is held to them by rox's proxy, as on Linux.
+The proxy listens on a port of this machine picked at each start, and that port is
+the one address the profile lets the plugin connect to
 ([ADR 39](../02-architecture/decisions/39-adr-plugin-sandbox.md)). When
 sandbox-exec is missing or can't apply a profile, the Renderers page says the sandbox
 couldn't be applied and a renderer approved as sandboxed doesn't start.

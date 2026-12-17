@@ -52,6 +52,8 @@ pub struct Process {
     handles: Vec<u64>,
     #[cfg(target_os = "linux")]
     listener: Option<std::os::fd::OwnedFd>,
+    #[cfg(target_os = "macos")]
+    listener: Option<std::os::fd::OwnedFd>,
 }
 
 pub struct Pipes {
@@ -126,6 +128,29 @@ pub fn spawn_confined(
     extra: Extra,
     profile: &sandbox::Profile,
 ) -> Result<(Process, Pipes), String> {
+    // There's no network namespace to keep a listener in, so the proxy listens on a port of this
+    // machine that rox picks for each start, and the profile lets the child reach that port alone.
+    let listener = match profile.hosts.is_empty() {
+        true => None,
+        false => Some(
+            std::net::TcpListener::bind(("127.0.0.1", 0))
+                .map_err(|e| format!("could not listen for its proxy: {e}"))?,
+        ),
+    };
+    let port = match &listener {
+        Some(listener) => Some(
+            listener
+                .local_addr()
+                .map_err(|e| format!("could not listen for its proxy: {e}"))?
+                .port(),
+        ),
+        None => None,
+    };
+    let profile = match port {
+        Some(port) => &profile.clone().listening(port),
+        None => profile,
+    };
+
     env::prepare(&mut command, Some(dir));
     profile.environment(&mut command)?;
 
@@ -142,7 +167,10 @@ pub fn spawn_confined(
         profile.granted().join(", ")
     );
 
-    start(kind, id, wrapped, dir, extra, None)
+    let (mut process, pipes) = start(kind, id, wrapped, dir, extra, None)?;
+    process.listener = listener.map(std::os::fd::OwnedFd::from);
+
+    Ok((process, pipes))
 }
 
 #[cfg(target_os = "linux")]
@@ -305,6 +333,8 @@ fn start(
         handles,
         #[cfg(target_os = "linux")]
         listener,
+        #[cfg(target_os = "macos")]
+        listener: None,
     };
 
     Ok((process, Pipes { stdin, stdout }))
@@ -515,6 +545,11 @@ impl Process {
     }
 
     #[cfg(target_os = "linux")]
+    pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
+        self.listener.take()
+    }
+
+    #[cfg(target_os = "macos")]
     pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
         self.listener.take()
     }

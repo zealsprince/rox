@@ -55,6 +55,10 @@ const HOMEBREW_TLS: &[&str] = &[
     "/usr/local/etc/openssl@3/openssl.cnf",
 ];
 
+/// macOS adds this to the per-user cache and temp folders it hands a program, when the program
+/// was started with it set. Metal keeps its compiled shaders under the cache folder.
+const USER_DIR_SUFFIX: &str = "DIRHELPER_USER_DIR_SUFFIX";
+
 /// Where xcrun keeps its cache of tool paths, when set. The name is lowercase.
 const XCRUN_DB: &str = "xcrun_db";
 
@@ -76,15 +80,14 @@ const CLOSURE_MAX: usize = 512;
 pub fn probe() -> Support {
     match applies() {
         Ok(()) => {
-            log::info!("sandbox: Seatbelt through {SANDBOX_EXEC}; host lists aren't held");
+            log::info!("sandbox: Seatbelt through {SANDBOX_EXEC}");
 
             Support::Sandbox {
                 abi: 0,
-                // Seatbelt filters the network by port and by local or remote, never by name.
                 gaps: Gaps {
                     signals: false,
                     truncate: false,
-                    hosts: true,
+                    hosts: false,
                 },
             }
         }
@@ -124,6 +127,9 @@ pub struct Profile {
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
     pub network: bool,
+    /// With hosts listed the only way out is rox's proxy on `proxy`, a port on this machine.
+    pub hosts: Vec<crate::hosts::Target>,
+    pub proxy: Option<u16>,
     pub graphics: bool,
     pub cache: PathBuf,
 }
@@ -142,6 +148,8 @@ impl Profile {
             read: reads.to_vec(),
             write: vec![cache.to_path_buf()],
             network,
+            hosts: Vec::new(),
+            proxy: None,
             graphics: true,
             cache: cache.to_path_buf(),
         }
@@ -161,16 +169,50 @@ impl Profile {
             read: reads.to_vec(),
             write: vec![home.to_path_buf(), data.to_path_buf()],
             network,
+            hosts: Vec::new(),
+            proxy: None,
             graphics: false,
             cache: home.to_path_buf(),
         }
+    }
+
+    pub fn through_proxy(mut self, hosts: Vec<crate::hosts::Target>) -> Profile {
+        self.network = true;
+        self.hosts = hosts;
+        self
+    }
+
+    /// The port rox's proxy listens on for this start.
+    pub fn listening(mut self, port: u16) -> Profile {
+        self.proxy = Some(port);
+        self
+    }
+
+    /// The folder of its own a renderer gets under the user's cache folder, named for its cache
+    /// path. Metal's shader caches land in it, apart from every other program's.
+    pub fn user_dir_suffix(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+
+        if !self.graphics {
+            return None;
+        }
+
+        let hash = Sha256::digest(self.cache.as_os_str().as_encoded_bytes());
+        let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+
+        Some(format!("rox-{hex}"))
+    }
+
+    fn user_dirs(&self) -> Option<PathBuf> {
+        Some(user_cache_dir()?.join(self.user_dir_suffix()?))
     }
 
     pub fn environment(&self, command: &mut Command) -> Result<(), String> {
         let cache = &self.cache;
         let tmp = cache.join("tmp");
         let _ = std::fs::remove_dir_all(&tmp);
-        for dir in self.write.iter().chain([&tmp]) {
+        let own = self.user_dirs();
+        for dir in self.write.iter().chain([&tmp]).chain(&own) {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cache folder {}: {e}", dir.display()))?;
         }
@@ -188,8 +230,33 @@ impl Profile {
             // the sandbox trusts for where `git` and `python3` are. A package never writes it.
             .env(XCRUN_DB, cache.join("xcrun_db"));
 
-        for name in ["TEMP", "TMP", "XDG_RUNTIME_DIR"] {
+        for name in ["TEMP", "TMP", "XDG_RUNTIME_DIR", USER_DIR_SUFFIX] {
             command.env_remove(name);
+        }
+        if let Some(suffix) = self.user_dir_suffix() {
+            command.env(USER_DIR_SUFFIX, suffix);
+        }
+
+        if !self.hosts.is_empty() {
+            for name in ["NO_PROXY", "no_proxy"] {
+                command.env_remove(name);
+            }
+
+            if let Some(port) = self.proxy {
+                let url = format!("http://127.0.0.1:{port}");
+                for name in [
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "ROX_PROXY",
+                ] {
+                    command.env(name, &url);
+                }
+                command.env("NODE_USE_ENV_PROXY", "1");
+            }
         }
 
         Ok(())
@@ -241,22 +308,30 @@ impl Profile {
         if self.graphics {
             text.push_str(GRAPHICS);
 
-            // Without these two every start compiles its Metal pipelines again: Ember took 6.3 s
-            // to build its scene with them refused and 69 ms with them allowed.
-            if let Some(user_cache) = user_cache_dir() {
-                let metal: Vec<String> = ["com.apple.metal", "com.apple.metalfe"]
-                    .iter()
-                    .map(|name| named("METAL", &user_cache.join(name)))
-                    .collect();
+            // Without a shader cache every start compiles its Metal pipelines again: Ember took
+            // over 6 s to build its scene with none and 66 ms with one. The shared caches in the
+            // user's cache folder hold every program's compiled shaders, so it gets its own.
+            if let Some(own) = self.user_dirs() {
                 text.push_str(&format!(
                     "(allow file-read* file-write*\n  {})\n",
-                    metal.join("\n  ")
+                    named("USER", &own)
                 ));
             }
         }
 
         if self.network {
-            text.push_str(NETWORK);
+            match (self.hosts.is_empty(), self.proxy) {
+                (true, _) => text.push_str(NETWORK),
+
+                // Names aren't looked up in here: the proxy does that, and checks the answer.
+                (false, Some(port)) => text.push_str(&format!(
+                    "(allow network-outbound (remote tcp \"localhost:{port}\"))\n"
+                )),
+
+                // A host list with no proxy to hold it reaches nothing.
+                (false, None) => {}
+            }
+            text.push_str(TLS);
             text.push_str(&format!(
                 "(allow file-read*\n  {})\n",
                 HOMEBREW_TLS
@@ -350,8 +425,11 @@ impl Profile {
         if self.graphics {
             granted.push("the graphics card".into());
         }
-        if self.network {
-            granted.push("the network".into());
+        match (self.network, self.hosts.is_empty(), self.proxy) {
+            (false, ..) => {}
+            (true, true, _) => granted.push("the network".into()),
+            (true, false, Some(port)) => granted.push(format!("connect 127.0.0.1:{port}")),
+            (true, false, None) => {}
         }
 
         granted
@@ -372,13 +450,16 @@ const BASE: &str = r#"(version 1)
 
 const GRAPHICS: &str = "(system-graphics)\n";
 
-/// Outbound anywhere, and listening on this machine alone. The trust agents are what Apple's
-/// own TLS asks whether a certificate is good: without them curl and the system Python refuse
-/// every HTTPS connection.
+/// Outbound anywhere, and listening on this machine alone.
 const NETWORK: &str = r#"(system-network)
 (allow network-outbound)
 (allow network-bind network-inbound (local ip "localhost:*"))
-(allow file-read* (subpath "/private/etc/ssl"))
+"#;
+
+/// What checking a server's certificate takes. The trust agents are what Apple's own TLS asks
+/// whether a certificate is good: without them curl and the system Python refuse every HTTPS
+/// connection.
+const TLS: &str = r#"(allow file-read* (subpath "/private/etc/ssl"))
 (allow mach-lookup
   (global-name "com.apple.TrustEvaluationAgent")
   (global-name "com.apple.trustd.agent"))
@@ -775,15 +856,34 @@ mod tests {
 
     #[test]
     fn a_renderer_gets_the_graphics_card_and_no_network() {
-        let (text, params) = renderer().text(None);
+        let (text, _) = renderer().text(None);
 
         assert!(text.contains("(system-graphics)"));
         assert!(!text.contains("network"));
+    }
+
+    #[test]
+    fn a_renderers_shader_cache_is_a_folder_of_its_own() {
+        let profile = renderer();
+        let suffix = profile.user_dir_suffix().expect("a renderer has one");
+        let (text, params) = profile.text(None);
+
+        assert!(!text.contains("com.apple.metal"));
         assert!(
             params
                 .iter()
-                .any(|(name, path)| name.starts_with("METAL") && path.ends_with("com.apple.metal"))
+                .any(|(name, path)| name.starts_with("USER") && path.ends_with(&suffix)),
+            "{params:?}"
         );
+        assert!(
+            !params
+                .iter()
+                .any(|(_, path)| path.to_string_lossy().contains("com.apple.metal"))
+        );
+
+        let mut other = renderer();
+        other.cache = PathBuf::from("/Users/someone/other");
+        assert_ne!(other.user_dir_suffix(), Some(suffix));
     }
 
     #[test]
@@ -831,6 +931,30 @@ mod tests {
     }
 
     #[test]
+    fn a_host_list_reaches_one_port_on_this_machine() {
+        let hosts = crate::hosts::parse_all(&["api.example.org".to_string()]).unwrap();
+        let profile = Profile::plugin(
+            Path::new("/p"),
+            &[],
+            Path::new("/home"),
+            Path::new("/data"),
+            &[],
+            false,
+        )
+        .through_proxy(hosts);
+
+        let (text, _) = profile.text(None);
+        assert!(!text.contains("network-outbound"), "no proxy, no way out");
+        assert!(!text.contains("system-network"));
+
+        let (text, _) = profile.clone().listening(49200).text(None);
+        assert!(text.contains("(allow network-outbound (remote tcp \"localhost:49200\"))"));
+        assert!(!text.contains("(allow network-outbound)"));
+        assert!(!text.contains("system-network"));
+        assert!(!text.contains("network-bind"));
+    }
+
+    #[test]
     fn a_plugin_gets_no_graphics_card() {
         let profile = Profile::plugin(
             Path::new("/p"),
@@ -843,7 +967,7 @@ mod tests {
         let (text, params) = profile.text(None);
 
         assert!(!text.contains("system-graphics"));
-        assert!(!params.iter().any(|(name, _)| name.starts_with("METAL")));
+        assert!(!params.iter().any(|(name, _)| name.starts_with("USER")));
         assert_eq!(
             params
                 .iter()

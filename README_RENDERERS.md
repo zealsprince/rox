@@ -139,13 +139,16 @@ is, and why.
 A renderer runs confined on macOS too, under a Seatbelt profile, with the same asks and
 the same card. It reads and runs its package, the system's software and Homebrew's,
 writes its cache folder and uses the graphics card through Metal. Your files, the
-clipboard and your other apps are out of reach. Two things differ from Linux:
+clipboard and your other apps are out of reach. Three things differ from Linux:
 
 - The Nix store isn't readable as a whole. An interpreter from it gets the store paths it
   needs, and a native renderer built in a Nix shell gets the `lib` folders its libraries
   are in. A release build that links only the system's libraries needs neither.
 - A refusal is `EPERM`, and macOS writes each one to the system log as a Sandbox `deny`
   line that names what was refused.
+- Metal keeps a renderer's compiled shaders in a folder of that renderer's own. Its first
+  start compiles every pipeline, which can take seconds, and later starts read them
+  back.
 
 ## Writing your first renderer
 

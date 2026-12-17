@@ -26,12 +26,10 @@ pub(crate) fn plugin_confinement(
         return Ok(None);
     };
 
-    if !matches!(sandbox::support(), Support::Sandbox { .. }) {
+    let Support::Sandbox { gaps: now, .. } = sandbox::support() else {
         return Err("the sandbox can't be applied here".into());
-    }
-    // Seatbelt can't hold a host list. A plugin that lists hosts was approved with the card
-    // saying it reaches any computer, and one approved without that never starts.
-    if !hosts.is_empty() && !gaps.hosts {
+    };
+    if !hosts.is_empty() && now.hosts && !gaps.hosts {
         return Err("its host list can't be held here".into());
     }
 
@@ -49,16 +47,16 @@ pub(crate) fn plugin_confinement(
         }
     }
 
-    let network = *network || !hosts.is_empty();
+    let profile =
+        sandbox::Profile::plugin(&folder.dir, interpreter, &home, &data, &reads, *network);
+    let profile = match hosts.is_empty() || gaps.hosts {
+        true => profile,
+        false => profile.through_proxy(
+            rox_plugins::hosts::parse_all(hosts).map_err(|why| format!("its host list {why}"))?,
+        ),
+    };
 
-    Ok(Some(sandbox::Profile::plugin(
-        &folder.dir,
-        interpreter,
-        &home,
-        &data,
-        &reads,
-        network,
-    )))
+    Ok(Some(profile))
 }
 
 /// The Program Folders as a whole are never granted: only the install of each program the

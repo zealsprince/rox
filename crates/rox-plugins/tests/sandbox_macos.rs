@@ -44,6 +44,18 @@ t list_brew_bin /bin/ls "$BREW/bin"
 t list_usr_local /bin/ls /usr/local
 t list_usr /bin/ls /usr
 
+t list_user_cache /bin/ls "$USER_CACHE"
+t list_shared_metal /bin/ls "$USER_CACHE/com.apple.metal"
+t write_own_cache /usr/bin/touch "$USER_CACHE/$DIRHELPER_USER_DIR_SUFFIX/made"
+echo "probe suffix ${DIRHELPER_USER_DIR_SUFFIX:-none}"
+
+if [ -n "$ROX_PROXY" ]; then
+  t proxy_listed /usr/bin/curl -sS -f -m 5 -o "$ROX_CACHE_DIR/got" -x "$ROX_PROXY" "http://radio.example.net:$UPSTREAM/live"
+  t proxy_unlisted /usr/bin/curl -sS -f -m 5 -x "$ROX_PROXY" "http://other.example.net:$UPSTREAM/live"
+  t past_proxy /usr/bin/nc -z -w 2 127.0.0.1 "$UPSTREAM"
+  /bin/cat "$ROX_CACHE_DIR/got" 2>/dev/null | /usr/bin/sed 's/^/probe got /'
+fi
+
 echo "probe done"
 "#;
 
@@ -55,6 +67,7 @@ struct Scene {
     granted: PathBuf,
     outside: PathBuf,
     listener: std::net::TcpListener,
+    user_cache: PathBuf,
     user_temp: PathBuf,
 }
 
@@ -105,12 +118,13 @@ impl Scene {
             granted,
             outside,
             listener: std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            user_cache: user_dir("DARWIN_USER_CACHE_DIR"),
             user_temp: user_dir("DARWIN_USER_TEMP_DIR"),
             root,
         }
     }
 
-    fn run(&self, profile: &Profile) -> HashMap<String, String> {
+    fn command(&self) -> Command {
         let mut command = Command::new("/bin/sh");
         command
             .arg("probe.sh")
@@ -118,6 +132,7 @@ impl Scene {
             .env("OUTSIDE", &self.outside)
             .env("GRANTED", &self.granted)
             .env("SECOND", &self.data)
+            .env("USER_CACHE", &self.user_cache)
             .env("USER_TEMP", &self.user_temp)
             .env(
                 "BREW",
@@ -128,6 +143,12 @@ impl Scene {
                 self.listener.local_addr().unwrap().port().to_string(),
             )
             .env("ROX_PID", std::process::id().to_string());
+
+        command
+    }
+
+    fn run(&self, profile: &Profile) -> HashMap<String, String> {
+        let command = self.command();
 
         let frames_path = self.root.join("frames");
         std::fs::write(&frames_path, b"RXF1 frames").unwrap();
@@ -155,27 +176,37 @@ impl Scene {
             process.last_words(Duration::from_secs(1))
         );
 
-        out.lines()
-            .filter_map(|line| {
-                let mut words = line.splitn(3, ' ');
-                (words.next()? == "probe").then_some(())?;
-                Some((words.next()?.to_string(), words.next()?.to_string()))
-            })
-            .collect()
+        report(&out)
     }
+}
+
+fn report(out: &str) -> HashMap<String, String> {
+    out.lines()
+        .filter_map(|line| {
+            let mut words = line.splitn(3, ' ');
+            (words.next()? == "probe").then_some(())?;
+            Some((words.next()?.to_string(), words.next()?.to_string()))
+        })
+        .collect()
 }
 
 impl Drop for Scene {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+
+        // A renderer's own folder under the user's cache folder is made at each start and named
+        // for its cache path.
+        let renderer = Profile::renderer(&self.package, &[], &self.cache, &[], false);
+        if let Some(suffix) = renderer.user_dir_suffix() {
+            let _ = std::fs::remove_dir_all(self.user_cache.join(suffix));
+        }
     }
 }
 
 fn sandbox_here() -> bool {
     match sandbox::support() {
         Support::Sandbox { gaps, .. } => {
-            assert!(gaps.hosts, "Seatbelt can't hold a host list");
-            assert!(!gaps.signals && !gaps.truncate);
+            assert!(!gaps.hosts && !gaps.signals && !gaps.truncate);
             true
         }
         other => {
@@ -486,4 +517,170 @@ fn a_homebrew_prefix_gives_programs_and_never_its_etc_or_var() {
             "its etc file without the network"
         );
     }
+}
+
+#[test]
+fn a_renderers_shader_cache_is_its_own_and_the_shared_one_is_out_of_reach() {
+    if !sandbox_here() {
+        return;
+    }
+
+    let scene = Scene::new("metal");
+    let profile = Profile::renderer(&scene.package, &[], &scene.cache, &[], false);
+    let suffix = profile.user_dir_suffix().unwrap();
+    let report = scene.run(&profile);
+
+    assert_eq!(said(&report, "suffix"), suffix);
+    assert_eq!(said(&report, "write_own_cache"), "ok", "{report:?}");
+    assert_eq!(said(&report, "list_user_cache"), "refused", "{report:?}");
+    if scene.user_cache.join("com.apple.metal").is_dir() {
+        assert_eq!(said(&report, "list_shared_metal"), "refused", "{report:?}");
+    }
+
+    // A plugin draws nothing and gets no folder there at all.
+    let plugin = Profile::plugin(&scene.package, &[], &scene.cache, &scene.data, &[], false);
+    let report = scene.run(&plugin);
+    assert_eq!(said(&report, "suffix"), "none");
+    assert_eq!(said(&report, "write_own_cache"), "refused", "{report:?}");
+}
+
+/// Names that resolve to public addresses, every one of which is the test's own server.
+struct Stand {
+    names: HashMap<String, std::net::IpAddr>,
+    server: std::net::SocketAddr,
+}
+
+impl rox_plugins::proxy::Net for Stand {
+    fn resolve(&self, host: &str, _port: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+        self.names
+            .get(host)
+            .map(|ip| vec![*ip])
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "unknown name"))
+    }
+
+    fn connect(
+        &self,
+        _to: std::net::SocketAddr,
+        timeout: Duration,
+    ) -> std::io::Result<std::net::TcpStream> {
+        std::net::TcpStream::connect_timeout(&self.server, timeout)
+    }
+}
+
+fn http_server() -> std::net::SocketAddr {
+    use std::io::Write;
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nupstream\n",
+            );
+        }
+    });
+
+    addr
+}
+
+#[test]
+fn a_host_list_is_held_by_the_proxy_on_one_port() {
+    use std::io::Write;
+    use std::sync::Arc;
+
+    if !sandbox_here() {
+        return;
+    }
+
+    let scene = Scene::new("hosts");
+    let upstream = http_server();
+    let port = upstream.port();
+
+    let listed = format!("http://radio.example.net:{port}");
+    let targets = rox_plugins::hosts::parse_all(&[listed]).unwrap();
+    let profile = Profile::plugin(&scene.package, &[], &scene.cache, &scene.data, &[], false)
+        .through_proxy(targets.clone());
+
+    let mut command = scene.command();
+    command.env("UPSTREAM", port.to_string());
+    let (mut process, pipes) = process::spawn_confined(
+        "plugin",
+        "seatbelt-probe",
+        command,
+        &scene.package,
+        Extra::None,
+        &profile,
+    )
+    .unwrap();
+
+    let listener = process.take_listener().expect("rox bound a port for it");
+    let at = std::net::TcpListener::from(listener.try_clone().unwrap())
+        .local_addr()
+        .unwrap();
+    assert!(at.ip().is_loopback(), "{at}");
+
+    let net = Arc::new(Stand {
+        names: [
+            (
+                "radio.example.net".to_string(),
+                "93.184.0.20".parse().unwrap(),
+            ),
+            (
+                "other.example.net".to_string(),
+                "93.184.0.21".parse().unwrap(),
+            ),
+        ]
+        .into(),
+        server: upstream,
+    });
+    let refusals = Arc::new(rox_plugins::hosts::Refusals::default());
+    let proxy = rox_plugins::proxy::Proxy::serve(
+        "plugin seatbelt-probe",
+        listener,
+        targets,
+        net,
+        refusals.clone(),
+    )
+    .unwrap();
+
+    let mut out = String::new();
+    let mut stdout = pipes.stdout;
+    stdout.read_to_string(&mut out).unwrap();
+    drop(pipes.stdin);
+    process.wait_for(Duration::from_secs(20));
+    let report = report(&out);
+
+    assert_eq!(said(&report, "proxy_listed"), "ok", "{out}");
+    assert_eq!(said(&report, "got"), "upstream", "{out}");
+    assert_eq!(said(&report, "proxy_unlisted"), "refused", "{out}");
+    assert_eq!(said(&report, "past_proxy"), "refused", "{out}");
+    assert_eq!(said(&report, "connect"), "refused", "{out}");
+    assert_eq!(said(&report, "read_outside"), "refused", "{out}");
+
+    let refused: Vec<String> = refusals.list().into_iter().map(|r| r.target).collect();
+    assert_eq!(refused, [format!("other.example.net:{port}")]);
+
+    // The port is on this machine, so any program here can ask the proxy too. It gets what the
+    // plugin gets: the listed hosts and nothing else.
+    let ask = |host: &str| {
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "GET http://{host}:{port}/live HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"
+        )
+        .unwrap();
+
+        let mut got = String::new();
+        let _ = stream.read_to_string(&mut got);
+        got
+    };
+    assert!(ask("radio.example.net").starts_with("HTTP/1.1 200"));
+    assert!(ask("other.example.net").starts_with("HTTP/1.1 403"));
+
+    proxy.stop();
 }

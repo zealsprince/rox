@@ -65,6 +65,8 @@ pub struct HostConfig {
     /// A start that can't be confined fails rather than run unconfined.
     #[cfg(target_os = "macos")]
     pub confine: Option<crate::sandbox::Profile>,
+    #[cfg(target_os = "macos")]
+    pub net: Arc<dyn crate::proxy::Net>,
 }
 
 impl HostConfig {
@@ -83,6 +85,8 @@ impl HostConfig {
             net: Arc::new(crate::proxy::System),
             #[cfg(target_os = "macos")]
             confine: None,
+            #[cfg(target_os = "macos")]
+            net: Arc::new(crate::proxy::System),
         }
     }
 }
@@ -123,6 +127,8 @@ pub(crate) struct Conn {
     process: Mutex<Process>,
     dead: AtomicBool,
     #[cfg(target_os = "linux")]
+    proxy: Option<crate::proxy::Proxy>,
+    #[cfg(target_os = "macos")]
     proxy: Option<crate::proxy::Proxy>,
 }
 
@@ -191,6 +197,10 @@ impl Conn {
 
     fn stop_proxy(&self) {
         #[cfg(target_os = "linux")]
+        if let Some(proxy) = &self.proxy {
+            proxy.stop();
+        }
+        #[cfg(target_os = "macos")]
         if let Some(proxy) = &self.proxy {
             proxy.stop();
         }
@@ -367,6 +377,19 @@ impl Host {
             }
         };
 
+        // On macOS the process carries the listener rox bound for it before the start.
+        #[cfg(target_os = "macos")]
+        let mut process = process;
+
+        #[cfg(target_os = "macos")]
+        let proxy = match self.serve_proxy(&id, &mut process) {
+            Ok(proxy) => proxy,
+            Err(e) => {
+                process.kill();
+                return Err(e);
+            }
+        };
+
         let (writer, lines) = mpsc::channel::<Vec<u8>>();
         let conn = Arc::new(Conn {
             writer,
@@ -374,6 +397,8 @@ impl Host {
             process: Mutex::new(process),
             dead: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
+            proxy,
+            #[cfg(target_os = "macos")]
             proxy,
         });
 
@@ -484,6 +509,31 @@ impl Host {
         let config = &self.0.config;
         let Some((profile, _)) = config.confine.as_ref().filter(|(p, _)| !p.hosts.is_empty())
         else {
+            return Ok(None);
+        };
+        let listener = process
+            .take_listener()
+            .ok_or("the plugin's proxy has nothing to listen on")?;
+
+        crate::proxy::Proxy::serve(
+            &format!("plugin {id}"),
+            listener,
+            profile.hosts.clone(),
+            Arc::clone(&config.net),
+            Arc::clone(&self.0.refusals),
+        )
+        .map(Some)
+        .map_err(|e| format!("could not start its proxy: {e}"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn serve_proxy(
+        &self,
+        id: &str,
+        process: &mut Process,
+    ) -> Result<Option<crate::proxy::Proxy>, String> {
+        let config = &self.0.config;
+        let Some(profile) = config.confine.as_ref().filter(|p| !p.hosts.is_empty()) else {
             return Ok(None);
         };
         let listener = process

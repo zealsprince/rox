@@ -866,9 +866,14 @@ The rules on rox's side:
 
 A renderer takes the block's length from `fstat`. `lseek(fd, 0, SEEK_END)` answers on
 Linux's `memfd` and fails with `ESPIPE` on a macOS shared memory object, so a length
-check written with it passes on Linux and stops the renderer on macOS. It maps the whole
-block from offset 0 and indexes into it. A slot starts on a multiple of 4096, Apple
-silicon's page is 16 KiB, and a map that starts at a slot's own offset fails there.
+check written with it passes on Linux and stops the renderer on macOS. macOS also
+rounds the object up to its page, 16 KiB on Apple silicon, so `fstat` there answers
+with the block's length or up to a page more, and a check for the exact length refuses
+most sizes (`holds`, `rox-frames/src/map/unix.rs`). A map names its length: Python's
+`mmap.mmap(fd, 0)` fails on the object where `mmap.mmap(fd, os.fstat(fd).st_size)`
+maps it. The renderer maps the whole block from offset 0 and indexes into it. A slot
+starts on a multiple of 4096, and a map that starts at a slot's own offset fails on a
+16 KiB page.
 
 The pixel format is the texture's: `Rgba8UnormSrgb` (`patches/gpui/c6-dynamic-user-textures.patch`),
 fed straight-alpha bytes (`Frame`, `rox/src/canvas/texture.rs`). An alpha below 255
@@ -1161,7 +1166,8 @@ In Python, with the fd from `ROX_SPECTRUM_FD` (on Windows, map `spectrum.handle`
 ```python
 import mmap, os, struct
 
-spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
+fd = int(os.environ["ROX_SPECTRUM_FD"])
+spectrum = mmap.mmap(fd, os.fstat(fd).st_size, prot=mmap.PROT_READ)
 magic, version = struct.unpack_from("<4sI", spectrum, 0)
 assert magic == b"RXS1" and version >= 1 and len(spectrum) >= 4096
 log_bins, low, high = struct.unpack_from("<Iff", spectrum, 36)

@@ -246,28 +246,45 @@ class Block:
 
     On Linux it's a memfd, sealed the way rox seals it (`seal` and
     `seal_cover` in rox-frames/src/map/unix.rs). macOS has no memfd, so it's
-    an unlinked file, and a block the renderer only reads is lent as a second
-    read-only open of it, as rox's macOS design does with its shm object.
+    a POSIX shared memory object under a random name, unlinked once it's
+    open, and a block the renderer only reads is lent as a second read-only
+    open of it (`open` and `open_cover` there). A renderer has to be handed
+    the same kind of fd rox hands it: `lseek` answers on a file and fails on
+    a shared memory object.
     """
 
     def __init__(self, name, size, readonly_for_renderer):
         self.size = size
-        path = None
+        self.lent = None
+
         if hasattr(os, "memfd_create"):
             flags = os.MFD_CLOEXEC | getattr(os, "MFD_ALLOW_SEALING", 2)
             self.fd = os.memfd_create(name, flags)
         else:
-            self.fd, path = tempfile.mkstemp(prefix=f"{name}-")
+            self.fd, self.lent = self.shared(name, readonly_for_renderer)
+
         os.ftruncate(self.fd, size)
         self.view = mmap.mmap(self.fd, size)
 
-        self.lent = self.fd
-        if path:
-            if readonly_for_renderer:
-                self.lent = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
-            os.unlink(path)
-        else:
+        if self.lent is None:
+            self.lent = self.fd
             self.seal(readonly_for_renderer)
+
+    @staticmethod
+    def shared(name, readonly):
+        """A shared memory object's fd, and the one to lend."""
+        import _posixshmem
+
+        # 31 bytes is macOS's limit on the name.
+        path = f"/{name[:12]}-{os.urandom(8).hex()}"
+        fd = _posixshmem.shm_open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+
+        lent = fd
+        if readonly:
+            lent = _posixshmem.shm_open(path, os.O_RDONLY, 0)
+        _posixshmem.shm_unlink(path)
+
+        return fd, lent
 
     def seal(self, readonly):
         seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL

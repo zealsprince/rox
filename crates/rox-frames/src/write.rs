@@ -114,4 +114,15 @@ mod tests {
             assert!(matches!(opened, Err(Error::Mismatch)));
         }
     }
+
+    #[test]
+    fn a_block_short_of_whole_pages_opens() {
+        // 20,480 bytes. macOS hands back the next 16 KiB up on Apple silicon.
+        let spec = Spec::new(32, 32).unwrap();
+        let mapping = Mapping::create(spec).unwrap();
+
+        // SAFETY: nothing else maps the file for writing.
+        let opened = unsafe { Writer::open(mapping.child_handle(), spec) };
+        assert!(opened.is_ok());
+    }
 }

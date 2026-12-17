@@ -1184,6 +1184,16 @@ fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size
     let size = rox_panel_api::windows::fit_to_displays(size, cx);
 
     window.resize(size);
+
+    // A layout can be taller than what's left below the window's top.
+    let bounds = Bounds {
+        origin: window.bounds().origin,
+        size,
+    };
+    if let Some(origin) = rox_panel_api::windows::pulled_into_view(bounds, cx) {
+        window.move_to(origin);
+    }
+
     size
 }
 

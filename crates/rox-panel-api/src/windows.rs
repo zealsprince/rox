@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::sync::RwLock;
 
 use gpui::{
-    AnyWeakEntity, AnyWindowHandle, App, FocusHandle, Global, KeyDownEvent, Pixels, SharedString,
-    Size, Window, px,
+    AnyWeakEntity, AnyWindowHandle, App, Bounds, FocusHandle, Global, KeyDownEvent, Pixels, Point,
+    SharedString, Size, Task, Window, point, px,
 };
 
 use crate::panel::AppState;
@@ -241,7 +241,47 @@ const UNKNOWN_DISPLAY_LIMIT: Size<Pixels> = Size {
 pub fn fit_to_displays(size: Size<Pixels>, cx: &App) -> Size<Pixels> {
     let displays = cx.displays();
 
-    cap_size(size, displays.iter().map(|display| display.bounds().size))
+    cap_size(
+        size,
+        displays.iter().map(|display| display.work_area().size),
+    )
+}
+
+/// Where a window has to go for all of it to show, or None where it already does. Windows only:
+/// the other systems' window managers do this themselves.
+pub fn pulled_into_view(bounds: Bounds<Pixels>, cx: &App) -> Option<Point<Pixels>> {
+    if !cfg!(target_os = "windows") {
+        return None;
+    }
+
+    let areas: Vec<_> = cx.displays().iter().map(|d| d.work_area()).collect();
+    inside(bounds, &areas)
+}
+
+fn inside(bounds: Bounds<Pixels>, areas: &[Bounds<Pixels>]) -> Option<Point<Pixels>> {
+    let overlap = |area: &Bounds<Pixels>| {
+        let shared = area.intersect(&bounds).size;
+        f32::from(shared.width.max(px(0.))) * f32::from(shared.height.max(px(0.)))
+    };
+    let area = areas
+        .iter()
+        .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))?;
+
+    // The top left wins where the window is larger than the area, so the caption stays in reach.
+    let origin = point(
+        bounds
+            .origin
+            .x
+            .min(area.right() - bounds.size.width)
+            .max(area.origin.x),
+        bounds
+            .origin
+            .y
+            .min(area.bottom() - bounds.size.height)
+            .max(area.origin.y),
+    );
+
+    (origin != bounds.origin).then_some(origin)
 }
 
 fn cap_size(size: Size<Pixels>, displays: impl IntoIterator<Item = Size<Pixels>>) -> Size<Pixels> {
@@ -257,8 +297,46 @@ fn cap_size(size: Size<Pixels>, displays: impl IntoIterator<Item = Size<Pixels>>
 
 #[cfg(test)]
 mod tests {
-    use super::{Escape, TITLE_BYTES, cap_size, escape, titled};
-    use gpui::{px, size};
+    use super::{Escape, TITLE_BYTES, cap_size, escape, inside, titled};
+    use gpui::{Bounds, Pixels, point, px, size};
+
+    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        }
+    }
+
+    #[test]
+    fn a_window_over_the_taskbar_moves_up() {
+        let desktop = [area(0., 0., 1280., 752.)];
+
+        assert_eq!(
+            inside(area(0., 45., 1160., 740.), &desktop),
+            Some(point(px(0.), px(12.)))
+        );
+        assert_eq!(inside(area(60., 0., 1160., 752.), &desktop), None);
+    }
+
+    #[test]
+    fn a_window_larger_than_the_desktop_keeps_its_caption_in_reach() {
+        let desktop = [area(0., 40., 1280., 760.)];
+
+        assert_eq!(
+            inside(area(-20., 100., 1400., 900.), &desktop),
+            Some(point(px(0.), px(40.)))
+        );
+    }
+
+    #[test]
+    fn a_window_stays_on_the_monitor_it_covers_most() {
+        let monitors = [area(0., 0., 1920., 1032.), area(1920., 0., 2560., 1392.)];
+
+        assert_eq!(
+            inside(area(1800., 900., 1200., 700.), &monitors),
+            Some(point(px(1920.), px(692.)))
+        );
+    }
 
     #[test]
     fn a_saved_size_past_every_display_is_cut_to_the_largest() {

@@ -1,0 +1,51 @@
+A display says which part of it the desktop leaves to windows.
+
+`PlatformDisplay::work_area` is the display without the taskbar on
+Windows, from `rcWork`, read on each call since the taskbar can move or
+hide. Elsewhere it's the whole display. rox sizes its windows by it, so a
+layout as tall as the screen doesn't put its last row under the taskbar.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -315,6 +315,13 @@
+     /// Get the bounds for this display
+     fn bounds(&self) -> Bounds<Pixels>;
+ 
++    // rox patch: the part of the display a window can use, without the
++    // taskbar. Only Windows says.
++    /// Get the bounds of this display that the desktop leaves to windows
++    fn work_area(&self) -> Bounds<Pixels> {
++        self.bounds()
++    }
++
+     /// Get the default bounds for this display to place a window
+     fn default_bounds(&self) -> Bounds<Pixels> {
+         let bounds = self.bounds();
+--- a/src/platform/windows/display.rs
++++ b/src/platform/windows/display.rs
+@@ -194,6 +194,23 @@
+     fn bounds(&self) -> Bounds<Pixels> {
+         self.bounds
+     }
++
++    // rox patch: read when asked, since the taskbar can move or hide.
++    fn work_area(&self) -> Bounds<Pixels> {
++        let Some(info) = get_monitor_info(self.handle).log_err() else {
++            return self.bounds;
++        };
++        let area = info.monitorInfo.rcWork;
++
++        Bounds {
++            origin: logical_point(area.left as f32, area.top as f32, self.scale_factor),
++            size: size(
++                DevicePixels(area.right - area.left),
++                DevicePixels(area.bottom - area.top),
++            )
++            .to_pixels(self.scale_factor),
++        }
++    }
+ }
+ 
+ fn available_monitors() -> SmallVec<[HMONITOR; 4]> {

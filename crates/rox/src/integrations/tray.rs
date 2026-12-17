@@ -264,6 +264,7 @@ fn install(
     service.shown = true;
     service.pushed = None;
     drain(events, cx);
+    catch_up(cx);
 
     // ksni doesn't notice a bus that went away, so the shared connection says when to drop the
     // tray and when to start it again.
@@ -622,6 +623,7 @@ pub(crate) fn sync(cx: &mut App) {
         service.icon = Some(icon);
         service.pushed = None;
         drain(events, cx);
+        catch_up(cx);
     } else if !on && has {
         let service = cx.default_global::<TrayService>();
         service.pushed = None;
@@ -769,6 +771,24 @@ pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub(crate) fn set_playing(_has_track: bool, _playing: bool, _cx: &mut App) {}
+
+/// A paused player tells nobody anything, so a tray that starts beside one reads the state itself.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn catch_up(cx: &mut App) {
+    cx.defer(|cx| {
+        let state = held_state(cx)
+            .or_else(|| rox_panel_api::windows::front_workspace(cx).map(|(_, state)| state));
+        let Some(state) = state else {
+            return;
+        };
+
+        let (has_track, playing) = {
+            let player = state.player.read(cx);
+            (player.now_playing().is_some(), player.is_playing())
+        };
+        set_playing(has_track, playing, cx);
+    });
+}
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) fn relabel(cx: &mut App) {

@@ -174,6 +174,11 @@ fn open_workspace_window(
         );
         window_bounds = with_size(window_bounds, fitted);
     }
+    if let WindowBounds::Windowed(bounds) = &mut window_bounds
+        && let Some(origin) = rox_panel_api::windows::pulled_into_view(*bounds, cx)
+    {
+        bounds.origin = origin;
+    }
 
     let options = WindowOptions {
         window_bounds: Some(window_bounds),

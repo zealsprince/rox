@@ -4,12 +4,18 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Application, Bounds, Context, SharedString, Window, div, prelude::*, px, size};
+use gpui::{
+    AnyElement, App, Application, Bounds, Context, SharedString, Window, div, prelude::*, px, size,
+    svg,
+};
+use gpui_component::tooltip::Tooltip;
 
 use rox_core::release::{self, LAST_V1};
-use rox_design::assets::Assets;
-use rox_design::palette;
+use rox_core::settings::app_font;
+use rox_design::assets::{Assets, icons};
+use rox_design::{palette, tokens};
 use rox_panel_api::panel;
+use rox_panel_kit::ui::{SECTION_GAP, dialog_button, icon_button};
 
 use crate::startup::adopt::{Older, Shape, TakeOverFailed};
 use crate::startup::no_window;
@@ -140,20 +146,30 @@ pub(super) fn language_in(folder: &Path) -> Option<String> {
     settings.get("language")?.as_str().map(str::to_owned)
 }
 
-pub(super) const WIDTH: f32 = 560.;
-// Room for five lines of body. The takeover refusals run to five in most locales.
-const HEIGHT: f32 = 320.;
+pub(super) const WIDTH: f32 = 640.;
+
+/// Room for the longest locale's text. Past it, the text scrolls.
+const HEIGHT: f32 = 300.;
+
+const LOGO: f32 = 112.;
+
+/// The page's own heading says what's wrong, so the title bar only says whose window it is.
+pub(super) const WINDOW_TITLE: &str = "rox v2";
+
+/// Root and the tooltips draw from gpui-component's theme, which takes rox's stock colours here.
+/// None of this reads a file.
+pub(super) fn prepare(cx: &mut App) {
+    gpui_component::init(cx);
+    rox_panel_kit::ui::init(cx);
+    crate::workspace_fonts::register_shipped(cx);
+    palette::set_palettes(palette::Palette::default(), palette::Palette::light(), cx);
+}
 
 fn open(refusal: Refusal, folder: PathBuf, cx: &mut App) {
-    // Root draws from gpui-component's theme global. Its init reads no file.
-    gpui_component::init(cx);
-    crate::workspace_fonts::register_shipped(cx);
+    prepare(cx);
 
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
-    let title = {
-        let refusal = refusal.clone();
-        move || refusal.title()
-    };
+    let title = || SharedString::new_static(WINDOW_TITLE);
 
     // The framed helper, so a compositor that draws no titlebar still gets rox's own. What it
     // reads unseeded is a running copy's first value, never a settings file.
@@ -179,72 +195,121 @@ impl Render for RefusalView {
 
 /// Also what the consent window turns into when its takeover fails.
 pub(super) fn page(refusal: &Refusal, folder: &Path) -> gpui::Div {
-    // Not mt_auto: with an auto margin in the column, taffy 0.9 takes the gaps out of the spare
-    // height but never places them. The row takes the spare height and bottoms its buttons.
-    let mut buttons = div()
-        .flex()
-        .flex_row()
-        .flex_1()
-        .items_end()
-        .justify_end()
-        .gap_2();
-    if let Some((label, url)) = refusal.link() {
-        buttons = buttons.child(button("get", label, true).on_click(move |_, _, cx| {
-            rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
-        }));
-    }
-    buttons = buttons.child(
-        button("quit", rox_i18n::t!("launch-refused-quit"), false).on_click(|_, _, cx| cx.quit()),
+    let quit = dialog_button(
+        rox_i18n::t!("launch-refused-quit"),
+        refusal.link().is_none(),
+        |_, _, cx| cx.quit(),
     );
+    let get = refusal.link().map(|(label, url)| {
+        dialog_button(label, true, move |_, _, cx| {
+            rox_core::desktop::open_url(cx, "refused data folder: release page", &url);
+        })
+    });
 
-    column(refusal.title(), &[refusal.body()], folder).child(buttons)
+    let buttons = std::iter::once(quit)
+        .chain(get)
+        .map(IntoElement::into_any_element);
+
+    layout(
+        refusal.title(),
+        paragraph(refusal.body()).into_any_element(),
+        folder,
+        buttons,
+    )
 }
 
-/// Title, body paragraphs and the muted folder line, for a row of buttons to follow.
-pub(super) fn column(title: SharedString, body: &[SharedString], folder: &Path) -> gpui::Div {
-    let folder = rox_i18n::t!(
-        "launch-refused-folder",
-        folder = folder.display().to_string()
-    );
+pub(super) fn paragraph(text: SharedString) -> gpui::Div {
+    div().text_color(palette::text_muted()).child(text)
+}
+
+/// The logo beside the heading, the body and the folder it's about, over a row of buttons.
+pub(super) fn layout(
+    title: SharedString,
+    body: AnyElement,
+    folder: &Path,
+    buttons: impl IntoIterator<Item = AnyElement>,
+) -> gpui::Div {
+    let open = folder.to_path_buf();
+    let folder = div()
+        .flex()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(
+            div()
+                .min_w_0()
+                .child(SharedString::from(folder.display().to_string())),
+        )
+        .child(
+            div()
+                .id("startup-open-folder")
+                .flex_none()
+                .tooltip(|window, cx| {
+                    Tooltip::new(rox_i18n::t!("launch-open-folder")).build(window, cx)
+                })
+                .child(icon_button(icons::FOLDER, false, move |_, _, cx| {
+                    rox_core::desktop::open_with_system(cx, "startup: open data folder", &open);
+                })),
+        );
+
+    let text = div()
+        .id("startup-text")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_MD)
+        .child(
+            div()
+                .text_xl()
+                .text_color(palette::text_bright())
+                .child(title),
+        )
+        .child(body)
+        .child(folder);
+
+    let page = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .items_start()
+        .gap(SECTION_GAP)
+        .p(SECTION_GAP)
+        .child(
+            svg()
+                .path(icons::LOGO)
+                .size(px(LOGO))
+                .flex_none()
+                .text_color(palette::text_bright()),
+        )
+        .child(text);
+
+    let footer = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(tokens::SPACE_SM)
+        .px(tokens::SPACE_MD)
+        .py(tokens::SPACE_SM)
+        .border_t_1()
+        .border_color(palette::border())
+        .bg(palette::bg_panel())
+        .children(buttons);
 
     div()
         .size_full()
         .flex()
         .flex_col()
-        .gap_3()
-        .p_6()
         .bg(palette::bg_root_opaque())
         .text_color(palette::text())
-        .child(div().text_lg().child(title))
-        .children(body.iter().map(|text| div().child(text.clone())))
-        .child(
-            div()
-                .text_sm()
-                .text_color(palette::text_muted())
-                .child(folder),
-        )
-}
-
-pub(super) fn button(
-    id: &'static str,
-    label: SharedString,
-    primary: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let (fill, ink) = if primary {
-        (palette::accent(), palette::text_on(palette::accent()))
-    } else {
-        (palette::bg_control_hover_opaque(), palette::text())
-    };
-
-    div()
-        .id(id)
-        .px_4()
-        .py_2()
-        .rounded_md()
-        .cursor_pointer()
-        .bg(fill)
-        .text_color(ink)
-        .child(label)
+        .text_sm()
+        .font_family(app_font())
+        .child(page)
+        .child(footer)
 }
 
 #[cfg(test)]

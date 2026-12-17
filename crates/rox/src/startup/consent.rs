@@ -8,13 +8,17 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, Application, Bounds, Context, SharedString, Window, div, prelude::*, px, size};
+use gpui::{
+    App, Application, Bounds, Context, SharedString, Window, div, prelude::*, px, size, svg,
+};
 
 use rox_core::logging;
 use rox_core::release::LAST_V1;
-use rox_design::assets::Assets;
+use rox_design::assets::{Assets, icons};
+use rox_design::{palette, tokens};
 use rox_library::open_files::LaunchArgs;
 use rox_panel_api::panel;
+use rox_panel_kit::ui::dialog_button;
 
 use crate::startup::adopt::{self, Shape};
 use crate::startup::refusal::{self, Refusal};
@@ -41,12 +45,33 @@ impl Question {
         rox_i18n::t!("launch-consent-title")
     }
 
+    fn lead(&self) -> SharedString {
+        rox_i18n::t!("launch-consent", version = LAST_V1)
+    }
+
+    /// What Convert does, in the order it does it.
+    fn steps(&self) -> [(&'static str, SharedString); 2] {
+        [
+            (
+                icons::COPY,
+                rox_i18n::t!("launch-consent-copies", version = LAST_V1),
+            ),
+            (icons::REFRESH_CW, rox_i18n::t!("launch-consent-changes")),
+        ]
+    }
+
+    fn candidate(&self) -> Option<SharedString> {
+        self.candidate
+            .then(|| rox_i18n::t!("about-major-candidate"))
+    }
+
     fn body(&self) -> Vec<SharedString> {
-        let mut body = vec![rox_i18n::t!("launch-consent", version = LAST_V1)];
-        if self.candidate {
-            body.push(rox_i18n::t!("about-major-candidate"));
-        }
-        body
+        let steps = self.steps().map(|(_, text)| text);
+
+        std::iter::once(self.lead())
+            .chain(steps)
+            .chain(self.candidate())
+            .collect()
     }
 
     /// What a launch with no display prints in place of the window.
@@ -106,18 +131,14 @@ fn raise(cx: &mut App) {
     }
 }
 
-const HEIGHT: f32 = 340.;
+/// Room for the longest locale's text and a release candidate's extra line.
+const HEIGHT: f32 = 372.;
 
 fn open(question: Question, folder: PathBuf, failed: Rc<Cell<bool>>, cx: &mut App) {
-    // Root draws from gpui-component's theme global. Its init reads no file.
-    gpui_component::init(cx);
-    crate::workspace_fonts::register_shipped(cx);
+    refusal::prepare(cx);
 
     let bounds = Bounds::centered(None, size(px(refusal::WIDTH), px(HEIGHT)), cx);
-    let title = {
-        let question = question.clone();
-        move || question.title()
-    };
+    let title = || SharedString::new_static(refusal::WINDOW_TITLE);
 
     let opened = panel::try_open_fixed_window(cx, title, bounds, move |_, cx| {
         cx.new(|_| ConsentView {
@@ -143,7 +164,7 @@ struct ConsentView {
 }
 
 impl ConsentView {
-    fn convert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn convert(&mut self, cx: &mut Context<Self>) {
         if self.converting {
             return;
         }
@@ -162,7 +183,6 @@ impl ConsentView {
             Err(e) => {
                 let refusal = Refusal::from(e);
                 eprintln!("{}", refusal.lines(&self.folder));
-                rox_panel_api::windows::set_window_title(window, &refusal.title());
 
                 self.refused = Some(refusal);
                 self.failed.set(true);
@@ -205,23 +225,58 @@ impl Render for ConsentView {
             return refusal::page(refusal, &self.folder);
         }
 
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .items_end()
-            .justify_end()
-            .gap_2()
-            .child(
-                refusal::button("convert", rox_i18n::t!("launch-consent-convert"), true)
-                    .on_click(cx.listener(|this, _, window, cx| this.convert(window, cx))),
-            )
-            .child(
-                refusal::button("quit", rox_i18n::t!("launch-refused-quit"), false)
-                    .on_click(|_, _, cx| cx.quit()),
-            );
+        let steps = self.question.steps().map(|(icon, text)| {
+            div()
+                .flex()
+                .items_start()
+                .gap(tokens::SPACE_SM)
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(14.))
+                        .mt(px(3.))
+                        .flex_none()
+                        .text_color(palette::accent()),
+                )
+                .child(div().flex_1().min_w_0().child(text))
+        });
 
-        refusal::column(self.question.title(), &self.question.body(), &self.folder).child(buttons)
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_MD)
+            .child(refusal::paragraph(self.question.lead()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tokens::SPACE_SM)
+                    .p(tokens::SPACE_MD)
+                    .rounded(tokens::RADIUS)
+                    .border_1()
+                    .border_color(palette::border())
+                    .bg(palette::bg_panel())
+                    .children(steps),
+            )
+            .children(self.question.candidate().map(refusal::paragraph));
+
+        let buttons = [
+            dialog_button(rox_i18n::t!("launch-refused-quit"), false, |_, _, cx| {
+                cx.quit()
+            }),
+            dialog_button(
+                rox_i18n::t!("launch-consent-convert"),
+                true,
+                cx.listener(|this, _, _, cx| this.convert(cx)),
+            ),
+        ];
+
+        refusal::layout(
+            self.question.title(),
+            body.into_any_element(),
+            &self.folder,
+            buttons.map(IntoElement::into_any_element),
+        )
     }
 }
 
@@ -255,20 +310,23 @@ mod tests {
         let release = Question::for_build("2.0.0").body();
         let candidate = Question::for_build("2.0.0-rc.3").body();
 
-        assert_eq!(release.len(), 1);
-        assert_eq!(candidate.len(), 2);
-        assert_eq!(candidate[0], release[0]);
-        assert_eq!(candidate[1].as_ref(), "This is a release candidate.");
+        assert_eq!(release.len(), 3);
+        assert_eq!(candidate.len(), 4);
+        assert_eq!(candidate[..3], release[..]);
+        assert_eq!(candidate[3].as_ref(), "This is a release candidate.");
     }
 
     #[test]
-    fn the_body_names_the_backup() {
+    fn the_backup_comes_before_the_conversion() {
         rox_i18n::pin_thread_locale("en-CA");
 
-        let body = Question::for_build("2.0.0").body().remove(0);
+        let body = Question::for_build("2.0.0").body();
 
-        assert!(body.starts_with(&format!("v{LAST_V1} last used")), "{body}");
-        assert!(body.contains(&format!("backup/{LAST_V1}")), "{body}");
+        assert!(
+            body[0].starts_with(&format!("v{LAST_V1} last used")),
+            "{body:?}"
+        );
+        assert!(body[1].contains(&format!("backup/{LAST_V1}")), "{body:?}");
     }
 
     #[test]
@@ -279,16 +337,16 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
 
         assert_eq!(lines[0], "Convert this data for rox v2?");
-        assert_eq!(lines[2], "Data folder: /d/rox");
+        assert_eq!(lines[4], "Data folder: /d/rox");
         assert_eq!(
-            lines[3],
+            lines[5],
             "rox needs a window to ask this. Nothing was changed."
         );
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 6);
 
         let candidate = Question::for_build("2.0.0-rc.1").without_window(Path::new("/d/rox"));
         assert_eq!(
-            candidate.lines().nth(2),
+            candidate.lines().nth(4),
             Some("This is a release candidate.")
         );
     }

@@ -113,6 +113,21 @@ fn escape(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A rooted test path as this platform writes one, and the file URI for it.
+    fn absolute(path: &str) -> String {
+        match cfg!(windows) {
+            true => format!("C:{}", crate::native(path)),
+            false => path.to_owned(),
+        }
+    }
+
+    fn uri(path: &str) -> String {
+        match cfg!(windows) {
+            true => format!("file:///C:{path}"),
+            false => format!("file://{path}"),
+        }
+    }
+
     fn row(path: &str, artist: &str, title: &str, secs: i64) -> ExportTrack {
         ExportTrack {
             path: path.into(),
@@ -124,15 +139,17 @@ mod tests {
 
     #[test]
     fn writes_uris_and_escapes_text() {
-        let xspf = to_xspf(&[row("/m/Bad & Über/one two.mp3", "A & B", "One", 210)]);
+        let path = absolute("/m/Bad & Über/one two.mp3");
+        let xspf = to_xspf(&[row(&path, "A & B", "One", 210)]);
+        let location = uri("/m/Bad%20&amp;%20%C3%9Cber/one%20two.mp3");
         assert!(
-            xspf.contains("<location>file:///m/Bad%20&amp;%20%C3%9Cber/one%20two.mp3</location>"),
+            xspf.contains(&format!("<location>{location}</location>")),
             "{xspf}"
         );
         assert!(xspf.contains("<title>One</title>"));
         assert!(xspf.contains("<creator>A &amp; B</creator>"));
         assert!(xspf.contains("<duration>210000</duration>"));
-        assert_eq!(parse(&xspf), ["/m/Bad & Über/one two.mp3"]);
+        assert_eq!(parse(&xspf), [path]);
     }
 
     #[test]
@@ -145,21 +162,21 @@ mod tests {
 
     #[test]
     fn round_trips_paths_in_order() {
-        let rows = [
-            row("/m/a.flac", "Artist", "A", 5),
-            row("/m/b.flac", "Artist", "B", 6),
-        ];
-        assert_eq!(parse(&to_xspf(&rows)), ["/m/a.flac", "/m/b.flac"]);
+        let (a, b) = (absolute("/m/a.flac"), absolute("/m/b.flac"));
+        let rows = [row(&a, "Artist", "A", 5), row(&b, "Artist", "B", 6)];
+        assert_eq!(parse(&to_xspf(&rows)), [a, b]);
     }
 
     #[test]
     fn a_cue_fragment_round_trips() {
-        let xspf = to_xspf(&[row("/m/Album/disc.flac#3", "X", "Three", 180)]);
+        let path = absolute("/m/Album/disc.flac#3");
+        let xspf = to_xspf(&[row(&path, "X", "Three", 180)]);
+        let location = uri("/m/Album/disc.flac#3");
         assert!(
-            xspf.contains("<location>file:///m/Album/disc.flac#3</location>"),
+            xspf.contains(&format!("<location>{location}</location>")),
             "{xspf}"
         );
-        assert_eq!(parse(&xspf), ["/m/Album/disc.flac#3"]);
+        assert_eq!(parse(&xspf), [path]);
     }
 
     #[test]
@@ -176,10 +193,13 @@ mod tests {
 
     #[test]
     fn a_document_without_the_namespace_still_parses() {
-        let text = "<playlist version=\"1\"><trackList>\
-                    <track><location>file:///m/one.mp3</location><title>One</title></track>\
-                    </trackList></playlist>";
-        assert_eq!(parse(text), ["/m/one.mp3"]);
+        let text = format!(
+            "<playlist version=\"1\"><trackList>\
+             <track><location>{}</location><title>One</title></track>\
+             </trackList></playlist>",
+            uri("/m/one.mp3")
+        );
+        assert_eq!(parse(&text), [absolute("/m/one.mp3")]);
     }
 
     #[test]

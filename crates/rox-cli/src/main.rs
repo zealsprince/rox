@@ -732,10 +732,15 @@ fn resolve(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     std::fs::canonicalize(path)
 }
 
-/// Not canonicalize: on Windows it answers `\\?\C:\...`, which matches no library row.
+/// Not canonicalize: on Windows it answers `\\?\C:\...`, which matches no library row. Only a
+/// path that exists resolves, as with canonicalize, so a URL or a source key passes through.
 #[cfg(not(unix))]
 fn resolve(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    std::path::absolute(path)
+    let absolute = std::path::absolute(path)?;
+    match absolute.try_exists()? {
+        true => Ok(absolute),
+        false => Err(std::io::ErrorKind::NotFound.into()),
+    }
 }
 
 fn out_path(path: &str) -> String {
@@ -1461,11 +1466,14 @@ mod tests {
     fn object_export_takes_flags_an_item_and_a_file() {
         let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
 
-        let params =
-            object_export_params(&args(&["--name", "Clock", "item-3", "/m/clock.roxo"])).unwrap();
+        let out = match cfg!(windows) {
+            true => r"C:\m\clock.roxo",
+            false => "/m/clock.roxo",
+        };
+        let params = object_export_params(&args(&["--name", "Clock", "item-3", out])).unwrap();
         assert_eq!(params["name"], json!("Clock"));
         assert_eq!(params["item"], json!("item-3"));
-        assert_eq!(params["path"], json!("/m/clock.roxo"));
+        assert_eq!(params["path"], json!(out));
 
         assert!(object_export_params(&args(&["item-3"])).is_err());
         assert!(object_export_params(&args(&["--author"])).is_err());

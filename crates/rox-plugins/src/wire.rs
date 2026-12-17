@@ -1922,12 +1922,12 @@ mod tests {
         let job: ActionAnswer = decode(json!({"job": "j1"})).unwrap();
         assert_eq!(job.job.as_deref(), Some("j1"));
 
-        let done: ActionAnswer =
-            decode(json!({"message": "Saved", "reveal": "/home/me/Videos/a.mp4"})).unwrap();
-        assert_eq!(
-            done.outcome().reveal.as_deref(),
-            Some("/home/me/Videos/a.mp4")
-        );
+        let video = match cfg!(windows) {
+            true => r"C:\Users\me\Videos\a.mp4",
+            false => "/home/me/Videos/a.mp4",
+        };
+        let done: ActionAnswer = decode(json!({"message": "Saved", "reveal": video})).unwrap();
+        assert_eq!(done.outcome().reveal.as_deref(), Some(video));
 
         assert!(decode::<ActionAnswer>(json!({"job": ""})).is_err());
         assert!(decode::<ActionAnswer>(json!({"then": "x"})).is_err());

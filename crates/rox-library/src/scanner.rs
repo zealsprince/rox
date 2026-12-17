@@ -1916,7 +1916,7 @@ mod tests {
             std::fs::write(dir.join(name), b"not audio").unwrap();
         }
 
-        let mut conn = store::open(&dir.join("library.db")).unwrap();
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
         store::init_schema(&conn).unwrap();
         let scan = |conn: &mut Connection| {
             scan(conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap()
@@ -1935,7 +1935,7 @@ mod tests {
             store::id_for_path(
                 &conn,
                 crate::cue::LOCAL,
-                dir.join("a/2.mp3").to_str().unwrap()
+                dir.join("a").join("2.mp3").to_str().unwrap()
             )
             .unwrap()
             .is_none()
@@ -1944,7 +1944,7 @@ mod tests {
             store::id_for_path(
                 &conn,
                 crate::cue::LOCAL,
-                dir.join("a/1.mp3").to_str().unwrap()
+                dir.join("a").join("1.mp3").to_str().unwrap()
             )
             .unwrap()
             .is_some()
@@ -2088,7 +2088,7 @@ FILE "disc.wav" WAVE
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("disc.wav"), pcm_wav(44100, 16, 2, 12)).unwrap();
-        let conn = store::open(&dir.join("library.db")).unwrap();
+        let conn = store::open(&tmp.path().join("library.db")).unwrap();
         store::init_schema(&conn).unwrap();
         (dir, conn)
     }

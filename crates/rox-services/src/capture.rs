@@ -722,9 +722,9 @@ mod tests {
             year: "2026".into(),
         };
 
-        relative_for(pattern, &fields_for(&title, &station(), &stamp), &title)
-            .to_string_lossy()
-            .into_owned()
+        let relative = relative_for(pattern, &fields_for(&title, &station(), &stamp), &title);
+        let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
     }
 
     fn pattern(text: &str) -> Pattern<CaptureField> {
@@ -789,20 +789,21 @@ mod tests {
     fn a_name_already_taken_counts_upwards() {
         let folder = Path::new("/captures");
         let taken = |path: &Path| {
-            matches!(
-                path.to_str(),
-                Some("/captures/Burial - Archangel.mp3")
-                    | Some("/captures/Burial - Archangel (2).mp3")
-            )
+            [
+                folder.join("Burial - Archangel.mp3"),
+                folder.join("Burial - Archangel (2).mp3"),
+            ]
+            .iter()
+            .any(|taken| taken == path)
         };
 
         assert_eq!(
             free_path(folder, "Burial - Archangel", "mp3", &taken),
-            Some(PathBuf::from("/captures/Burial - Archangel (3).mp3"))
+            Some(folder.join("Burial - Archangel (3).mp3"))
         );
         assert_eq!(
             free_path(folder, "Autechre - Rae", "mp3", &taken),
-            Some(PathBuf::from("/captures/Autechre - Rae.mp3"))
+            Some(folder.join("Autechre - Rae.mp3"))
         );
     }
 

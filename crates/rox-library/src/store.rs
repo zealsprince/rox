@@ -133,8 +133,20 @@ const BUSY_POLL_MS: u64 = 2;
 /// can sit up to 100 ms past the release. A fixed 2 ms poll lands it within a poll of the release.
 /// Over a 5 s held lock it costs the waiter about 11 ms of CPU, against 17 at 1 ms. Setting
 /// `busy_timeout` on a connection replaces this handler.
+///
+/// The wait is timed, not counted in polls: Windows rounds a 2 ms sleep up to its timer tick, and
+/// 2,500 polls there ran to 79 s. A statement's polls all run on its own thread.
 fn poll_busy(retries: i32) -> bool {
-    if retries as u64 * BUSY_POLL_MS >= BUSY_WAIT.as_millis() as u64 {
+    thread_local! {
+        static SINCE: std::cell::Cell<std::time::Instant> =
+            std::cell::Cell::new(std::time::Instant::now());
+    }
+
+    let now = std::time::Instant::now();
+    if retries == 0 {
+        SINCE.set(now);
+    }
+    if now.duration_since(SINCE.get()) >= BUSY_WAIT {
         return false;
     }
 

@@ -66,6 +66,12 @@ pub(crate) fn regular_file(path: &std::path::Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
+/// A test path written with `/`, on this platform's separator.
+#[cfg(test)]
+pub(crate) fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 pub fn value_eq(a: &str, b: &str, fold: bool) -> bool {
     a == b || (fold && a.to_lowercase() == b.to_lowercase())
 }

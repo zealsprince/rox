@@ -1,4 +1,5 @@
 use super::*;
+use crate::native;
 
 /// What opening `path` the way the library does gives back.
 fn opened(path: &Path) -> rusqlite::Result<()> {
@@ -170,11 +171,11 @@ fn stats_roll_up_tracks_albums_and_bytes() {
     insert_batch(
         &mut conn,
         &[
-            row("/m/a/1.mp3", "X", "Album", 100),
-            row("/m/a/2.mp3", "X", "Album", 200),
-            row("/m/b/1.mp3", "Y", "Album", 300),
-            row("/m/c/1.mp3", "Z", "", 50),
-            row("/n/d/1.mp3", "W", "Other", 400),
+            row(&native("/m/a/1.mp3"), "X", "Album", 100),
+            row(&native("/m/a/2.mp3"), "X", "Album", 200),
+            row(&native("/m/b/1.mp3"), "Y", "Album", 300),
+            row(&native("/m/c/1.mp3"), "Z", "", 50),
+            row(&native("/n/d/1.mp3"), "W", "Other", 400),
         ],
     )
     .unwrap();
@@ -186,7 +187,7 @@ fn stats_roll_up_tracks_albums_and_bytes() {
         "an empty album tag counts no album; two tracks share one folder"
     );
 
-    let under = stats_under(&conn, Path::new("/m")).unwrap();
+    let under = stats_under(&conn, Path::new(&native("/m"))).unwrap();
     assert_eq!(
         (under.tracks, under.albums, under.bytes, under.dirs),
         (4, 2, 650, 3)
@@ -1001,31 +1002,34 @@ fn prune_removes_only_missing_rows_under_root() {
     insert_batch(
         &mut conn,
         &[
-            row("/m/a/1.mp3", "X", "Album", 100),
-            row("/m/a/2.mp3", "X", "Album", 200),
-            row("/m/b/1.mp3", "Y", "Album", 300),
-            row("/n/d/1.mp3", "W", "Other", 400),
+            row(&native("/m/a/1.mp3"), "X", "Album", 100),
+            row(&native("/m/a/2.mp3"), "X", "Album", 200),
+            row(&native("/m/b/1.mp3"), "Y", "Album", 300),
+            row(&native("/n/d/1.mp3"), "W", "Other", 400),
         ],
     )
     .unwrap();
 
     let present = walk_list(["/m/a/1.mp3"]);
-    let removed = prune_missing(&mut conn, Path::new("/m"), &present).unwrap();
+    let removed = prune_missing(&mut conn, Path::new(&native("/m")), &present).unwrap();
     assert_eq!(removed, 2);
 
     let mut paths: Vec<String> = local_files(&conn).unwrap().into_keys().collect();
     paths.sort();
-    assert_eq!(paths, ["/m/a/1.mp3", "/n/d/1.mp3"]);
+    assert_eq!(paths, [native("/m/a/1.mp3"), native("/n/d/1.mp3")]);
 
     let present = walk_list(["/m/a/1.mp3", "/n/d/1.mp3"]);
     assert_eq!(
-        prune_missing(&mut conn, Path::new("/m"), &present).unwrap(),
+        prune_missing(&mut conn, Path::new(&native("/m")), &present).unwrap(),
         0
     );
 }
 
 fn walk_list<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let mut out: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|path| PathBuf::from(native(path)))
+        .collect();
     out.sort_unstable_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
     out
 }
@@ -1040,7 +1044,8 @@ fn prune_search_matches_the_old_set() {
         "/m/a-b.mp3",
         "/m/b.mp3",
         "/m/z/y/x.mp3",
-    ];
+    ]
+    .map(native);
     let mut conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
     let rows: Vec<crate::TrackRow> = paths
@@ -1052,8 +1057,8 @@ fn prune_search_matches_the_old_set() {
 
     let found: Vec<&str> = paths
         .iter()
-        .copied()
-        .filter(|p| *p != "/m/a/b.mp3" && *p != "/m/b.mp3")
+        .map(String::as_str)
+        .filter(|p| *p != native("/m/a/b.mp3") && *p != native("/m/b.mp3"))
         .collect();
 
     let present = walk_list(found.iter().copied());
@@ -1067,7 +1072,7 @@ fn prune_search_matches_the_old_set() {
         );
     }
 
-    let removed = prune_missing(&mut conn, Path::new("/m"), &present).unwrap();
+    let removed = prune_missing(&mut conn, Path::new(&native("/m")), &present).unwrap();
     assert_eq!(removed, 2);
     let mut left: Vec<String> = local_files(&conn).unwrap().into_keys().collect();
     left.sort();
@@ -1083,27 +1088,38 @@ fn remove_subtree_drops_a_file_or_a_whole_folder() {
     insert_batch(
         &mut conn,
         &[
-            row("/m/Artist/Album/1.mp3", "Artist", "Album", 100),
-            row("/m/Artist/Album/2.mp3", "Artist", "Album", 200),
-            row("/m/Artist/Live/1.mp3", "Artist", "Live", 300),
-            row("/m/Artist/Album Two/1.mp3", "Artist", "Album Two", 400),
+            row(&native("/m/Artist/Album/1.mp3"), "Artist", "Album", 100),
+            row(&native("/m/Artist/Album/2.mp3"), "Artist", "Album", 200),
+            row(&native("/m/Artist/Live/1.mp3"), "Artist", "Live", 300),
+            row(
+                &native("/m/Artist/Album Two/1.mp3"),
+                "Artist",
+                "Album Two",
+                400,
+            ),
         ],
     )
     .unwrap();
 
     assert_eq!(
-        remove_subtree(&conn, Path::new("/m/Artist/Album/2.mp3")).unwrap(),
+        remove_subtree(&conn, Path::new(&native("/m/Artist/Album/2.mp3"))).unwrap(),
         1
     );
     assert_eq!(count(&conn).unwrap(), 3);
 
     assert_eq!(
-        remove_subtree(&conn, Path::new("/m/Artist/Album")).unwrap(),
+        remove_subtree(&conn, Path::new(&native("/m/Artist/Album"))).unwrap(),
         1
     );
     let mut paths: Vec<String> = local_files(&conn).unwrap().into_keys().collect();
     paths.sort();
-    assert_eq!(paths, ["/m/Artist/Album Two/1.mp3", "/m/Artist/Live/1.mp3"]);
+    assert_eq!(
+        paths,
+        [
+            native("/m/Artist/Album Two/1.mp3"),
+            native("/m/Artist/Live/1.mp3")
+        ]
+    );
 }
 
 #[test]
@@ -1113,61 +1129,80 @@ fn rename_within_moves_the_subtree_and_keeps_ids() {
     insert_batch(
         &mut conn,
         &[
-            row("/m/Artist/Album/1.mp3", "Artist", "Album", 100),
-            row("/m/Artist/Album/2.mp3", "Artist", "Album", 200),
-            row("/m/Artist/Album Two/1.mp3", "Artist", "Album Two", 400),
+            row(&native("/m/Artist/Album/1.mp3"), "Artist", "Album", 100),
+            row(&native("/m/Artist/Album/2.mp3"), "Artist", "Album", 200),
+            row(
+                &native("/m/Artist/Album Two/1.mp3"),
+                "Artist",
+                "Album Two",
+                400,
+            ),
         ],
     )
     .unwrap();
 
-    let file_id = id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album/1.mp3")
+    let file_id = id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Album/1.mp3"))
         .unwrap()
         .unwrap();
     assert_eq!(
         rename_within(
             &mut conn,
-            Path::new("/m/Artist/Album/1.mp3"),
-            Path::new("/m/Artist/Album/one.mp3"),
+            Path::new(&native("/m/Artist/Album/1.mp3")),
+            Path::new(&native("/m/Artist/Album/one.mp3")),
         )
         .unwrap(),
         1
     );
     assert!(
-        id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album/1.mp3")
+        id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Album/1.mp3"))
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album/one.mp3").unwrap(),
+        id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Album/one.mp3")).unwrap(),
         Some(file_id),
         "a renamed file keeps its id"
     );
 
-    let sibling_id = id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album Two/1.mp3")
-        .unwrap()
-        .unwrap();
-    let two_id = id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album/2.mp3")
+    let sibling_id = id_for_path(
+        &conn,
+        crate::cue::LOCAL,
+        &native("/m/Artist/Album Two/1.mp3"),
+    )
+    .unwrap()
+    .unwrap();
+    let two_id = id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Album/2.mp3"))
         .unwrap()
         .unwrap();
     assert_eq!(
         rename_within(
             &mut conn,
-            Path::new("/m/Artist/Album"),
-            Path::new("/m/Artist/Record")
+            Path::new(&native("/m/Artist/Album")),
+            Path::new(&native("/m/Artist/Record"))
         )
         .unwrap(),
         2
     );
     assert_eq!(
-        id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Record/one.mp3").unwrap(),
+        id_for_path(
+            &conn,
+            crate::cue::LOCAL,
+            &native("/m/Artist/Record/one.mp3")
+        )
+        .unwrap(),
         Some(file_id)
     );
     assert_eq!(
-        id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Record/2.mp3").unwrap(),
+        id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Record/2.mp3")).unwrap(),
         Some(two_id)
     );
     assert_eq!(
-        id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album Two/1.mp3").unwrap(),
+        id_for_path(
+            &conn,
+            crate::cue::LOCAL,
+            &native("/m/Artist/Album Two/1.mp3")
+        )
+        .unwrap(),
         Some(sibling_id),
         "a name-prefix sibling folder is not swept up"
     );
@@ -1180,12 +1215,12 @@ fn a_renamed_folder_keeps_its_ratings_and_added_stamps() {
     insert_batch(
         &mut conn,
         &[
-            row("/m/Artist/Album/1.mp3", "Artist", "Album", 100),
-            row("/m/Artist/Album/2.mp3", "Artist", "Album", 200),
+            row(&native("/m/Artist/Album/1.mp3"), "Artist", "Album", 100),
+            row(&native("/m/Artist/Album/2.mp3"), "Artist", "Album", 200),
         ],
     )
     .unwrap();
-    let one = id_for_path(&conn, crate::cue::LOCAL, "/m/Artist/Album/1.mp3")
+    let one = id_for_path(&conn, crate::cue::LOCAL, &native("/m/Artist/Album/1.mp3"))
         .unwrap()
         .unwrap();
     set_rating(&conn, one, 9).unwrap();
@@ -1197,14 +1232,18 @@ fn a_renamed_folder_keeps_its_ratings_and_added_stamps() {
 
     rename_within(
         &mut conn,
-        Path::new("/m/Artist/Album"),
-        Path::new("/m/Boards/Geogaddi"),
+        Path::new(&native("/m/Artist/Album")),
+        Path::new(&native("/m/Boards/Geogaddi")),
     )
     .unwrap();
 
-    let moved = id_for_path(&conn, crate::cue::LOCAL, "/m/Boards/Geogaddi/1.mp3")
-        .unwrap()
-        .unwrap();
+    let moved = id_for_path(
+        &conn,
+        crate::cue::LOCAL,
+        &native("/m/Boards/Geogaddi/1.mp3"),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(moved, one, "the row is the same row");
     let (rating, stamp): (u8, i64) = conn
         .query_row(
@@ -2111,9 +2150,17 @@ fn a_scan_batch_waits_for_a_held_lock_once_a_measured_gain_exists() {
 
 #[test]
 fn the_busy_poll_gives_up_after_the_promised_wait() {
-    let polls = (BUSY_WAIT.as_millis() as u64 / BUSY_POLL_MS) as i32;
-    assert!(poll_busy(polls - 1));
-    assert!(!poll_busy(polls));
+    let started = std::time::Instant::now();
+    let mut retries = 0;
+    while poll_busy(retries) {
+        retries += 1;
+    }
+
+    let waited = started.elapsed();
+    assert!(
+        waited >= BUSY_WAIT && waited < BUSY_WAIT + BUSY_WAIT / 5,
+        "gave up after {waited:?}"
+    );
 }
 
 #[test]
@@ -2142,10 +2189,10 @@ fn a_write_behind_a_lock_that_never_goes_gives_up_busy() {
 
     // Sleeps never end early, so the poll can't give up before the full wait.
     assert!(is_busy(&err), "{err}");
+    let waited = started.elapsed();
     assert!(
-        started.elapsed() >= BUSY_WAIT,
-        "gave up after {:?}",
-        started.elapsed()
+        waited >= BUSY_WAIT && waited < BUSY_WAIT * 2,
+        "gave up after {waited:?}"
     );
 }
 

@@ -131,7 +131,8 @@ mod mcp_config_tests {
     }
 
     fn beside(dir: &str) -> String {
-        format!("{dir}/rox-mcp{}", std::env::consts::EXE_SUFFIX)
+        let separator = std::path::MAIN_SEPARATOR;
+        format!("{dir}{separator}rox-mcp{}", std::env::consts::EXE_SUFFIX)
     }
 
     #[test]

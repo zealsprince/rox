@@ -807,11 +807,17 @@ mod tests {
     use super::*;
     use rox_library::writer::HOP_SUFFIX;
 
+    /// A test path written with `/`, on this platform's separator. The case-only check reads the
+    /// path as text.
+    fn native(path: &str) -> PathBuf {
+        PathBuf::from(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+    }
+
     fn track(from: &str, sub: u16, root: Option<&str>, values: &[(Field, &str)]) -> Track {
         Track {
-            from: PathBuf::from(from),
+            from: native(from),
             sub,
-            root: root.map(PathBuf::from),
+            root: root.map(native),
             values: Some(
                 values
                     .iter()

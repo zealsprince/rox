@@ -617,6 +617,8 @@ mod tests {
         assert_eq!(folder.rereads(), first);
     }
 
+    // Off unix `own_stamp` can't tell our write from another program's, so the next load reads.
+    #[cfg(unix)]
     #[test]
     fn an_update_leaves_a_snapshot_the_next_load_uses() {
         let _turn = look_turn();

@@ -7158,6 +7158,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "windows-sys 0.61.2",
  "xattr 1.6.1",
 ]
 

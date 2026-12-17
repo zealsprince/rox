@@ -133,13 +133,14 @@ pub fn settle_folders<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TrackRow, store};
+    use crate::{TrackRow, native, store};
+    use std::path::PathBuf;
 
     fn track(path: &str, artist: &str, album_artist: &str, album: &str) -> TrackRow {
         TrackRow {
             remote_url: String::new(),
             remote_live: false,
-            path: path.into(),
+            path: native(path),
             sub: 0,
             cue: None,
             title: "Song".into(),
@@ -171,6 +172,10 @@ mod tests {
             size: 0,
             mtime: 0,
         }
+    }
+
+    fn dir_at(path: &str) -> PathBuf {
+        PathBuf::from(native(path))
     }
 
     fn borrowed(path: &str, artist: &str, album: &str) -> TrackRow {
@@ -267,12 +272,15 @@ mod tests {
 
         assert_eq!(settle_all(&conn).unwrap(), 0);
         let dirs = [
-            Path::new("/m/Weezer/Weezer"),
-            Path::new("/m/Peter Gabriel/Peter Gabriel"),
-            Path::new("/m/Greatest Hits/A"),
-            Path::new("/m/Greatest Hits/B"),
+            dir_at("/m/Weezer/Weezer"),
+            dir_at("/m/Peter Gabriel/Peter Gabriel"),
+            dir_at("/m/Greatest Hits/A"),
+            dir_at("/m/Greatest Hits/B"),
         ];
-        assert_eq!(settle_folders(&mut conn, dirs).unwrap(), 0);
+        assert_eq!(
+            settle_folders(&mut conn, dirs.iter().map(PathBuf::as_path)).unwrap(),
+            0
+        );
         assert_eq!(distinct_albums(&conn), 4);
     }
 
@@ -283,7 +291,10 @@ mod tests {
             borrowed("/m/ost/02.flac", "Miley Cyrus", "The Movie"),
         ]);
 
-        assert_eq!(settle_folders(&mut conn, [Path::new("/m/ost")]).unwrap(), 0);
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/ost").as_path()]).unwrap(),
+            0
+        );
         let stored: Vec<String> = album_artists(&conn).into_iter().map(|r| r.1).collect();
         assert_eq!(stored, ["Disney", "Miley Cyrus"]);
     }
@@ -296,7 +307,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            settle_folders(&mut conn, [Path::new("/m/abba")]).unwrap(),
+            settle_folders(&mut conn, [dir_at("/m/abba").as_path()]).unwrap(),
             0
         );
     }
@@ -324,7 +335,10 @@ mod tests {
             borrowed("/m/a/04.flac", "", "Record"),
         ]);
 
-        assert_eq!(settle_folders(&mut conn, [Path::new("/m/a")]).unwrap(), 0);
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/a").as_path()]).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -338,7 +352,10 @@ mod tests {
             borrowed("/m/mix/01.flac", "Air", "Mix"),
             borrowed("/m/mix/02.flac", "Fair Weather", "Mix"),
         ]);
-        assert_eq!(settle_folders(&mut conn, [Path::new("/m/mix")]).unwrap(), 2);
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/mix").as_path()]).unwrap(),
+            2
+        );
     }
 
     #[test]
@@ -349,7 +366,8 @@ mod tests {
             borrowed("/m/a/03.flac", "Artist A", "Record"),
         ];
         let mut conn = library(&rows);
-        let dir = Path::new("/m/a");
+        let dir = dir_at("/m/a");
+        let dir = dir.as_path();
         assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 3);
 
         store::insert_batch(&mut conn, &[borrowed("/m/a/02.flac", "Artist A", "Record")]).unwrap();
@@ -425,7 +443,10 @@ mod tests {
             borrowed("/m/mix/cd2/02.flac", "Blur", "Mix"),
         ]);
 
-        assert_eq!(settle_folders(&mut conn, [Path::new("/m/mix")]).unwrap(), 0);
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/mix").as_path()]).unwrap(),
+            0
+        );
         assert_eq!(settle_all(&conn).unwrap(), 2);
     }
 }

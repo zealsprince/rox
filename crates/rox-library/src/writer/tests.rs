@@ -1435,7 +1435,6 @@ fn an_edit_through_a_symlink_lands_on_its_target_and_keeps_the_link() {
     assert!(!tmp_path(&link).exists() && !tmp_path(&target).exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hard_linked_file_is_refused_and_both_names_keep_their_bytes() {
     let tmp = tempfile::tempdir().unwrap();

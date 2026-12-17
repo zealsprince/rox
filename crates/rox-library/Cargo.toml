@@ -92,6 +92,10 @@ tempfile = "3"
 name = "scale"
 harness = false
 
+# The tag writer asks a file how many hard links it has. Already in the lockfile.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [target.'cfg(unix)'.dev-dependencies]
 # Setting an attribute on a test file, to see the writer carry it over. Already in the lockfile.
 xattr = "1.6"

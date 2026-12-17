@@ -99,6 +99,7 @@ fn status(field: &str) -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(unix)]
 fn cpu_secs() -> f64 {
     // SAFETY: getrusage fills the one struct passed, owned by this frame.
     let usage = unsafe {
@@ -109,6 +110,12 @@ fn cpu_secs() -> f64 {
     let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
 
     secs(usage.ru_utime) + secs(usage.ru_stime)
+}
+
+/// Windows has no getrusage and no /proc, so `play` reports 0 for both there.
+#[cfg(not(unix))]
+fn cpu_secs() -> f64 {
+    0.0
 }
 
 fn play(mode: ReadAhead, secs: u64, files: Vec<PathBuf>) {

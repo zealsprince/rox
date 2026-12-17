@@ -2038,8 +2038,16 @@ impl Render for PresetBrowser {
 mod tests {
     use super::*;
 
+    /// A test path written with `/`, on this platform's separator.
+    fn native(path: &str) -> String {
+        path.replace('/', std::path::MAIN_SEPARATOR_STR)
+    }
+
     fn preset_paths(paths: &[&str]) -> Vec<PathBuf> {
-        paths.iter().map(PathBuf::from).collect()
+        paths
+            .iter()
+            .map(|path| PathBuf::from(native(path)))
+            .collect()
     }
 
     fn folder_rows(rows: &[PresetRow]) -> Vec<(String, u32, usize, bool)> {
@@ -2087,7 +2095,7 @@ mod tests {
         assert_eq!(listed.matched, 3);
         assert_eq!(listed.shown, 0);
 
-        let open: HashSet<String> = ["/packs/cream".to_string()].into_iter().collect();
+        let open: HashSet<String> = [native("/packs/cream")].into_iter().collect();
         let listed = tree.rows("", &open, None, PRESET_ROWS);
         assert_eq!(
             folder_rows(&listed.rows),
@@ -2212,18 +2220,18 @@ mod tests {
             "/packs/cream/Fractal/Deep/Aderrasi.milk",
             "/packs/cream/Waveform/Rovastar.milk",
         ]));
-        let mut chain = tree.ancestors("/packs/cream/Fractal/Deep");
+        let mut chain = tree.ancestors(&native("/packs/cream/Fractal/Deep"));
         chain.sort();
         assert_eq!(
             chain,
             vec![
-                "/packs/cream".to_string(),
-                "/packs/cream/Fractal".to_string(),
-                "/packs/cream/Fractal/Deep".to_string(),
+                native("/packs/cream"),
+                native("/packs/cream/Fractal"),
+                native("/packs/cream/Fractal/Deep"),
             ]
         );
 
-        assert!(tree.ancestors("/packs/creamy").is_empty());
+        assert!(tree.ancestors(&native("/packs/creamy")).is_empty());
     }
 
     #[test]
@@ -2243,7 +2251,7 @@ mod tests {
         );
         assert!(presets.is_empty());
 
-        let (folders, presets) = tree.contents(Some("/packs/cream/Fractal"));
+        let (folders, presets) = tree.contents(Some(&native("/packs/cream/Fractal")));
         assert_eq!(
             folders
                 .iter()
@@ -2259,7 +2267,7 @@ mod tests {
             vec!["Geiss"]
         );
 
-        let (folders, presets) = tree.contents(Some("/packs/nowhere"));
+        let (folders, presets) = tree.contents(Some(&native("/packs/nowhere")));
         assert!(folders.is_empty() && presets.is_empty());
     }
 

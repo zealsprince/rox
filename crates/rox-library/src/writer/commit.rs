@@ -349,7 +349,7 @@ pub(super) fn writable(path: &Path) -> Result<(), WriteError> {
     }
 }
 
-/// How many names the file has. Windows can't tell through std, so it reads as one there.
+/// How many names the file has.
 fn hard_links(path: &Path) -> u64 {
     #[cfg(unix)]
     {
@@ -359,7 +359,29 @@ fn hard_links(path: &Path) -> u64 {
         fs::metadata(path).map_or(1, |meta| if meta.is_file() { meta.nlink() } else { 1 })
     }
 
-    #[cfg(not(unix))]
+    // std's count of links is unstable on Windows, so the handle is asked. A folder doesn't
+    // open without backup semantics, so it reads as one.
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+
+        let Ok(file) = fs::File::open(path) else {
+            return 1;
+        };
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+
+        // SAFETY: the handle is open for the length of the call and `info` is a plain struct
+        // the call fills.
+        match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } {
+            0 => 1,
+            _ => u64::from(info.nNumberOfLinks),
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         1

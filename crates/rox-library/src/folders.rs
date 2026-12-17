@@ -123,9 +123,10 @@ pub fn sum_counts(node: &mut Node, by_path: &HashMap<&str, (u32, u32)>) -> (u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native;
 
     fn folders(paths: &[&str]) -> Vec<String> {
-        paths.iter().map(|p| p.to_string()).collect()
+        paths.iter().map(|p| native(p)).collect()
     }
 
     #[test]
@@ -139,14 +140,14 @@ mod tests {
         assert_eq!(roots.len(), 1);
         let top = &roots[0];
         assert_eq!(top.label, "Music");
-        assert_eq!(top.path, "/mnt/Zeal/Music");
+        assert_eq!(top.path, native("/mnt/Zeal/Music"));
         let labels: Vec<&str> = top.children.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["Air - Moon Safari", "Apocalyptica - Cult"]);
         let cult = &top.children[1];
         assert_eq!(cult.children.len(), 2);
         assert_eq!(
             cult.children[0].path,
-            "/mnt/Zeal/Music/Apocalyptica - Cult/CD1"
+            native("/mnt/Zeal/Music/Apocalyptica - Cult/CD1")
         );
     }
 
@@ -178,7 +179,7 @@ mod tests {
     fn tracks_stop_the_collapse() {
         let roots = build_roots(&folders(["/a/b", "/a/b/c"].as_ref()));
         assert_eq!(roots.len(), 1);
-        assert_eq!(roots[0].path, "/a/b");
+        assert_eq!(roots[0].path, native("/a/b"));
         assert_eq!(roots[0].children.len(), 1);
     }
 
@@ -193,20 +194,28 @@ mod tests {
             "/srv/Vinyl/Z2",
         ]));
         let labels: Vec<&str> = roots.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels, ["/home/a/Music", "/mnt/media/Music", "Vinyl"]);
+        assert_eq!(
+            labels,
+            [
+                native("/home/a/Music"),
+                native("/mnt/media/Music"),
+                "Vinyl".into()
+            ]
+        );
     }
 
     #[test]
     fn counts_aggregate_subtrees() {
         let mut roots = build_roots(&folders(&["/m/Air", "/m/Air/Moon Safari", "/m/Empty"]));
+        let (air, safari) = (native("/m/Air"), native("/m/Air/Moon Safari"));
         let by_path: HashMap<&str, (u32, u32)> =
-            [("/m/Air", (2, 2)), ("/m/Air/Moon Safari", (10, 0))]
+            [(air.as_str(), (2, 2)), (safari.as_str(), (10, 0))]
                 .into_iter()
                 .collect();
         for root in &mut roots {
             sum_counts(root, &by_path);
         }
-        assert_eq!(roots[0].path, "/m");
+        assert_eq!(roots[0].path, native("/m"));
         assert_eq!(roots[0].total, 12);
         assert_eq!(roots[0].matched, 2);
         let air = &roots[0].children[0];

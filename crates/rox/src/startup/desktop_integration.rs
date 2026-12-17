@@ -290,7 +290,8 @@ mod tests {
         install_in(&layout).unwrap();
 
         let entry = std::fs::read_to_string(layout.entry()).unwrap();
-        let exec = format!("\"{}\"", layout.appimage.display());
+        let escaped = layout.appimage.display().to_string().replace('\\', "\\\\");
+        let exec = format!("\"{escaped}\"");
         assert!(entry.contains(&format!("Exec={exec} %U\n")), "{entry}");
         assert!(
             entry.contains(&format!("Exec={exec} --enqueue %U\n")),

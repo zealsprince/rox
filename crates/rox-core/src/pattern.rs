@@ -299,7 +299,13 @@ mod tests {
         parse::<Word>(pattern)
             .unwrap()
             .render(&values)
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| slashed(&p))
+    }
+
+    /// The rendered folders joined with `/` whatever this platform's separator.
+    fn slashed(path: &std::path::Path) -> String {
+        let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
     }
 
     fn render_line(pattern: &str, values: &[(Word, &str)]) -> String {

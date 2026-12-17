@@ -3947,6 +3947,21 @@ mod tests {
     use rox_library::rusqlite;
     use rox_library::{playlists, store};
 
+    /// A rooted test path as this platform writes one, and the file URI for it.
+    fn absolute(path: &str) -> String {
+        match cfg!(windows) {
+            true => format!("C:{}", path.replace('/', "\\")),
+            false => path.to_owned(),
+        }
+    }
+
+    fn uri(path: &str) -> String {
+        match cfg!(windows) {
+            true => format!("file:///C:{path}"),
+            false => format!("file://{path}"),
+        }
+    }
+
     #[test]
     fn the_coverage_counts_match_the_librarys_own_reads() {
         use rox_library::rusqlite::params;
@@ -4337,15 +4352,19 @@ mod tests {
         let mut conn = store::open(&dir.join("library.db")).unwrap();
         store::init_schema(&conn).unwrap();
 
-        let one = dir.join("Album/1.mp3");
-        let two = dir.join("Album/2.mp3");
+        let one = dir.join("Album").join("1.mp3");
+        let two = dir.join("Album").join("2.mp3");
         std::fs::write(&one, b"not audio").unwrap();
         std::fs::write(&two, b"not audio").unwrap();
-        std::fs::write(dir.join("Album/cover.jpg"), b"jpeg").unwrap();
+        std::fs::write(dir.join("Album").join("cover.jpg"), b"jpeg").unwrap();
         let mut touched = Touched::default();
         watch_sync(
             &mut conn,
-            vec![one.clone(), two.clone(), dir.join("Album/cover.jpg")],
+            vec![
+                one.clone(),
+                two.clone(),
+                dir.join("Album").join("cover.jpg"),
+            ],
             Vec::new(),
             &roots,
             &Exclusions::default(),
@@ -4361,7 +4380,7 @@ mod tests {
         let one_id = store::id_for_path(&conn, rox_library::cue::LOCAL, one.to_str().unwrap())
             .unwrap()
             .unwrap();
-        let renamed = dir.join("Album/renamed.mp3");
+        let renamed = dir.join("Album").join("renamed.mp3");
         std::fs::rename(&one, &renamed).unwrap();
         let mut touched = Touched::default();
         let s = watch_sync(
@@ -4541,15 +4560,15 @@ mod tests {
 
         let mut conn = rox_library::rusqlite::Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
-        let image = "/m/Album/disc.flac";
+        let image = &absolute("/m/Album/disc.flac");
         store::insert_batch(
             &mut conn,
             &[
                 cue_row(image, 1, 0, Some(180_000)),
                 cue_row(image, 2, 180_000, Some(400_000)),
                 cue_row(image, 3, 400_000, None),
-                plain_row("/m/Album/loose.mp3"),
-                plain_row("/m/Album/track#2"),
+                plain_row(&absolute("/m/Album/loose.mp3")),
+                plain_row(&absolute("/m/Album/track#2")),
             ],
         )
         .unwrap();
@@ -4565,8 +4584,8 @@ mod tests {
                 path: PathBuf::from(image),
                 sub: 3,
             },
-            TrackKey::from(PathBuf::from("/m/Album/loose.mp3")),
-            TrackKey::from(PathBuf::from("/m/Album/track#2")),
+            TrackKey::from(PathBuf::from(absolute("/m/Album/loose.mp3"))),
+            TrackKey::from(PathBuf::from(absolute("/m/Album/track#2"))),
         ];
         let rows: Vec<ExportTrack> = keys
             .iter()
@@ -4578,12 +4597,12 @@ mod tests {
             })
             .collect();
         let document = m3u::to_m3u8(&rows);
-        assert!(document.contains("/m/Album/disc.flac#1"));
-        assert!(document.contains("/m/Album/disc.flac#3"));
+        assert!(document.contains(&absolute("/m/Album/disc.flac#1")));
+        assert!(document.contains(&absolute("/m/Album/disc.flac#3")));
 
         let read: Vec<i64> = m3u::parse(&document)
             .iter()
-            .filter_map(|entry| resolve_m3u_entry(&conn, Path::new("/m/Album"), entry))
+            .filter_map(|entry| resolve_m3u_entry(&conn, Path::new(&absolute("/m/Album")), entry))
             .collect();
         let want: Vec<i64> = keys
             .iter()
@@ -4598,13 +4617,17 @@ mod tests {
         assert_ne!(read[0], read[1]);
 
         assert_eq!(
-            resolve_m3u_entry(&conn, Path::new("/m/Album"), "disc.flac#2"),
+            resolve_m3u_entry(&conn, Path::new(&absolute("/m/Album")), "disc.flac#2"),
             store::queue_meta_for_key(&conn, rox_library::cue::LOCAL, image, 2)
                 .unwrap()
                 .id,
         );
         assert_eq!(
-            resolve_m3u_entry(&conn, Path::new("/m/Album"), "/m/gone.flac"),
+            resolve_m3u_entry(
+                &conn,
+                Path::new(&absolute("/m/Album")),
+                &absolute("/m/gone.flac")
+            ),
             None
         );
     }
@@ -4618,13 +4641,13 @@ mod tests {
 
         let mut conn = rox_library::rusqlite::Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
-        let image = "/m/Album/disc one.flac";
+        let image = &absolute("/m/Album/disc one.flac");
         store::insert_batch(
             &mut conn,
             &[
                 cue_row(image, 1, 0, Some(180_000)),
                 cue_row(image, 2, 180_000, Some(400_000)),
-                plain_row("/m/Album/loose.mp3"),
+                plain_row(&absolute("/m/Album/loose.mp3")),
             ],
         )
         .unwrap();
@@ -4640,7 +4663,7 @@ mod tests {
                 path: PathBuf::from(image),
                 sub: 1,
             },
-            TrackKey::from(PathBuf::from("/m/Album/loose.mp3")),
+            TrackKey::from(PathBuf::from(absolute("/m/Album/loose.mp3"))),
         ];
         let rows: Vec<ExportTrack> = keys
             .iter()
@@ -4653,13 +4676,16 @@ mod tests {
             .collect();
         let document = xspf::to_xspf(&rows);
         assert!(
-            document.contains("<location>file:///m/Album/disc%20one.flac#2</location>"),
+            document.contains(&format!(
+                "<location>{}</location>",
+                uri("/m/Album/disc%20one.flac#2")
+            )),
             "{document}"
         );
 
         let read: Vec<i64> = xspf::parse(&document)
             .iter()
-            .filter_map(|entry| resolve_m3u_entry(&conn, Path::new("/m/Album"), entry))
+            .filter_map(|entry| resolve_m3u_entry(&conn, Path::new(&absolute("/m/Album")), entry))
             .collect();
         let want: Vec<i64> = keys
             .iter()

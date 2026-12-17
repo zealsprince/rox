@@ -1,5 +1,5 @@
 use super::*;
-use crate::{TrackRow, listens};
+use crate::{TrackRow, listens, native};
 
 fn row(path: &str, album: &str, disc_no: u16, track_no: u16) -> TrackRow {
     TrackRow {
@@ -1526,16 +1526,16 @@ fn folder_filter_scopes_subtree() {
     store::insert_batch(
         &mut conn,
         &[
-            track("/music/Air/1.mp3", "One", "A", 2000),
-            track("/music/Air/Moon Safari/2.mp3", "Two", "A", 1998),
-            track("/music/Airborne/3.mp3", "Three", "B", 2001),
+            track(&native("/music/Air/1.mp3"), "One", "A", 2000),
+            track(&native("/music/Air/Moon Safari/2.mp3"), "Two", "A", 1998),
+            track(&native("/music/Airborne/3.mp3"), "Three", "B", 2001),
         ],
     )
     .unwrap();
     let p = Projection::load_serial(&conn, false).unwrap();
 
     let mut filter = FilterSet::default();
-    filter.toggle(FilterField::Folder, "/music/Air");
+    filter.toggle(FilterField::Folder, &native("/music/Air"));
     let mask = p.filter_mask(&filter).unwrap();
     let hits: Vec<String> = (0..p.len())
         .filter(|&i| mask[i])
@@ -1555,8 +1555,12 @@ fn folder_filter_scopes_subtree() {
         path,
         source: "local",
     };
-    assert!(filter.matches(&fields("/music/Air/Moon Safari/2.mp3"), false));
-    assert!(!filter.matches(&fields("/music/Airborne/3.mp3"), false));
+    let (inside, beside) = (
+        native("/music/Air/Moon Safari/2.mp3"),
+        native("/music/Airborne/3.mp3"),
+    );
+    assert!(filter.matches(&fields(&inside), false));
+    assert!(!filter.matches(&fields(&beside), false));
 }
 
 #[test]

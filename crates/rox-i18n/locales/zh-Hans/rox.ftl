@@ -5634,7 +5634,7 @@ addons-kind-plugin = 插件
 addons-kind-object = 对象
 addons-loading = 正在加载附加组件
 addons-unreachable = 连不上附加组件
-addons-saved-copy = 连不上附加组件，所以这是上次保存的副本
+addons-saved-copy = 连不上附加组件。这是上次保存的列表。
 addons-retry = 重试
 addons-empty = 这里还什么都没有
 addons-none = 附加组件中没有与“{ $text }”匹配的内容
@@ -5647,9 +5647,9 @@ addons-update = 更新
 addons-update-available = 有可用更新
 addons-cancel = 取消
 addons-downloading = { $done } / { $total }
-addons-busy = 正在先安装 { $name }
+addons-busy = { $name } 仍在安装
 addons-install-failed = 无法安装：{ $reason }
-addons-installed-quiet = 已安装并保存。没有打开的 rox 窗口可以展示它。
+addons-installed-quiet = 已安装。打开一个 rox 窗口即可使用。
 addons-record-loading = 正在加载详情
 addons-record-failed = 无法加载详情：{ $reason }
 addons-version = 版本
@@ -5796,14 +5796,10 @@ addons-tier-network-folders = 在沙盒中，使用网络和你的文件夹
 addons-tier-unconfined = 以你的权限运行
 addons-tier-unknown = 没说明是否在沙盒中
 addons-tier-here = 在这里以你的权限运行
-addons-runs = 这个附加组件服务器所列的运行方式
-addons-runs-card = 在你打开它之前，它的卡片会列出它在这台电脑上能得到什么。
-addons-runs-unknown = 附加组件没有说明它是否在沙盒中运行，所以 rox 把它和以你的权限运行的放在一起。
-addons-hosts = { $count ->
-   *[other] 它列出的 { $count } 个主机：{ $hosts }
-}
+addons-runs-unknown = 列表没有说明它是否在沙盒中运行。它可能以你的权限运行。
+addons-hosts = 连接到 { $hosts }
 addons-hosts-more = { $hosts }，另有 { $more } 个
-addons-no-sandbox-here = rox 在这个系统上没有沙盒，所以这些在这里都以你的权限运行。
+addons-no-sandbox-here = rox 在这个系统上没有沙盒。这些会以你的权限运行。
 addons-source = 来源
 addons-sandboxed-only = 仅限沙盒内
 addons-compatible = 可在这台电脑上运行
@@ -5812,13 +5808,13 @@ addons-hidden = { $count ->
    *[other] 筛选隐藏了 { $count } 个
 }
 addons-rows-tip = 宽松或紧凑的行
-addons-no-build-why = 无法在这台电脑（{ $platform }）上运行。适用于 { $platforms }。
-addons-no-build-none = 无法在这台电脑（{ $platform }）上运行。
+addons-no-build-why = 没有适用于 { $platform } 的版本。适用于 { $platforms }。
+addons-no-build-none = 没有适用于 { $platform } 的版本。
 addons-update-wider-mark = 要求更多
 addons-update-wider = 这个更新比你现有的版本要求更多：
 addons-wider-hosts = 比你现有的版本更多的主机
-addons-update-changed = 这个更新改变了它的运行方式，但没有触及新的内容。你现有的版本：{ $was }
-addons-update-uncompared = rox 无法把这个更新和你现有的版本作比较。它会得到什么，见它的卡片。
+addons-update-changed = 这个更新改变了它的运行方式，没有要求新的权限。你现有的版本：{ $was }
+addons-update-uncompared = rox 无法判断这个更新是否比你现有的版本要求更多。
 need-missing = { $kind ->
     [renderer] 渲染器 { $name } 未安装
    *[plugin] 插件 { $name } 未安装

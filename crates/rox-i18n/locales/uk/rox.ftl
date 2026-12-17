@@ -5938,7 +5938,7 @@ addons-kind-plugin = Плагін
 addons-kind-object = Об'єкт
 addons-loading = Завантажуємо додатки
 addons-unreachable = Не вдалося дістатися сервера додатків
-addons-saved-copy = Не вдалося дістатися сервера додатків, тож це копія, збережена минулого разу
+addons-saved-copy = Не вдалося дістатися сервера додатків. Це останній збережений список.
 addons-retry = Повторити
 addons-empty = Тут поки нічого немає
 addons-none = У додатках нічого не знайдено за запитом «{ $text }»
@@ -5951,9 +5951,9 @@ addons-update = Оновити
 addons-update-available = Доступне оновлення
 addons-cancel = Скасувати
 addons-downloading = { $done } з { $total }
-addons-busy = Спершу встановлюється { $name }
+addons-busy = { $name } ще встановлюється
 addons-install-failed = Не вдалося встановити: { $reason }
-addons-installed-quiet = Встановлено й збережено. Немає відкритого вікна rox, де це можна запропонувати.
+addons-installed-quiet = Встановлено. Відкрийте вікно rox, щоб користуватися.
 addons-record-loading = Завантажуємо подробиці
 addons-record-failed = Не вдалося завантажити подробиці: { $reason }
 addons-version = Версія
@@ -6107,17 +6107,10 @@ addons-tier-network-folders = У пісочниці, користується м
 addons-tier-unconfined = Працює з вашими правами
 addons-tier-unknown = Не повідомляє, чи він у пісочниці
 addons-tier-here = Тут працює з вашими правами
-addons-runs = Як він працює, за цим сервером додатків
-addons-runs-card = Що він отримає на цьому комп'ютері, перелічено в його картці, перш ніж ви його ввімкнете.
-addons-runs-unknown = Додатки не повідомляють, чи працює він у пісочниці, тому rox показує його разом із тими, що працюють з вашими правами.
-addons-hosts = { $count ->
-    [one] Він називає { $count } хост: { $hosts }
-    [few] Він називає { $count } хости: { $hosts }
-    [many] Він називає { $count } хостів: { $hosts }
-   *[other] Він називає { $count } хоста: { $hosts }
-}
+addons-runs-unknown = В описі не вказано, чи працює він у пісочниці. Він може працювати з вашими правами.
+addons-hosts = Підключається до { $hosts }
 addons-hosts-more = { $hosts } і ще { $more }
-addons-no-sandbox-here = У rox немає пісочниці на цій системі, тож тут усі вони працюють з вашими правами.
+addons-no-sandbox-here = У rox немає пісочниці на цій системі. Вони працюють з вашими правами.
 addons-source = Джерело
 addons-sandboxed-only = Лише в пісочниці
 addons-compatible = Працює на цьому комп'ютері
@@ -6129,13 +6122,13 @@ addons-hidden = { $count ->
    *[other] Фільтри приховують { $count } пакета
 }
 addons-rows-tip = Просторі або компактні рядки
-addons-no-build-why = На цьому комп'ютері, { $platform }, не працює. Працює на { $platforms }.
-addons-no-build-none = На цьому комп'ютері, { $platform }, не працює.
+addons-no-build-why = Немає збірки для { $platform }. Працює на { $platforms }.
+addons-no-build-none = Немає збірки для { $platform }.
 addons-update-wider-mark = Просить більше
 addons-update-wider = Це оновлення просить більше, ніж ваша версія:
 addons-wider-hosts = Більше хостів, ніж у вашої версії
 addons-update-changed = Це оновлення змінює те, як він працює, але не отримує доступу ні до чого нового. Ваша версія: { $was }
-addons-update-uncompared = rox не може порівняти це оновлення з вашою версією. Що воно отримає, перелічено в його картці.
+addons-update-uncompared = rox не може визначити, чи потребує це оновлення більше, ніж ваша версія.
 need-missing = { $kind ->
     [renderer] Рендерер { $name } не встановлено
    *[plugin] Плагін { $name } не встановлено

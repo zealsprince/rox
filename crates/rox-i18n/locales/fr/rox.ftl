@@ -5928,7 +5928,7 @@ addons-kind-plugin = Plugin
 addons-kind-object = Objet
 addons-loading = Chargement des modules complémentaires
 addons-unreachable = Les modules complémentaires sont injoignables
-addons-saved-copy = Les modules complémentaires sont injoignables, voici donc la copie enregistrée la dernière fois
+addons-saved-copy = Les modules complémentaires sont injoignables. Voici la dernière liste enregistrée.
 addons-retry = Réessayer
 addons-empty = Rien ici pour l'instant
 addons-none = Rien dans les modules complémentaires ne correspond à « { $text } »
@@ -5941,9 +5941,9 @@ addons-update = Mettre à jour
 addons-update-available = Mise à jour disponible
 addons-cancel = Annuler
 addons-downloading = { $done } sur { $total }
-addons-busy = { $name } s'installe d'abord
+addons-busy = { $name } est encore en cours d'installation
 addons-install-failed = Installation impossible : { $reason }
-addons-installed-quiet = Installé et rangé. Aucune fenêtre rox n'est ouverte pour le proposer.
+addons-installed-quiet = Installé. Ouvrez une fenêtre rox pour l'utiliser.
 addons-record-loading = Chargement des détails
 addons-record-failed = Impossible de charger les détails : { $reason }
 addons-version = Version
@@ -6094,15 +6094,10 @@ addons-tier-network-folders = Dans un bac à sable, utilise le réseau et vos do
 addons-tier-unconfined = S'exécute avec vos droits
 addons-tier-unknown = Ne dit pas s'il est dans un bac à sable
 addons-tier-here = S'exécute ici avec vos droits
-addons-runs = Comment il s'exécute, d'après ce serveur de modules complémentaires
-addons-runs-card = Sa carte liste ce qu'il obtient sur cet ordinateur avant que vous l'activiez.
-addons-runs-unknown = Les modules complémentaires ne disent pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
-addons-hosts = { $count ->
-    [one] L'hôte qu'il nomme : { $hosts }
-   *[other] Les { $count } hôtes qu'il nomme : { $hosts }
-}
+addons-runs-unknown = Sa fiche ne dit pas s'il est dans un bac à sable. Il peut s'exécuter avec vos droits.
+addons-hosts = Se connecte à { $hosts }
 addons-hosts-more = { $hosts } et { $more } de plus
-addons-no-sandbox-here = rox n'a pas de bac à sable sur ce système, donc ici tous s'exécutent avec vos droits.
+addons-no-sandbox-here = rox n'a pas de bac à sable sur ce système. Ceux-ci s'exécutent avec vos droits.
 addons-source = Source
 addons-sandboxed-only = En bac à sable seulement
 addons-compatible = Fonctionne sur cet ordinateur
@@ -6112,13 +6107,13 @@ addons-hidden = { $count ->
    *[other] Les filtres en masquent { $count }
 }
 addons-rows-tip = Lignes aérées ou compactes
-addons-no-build-why = Il ne fonctionne pas sur cet ordinateur, { $platform }. Il fonctionne sur { $platforms }.
-addons-no-build-none = Il ne fonctionne pas sur cet ordinateur, { $platform }.
+addons-no-build-why = Pas de version pour { $platform }. Il fonctionne sur { $platforms }.
+addons-no-build-none = Pas de version pour { $platform }.
 addons-update-wider-mark = Demande plus
 addons-update-wider = Cette mise à jour demande plus que la version que vous avez :
 addons-wider-hosts = Plus d'hôtes que la version que vous avez
-addons-update-changed = Cette mise à jour change sa façon de s'exécuter, sans rien atteindre de nouveau. La version que vous avez : { $was }
-addons-update-uncompared = rox ne peut pas comparer cette mise à jour avec la version que vous avez. Sa carte liste ce qu'il obtient.
+addons-update-changed = Cette mise à jour change sa façon de s'exécuter. Elle ne demande rien de nouveau. La version que vous avez : { $was }
+addons-update-uncompared = rox ne peut pas savoir si cette mise à jour demande plus que la version que vous avez.
 need-missing = { $kind ->
     [renderer] Le moteur de rendu { $name } n'est pas installé
    *[plugin] Le plugin { $name } n'est pas installé

@@ -176,7 +176,7 @@ fn ask_rows(asks: &wire::Asks) -> Vec<(&'static str, SharedString, SharedString)
                     )
                     .to_string();
                 }
-                rox_i18n::t!("addons-hosts", count = count, hosts = hosts)
+                rox_i18n::t!("addons-hosts", hosts = hosts)
             }
         };
         rows.push((
@@ -345,26 +345,7 @@ pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
             );
     }
 
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
-            .pt(tokens::SPACE_XS)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("addons-runs")),
-            )
-            .child(block)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_faint())
-                    .child(rox_i18n::t!("addons-runs-card")),
-            ),
-    )
+    Some(block)
 }
 
 pub(super) fn moved_block(moved: Moved) -> Div {

@@ -5955,7 +5955,7 @@ addons-kind-plugin = Plugin
 addons-kind-object = Object
 addons-loading = Loading add-ons
 addons-unreachable = Couldn't reach Add-ons
-addons-saved-copy = Couldn't reach Add-ons, so this is the copy saved last time
+addons-saved-copy = Couldn't reach Add-ons. This is the last saved list.
 addons-retry = Retry
 addons-empty = Nothing here yet
 addons-none = Nothing in Add-ons matches "{ $text }"
@@ -5968,9 +5968,9 @@ addons-update = Update
 addons-update-available = Update available
 addons-cancel = Cancel
 addons-downloading = { $done } of { $total }
-addons-busy = { $name } is installing first
+addons-busy = { $name } is still installing
 addons-install-failed = Couldn't install: { $reason }
-addons-installed-quiet = Installed and stored. No rox window is open to offer it in.
+addons-installed-quiet = Installed. Open a rox window to use it.
 addons-record-loading = Loading the details
 addons-record-failed = Couldn't load the details: { $reason }
 addons-version = Version
@@ -5996,7 +5996,7 @@ addons-why-too-large = the answer from Add-ons is larger than rox accepts
 addons-why-wrong-size = the download wasn't the size Add-ons lists
 addons-why-wrong-checksum = the download didn't match the checksum Add-ons lists
 addons-why-cancelled = the install was cancelled
-addons-why-unreadable = the answer from Add-ons doesn't read ({ $detail })
+addons-why-unreadable = the answer from Add-ons couldn't be read ({ $detail })
 addons-why-no-index = Add-ons hasn't loaded yet
 addons-why-no-package = there's no package called { $id } in Add-ons
 addons-why-too-new = it needs rox v{ $version } or newer
@@ -6123,31 +6123,26 @@ addons-tier-network-folders = Sandboxed, uses the network and your folders
 addons-tier-unconfined = Runs with your permissions
 addons-tier-unknown = Doesn't say whether it's sandboxed
 addons-tier-here = Runs with your permissions here
-addons-runs = How it runs, as this Add-ons server lists it
-addons-runs-card = Its card lists what it gets on this computer before you switch it on.
-addons-runs-unknown = Add-ons doesn't say whether it runs in the sandbox, so rox lists it with the ones that run with your permissions.
-addons-hosts = { $count ->
-    [one] The host it names: { $hosts }
-   *[other] The { $count } hosts it names: { $hosts }
-}
+addons-runs-unknown = Its listing doesn't say whether it's sandboxed. It may run with your permissions.
+addons-hosts = Connects to { $hosts }
 addons-hosts-more = { $hosts } and { $more } more
-addons-no-sandbox-here = rox has no sandbox on this system, so these all run with your permissions here.
+addons-no-sandbox-here = rox has no sandbox on this system. These run with your permissions.
 addons-source = Source
 addons-sandboxed-only = Sandboxed only
 addons-compatible = Runs on this computer
-addons-filtered = Nothing here gets past the filters
+addons-filtered = The filters hide everything here
 addons-hidden = { $count ->
     [one] The filters hide one
    *[other] The filters hide { $count }
 }
 addons-rows-tip = Cozy or compact rows
-addons-no-build-why = It doesn't run on this computer, { $platform }. It runs on { $platforms }.
-addons-no-build-none = It doesn't run on this computer, { $platform }.
+addons-no-build-why = No build for { $platform }. It runs on { $platforms }.
+addons-no-build-none = No build for { $platform }.
 addons-update-wider-mark = Asks for more
 addons-update-wider = This update asks for more than the version you have:
 addons-wider-hosts = More hosts than the version you have
-addons-update-changed = This update changes how it runs, and reaches nothing new. The version you have: { $was }
-addons-update-uncompared = rox can't compare this update with the version you have. Its card lists what it gets.
+addons-update-changed = This update changes how it runs. It doesn't ask for anything new. The version you have: { $was }
+addons-update-uncompared = rox can't tell whether this update asks for more than the version you have.
 need-missing = { $kind ->
     [renderer] The renderer { $name } isn't installed
    *[plugin] The plugin { $name } isn't installed

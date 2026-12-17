@@ -5858,7 +5858,7 @@ addons-kind-plugin = Plugin
 addons-kind-object = Objeto
 addons-loading = Carregando os complementos
 addons-unreachable = Não foi possível alcançar os complementos
-addons-saved-copy = Não foi possível alcançar os complementos, então esta é a cópia salva da última vez
+addons-saved-copy = Não foi possível alcançar os complementos. Esta é a última lista salva.
 addons-retry = Tentar de novo
 addons-empty = Nada aqui ainda
 addons-none = Nada nos complementos corresponde a "{ $text }"
@@ -5871,9 +5871,9 @@ addons-update = Atualizar
 addons-update-available = Atualização disponível
 addons-cancel = Cancelar
 addons-downloading = { $done } de { $total }
-addons-busy = { $name } está sendo instalado antes
+addons-busy = { $name } ainda está sendo instalado
 addons-install-failed = Não foi possível instalar: { $reason }
-addons-installed-quiet = Instalado e guardado. Nenhuma janela do rox está aberta para oferecê-lo.
+addons-installed-quiet = Instalado. Abra uma janela do rox para usá-lo.
 addons-record-loading = Carregando os detalhes
 addons-record-failed = Não foi possível carregar os detalhes: { $reason }
 addons-version = Versão
@@ -6024,15 +6024,10 @@ addons-tier-network-folders = Numa sandbox, usa a rede e as suas pastas
 addons-tier-unconfined = Roda com as suas permissões
 addons-tier-unknown = Não diz se está numa sandbox
 addons-tier-here = Aqui roda com as suas permissões
-addons-runs = Como roda, segundo este servidor de complementos
-addons-runs-card = O cartão dele lista o que ele recebe neste computador antes de você ativá-lo.
-addons-runs-unknown = Os complementos não dizem se ele roda na sandbox, então o rox o lista junto com os que rodam com as suas permissões.
-addons-hosts = { $count ->
-    [one] O host que ele cita: { $hosts }
-   *[other] Os { $count } hosts que ele cita: { $hosts }
-}
+addons-runs-unknown = A ficha dele não diz se ele roda numa sandbox. Ele pode rodar com as suas permissões.
+addons-hosts = Conecta-se a { $hosts }
 addons-hosts-more = { $hosts } e mais { $more }
-addons-no-sandbox-here = O rox não tem sandbox neste sistema, então aqui todos rodam com as suas permissões.
+addons-no-sandbox-here = O rox não tem sandbox neste sistema. Estes rodam com as suas permissões.
 addons-source = Origem
 addons-sandboxed-only = Só em sandbox
 addons-compatible = Funciona neste computador
@@ -6042,13 +6037,13 @@ addons-hidden = { $count ->
    *[other] Os filtros ocultam { $count }
 }
 addons-rows-tip = Linhas espaçosas ou compactas
-addons-no-build-why = Ele não funciona neste computador, { $platform }. Funciona em { $platforms }.
-addons-no-build-none = Ele não funciona neste computador, { $platform }.
+addons-no-build-why = Sem versão para { $platform }. Funciona em { $platforms }.
+addons-no-build-none = Sem versão para { $platform }.
 addons-update-wider-mark = Pede mais
 addons-update-wider = Esta atualização pede mais que a versão que você tem:
 addons-wider-hosts = Mais hosts que a versão que você tem
-addons-update-changed = Esta atualização muda como ele roda, e não alcança nada novo. A versão que você tem: { $was }
-addons-update-uncompared = O rox não consegue comparar esta atualização com a versão que você tem. O cartão dela lista o que ela recebe.
+addons-update-changed = Esta atualização muda como ele roda. Não pede nada novo. A versão que você tem: { $was }
+addons-update-uncompared = O rox não consegue saber se esta atualização pede mais do que a versão que você tem.
 need-missing = { $kind ->
     [renderer] O renderizador { $name } não está instalado
    *[plugin] O plugin { $name } não está instalado

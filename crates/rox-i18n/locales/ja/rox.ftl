@@ -5635,7 +5635,7 @@ addons-kind-plugin = プラグイン
 addons-kind-object = オブジェクト
 addons-loading = アドオンを読み込み中
 addons-unreachable = アドオンに接続できませんでした
-addons-saved-copy = アドオンに接続できなかったため、前回保存したコピーを表示しています
+addons-saved-copy = アドオンに接続できませんでした。前回保存した一覧を表示しています。
 addons-retry = 再試行
 addons-empty = まだ何もありません
 addons-none = アドオンに「{ $text }」に一致するものはありません
@@ -5648,9 +5648,9 @@ addons-update = 更新
 addons-update-available = 更新あり
 addons-cancel = キャンセル
 addons-downloading = { $done } / { $total }
-addons-busy = 先に { $name } をインストールしています
+addons-busy = { $name } をインストールしています
 addons-install-failed = インストールできませんでした: { $reason }
-addons-installed-quiet = インストールして保存しました。提示できる rox のウィンドウが開いていません。
+addons-installed-quiet = インストールしました。使うには rox のウィンドウを開いてください。
 addons-record-loading = 詳細を読み込み中
 addons-record-failed = 詳細を読み込めませんでした: { $reason }
 addons-version = バージョン
@@ -5797,14 +5797,10 @@ addons-tier-network-folders = サンドボックス内、ネットワークと�
 addons-tier-unconfined = あなたの権限で動く
 addons-tier-unknown = サンドボックス内かどうか書かれていません
 addons-tier-here = ここではあなたの権限で動く
-addons-runs = このアドオンのサーバーに載っている動き方
-addons-runs-card = このコンピューターで何を受け取るかは、オンにする前にカードに出ます。
-addons-runs-unknown = アドオンにはサンドボックスで動くかどうか書かれていないため、rox はあなたの権限で動くものと一緒に並べています。
-addons-hosts = { $count ->
-   *[other] 名前を挙げているホスト { $count } 件: { $hosts }
-}
+addons-runs-unknown = サンドボックスで動くかどうかの記載がありません。あなたの権限で動く可能性があります。
+addons-hosts = 接続先: { $hosts }
 addons-hosts-more = { $hosts }、ほか { $more } 件
-addons-no-sandbox-here = このシステムでは rox にサンドボックスがないため、ここではすべてあなたの権限で動きます。
+addons-no-sandbox-here = このシステムでは rox にサンドボックスがありません。これらはあなたの権限で動きます。
 addons-source = ソース
 addons-sandboxed-only = サンドボックス内のみ
 addons-compatible = このコンピューターで動くもの
@@ -5813,13 +5809,13 @@ addons-hidden = { $count ->
    *[other] フィルターで { $count } 件を隠しています
 }
 addons-rows-tip = 行をゆったり、またはコンパクトに
-addons-no-build-why = このコンピューター ({ $platform }) では動きません。対応しているのは { $platforms } です。
-addons-no-build-none = このコンピューター ({ $platform }) では動きません。
+addons-no-build-why = { $platform } には対応していません。対応しているのは { $platforms } です。
+addons-no-build-none = { $platform } には対応していません。
 addons-update-wider-mark = 求めるものが増える
 addons-update-wider = この更新は、今あるバージョンより多くを求めます:
 addons-wider-hosts = 今あるバージョンより多いホスト
-addons-update-changed = この更新で動き方は変わりますが、新たに届くものはありません。今あるバージョン: { $was }
-addons-update-uncompared = rox はこの更新を今あるバージョンと比べられません。何を受け取るかはカードに出ます。
+addons-update-changed = この更新で動き方が変わります。新しい権限は求めません。今あるバージョン: { $was }
+addons-update-uncompared = この更新が今あるバージョンより多くの権限を求めるかどうか、rox には判断できません。
 need-missing = { $kind ->
     [renderer] レンダラー { $name } はインストールされていません
    *[plugin] プラグイン { $name } はインストールされていません

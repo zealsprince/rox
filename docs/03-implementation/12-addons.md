@@ -58,7 +58,8 @@ in the user's language (`store`, `rox/src/addons.rs`; `why`,
 `file` is a plain path under `<origin>/v1/`, or an https link to a plain host with no query,
 fragment or credentials (`file_host`). A path is fetched with no redirect followed. A link
 may take five, each https with no credentials (`hop`, `rox-net/src/download.rs`). Both are
-held to `bytes` and `sha256`. The details name a linked file's host beside its size.
+held to `bytes` and `sha256`. The details name a linked file's host
+beside its size, under Install.
 
 `requires` lists what a package uses, each as `<kind>/<id>` of a kind Add-ons lists, and an
 entry naming anything else is dropped. A package's record is `packages/<kind>/<id>.json`
@@ -140,7 +141,7 @@ the Updates tab hold nothing back.
 
 | Where | What it does |
 |---|---|
-| Renderers, Plugins | What is sandboxed and runs on this computer. Two switches beside the tabs, Sandboxed only and Runs on this computer, are on at every open (`Shows`). Off, what each held back lists after the rest. A line under the list counts the matches they hide |
+| All, Renderers, Plugins | What is sandboxed and runs on this computer, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. Two switches beside the tabs, Sandboxed only and Runs on this computer, are on at every open (`Shows`). Off, what each held back lists after the rest. A line under the list counts the matches they hide |
 | A link or Find in Add-ons | The entry it names lists and opens whatever the switches say, with its tier on the card |
 | The Add-ons Needs row | Names the tier beside Install when the need isn't sandboxed |
 | Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |

@@ -50,7 +50,10 @@ fn search_matches_name_author_summary_and_tags() {
 #[test]
 fn the_updates_tab_hides_when_there_are_none() {
     assert!(!tabs(0).contains(&Tab::Updates));
-    assert_eq!(tabs(0), vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins]);
+    assert_eq!(
+        tabs(0),
+        vec![Tab::All, Tab::Workspaces, Tab::Renderers, Tab::Plugins]
+    );
     assert_eq!(tabs(2).last(), Some(&Tab::Updates));
 
     let tones = entry(&summary("tones", "plugin", serde_json::json!({})));
@@ -390,6 +393,22 @@ fn the_default_view_lists_what_is_sandboxed_and_runs_here() {
 }
 
 #[test]
+fn all_lists_every_kind_by_name_behind_the_same_filters() {
+    let mut listing = mixed();
+    listing
+        .entries
+        .push(entry(&summary("Opal", "workspace", serde_json::json!({}))));
+
+    let shown = view(&listing, Tab::All, "", Shows::default(), None);
+    assert_eq!(ids(&listing, &shown), vec!["Opal", "radio", "tones"]);
+    assert_eq!(shown.hidden, 4);
+
+    let all = view(&listing, Tab::All, "", EVERYTHING, None);
+    assert_eq!(all.hits.len(), listing.entries.len());
+    assert_eq!(all.hidden, 0);
+}
+
+#[test]
 fn a_search_counts_only_the_matches_the_filters_hide() {
     let listing = mixed();
 
@@ -595,4 +614,30 @@ fn an_entry_names_the_host_its_file_is_linked_on() {
         file("https://forge.example/someone/bars/bars.roxr").as_deref(),
         Some("forge.example")
     );
+}
+
+#[test]
+fn pictures_fill_every_line() {
+    let wide = |count| vec![16. / 9.; count];
+    let tall_first = |count| {
+        let mut shapes = wide(count);
+        shapes[0] = 0.6;
+        shapes
+    };
+
+    assert_eq!(picture_lines(&[]), Vec::<usize>::new());
+    assert_eq!(picture_lines(&wide(1)), vec![1]);
+    assert_eq!(picture_lines(&wide(2)), vec![2]);
+    assert_eq!(picture_lines(&wide(3)), vec![1, 2]);
+    assert_eq!(picture_lines(&wide(6)), vec![1, 3, 2]);
+    assert_eq!(picture_lines(&tall_first(3)), vec![3]);
+    assert_eq!(picture_lines(&tall_first(5)), vec![2, 3]);
+
+    for count in 1..20 {
+        assert_eq!(picture_lines(&wide(count)).iter().sum::<usize>(), count);
+        assert_eq!(
+            picture_lines(&tall_first(count)).iter().sum::<usize>(),
+            count
+        );
+    }
 }

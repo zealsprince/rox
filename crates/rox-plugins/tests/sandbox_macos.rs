@@ -33,6 +33,17 @@ printf '#!/bin/sh\necho hello\n' > "$ROX_CACHE_DIR/made.sh"
 /bin/chmod +x "$ROX_CACHE_DIR/made.sh"
 t run_cache "$ROX_CACHE_DIR/made.sh"
 
+t write_xcrun /usr/bin/touch "$USER_TEMP/xcrun_db-rox-probe-$ROX_PID"
+t read_xcrun /bin/cat "$USER_TEMP/xcrun_db"
+echo "probe xcrun_db $xcrun_db"
+
+t list_brew /bin/ls "$BREW"
+t list_brew_etc /bin/ls "$BREW/etc"
+t list_brew_var /bin/ls "$BREW/var"
+t list_brew_bin /bin/ls "$BREW/bin"
+t list_usr_local /bin/ls /usr/local
+t list_usr /bin/ls /usr
+
 echo "probe done"
 "#;
 
@@ -44,6 +55,22 @@ struct Scene {
     granted: PathBuf,
     outside: PathBuf,
     listener: std::net::TcpListener,
+    user_temp: PathBuf,
+}
+
+/// One of the per-user folders macOS keeps under `/var/folders`.
+fn user_dir(name: &str) -> PathBuf {
+    let out = Command::new("/usr/bin/getconf").arg(name).output().unwrap();
+    let path = String::from_utf8(out.stdout).unwrap();
+
+    Path::new(path.trim()).canonicalize().unwrap()
+}
+
+fn homebrew() -> Option<PathBuf> {
+    ["/opt/homebrew", "/usr/local"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|prefix| prefix.join("etc").is_dir() && prefix.join("var").is_dir())
 }
 
 impl Scene {
@@ -78,6 +105,7 @@ impl Scene {
             granted,
             outside,
             listener: std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            user_temp: user_dir("DARWIN_USER_TEMP_DIR"),
             root,
         }
     }
@@ -90,6 +118,11 @@ impl Scene {
             .env("OUTSIDE", &self.outside)
             .env("GRANTED", &self.granted)
             .env("SECOND", &self.data)
+            .env("USER_TEMP", &self.user_temp)
+            .env(
+                "BREW",
+                homebrew().unwrap_or_else(|| self.outside.join("no-homebrew")),
+            )
             .env(
                 "PORT",
                 self.listener.local_addr().unwrap().port().to_string(),
@@ -124,7 +157,7 @@ impl Scene {
 
         out.lines()
             .filter_map(|line| {
-                let mut words = line.split(' ');
+                let mut words = line.splitn(3, ' ');
                 (words.next()? == "probe").then_some(())?;
                 Some((words.next()?.to_string(), words.next()?.to_string()))
             })
@@ -326,5 +359,131 @@ fn a_store_program_gets_its_closure_and_never_the_store() {
         assert!(grant.starts_with("/nix/store"), "{grant:?}");
         assert_ne!(grant, Path::new("/nix/store"));
         assert_eq!(grant.components().count(), 4, "one store path: {grant:?}");
+    }
+}
+
+#[test]
+fn xcruns_shared_cache_is_out_of_reach_and_the_shims_still_run() {
+    if !sandbox_here() {
+        return;
+    }
+
+    let scene = Scene::new("xcrun");
+    // With no developer tools a shim asks the user to install them, so it's only run where the
+    // tools are.
+    let shim = Path::new("/usr/bin/python3");
+    let tools = std::fs::read_link("/var/db/xcode_select_link")
+        .is_ok_and(|dir| dir.join("usr/bin/python3").is_file());
+    let interpreter = match tools {
+        true => sandbox::interpreter_install(shim, &scene.package, None, None),
+        false => Vec::new(),
+    };
+
+    let shared = scene.user_temp.join("xcrun_db");
+    let before = std::fs::read(&shared).ok();
+
+    let profile = Profile::renderer(&scene.package, &interpreter, &scene.cache, &[], false);
+    let report = scene.run(&profile);
+
+    assert_eq!(said(&report, "write_xcrun"), "refused", "{report:?}");
+    assert_eq!(said(&report, "read_xcrun"), "refused", "{report:?}");
+    assert_eq!(
+        said(&report, "xcrun_db"),
+        scene.cache.join("xcrun_db").to_string_lossy()
+    );
+
+    if !tools {
+        eprintln!("skipping the shim: no developer tools here");
+        return;
+    }
+
+    let mut command = Command::new(shim);
+    command.args(["-c", "print('ran')"]);
+    let (mut process, pipes) = process::spawn_confined(
+        "renderer",
+        "seatbelt-probe",
+        command,
+        &scene.package,
+        Extra::None,
+        &profile,
+    )
+    .unwrap();
+
+    let mut out = String::new();
+    let mut stdout = pipes.stdout;
+    stdout.read_to_string(&mut out).unwrap();
+    process.wait_for(Duration::from_secs(20));
+
+    assert!(out.contains("ran"), "{out}");
+    assert!(
+        scene.cache.join("xcrun_db").is_file(),
+        "xcrun kept its cache in the package's own folder"
+    );
+    assert_eq!(std::fs::read(&shared).ok(), before, "the shared cache");
+}
+
+#[test]
+fn a_homebrew_prefix_gives_programs_and_never_its_etc_or_var() {
+    if !sandbox_here() {
+        return;
+    }
+    let Some(prefix) = homebrew() else {
+        eprintln!("skipping: no Homebrew prefix with etc and var here");
+        return;
+    };
+
+    let scene = Scene::new("homebrew");
+    let profile = Profile::renderer(&scene.package, &[], &scene.cache, &[], true);
+    let report = scene.run(&profile);
+
+    for refused in [
+        "list_brew",
+        "list_brew_etc",
+        "list_brew_var",
+        "list_usr_local",
+        "list_usr",
+    ] {
+        assert_eq!(said(&report, refused), "refused", "{refused}: {report:?}");
+    }
+    assert_eq!(said(&report, "list_brew_bin"), "ok", "{report:?}");
+
+    // Homebrew's Python finds its certificates under etc, and that one file is readable with
+    // the network.
+    let python = prefix.join("bin/python3");
+    if !python.is_file() {
+        eprintln!("skipping Homebrew's Python: it isn't installed");
+        return;
+    }
+
+    let script = "import ssl; file = ssl.get_default_verify_paths().cafile; open(file).read(64); ssl.create_default_context(); print('ran', file)";
+    let run = |network: bool| {
+        let mut command = Command::new(&python);
+        command.args(["-c", script]);
+        let profile = Profile::renderer(&scene.package, &[], &scene.cache, &[], network);
+        let (mut process, pipes) = process::spawn_confined(
+            "renderer",
+            "seatbelt-probe",
+            command,
+            &scene.package,
+            Extra::None,
+            &profile,
+        )
+        .unwrap();
+
+        let mut out = String::new();
+        let mut stdout = pipes.stdout;
+        stdout.read_to_string(&mut out).unwrap();
+        process.wait_for(Duration::from_secs(20));
+
+        out
+    };
+
+    let out = run(true);
+    assert!(out.contains("ran"), "{out}");
+    if out.contains("/etc/") {
+        assert!(
+            !run(false).contains("ran"),
+            "its etc file without the network"
+        );
     }
 }

@@ -14,15 +14,49 @@ use super::{Gaps, Support, Unavailable, grantable};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// Where software is installed for every user. None of it is the user's own files.
+/// Where software is installed for every user. A Homebrew prefix is never granted whole: its
+/// `etc` and `var` hold the user's service configs and data, a database's files among them.
 const SYSTEM_RUN: &[&str] = &[
-    "/usr",
+    "/usr/bin",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/sbin",
+    "/usr/share",
     "/bin",
     "/sbin",
-    "/opt/homebrew",
     "/Library/Frameworks",
     "/Library/Developer/CommandLineTools",
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/opt/homebrew/lib",
+    "/opt/homebrew/libexec",
+    "/opt/homebrew/opt",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/Frameworks",
+    "/opt/homebrew/share",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "/usr/local/lib",
+    "/usr/local/libexec",
+    "/usr/local/opt",
+    "/usr/local/Cellar",
+    "/usr/local/Frameworks",
+    "/usr/local/share",
 ];
+
+/// The certificates and settings Homebrew's OpenSSL reads, the only files under a prefix's `etc`
+/// a package is given. They go with the network.
+const HOMEBREW_TLS: &[&str] = &[
+    "/opt/homebrew/etc/ca-certificates/cert.pem",
+    "/opt/homebrew/etc/openssl@3/cert.pem",
+    "/opt/homebrew/etc/openssl@3/openssl.cnf",
+    "/usr/local/etc/ca-certificates/cert.pem",
+    "/usr/local/etc/openssl@3/cert.pem",
+    "/usr/local/etc/openssl@3/openssl.cnf",
+];
+
+/// Where xcrun keeps its cache of tool paths, when set. The name is lowercase.
+const XCRUN_DB: &str = "xcrun_db";
 
 /// The Nix store as a whole is never granted. On a Home Manager machine the user's dotfiles are
 /// links into it, so a rule for the store would read `~/.zshrc` and `~/.gitconfig` through them.
@@ -149,7 +183,10 @@ impl Profile {
             .env("XDG_DATA_HOME", cache.join("data"))
             .env("XDG_STATE_HOME", cache.join("state"))
             .env("TMPDIR", &tmp)
-            .env("DENO_DIR", cache.join("cache/deno"));
+            .env("DENO_DIR", cache.join("cache/deno"))
+            // The shared cache in the user's temp folder is what every `/usr/bin` shim outside
+            // the sandbox trusts for where `git` and `python3` are. A package never writes it.
+            .env(XCRUN_DB, cache.join("xcrun_db"));
 
         for name in ["TEMP", "TMP", "XDG_RUNTIME_DIR"] {
             command.env_remove(name);
@@ -220,6 +257,14 @@ impl Profile {
 
         if self.network {
             text.push_str(NETWORK);
+            text.push_str(&format!(
+                "(allow file-read*\n  {})\n",
+                HOMEBREW_TLS
+                    .iter()
+                    .map(|file| format!("(literal \"{file}\")"))
+                    .collect::<Vec<_>>()
+                    .join("\n  ")
+            ));
 
             if let Some(file) = certificates {
                 let name = format!("CERTIFICATES{}", params.len());
@@ -339,10 +384,9 @@ const NETWORK: &str = r#"(system-network)
   (global-name "com.apple.trustd.agent"))
 "#;
 
-/// What the `/usr/bin` shims need to find the developer tools: xcrun's cache in the user's temp
-/// folder and whether the Xcode licence was agreed to.
-const DEVELOPER: &str = r#"(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))
-(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))
+/// What the `/usr/bin` shims need to find the developer tools: whether the Xcode licence was
+/// agreed to. xcrun's cache is moved into the package's own folder by `xcrun_db`.
+const DEVELOPER: &str = r#"(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))
 (allow user-preference-read (preference-domain "com.apple.dt.Xcode"))
 "#;
 
@@ -740,6 +784,50 @@ mod tests {
                 .iter()
                 .any(|(name, path)| name.starts_with("METAL") && path.ends_with("com.apple.metal"))
         );
+    }
+
+    #[test]
+    fn no_homebrew_prefix_or_usr_is_granted_whole() {
+        let mut profile = renderer();
+        profile.network = true;
+        let (text, _) = profile.text(None);
+
+        for whole in ["/usr", "/usr/local", "/opt/homebrew"] {
+            assert!(!text.contains(&format!("(subpath \"{whole}\")")), "{whole}");
+        }
+        for folder in ["etc", "var"] {
+            for prefix in ["/opt/homebrew", "/usr/local"] {
+                assert!(
+                    !text.contains(&format!("(subpath \"{prefix}/{folder}")),
+                    "{prefix}/{folder}"
+                );
+            }
+        }
+        assert!(text.contains("(literal \"/opt/homebrew/etc/openssl@3/cert.pem\")"));
+    }
+
+    #[test]
+    fn xcruns_shared_cache_is_never_named() {
+        let mut profile = renderer();
+        if let Some(dir) = developer_dir() {
+            profile.run.push(dir);
+        }
+        let (text, _) = profile.text(None);
+        assert!(!text.contains("xcrun_db"));
+
+        let mut command = Command::new("/usr/bin/true");
+        let cache = std::env::temp_dir().join(format!("rox-xcrun-{}", std::process::id()));
+        profile.cache = cache.clone();
+        profile.write = vec![cache.clone()];
+        profile.graphics = false;
+        profile.environment(&mut command).unwrap();
+
+        let moved = command
+            .get_envs()
+            .find(|(name, _)| *name == XCRUN_DB)
+            .and_then(|(_, value)| value.map(PathBuf::from));
+        assert_eq!(moved, Some(cache.join("xcrun_db")));
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     #[test]

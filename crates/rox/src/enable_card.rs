@@ -556,7 +556,10 @@ impl EnableCard {
                     .map(|path| path.display().to_string())
                     .collect();
 
-                let key = match self.manifest.programs.is_empty() {
+                // A program of the package's own has no interpreter: what it's given outside
+                // the system's folders are the libraries it was built against.
+                let script = matches!(self.manifest.entry, Entry::Script(_));
+                let key = match script && self.manifest.programs.is_empty() {
                     true => "settings-plugins-card-ask-interpreter",
                     false => "settings-plugins-card-ask-programs",
                 };

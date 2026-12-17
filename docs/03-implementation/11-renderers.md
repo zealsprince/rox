@@ -2098,10 +2098,10 @@ finds out it's confined when an open, a socket or an exec fails with `EPERM`.
 
 | | On macOS |
 |---|---|
-| Runs and reads | Its package, `/usr`, `/bin`, `/sbin`, `/opt/homebrew`, `/Library/Frameworks` and the command line tools |
+| Runs and reads | Its package, `/bin`, `/sbin`, `/Library/Frameworks`, the command line tools, the `bin`, `lib`, `libexec`, `sbin` and `share` of `/usr`, and under `/opt/homebrew` and `/usr/local` their `bin`, `sbin`, `lib`, `libexec`, `opt`, `Cellar`, `Frameworks` and `share`. A Homebrew prefix's `etc` and `var` stay out of reach |
 | An interpreter from the Nix store | Its own store path and each one that path needs, as Nix records them. The store as a whole is never readable: on a Home Manager machine the user's dotfiles are links into it |
 | A native program in the package linked against the Nix store | The `lib` folder of each store path its libraries need, read from the program's load commands, and nothing else of those paths |
-| A `/usr/bin` shim such as `python3` | The developer tools it finds its program in |
+| A `/usr/bin` shim such as `python3` | The developer tools it finds its program in. xcrun's shared cache of tool paths is out of reach, and `xcrun_db` points it at one in the cache folder |
 | Writes | Its cache folder, which is its `HOME` and holds its `TMPDIR`. Nothing written there runs or is mapped as code |
 | The GPU | Metal, and the two folders macOS keeps the user's compiled shaders in. Without them every start compiles its pipelines again |
 | `access.network` | Any computer, and listening on this machine alone |

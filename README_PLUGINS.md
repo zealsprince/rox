@@ -444,7 +444,7 @@ line within a few seconds, which skips the Microsoft Store's placeholder and rul
 out a `python` that's actually Python 2. The `py` launcher is asked which Python it
 would run, and rox starts that Python directly, checked the same way. `node` tries `node` with no version check.
 Any other name is looked up as written, with Windows' executable extensions tried
-after the bare name. The path has to be a plain relative path to a file in the
+before the bare name, so a launcher can ship as `bin/run` and `bin/run.cmd`. The path has to be a plain relative path to a file in the
 folder.
 
 The plugin starts with a short list of rox's environment variables and nothing else:
@@ -1469,10 +1469,27 @@ config restarts the plugin.
 On Linux and macOS the plugin leads its own process group, and stopping it kills the
 whole group, so programs it started go with it. A child that moves itself to another
 group escapes, as it would from a shell. On Windows the plugin starts with no console
-window and goes into a job object, and stopping it ends everything in the job. A
-grandchild started in the instant between the spawn and the job assignment can escape.
+window, in a job object that everything it starts joins, and stopping it ends
+everything in the job.
 
 ## Platforms
+
+The wire, the methods and the limits are the same on Linux, macOS and Windows. These
+differ:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| The sandbox | holds the plugin to what its card lists | none: the plugin has your permissions | none: the plugin has your permissions |
+| A host it doesn't list under `network` | can't be reached | can be reached | can be reached |
+| `HOME` | a folder of the plugin's own | yours | yours, as `USERPROFILE` |
+| `python3` is looked up as | `python3`, then `python` | the same as Linux | `py -3`, then `python3`, then `python` |
+| A launcher in `bin/` | a script with its executable bit | the same as Linux | a `.cmd` or an `.exe`, found ahead of a file with no ending |
+| A path in a message | `/home/you/Music` | `/Users/you/Music` | `C:\\Users\\you\\Music` in JSON, with a drive letter |
+
+Since only Linux holds a plugin to its asks, one that reaches a computer or a folder it
+never listed works on macOS and Windows and fails on Linux. Test it on Linux before you
+share it. Build paths with your language's path functions, and take `data_dir` and the
+paths rox sends as they come.
 
 The Flatpak build runs plugins inside rox's own sandbox, which can't see programs on
 the host. The Flatpak runtime includes Python 3, so a script plugin that only needs

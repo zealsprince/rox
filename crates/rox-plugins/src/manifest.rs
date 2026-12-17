@@ -926,9 +926,8 @@ pub fn program_found(program: &str, plugin_dir: &Path) -> bool {
     find_program(program, Some(plugin_dir)).is_some()
 }
 
-/// The Windows `py` launcher runs Python as a child of its own. A handle rox duplicates into the
-/// launcher never reaches that child, so rox asks the launcher which Python it would run and
-/// starts that one instead, for plugins and renderers alike.
+/// The Windows `py` launcher runs Python as a child of its own. rox asks it which Python it would
+/// run and starts that one, so the interpreter that's probed is the one that runs.
 const LAUNCHER: &str = "py";
 
 fn interpreter(
@@ -1148,29 +1147,39 @@ fn on_path(program: &str, path_var: &OsStr) -> Option<PathBuf> {
         false => Vec::new(),
     };
 
-    for dir in std::env::split_paths(path_var) {
-        let bare = dir.join(program);
-        if bare.is_file() {
-            return Some(bare);
-        }
+    std::env::split_paths(path_var)
+        .flat_map(|dir| names_tried(program, &exts).map(move |name| dir.join(name)))
+        .find(|path| path.is_file())
+}
 
-        for ext in &exts {
-            let mut name = OsString::from(program);
-            name.push(ext);
+/// The endings come first: Windows can't run a file without one, and a package made for every
+/// system ships its launcher as `run` for the others and `run.cmd` for Windows.
+fn names_tried(program: &str, exts: &[OsString]) -> impl Iterator<Item = OsString> {
+    let with = exts.iter().map(move |ext| {
+        let mut name = OsString::from(program);
+        name.push(ext);
+        name
+    });
 
-            let with = dir.join(name);
-            if with.is_file() {
-                return Some(with);
-            }
-        }
-    }
-
-    None
+    with.chain([OsString::from(program)])
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_launcher_is_tried_before_the_script_of_the_same_name() {
+        let exts = [".EXE".into(), ".CMD".into()];
+
+        assert_eq!(
+            names_tried("run", &exts).collect::<Vec<_>>(),
+            ["run.EXE", "run.CMD", "run"]
+        );
+        assert_eq!(names_tried("run", &[]).collect::<Vec<_>>(), ["run"]);
+    }
 
     struct Scratch(PathBuf);
 
@@ -1194,7 +1203,7 @@ mod tests {
         }
 
         fn file(&self, rel: &str) -> PathBuf {
-            let path = self.0.join(rel);
+            let path = self.0.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "x").unwrap();
 

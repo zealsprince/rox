@@ -1,5 +1,3 @@
-//! On Windows a grandchild spawned before the job assignment escapes; the contract accepts that.
-
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -12,6 +10,11 @@ use crate::sandbox;
 /// Without it every plugin start pops a console window.
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The job and the lent handles have to be in place before the program can start one of its own,
+/// since a child joins its parent's job and inherits its handles only as it's created.
+#[cfg(windows)]
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 const STDERR_LINE: usize = 4096;
 
@@ -139,7 +142,7 @@ fn start(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
 
     let lent = extra.lent();
@@ -234,6 +237,14 @@ fn start(
     }
     #[cfg(unix)]
     let handles = Vec::new();
+
+    #[cfg(windows)]
+    if let Err(e) = job::resume(&child) {
+        drop(job);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("could not start: {e}"));
+    }
 
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -546,7 +557,7 @@ impl Drop for Process {
 
 #[cfg(windows)]
 mod job {
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::Child;
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -593,7 +604,54 @@ mod job {
         }
     }
 
-    /// Nothing is inheritable: the copy lands in that one process.
+    /// Runs a child started suspended. The standard library keeps the main thread's handle to
+    /// itself, so the thread is found by its process.
+    pub fn resume(child: &Child) -> Result<(), String> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+        };
+
+        let failed = || std::io::Error::last_os_error().to_string();
+
+        // SAFETY: the snapshot and the thread handle are owned here and closed once, and `entry`
+        // carries the size the calls check.
+        unsafe {
+            let threads = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if threads == INVALID_HANDLE_VALUE {
+                return Err(failed());
+            }
+            let threads = OwnedHandle::from_raw_handle(threads.cast());
+
+            let mut entry: THREADENTRY32 = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+
+            let mut more = Thread32First(threads.as_raw_handle() as HANDLE, &mut entry);
+            while more != 0 && entry.th32OwnerProcessID != child.id() {
+                more = Thread32Next(threads.as_raw_handle() as HANDLE, &mut entry);
+            }
+            if more == 0 {
+                return Err("its thread wasn't found".into());
+            }
+
+            let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+            if thread.is_null() {
+                return Err(failed());
+            }
+            let thread = OwnedHandle::from_raw_handle(thread.cast());
+
+            match ResumeThread(thread.as_raw_handle() as HANDLE) {
+                u32::MAX => Err(failed()),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    /// Inheritable, as a lent fd is on Unix: a launcher, a `.cmd` or a venv's `python.exe` runs the
+    /// real program as a child, which finds the block at the same value.
     pub fn lend(child: &Child, lent: super::Lent) -> Result<u64, String> {
         use windows_sys::Win32::Foundation::DuplicateHandle;
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -609,7 +667,7 @@ mod job {
                 child.as_raw_handle() as HANDLE,
                 &mut copy,
                 lent.access,
-                0,
+                1,
                 0,
             )
         };
@@ -626,6 +684,86 @@ mod job {
             unsafe {
                 CloseHandle(self.0);
             }
+        }
+    }
+}
+
+/// Run on Windows by hand: CI builds and tests on Linux.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use std::io::Write;
+    use std::os::windows::io::{AsHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READWRITE,
+    };
+
+    use super::*;
+
+    const BYTES: usize = 4096;
+
+    fn section() -> OwnedHandle {
+        // SAFETY: no file and no name, and the handle is owned from here.
+        unsafe {
+            let section = CreateFileMappingW(
+                windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE,
+                0,
+                BYTES as u32,
+                std::ptr::null(),
+            );
+            assert!(!section.is_null(), "{}", io::Error::last_os_error());
+
+            OwnedHandle::from_raw_handle(section.cast())
+        }
+    }
+
+    /// The far end of the test below, run as a process of its own.
+    #[test]
+    #[ignore]
+    fn maps_the_handle_on_stdin() {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        let handle = line.trim().parse::<usize>().unwrap();
+
+        // SAFETY: a map of a value that isn't a section here fails and returns null.
+        let view = unsafe { MapViewOfFile(handle as _, FILE_MAP_READ, 0, 0, BYTES) };
+        println!("mapped: {}", !view.Value.is_null());
+    }
+
+    #[test]
+    fn a_program_a_wrapper_starts_can_map_what_was_lent() {
+        let section = section();
+        let dir = tempfile::tempdir().unwrap();
+        let test = std::env::current_exe().unwrap();
+
+        for wrapped in [false, true] {
+            let mut command = match wrapped {
+                true => Command::new("cmd.exe"),
+                false => Command::new(&test),
+            };
+            if wrapped {
+                command.arg("/C").arg(&test);
+            }
+            command.args([
+                "--exact",
+                "process::windows_tests::maps_the_handle_on_stdin",
+                "--ignored",
+                "--nocapture",
+            ]);
+
+            let lent = Lent {
+                handle: section.as_handle(),
+                access: FILE_MAP_READ,
+            };
+            let (process, mut pipes) =
+                spawn_with("test", "wrapped", command, dir.path(), Extra::Handle(lent)).unwrap();
+            writeln!(pipes.stdin, "{}", process.handle().unwrap()).unwrap();
+
+            let mut said = String::new();
+            pipes.stdout.read_to_string(&mut said).unwrap();
+            assert!(said.contains("mapped: true"), "wrapped {wrapped}: {said}");
         }
     }
 }

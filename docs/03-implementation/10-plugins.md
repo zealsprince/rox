@@ -262,13 +262,13 @@ A native entry names a binary per platform, keyed `<os>-<arch>` from Rust's own 
 
 A script entry runs `<interpreter> <args> <path>`. `python3` tries the `py -3` launcher first
 on Windows, then `python3`, then `python`; `node` tries `node`; any other name is looked
-up on PATH as written, trying Windows' executable extensions after the bare name
+up on PATH as written, with Windows' executable extensions tried before the bare name
 (`aliases` and `on_path`, `manifest.rs`). rox doesn't start the program through `py`:
 it runs `py -3 -c` to print `sys.executable`, takes the answer only as an absolute path
 to a file outside the plugin's folder, probes that Python with `--version`, and starts
 it directly. A launcher that names nothing usable is passed over for the next name
 (`usable` and `launched_python`, `manifest.rs`). The launcher runs Python as its own
-child process, and the handles a renderer is lent reach only the process rox starts. The entry path is resolved
+child process, and the Python rox probed is the one it starts. The entry path is resolved
 inside the plugin folder and has to be a plain relative path to a file that exists
 (`inside`, `manifest.rs`).
 
@@ -1059,10 +1059,10 @@ Per OS:
   2 is marked to close at exec, so nothing rox holds open, its database and sockets
   included, reaches it (`inherit_pipes_only`, `process.rs`).
 - Windows: the plugin starts with `CREATE_NO_WINDOW`, so no console window opens, and
-  goes into a job object with kill-on-close right after spawn. Closing the job's handle
-  ends everything in it. A grandchild started between the spawn and the assignment can
-  escape the job; that window is accepted. If the job can't be created the plugin still
-  runs, with a warning in the log.
+  suspended, so it's in a job object with kill-on-close before it runs (`Job::adopt` and
+  `resume`, `process.rs`). Whatever it starts is in the job with it, and closing the job's
+  handle ends everything in it. If the job can't be created the plugin still runs, with a
+  warning in the log.
 
 ## The sandbox
 

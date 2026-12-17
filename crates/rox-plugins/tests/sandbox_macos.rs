@@ -684,3 +684,186 @@ fn a_host_list_is_held_by_the_proxy_on_one_port() {
 
     proxy.stop();
 }
+
+const ARCHIVE: &str = "internet-archive";
+
+/// The Internet Archive example behind its host list, started by the plugin host as rox starts
+/// it. `list` swaps the hosts its manifest names.
+fn archive_host(
+    tmp: &Path,
+    list: Option<&[&str]>,
+    net: std::sync::Arc<dyn rox_plugins::proxy::Net>,
+) -> Option<rox_plugins::Host> {
+    use rox_plugins::{HostConfig, Kind, manifest};
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/plugins")
+        .join(ARCHIVE);
+    let dir = tmp.join(ARCHIVE);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["archive.py", "icon.svg"] {
+        std::fs::copy(source.join(name), dir.join(name)).unwrap();
+    }
+
+    let mut written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(source.join("plugin.json")).unwrap())
+            .unwrap();
+    if let Some(list) = list {
+        written["capabilities"]["sandbox"]["network"] = serde_json::json!(list);
+    }
+    std::fs::write(dir.join("plugin.json"), written.to_string()).unwrap();
+
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the copy's manifest loads");
+    let command = match manifest::entry_for(&manifest, &dir) {
+        Ok(command) => command,
+        Err(e) => {
+            eprintln!("skipping the Internet Archive example: {e}");
+            return None;
+        }
+    };
+
+    let hosts = manifest
+        .capabilities
+        .sandbox
+        .as_ref()
+        .map(|access| access.host_list().to_vec())
+        .unwrap_or_default();
+    assert!(!hosts.is_empty(), "the example lists its hosts");
+
+    let interpreter =
+        sandbox::interpreter_install(Path::new(command.get_program()), &dir, None, None);
+    let (home, data) = (tmp.join("home"), tmp.join("data"));
+    let profile = Profile::plugin(&dir, &interpreter, &home, &data, &[], false)
+        .through_proxy(rox_plugins::hosts::parse_all(&hosts).unwrap());
+
+    let mut config = HostConfig::new(dir, manifest, serde_json::json!({}), data);
+    config.confine = Some(profile);
+    config.net = net;
+
+    Some(rox_plugins::Host::new(config))
+}
+
+fn search(host: &rox_plugins::Host) -> Result<serde_json::Value, String> {
+    host.call(
+        "source.search",
+        serde_json::json!({"query": "ambient", "cursor": null}),
+        host.timeouts().listing,
+    )
+}
+
+/// A server that keeps the first bytes each caller sends and answers nothing.
+fn listening_server() -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+    let keep = heard.clone();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut buf = [0u8; 16];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            keep.lock().unwrap().push(buf[..n].to_vec());
+        }
+    });
+
+    (addr, heard)
+}
+
+#[test]
+fn the_plugin_host_puts_a_listed_plugin_behind_its_proxy() {
+    if !sandbox_here() {
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let (server, heard) = listening_server();
+    let net = std::sync::Arc::new(Stand {
+        names: [("archive.org".to_string(), "93.184.0.30".parse().unwrap())].into(),
+        server,
+    });
+
+    // With its own list the plugin's HTTPS request leaves through the proxy and reaches the
+    // stand-in, which isn't the Archive, so the search fails after the tunnel opened.
+    let Some(host) = archive_host(&tmp.join("listed"), None, net.clone()) else {
+        return;
+    };
+    host.ensure()
+        .expect("hello answers from inside the sandbox");
+    let answer = search(&host);
+
+    assert!(answer.is_err(), "{answer:?}");
+    let first = heard.lock().unwrap().first().cloned().unwrap_or_default();
+    assert_eq!(first.first(), Some(&0x16), "a TLS hello: {first:?}");
+    assert!(host.refused().is_empty(), "{:?}", host.refused());
+    host.stop("test over");
+
+    // With another list the same request is refused, and the host has it on record.
+    let before = heard.lock().unwrap().len();
+    let Some(host) = archive_host(&tmp.join("unlisted"), Some(&["example.org"]), net) else {
+        return;
+    };
+    host.ensure()
+        .expect("hello answers from inside the sandbox");
+    let answer = search(&host);
+
+    assert!(answer.is_err(), "{answer:?}");
+    let refused: Vec<String> = host.refused().into_iter().map(|r| r.target).collect();
+    assert_eq!(refused, ["archive.org:443"]);
+    assert_eq!(heard.lock().unwrap().len(), before, "nothing was dialled");
+    host.stop("test over");
+}
+
+struct ToStderr;
+
+impl log::Log for ToStderr {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        eprintln!("[{}] {}", record.level(), record.args());
+    }
+
+    fn flush(&self) {}
+}
+
+/// Reaches archive.org for real, so it's run by hand:
+/// `cargo test -p rox-plugins --test sandbox_macos -- --ignored --nocapture`.
+#[test]
+#[ignore = "reaches archive.org"]
+fn the_archive_example_searches_over_https_through_the_proxy() {
+    if !sandbox_here() {
+        return;
+    }
+    let _ = log::set_logger(&ToStderr).map(|()| log::set_max_level(log::LevelFilter::Debug));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let net = std::sync::Arc::new(rox_plugins::proxy::System);
+
+    let host = archive_host(&tmp.join("listed"), None, net.clone()).expect("python3 is here");
+    host.ensure()
+        .expect("hello answers from inside the sandbox");
+    let page = search(&host).expect("the Archive answers through the proxy");
+    let entries = page["entries"].as_array().map(Vec::len).unwrap_or(0);
+    eprintln!("the search came back with {entries} entries");
+    assert!(entries > 0, "{page}");
+    assert!(host.refused().is_empty(), "{:?}", host.refused());
+    host.stop("test over");
+
+    let host =
+        archive_host(&tmp.join("unlisted"), Some(&["example.org"]), net).expect("python3 is here");
+    host.ensure()
+        .expect("hello answers from inside the sandbox");
+    let answer = search(&host);
+    eprintln!("with archive.org off its list: {answer:?}");
+    assert!(answer.is_err());
+    let refused: Vec<String> = host.refused().into_iter().map(|r| r.target).collect();
+    assert_eq!(refused, ["archive.org:443"]);
+    host.stop("test over");
+}

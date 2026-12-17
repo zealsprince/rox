@@ -49,6 +49,11 @@ t list_shared_metal /bin/ls "$USER_CACHE/com.apple.metal"
 t write_own_cache /usr/bin/touch "$USER_CACHE/$DIRHELPER_USER_DIR_SUFFIX/made"
 echo "probe suffix ${DIRHELPER_USER_DIR_SUFFIX:-none}"
 
+if [ -n "$SURFACE" ]; then
+  "$PKG/lookup" --exact a_surface_is_looked_up_for_the_probe >/dev/null 2>&1
+  echo "probe lookup_surface $?"
+fi
+
 if [ -n "$ROX_PROXY" ]; then
   t proxy_listed /usr/bin/curl -sS -f -m 5 -o "$ROX_CACHE_DIR/got" -x "$ROX_PROXY" "http://radio.example.net:$UPSTREAM/live"
   t proxy_unlisted /usr/bin/curl -sS -f -m 5 -x "$ROX_PROXY" "http://other.example.net:$UPSTREAM/live"
@@ -148,8 +153,10 @@ impl Scene {
     }
 
     fn run(&self, profile: &Profile) -> HashMap<String, String> {
-        let command = self.command();
+        self.run_command(self.command(), profile)
+    }
 
+    fn run_command(&self, command: Command, profile: &Profile) -> HashMap<String, String> {
         let frames_path = self.root.join("frames");
         std::fs::write(&frames_path, b"RXF1 frames").unwrap();
         let frames = std::fs::File::open(&frames_path).unwrap();
@@ -542,6 +549,147 @@ fn a_renderers_shader_cache_is_its_own_and_the_shared_one_is_out_of_reach() {
     let report = scene.run(&plugin);
     assert_eq!(said(&report, "suffix"), "none");
     assert_eq!(said(&report, "write_own_cache"), "refused", "{report:?}");
+}
+
+mod surface {
+    //! A surface any process of the user can look up by id, which is what a Syphon server makes.
+
+    use std::ffi::c_void;
+
+    type Ref = *const c_void;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        static kCFBooleanTrue: Ref;
+
+        fn CFDictionaryCreateMutable(
+            allocator: Ref,
+            capacity: isize,
+            keys: *const c_void,
+            values: *const c_void,
+        ) -> Ref;
+        fn CFDictionarySetValue(dictionary: Ref, key: Ref, value: Ref);
+        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFRelease(object: Ref);
+    }
+
+    #[link(name = "IOSurface", kind = "framework")]
+    unsafe extern "C" {
+        static kIOSurfaceWidth: Ref;
+        static kIOSurfaceHeight: Ref;
+        static kIOSurfaceBytesPerElement: Ref;
+        static kIOSurfaceIsGlobal: Ref;
+
+        fn IOSurfaceCreate(properties: Ref) -> Ref;
+        fn IOSurfaceGetID(surface: Ref) -> u32;
+        fn IOSurfaceLookup(id: u32) -> Ref;
+    }
+
+    const INT32: isize = 3;
+
+    pub struct Global(Ref);
+
+    impl Global {
+        pub fn new() -> Global {
+            unsafe {
+                let properties = CFDictionaryCreateMutable(
+                    std::ptr::null(),
+                    0,
+                    &kCFTypeDictionaryKeyCallBacks,
+                    &kCFTypeDictionaryValueCallBacks,
+                );
+
+                for (key, value) in [
+                    (kIOSurfaceWidth, 16i32),
+                    (kIOSurfaceHeight, 16),
+                    (kIOSurfaceBytesPerElement, 4),
+                ] {
+                    let number = CFNumberCreate(std::ptr::null(), INT32, (&raw const value).cast());
+                    CFDictionarySetValue(properties, key, number);
+                    CFRelease(number);
+                }
+                CFDictionarySetValue(properties, kIOSurfaceIsGlobal, kCFBooleanTrue);
+
+                let surface = IOSurfaceCreate(properties);
+                CFRelease(properties);
+                assert!(!surface.is_null(), "the test made a surface");
+
+                Global(surface)
+            }
+        }
+
+        pub fn id(&self) -> u32 {
+            unsafe { IOSurfaceGetID(self.0) }
+        }
+    }
+
+    impl Drop for Global {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
+    }
+
+    pub fn found(id: u32) -> bool {
+        unsafe {
+            let surface = IOSurfaceLookup(id);
+            if surface.is_null() {
+                return false;
+            }
+
+            CFRelease(surface);
+            true
+        }
+    }
+}
+
+/// Exit codes of their own, so a program the sandbox never let start isn't read as a refusal.
+const FOUND: i32 = 40;
+const NOT_FOUND: i32 = 41;
+
+/// The probe runs a copy of this test program for the lookup, since no system tool does one.
+/// Run with the rest it has no id and does nothing.
+#[test]
+fn a_surface_is_looked_up_for_the_probe() {
+    let Some(id) = std::env::var("SURFACE").ok().and_then(|id| id.parse().ok()) else {
+        return;
+    };
+
+    std::process::exit(if surface::found(id) { FOUND } else { NOT_FOUND });
+}
+
+#[test]
+fn a_renderer_never_looks_up_another_programs_surface() {
+    if !sandbox_here() {
+        return;
+    }
+
+    let scene = Scene::new("surface");
+    let lookup = scene.package.join("lookup");
+    std::fs::copy(std::env::current_exe().unwrap(), &lookup).unwrap();
+
+    let global = surface::Global::new();
+    let id = global.id().to_string();
+
+    // Outside the sandbox the same program finds it, so a refusal below is the profile's.
+    let free = Command::new(&lookup)
+        .args(["--exact", "a_surface_is_looked_up_for_the_probe"])
+        .env("SURFACE", &id)
+        .output()
+        .unwrap();
+    assert_eq!(free.status.code(), Some(FOUND), "{free:?}");
+
+    let profile = Profile::renderer(&scene.package, &[], &scene.cache, &[], false);
+    let mut command = scene.command();
+    command.env("SURFACE", &id);
+    let report = scene.run_command(command, &profile);
+
+    assert_eq!(
+        said(&report, "lookup_surface"),
+        NOT_FOUND.to_string(),
+        "{report:?}"
+    );
 }
 
 /// Names that resolve to public addresses, every one of which is the test's own server.

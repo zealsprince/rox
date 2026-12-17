@@ -439,7 +439,12 @@ const BASE: &str = r#"(version 1)
 (allow process-info* (target self))
 "#;
 
-const GRAPHICS: &str = "(system-graphics)\n";
+/// `system-graphics` opens IOSurface's root client, and with it any process can look up a surface
+/// another program made global by guessing its small id: that is how Syphon shares a picture. A
+/// renderer draws into the frames rox lent and makes no surface, so the client stays shut.
+const GRAPHICS: &str = r#"(system-graphics)
+(deny iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))
+"#;
 
 /// Outbound anywhere, and listening on this machine alone.
 const NETWORK: &str = r#"(system-network)

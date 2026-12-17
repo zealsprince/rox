@@ -1477,3 +1477,37 @@ fn a_node_played_in_an_order_is_asked_for_it_once_its_place_offered_one(
     HOSTS.write().unwrap().remove(source);
     sorting::forget(source);
 }
+
+#[test]
+fn removing_a_renderer_takes_its_cache_and_no_other_folder() {
+    let cache = settings::renderer_cache_dir("some-renderer");
+    let caches = caches_of(Kind::Renderer, "some-renderer");
+
+    assert!(caches.contains(&cache), "{caches:?}");
+    assert!(caches_of(Kind::Renderer, "../some-renderer").is_empty());
+    assert_eq!(
+        caches_of(Kind::Plugin, "some-plugin"),
+        [settings::plugin_home_dir("some-plugin")]
+    );
+
+    // On macOS its compiled shaders are in the folder a start gives it under the user's cache
+    // folder, and that one goes too. Another renderer's stays.
+    #[cfg(target_os = "macos")]
+    {
+        let given =
+            rox_plugins::sandbox::Profile::renderer(Path::new("/package"), &[], &cache, &[], false)
+                .text(None)
+                .1
+                .into_iter()
+                .find(|(name, _)| name.starts_with("USER"))
+                .expect("a renderer has one")
+                .1;
+        assert_eq!(caches, [given.clone(), cache]);
+
+        let other = caches_of(Kind::Renderer, "another-renderer");
+        assert!(!other.contains(&given), "{other:?}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(caches, [cache]);
+}

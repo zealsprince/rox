@@ -1073,7 +1073,8 @@ Per OS:
 A plugin runs in the renderer's sandbox unless its manifest asks for `unconfined`
 ([the renderers doc](11-renderers.md#the-sandbox)), built the same way. On Linux that's
 Landlock rules and a seccomp filter made in rox, applied in the child between fork and
-exec (`spawn_confined`, `rox-plugins/src/process.rs`). Windows is
+exec (`spawn_confined`, `rox-plugins/src/process.rs`). macOS's
+Seatbelt profile is in [the renderers doc](11-renderers.md#on-macos), and Windows has
 [its own section](#the-sandbox-on-windows). Nothing about the mechanism is a
 plugin's own. What differs is the profile (`Profile::plugin`,
 `rox-plugins/src/sandbox.rs`):

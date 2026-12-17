@@ -20,6 +20,13 @@ use rox_plugins::{Kind, Loaded, manifest};
 use rox_viz::signal::{Signal, Source};
 
 pub mod hello;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+use macos::interpreter_install;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::plugin_confinement;
 
 use hello::{At, Blocks, Hello};
 
@@ -375,7 +382,7 @@ fn interpreter_install(folder: &Loaded, data: Option<&std::path::Path>) -> Vec<s
     sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn interpreter_install(
     _folder: &Loaded,
     _data: Option<&std::path::Path>,
@@ -894,7 +901,22 @@ fn spawn(
     )
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// A sandboxed tier is never started any other way.
+#[cfg(target_os = "macos")]
+fn spawn(
+    folder: &Loaded,
+    tier: &Tier,
+    cache: &std::path::Path,
+    command: std::process::Command,
+    extra: Extra,
+) -> Result<(Process, process::Pipes), String> {
+    match tier.sandboxed() {
+        true => macos::spawn_confined(folder, tier, cache, command, extra),
+        false => process::spawn_with("renderer", &folder.id, command, &folder.dir, extra),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn spawn(
     folder: &Loaded,
     tier: &Tier,

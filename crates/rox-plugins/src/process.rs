@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use crate::env;
 #[cfg(any(target_os = "linux", windows))]
 use crate::sandbox;
+#[cfg(target_os = "macos")]
+use crate::sandbox;
 
 #[cfg(windows)]
 mod windows;
@@ -59,6 +61,8 @@ pub struct Process {
     confined: Option<windows::Held>,
     #[cfg(windows)]
     proxy: Option<crate::proxy::Proxy>,
+    #[cfg(target_os = "macos")]
+    listener: Option<std::os::fd::OwnedFd>,
 }
 
 pub struct Pipes {
@@ -144,6 +148,61 @@ pub fn spawn_confined(
 
     let (mut process, pipes) = start(kind, id, command, dir, extra, Some(launch))?;
     process.proxy = proxy;
+
+    Ok((process, pipes))
+}
+
+/// When the sandbox can't be applied the child never runs, and nothing is started in its place.
+#[cfg(target_os = "macos")]
+pub fn spawn_confined(
+    kind: &'static str,
+    id: &str,
+    mut command: Command,
+    dir: &Path,
+    extra: Extra,
+    profile: &sandbox::Profile,
+) -> Result<(Process, Pipes), String> {
+    // There's no network namespace to keep a listener in, so the proxy listens on a port of this
+    // machine that rox picks for each start, and the profile lets the child reach that port alone.
+    let listener = match profile.hosts.is_empty() {
+        true => None,
+        false => Some(
+            std::net::TcpListener::bind(("127.0.0.1", 0))
+                .map_err(|e| format!("could not listen for its proxy: {e}"))?,
+        ),
+    };
+    let port = match &listener {
+        Some(listener) => Some(
+            listener
+                .local_addr()
+                .map_err(|e| format!("could not listen for its proxy: {e}"))?
+                .port(),
+        ),
+        None => None,
+    };
+    let profile = match port {
+        Some(port) => &profile.clone().listening(port),
+        None => profile,
+    };
+
+    env::prepare(&mut command, Some(dir));
+    profile.environment(&mut command)?;
+
+    profile.check().map_err(|why| {
+        sandbox::note_failure(&why);
+        format!("the sandbox couldn't be applied: {why}")
+    })?;
+
+    // Before `start` hangs the lent fds on the command: a `pre_exec` can't be carried over to the
+    // command sandbox-exec runs.
+    let wrapped = profile.wrap(&command);
+    log::info!(
+        "{kind} {id}: sandboxed by Seatbelt: {}",
+        profile.granted().join(", ")
+    );
+
+    let (mut process, pipes) = start(kind, id, wrapped, dir, extra, None)?;
+    process.listener = listener.map(std::os::fd::OwnedFd::from);
 
     Ok((process, pipes))
 }
@@ -342,6 +401,8 @@ fn start(
         confined,
         #[cfg(windows)]
         proxy: None,
+        #[cfg(target_os = "macos")]
+        listener: None,
     };
 
     Ok((process, Pipes { stdin, stdout }))
@@ -562,6 +623,11 @@ impl Process {
     }
 
     #[cfg(target_os = "linux")]
+    pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
+        self.listener.take()
+    }
+
+    #[cfg(target_os = "macos")]
     pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
         self.listener.take()
     }

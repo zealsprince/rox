@@ -1841,9 +1841,9 @@ Placed in another rox, the renderer reads that rox's pool.
 
 ## The sandbox
 
-Linux and Windows sandbox a renderer, each with its own mechanism and the same tiers,
-asks and card ([The sandbox on Windows](#the-sandbox-on-windows) has what differs there). On macOS a renderer runs
-as a program with the user's permissions and its card says so.
+Linux, macOS and Windows each sandbox a renderer, with their own mechanism and the same
+tiers, asks and card. What follows is Linux's. [On macOS](#on-macos) and
+[The sandbox on Windows](#the-sandbox-on-windows) say what differs there.
 
 On Linux a renderer runs confined unless its manifest asks to run unconfined
 ([ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md)). rox applies the
@@ -2042,9 +2042,8 @@ a focused Switch On ignores Enter and Space, and Escape cancels (`switch_on_butt
 
 | Tier | When | The banner says |
 |---|---|---|
-| Sandboxed | Linux with Landlock and seccomp, or Windows, and no `unconfined` | Sandboxed: it can't read your files or use the network. Then: It can use the graphics card and a cache folder of its own. With an ask, the first line names what it reads and reaches instead: Sandboxed: it can't read your files. It can reach any computer on the network. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders listed below. It can reach any computer on the network. Each ask is a row under "It asks for" |
+| Sandboxed | Linux with Landlock and seccomp, macOS, or Windows, and no `unconfined` | Sandboxed: it can't read your files or use the network. Then: It can use the graphics card and a cache folder of its own. With an ask, the first line names what it reads and reaches instead: Sandboxed: it can't read your files. It can reach any computer on the network. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders listed below. It can reach any computer on the network. Each ask is a row under "It asks for" |
 | Unconfined | The manifest says `"unconfined": true` | Asks to run outside the sandbox, as a program on this computer with your permissions. It can read and change your files, use the network, and reach your desktop and the other programs you run. |
-| Your permissions | macOS | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. Then: It can read and change your files, use the network, and reach your desktop and the other programs you run. |
 | Your permissions | Windows with rox's data folder on a drive that keeps no permissions, or on a network drive | rox can't sandbox it on this system: rox's data folder is on a drive that keeps no permissions, such as FAT or exFAT. (or: rox's data folder is on a network drive.), then the same line as above on what it can reach |
 | Your permissions | Linux that can't sandbox: no Landlock, Landlock off, no seccomp, or applying it failed this session | rox can't sandbox it on this system: the kernel has no Landlock. If you switch it on, it runs as a program with your permissions. (or: Landlock is switched off in the kernel; the kernel can't filter what a program asks of it; rox couldn't sandbox it: the reason, until rox quits), then the same line as above on what it can reach |
 
@@ -2231,6 +2230,42 @@ rox's device with it; learning that a path exists, and its size, through `stat`;
 drawing anything it likes in its own target; using as much CPU and memory as the user
 may; and, granted the network, reaching any port on this machine.
 
+### On macOS
+
+On macOS the sandbox is a Seatbelt profile
+([ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md), amended 2026-12-17).
+rox starts the renderer through `/usr/bin/sandbox-exec`, which puts the profile on
+itself and then becomes the renderer, so the renderer and everything it starts run
+inside it from their first instruction (`Profile::wrap`,
+`rox-plugins/src/sandbox/macos.rs`). The profile denies everything and allows back
+what the tier grants. The asks, the tiers and the card are the ones above. A renderer
+finds out it's confined when an open, a socket or an exec fails with `EPERM`.
+
+| | On macOS |
+|---|---|
+| Runs and reads | Its package, `/bin`, `/sbin`, `/Library/Frameworks`, the command line tools, the `bin`, `lib`, `libexec`, `sbin` and `share` of `/usr`, and under `/opt/homebrew` and `/usr/local` their `bin`, `sbin`, `lib`, `libexec`, `opt`, `Cellar`, `Frameworks` and `share`. A Homebrew prefix's `etc` and `var` stay out of reach |
+| An interpreter from the Nix store | Its own store path and each one that path needs, as Nix records them. The store as a whole is never readable: on a Home Manager machine the user's dotfiles are links into it |
+| A native program in the package linked against the Nix store | The `lib` folder of each store path its libraries need, read from the program's load commands, and nothing else of those paths |
+| A `/usr/bin` shim such as `python3` | The developer tools it finds its program in. xcrun's shared cache of tool paths is out of reach, and `xcrun_db` points it at one in the cache folder |
+| Writes | Its cache folder, which is its `HOME` and holds its `TMPDIR`. Nothing written there runs or is mapped as code |
+| The GPU | Metal, and a folder of its own under the user's cache folder for its compiled shaders, which `DIRHELPER_USER_DIR_SUFFIX` moves them into. The first start compiles its pipelines and later ones read them back. The folder goes when the renderer is removed, with its cache folder. The folders every other program's shaders are in stay out of reach. It makes and looks up no IOSurface, so a picture another program shares by one, as Syphon does, is out of reach too |
+| `access.network` | Any computer, and listening on this machine alone. With it, the certificates Homebrew's OpenSSL reads under `etc` |
+| `access.read` | Each folder, read-only |
+| Signals | Itself alone |
+
+Out of reach under every tier: the user's files, the pasteboard, Apple Events to
+other apps, the user's preferences, and other programs' services. `stat` on any
+path works, as on Linux.
+
+A plugin that lists hosts under `network` is held to them by rox's proxy, as on Linux.
+The proxy listens on a port of this machine picked at each start, and that port is
+the one address the profile lets the plugin connect to
+([ADR 39](../02-architecture/decisions/39-adr-plugin-sandbox.md)). When
+sandbox-exec is missing or can't apply a profile, the Renderers page says the sandbox
+couldn't be applied and a renderer approved as sandboxed doesn't start.
+`rox-plugins/tests/sandbox_macos.rs` starts a confined program for real and checks
+what it can and can't do.
+
 ## Platforms
 
 A renderer reads the same lines, writes the same bytes and follows the same limits on
@@ -2244,8 +2279,8 @@ the first frame:
 | and maps it with | `mmap` | `mmap` | `MapViewOfFile` |
 | whose length is | `fstat`, exact | `fstat`, up to a page more than the block | worked out from `hello` |
 | The GPU texture in `hello` | Vulkan's numbers, `"handle_type":"opaque-fd"` | never there | Direct3D 11's numbers, `"handle_type":"d3d11-texture"` |
-| The sandbox | confines it, unless it asks for `unconfined` or the kernel can't | none: it has the user's permissions | an AppContainer of its own, unless it asks for `unconfined` or rox's data folder is on a drive without permissions |
-| The folders it asks to read | it opens them, or asks rox | it opens them | it asks rox, and gets a handle ([Files through rox](#files-through-rox)) |
+| The sandbox | confines it, unless it asks for `unconfined` or the kernel can't | confines it with a Seatbelt profile, unless it asks for `unconfined` | an AppContainer of its own, unless it asks for `unconfined` or rox's data folder is on a drive without permissions |
+| The folders it asks to read | it opens them, or asks rox | it opens them, or asks rox | it asks rox, and gets a handle ([Files through rox](#files-through-rox)) |
 
 The clock in `stamp_ns` differs too, `CLOCK_MONOTONIC` on Linux and macOS and the system
 clock since the Unix epoch on Windows, and rox does nothing with the one a renderer writes

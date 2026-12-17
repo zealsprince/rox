@@ -55,8 +55,8 @@ plugin wrote to its data folder stays either way.
 
 ## Trust
 
-A plugin runs in a sandbox on Linux, the one a renderer runs in, and reaches only what
-its manifest asks for. One that asks for nothing gets its own folder, a data folder and
+A plugin runs in a sandbox, the one a renderer runs in, and reaches only what its
+manifest asks for. One that asks for nothing gets its own folder, a data folder and
 the system's libraries, and nothing of yours. The enable card says what it runs as
 before anything runs: the plugin's description first, set apart under "The author's
 description", then rox's banner with each ask as a row under it. Each thing the manifest
@@ -275,12 +275,23 @@ updates, says so.
 The approval records the tier the card read out, every ask in it, and what this system's
 kernel can and can't hold. A manifest that asks for more, and a system that can enforce
 more or less than it could, each switch the plugin off until you say yes again. A
-changed host list is a change too. On a system rox can't sandbox, macOS and Windows among
-them, a plugin shows a card that says it will run with your permissions here, and its
+changed host list is a change too. On a system rox can't sandbox, a
+plugin shows a card that says it will run with your permissions here, and its
 row reads Not sandboxed on this system. One approved as sandboxed never runs unconfined:
 if the sandbox can't be applied, it doesn't start. Where the kernel can't give a plugin
 a network of its own, its card lists reaching computers it doesn't list as something
 this system can't stop.
+
+#### On macOS
+
+A plugin runs sandboxed on macOS as well, held to its package, its home and data folders,
+the folders it asked to read, and the network it asked for. A list of hosts is held by
+the same proxy with the same variables. macOS has no network of its own to give a
+plugin, so the proxy listens on a port of your computer that rox picks at each start,
+and that port is the one address the plugin's sockets reach. Read the address from
+`ROX_PROXY` or the proxy variables, since it's never `3128` there. Another program on
+your computer can connect to that port while the plugin runs, and the proxy takes it to
+the listed hosts and nowhere else.
 
 Switching a plugin on approves exactly the files in it, by a SHA-256 hash over every
 file in its package or folder. A package hashes the same as the folder it was packed
@@ -1515,18 +1526,19 @@ differ:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| The sandbox | holds the plugin to what its card lists | none: the plugin has your permissions | holds the plugin to what its card lists, and can't stop it reading the registry or FAT and exFAT drives |
-| A host it doesn't list under `network` | can't be reached | can be reached | can't be reached |
-| The folders it reads | opened directly, or through rox | opened directly | through rox alone, as handles ([Files through rox](#files-through-rox)) |
-| `HOME` | a folder of the plugin's own | yours | a folder of the plugin's own, also as `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` |
+| The sandbox | holds the plugin to what its card lists | holds the plugin to what its card lists | holds the plugin to what its card lists, and can't stop it reading the registry or FAT and exFAT drives |
+| A host it doesn't list under `network` | can't be reached | can't be reached | can't be reached |
+| The folders it reads | opened directly, or through rox | opened directly, or through rox | through rox alone, as handles ([Files through rox](#files-through-rox)) |
+| `HOME` | a folder of the plugin's own | a folder of the plugin's own | a folder of the plugin's own, also as `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` |
 | `python3` is looked up as | `python3`, then `python` | the same as Linux | `py -3`, then `python3`, then `python` |
 | A launcher in `bin/` | a script with its executable bit | the same as Linux | a `.cmd` or an `.exe`, found ahead of a file with no ending |
 | A path in a message | `/home/you/Music` | `/Users/you/Music` | `C:\\Users\\you\\Music` in JSON, with a drive letter |
 
-Since macOS doesn't hold a plugin to its asks, one that reaches a computer or a folder it
-never listed works there and fails on Linux and Windows. Test it on Linux or Windows
-before you share it. Build paths with your language's path functions, and take `data_dir` and the
-paths rox sends as they come.
+All three hold a plugin to its asks, so one that reaches a computer or a folder it never
+listed fails on each. A folder it did list opens directly on Linux and macOS and only
+through rox on Windows, so ask rox for files if the plugin is to run there. Build paths
+with your language's path functions, and take `data_dir` and the paths rox sends as they
+come.
 
 The Flatpak build runs plugins inside rox's own sandbox, which can't see programs on
 the host. The Flatpak runtime includes Python 3, so a script plugin that only needs

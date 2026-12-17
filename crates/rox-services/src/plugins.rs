@@ -653,7 +653,16 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
                     continue;
                 }
             };
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "macos")]
+        let confine =
+            match crate::renderers::plugin_confinement(&folder, tier.as_ref(), &record.config) {
+                Ok(confine) => confine,
+                Err(e) => {
+                    log::warn!("{source}: not started, {e}");
+                    continue;
+                }
+            };
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         if tier.as_ref().is_some_and(|tier| tier.sandboxed()) {
             log::warn!("{source}: not started, the sandbox can't be applied here");
             continue;
@@ -672,6 +681,10 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
 
         config.locale = rox_i18n::locale().to_string();
         #[cfg(any(target_os = "linux", windows))]
+        {
+            config.confine = confine;
+        }
+        #[cfg(target_os = "macos")]
         {
             config.confine = confine;
         }
@@ -1206,7 +1219,20 @@ fn caches_of(kind: Kind, id: &str) -> Vec<PathBuf> {
     // The plain-name check keeps each delete in its own folder, the kind off the other kind's.
     match (rox_plugins::manifest::valid_id(id), kind) {
         (false, _) => Vec::new(),
+        #[cfg(not(target_os = "macos"))]
         (true, Kind::Renderer) => vec![settings::renderer_cache_dir(id)],
+
+        // On macOS its compiled shaders are in a folder of its own under the user's cache
+        // folder, outside rox's data folder and named for the cache path.
+        #[cfg(target_os = "macos")]
+        (true, Kind::Renderer) => {
+            let cache = settings::renderer_cache_dir(id);
+
+            rox_plugins::sandbox::user_cache_of(&cache)
+                .into_iter()
+                .chain([cache])
+                .collect()
+        }
         (true, Kind::Plugin) => vec![settings::plugin_home_dir(id)],
     }
 }

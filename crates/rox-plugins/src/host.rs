@@ -64,6 +64,11 @@ pub struct HostConfig {
     pub net: Arc<dyn crate::proxy::Net>,
     /// The folders its card names, which it lists and opens through rox.
     pub files: Option<Arc<crate::files::Handover>>,
+    /// A start that can't be confined fails rather than run unconfined.
+    #[cfg(target_os = "macos")]
+    pub confine: Option<crate::sandbox::Profile>,
+    #[cfg(target_os = "macos")]
+    pub net: Arc<dyn crate::proxy::Net>,
 }
 
 impl HostConfig {
@@ -81,6 +86,10 @@ impl HostConfig {
             #[cfg(any(target_os = "linux", windows))]
             net: Arc::new(crate::proxy::System),
             files: None,
+            #[cfg(target_os = "macos")]
+            confine: None,
+            #[cfg(target_os = "macos")]
+            net: Arc::new(crate::proxy::System),
         }
     }
 }
@@ -176,6 +185,8 @@ pub(crate) struct Conn {
     dead: AtomicBool,
     #[cfg(any(target_os = "linux", windows))]
     proxy: Option<crate::proxy::Proxy>,
+    #[cfg(target_os = "macos")]
+    proxy: Option<crate::proxy::Proxy>,
 }
 
 pub struct Pending {
@@ -243,6 +254,10 @@ impl Conn {
 
     fn stop_proxy(&self) {
         #[cfg(any(target_os = "linux", windows))]
+        if let Some(proxy) = &self.proxy {
+            proxy.stop();
+        }
+        #[cfg(target_os = "macos")]
         if let Some(proxy) = &self.proxy {
             proxy.stop();
         }
@@ -419,6 +434,19 @@ impl Host {
             }
         };
 
+        // On macOS the process carries the listener rox bound for it before the start.
+        #[cfg(target_os = "macos")]
+        let mut process = process;
+
+        #[cfg(target_os = "macos")]
+        let proxy = match self.serve_proxy(&id, &mut process) {
+            Ok(proxy) => proxy,
+            Err(e) => {
+                process.kill();
+                return Err(e);
+            }
+        };
+
         let (writer, lines) = mpsc::channel::<Out>();
         let conn = Arc::new(Conn {
             writer,
@@ -427,6 +455,8 @@ impl Host {
             process: Mutex::new(process),
             dead: AtomicBool::new(false),
             #[cfg(any(target_os = "linux", windows))]
+            proxy,
+            #[cfg(target_os = "macos")]
             proxy,
         });
 
@@ -551,7 +581,24 @@ impl Host {
         )
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
+        let config = &self.0.config;
+        let Some(profile) = &config.confine else {
+            return process::spawn(id, command, &config.dir);
+        };
+
+        process::spawn_confined(
+            "plugin",
+            id,
+            command,
+            &config.dir,
+            process::Extra::None,
+            profile,
+        )
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
         process::spawn(id, command, &self.0.config.dir)
     }
@@ -574,6 +621,31 @@ impl Host {
         let config = &self.0.config;
         let Some((profile, _)) = config.confine.as_ref().filter(|(p, _)| !p.hosts.is_empty())
         else {
+            return Ok(None);
+        };
+        let listener = process
+            .take_listener()
+            .ok_or("the plugin's proxy has nothing to listen on")?;
+
+        crate::proxy::Proxy::serve(
+            &format!("plugin {id}"),
+            listener,
+            profile.hosts.clone(),
+            Arc::clone(&config.net),
+            Arc::clone(&self.0.refusals),
+        )
+        .map(Some)
+        .map_err(|e| format!("could not start its proxy: {e}"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn serve_proxy(
+        &self,
+        id: &str,
+        process: &mut Process,
+    ) -> Result<Option<crate::proxy::Proxy>, String> {
+        let config = &self.0.config;
+        let Some(profile) = config.confine.as_ref().filter(|p| !p.hosts.is_empty()) else {
             return Ok(None);
         };
         let listener = process

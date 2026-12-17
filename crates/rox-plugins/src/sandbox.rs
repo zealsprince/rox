@@ -304,7 +304,13 @@ pub fn support() -> Support {
         windows::probe()
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        static PROBED: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
+        PROBED.get_or_init(macos::probe).clone()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Support::Unavailable(Unavailable::Platform)
     }
@@ -392,6 +398,12 @@ pub use linux::{Prepared, Profile, interpreter_install, prepare, program_install
 pub mod windows;
 #[cfg(windows)]
 pub use windows::{Profile, interpreter_install, program_installs};
+
+#[cfg(target_os = "macos")]
+pub use macos::{Profile, interpreter_install, program_installs, user_cache_of};
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(target_os = "linux")]
 mod linux {

@@ -32,7 +32,7 @@ pub(crate) fn own_app() -> String {
 
 pub(crate) const LISTS_OWN: bool = false;
 
-/// A sender's picture as rox's window writes it: a BGRA IOSurface, rows top first.
+/// A sender's picture as rox's window draws it: a global BGRA IOSurface, bottom row first.
 pub struct Surface(pub(crate) cf::Surface);
 
 impl Surface {

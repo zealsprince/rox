@@ -17,14 +17,48 @@ fn main() {
 mod macos {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::ffi::c_void;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
-    use rox_share::{Alpha, Directory, Picture, Receiver, Sender, SenderId, Status};
+    use rox_share::{
+        Alpha, Directory, Picture, Receiver, Sender, SenderId, Status, Surface, Texture,
+    };
+
+    type Ref = *const c_void;
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        static kCFBooleanTrue: Ref;
+
         fn CFRunLoopRun();
+        fn CFDictionaryCreateMutable(
+            allocator: Ref,
+            capacity: isize,
+            keys: *const c_void,
+            values: *const c_void,
+        ) -> Ref;
+        fn CFDictionarySetValue(dictionary: Ref, key: Ref, value: Ref);
+        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFRelease(object: Ref);
+    }
+
+    #[link(name = "IOSurface", kind = "framework")]
+    unsafe extern "C" {
+        static kIOSurfaceWidth: Ref;
+        static kIOSurfaceHeight: Ref;
+        static kIOSurfaceBytesPerElement: Ref;
+        static kIOSurfacePixelFormat: Ref;
+        static kIOSurfaceIsGlobal: Ref;
+
+        fn IOSurfaceCreate(properties: Ref) -> Ref;
+        fn IOSurfaceLock(surface: Ref, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceUnlock(surface: Ref, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceGetBaseAddress(surface: Ref) -> *mut u8;
+        fn IOSurfaceGetBytesPerRow(surface: Ref) -> usize;
     }
 
     pub(super) fn main() {
@@ -43,7 +77,7 @@ mod macos {
     }
 
     fn cases() {
-        let cases: [(&str, fn()); 5] = [
+        let cases: [(&str, fn()); 6] = [
             (
                 "pixels_sent_come_back_the_right_way_up_through_a_receiver",
                 pixels_sent_come_back_the_right_way_up_through_a_receiver,
@@ -64,6 +98,10 @@ mod macos {
                 "a_process_never_lists_or_opens_its_own_server",
                 a_process_never_lists_or_opens_its_own_server,
             ),
+            (
+                "a_texture_is_offered_as_it_is_and_a_frame_count_tells_a_new_one",
+                a_texture_is_offered_as_it_is_and_a_frame_count_tells_a_new_one,
+            ),
         ];
 
         let mut failed = 0;
@@ -81,6 +119,7 @@ mod macos {
     /// time, and stops when the line is `stop` or its parent is gone.
     fn serve(name: &str) {
         let mut sender = Some(Sender::start(name).unwrap());
+        let mut drawn: Option<(Drawn, Arc<AtomicU64>)> = None;
 
         for line in std::io::stdin().lock().lines() {
             let line = line.unwrap_or_default();
@@ -97,6 +136,33 @@ mod macos {
                     }
                 }
 
+                // A surface as rox's window hands one over, and then another frame in it.
+                ["texture", width, height, blue] => {
+                    let size = (width.parse().unwrap(), height.parse().unwrap());
+                    let made = Drawn::new(size.0, size.1);
+                    made.fill(blue.parse().unwrap());
+                    let frames = Arc::new(AtomicU64::new(1));
+
+                    if let Some(sender) = &sender {
+                        sender.publish(Picture::Texture(Texture {
+                            // SAFETY: a live surface, held by `drawn` below.
+                            surface: unsafe { Surface::retain(made.surface.cast_mut()) }.unwrap(),
+                            width: size.0,
+                            height: size.1,
+                            generation: 1,
+                            frames: frames.clone(),
+                        }));
+                    }
+                    drawn = Some((made, frames));
+                }
+
+                ["redraw", blue] => {
+                    if let Some((made, frames)) = &drawn {
+                        made.fill(blue.parse().unwrap());
+                        frames.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+
                 ["stop"] => {
                     if let Some(sender) = sender.take() {
                         sender.stop();
@@ -110,6 +176,90 @@ mod macos {
 
         drop(sender);
         std::process::exit(0);
+    }
+
+    /// A global BGRA surface filled through its lock, standing in for one the GPU draws.
+    struct Drawn {
+        surface: Ref,
+        width: u32,
+        height: u32,
+    }
+
+    impl Drawn {
+        fn new(width: u32, height: u32) -> Drawn {
+            const INT32: isize = 3;
+            const BGRA: i32 = 0x4247_5241;
+
+            // SAFETY: plain CoreFoundation objects made and released here, and a surface
+            // whose one reference the result owns.
+            let surface = unsafe {
+                let properties = CFDictionaryCreateMutable(
+                    std::ptr::null(),
+                    0,
+                    &kCFTypeDictionaryKeyCallBacks,
+                    &kCFTypeDictionaryValueCallBacks,
+                );
+                for (key, value) in [
+                    (kIOSurfaceWidth, width as i32),
+                    (kIOSurfaceHeight, height as i32),
+                    (kIOSurfaceBytesPerElement, 4),
+                    (kIOSurfacePixelFormat, BGRA),
+                ] {
+                    let number = CFNumberCreate(std::ptr::null(), INT32, (&raw const value).cast());
+                    CFDictionarySetValue(properties, key, number);
+                    CFRelease(number);
+                }
+                CFDictionarySetValue(properties, kIOSurfaceIsGlobal, kCFBooleanTrue);
+
+                let surface = IOSurfaceCreate(properties);
+                CFRelease(properties);
+                surface
+            };
+            assert!(!surface.is_null());
+
+            Drawn {
+                surface,
+                width,
+                height,
+            }
+        }
+
+        /// Straight-alpha BGRA, bottom row first: the last row in memory, which is the
+        /// picture's top, is one colour and the rest another.
+        fn fill(&self, blue: u8) {
+            // SAFETY: the surface is locked for the write and each row is inside it.
+            unsafe {
+                assert_eq!(IOSurfaceLock(self.surface, 0, std::ptr::null_mut()), 0);
+                let (base, stride) = (
+                    IOSurfaceGetBaseAddress(self.surface),
+                    IOSurfaceGetBytesPerRow(self.surface),
+                );
+
+                for y in 0..self.height as usize {
+                    let row = std::slice::from_raw_parts_mut(
+                        base.add(y * stride),
+                        self.width as usize * 4,
+                    );
+                    let top = y == self.height as usize - 1;
+                    for px in row.as_chunks_mut::<4>().0 {
+                        *px = if top {
+                            [blue, 100, 200, 255]
+                        } else {
+                            [10, 20, 40, 128]
+                        };
+                    }
+                }
+
+                IOSurfaceUnlock(self.surface, 0, std::ptr::null_mut());
+            }
+        }
+    }
+
+    impl Drop for Drawn {
+        fn drop(&mut self) {
+            // SAFETY: this reference is ours to give up.
+            unsafe { CFRelease(self.surface) }
+        }
     }
 
     /// A child running `serve`. Dropping it closes the child's stdin, which ends it.
@@ -284,5 +434,24 @@ mod macos {
             (listed(&directory) == 0).then_some(())
         });
         assert!(matches!(sender.status(), Status::Live { .. }));
+    }
+
+    // The sender copies nothing: the receiver reads the very surface it was handed.
+    fn a_texture_is_offered_as_it_is_and_a_frame_count_tells_a_new_one() {
+        let id = mine("f");
+        let mut other = Other::start(&id.name);
+        let receiver = Receiver::open(&id, None).unwrap();
+        other.say("texture 16 8 50");
+
+        let first = wait_for("a frame", || receiver.frame(0));
+        assert_eq!((first.width, first.height), (16, 8));
+        assert_eq!(&first.rgba[..4], &[200, 100, 50, 255]);
+        assert_eq!(&first.rgba[first.rgba.len() - 4..], &[40, 20, 10, 128]);
+
+        other.say("redraw 90");
+        let second = wait_for("the next frame", || {
+            receiver.frame(first.serial).filter(|f| f.rgba[2] == 90)
+        });
+        assert_eq!(&second.rgba[..4], &[200, 100, 90, 255]);
     }
 }

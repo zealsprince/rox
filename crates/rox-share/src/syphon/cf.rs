@@ -542,9 +542,14 @@ impl Surface {
         Cf::made(unsafe { IOSurfaceLookup(id) }).map(Surface)
     }
 
-    /// A reference of our own to a surface rox's window writes.
+    /// A reference of our own to a surface rox's window draws into.
     pub(crate) fn kept(surface: *mut c_void) -> Option<Surface> {
         Cf::kept(surface).map(Surface)
+    }
+
+    /// Another reference to the same surface.
+    pub(crate) fn again(&self) -> Surface {
+        Surface(self.0.clone())
     }
 
     pub(crate) fn id(&self) -> u32 {

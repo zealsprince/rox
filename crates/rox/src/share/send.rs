@@ -592,7 +592,7 @@ fn texture_of(export: gpui::FrameExport) -> Option<rox_share::Texture> {
     }
 
     #[cfg(target_os = "macos")]
-    if let gpui::SharedFrame::IoSurface { surface } = export.shared {
+    if let gpui::SharedFrame::IoSurface { surface, frames } = export.shared {
         // SAFETY: the export's own live surface, and the sender takes a reference to it.
         let surface = unsafe { rox_share::Surface::retain(surface.as_ptr()) }?;
         return Some(rox_share::Texture {
@@ -600,7 +600,7 @@ fn texture_of(export: gpui::FrameExport) -> Option<rox_share::Texture> {
             width: export.width,
             height: export.height,
             generation: export.generation,
-            alpha: rox_share::Alpha::Premultiplied,
+            frames,
         });
     }
 

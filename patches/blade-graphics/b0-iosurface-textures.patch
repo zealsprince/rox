@@ -1,0 +1,85 @@
+IOSurface textures: a Metal texture whose pixels are an IOSurface's own.
+
+rox sends a panel to Syphon by drawing its window's frame into the global
+IOSurface Syphon's clients read, with no copy through the CPU
+(patches/gpui/h0). blade 0.7.1 makes Metal textures from a descriptor
+alone, so this adds one call beside `create_texture`:
+
+- `Context::create_texture_from_iosurface(TextureDesc, *mut c_void) ->
+  Option<Texture>`, Metal backend only, through
+  `newTextureWithDescriptor:iosurface:plane:` on plane 0. It reads the
+  size, format, usage and name from the descriptor and leaves the storage
+  mode as the device's default, which is the one an IOSurface takes on an
+  Intel Mac and on Apple silicon alike. `None` when Metal makes nothing.
+  The caller answers for the surface being live and of that size and
+  format, which is why the call is unsafe.
+
+The surface goes over as a pointer to an opaque type with `IOSurfaceRef`'s
+own encoding, so objc2's debug check of the message passes and blade takes
+no new dependency.
+
+Not a backport. A blade bump re-diffs this against the new source.
+
+diff -ruN -x .rox-stamp -x target a/src/metal/resource.rs b/src/metal/resource.rs
+--- a/src/metal/resource.rs
++++ b/src/metal/resource.rs
+@@ -394,3 +394,59 @@
+         let _ = unsafe { Retained::from_raw(acceleration_structure.raw) };
+     }
+ }
++
++// rox patch: see `Context::create_texture_from_iosurface`.
++#[repr(C)]
++struct IoSurface {
++    _opaque: [u8; 0],
++}
++
++// SAFETY: the encoding of `IOSurfaceRef`, which is all this stands for.
++unsafe impl objc2::RefEncode for IoSurface {
++    const ENCODING_REF: objc2::Encoding =
++        objc2::Encoding::Pointer(&objc2::Encoding::Struct("__IOSurface", &[]));
++}
++
++impl super::Context {
++    /// rox patch: a 2D texture whose pixels are the IOSurface's own, so what
++    /// is drawn into it is there for whoever else holds the surface, with no
++    /// copy. `None` when the device won't make one.
++    ///
++    /// Only size, format, usage and name are read from `desc`. The storage
++    /// mode is left as the device's default, which is the one an IOSurface
++    /// takes on each kind of Mac.
++    ///
++    /// # Safety
++    /// `surface` is a live `IOSurfaceRef` of that size, in a pixel format
++    /// that matches `desc.format`. The texture keeps it alive.
++    pub unsafe fn create_texture_from_iosurface(
++        &self,
++        desc: crate::TextureDesc,
++        surface: *mut std::ffi::c_void,
++    ) -> Option<super::Texture> {
++        let object = objc2::rc::autoreleasepool(|_| unsafe {
++            let descriptor = metal::MTLTextureDescriptor::new();
++            descriptor.setTextureType(metal::MTLTextureType::Type2D);
++            descriptor.setWidth(desc.size.width as usize);
++            descriptor.setHeight(desc.size.height as usize);
++            descriptor.setPixelFormat(super::map_texture_format(desc.format));
++            descriptor.setUsage(map_texture_usage(desc.usage));
++
++            let device = self.device.lock().unwrap();
++            let texture: Option<Retained<objc2::runtime::ProtocolObject<dyn MTLTexture>>> = objc2::msg_send![
++                &**device,
++                newTextureWithDescriptor: &*descriptor,
++                iosurface: surface.cast::<IoSurface>(),
++                plane: 0usize,
++            ];
++            texture
++        })?;
++
++        if !desc.name.is_empty() {
++            object.setLabel(Some(&NSString::from_str(desc.name)));
++        }
++        Some(super::Texture {
++            raw: Retained::into_raw(object),
++        })
++    }
++}

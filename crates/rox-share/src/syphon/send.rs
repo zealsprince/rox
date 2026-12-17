@@ -3,6 +3,9 @@
 //! The surface clients read is global: any program of the user's can look it up by id and
 //! write it. rox only ever writes it, so a stranger's writing changes what clients see and
 //! nothing rox shows.
+//!
+//! Pixels are copied into a surface the server makes. A texture is offered as it is: the
+//! GPU already drew it the way clients read one, and the server only says when.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,7 +104,7 @@ extern "C" fn heard(_: cf::Ref, kind: i32, data: cf::Ref, info: *mut c_void) -> 
     std::ptr::null()
 }
 
-/// The picture to copy from.
+/// The picture to offer.
 enum Source {
     Pixels {
         width: u32,
@@ -111,7 +114,8 @@ enum Source {
     },
     Texture {
         texture: Texture,
-        seed: Option<u32>,
+        /// The texture's frame count the clients were last told of.
+        told: Option<u64>,
     },
 }
 
@@ -268,6 +272,19 @@ impl Server {
 
         let surface =
             Surface::global(width, height).ok_or_else(|| platform("surface", "not made"))?;
+        self.offer(surface, width, height);
+        Ok(())
+    }
+
+    /// Offers a surface someone else draws into, and tells every client when it's another
+    /// than the one held.
+    fn adopt(&mut self, surface: &Surface, width: u32, height: u32) {
+        if !matches!(&self.out, Some((held, ..)) if held.id() == surface.id()) {
+            self.offer(surface.again(), width, height);
+        }
+    }
+
+    fn offer(&mut self, surface: Surface, width: u32, height: u32) {
         let id = archive::pack_number(i64::from(surface.id()));
         self.out = Some((surface, width, height));
         self.stale = true;
@@ -275,7 +292,6 @@ impl Server {
         self.info
             .retain(|(_, port)| port.send(SURFACE_ID, id.as_ref(), SEND_TIMEOUT));
         self.announce();
-        Ok(())
     }
 
     /// Tells every frame client, and drops the ones that stopped listening.
@@ -360,7 +376,7 @@ fn run(
                 },
                 Picture::Texture(texture) => Source::Texture {
                     texture,
-                    seed: None,
+                    told: None,
                 },
             });
         }
@@ -392,8 +408,9 @@ fn run(
     }
 }
 
-/// Copies the source into the surface when it's newer and someone is reading. `Err(None)` is
-/// a picture that isn't there yet.
+/// Puts the source's newest frame before the clients when someone is reading: pixels are
+/// copied into the server's surface, and a texture's own surface is offered. `Err(None)` is a
+/// picture that isn't there yet.
 fn copy(server: &mut Server, source: &mut Source) -> Result<(), Option<Error>> {
     let too_large = |width: u32, height: u32| Error::TooLarge { width, height };
 
@@ -421,10 +438,10 @@ fn copy(server: &mut Server, source: &mut Source) -> Result<(), Option<Error>> {
             }
 
             let row = width as usize * 4;
-            write(server, |y| &rgba[y * row..(y + 1) * row], true, *alpha)?;
+            write(server, |y| &rgba[y * row..(y + 1) * row], *alpha)?;
         }
 
-        Source::Texture { texture, seed } => {
+        Source::Texture { texture, told } => {
             let from = &texture.surface.0;
             let shape = match from.readable(MAX_SIDE as usize) {
                 Ok(shape) => shape,
@@ -433,31 +450,16 @@ fn copy(server: &mut Server, source: &mut Source) -> Result<(), Option<Error>> {
                 }
                 Err(None) => return Err(Some(platform("texture", "not a BGRA surface"))),
             };
+            server.adopt(from, shape.width as u32, shape.height as u32);
 
-            server.surface(shape.width as u32, shape.height as u32)?;
-            let now = from.seed();
-            if *seed != Some(now) {
+            let now = texture.frames.load(Ordering::Relaxed);
+            if *told != Some(now) {
                 server.stale = true;
             }
             if !server.stale || server.frames.is_empty() && server.info.is_empty() {
                 return Ok(());
             }
-
-            let alpha = texture.alpha;
-            let row = shape.width * 4;
-            let done = from.locked(false, |base| {
-                // SAFETY: `readable` held every row to the surface's allocation, and the
-                // surface is locked for as long as the rows are read.
-                let rows = |y: usize| unsafe {
-                    std::slice::from_raw_parts(base.add(y * shape.stride).cast_const(), row)
-                };
-                write(server, rows, false, alpha)
-            });
-            match done {
-                Some(written) => written?,
-                None => return Err(None),
-            }
-            *seed = Some(now);
+            *told = Some(now);
         }
     }
 
@@ -466,11 +468,10 @@ fn copy(server: &mut Server, source: &mut Source) -> Result<(), Option<Error>> {
     Ok(())
 }
 
-/// Writes rows given top first into the surface bottom first, as straight-alpha BGRA.
+/// Writes RGBA rows given top first into the surface bottom first, as straight-alpha BGRA.
 fn write<'a>(
     server: &Server,
     rows: impl Fn(usize) -> &'a [u8],
-    swap: bool,
     alpha: Alpha,
 ) -> Result<(), Option<Error>> {
     let Some((surface, width, height)) = &server.out else {
@@ -490,7 +491,8 @@ fn write<'a>(
         .locked(true, |base| {
             for y in 0..height {
                 let from = rows(y);
-                // SAFETY: as in `copy`, for the surface this server made.
+                // SAFETY: `readable` held every row to the surface's allocation, and the
+                // surface is locked for as long as the rows are written.
                 let to = unsafe {
                     std::slice::from_raw_parts_mut(
                         base.add((height - 1 - y) * shape.stride),
@@ -498,58 +500,10 @@ fn write<'a>(
                     )
                 };
 
-                match (swap, table) {
-                    (false, None) => to.copy_from_slice(from),
-                    (false, Some(table)) => straighten_row(to, from, table),
-                    (true, _) => swapped_row(to, from, table),
-                }
+                swapped_row(to, from, table);
             }
         })
         .ok_or(None)
-}
-
-/// A premultiplied BGRA row made straight. A sent panel is mostly clear or opaque, so eight
-/// pixels at a time are copied whole when their alphas are all one or the other. At 1920 by
-/// 1080 and 60 frames a second the pixel-at-a-time loop alone took over half a core.
-fn straighten_row(to: &mut [u8], from: &[u8], table: &[u8]) {
-    const BLOCK: usize = 32;
-
-    let (outs, out_rest) = to.as_chunks_mut::<BLOCK>();
-    let (ins, in_rest) = from.as_chunks::<BLOCK>();
-    for (out, px) in outs.iter_mut().zip(ins) {
-        let (mut all, mut any) = (255u8, 0u8);
-        for alpha in px.iter().skip(3).step_by(4) {
-            all &= alpha;
-            any |= alpha;
-        }
-
-        if all == 255 {
-            *out = *px;
-        } else if any == 0 {
-            *out = [0; BLOCK];
-        } else {
-            straighten(out, px, table);
-        }
-    }
-
-    straighten(out_rest, in_rest, table);
-}
-
-fn straighten(to: &mut [u8], from: &[u8], table: &[u8]) {
-    for (out, px) in to
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(from.as_chunks::<4>().0)
-    {
-        let at = usize::from(px[3]) << 8;
-        *out = [
-            table[at | usize::from(px[0])],
-            table[at | usize::from(px[1])],
-            table[at | usize::from(px[2])],
-            px[3],
-        ];
-    }
 }
 
 /// An RGBA row as BGRA, made straight when there's a table.

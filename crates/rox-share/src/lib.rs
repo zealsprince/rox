@@ -158,17 +158,18 @@ pub struct Texture {
     pub alpha: Alpha,
 }
 
-/// A surface rox made, for a sender to copy each new frame out of.
+/// A surface rox draws each frame into, for a sender to offer as it is.
 #[cfg(target_os = "macos")]
 pub struct Texture {
-    /// BGRA, rows top first, written under the surface's own lock. Its seed changes with
-    /// every frame, which is how the sender tells a new one.
+    /// A global BGRA surface, bottom row first with straight alpha, which is how a Syphon
+    /// client reads one. The sender never touches its pixels.
     pub surface: Surface,
     pub width: u32,
     pub height: u32,
     /// Changes whenever the surface does.
     pub generation: u64,
-    pub alpha: Alpha,
+    /// Counts the frames drawn into the surface. The sender tells its clients when it moves.
+    pub frames: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A texture rox made, for a sender to copy from. There's none where there's no backend.

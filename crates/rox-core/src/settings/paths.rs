@@ -187,11 +187,11 @@ pub fn plugin_data_dir(id: &str) -> PathBuf {
 }
 
 pub fn renderer_cache_dir(id: &str) -> PathBuf {
-    data_dir().join("renderer-cache").join(id)
+    data_dir_unmade().join("renderer-cache").join(id)
 }
 
 pub fn plugin_home_dir(id: &str) -> PathBuf {
-    data_dir().join("plugin-home").join(id)
+    data_dir_unmade().join("plugin-home").join(id)
 }
 
 pub fn plugin_cache_dir() -> PathBuf {

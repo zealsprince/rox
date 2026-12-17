@@ -385,7 +385,6 @@ fn serve_open_urls(urls: async_channel::Receiver<Vec<String>>, cx: &mut App) {
 }
 
 fn main() {
-    if let Some(code) = check::from_args() {
     // rox's binary also starts sandboxed packages and carries their host lists. Run that way it
     // touches nothing else of rox's.
     #[cfg(windows)]
@@ -393,6 +392,7 @@ fn main() {
         std::process::exit(code);
     }
 
+    if let Some(code) = check::from_args() {
         std::process::exit(code);
     }
 

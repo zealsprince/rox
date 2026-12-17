@@ -91,12 +91,12 @@ trait Run: Send {
     fn last_words(&self) -> Vec<String> {
         Vec::new()
     }
-}
-
 
     fn files(&self) -> Option<files::Desk> {
         None
     }
+}
+
 enum Sent {
     Wrote(usize),
     Full,
@@ -340,8 +340,6 @@ impl Run for Leased {
     fn last_words(&self) -> Vec<String> {
         self.run.last_words()
     }
-}
-
 
     fn files(&self) -> Option<files::Desk> {
         self.run.files()
@@ -350,6 +348,8 @@ impl Run for Leased {
 
 fn desk(session: &Session) -> Option<files::Desk> {
     Some(files::Desk::new(session.files()?, session.pid()?))
+}
+
 #[cfg(unix)]
 struct Live(Session);
 
@@ -395,12 +395,12 @@ impl Run for Live {
     fn last_words(&self) -> Vec<String> {
         self.0.last_words()
     }
-}
-
 
     fn files(&self) -> Option<files::Desk> {
         desk(&self.0)
     }
+}
+
 #[cfg(windows)]
 const WRITER_LINES: usize = 16;
 
@@ -504,12 +504,12 @@ impl Run for Live {
     fn last_words(&self) -> Vec<String> {
         self.session.last_words()
     }
-}
-
 
     fn files(&self) -> Option<files::Desk> {
         desk(&self.session)
     }
+}
+
 /// Held only to read or flip fields: never across a mapping copy, a renderer write or a read.
 struct Shared {
     state: Mutex<State>,
@@ -1123,11 +1123,11 @@ impl Supervisor {
             let reader = {
                 let shared = self.shared.clone();
                 let limits = self.limits;
+                let desk = run.files();
                 std::thread::Builder::new()
                     .name(format!("target-{}-read", self.tag))
                     .spawn(move || read(shared, session, stdout, limits, desk))
             };
-                let desk = run.files();
             let mut told = Told {
                 now: draw,
                 before: None,
@@ -1795,18 +1795,14 @@ struct Outbox {
     last_words: bool,
     pointer: VecDeque<Pointer>,
     last_move: Option<Instant>,
+    files: VecDeque<String>,
 }
 
-impl Outbox {
-    fn name_pool(&mut self, line: &str) {
-    files: VecDeque<String>,
-        if self.pool.as_deref() != Some(line) {
-            self.pool = Some(line.to_string());
 /// Answers to file requests waiting for stdin. One past it is dropped, and the renderer waits
 /// its own timeout.
 const FILES_WAITING: usize = 16;
 
-            self.pool_due = true;
+impl Outbox {
     fn answer(&mut self, line: String) -> bool {
         if self.files.len() >= FILES_WAITING {
             return false;
@@ -1816,6 +1812,10 @@ const FILES_WAITING: usize = 16;
         true
     }
 
+    fn name_pool(&mut self, line: &str) {
+        if self.pool.as_deref() != Some(line) {
+            self.pool = Some(line.to_string());
+            self.pool_due = true;
         }
     }
 
@@ -1884,11 +1884,11 @@ const FILES_WAITING: usize = 16;
         self.last_words = false;
         self.pointer.clear();
         self.last_move = None;
+        self.files.clear();
     }
 
     fn pause(&mut self) {
         if !self.last_words {
-        self.files.clear();
             self.signals = None;
         }
         self.pointer.clear();
@@ -1942,14 +1942,14 @@ const FILES_WAITING: usize = 16;
             return Ok(tags.line());
         }
 
-        let mut held = None;
-        if let Some(head) = self.pointer.front() {
-            let due = self.last_move.map(|at| at + MOVE_GAP);
-            let lone = self.pointer.len() == 1;
         if let Some(answer) = self.files.pop_front() {
             return Ok(answer);
         }
 
+        let mut held = None;
+        if let Some(head) = self.pointer.front() {
+            let due = self.last_move.map(|at| at + MOVE_GAP);
+            let lone = self.pointer.len() == 1;
             match (head, due) {
                 (Pointer::Move(_), Some(due)) if lone && now < due => held = Some(due),
                 _ => {
@@ -1980,15 +1980,15 @@ fn read(
 ) {
     let mut reader = BufReader::with_capacity(4096, stdout);
     let mut line = Vec::with_capacity(ANNOUNCE_MAX);
-    let mut rate = Rate::new(limits);
-    let mut newest = None;
-
-    let end = loop {
     // Only a session with folders to hand over reads a line longer than an announce.
     let cap = match desk {
         Some(_) => files::LINE_MAX,
         None => ANNOUNCE_MAX,
     };
+    let mut rate = Rate::new(limits);
+    let mut newest = None;
+
+    let end = loop {
         if reader.buffer().is_empty() {
             let mut state = shared.lock();
             let over = |state: &State| state.session != session || state.finished >= session;
@@ -2010,10 +2010,6 @@ fn read(
                 {
                     newest = Some(announced);
                     shared.announced.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-        }
-
                 } else if let Some(desk) = desk.as_mut() {
                     let shared = shared.clone();
                     desk.ask(&line, Instant::now(), move |answer| {
@@ -2023,6 +2019,10 @@ fn read(
                             shared.wake.notify_all();
                         }
                     });
+                }
+            }
+        }
+
         shared.lines.fetch_add(1, Ordering::Relaxed);
         if rate.note(Instant::now()) {
             break End::Flood;

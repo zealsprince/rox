@@ -1723,6 +1723,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | An announce line | 64 bytes, its ending included | `ANNOUNCE_MAX`, `lib.rs` |
 | stdout lines | More than 500 in a second, two seconds in a row, stops the renderer | `LIMITS` and `Rate`, `target.rs` |
 | Refused frames | 60 in a row stop the renderer | `LIMITS.refused_run` |
+| File requests | 32 a second, 4 waiting, 64 handles open on Windows, a list page of 1000; past them a request is refused | `ASKS`, `target/files.rs`; `IN_FLIGHT`, `OPEN_MAX`, `LIST_MAX`, `rox-plugins/src/files.rs` |
 | An untaken frame | 500 ms, then the renderer is paused | `LIMITS.idle` |
 | Restarts | 0, 1, 2, 4 s; the fifth exit in ten minutes stops it | `BACKOFF`, `host.rs` |
 | Stop | 200 ms after stdin closes, then killed | `GRACE`, `renderers.rs` |
@@ -1735,7 +1736,6 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | A tag's text | 256 bytes, cut on a character with `...`; the whole `tags` line stays under 4 KiB | `TAG_BYTES`, `target/wire.rs` |
 | The spectrum | 128 log bins and 512 linear bins, at most 62.5 writes a second | `LOG_BINS`, `LINEAR_BINS`, `RATE`, `rox-frames/src/spectrum.rs` |
 | The GPU texture | One per target, at its mapping's size; Linux and Windows; the canvas's wait to make it is 2 s, then the session runs on slots | `LIMITS.texture_wait`, `target.rs` |
-| File requests | 32 a second, 4 waiting, 64 handles open on Windows, a list page of 1000; past them a request is refused | `ASKS`, `target/files.rs`; `IN_FLIGHT`, `OPEN_MAX`, `LIST_MAX`, `rox-plugins/src/files.rs` |
 | A resize on the texture | Told three of rox's frames after it settles; the copy of the last frame shows for at most 1 s | `COPY_LANDS`, `texture.rs`; `HOLD_MAX`, `target.rs` |
 | `t` from a session lent no texture | Counts as a refused frame: 60 in a row stop the renderer | `show_texture`, `target.rs` |
 
@@ -2055,20 +2055,6 @@ of the session, and its card says why. A renderer approved before the sandbox ex
 recorded no tier: it was approved to run with the user's permissions, and runs as its
 manifest and this system allow now, which is at most that.
 
-### Testing it confined
-
-Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got,
-and what it was refused comes back to it as `EACCES` or `EPERM` and usually reaches its
-stderr in rox's log. `tests/fixtures/sandbox-probe` in `rox-plugins` is a renderer that
-tries every way out and logs what stopped it, and `tests/sandbox.rs` runs it confined.
-A debug build of rox reads `ROX_SANDBOX_SIMULATE`: `no-landlock`, `landlock-off`,
-`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, and
-`apply-fails` fails the apply for real in the child. A release build never reads it.
-
-### What breaks
-
-A renderer written before the sandbox can need changes:
-
 ### The sandbox on Windows
 
 A renderer runs in an AppContainer of its own, `rox.<copy>.r.<id>`, and a plugin in
@@ -2198,6 +2184,20 @@ past 16 answers it hasn't read rox stops reading its requests (`ANSWERS_WAITING`
 The work runs on a thread of its own, so a slow drive holds up the request and nothing
 else. A request isn't a frame announce, and counts toward the flood rule as any line
 does (`files.rs`, `rox-plugins/src/files.rs` and `rox/src/canvas/target/files.rs`).
+
+### Testing it confined
+
+Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got,
+and what it was refused comes back to it as `EACCES` or `EPERM` and usually reaches its
+stderr in rox's log. `tests/fixtures/sandbox-probe` in `rox-plugins` is a renderer that
+tries every way out and logs what stopped it, and `tests/sandbox.rs` runs it confined.
+A debug build of rox reads `ROX_SANDBOX_SIMULATE`: `no-landlock`, `landlock-off`,
+`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, and
+`apply-fails` fails the apply for real in the child. A release build never reads it.
+
+### What breaks
+
+A renderer written before the sandbox can need changes:
 
 - Config, a cache or a font it keeps in the user's home. Its home is the cache folder,
   so what it writes there works and what it expects to find there isn't.

@@ -2011,6 +2011,12 @@ settings-plugins-card-host-wildcard = любое одно имя прямо по
 settings-plugins-card-host-private = компьютер в вашей собственной сети
 settings-plugins-card-host-plain = обычный HTTP, без шифрования
 settings-plugins-card-gap-hosts = Обращаться к компьютерам, которых нет в его списке: эта система не может дать ему собственную сеть
+settings-plugins-card-gaps-windows = Windows не может ему помешать
+settings-plugins-card-gap-registry-windows = Читать реестр, где Windows и ваши программы хранят свои настройки
+settings-plugins-card-gap-drives-windows = Читать и изменять всё на дисках с файловой системой FAT или exFAT, как у многих флешек и карт памяти
+settings-plugins-card-ask-network-note-windows = Любой компьютер в интернете или в вашей локальной сети. Программы на этом компьютере и ваш рабочий стол остаются недоступны.
+settings-plugins-card-no-sandbox-permissions-windows = rox не может поместить его в песочницу в этой системе: папка данных rox находится на диске, который не хранит права доступа, например FAT или exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox не может поместить его в песочницу в этой системе: папка данных rox находится на сетевом диске.
 settings-plugins-card-ask-picked = Папку, которую вы выбираете в его настройках
 settings-plugins-card-ask-picked-note = { $fields }. Только чтение: менять папку он не может. Если выбрать другую на странице плагинов, он перезапустится с ней.
 settings-plugins-card-grant-hosts = Компьютеры, к которым он обращается
@@ -2029,12 +2035,6 @@ settings-plugins-card-sends-join = {"; "}
 settings-plugins-card-sends-library = содержимое папок вашей медиатеки
 settings-plugins-card-sends-folders = { $count ->
     [one] содержимое вашей папки { $folders }
-settings-plugins-card-gaps-windows = Windows не может ему помешать
-settings-plugins-card-gap-registry-windows = Читать реестр, где Windows и ваши программы хранят свои настройки
-settings-plugins-card-gap-drives-windows = Читать и изменять всё на дисках с файловой системой FAT или exFAT, как у многих флешек и карт памяти
-settings-plugins-card-ask-network-note-windows = Любой компьютер в интернете или в вашей локальной сети. Программы на этом компьютере и ваш рабочий стол остаются недоступны.
-settings-plugins-card-no-sandbox-permissions-windows = rox не может поместить его в песочницу в этой системе: папка данных rox находится на диске, который не хранит права доступа, например FAT или exFAT.
-settings-plugins-card-no-sandbox-network-drive-windows = rox не может поместить его в песочницу в этой системе: папка данных rox находится на сетевом диске.
     [few] содержимое ваших папок { $folders }
     [many] содержимое ваших папок { $folders }
    *[other] содержимое ваших папок { $folders }
@@ -2071,6 +2071,8 @@ settings-plugins-renderers-unsandboxed-kernel = Здесь рендереры р
 settings-plugins-renderers-unsandboxed-off = Здесь рендереры работают как программы с вашими правами: песочнице rox нужен Landlock, а он выключен в ядре.
 settings-plugins-renderers-unsandboxed-seccomp = Здесь рендереры работают как программы с вашими правами: песочнице rox нужно ядро, которое умеет фильтровать то, что программа у него просит, а это ядро не умеет.
 settings-plugins-renderers-unsandboxed-failed = Рендереры работают как программы с вашими правами, пока вы не закроете rox: не удалось подготовить песочницу. { $error }
+settings-plugins-renderers-unsandboxed-permissions-windows = Здесь рендереры работают как программы с вашими правами: папка данных rox находится на диске, который не хранит права доступа, например FAT или exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Здесь рендереры работают как программы с вашими правами: папка данных rox находится на сетевом диске.
 settings-plugins-renderer-failed-title = Этот рендерер не может работать
 settings-plugins-renderer-developer = Режим разработчика: пока rox не закрыт, изменение в папке этого рендерера одобряется само. Изменение его манифеста по-прежнему выключает его
 settings-plugins-remove-renderer-body-missing = Его настройки удаляются. Его уже нет в папке рендереров, так что здесь он больше не появится.
@@ -2089,8 +2091,6 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Искать обложки в Deezer, до 1000 пикселей
 settings-providers-itunes = iTunes
-settings-plugins-renderers-unsandboxed-permissions-windows = Здесь рендереры работают как программы с вашими правами: папка данных rox находится на диске, который не хранит права доступа, например FAT или exFAT.
-settings-plugins-renderers-unsandboxed-network-drive-windows = Здесь рендереры работают как программы с вашими правами: папка данных rox находится на сетевом диске.
     .description = Искать обложки в iTunes; поиск в редакторе обложек показывает найденное, чтобы выбрать до установки
 settings-providers-lastfm-art = Last.fm
     .description = Искать обложки на Last.fm

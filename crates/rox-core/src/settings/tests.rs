@@ -2011,7 +2011,7 @@ fn settings_deserialize_tolerates_drift() {
     assert!(s.watch_library);
     assert!(s.theme == Theme::default());
 
-    assert!(s.design_mode);
+    assert!(!s.design_mode);
 
     let session: SessionState = serde_json::from_str(r#"{ "muted": true }"#).unwrap();
     assert!(session.muted);

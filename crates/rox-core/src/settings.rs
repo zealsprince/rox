@@ -1695,7 +1695,7 @@ impl Default for Settings {
             quit_to_tray: false,
             track_notifications: false,
             volume_boost: false,
-            design_mode: true,
+            design_mode: false,
             resize_lock: false,
             panel_dragged: false,
             check_updates: true,

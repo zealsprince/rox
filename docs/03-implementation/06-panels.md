@@ -55,7 +55,7 @@ at the left end of the menubar, the Window menu's Design Mode row, the keymap's
 furniture. `TabPanel::is_locked` reports every group locked, so tabs don't drag and
 nothing drops in, and `can_close_panel` refuses every close. A panel's own menu drops
 its Add Panel flyout, Save As Preset, Rename, Replace, Duplicate, Pop Out and Close, and a
-container hides the controls it floats over its slots.
+container hides the controls it floats over its slots. A fresh install starts with it off.
 
 While it's on, a hint floats at the foot of the dock with the welcome tour's words: drag a
 tab, or hold the middle button or Alt and the left button anywhere in a panel, to move it

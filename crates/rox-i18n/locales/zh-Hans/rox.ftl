@@ -5652,6 +5652,9 @@ addons-version = 版本
 addons-published = 发布于
 addons-license = 许可
 addons-size = 大小
+addons-size-from = { $size }，来自 { $host }
+addons-downloads = 下载次数
+addons-stars = 星标
 addons-platforms = 平台
 addons-runs-on = 适用于 { $platforms }
 addons-tags = 标签
@@ -5660,10 +5663,10 @@ addons-homepage = 主页
 addons-notes = 此版本内容
 addons-link-unknown = 附加组件中没有名为 { $id } 的包
 addons-link-too-new = { $name } 需要比这个更新的 rox
-addons-why-no-connection = 连不上附加组件服务器
-addons-why-timed-out = 附加组件服务器响应超时
-addons-why-refused = 附加组件服务器拒绝了请求（{ $status }）
-addons-why-redirected = 附加组件服务器返回了重定向，rox 在这里不跟随重定向
+addons-why-no-connection = 连不上服务器
+addons-why-timed-out = 服务器响应超时
+addons-why-refused = 服务器拒绝了请求（{ $status }）
+addons-why-redirected = 服务器返回了重定向，rox 在这里不跟随重定向
 addons-why-too-large = 附加组件服务器的响应超出了 rox 接受的大小
 addons-why-wrong-size = 下载文件的大小和附加组件写明的不符
 addons-why-wrong-checksum = 下载文件和附加组件写明的校验和不符
@@ -5797,27 +5800,17 @@ addons-hosts = { $count ->
    *[other] 它列出的 { $count } 个主机：{ $hosts }
 }
 addons-hosts-more = { $hosts }，另有 { $more } 个
-addons-loose-count = { $count ->
-   *[other] 这里有 { $count } 个以你的权限运行
-}
-addons-loose-held = { $count ->
-   *[other] 还有 { $count } 个匹配，它们以你的权限运行
-}
-addons-loose-shown = { $count ->
-   *[other] 正在显示以你的权限运行的 { $count } 个
-}
-addons-loose-show = 显示
-addons-loose-hide = 隐藏
-addons-loose-only = 这个标签页里的都以你的权限运行
-addons-none-sandboxed = 没有在沙盒中的内容与“{ $text }”匹配
 addons-no-sandbox-here = rox 在这个系统上没有沙盒，所以这些在这里都以你的权限运行。
 addons-source = 来源
-addons-no-build = 无法在这台电脑上运行
+addons-sandboxed-only = 仅限沙盒内
+addons-compatible = 可在这台电脑上运行
+addons-filtered = 这里没有符合筛选条件的内容
+addons-hidden = { $count ->
+   *[other] 筛选隐藏了 { $count } 个
+}
+addons-rows-tip = 宽松或紧凑的行
 addons-no-build-why = 无法在这台电脑（{ $platform }）上运行。适用于 { $platforms }。
 addons-no-build-none = 无法在这台电脑（{ $platform }）上运行。
-addons-no-build-count = { $count ->
-   *[other] 有 { $count } 个无法在这台电脑上运行
-}
 addons-update-wider-mark = 要求更多
 addons-update-wider = 这个更新比你现有的版本要求更多：
 addons-wider-hosts = 比你现有的版本更多的主机

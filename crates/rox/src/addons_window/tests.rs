@@ -322,6 +322,16 @@ fn listed(fields: &[(&str, &str, serde_json::Value)]) -> Listing {
     }
 }
 
+const UNSANDBOXED: Shows = Shows {
+    unsandboxed: true,
+    other_systems: false,
+};
+
+const EVERYTHING: Shows = Shows {
+    unsandboxed: true,
+    other_systems: true,
+};
+
 fn ids(listing: &Listing, view: &View) -> Vec<String> {
     view.hits
         .iter()
@@ -351,59 +361,69 @@ fn mixed() -> Listing {
 }
 
 #[test]
-fn the_default_view_lists_the_sandboxed_and_counts_the_rest() {
+fn the_default_view_lists_what_is_sandboxed_and_runs_here() {
     let listing = mixed();
 
-    let shown = view(&listing, Tab::Plugins, "", false, None);
-    assert_eq!(ids(&listing, &shown), vec!["tones", "radio", "far"]);
-    assert_eq!((shown.held, shown.loose, shown.no_build), (2, 2, 1));
+    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    assert_eq!(ids(&listing, &shown), vec!["tones", "radio"]);
+    assert_eq!(shown.hidden, 3);
 
     assert!(listing.entries[1].tier == Some(Tier::Unknown));
 
-    let all = view(&listing, Tab::Plugins, "", true, None);
+    let unsandboxed = view(&listing, Tab::Plugins, "", UNSANDBOXED, None);
+    assert_eq!(
+        ids(&listing, &unsandboxed),
+        vec!["tones", "radio", "loose", "silent"]
+    );
+    assert_eq!(unsandboxed.hidden, 1);
+
+    let all = view(&listing, Tab::Plugins, "", EVERYTHING, None);
     assert_eq!(
         ids(&listing, &all),
         vec!["tones", "radio", "loose", "silent", "far"]
     );
-    assert_eq!((all.held, all.loose), (0, 2));
+    assert_eq!(all.hidden, 0);
 
-    let renderers = view(&listing, Tab::Renderers, "", false, None);
+    let renderers = view(&listing, Tab::Renderers, "", Shows::default(), None);
     assert!(renderers.hits.is_empty());
-    assert_eq!((renderers.held, renderers.loose), (1, 1));
+    assert_eq!(renderers.hidden, 1);
 }
 
 #[test]
-fn a_search_says_what_the_filter_holds_back() {
+fn a_search_counts_only_the_matches_the_filters_hide() {
     let listing = mixed();
 
-    let searched = view(&listing, Tab::Plugins, "loose", false, None);
+    let searched = view(&listing, Tab::Plugins, "loose", Shows::default(), None);
     assert!(searched.hits.is_empty());
-    assert_eq!((searched.held, searched.loose), (1, 2));
+    assert_eq!(searched.hidden, 1);
 
-    let missed = view(&listing, Tab::Plugins, "nothing", false, None);
-    assert_eq!((missed.held, missed.loose), (0, 2));
+    let missed = view(&listing, Tab::Plugins, "nothing", Shows::default(), None);
+    assert_eq!(missed.hidden, 0);
 }
 
 #[test]
-fn an_entry_asked_for_by_name_lists_whatever_the_filter_says() {
+fn an_entry_asked_for_by_name_lists_whatever_the_filters_say() {
     let listing = mixed();
+    let asked = |key| view(&listing, Tab::Plugins, "", Shows::default(), Some(key));
 
-    let linked = view(&listing, Tab::Plugins, "", false, Some("plugin/loose"));
-    assert_eq!(
-        ids(&listing, &linked),
-        vec!["tones", "radio", "loose", "far"]
-    );
-    assert_eq!(linked.held, 1);
+    let unsandboxed = asked("plugin/loose");
+    assert_eq!(ids(&listing, &unsandboxed), vec!["tones", "radio", "loose"]);
+    assert_eq!(unsandboxed.hidden, 2);
+
+    let elsewhere = asked("plugin/far");
+    assert_eq!(ids(&listing, &elsewhere), vec!["tones", "radio", "far"]);
 }
 
 #[test]
 fn updates_hold_nothing_back() {
     let mut listing = mixed();
-    listing.updates = ["plugin/loose".to_string(), "renderer/bars".to_string()].into();
+    listing.updates = ["plugin/loose", "plugin/far", "renderer/bars"]
+        .map(String::from)
+        .into();
 
-    let updates = view(&listing, Tab::Updates, "", false, None);
-    assert_eq!(ids(&listing, &updates), vec!["loose", "bars"]);
-    assert_eq!((updates.held, updates.loose), (0, 0));
+    let updates = view(&listing, Tab::Updates, "", Shows::default(), None);
+    assert_eq!(ids(&listing, &updates), vec!["loose", "bars", "far"]);
+    assert_eq!(updates.hidden, 0);
 }
 
 #[test]
@@ -411,9 +431,9 @@ fn without_a_sandbox_here_everything_that_runs_code_is_held_back() {
     let mut listing = mixed();
     listing.unavailable = Some(Unavailable::Platform);
 
-    let shown = view(&listing, Tab::Plugins, "", false, None);
+    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
     assert!(shown.hits.is_empty());
-    assert_eq!(shown.loose, 5);
+    assert_eq!(shown.hidden, 5);
 
     let looks = listed(&[("aurora", "workspace", serde_json::json!({}))]);
     assert!(!loose(&looks.entries[0], false));
@@ -459,8 +479,14 @@ fn a_plugin_and_a_renderer_sharing_an_id_list_and_select_apart() {
     ]);
     listing.installed = ["renderer/aero".to_string()].into();
 
-    let plugins = view(&listing, Tab::Plugins, "", false, Some("renderer/aero"));
-    let renderers = view(&listing, Tab::Renderers, "", false, None);
+    let plugins = view(
+        &listing,
+        Tab::Plugins,
+        "",
+        Shows::default(),
+        Some("renderer/aero"),
+    );
+    let renderers = view(&listing, Tab::Renderers, "", Shows::default(), None);
     assert_eq!(plugins.hits, [0]);
     assert_eq!(renderers.hits, [1]);
     assert!(!selection_in_tab(
@@ -549,4 +575,24 @@ fn a_platform_reads_as_its_systems_name() {
     assert_eq!(platform_name("linux-x86_64"), "Linux (x86-64)");
     assert_eq!(platform_name("macos-aarch64"), "macOS (ARM)");
     assert_eq!(platform_name("plan9-mips"), "plan9 (mips)");
+}
+
+#[test]
+fn an_entry_names_the_host_its_file_is_linked_on() {
+    let file = |file: &str| {
+        let mut latest = summary("bars", "renderer", serde_json::json!({})).latest;
+        latest.file = file.into();
+        entry(&summary(
+            "bars",
+            "renderer",
+            serde_json::json!({ "latest": latest }),
+        ))
+        .file_host
+    };
+
+    assert_eq!(file("files/bars.roxr"), None);
+    assert_eq!(
+        file("https://forge.example/someone/bars/bars.roxr").as_deref(),
+        Some("forge.example")
+    );
 }

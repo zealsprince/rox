@@ -9,7 +9,7 @@ use rox_package::preview::Preview;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::download::{Failure, HTTPS_ONLY, is_sha256, refuse_redirect, stated_length};
+use crate::download::{Failure, HTTPS_ONLY, Source, is_sha256, refuse_redirect, stated_length};
 use crate::providers::USER_AGENT;
 
 pub const INDEX_MAX: u64 = 4 << 20;
@@ -20,6 +20,8 @@ pub const PACKAGE_MAX: u64 = 256 << 20;
 
 const ID_MAX: usize = 64;
 const PATH_MAX: usize = 255;
+const FILE_LINK_MAX: usize = 1024;
+const FILE_REDIRECTS: u8 = 5;
 
 /// Only a test or debug build takes plain http, and only to 127.0.0.1.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +86,22 @@ impl Origin {
 
         Ok(format!("{}/v1/{path}", self.0))
     }
+
+    /// A package's file is a path on the origin or a full link to another host.
+    /// The hash and size from the index bind either to the reviewed bytes.
+    pub fn package(&self, file: &str) -> Result<Source, String> {
+        if file_host(file).is_some() {
+            return Ok(Source {
+                url: file.to_string(),
+                redirects: FILE_REDIRECTS,
+            });
+        }
+
+        Ok(Source {
+            url: self.resolve(file)?,
+            redirects: 0,
+        })
+    }
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -125,7 +143,18 @@ pub struct Link {
 pub const LINK_MAX: usize = 300;
 
 pub fn link(text: &str) -> Option<Link> {
-    if text.len() > LINK_MAX || !text.bytes().all(|b| b.is_ascii_graphic()) {
+    if text.len() > LINK_MAX {
+        return None;
+    }
+
+    Some(Link {
+        url: text.to_string(),
+        host: https_host(text)?.to_ascii_lowercase(),
+    })
+}
+
+fn https_host(text: &str) -> Option<&str> {
+    if !text.bytes().all(|b| b.is_ascii_graphic()) {
         return None;
     }
 
@@ -135,14 +164,38 @@ pub fn link(text: &str) -> Option<Link> {
         Some((host, port)) => (host, Some(port)),
         None => (authority, None),
     };
-    if !plain_host(host) || !plain_port(port) {
-        return None;
-    }
 
-    Some(Link {
-        url: text.to_string(),
-        host: host.to_ascii_lowercase(),
-    })
+    (plain_host(host) && plain_port(port)).then_some(host)
+}
+
+/// Https to a plain host, or loopback in a test or debug build.
+pub(crate) fn plain_url(text: &str) -> bool {
+    https_host(text).is_some()
+        || text.find("://").is_some_and(|at| {
+            let end = text[at + 3..]
+                .find('/')
+                .map_or(text.len(), |slash| at + 3 + slash);
+            text.bytes().all(|b| b.is_ascii_graphic()) && loopback(&text[..end]).is_some()
+        })
+}
+
+/// The host a linked package file is on, or `None` for a path on the origin. A
+/// link has no query or fragment, since its extension names the package's kind.
+pub fn file_host(file: &str) -> Option<&str> {
+    let host = https_host(file)?;
+    let (_, path) = file.strip_prefix("https://")?.split_once('/')?;
+
+    let plain = file.len() <= FILE_LINK_MAX
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-~+@%".contains(&b))
+        });
+
+    plain.then_some(host)
 }
 
 pub fn is_slug(id: &str) -> bool {
@@ -269,6 +322,10 @@ pub struct Summary {
     pub source: String,
     #[serde(skip_deserializing)]
     pub source_url: Option<Link>,
+    #[serde(skip_deserializing)]
+    pub downloads: Option<u64>,
+    #[serde(skip_deserializing)]
+    pub stars: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -537,6 +594,16 @@ fn extras(entry: &Value, summary: &mut Summary, notes: &mut Vec<String>) {
         Some(_) => notes.push("source_url isn't an https link to a plain host".into()),
     }
 
+    let mut count = |name: &str| {
+        let count = entry.get(name)?;
+        if count.as_u64().is_none() {
+            notes.push(format!("{name} isn't a whole number"));
+        }
+        count.as_u64()
+    };
+    summary.downloads = count("downloads");
+    summary.stars = count("stars");
+
     if !matches!(summary.kind, Kind::Renderer | Kind::Plugin) {
         return;
     }
@@ -678,8 +745,8 @@ fn is_platform(key: &str) -> bool {
 }
 
 fn check_file(file: &str, bytes: u64, sha256: &str) -> Result<(), String> {
-    if !plain_path(file) {
-        return Err("its file isn't a plain relative path".into());
+    if !plain_path(file) && file_host(file).is_none() {
+        return Err("its file isn't a plain relative path or a plain https link".into());
     }
 
     if bytes == 0 {
@@ -1033,12 +1100,66 @@ mod tests {
     }
 
     #[test]
-    fn an_absolute_file_url_costs_that_entry() {
+    fn a_file_is_on_the_origin_or_a_plain_https_link() {
+        let origin = Origin::new("https://addons.example.org").unwrap();
+
+        let here = origin.package("files/far-1.0.roxw").unwrap();
+        assert_eq!(here.url, "https://addons.example.org/v1/files/far-1.0.roxw");
+        assert_eq!(here.redirects, 0);
+
+        let linked = "https://forge.example/someone/far/releases/download/v1.0%2B2/far.roxw";
+        let there = origin.package(linked).unwrap();
+        assert_eq!(there.url, linked);
+        assert_eq!(there.redirects, FILE_REDIRECTS);
+        assert_eq!(file_host(linked), Some("forge.example"));
+
+        let read = parse_index(&index(vec![
+            entry("far", "workspace", linked),
+            entry("wrong", "renderer", linked),
+        ]))
+        .unwrap();
+        assert_eq!(ids(&read), vec!["far"]);
+        assert_eq!(read.packages[0].latest.file, linked);
+
+        for refused in [
+            "http://forge.example/far.roxw",
+            "https://user@forge.example/far.roxw",
+            "https://forge.example/../far.roxw",
+            "https://forge.example//far.roxw",
+            "https://forge.example/get?file=far.roxw",
+            "https://forge.example/far#.roxw",
+            "https://forge.example",
+            "ftp://forge.example/far.roxw",
+        ] {
+            assert_eq!(file_host(refused), None, "{refused}");
+            assert!(origin.package(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn counts_are_whole_numbers_or_left_out() {
+        let (both, notes) = one(with(
+            entry("bars", "renderer", "files/bars.roxr"),
+            serde_json::json!({ "sandbox": "sandboxed", "downloads": 1204, "stars": 0 }),
+        ));
+        assert_eq!((both.downloads, both.stars), (Some(1204), Some(0)));
+        assert!(notes.is_empty());
+
+        let (neither, notes) = one(with(
+            entry("bars", "renderer", "files/bars.roxr"),
+            serde_json::json!({ "sandbox": "sandboxed", "downloads": -3, "stars": "many" }),
+        ));
+        assert_eq!((neither.downloads, neither.stars), (None, None));
+        assert_eq!(notes.len(), 2);
+    }
+
+    #[test]
+    fn an_absolute_preview_or_unplain_file_costs_that_entry() {
         let mut preview = entry("pic", "workspace", "files/pic.roxw");
         preview["preview"] = "https://elsewhere.example/p.webp".into();
 
         let read = parse_index(&index(vec![
-            entry("far", "workspace", "https://elsewhere.example/far.roxw"),
+            entry("far", "workspace", "http://elsewhere.example/far.roxw"),
             entry("near", "workspace", "/v1/files/near.roxw"),
             entry("sneaky", "workspace", "//elsewhere.example/s.roxw"),
             entry("quoted", "workspace", "files/%2e%2e/q.roxw"),

@@ -13,6 +13,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::text::{TextView, TextViewStyle};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable, Size};
+use rox_core::fmt::fmt_count;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::projection::FilterField;
@@ -2316,35 +2317,9 @@ fn chip(tag: String) -> Div {
         .child(SharedString::from(tag))
 }
 
-fn fmt_count(n: u64) -> String {
-    let scaled = |v: f64, suffix: &str| {
-        let text = if v >= 100.0 {
-            format!("{v:.0}")
-        } else {
-            format!("{v:.1}")
-        };
-        format!("{}{}", text.trim_end_matches(".0"), suffix)
-    };
-    match n {
-        0..=999 => n.to_string(),
-        1_000..=999_999 => scaled(n as f64 / 1e3, "k"),
-        _ => scaled(n as f64 / 1e6, "M"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn counts_scale_readably() {
-        assert_eq!(fmt_count(0), "0");
-        assert_eq!(fmt_count(999), "999");
-        assert_eq!(fmt_count(1_500), "1.5k");
-        assert_eq!(fmt_count(20_000), "20k");
-        assert_eq!(fmt_count(123_456), "123k");
-        assert_eq!(fmt_count(2_400_000), "2.4M");
-    }
 
     #[test]
     fn credits_split_lists_and_features() {

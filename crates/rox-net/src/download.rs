@@ -10,6 +10,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::providers::USER_AGENT;
+use crate::sources::addons::plain_url;
 
 const CHUNK: usize = 64 * 1024;
 
@@ -167,8 +168,8 @@ impl Progress {
 /// http on loopback.
 pub(crate) const HTTPS_ONLY: bool = cfg!(not(any(test, debug_assertions)));
 
-/// Not `providers::agent`: its ten-second total would fail a large file. No
-/// redirect is followed, so a file comes only from the host it was asked of.
+/// Not `providers::agent`: its ten-second total would fail a large file. The
+/// agent follows no redirect, so each one passes `hop` before it's requested.
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -182,8 +183,15 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
+/// Where a file comes from, and how many redirects it may take to get there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub url: String,
+    pub redirects: u8,
+}
+
 pub fn to_file(
-    url: &str,
+    source: &Source,
     dest: &Path,
     bytes: u64,
     sha256: &str,
@@ -193,11 +201,52 @@ pub fn to_file(
         return Err(Failure::BadChecksum);
     }
 
-    let response = agent()
-        .get(url)
-        .call()
-        .map_err(|e| Failure::from_ureq(&e))?;
+    let response = request(source, progress)?;
     save(response, dest, bytes, sha256, progress)
+}
+
+fn request(source: &Source, progress: &Progress) -> Result<ureq::Response, Failure> {
+    let mut url = source.url.clone();
+    let mut left = source.redirects;
+
+    loop {
+        if progress.stopping() {
+            return Err(Failure::Cancelled);
+        }
+
+        let response = agent()
+            .get(&url)
+            .call()
+            .map_err(|e| Failure::from_ureq(&e))?;
+
+        let status = response.status();
+        if left == 0 || !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+
+        url = response
+            .header("Location")
+            .and_then(|to| hop(&url, to))
+            .ok_or(Failure::Redirected(status))?;
+        left -= 1;
+    }
+}
+
+/// A signed address runs to about a thousand characters.
+const HOP_MAX: usize = 4096;
+
+fn hop(from: &str, to: &str) -> Option<String> {
+    let next = if to.starts_with('/') && !to.starts_with("//") {
+        let authority = from.find("://")? + 3;
+        let end = from[authority..]
+            .find(['/', '?', '#'])
+            .map_or(from.len(), |at| authority + at);
+        format!("{}{to}", &from[..end])
+    } else {
+        to.to_string()
+    };
+
+    (next.len() <= HOP_MAX && plain_url(&next)).then_some(next)
 }
 
 fn save(
@@ -525,6 +574,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Answers each request with the next of `answers`, then stops.
+    fn serve(answers: Vec<String>) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+
+        let server = std::thread::spawn(move || {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 4096]).unwrap();
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+
+        (base, server)
+    }
+
+    #[test]
+    fn a_linked_file_follows_its_redirects_up_to_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "follow");
+        let dest = dir.join("package.roxw");
+        let fetch = |base: &str, redirects| {
+            let source = Source {
+                url: format!("{base}/f"),
+                redirects,
+            };
+            to_file(&source, &dest, 4, &sha(b"good"), &Progress::new())
+        };
+
+        let (base, server) = serve(vec![canned::redirect("/signed?key=1"), canned::ok("good")]);
+        fetch(&base, 1).unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"good");
+
+        let (base, server) = serve(vec![canned::redirect("/a"), canned::redirect("/b")]);
+        assert_eq!(fetch(&base, 1).unwrap_err(), Failure::Redirected(302));
+        server.join().unwrap();
+
+        let (base, server) = serve(vec![canned::redirect("http://elsewhere.example/f")]);
+        assert_eq!(fetch(&base, 5).unwrap_err(), Failure::Redirected(302));
+        server.join().unwrap();
+
+        let (base, server) = serve(vec![canned::redirect("/swapped"), canned::ok("evil")]);
+        assert!(matches!(
+            fetch(&base, 5).unwrap_err(),
+            Failure::WrongChecksum { .. }
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_hop_stays_on_https_and_carries_no_credentials() {
+        let from = "https://forge.example:8443/a/b?c";
+
+        assert_eq!(
+            hop(from, "/signed?key=1").as_deref(),
+            Some("https://forge.example:8443/signed?key=1")
+        );
+        assert_eq!(
+            hop(from, "https://cdn.example/f?sig=%2F").as_deref(),
+            Some("https://cdn.example/f?sig=%2F")
+        );
+
+        for to in [
+            "http://cdn.example/f",
+            "//cdn.example/f",
+            "f",
+            "file:///etc/passwd",
+            "https://user:pass@cdn.example/f",
+            "https://cdn.example/a b",
+        ] {
+            assert_eq!(hop(from, to), None, "{to}");
+        }
+
+        let long = format!("https://cdn.example/{}", "a".repeat(HOP_MAX));
+        assert_eq!(hop(from, &long), None);
+    }
+
     #[test]
     fn a_cancelled_download_leaves_nothing() {
         let body = "1".repeat(4 * CHUNK);
@@ -556,7 +683,10 @@ mod tests {
         assert!(!is_sha256(&"g".repeat(64)));
 
         let e = to_file(
-            "http://127.0.0.1:9/f",
+            &Source {
+                url: "http://127.0.0.1:9/f".into(),
+                redirects: 0,
+            },
             Path::new("x"),
             1,
             "nope",

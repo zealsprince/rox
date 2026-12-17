@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, Rgba, SharedString, Stateful, Svg, div,
-    prelude::*, px, relative, svg,
+    AnyElement, AnyView, App, Div, FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful,
+    Svg, Window, div, prelude::*, px, relative, svg,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable as _};
@@ -10,6 +10,8 @@ use rox_net::sources::addons::{self as wire, Kind, Link, Tier};
 
 use super::{Entry, HOSTS_SHOWN, Listing, builds_here};
 use crate::enable_card::{Reach, Tone, no_sandbox, sandboxed_line};
+
+const RUNS_TIP_W: Pixels = px(280.);
 
 // ── How an entry runs ──
 
@@ -51,28 +53,51 @@ pub(super) fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
         .child(div().truncate().child(said))
 }
 
+/// A row's marks are icons alone, and each says itself on hover.
+fn icon_mark(
+    id: (&'static str, usize),
+    icon: &'static str,
+    color: Rgba,
+    tip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .p(px(2.))
+        .child(svg().path(icon).size(px(13.)).text_color(color))
+        .tooltip(tip)
+}
+
+fn tier_mark(ix: usize, entry: &Entry, tier: &Tier, listing: &Listing) -> Stateful<Div> {
+    let (icon, _, color) = tier_words(tier, listing.unavailable.is_none());
+    let lines = runs_lines(entry, tier, listing);
+    let asks = tier.asks().filter(|_| listing.unavailable.is_none());
+    let asks = asks.map(ask_rows).unwrap_or_default();
+
+    icon_mark(("addons-tier", ix), icon, color, move |window, cx| {
+        let (lines, asks) = (lines.clone(), asks.clone());
+
+        // A set width and a block per line, or wrapped text measures one line tall.
+        Tooltip::element(move |_, _| {
+            div()
+                .w(RUNS_TIP_W)
+                .children(lines.iter().cloned().map(|line| div().child(line)))
+                .children(asks.iter().cloned().map(|(icon, text, note)| {
+                    div()
+                        .pt(tokens::SPACE_XS)
+                        .child(ask_row(icon, text, note, color))
+                }))
+        })
+        .build(window, cx)
+    })
+}
+
 pub(super) fn row_marks(ix: usize, entry: &Entry, listing: &Listing) -> Option<Div> {
     let tier = entry.tier.as_ref()?;
-    let (icon, said, color) = tier_words(tier, listing.unavailable.is_none());
+    let platforms = entry.platforms.as_deref().unwrap_or_default();
 
-    let mut marks = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(tokens::SPACE_SM)
-        .child(mark(icon, said, color))
-        .children(system_marks(
-            ix,
-            entry.platforms.as_deref().unwrap_or_default(),
-        ));
+    let mut marks = div().flex_none().flex().items_center().gap(px(4.));
 
-    if !builds_here(entry, &listing.platform) {
-        marks = marks.child(mark(
-            icons::INFO,
-            rox_i18n::t!("addons-no-build"),
-            palette::text_muted(),
-        ));
-    }
     if matches!(moved(entry, listing), Some(Moved::Wider(_))) {
         marks = marks.child(mark(
             icons::ALERT,
@@ -80,8 +105,25 @@ pub(super) fn row_marks(ix: usize, entry: &Entry, listing: &Listing) -> Option<D
             palette::tone_warn(),
         ));
     }
+    if !builds_here(entry, &listing.platform) {
+        let words = no_build_words(&listing.platform, platforms);
+        marks = marks.child(icon_mark(
+            ("addons-no-build", ix),
+            icons::BAN,
+            palette::tone_bad(),
+            move |window, cx| {
+                let words = words.clone();
+                Tooltip::element(move |_, _| div().w(RUNS_TIP_W).child(words.clone()))
+                    .build(window, cx)
+            },
+        ));
+    }
 
-    Some(marks)
+    Some(
+        marks
+            .child(tier_mark(ix, entry, tier, listing))
+            .children(system_marks(ix, platforms)),
+    )
 }
 
 pub(super) enum Moved {
@@ -212,19 +254,17 @@ pub(super) fn asks_line(asks: &wire::Asks, hosts_unheld: bool) -> SharedString {
     sandboxed_line(!asks.read.is_empty(), reach)
 }
 
-pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
-    let tier = entry.tier.as_ref()?;
+/// How `entry` runs, in the words its enable card will use.
+fn runs_lines(entry: &Entry, tier: &Tier, listing: &Listing) -> Vec<SharedString> {
     let renderer = entry.kind == Kind::Renderer;
     let unavailable = listing.unavailable.as_ref();
-
-    let (icon, _, color) = tier_words(tier, unavailable.is_none());
-    let strong = tier_tone(tier, unavailable.is_none()) == Tone::Strong;
 
     let uses = || match renderer {
         true => rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
         false => rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
     };
-    let lines: Vec<SharedString> = match (tier, unavailable) {
+
+    match (tier, unavailable) {
         (Tier::Sandboxed | Tier::Asks(_), Some(why)) => vec![
             rox_i18n::t!("settings-plugins-card-not-sandboxed"),
             no_sandbox(why, renderer),
@@ -233,8 +273,17 @@ pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
         (Tier::Asks(asks), None) => vec![asks_line(asks, listing.hosts_unheld), uses()],
         (Tier::Unconfined, _) => vec![rox_i18n::t!("settings-plugins-card-not-sandboxed")],
         (Tier::Unknown, _) => vec![rox_i18n::t!("addons-runs-unknown")],
-    };
-    let mut lines = lines.into_iter();
+    }
+}
+
+pub(super) fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
+    let tier = entry.tier.as_ref()?;
+    let unavailable = listing.unavailable.as_ref();
+
+    let (icon, _, color) = tier_words(tier, unavailable.is_none());
+    let strong = tier_tone(tier, unavailable.is_none()) == Tone::Strong;
+
+    let mut lines = runs_lines(entry, tier, listing).into_iter();
 
     let sentence = div()
         .flex()

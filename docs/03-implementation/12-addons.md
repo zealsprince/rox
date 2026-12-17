@@ -55,6 +55,11 @@ in the user's language (`store`, `rox/src/addons.rs`; `why`,
 `rox/src/addons_window.rs`). A renderer and a plugin both have to hold a manifest whose
 `id` is the entry's.
 
+`file` is a plain path under `<origin>/v1/`, or an https link to a plain host with no query,
+fragment or credentials (`file_host`). A path is fetched with no redirect followed. A link
+may take five, each https with no credentials (`hop`, `rox-net/src/download.rs`). Both are
+held to `bytes` and `sha256`. The details name a linked file's host beside its size.
+
 `requires` lists what a package uses, each as `<kind>/<id>` of a kind Add-ons lists, and an
 entry naming anything else is dropped. A package's record is `packages/<kind>/<id>.json`
 (`record_path`), and holds the `id` alone.
@@ -81,6 +86,7 @@ those lines land in `dropped` too.
 |---|---|---|
 | `source` | `<forge>:<owner>/<repo>`: a slug, then letters, digits, dots, hyphens and underscores. Shown as text | Left out |
 | `source_url` | A link held to the homepage rule (`link`): `https://`, a plain host and port, nothing non-ASCII | Left out, and no link shows |
+| `downloads`, `stars` | Whole numbers, zero or more. Both show in the details, and downloads on a cozy card | Left out |
 | `sandbox` | `sandboxed` or `unconfined`, for a renderer or a plugin only | `Tier::Unknown` |
 | `asks` | Beside `sandboxed`: `network`, a bool; `hosts`, plain hosts and only with `network`; `read`, folder slugs. All of it or nothing | `Tier::Unknown`: a host or a folder left out would make the entry look as if it reached less |
 | `programs` | Plain program names, no path | Left out |
@@ -134,15 +140,15 @@ the Updates tab hold nothing back.
 
 | Where | What it does |
 |---|---|
-| Renderers, Plugins | Sandboxed entries first, then the held-back ones when the filter is on, then entries with no build here. A line above the list counts the held-back ones with Show, off at every open (`view`) |
-| A search | Held-back matches are counted on that line: "2 more match, and they run with your permissions" |
-| A link or Find in Add-ons | The entry it names lists and opens whatever the filter says, with its tier on the card |
+| Renderers, Plugins | What is sandboxed and runs on this computer. Two switches beside the tabs, Sandboxed only and Runs on this computer, are on at every open (`Shows`). Off, what each held back lists after the rest. A line under the list counts the matches they hide |
+| A link or Find in Add-ons | The entry it names lists and opens whatever the switches say, with its tier on the card |
 | The Add-ons Needs row | Names the tier beside Install when the need isn't sandboxed |
 | Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |
 
-A row and the card word a tier as the enable card's banner does, with its icon and tone:
+The Needs row and the card word a tier as the enable card's banner does, with its icon and
+tone. A row in the list has the icon and tone, and the banner's words on hover:
 
-| Tier | Row | Card's banner |
+| Tier | Needs row | Card's banner |
 |---|---|---|
 | Sandboxed | Sandboxed | Sandboxed: it can't read your files or use the network. |
 | Sandboxed, asking | Sandboxed, uses the network (or reads your folders) | The enable card's first line for those asks (`sandboxed_line`), one clause for files and one for the network, with a host list this system can't hold read as any computer. Then each ask as the card words it under "It asks for", hosts folded after three with the count kept |
@@ -152,13 +158,16 @@ A row and the card word a tier as the enable card's banner does, with its icon a
 
 A program the entry names is looked up on the search path a package gets
 (`find_program`), found or not, and nothing is run. An entry whose `platforms` don't
-hold this computer's key reads "Doesn't run on this computer" on its row, lists after the
-rest with a count under the list, and its Install is off with the platforms it has named.
+hold this computer's key is left out by that switch and counted under the list. Listed, its
+row has a red mark and its Install is off, both naming the platforms it runs on.
 The install refuses it too (`builds_here`, `rox/src/addons.rs`), so a script gets the same
 answer as the window.
 
-A row shows a mark for each system in `platforms`, once whatever its processors, and the
-details name each platform. An entry without the field shows none.
+A row is a card with the name, the summary, then the author beside the marks. The button
+next to the search switches to compact, two lines with no card (`addons_compact` in
+`settings.json`). The marks are icons that say themselves on hover. The tier's has the first lines of the enable card and
+what the entry asks for. A mark shows for each system in `platforms`, once whatever its
+processors, and the details name each platform. An entry without the field shows none.
 
 The source shows as text with Copy beside it, and its `source_url` as a link labelled
 with its host. rox holds no table of forges: the index builds the URL, and rox only

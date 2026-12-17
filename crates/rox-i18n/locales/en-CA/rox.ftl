@@ -5973,6 +5973,9 @@ addons-version = Version
 addons-published = Published
 addons-license = License
 addons-size = Size
+addons-size-from = { $size } from { $host }
+addons-downloads = Downloads
+addons-stars = Stars
 addons-platforms = Platforms
 addons-runs-on = Runs on { $platforms }
 addons-tags = Tags
@@ -5981,10 +5984,10 @@ addons-homepage = Homepage
 addons-notes = In this version
 addons-link-unknown = There's no package called { $id } in Add-ons
 addons-link-too-new = { $name } needs a newer rox than this one
-addons-why-no-connection = no connection to the Add-ons server
-addons-why-timed-out = the Add-ons server took too long to answer
-addons-why-refused = the Add-ons server refused the request ({ $status })
-addons-why-redirected = the Add-ons server sent a redirect, and rox doesn't follow one here
+addons-why-no-connection = no connection to the server
+addons-why-timed-out = the server took too long to answer
+addons-why-refused = the server refused the request ({ $status })
+addons-why-redirected = the server sent a redirect, and rox doesn't follow one here
 addons-why-too-large = the answer from Add-ons is larger than rox accepts
 addons-why-wrong-size = the download wasn't the size Add-ons lists
 addons-why-wrong-checksum = the download didn't match the checksum Add-ons lists
@@ -6125,31 +6128,18 @@ addons-hosts = { $count ->
    *[other] The { $count } hosts it names: { $hosts }
 }
 addons-hosts-more = { $hosts } and { $more } more
-addons-loose-count = { $count ->
-    [one] One here runs with your permissions
-   *[other] { $count } here run with your permissions
-}
-addons-loose-held = { $count ->
-    [one] One more matches, and it runs with your permissions
-   *[other] { $count } more match, and they run with your permissions
-}
-addons-loose-shown = { $count ->
-    [one] Showing the one that runs with your permissions
-   *[other] Showing the { $count } that run with your permissions
-}
-addons-loose-show = Show
-addons-loose-hide = Hide
-addons-loose-only = Everything on this tab runs with your permissions
-addons-none-sandboxed = Nothing sandboxed matches "{ $text }"
 addons-no-sandbox-here = rox has no sandbox on this system, so these all run with your permissions here.
 addons-source = Source
-addons-no-build = Doesn't run on this computer
+addons-sandboxed-only = Sandboxed only
+addons-compatible = Runs on this computer
+addons-filtered = Nothing here gets past the filters
+addons-hidden = { $count ->
+    [one] The filters hide one
+   *[other] The filters hide { $count }
+}
+addons-rows-tip = Cozy or compact rows
 addons-no-build-why = It doesn't run on this computer, { $platform }. It runs on { $platforms }.
 addons-no-build-none = It doesn't run on this computer, { $platform }.
-addons-no-build-count = { $count ->
-    [one] One doesn't run on this computer
-   *[other] { $count } don't run on this computer
-}
 addons-update-wider-mark = Asks for more
 addons-update-wider = This update asks for more than the version you have:
 addons-wider-hosts = More hosts than the version you have

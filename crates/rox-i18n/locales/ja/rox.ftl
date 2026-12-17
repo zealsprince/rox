@@ -5653,6 +5653,9 @@ addons-version = バージョン
 addons-published = 公開日
 addons-license = ライセンス
 addons-size = サイズ
+addons-size-from = { $size }（{ $host }から）
+addons-downloads = ダウンロード数
+addons-stars = スター
 addons-platforms = 対応環境
 addons-runs-on = 対応: { $platforms }
 addons-tags = タグ
@@ -5661,10 +5664,10 @@ addons-homepage = ホームページ
 addons-notes = このバージョンの内容
 addons-link-unknown = アドオンに { $id } というパッケージはありません
 addons-link-too-new = { $name } にはこれより新しい rox が必要です
-addons-why-no-connection = アドオンのサーバーに接続できません
-addons-why-timed-out = アドオンのサーバーの応答が遅すぎました
-addons-why-refused = アドオンのサーバーがリクエストを拒否しました ({ $status })
-addons-why-redirected = アドオンのサーバーがリダイレクトを返しましたが、rox はここではリダイレクトに従いません
+addons-why-no-connection = サーバーに接続できません
+addons-why-timed-out = サーバーの応答が遅すぎました
+addons-why-refused = サーバーがリクエストを拒否しました ({ $status })
+addons-why-redirected = サーバーがリダイレクトを返しましたが、rox はここではリダイレクトに従いません
 addons-why-too-large = アドオンのサーバーの応答が rox の受け付けるサイズを超えています
 addons-why-wrong-size = ダウンロードのサイズがアドオンの示すサイズと違います
 addons-why-wrong-checksum = ダウンロードがアドオンに載っているチェックサムと一致しません
@@ -5798,27 +5801,17 @@ addons-hosts = { $count ->
    *[other] 名前を挙げているホスト { $count } 件: { $hosts }
 }
 addons-hosts-more = { $hosts }、ほか { $more } 件
-addons-loose-count = { $count ->
-   *[other] ここには、あなたの権限で動くものが { $count } 件あります
-}
-addons-loose-held = { $count ->
-   *[other] ほかに { $count } 件が一致し、あなたの権限で動きます
-}
-addons-loose-shown = { $count ->
-   *[other] あなたの権限で動く { $count } 件を表示中
-}
-addons-loose-show = 表示
-addons-loose-hide = 隠す
-addons-loose-only = このタブのものはすべてあなたの権限で動きます
-addons-none-sandboxed = 「{ $text }」に一致するサンドボックス内のものはありません
 addons-no-sandbox-here = このシステムでは rox にサンドボックスがないため、ここではすべてあなたの権限で動きます。
 addons-source = ソース
-addons-no-build = このコンピューターでは動きません
+addons-sandboxed-only = サンドボックス内のみ
+addons-compatible = このコンピューターで動くもの
+addons-filtered = フィルターに合うものがありません
+addons-hidden = { $count ->
+   *[other] フィルターで { $count } 件を隠しています
+}
+addons-rows-tip = 行をゆったり、またはコンパクトに
 addons-no-build-why = このコンピューター ({ $platform }) では動きません。対応しているのは { $platforms } です。
 addons-no-build-none = このコンピューター ({ $platform }) では動きません。
-addons-no-build-count = { $count ->
-   *[other] { $count } 件はこのコンピューターでは動きません
-}
 addons-update-wider-mark = 求めるものが増える
 addons-update-wider = この更新は、今あるバージョンより多くを求めます:
 addons-wider-hosts = 今あるバージョンより多いホスト

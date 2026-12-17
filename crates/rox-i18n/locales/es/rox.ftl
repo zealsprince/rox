@@ -5950,6 +5950,9 @@ addons-version = Versión
 addons-published = Publicado
 addons-license = Licencia
 addons-size = Tamaño
+addons-size-from = { $size } desde { $host }
+addons-downloads = Descargas
+addons-stars = Estrellas
 addons-platforms = Plataformas
 addons-runs-on = Funciona en { $platforms }
 addons-tags = Etiquetas
@@ -5958,10 +5961,10 @@ addons-homepage = Sitio web
 addons-notes = En esta versión
 addons-link-unknown = Los complementos no tienen ningún paquete llamado { $id }
 addons-link-too-new = { $name } necesita un rox más nuevo que este
-addons-why-no-connection = no hay conexión con el servidor de complementos
-addons-why-timed-out = el servidor de complementos tardó demasiado en responder
-addons-why-refused = el servidor de complementos rechazó la solicitud ({ $status })
-addons-why-redirected = el servidor de complementos envió una redirección, y rox no sigue ninguna aquí
+addons-why-no-connection = no hay conexión con el servidor
+addons-why-timed-out = el servidor tardó demasiado en responder
+addons-why-refused = el servidor rechazó la solicitud ({ $status })
+addons-why-redirected = el servidor envió una redirección, y rox no sigue ninguna aquí
 addons-why-too-large = la respuesta del servidor de complementos es más grande de lo que rox acepta
 addons-why-wrong-size = la descarga no tiene el tamaño que indican los complementos
 addons-why-wrong-checksum = la descarga no coincide con la suma de comprobación que indican los complementos
@@ -6100,31 +6103,18 @@ addons-hosts = { $count ->
    *[other] Los { $count } hosts que nombra: { $hosts }
 }
 addons-hosts-more = { $hosts } y { $more } más
-addons-loose-count = { $count ->
-    [one] Uno de aquí se ejecuta con tus permisos
-   *[other] { $count } de aquí se ejecutan con tus permisos
-}
-addons-loose-held = { $count ->
-    [one] Coincide uno más, y se ejecuta con tus permisos
-   *[other] Coinciden { $count } más, y se ejecutan con tus permisos
-}
-addons-loose-shown = { $count ->
-    [one] Se muestra el que se ejecuta con tus permisos
-   *[other] Se muestran los { $count } que se ejecutan con tus permisos
-}
-addons-loose-show = Mostrar
-addons-loose-hide = Ocultar
-addons-loose-only = Todo en esta pestaña se ejecuta con tus permisos
-addons-none-sandboxed = Nada aislado coincide con "{ $text }"
 addons-no-sandbox-here = rox no tiene entorno aislado en este sistema, así que aquí todos se ejecutan con tus permisos.
 addons-source = Origen
-addons-no-build = No funciona en este equipo
+addons-sandboxed-only = Solo aislados
+addons-compatible = Funciona en este equipo
+addons-filtered = Nada de aquí pasa los filtros
+addons-hidden = { $count ->
+    [one] Los filtros ocultan uno
+   *[other] Los filtros ocultan { $count }
+}
+addons-rows-tip = Filas amplias o compactas
 addons-no-build-why = No funciona en este equipo, { $platform }. Funciona en { $platforms }.
 addons-no-build-none = No funciona en este equipo, { $platform }.
-addons-no-build-count = { $count ->
-    [one] Uno no funciona en este equipo
-   *[other] { $count } no funcionan en este equipo
-}
 addons-update-wider-mark = Pide más
 addons-update-wider = Esta actualización pide más que la versión que tienes:
 addons-wider-hosts = Más hosts que la versión que tienes

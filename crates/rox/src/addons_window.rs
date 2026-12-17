@@ -11,10 +11,12 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, Sizable as _};
 use rox_panel_api::spin::Spinner;
 
-use rox_core::fmt::fmt_bytes;
+use rox_core::fmt::{fmt_bytes, fmt_count};
+use rox_core::settings::Settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::sources::addons::{self as wire, Index, Kind, Link, Record, Summary, Tier, is_slug};
@@ -247,6 +249,10 @@ struct Entry {
     platforms: Option<Vec<String>>,
     source: String,
     source_url: Option<Link>,
+    downloads: Option<u64>,
+    stars: Option<u64>,
+    /// Set when the file isn't on the add-ons address itself.
+    file_host: Option<String>,
     haystack: String,
 }
 
@@ -305,6 +311,9 @@ fn entry(summary: &Summary) -> Entry {
         platforms,
         source: line(&summary.source, SOURCE_MAX),
         source_url: summary.source_url.clone(),
+        downloads: summary.downloads,
+        stars: summary.stars,
+        file_host: wire::file_host(&summary.latest.file).map(str::to_string),
         haystack,
     }
 }
@@ -453,42 +462,38 @@ fn listing(index: Index) -> Listing {
 #[derive(Debug, Default, PartialEq)]
 struct View {
     hits: Vec<usize>,
-    held: usize,
-    loose: usize,
-    no_build: usize,
+    /// Matches the switches leave out.
+    hidden: usize,
 }
 
-fn view(
-    listing: &Listing,
-    tab: Tab,
-    query: &str,
-    show_loose: bool,
-    selected: Option<&str>,
-) -> View {
+/// What the Renderers and Plugins tabs list besides what's sandboxed and runs here.
+#[derive(Clone, Copy, Default)]
+struct Shows {
+    unsandboxed: bool,
+    other_systems: bool,
+}
+
+fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option<&str>) -> View {
     let filtered = matches!(tab, Tab::Renderers | Tab::Plugins);
     let sandbox_here = listing.unavailable.is_none();
     let mut view = View::default();
     let mut hits = Vec::new();
 
     for (ix, entry) in listing.entries.iter().enumerate() {
-        if !in_tab(entry, tab, &listing.updates) {
+        if !in_tab(entry, tab, &listing.updates) || !matches(entry, query) {
             continue;
         }
 
         let loose = filtered && loose(entry, sandbox_here);
-        view.loose += usize::from(loose);
-        if !matches(entry, query) {
-            continue;
-        }
-
-        let asked = selected == Some(entry.key.as_str());
-        if loose && !show_loose && !asked {
-            view.held += 1;
-            continue;
-        }
-
         let unbuilt = !builds_here(entry, &listing.platform);
-        view.no_build += usize::from(unbuilt);
+
+        let left_out =
+            (loose && !shows.unsandboxed) || (filtered && unbuilt && !shows.other_systems);
+        if left_out && selected != Some(entry.key.as_str()) {
+            view.hidden += 1;
+            continue;
+        }
+
         hits.push((unbuilt, loose, ix));
     }
 
@@ -636,10 +641,9 @@ struct AddonsWindow {
     query: String,
     shown: Vec<usize>,
     matched: usize,
-    show_loose: HashSet<Tab>,
-    held: usize,
-    loose: usize,
-    no_build: usize,
+    shows: Shows,
+    hidden: usize,
+    compact: bool,
     selected: Option<String>,
     link: Option<String>,
     updates_wanted: bool,
@@ -704,10 +708,9 @@ impl AddonsWindow {
             query: String::new(),
             shown: Vec::new(),
             matched: 0,
-            show_loose: HashSet::new(),
-            held: 0,
-            loose: 0,
-            no_build: 0,
+            shows: Shows::default(),
+            hidden: 0,
+            compact: Settings::load().addons_compact,
             selected: None,
             link,
             updates_wanted,
@@ -929,9 +932,7 @@ impl AddonsWindow {
         let Some(listing) = &self.listing else {
             self.shown.clear();
             self.matched = 0;
-            self.held = 0;
-            self.loose = 0;
-            self.no_build = 0;
+            self.hidden = 0;
             cx.notify();
             return;
         };
@@ -940,14 +941,12 @@ impl AddonsWindow {
             listing,
             self.tab,
             &self.query,
-            self.show_loose.contains(&self.tab),
+            self.shows,
             self.selected.as_deref(),
         );
         self.matched = view.hits.len();
         self.shown = view.hits.into_iter().take(RESULT_LIMIT).collect();
-        self.held = view.held;
-        self.loose = view.loose;
-        self.no_build = view.no_build;
+        self.hidden = view.hidden;
 
         let wanted: Vec<String> = self
             .shown
@@ -961,12 +960,10 @@ impl AddonsWindow {
         cx.notify();
     }
 
-    fn toggle_loose(&mut self, cx: &mut Context<Self>) {
-        if !self.show_loose.remove(&self.tab) {
-            self.show_loose.insert(self.tab);
-        }
-
-        self.refilter(cx);
+    fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        self.compact = compact;
+        Settings::update(move |s| s.addons_compact = compact);
+        cx.notify();
     }
 
     fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -1136,7 +1133,12 @@ impl AddonsWindow {
 
                     Err(reason) => {
                         let reason = why(&reason).to_string();
-                        let said = match &this.elsewhere {
+                        let linked = this
+                            .listing
+                            .as_ref()
+                            .and_then(|listing| listing.entries.iter().find(|e| e.key == id))
+                            .and_then(|entry| entry.file_host.as_ref());
+                        let said = match linked.or(this.elsewhere.as_ref()) {
                             Some(host) => rox_i18n::t!(
                                 "addons-install-failed-from",
                                 host = host.as_str(),
@@ -1189,7 +1191,18 @@ impl AddonsWindow {
 
     // ── Drawing ──
 
-    fn search_row(&self) -> Div {
+    fn search_row(&self, cx: &mut Context<Self>) -> Div {
+        let rows = div()
+            .id("addons-rows")
+            .flex_none()
+            .child(panel::icon_choices(
+                &[(icons::ROWS_2, false), (icons::ROWS_3, true)],
+                self.compact,
+                |this: &mut Self, compact, cx| this.set_compact(compact, cx),
+                cx,
+            ))
+            .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("addons-rows-tip")).build(window, cx));
+
         div()
             .flex_none()
             .flex()
@@ -1198,7 +1211,14 @@ impl AddonsWindow {
             .p(tokens::SPACE_SM)
             .border_b_1()
             .border_color(palette::border())
-            .child(div().w_full().min_w_0().child(Input::new(&self.find)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.find)))
+                    .child(rows),
+            )
             .children(self.elsewhere.as_ref().map(|host| {
                 div()
                     .flex()
@@ -1221,7 +1241,11 @@ impl AddonsWindow {
         div()
             .flex_none()
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_between()
+            .gap_x(tokens::SPACE_MD)
+            .gap_y(tokens::SPACE_XS)
             .px(tokens::SPACE_SM)
             .py(tokens::SPACE_XS)
             .border_b_1()
@@ -1232,6 +1256,50 @@ impl AddonsWindow {
                 |this: &mut Self, tab, cx| this.pick_tab(tab, cx),
                 cx,
             ))
+            .when(matches!(self.tab, Tab::Renderers | Tab::Plugins), |d| {
+                d.child(self.filters(cx))
+            })
+    }
+
+    fn filters(&self, cx: &mut Context<Self>) -> Div {
+        let mut switch = |label: SharedString, on: bool, show: fn(&mut Shows) -> &mut bool| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(label)
+                .child(panel::toggle(
+                    on,
+                    move |this: &mut Self, on, cx| {
+                        *show(&mut this.shows) = !on;
+                        this.refilter(cx);
+                    },
+                    cx,
+                ))
+        };
+
+        let sandboxed = switch(
+            rox_i18n::t!("addons-sandboxed-only"),
+            !self.shows.unsandboxed,
+            |shows| &mut shows.unsandboxed,
+        );
+        let compatible = switch(
+            rox_i18n::t!("addons-compatible"),
+            !self.shows.other_systems,
+            |shows| &mut shows.other_systems,
+        );
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(tokens::SPACE_MD)
+            .gap_y(tokens::SPACE_XS)
+            .child(sandboxed)
+            .child(compatible)
     }
 
     fn status_row(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1323,24 +1391,28 @@ impl AddonsWindow {
             .border_r_1()
             .border_color(palette::border());
 
-        let column = column.children(self.loose_control(cx));
+        let hidden = || rox_i18n::t!("addons-hidden", count = self.hidden);
 
         if self.shown.is_empty() {
-            let said = match (self.query.is_empty(), self.loose > 0) {
+            let said = match (self.query.is_empty(), self.hidden > 0) {
                 (true, false) => rox_i18n::t!("addons-empty"),
-                (true, true) => rox_i18n::t!("addons-loose-only"),
-                (false, false) => rox_i18n::t!("addons-none", text = self.query.clone()),
-                (false, true) => rox_i18n::t!("addons-none-sandboxed", text = self.query.clone()),
+                (true, true) => rox_i18n::t!("addons-filtered"),
+                (false, _) => rox_i18n::t!("addons-none", text = self.query.clone()),
             };
+            let note = |said: SharedString| {
+                div()
+                    .max_w(px(320.))
+                    .text_xs()
+                    .text_color(palette::text_faint())
+                    .child(said)
+            };
+
             let mut empty = Self::centered(said);
-            if self.loose > 0 && listing.unavailable.is_some() {
-                empty = empty.child(
-                    div()
-                        .max_w(px(320.))
-                        .text_xs()
-                        .text_color(palette::text_faint())
-                        .child(rox_i18n::t!("addons-no-sandbox-here")),
-                );
+            if self.hidden > 0 {
+                empty = empty.child(note(hidden()));
+            }
+            if self.hidden > 0 && !self.shows.unsandboxed && listing.unavailable.is_some() {
+                empty = empty.child(note(rox_i18n::t!("addons-no-sandbox-here")));
             }
 
             return column.child(empty);
@@ -1366,11 +1438,8 @@ impl AddonsWindow {
                 shown = self.shown.len()
             )));
         }
-        if self.no_build > 0 {
-            rows.push(footnote(rox_i18n::t!(
-                "addons-no-build-count",
-                count = self.no_build
-            )));
+        if self.hidden > 0 {
+            rows.push(footnote(hidden()));
         }
 
         column.child(
@@ -1381,67 +1450,10 @@ impl AddonsWindow {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
+                .when(!self.compact, |d| {
+                    d.p(tokens::SPACE_SM).gap(tokens::SPACE_SM)
+                })
                 .children(rows),
-        )
-    }
-
-    fn loose_control(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.loose == 0 {
-            return None;
-        }
-
-        let showing = self.show_loose.contains(&self.tab);
-        let (said, label, icon) = match showing {
-            true => (
-                rox_i18n::t!("addons-loose-shown", count = self.loose),
-                rox_i18n::t!("addons-loose-hide"),
-                icons::EYE_OFF,
-            ),
-            false if !self.query.is_empty() && self.held > 0 => (
-                rox_i18n::t!("addons-loose-held", count = self.held),
-                rox_i18n::t!("addons-loose-show"),
-                icons::EYE,
-            ),
-            false => (
-                rox_i18n::t!("addons-loose-count", count = self.loose),
-                rox_i18n::t!("addons-loose-show"),
-                icons::EYE,
-            ),
-        };
-
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(tokens::SPACE_SM)
-                .px(tokens::SPACE_SM)
-                .py(tokens::SPACE_XS)
-                .border_b_1()
-                .border_color(palette::border())
-                .child(
-                    svg()
-                        .path(icons::SHIELD_OFF)
-                        .size(px(14.))
-                        .flex_none()
-                        .text_color(palette::tone_warn()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(said),
-                )
-                .child(
-                    Button::new("addons-loose")
-                        .icon(Icon::default().path(icon))
-                        .label(label)
-                        .xsmall()
-                        .outline()
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_loose(cx))),
-                ),
         )
     }
 
@@ -1455,77 +1467,109 @@ impl AddonsWindow {
         let selected = self.selected.as_deref() == Some(entry.key.as_str());
         let id = entry.key.clone();
 
-        div()
+        let name = div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .text_color(palette::text_bright())
+            .child(SharedString::from(entry.name.clone()));
+        let author = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .when(!entry.author.is_empty(), |d| {
+                d.child(rox_i18n::t!("addons-by", author = entry.author.clone()))
+            });
+        let summary = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .child(SharedString::from(entry.summary.clone()));
+        let standing = if listing.updates.contains(&entry.key) {
+            Some(update_mark())
+        } else if listing.installed.contains(&entry.key) {
+            Some(installed_mark())
+        } else {
+            None
+        };
+        let marks = row_marks(ix, entry, listing);
+
+        let line = || div().flex().items_center().gap(tokens::SPACE_SM).min_w_0();
+        let words = div().flex_1().min_w_0().flex().flex_col();
+        let downloads = entry.downloads.map(|count| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(3.))
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child(
+                    svg()
+                        .path(icons::DOWNLOAD)
+                        .size(px(12.))
+                        .text_color(palette::text_faint()),
+                )
+                .child(SharedString::from(fmt_count(count)))
+        });
+        let picture = self.picture(entry.preview.as_deref(), entry.kind, ObjectFit::Cover);
+
+        let row = div()
             .id(("addons-row", ix))
+            .flex_none()
             .flex()
             .items_center()
-            .gap(tokens::SPACE_SM)
-            .px(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
             .w_full()
             .min_w_0()
             .cursor_pointer()
-            .when(selected, |row| {
-                row.bg(palette::alpha(palette::accent(), 0x22))
+            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
+
+        if self.compact {
+            return row
+                .gap(tokens::SPACE_SM)
+                .px(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .map(|row| match selected {
+                    true => row.bg(palette::alpha(palette::accent(), 0x22)),
+                    false => row.hover(|row| row.bg(palette::bg_control_hover())),
+                })
+                .child(picture.w(px(48.)).h(px(36.)))
+                .child(
+                    words
+                        .gap(px(1.))
+                        .child(line().child(name).child(author).children(standing))
+                        .child(
+                            line()
+                                .child(summary.text_color(palette::text_faint()))
+                                .children(marks),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        row.gap(tokens::SPACE_MD)
+            .p(tokens::SPACE_SM)
+            .rounded(tokens::RADIUS)
+            .border_1()
+            .map(|row| match selected {
+                true => row
+                    .bg(palette::alpha(palette::accent(), 0x22))
+                    .border_color(palette::accent()),
+                false => row
+                    .bg(palette::alpha(palette::bg_control(), 0x80))
+                    .border_color(palette::border())
+                    .hover(|row| row.bg(palette::bg_control_hover())),
             })
-            .when(!selected, |row| {
-                row.hover(|row| row.bg(palette::bg_control_hover()))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+            .child(picture.w(px(88.)).h(px(66.)))
             .child(
-                self.picture(entry.preview.as_deref(), entry.kind, ObjectFit::Cover)
-                    .w(px(56.))
-                    .h(px(42.)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(tokens::SPACE_XS)
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(palette::text_bright())
-                                    .child(SharedString::from(entry.name.clone())),
-                            )
-                            .map(|d| {
-                                if listing.updates.contains(&entry.key) {
-                                    d.child(update_mark())
-                                } else if listing.installed.contains(&entry.key) {
-                                    d.child(installed_mark())
-                                } else {
-                                    d
-                                }
-                            }),
-                    )
-                    .when(!entry.author.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(palette::text_muted())
-                                .child(rox_i18n::t!("addons-by", author = entry.author.clone())),
-                        )
-                    })
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(palette::text_faint())
-                            .child(SharedString::from(entry.summary.clone())),
-                    )
-                    .children(row_marks(ix, entry, listing)),
+                words
+                    .gap(px(3.))
+                    .child(line().child(name.flex_1()).children(standing))
+                    .child(line().child(summary.text_color(palette::text_muted())))
+                    .child(line().child(author).children(downloads).children(marks)),
             )
             .into_any_element()
     }
@@ -1541,7 +1585,12 @@ impl AddonsWindow {
             .justify_center();
 
         match path.and_then(|path| self.previews.get(path)) {
-            Some(Shot::Ready(image)) => frame.child(img(image.clone()).size_full().object_fit(fit)),
+            Some(Shot::Ready(image)) => frame.child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(fit)
+                    .rounded(tokens::RADIUS),
+            ),
             _ => frame.child(
                 svg()
                     .path(kind_icon(kind))
@@ -1764,19 +1813,21 @@ impl AddonsWindow {
                                 .flex_none()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(match &self.elsewhere {
-                                    Some(host) => rox_i18n::t!(
-                                        "addons-downloading-from",
-                                        done = fmt_bytes(progress.done()),
-                                        total = fmt_bytes(progress.total()),
-                                        host = host.as_str()
-                                    ),
-                                    None => rox_i18n::t!(
-                                        "addons-downloading",
-                                        done = fmt_bytes(progress.done()),
-                                        total = fmt_bytes(progress.total())
-                                    ),
-                                }),
+                                .child(
+                                    match entry.file_host.as_ref().or(self.elsewhere.as_ref()) {
+                                        Some(host) => rox_i18n::t!(
+                                            "addons-downloading-from",
+                                            done = fmt_bytes(progress.done()),
+                                            total = fmt_bytes(progress.total()),
+                                            host = host.as_str()
+                                        ),
+                                        None => rox_i18n::t!(
+                                            "addons-downloading",
+                                            done = fmt_bytes(progress.done()),
+                                            total = fmt_bytes(progress.total())
+                                        ),
+                                    },
+                                ),
                         )
                         .child(
                             Button::new("addons-cancel")
@@ -1978,7 +2029,18 @@ impl AddonsWindow {
         if !entry.license.is_empty() {
             facts.push((rox_i18n::t!("addons-license"), text(entry.license.clone())));
         }
-        facts.push((rox_i18n::t!("addons-size"), text(fmt_bytes(entry.bytes))));
+        let size = fmt_bytes(entry.bytes);
+        let size = match &entry.file_host {
+            Some(host) => rox_i18n::t!("addons-size-from", size = size, host = host.as_str()),
+            None => size.into(),
+        };
+        facts.push((rox_i18n::t!("addons-size"), size.into_any_element()));
+        if let Some(downloads) = entry.downloads {
+            facts.push((rox_i18n::t!("addons-downloads"), text(fmt_count(downloads))));
+        }
+        if let Some(stars) = entry.stars {
+            facts.push((rox_i18n::t!("addons-stars"), text(fmt_count(stars))));
+        }
         if let Some(platforms) = entry.platforms.as_ref().filter(|keys| !keys.is_empty()) {
             facts.push((
                 rox_i18n::t!("addons-platforms"),
@@ -2130,7 +2192,7 @@ impl Render for AddonsWindow {
                         window.remove_window();
                     }
                 }))
-                .child(self.search_row())
+                .child(self.search_row(cx))
                 .when(self.listing.is_some(), |d| d.child(self.tab_row(cx)))
                 .children(self.status_row(cx))
                 .child(body)

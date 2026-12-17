@@ -50,13 +50,16 @@ that fails to load is skipped. Manifests are read with a byte cap. A decoder for
 or 3D models comes with its record on hostile input before rox adopts it.
 
 **The network.** rox talks to one Add-ons origin, compiled in, over https ([ADR
-36](36-adr-addons.md)). A redirect off that origin is refused. A download is capped at
+36](36-adr-addons.md)). A redirect off that origin is refused. A package the index links
+on another host is fetched from there, over https and at most five redirects. A download is capped at
 the size its index record states, and its sha256 is checked before the file moves into
 place. Add-ons text is shown as plain text, never rendered. A request carries nothing
 that identifies the user or what they have installed.
 
 **What the hash proves.** The index's sha256 proves a file is the one that was reviewed.
-It's fetched from the same origin as the file, so it proves nothing once that origin is
+A file linked on its author's release comes from another host than its hash, so changing one
+doesn't change the other. A file on the origin itself comes from the same place as its
+hash. Either way the index is the origin's word, and it proves nothing once that origin is
 compromised. rox already says as much about its model downloads, where the checksum is
 compiled in because one downloaded beside its file isn't a boundary
 (`rox-acoustic/src/models.rs:22-23`). Add-ons can't compile its hashes in, since

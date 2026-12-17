@@ -5956,6 +5956,9 @@ addons-version = Версія
 addons-published = Опубліковано
 addons-license = Ліцензія
 addons-size = Розмір
+addons-size-from = { $size } з { $host }
+addons-downloads = Завантаження
+addons-stars = Зірки
 addons-platforms = Платформи
 addons-runs-on = Працює на { $platforms }
 addons-tags = Теги
@@ -5964,10 +5967,10 @@ addons-homepage = Сайт
 addons-notes = У цій версії
 addons-link-unknown = У додатках немає пакета { $id }
 addons-link-too-new = Для { $name } потрібна новіша версія rox
-addons-why-no-connection = немає з'єднання з сервером додатків
-addons-why-timed-out = сервер додатків надто довго не відповідав
-addons-why-refused = сервер додатків відхилив запит ({ $status })
-addons-why-redirected = сервер додатків надіслав переспрямування, а rox тут переспрямувань не виконує
+addons-why-no-connection = немає з'єднання з сервером
+addons-why-timed-out = сервер надто довго не відповідав
+addons-why-refused = сервер відхилив запит ({ $status })
+addons-why-redirected = сервер надіслав переспрямування, а rox тут переспрямувань не виконує
 addons-why-too-large = відповідь сервера додатків більша, ніж приймає rox
 addons-why-wrong-size = розмір завантаженого не збігається з указаним у додатках
 addons-why-wrong-checksum = завантажене не збігається з контрольною сумою з додатків
@@ -6111,39 +6114,20 @@ addons-hosts = { $count ->
    *[other] Він називає { $count } хоста: { $hosts }
 }
 addons-hosts-more = { $hosts } і ще { $more }
-addons-loose-count = { $count ->
-    [one] { $count } пакет тут працює з вашими правами
-    [few] { $count } пакети тут працюють з вашими правами
-    [many] { $count } пакетів тут працюють з вашими правами
-   *[other] { $count } пакета тут працюють з вашими правами
-}
-addons-loose-held = { $count ->
-    [one] Підходить ще { $count }, і він працює з вашими правами
-    [few] Підходять ще { $count }, і вони працюють з вашими правами
-    [many] Підходять ще { $count }, і вони працюють з вашими правами
-   *[other] Підходять ще { $count }, і вони працюють з вашими правами
-}
-addons-loose-shown = { $count ->
-    [one] Показано { $count } пакет, що працює з вашими правами
-    [few] Показано { $count } пакети, що працюють з вашими правами
-    [many] Показано { $count } пакетів, що працюють з вашими правами
-   *[other] Показано { $count } пакета, що працюють з вашими правами
-}
-addons-loose-show = Показати
-addons-loose-hide = Сховати
-addons-loose-only = Усе на цій вкладці працює з вашими правами
-addons-none-sandboxed = Нічого в пісочниці не знайдено за запитом «{ $text }»
 addons-no-sandbox-here = У rox немає пісочниці на цій системі, тож тут усі вони працюють з вашими правами.
 addons-source = Джерело
-addons-no-build = Не працює на цьому комп'ютері
+addons-sandboxed-only = Лише в пісочниці
+addons-compatible = Працює на цьому комп'ютері
+addons-filtered = Тут нічого не проходить фільтри
+addons-hidden = { $count ->
+    [one] Фільтри приховують { $count } пакет
+    [few] Фільтри приховують { $count } пакети
+    [many] Фільтри приховують { $count } пакетів
+   *[other] Фільтри приховують { $count } пакета
+}
+addons-rows-tip = Просторі або компактні рядки
 addons-no-build-why = На цьому комп'ютері, { $platform }, не працює. Працює на { $platforms }.
 addons-no-build-none = На цьому комп'ютері, { $platform }, не працює.
-addons-no-build-count = { $count ->
-    [one] { $count } пакет не працює на цьому комп'ютері
-    [few] { $count } пакети не працюють на цьому комп'ютері
-    [many] { $count } пакетів не працюють на цьому комп'ютері
-   *[other] { $count } пакета не працюють на цьому комп'ютері
-}
 addons-update-wider-mark = Просить більше
 addons-update-wider = Це оновлення просить більше, ніж ваша версія:
 addons-wider-hosts = Більше хостів, ніж у вашої версії

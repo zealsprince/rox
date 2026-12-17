@@ -1156,7 +1156,7 @@ other, so saving, exporting, importing and applying need nothing of their own:
 The name is the icon's file name under `icons/` without `.svg`, rather than its path, so
 it names the icon and not where rox keeps it. Every `icons/*.svg` the app serves counts:
 rox's own set and the widget library's beneath it (`rox_design::assets::replaceable_icons`,
-195 names). Five are fixed and never replaced. `triangle-alert` and `shield-off` are, since
+196 names). Five are fixed and never replaced. `triangle-alert` and `shield-off` are, since
 a look that redrew the warning or the unconfined mark could pass a risk off as something
 safe, and so are the three `platform-*` marks, which say what an add-on runs on. A
 plugin's icon, the app logo, a workspace preview and anything else outside
@@ -1188,7 +1188,7 @@ do: one at a time through a global, raised if it's already open, its size read f
 `windows.icons` and centred, saved again on close. It closes with the settings window that
 opened it (`observe_release` on that window's view).
 
-The window lists the 195 names with a filter on the name, which takes focus on open, the
+The window lists the 196 names with a filter on the name, which takes focus on open, the
 replaced ones in a group of their own above the rest. A list shows one icon a row with a
 divider under each, and a grid shows tiles with the name under the icon. The toggle is
 `choices_icons`, the one the Milkdrop picker's preset browser switches its tree and grid
@@ -1220,8 +1220,8 @@ the grid.
 
 Both modes scroll once, in a gpui `list`, the console's long-list pattern, which builds only
 the rows in view. Rows differ in height when a list row carries a note, so `uniform_list`
-doesn't fit. Built all at once, the 195 cells cost about 30 ms a frame. A
-screen of tiles is most of the 195, so only the tile under the pointer or the selection
+doesn't fit. Built all at once, the 196 cells cost about 30 ms a frame. A
+screen of tiles is most of the 196, so only the tile under the pointer or the selection
 builds its buttons. Measured 2026-12-13 on a Ryzen 9 5950X, in a headless sway, with
 `roxctl --window <id> frames 3000 --redraw` (which asks for a frame each frame so an idle
 window keeps drawing), three runs each, means in ms:

@@ -182,6 +182,7 @@ pub mod icons {
     pub const LOCK_OPEN: &str = "icons/lock-open.svg";
 
     pub const SHIELD_OFF: &str = "icons/shield-off.svg";
+    pub const BAN: &str = "icons/ban.svg";
     pub const PLATFORM_LINUX: &str = "icons/platform-linux.svg";
     pub const PLATFORM_MACOS: &str = "icons/platform-macos.svg";
     pub const PLATFORM_WINDOWS: &str = "icons/platform-windows.svg";
@@ -320,6 +321,7 @@ pub mod icons {
         LOCK,
         LOCK_OPEN,
         SHIELD_OFF,
+        BAN,
         PLATFORM_LINUX,
         PLATFORM_MACOS,
         PLATFORM_WINDOWS,

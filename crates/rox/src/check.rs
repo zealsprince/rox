@@ -887,7 +887,10 @@ fn check_addons(site: &Path) -> Value {
             if let Err(why) = crate::addons::runs_here(&version.min_rox, &newest) {
                 problems.push(format!("{id} {}: {why}", version.version));
             }
-            if let Err(why) = check_published(&root, &version.file, version.bytes, &version.sha256)
+            // A linked file isn't in the folder, and this check asks no network.
+            if wire::file_host(&version.file).is_none()
+                && let Err(why) =
+                    check_published(&root, &version.file, version.bytes, &version.sha256)
             {
                 problems.push(format!("{id} {}: {why}", version.version));
             }
@@ -1337,6 +1340,21 @@ mod tests {
         let report = check_addons(&site);
         assert_eq!(report["ok"], json!(true), "{report}");
 
+        let linked = |text: String| {
+            text.replace(
+                "files/glow-1.0.roxr",
+                "https://forge.example/someone/glow/glow.roxr",
+            )
+        };
+        let index_file = site.join("v1/index.json");
+        let record_file = site.join("v1/packages/renderer/glow.json");
+        write(&index_file, linked(index.to_string()).as_bytes());
+        write(&record_file, linked(record.to_string()).as_bytes());
+        let report = check_addons(&site);
+        assert_eq!(report["ok"], json!(true), "{report}");
+
+        write(&index_file, index.to_string().as_bytes());
+        write(&record_file, record.to_string().as_bytes());
         write(&published, b"something else");
         let report = check_addons(&site);
         assert_eq!(report["ok"], json!(false));

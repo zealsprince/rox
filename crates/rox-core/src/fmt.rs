@@ -64,6 +64,22 @@ pub fn fmt_ago(secs: i64) -> String {
     rox_i18n::t!(key, count = value as u64).to_string()
 }
 
+pub fn fmt_count(n: u64) -> String {
+    let scaled = |v: f64, suffix: &str| {
+        let text = if v >= 100.0 {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.1}")
+        };
+        format!("{}{}", text.trim_end_matches(".0"), suffix)
+    };
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_999 => scaled(n as f64 / 1e3, "k"),
+        _ => scaled(n as f64 / 1e6, "M"),
+    }
+}
+
 pub fn fmt_bytes(bytes: u64) -> String {
     let mut value = bytes as f64;
     let mut unit = "B";
@@ -242,5 +258,15 @@ mod tests {
             fmt_ago(86400 * 365 * 2),
             rox_i18n::t!("ago-years", count = 2u64)
         );
+    }
+
+    #[test]
+    fn counts_scale_readably() {
+        assert_eq!(fmt_count(0), "0");
+        assert_eq!(fmt_count(999), "999");
+        assert_eq!(fmt_count(1_500), "1.5k");
+        assert_eq!(fmt_count(20_000), "20k");
+        assert_eq!(fmt_count(123_456), "123k");
+        assert_eq!(fmt_count(2_400_000), "2.4M");
     }
 }

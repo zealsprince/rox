@@ -886,8 +886,8 @@ fn fetch_and_store(
     builds_here(summary, &platform())?;
 
     let origin = origin()?;
-    let url = origin
-        .resolve(&summary.latest.file)
+    let from = origin
+        .package(&summary.latest.file)
         .map_err(Problem::Other)?;
 
     let Some(ext) = summary.kind.ext() else {
@@ -904,7 +904,7 @@ fn fetch_and_store(
     let file = dir.join(format!("download-{n}.{ext}"));
 
     download::to_file(
-        &url,
+        &from,
         &file,
         summary.latest.bytes,
         &summary.latest.sha256,

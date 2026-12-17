@@ -634,6 +634,15 @@ mod tests {
             let path = scratch("stale");
             drop(UnixListener::bind(&path).unwrap());
 
+            // A child another test forked while the listener was open holds it until its exec,
+            // and a connect lands in its backlog for that long.
+            let gone = std::time::Instant::now() + Duration::from_secs(2);
+            while std::os::unix::net::UnixStream::connect(&path).is_ok()
+                && std::time::Instant::now() < gone
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+
             assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Nobody);
             let _ = std::fs::remove_file(&path);
         }

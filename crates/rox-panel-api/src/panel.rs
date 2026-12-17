@@ -421,7 +421,10 @@ pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppStat
         PopupMenuItem::new(rox_i18n::t!("panel-dock-back"))
             .icon(Icon::default().path(icons::EXTERNAL_LINK))
             .on_click(move |_, window, cx| {
-                match hosts.read(cx).last_live(cx) {
+                // The last group to report can be a strip too thin to show a panel.
+                let hosts = hosts.read(cx);
+                let tabs = TabPanel::largest(hosts.groups(), cx).or_else(|| hosts.last_live(cx));
+                match tabs {
                     Some(tabs) => tabs.update(cx, |tabs, cx| {
                         tabs.add_panel(panel.clone(), window, cx);
                     }),

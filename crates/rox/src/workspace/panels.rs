@@ -349,6 +349,8 @@ impl Workspace {
             tabs
         } else if self.center_tabs.read(cx).visible(cx) {
             self.center_tabs.clone()
+        } else if let Some(tabs) = self.dock.read(cx).largest_group(cx) {
+            tabs
         } else {
             match self.state.tab_hosts.read(cx).last_live(cx) {
                 Some(tabs) => tabs,

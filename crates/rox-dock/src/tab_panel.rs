@@ -249,6 +249,29 @@ impl TabPanel {
         self.content_bounds.get()
     }
 
+    /// The group whose panel covers the most of the window, the first on a tie. None before the
+    /// first paint.
+    pub fn largest(
+        groups: impl IntoIterator<Item = Entity<TabPanel>>,
+        cx: &App,
+    ) -> Option<Entity<TabPanel>> {
+        let mut largest = None;
+        let mut most = 0.;
+
+        for tabs in groups {
+            let size = tabs.read(cx).content_bounds().size;
+            let area = f32::from(size.width) * f32::from(size.height);
+
+            // A group that empties keeps the bounds of its last paint.
+            if area > most && tabs.read(cx).visible(cx) {
+                most = area;
+                largest = Some(tabs);
+            }
+        }
+
+        largest
+    }
+
     pub fn focus_panel(
         &mut self,
         panel: &Arc<dyn PanelView>,

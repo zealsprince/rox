@@ -37,8 +37,15 @@ impl Workspace {
         if !self.dock_is_one_canvas(cx) {
             return None;
         }
-        let grid = self.docks(cx).into_iter().nth(1)?;
-        let root = grid.read(cx).items().view();
+        let grids: Vec<_> = self.docks(cx).into_iter().skip(1).collect();
+        let largest = grids
+            .iter()
+            .filter_map(|grid| grid.read(cx).largest_group(cx));
+        if let Some(tabs) = TabPanel::largest(largest, cx) {
+            return Some(tabs);
+        }
+
+        let root = grids.first()?.read(cx).items().view();
         let direct = root.view().downcast::<StackPanel>().ok().and_then(|stack| {
             stack
                 .read(cx)

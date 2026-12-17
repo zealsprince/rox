@@ -579,7 +579,8 @@ The shared track menu (`track_actions_with`, `rox-panel-api/src/panel.rs`) offer
 from `plugins::stored_go_to`. Picking an entry goes up through `openers::go_to_source` to
 `source_browser::go_to_source`, which opens the node in the browser whose menu opened
 last when it shows that plugin (`MenuOrigin`), else the first browser on it in
-`TabHosts::groups`, else a new browser in `TabHosts::last_live`. When the listing has Go
+`TabHosts::groups`, else a new browser in the largest tab group on screen
+(`Workspace::add_center`). When the listing has Go
 to for the row, the browser builds its own, which skips the node shown, and passes it as
 `Extras::go_to`, which stands in for the kept one. A listing that shows rows
 already in the library stores their Go to too (`keep_listed_go_to`, then

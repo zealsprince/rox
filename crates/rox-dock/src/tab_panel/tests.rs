@@ -1378,3 +1378,29 @@ fn a_dropped_panel_tells_the_app_and_an_escaped_drag_does_not(cx: &mut gpui::Tes
         .update(cx, |_, _, cx| assert_eq!(cx.default_global::<Drops>().0, 1))
         .unwrap();
 }
+
+#[gpui::test]
+fn the_largest_group_is_the_one_covering_the_most_and_never_an_emptied_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    fn lay_out(group: &Entity<TabPanel>, height: f32, cx: &App) {
+        let size = gpui::size(px(1000.), px(height));
+        group
+            .read(cx)
+            .content_bounds
+            .set(Bounds::new(Point::default(), size));
+    }
+
+    let window = cx.add_window(|_, _| Host);
+    window
+        .update(cx, |_, window, cx| {
+            let (area, groups) = area_with(&[1, 1, 1, 0], window, cx);
+            assert!(area.read(cx).largest_group(cx).is_none(), "nothing painted");
+
+            for (group, height) in groups.iter().zip([16., 600., 64., 900.]) {
+                lay_out(group, height, cx);
+            }
+            assert_eq!(area.read(cx).largest_group(cx).as_ref(), Some(&groups[1]));
+        })
+        .unwrap();
+}

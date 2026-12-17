@@ -1154,6 +1154,26 @@ impl DockArea {
         &self.items
     }
 
+    /// The group in the center whose panel covers the most of the window, or none before the
+    /// first paint. The first on a tie.
+    pub fn largest_group(&self, cx: &App) -> Option<Entity<TabPanel>> {
+        fn groups(node: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Entity<TabPanel>>) {
+            let view = node.view();
+            if let Ok(tabs) = view.clone().downcast::<TabPanel>() {
+                out.push(tabs);
+            } else if let Ok(stack) = view.downcast::<StackPanel>() {
+                for child in stack.read(cx).panels() {
+                    groups(child, cx, out);
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+        groups(&self.items.view(), cx, &mut found);
+
+        TabPanel::largest(found, cx)
+    }
+
     pub fn accepts_drop_at(&self, position: Point<Pixels>, cx: &App) -> bool {
         self.panel_at(position, cx)
             .is_some_and(|panel| panel.accepts_drop(cx))

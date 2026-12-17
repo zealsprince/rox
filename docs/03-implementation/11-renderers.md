@@ -290,6 +290,13 @@ the package's own `bin` folder first, then the Program Folders, then rox's own `
 `rox-plugins/src/manifest.rs`). On Windows each folder is also tried with every
 extension in `PATHEXT`, `.EXE;.CMD;.BAT;.COM` when that isn't set.
 
+rox adds no folders of its own to that list. On macOS a rox opened from Finder, the
+Dock or Spotlight has the `PATH` the system gives an app, `/usr/bin:/bin:/usr/sbin:/sbin`,
+and a rox started from a terminal has the terminal's. A program installed by Homebrew,
+Nix or a version manager is found by the second and missing for the first until its
+folder is listed under Program Folders. A renderer that names an interpreter says so
+where its users will read it.
+
 Only `python3` is probed. Any other name is taken as found as soon as a file of that name
 is on the path: rox doesn't run it with `--version` and reads nothing it prints. The
 lookup checks that the file exists, not that it can run, so a script in `bin` without its
@@ -596,6 +603,11 @@ panel's settings:
 | Follow, the default for a new target | The box's size on screen at rest, in device pixels, times the Render Scale: 50, 75, 100, 150 or 200% |
 | Fixed | Its own width and height, from 16 by 16 to 3840 by 2160, whatever the box |
 
+Device pixels are the window's backing pixels. On a display at 2x a panel 1800 by 840
+points across draws at 3600 by 1680 at 100%, four times the pixels of the same panel
+at 1x, and a renderer whose cost follows the pixels runs that much slower at the same
+Render Scale. 50% there is the pixel count of 100% at 1x.
+
 The box is a Renderer panel's whole body, or a canvas item's size at rest: its box and
 its own scale, and the own scale of each group it's inside, through the canvas's pixels
 per unit (`rest_size`, `rox-canvas/src/project.rs`). Tilt, the camera's perspective and
@@ -851,6 +863,12 @@ The rules on rox's side:
   header back, so a renderer may write the whole block, header included, and changes
   nothing by it. The header is there for the renderer to check.
 - No lock is shared. The counter in each slot is the whole protocol.
+
+A renderer takes the block's length from `fstat`. `lseek(fd, 0, SEEK_END)` answers on
+Linux's `memfd` and fails with `ESPIPE` on a macOS shared memory object, so a length
+check written with it passes on Linux and stops the renderer on macOS. It maps the whole
+block from offset 0 and indexes into it. A slot starts on a multiple of 4096, Apple
+silicon's page is 16 KiB, and a map that starts at a slot's own offset fails there.
 
 The pixel format is the texture's: `Rgba8UnormSrgb` (`patches/gpui/c6-dynamic-user-textures.patch`),
 fed straight-alpha bytes (`Frame`, `rox/src/canvas/texture.rs`). An alpha below 255
@@ -1761,6 +1779,10 @@ Placed in another rox, the renderer reads that rox's pool.
 
 ## The sandbox
 
+The sandbox is Linux's. On macOS and Windows a renderer runs as a program with the
+user's permissions and its card says so, so a run there shows nothing of what Linux
+refuses ([Testing it confined](#testing-it-confined)).
+
 On Linux a renderer runs confined unless its manifest asks to run unconfined
 ([ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md)). rox applies the
 sandbox in the child between fork and exec, so the renderer and everything it starts
@@ -2640,6 +2662,16 @@ description or version, switches the renderer off and puts the card up, since a 
 grant lives there. A running session keeps the code it started with. Switching the
 renderer off and on starts the new code.
 
+### Reading its frame rate
+
+The panel's Show Frame Rate chip is the number to read ([The Renderer panel](#the-renderer-panel)),
+with the music in the same state each time. A renderer that rests with the music, or
+that stops its simulation when nothing plays, runs at another rate with the player
+paused than it holds while a track plays. Read it at the Render Scale and on the display
+its users have ([The size](#the-size)). rox draws nothing while the screen is locked or
+its window is hidden, and a renderer shown nowhere rests, so a reading is taken with the
+target on screen.
+
 ### The stand-in host
 
 A renderer can't run without a block rox made. `examples/renderers/standin.py` plays
@@ -2822,8 +2854,10 @@ at a time. Every one drew at the same rate either way: Ember 60 frames a second 
 the texture with the same simulate and draw times, Plasma 60, Three Field and Aero 60
 with the same render times, and Bars its 30. Starting confined took 0.2 to 0.4 ms more
 for `sh -c true` and 0.2 to 1.1 ms more for `python3 -c pass`, as medians of 30 starts
-(`what_starting_confined_costs`, `rox-plugins/tests/sandbox.rs`). A renderer's first
-start compiles its shaders into its own cache folder.
+(`what_starting_confined_costs`, `rox-plugins/tests/sandbox.rs`). A confined renderer's
+first start compiles its shaders into its own cache folder, where rox points the
+driver's shader cache. On macOS and Windows rox sets `ROX_CACHE_DIR` alone, and whatever
+a renderer wants warm on its next start it keeps there itself.
 
 A size that follows the box was measured 2026-11-26 on the same machine, in a release
 build in a headless compositor at 1920x1080, with a Renderer panel in a floating window

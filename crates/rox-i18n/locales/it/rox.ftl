@@ -1999,6 +1999,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] il contenuto della tua cartella { $folders }
    *[other] il contenuto delle tue cartelle { $folders }
 }
+settings-plugins-card-gaps-windows = Windows non può impedirgli di
+settings-plugins-card-gap-registry-windows = Leggere il registro, dove Windows e i tuoi programmi tengono le loro impostazioni
+settings-plugins-card-gap-drives-windows = Leggere e modificare qualsiasi cosa su un'unità formattata FAT o exFAT, come molte chiavette USB e schede di memoria
+settings-plugins-card-ask-network-note-windows = Qualsiasi computer su internet o nella tua rete locale. I programmi di questo computer e il tuo desktop restano fuori portata.
+settings-plugins-card-no-sandbox-permissions-windows = rox non può metterlo in una sandbox su questo sistema: la cartella dei dati di rox si trova su un'unità che non conserva permessi, come FAT o exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox non può metterlo in una sandbox su questo sistema: la cartella dei dati di rox si trova su un'unità di rete.
 settings-plugins-card-sends-picked = il contenuto della cartella che scegli nelle sue impostazioni
 settings-plugins-card-sends-settings = ciò che imposti nelle sue impostazioni nella pagina Plugin
 settings-plugins-card-sends-settings-secret = ciò che imposti nelle sue impostazioni nella pagina Plugin, comprese le password che scrivi lì
@@ -2049,6 +2055,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Cerca copertine su Deezer, fino a 1000 pixel
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Qui i renderer girano come programmi con i tuoi permessi: la cartella dei dati di rox si trova su un'unità che non conserva permessi, come FAT o exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Qui i renderer girano come programmi con i tuoi permessi: la cartella dei dati di rox si trova su un'unità di rete.
     .description = Cerca copertine su iTunes; la ricerca dell'editor di copertine mostra i risultati da scegliere prima di impostarne una
 settings-providers-lastfm-art = Last.fm
     .description = Cerca copertine su Last.fm

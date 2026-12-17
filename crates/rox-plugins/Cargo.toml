@@ -28,13 +28,24 @@ notify-debouncer-full = "0.7"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# A job object with kill-on-close, so a plugin's own children die with it.
+# A job object with kill-on-close, so a plugin's own children die with it, and the AppContainer
+# sandbox: profiles, file permissions, a desktop, and the host list's pipe.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
 ] }
 

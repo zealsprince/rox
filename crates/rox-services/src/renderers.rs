@@ -255,6 +255,96 @@ pub(crate) fn plugin_confinement(
     Ok(Some((profile, abi)))
 }
 
+/// No folder the package asks for is given here: rox writes no permission on the user's own
+/// folders.
+#[cfg(windows)]
+pub(crate) fn plugin_confinement(
+    folder: &Loaded,
+    tier: Option<&Tier>,
+    _config: &serde_json::Value,
+) -> Result<Option<(sandbox::Profile, u32)>, String> {
+    let Some(Tier::Sandboxed {
+        network,
+        hosts,
+        interpreter,
+        ..
+    }) = tier
+    else {
+        return Ok(None);
+    };
+
+    let Support::Sandbox { .. } = sandbox::support() else {
+        return Err("the sandbox can't be applied here".into());
+    };
+
+    let name = sandbox::windows::profile_name(rox_plugins::Kind::Plugin, &folder.id);
+    let home = settings::plugin_home_dir(&folder.id);
+    let data = settings::plugin_data_dir(&folder.id);
+    let profile =
+        sandbox::Profile::plugin(&name, &folder.dir, interpreter, &home, &data, &[], *network);
+    let profile = match hosts.is_empty() {
+        true => profile,
+        false => profile.through_proxy(
+            rox_plugins::hosts::parse_all(hosts).map_err(|why| format!("its host list {why}"))?,
+        ),
+    };
+
+    Ok(Some((profile, 0)))
+}
+
+/// The folders a sandboxed package lists and opens through rox, named as its card names them.
+/// The same on every system, so a request outside them is refused everywhere. Nothing here
+/// touches the disk: they're resolved at the package's first request, off this thread.
+pub fn handover(
+    tier: Option<&Tier>,
+    config: &serde_json::Value,
+) -> Option<rox_plugins::files::Handover> {
+    use rox_plugins::files::{Handover, Root};
+    use sandbox::Folder;
+
+    let Some(Tier::Sandboxed {
+        folders, picked, ..
+    }) = tier
+    else {
+        return None;
+    };
+    if folders.is_empty() && picked.is_empty() {
+        return None;
+    }
+
+    let mut roots = Vec::new();
+    for folder in folders {
+        let named: Vec<std::path::PathBuf> = match folder {
+            Folder::Library => Settings::load().library_roots,
+            Folder::Music => dirs::audio_dir().into_iter().collect(),
+            Folder::Pictures => dirs::picture_dir().into_iter().collect(),
+            Folder::Videos => dirs::video_dir().into_iter().collect(),
+            Folder::Documents => dirs::document_dir().into_iter().collect(),
+            Folder::Downloads => dirs::download_dir().into_iter().collect(),
+        };
+        roots.extend(named.into_iter().map(|path| Root {
+            name: folder.key().to_string(),
+            path,
+        }));
+    }
+
+    for key in picked {
+        let written = config[key.as_str()].as_str().unwrap_or_default().trim();
+        if !written.is_empty() {
+            roots.push(Root {
+                name: format!("config:{key}"),
+                path: written.into(),
+            });
+        }
+    }
+
+    Some(Handover::new(
+        roots,
+        dirs::home_dir(),
+        Some(settings::data_dir()),
+    ))
+}
+
 pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGranted> {
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
     let data = settings::data_dir().canonicalize().ok();
@@ -264,7 +354,7 @@ pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGr
 
 /// The Program Folders as a whole are never granted: only the install of each
 /// program the manifest names. A program it doesn't declare gets nothing.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn interpreter_install(folder: &Loaded, data: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
     let Some(manifest) = folder.manifest.as_ref() else {
         return Vec::new();
@@ -285,7 +375,7 @@ fn interpreter_install(folder: &Loaded, data: Option<&std::path::Path>) -> Vec<s
     sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn interpreter_install(
     _folder: &Loaded,
     _data: Option<&std::path::Path>,
@@ -477,6 +567,7 @@ pub struct Session {
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     run: Arc<Run>,
+    files: Option<Arc<rox_plugins::files::Handover>>,
 }
 
 struct Run {
@@ -644,6 +735,7 @@ pub fn start(
         stdin: Some(stdin),
         stdout: Some(stdout),
         run,
+        files: handover(Some(&tier), &serde_json::Value::Null).map(Arc::new),
     })
 }
 
@@ -767,7 +859,42 @@ fn spawn(
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn spawn(
+    folder: &Loaded,
+    tier: &Tier,
+    cache: &std::path::Path,
+    command: std::process::Command,
+    extra: Extra,
+) -> Result<(Process, process::Pipes), String> {
+    let Tier::Sandboxed {
+        network,
+        interpreter,
+        ..
+    } = tier
+    else {
+        return process::spawn_with("renderer", &folder.id, command, &folder.dir, extra);
+    };
+
+    let Support::Sandbox { .. } = sandbox::support() else {
+        return Err("the sandbox can't be applied here".into());
+    };
+
+    let name = sandbox::windows::profile_name(rox_plugins::Kind::Renderer, &folder.id);
+    let profile = sandbox::Profile::renderer(&name, &folder.dir, interpreter, cache, &[], *network);
+
+    process::spawn_confined(
+        "renderer",
+        &folder.id,
+        command,
+        &folder.dir,
+        extra,
+        &profile,
+        None,
+    )
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn spawn(
     folder: &Loaded,
     tier: &Tier,
@@ -953,6 +1080,11 @@ impl Session {
 
     pub fn pid(&self) -> Option<u32> {
         self.run.process.lock().ok().map(|process| process.pid())
+    }
+
+    /// The folders it lists and opens through rox, when its card names any.
+    pub fn files(&self) -> Option<Arc<rox_plugins::files::Handover>> {
+        self.files.clone()
     }
 
     pub fn exited(&self) -> bool {
@@ -1466,6 +1598,59 @@ mod tests {
         for support in [full(), lost, older] {
             assert_eq!(gate(approved_as(""), &support), Ok(()));
         }
+    }
+
+    /// What Windows gives: the registry and FAT drives are always gaps.
+    #[test]
+    fn a_windows_approval_given_without_the_sandbox_asks_again() {
+        let folders = [renderer("bars")];
+        let windows = Support::Sandbox {
+            abi: 0,
+            gaps: Gaps {
+                registry: true,
+                drives: true,
+                ..Gaps::default()
+            },
+        };
+        let tier = tier_in(&folders[0], &RendererCap::default(), &windows, None);
+        assert_eq!(tier.key(), "sandboxed gap:registry gap:drives");
+
+        let approved_as = |sandbox: &str| PluginRecord {
+            sandbox: sandbox.into(),
+            ..record("bars", true)
+        };
+        let gate = |record: PluginRecord| {
+            check("bars", &folders, &[record], &all_approved, &windows, None).map(|_| ())
+        };
+
+        assert_eq!(
+            gate(approved_as("permissions")),
+            Err(Refused::Tier),
+            "approved while Windows had no sandbox: never widened, asked again"
+        );
+        assert_eq!(
+            gate(approved_as("sandboxed gap:registry gap:drives")),
+            Ok(())
+        );
+        assert_eq!(gate(approved_as("sandboxed")), Err(Refused::Tier));
+        assert_eq!(gate(approved_as("")), Ok(()), "approved before any tier");
+
+        let reading = package(
+            "bars",
+            json!({ "renderer": { "label": "Bars", "access": { "read": ["music"] } } }),
+        );
+        let cap = reading
+            .manifest
+            .as_ref()
+            .unwrap()
+            .capabilities
+            .renderer
+            .clone()
+            .unwrap();
+        assert_eq!(
+            tier_in(&reading, &cap, &windows, None).key(),
+            "sandboxed read:music gap:registry gap:drives"
+        );
     }
 
     #[test]

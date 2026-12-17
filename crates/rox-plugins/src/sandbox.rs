@@ -126,11 +126,15 @@ pub struct Gaps {
     /// write.
     pub truncate: bool,
     pub hosts: bool,
+    /// An AppContainer reads HKCU and HKLM, `HKCU\Environment` included.
+    pub registry: bool,
+    /// FAT and exFAT hold no permissions, so an AppContainer reads and changes every file on them.
+    pub drives: bool,
 }
 
 impl Gaps {
     pub fn any(self) -> bool {
-        self.signals || self.truncate
+        self.signals || self.truncate || self.registry || self.drives
     }
 
     /// Network and unix sockets aren't here: the seccomp filter holds those on every ABI.
@@ -139,6 +143,7 @@ impl Gaps {
             signals: abi < 6,
             truncate: abi < 3,
             hosts: false,
+            ..Gaps::default()
         }
     }
 }
@@ -156,6 +161,10 @@ pub enum Unavailable {
     LandlockOff,
     NoSeccomp,
     Failed(String),
+    /// rox's data folder is on a volume that holds no permissions, such as FAT or exFAT.
+    NoPermissions,
+    /// rox's data folder is on a network share, which an AppContainer can't reach.
+    NetworkDrive,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,6 +250,12 @@ impl Tier {
                 if gaps.hosts {
                     key.push_str(" gap:hosts");
                 }
+                if gaps.registry {
+                    key.push_str(" gap:registry");
+                }
+                if gaps.drives {
+                    key.push_str(" gap:drives");
+                }
                 key
             }
             Tier::Unconfined => "unconfined".into(),
@@ -284,7 +299,12 @@ pub fn support() -> Support {
         support
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        windows::probe()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Support::Unavailable(Unavailable::Platform)
     }
@@ -367,6 +387,11 @@ pub fn note_network_failure(why: &str) {
 
 #[cfg(target_os = "linux")]
 pub use linux::{Prepared, Profile, interpreter_install, prepare, program_installs};
+
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub use windows::{Profile, interpreter_install, program_installs};
 
 #[cfg(target_os = "linux")]
 mod linux {

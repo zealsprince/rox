@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,7 @@ pub fn url() -> String {
     format!("http://127.0.0.1:{PORT}")
 }
 
-const MAX_CONNECTIONS: usize = 32;
+pub(crate) const MAX_CONNECTIONS: usize = 32;
 
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const HEAD_MAX: usize = 16 * 1024;
@@ -50,6 +51,13 @@ pub struct Proxy {
     shared: Arc<Shared>,
 }
 
+#[cfg(unix)]
+pub type Listener = OwnedFd;
+/// On Windows rox listens itself, on a port of the loopback's choosing, and the plugin's
+/// container reaches it only through the pipe rox serves.
+#[cfg(windows)]
+pub type Listener = TcpListener;
+
 struct Shared {
     tag: String,
     targets: Vec<Target>,
@@ -64,11 +72,13 @@ struct Shared {
 impl Proxy {
     pub fn serve(
         tag: &str,
-        listener: OwnedFd,
+        listener: Listener,
         targets: Vec<Target>,
         net: Arc<dyn Net>,
         refusals: Arc<Refusals>,
     ) -> io::Result<Proxy> {
+        // The listener is an fd on unix and already a TcpListener on Windows.
+        #[cfg_attr(windows, allow(clippy::useless_conversion))]
         let shared = Arc::new(Shared {
             tag: tag.to_string(),
             targets,
@@ -105,9 +115,16 @@ impl Proxy {
 
         // shutdown(2) on a listening socket wakes the accept blocked on it.
         // SAFETY: shutdown on an fd the listener holds open.
+        #[cfg(unix)]
         unsafe {
             use std::os::fd::AsRawFd;
             libc::shutdown(self.shared.listener.as_raw_fd(), libc::SHUT_RDWR);
+        }
+
+        // Winsock's accept doesn't wake on a shutdown, so it's woken by a connection.
+        #[cfg(windows)]
+        if let Ok(at) = self.shared.listener.local_addr() {
+            let _ = TcpStream::connect_timeout(&at, Duration::from_secs(1));
         }
 
         if let Ok(open) = self.shared.open.lock() {
@@ -120,6 +137,13 @@ impl Proxy {
         }
 
         log::info!("{}: proxy stopped", self.shared.tag);
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.shared
+            .listener
+            .local_addr()
+            .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 0)))
     }
 
     pub fn open(&self) -> usize {
@@ -529,7 +553,7 @@ fn answer(mut client: &TcpStream, code: u16, reason: &str, body: &str) {
     let _ = client.shutdown(Shutdown::Both);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::collections::HashMap;

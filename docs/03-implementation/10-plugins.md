@@ -485,7 +485,8 @@ switches the package off too.
 Newline-delimited JSON-RPC 2.0 over the plugin's stdin (rox to plugin) and stdout
 (plugin to rox). One object per line, UTF-8, each line at most 1 MiB. stderr is free
 text: every line goes to rox's log as `plugin <id>: <line>`, cut at 4 KiB
-(`drain_stderr`, `rox-plugins/src/process.rs`). The plugin never calls rox.
+(`drain_stderr`, `rox-plugins/src/process.rs`). The plugin calls rox only to list and
+open files in the folders its card names ([Files through rox](#files-through-rox)).
 
 Every request has an `id`, and the answer echoes it with either `result` or
 `error: {code, message}`. rox may have many requests in flight, and a plugin may answer
@@ -498,7 +499,8 @@ where the call was theirs (a browse, a sync) and logged otherwise.
 
 Nothing is sent before `hello` answers. Every answer is parsed into a typed shape that
 refuses unknown fields, and a line that doesn't parse or answers an id rox never sent
-is logged and dropped (`parse_line`, `wire.rs`).
+is logged and dropped (`parse_line`, `wire.rs`). A line with a `method` is a request
+from the plugin (`Inbound::Call`), answered with the plugin's own id.
 
 ### `hello`
 
@@ -510,7 +512,8 @@ is logged and dropped (`parse_line`, `wire.rs`).
 `config` is the plugin's settings as the Plugins page stored them, `{}` or `null` when
 there are none. The answer's `api` has to be in `SUPPORTED_API`, or rox hangs up
 (`start`, `rox-plugins/src/host.rs`). `features` is `wire::FEATURES`, the
-optional parts of API 1 this host reads. A plugin uses one only when it's listed, since
+optional parts of API 1 this host reads, with `files` added for a plugin whose card
+names folders (`Host::start`). A plugin uses one only when it's listed, since
 an older host refuses a result that carries it. `locale` is `rox_i18n::locale()`, taken
 when `reconcile` (`rox-services/src/plugins.rs`) makes the host and left out when empty.
 A language switch doesn't restart a running plugin, since that would cut off a track it's
@@ -1068,9 +1071,10 @@ Per OS:
 ## The sandbox
 
 A plugin runs in the renderer's sandbox unless its manifest asks for `unconfined`
-([the renderers doc](11-renderers.md#the-sandbox)), built the same way: Landlock rules
-and a seccomp filter made in rox, applied in the child between fork and exec
-(`spawn_confined`, `rox-plugins/src/process.rs`). Nothing about the mechanism is a
+([the renderers doc](11-renderers.md#the-sandbox)), built the same way. On Linux that's
+Landlock rules and a seccomp filter made in rox, applied in the child between fork and
+exec (`spawn_confined`, `rox-plugins/src/process.rs`). Windows is
+[its own section](#the-sandbox-on-windows). Nothing about the mechanism is a
 plugin's own. What differs is the profile (`Profile::plugin`,
 `rox-plugins/src/sandbox.rs`):
 
@@ -1185,6 +1189,75 @@ host (`reconcile`), so the new folder is granted at once and the old one isn't. 
 Plugins page writes a plugin's config (`set_config`, `plugins.rs`), and no socket verb
 does. The page shows the granted path, or why it isn't one, under the field
 (`picked_words`, `plugins_page.rs`).
+
+### The sandbox on Windows
+
+A plugin gets the renderer's AppContainer ([the renderers doc](11-renderers.md#the-sandbox-on-windows)),
+`rox.<copy>.p.<id>`, with its data folder and `plugin-home/<id>` read and write in place of the
+cache, and the same desktop, job and gaps. The folders its `read` asks name and a folder it picks in a config field
+get no permission written on them: it reads them through rox
+([Files through rox](#files-through-rox)).
+
+A host list goes through rox's proxy as on Linux, by another road. The plugin's container
+has no network capability, and an AppContainer can't reach loopback, so rox runs a
+forwarder from its own binary inside the plugin's container (`start_forwarder` and
+`forward`, `rox-plugins/src/process/windows.rs` and `sandbox/windows.rs`). The forwarder
+listens on a loopback port the system picks, which only that container can reach, and
+relays each connection over a named pipe only that container can open (`Relay`) to the
+proxy, which listens on another picked port. The container may read and write the pipe and
+can't serve its name itself, and rox opens it at identification level, so a package that
+served it would learn who connected and could act as nobody. The relay carries 32
+connections at once, the proxy's own limit, and the next waits for one to end. Loopback ports are shared by every user on
+the machine, which is why neither is 3128. The proxy variables name the forwarder's
+port. The forwarder needs to run rox's binary from inside the container, so rox grants
+it read and run unless it's under the system's folders or Program Files, as an installed
+rox is.
+
+Measured from a non-elevated process (`tests/sandbox_windows.rs`): through the forwarder
+a declared host and a wildcard match went through, and an undeclared host, another port,
+a private address and plain HTTP answered 403. A direct connection to a public address
+answered `WSAEACCES` and one to the test's loopback port timed out. Neither the test
+process nor a second container reached the forwarder's port. A DNS query sent straight to a
+public resolver and to the local network's got no answer, a lookup through Windows failed,
+and a capture on the test machine showed none of their names leave it. Making another
+instance of the relay's pipe answered access denied.
+
+A start that fails on Windows fails that plugin alone, with its reason, and counts as a
+crash. It doesn't mark the sandbox unavailable for the session as a failed apply does on
+Linux, since each package's permissions are its own.
+
+### Files through rox
+
+A sandboxed plugin whose card names folders, `read` asks or a picked folder, finds
+`files` in `hello`'s `features` and can ask rox for them. On Windows that's the only way
+in. On Linux and macOS the sandbox lets it open the folders too, and asking works the
+same. The four requests are JSON-RPC on stdout with ids the plugin picks, string or
+number, and the answers come on stdin (`Inbound::Call`, `wire.rs`; `called`, `host.rs`;
+`rox-plugins/src/files.rs`):
+
+```json
+< {"jsonrpc":"2.0","id":"lf-1","method":"files.roots","params":{}}
+> {"jsonrpc":"2.0","id":"lf-1","result":{"folders":[{"name":"config:folder","path":"C:\\Users\\me\\Lyrics"}]}}
+< {"jsonrpc":"2.0","id":"lf-2","method":"files.list","params":{"path":"C:\\Users\\me\\Lyrics","after":null,"limit":500}}
+> {"jsonrpc":"2.0","id":"lf-2","result":{"path":"C:\\Users\\me\\Lyrics","entries":[{"name":"Artist - Song.lrc","kind":"file","size":1840}],"next":null}}
+< {"jsonrpc":"2.0","id":"lf-3","method":"files.open","params":{"path":"C:\\Users\\me\\Lyrics\\Artist - Song.lrc"}}
+> {"jsonrpc":"2.0","id":"lf-3","result":{"how":"handle","handle":732,"path":"C:\\Users\\me\\Lyrics\\Artist - Song.lrc","size":1840}}
+< {"jsonrpc":"2.0","id":"lf-4","method":"files.close","params":{"handle":732}}
+> {"jsonrpc":"2.0","id":"lf-4","result":null}
+```
+
+A root's `name` is the card's: `library`, `music` and the other standard folders, or
+`config:<key>`. `how` is `handle` on Windows, a read-only handle's value in the plugin's
+own process that it closes itself before it says `files.close`, and `path` on Linux and
+macOS. `files.list` takes a limit from 1 to 1000, 200 by default, answers by name in
+order, and `next` is the `after` for the next page. The rules are the renderer's
+([Files through rox](11-renderers.md#files-through-rox)): every path and every opened
+handle resolved and held to the folders, rox's data folder never handed over, devices
+and streams refused, and one error for everything refused, so nothing outside is
+revealed. Four requests wait at most and 64 handles stay open, and each request runs on a
+thread of its own, never the one that reads the plugin. Any other method gets an error.
+The lyrics-folder example lists and opens through rox when `files` is offered and walks
+the folder itself otherwise.
 
 ### What it could send
 

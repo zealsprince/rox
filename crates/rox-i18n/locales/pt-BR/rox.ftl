@@ -1992,6 +1992,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] o que há na sua pasta { $folders }
    *[other] o que há nas suas pastas { $folders }
 }
+settings-plugins-card-gaps-windows = O Windows não consegue impedi-lo de
+settings-plugins-card-gap-registry-windows = Ler o registro, onde o Windows e os seus programas guardam as configurações
+settings-plugins-card-gap-drives-windows = Ler e alterar qualquer coisa numa unidade formatada em FAT ou exFAT, como muitos pendrives e cartões de memória
+settings-plugins-card-ask-network-note-windows = Qualquer computador na internet ou na sua rede local. Os programas deste computador e a sua área de trabalho continuam fora de alcance.
+settings-plugins-card-no-sandbox-permissions-windows = O rox não consegue colocá-lo numa sandbox neste sistema: a pasta de dados do rox está numa unidade que não guarda permissões, como FAT ou exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = O rox não consegue colocá-lo numa sandbox neste sistema: a pasta de dados do rox está numa unidade de rede.
 settings-plugins-card-sends-picked = o que há na pasta que você escolhe nas configurações dele
 settings-plugins-card-sends-settings = o que você define nas configurações dele na página de Plugins
 settings-plugins-card-sends-settings-secret = o que você define nas configurações dele na página de Plugins, incluindo as senhas que você digita ali
@@ -2042,6 +2048,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Buscar capas no Deezer, até 1000 pixels
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Aqui os renderizadores rodam como programas com as suas permissões: a pasta de dados do rox está numa unidade que não guarda permissões, como FAT ou exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Aqui os renderizadores rodam como programas com as suas permissões: a pasta de dados do rox está numa unidade de rede.
     .description = Buscar capas no iTunes; a busca do editor de capas mostra os resultados para escolher antes de aplicar
 settings-providers-lastfm-art = Last.fm
     .description = Buscar capas no Last.fm

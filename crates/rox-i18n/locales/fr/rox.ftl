@@ -2027,6 +2027,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] le contenu de votre dossier { $folders }
    *[other] le contenu de vos dossiers { $folders }
 }
+settings-plugins-card-gaps-windows = Windows ne peut pas l'empêcher de
+settings-plugins-card-gap-registry-windows = Lire le registre, où Windows et vos programmes gardent leurs réglages
+settings-plugins-card-gap-drives-windows = Lire et modifier tout ce qui se trouve sur un lecteur formaté en FAT ou exFAT, comme beaucoup de clés USB et de cartes mémoire
+settings-plugins-card-ask-network-note-windows = N'importe quel ordinateur sur internet ou sur votre réseau local. Les programmes de cet ordinateur et votre bureau restent hors de portée.
+settings-plugins-card-no-sandbox-permissions-windows = rox ne peut pas l'isoler sur ce système : le dossier de données de rox se trouve sur un lecteur qui ne garde pas de permissions, comme FAT ou exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox ne peut pas l'isoler sur ce système : le dossier de données de rox se trouve sur un lecteur réseau.
 settings-plugins-card-sends-picked = le contenu du dossier que vous choisissez dans ses réglages
 settings-plugins-card-sends-settings = ce que vous définissez dans ses réglages sur la page Plugins
 settings-plugins-card-sends-settings-secret = ce que vous définissez dans ses réglages sur la page Plugins, y compris les mots de passe que vous y saisissez
@@ -2077,6 +2083,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Chercher des pochettes sur Deezer, jusqu'à 1000 pixels
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Ici, les moteurs de rendu s'exécutent comme des programmes avec vos droits : le dossier de données de rox se trouve sur un lecteur qui ne garde pas de permissions, comme FAT ou exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Ici, les moteurs de rendu s'exécutent comme des programmes avec vos droits : le dossier de données de rox se trouve sur un lecteur réseau.
     .description = Chercher des pochettes sur iTunes ; la recherche de l'éditeur de pochette montre les résultats à choisir avant de définir
 settings-providers-lastfm-art = Last.fm
     .description = Chercher des pochettes sur Last.fm

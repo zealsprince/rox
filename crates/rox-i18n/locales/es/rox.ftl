@@ -2015,6 +2015,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] lo que hay en tu carpeta { $folders }
    *[other] lo que hay en tus carpetas { $folders }
 }
+settings-plugins-card-gaps-windows = Windows no puede impedirle
+settings-plugins-card-gap-registry-windows = Leer el registro, donde Windows y tus programas guardan su configuración
+settings-plugins-card-gap-drives-windows = Leer y cambiar cualquier cosa en una unidad con formato FAT o exFAT, como muchas memorias USB y tarjetas de memoria
+settings-plugins-card-ask-network-note-windows = Cualquier equipo en internet o en tu red local. Los programas de este equipo y tu escritorio siguen fuera de su alcance.
+settings-plugins-card-no-sandbox-permissions-windows = rox no puede aislarlo en este sistema: la carpeta de datos de rox está en una unidad que no guarda permisos, como FAT o exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox no puede aislarlo en este sistema: la carpeta de datos de rox está en una unidad de red.
 settings-plugins-card-sends-picked = lo que hay en la carpeta que eliges en sus ajustes
 settings-plugins-card-sends-settings = lo que configuras en sus ajustes en la página de plugins
 settings-plugins-card-sends-settings-secret = lo que configuras en sus ajustes en la página de plugins, incluidas las contraseñas que escribes allí
@@ -2065,6 +2071,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Busca carátulas en Deezer, hasta 1000 píxeles
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Aquí los renderizadores se ejecutan como programas con tus permisos: la carpeta de datos de rox está en una unidad que no guarda permisos, como FAT o exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Aquí los renderizadores se ejecutan como programas con tus permisos: la carpeta de datos de rox está en una unidad de red.
     .description = Busca carátulas en iTunes; la búsqueda del editor de carátulas muestra las coincidencias para elegir antes de fijar una
 settings-providers-lastfm-art = Last.fm
     .description = Busca carátulas en Last.fm

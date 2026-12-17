@@ -73,10 +73,53 @@ pub enum Inbound {
         id: u64,
         result: Result<Value, String>,
     },
+    /// A request from the plugin. rox answers only the typed few in [`crate::files`].
+    Call {
+        id: Value,
+        method: String,
+        params: Value,
+    },
     Junk(String),
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Call {
+    #[serde(default)]
+    jsonrpc: Option<String>,
+    id: Value,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+/// rox's answer to a plugin's request, with the plugin's own id.
+pub fn answer_line(id: &Value, result: Result<Value, String>) -> Vec<u8> {
+    let answer = match result {
+        Ok(result) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(message) => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32000, "message": message },
+        }),
+    };
+
+    let mut line = serde_json::to_vec(&answer).unwrap_or_default();
+    line.push(b'\n');
+    line
+}
+
 pub fn parse_line(line: &[u8]) -> Inbound {
+    if let Ok(call) = serde_json::from_slice::<Call>(line)
+        && call.jsonrpc.as_deref().is_none_or(|v| v == "2.0")
+    {
+        return Inbound::Call {
+            id: call.id,
+            method: call.method,
+            params: call.params,
+        };
+    }
+
     let response: Response = match serde_json::from_slice(line) {
         Ok(response) => response,
         Err(e) => return Inbound::Junk(format!("unparseable frame: {e}")),

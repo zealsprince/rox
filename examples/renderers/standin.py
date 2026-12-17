@@ -21,7 +21,9 @@ pool line, signals lines about 60 a second from a scripted drive (a rest, a
 bass swell, then beats), palette, cover and, with --tempo and --tags,
 tempo and tags lines, a pause and a resume, pointer events, and the music stopping,
 then closes stdin. It reads the renderer's announces and copies slots the way
-rox does, and reports what rox would have made of them.
+rox does, and reports what rox would have made of them. With --folder it
+answers the renderer's `files` requests from those folders, with paths, as
+rox answers on Linux and macOS.
 
 Linux, macOS and Windows, Python 3.8 or later, the standard library alone.
 On Windows the blocks are sections whose handles `hello` names, as rox lends
@@ -1030,6 +1032,8 @@ class Report:
         self.sizes = set()
         self.fps_held = None
         self.fps_lifted = None
+        self.files_asked = 0
+        self.files_refused = 0
 
     def refused(self):
         return self.unwritten + self.wrong_size + self.texture
@@ -1058,9 +1062,91 @@ class Report:
             "flooded": self.flooded,
             "protocol": self.protocol[:20],
             "bytes_waiting_at_resume": self.waiting_at_resume,
+            "files_asked": self.files_asked,
+            "files_refused": self.files_refused,
             "exit": self.exit,
             "exited_within_grace": self.exited_in_grace,
         }
+
+
+FILES_REFUSED = "not a file or folder rox hands over"  # files::REFUSED
+FILES_LIST_DEFAULT = 200  # files::LIST_DEFAULT
+FILES_LIST_MAX = 1000  # files::LIST_MAX
+
+
+def files_answer(line, folders):
+    """The answer to a `files` request, as rox makes it (`files.rs` in
+    rox-plugins and target/files.rs): the folder roots, a page of a folder, or a
+    file's path. Paths are resolved and held to the folders, and every refusal
+    reads the same. None when the line isn't a request."""
+    if not line.startswith(b'{"files"'):
+        return None
+    try:
+        body = json.loads(line)["files"]
+        rid = body["id"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(rid, int) or isinstance(rid, bool) or rid < 0:
+        return None
+
+    roots = [os.path.realpath(folder) for folder in folders]
+
+    def inside(path):
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return None
+        real = os.path.realpath(path)
+        for root in roots:
+            try:
+                if os.path.commonpath([real, root]) == root:
+                    return real
+            except ValueError:
+                continue
+        return None
+
+    def answer(result=None, error=None):
+        if error is not None:
+            return {"files": {"id": rid, "error": error}}
+        return {"files": {"id": rid, "result": result}}
+
+    ask = body.get("ask")
+    if ask == "roots":
+        return answer({"folders": [{"name": "folder", "path": root} for root in roots]})
+
+    if ask == "list":
+        limit = body.get("limit", FILES_LIST_DEFAULT)
+        if limit is None:
+            limit = FILES_LIST_DEFAULT
+        if not isinstance(limit, int) or not 1 <= limit <= FILES_LIST_MAX:
+            return answer(error=f"files.list takes a limit from 1 to {FILES_LIST_MAX}")
+        folder = inside(body.get("path"))
+        if folder is None or not os.path.isdir(folder):
+            return answer(error=FILES_REFUSED)
+        after = body.get("after")
+        names = sorted(n for n in os.listdir(folder) if after is None or n > after)
+        entries, next_name = [], None
+        for name in names:
+            if len(entries) == limit:
+                next_name = entries[-1]["name"]
+                break
+            at = inside(os.path.join(folder, name))
+            if at is None:
+                continue
+            if os.path.isfile(at):
+                entries.append({"name": name, "kind": "file", "size": os.path.getsize(at)})
+            elif os.path.isdir(at):
+                entries.append({"name": name, "kind": "folder"})
+        return answer({"path": folder, "entries": entries, "next": next_name})
+
+    if ask == "open":
+        at = inside(body.get("path"))
+        if at is None or not os.path.isfile(at):
+            return answer(error=FILES_REFUSED)
+        return answer({"how": "path", "path": at, "size": os.path.getsize(at)})
+
+    if ask == "close":
+        return answer(None)
+
+    return answer(error="a files request names its ask: roots, list, open or close")
 
 
 def parse_announce(line):
@@ -1171,6 +1257,7 @@ def run(args):
 
     report = Report()
     announced = queue.Queue()
+    answers = queue.Queue()
     reading = threading.Event()
     reading.set()
     ready = threading.Event()
@@ -1210,6 +1297,10 @@ def run(args):
             if parsed:
                 report.announces += 1
                 announced.put(parsed)
+            elif args.folder and (asked := files_answer(line.rstrip(b"\r\n"), args.folder)):
+                report.files_asked += 1
+                report.files_refused += "error" in asked["files"]
+                answers.put(asked)
             else:
                 report.other_lines += 1
                 if line in (b"ready\n", b"ready\r\n"):
@@ -1452,6 +1543,12 @@ def run(args):
             if newest:
                 take(newest, frames, report, args, dumped)
 
+        while not paused:
+            try:
+                send(answers.get_nowait())
+            except queue.Empty:
+                break
+
         flush()
         time.sleep(0.002)
 
@@ -1624,6 +1721,7 @@ def main():
     parser.add_argument("--dump-dir", default=".", help="where --dump writes")
     parser.add_argument("--cache", help="the renderer's ROX_CACHE_DIR (rox-standin-cache in the temp folder)")
     parser.add_argument("--ready", action="store_true", help=f"start the drive once the renderer prints a line `ready`, and wait for it to exit at the end, each up to {READY_WAIT} seconds")
+    parser.add_argument("--folder", action="append", default=[], help="a folder the renderer may list and open through `files` requests, repeatable")
     parser.add_argument("--json", action="store_true", help="print the report as one JSON line")
     args = parser.parse_args(argv)
     if args.tempo is not False and not args.spectrum:

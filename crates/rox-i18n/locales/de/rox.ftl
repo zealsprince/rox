@@ -1986,6 +1986,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] was in deinem Ordner { $folders } liegt
    *[other] was in deinen Ordnern { $folders } liegt
 }
+settings-plugins-card-gaps-windows = Das kann Windows nicht verhindern
+settings-plugins-card-gap-registry-windows = Die Registry lesen, in der Windows und deine Programme ihre Einstellungen ablegen
+settings-plugins-card-gap-drives-windows = Alles auf Laufwerken mit FAT oder exFAT lesen und ändern, wie es viele USB-Sticks und Speicherkarten haben
+settings-plugins-card-ask-network-note-windows = Jeden Computer im Internet oder in deinem lokalen Netz. Programme auf diesem Computer und dein Desktop bleiben außer Reichweite.
+settings-plugins-card-no-sandbox-permissions-windows = rox kann es auf diesem System nicht in eine Sandbox stecken: Der Datenordner von rox liegt auf einem Laufwerk ohne Berechtigungen, etwa FAT oder exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox kann es auf diesem System nicht in eine Sandbox stecken: Der Datenordner von rox liegt auf einem Netzlaufwerk.
 settings-plugins-card-sends-picked = was in dem Ordner liegt, den du in seinen Einstellungen wählst
 settings-plugins-card-sends-settings = was du auf der Plugins-Seite in seinen Einstellungen festlegst
 settings-plugins-card-sends-settings-secret = was du auf der Plugins-Seite in seinen Einstellungen festlegst, auch die Passwörter, die du dort eingibst
@@ -2036,6 +2042,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Deezer nach Covern durchsuchen, bis zu 1000 Pixel
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Renderer laufen hier als Programme mit deinen Rechten: Der Datenordner von rox liegt auf einem Laufwerk ohne Berechtigungen, etwa FAT oder exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Renderer laufen hier als Programme mit deinen Rechten: Der Datenordner von rox liegt auf einem Netzlaufwerk.
     .description = iTunes nach Covern durchsuchen; die Suche im Cover-Editor zeigt Treffer zur Auswahl, bevor eines gesetzt wird
 settings-providers-lastfm-art = Last.fm
     .description = Last.fm nach Covern durchsuchen

@@ -2044,6 +2044,12 @@ settings-plugins-card-sends-folders = { $count ->
     [one] what's in your { $folders } folder
    *[other] what's in your { $folders } folders
 }
+settings-plugins-card-gaps-windows = Windows can't stop it
+settings-plugins-card-gap-registry-windows = Reading the registry, where Windows and your programs keep their settings
+settings-plugins-card-gap-drives-windows = Reading and changing anything on a drive formatted FAT or exFAT, as many USB sticks and memory cards are
+settings-plugins-card-ask-network-note-windows = Any computer on the internet or your local network. Programs on this computer and your desktop stay out of reach.
+settings-plugins-card-no-sandbox-permissions-windows = rox can't sandbox it on this system: rox's data folder is on a drive that keeps no permissions, such as FAT or exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox can't sandbox it on this system: rox's data folder is on a network drive.
 settings-plugins-card-sends-picked = what's in the folder you choose in its settings
 settings-plugins-card-sends-settings = what you enter in its settings on the Plugins page
 settings-plugins-card-sends-settings-secret = what you enter in its settings on the Plugins page, passwords included
@@ -2094,6 +2100,8 @@ settings-providers-artist = Last.fm
     .description = Fetch artist biographies, stats, and similar artists for the biography panel, with a portrait from Deezer; everything is kept in the data folder and reads offline afterwards
 settings-providers-deezer = Deezer
     .description = Search Deezer for cover art, up to 1000 pixels
+settings-plugins-renderers-unsandboxed-permissions-windows = Renderers run as programs with your permissions here: rox's data folder is on a drive that keeps no permissions, such as FAT or exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Renderers run as programs with your permissions here: rox's data folder is on a network drive.
 settings-providers-itunes = iTunes
     .description = Search iTunes for cover art; the cover editor's search shows matches to pick before setting
 settings-providers-lastfm-art = Last.fm

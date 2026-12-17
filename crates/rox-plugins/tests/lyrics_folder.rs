@@ -141,3 +141,48 @@ fn no_match_answers_an_empty_list() {
     assert!(other.candidates.is_empty());
     assert!(blank.candidates.is_empty());
 }
+
+/// With folders to hand over, rox offers `files` and the plugin lists and opens through it. A
+/// sheet linked in from outside the folder isn't handed over.
+#[test]
+fn through_rox_it_reads_the_folder_and_nothing_linked_out_of_it() {
+    let Some((host, scratch)) = host("handover") else {
+        return;
+    };
+    let sheets = scratch.0.join("sheets").canonicalize().unwrap();
+    let outside = scratch.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("Linked Artist - Linked Song.lrc"), PLAIN).unwrap();
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside.join("Linked Artist - Linked Song.lrc"),
+        sheets.join("Linked Artist - Linked Song.lrc"),
+    )
+    .unwrap();
+
+    let dir = plugin_dir();
+    let mut config = HostConfig::new(
+        dir.clone(),
+        manifest::load(&dir, Kind::Plugin).unwrap(),
+        json!({ "folder": sheets }),
+        scratch.0.join("data"),
+    );
+    config.files = Some(std::sync::Arc::new(rox_plugins::files::Handover::new(
+        vec![rox_plugins::files::Root {
+            name: "config:folder".into(),
+            path: sheets.clone(),
+        }],
+        None,
+        None,
+    )));
+    drop(host);
+    let host = Host::new(config);
+
+    let found = ask(&host, "Some Artist", "Some Song");
+    let linked = ask(&host, "Linked Artist", "Linked Song");
+    host.stop("test over");
+
+    assert_eq!(found.candidates.len(), 1, "read through rox");
+    assert!(linked.candidates.is_empty(), "a link out of the folder");
+}

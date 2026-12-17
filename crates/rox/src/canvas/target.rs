@@ -31,6 +31,8 @@ use crate::canvas::bbox;
 use crate::canvas::texture::{Fill, Frame, Kept, Lender, Picture, TextureView, WHOLE};
 
 mod wire;
+
+mod files;
 pub(crate) use wire::*;
 mod status_ui;
 pub(crate) use status_ui::*;
@@ -91,6 +93,10 @@ trait Run: Send {
     }
 }
 
+
+    fn files(&self) -> Option<files::Desk> {
+        None
+    }
 enum Sent {
     Wrote(usize),
     Full,
@@ -336,6 +342,14 @@ impl Run for Leased {
     }
 }
 
+
+    fn files(&self) -> Option<files::Desk> {
+        self.run.files()
+    }
+}
+
+fn desk(session: &Session) -> Option<files::Desk> {
+    Some(files::Desk::new(session.files()?, session.pid()?))
 #[cfg(unix)]
 struct Live(Session);
 
@@ -383,6 +397,10 @@ impl Run for Live {
     }
 }
 
+
+    fn files(&self) -> Option<files::Desk> {
+        desk(&self.0)
+    }
 #[cfg(windows)]
 const WRITER_LINES: usize = 16;
 
@@ -488,6 +506,10 @@ impl Run for Live {
     }
 }
 
+
+    fn files(&self) -> Option<files::Desk> {
+        desk(&self.session)
+    }
 /// Held only to read or flip fields: never across a mapping copy, a renderer write or a read.
 struct Shared {
     state: Mutex<State>,
@@ -1103,8 +1125,9 @@ impl Supervisor {
                 let limits = self.limits;
                 std::thread::Builder::new()
                     .name(format!("target-{}-read", self.tag))
-                    .spawn(move || read(shared, session, stdout, limits))
+                    .spawn(move || read(shared, session, stdout, limits, desk))
             };
+                let desk = run.files();
             let mut told = Told {
                 now: draw,
                 before: None,
@@ -1776,9 +1799,23 @@ struct Outbox {
 
 impl Outbox {
     fn name_pool(&mut self, line: &str) {
+    files: VecDeque<String>,
         if self.pool.as_deref() != Some(line) {
             self.pool = Some(line.to_string());
+/// Answers to file requests waiting for stdin. One past it is dropped, and the renderer waits
+/// its own timeout.
+const FILES_WAITING: usize = 16;
+
             self.pool_due = true;
+    fn answer(&mut self, line: String) -> bool {
+        if self.files.len() >= FILES_WAITING {
+            return false;
+        }
+
+        self.files.push_back(line);
+        true
+    }
+
         }
     }
 
@@ -1851,6 +1888,7 @@ impl Outbox {
 
     fn pause(&mut self) {
         if !self.last_words {
+        self.files.clear();
             self.signals = None;
         }
         self.pointer.clear();
@@ -1908,6 +1946,10 @@ impl Outbox {
         if let Some(head) = self.pointer.front() {
             let due = self.last_move.map(|at| at + MOVE_GAP);
             let lone = self.pointer.len() == 1;
+        if let Some(answer) = self.files.pop_front() {
+            return Ok(answer);
+        }
+
             match (head, due) {
                 (Pointer::Move(_), Some(due)) if lone && now < due => held = Some(due),
                 _ => {
@@ -1929,13 +1971,24 @@ impl Outbox {
     }
 }
 
-fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits: Limits) {
+fn read(
+    shared: Arc<Shared>,
+    session: u64,
+    stdout: Box<dyn Read + Send>,
+    limits: Limits,
+    mut desk: Option<files::Desk>,
+) {
     let mut reader = BufReader::with_capacity(4096, stdout);
     let mut line = Vec::with_capacity(ANNOUNCE_MAX);
     let mut rate = Rate::new(limits);
     let mut newest = None;
 
     let end = loop {
+    // Only a session with folders to hand over reads a line longer than an announce.
+    let cap = match desk {
+        Some(_) => files::LINE_MAX,
+        None => ANNOUNCE_MAX,
+    };
         if reader.buffer().is_empty() {
             let mut state = shared.lock();
             let over = |state: &State| state.session != session || state.finished >= session;
@@ -1948,7 +2001,7 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
         }
 
         // The cap counts the newline, which `read_line` strips.
-        match process::read_line(&mut reader, &mut line, ANNOUNCE_MAX) {
+        match process::read_line(&mut reader, &mut line, cap) {
             Ok(Line::End) | Err(_) => break End::Closed,
             Ok(Line::Clipped) => {}
             Ok(Line::Whole) => {
@@ -1961,6 +2014,15 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
             }
         }
 
+                } else if let Some(desk) = desk.as_mut() {
+                    let shared = shared.clone();
+                    desk.ask(&line, Instant::now(), move |answer| {
+                        let mut state = shared.lock();
+                        if state.session == session && state.out.answer(answer) {
+                            drop(state);
+                            shared.wake.notify_all();
+                        }
+                    });
         shared.lines.fetch_add(1, Ordering::Relaxed);
         if rate.note(Instant::now()) {
             break End::Flood;

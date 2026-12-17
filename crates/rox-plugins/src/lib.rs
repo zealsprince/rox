@@ -1,4 +1,5 @@
 pub mod env;
+pub mod files;
 pub mod hash;
 pub mod host;
 pub mod load_error;
@@ -7,7 +8,7 @@ pub mod loader;
 pub mod manifest;
 pub mod package;
 pub mod process;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod proxy;
 pub mod renderer_settings;
 pub mod sandbox;

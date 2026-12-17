@@ -130,9 +130,19 @@ folders and `music`, `pictures`, `videos`, `documents` or `downloads` for your o
 read-only. `"unconfined": true` asks to run outside the sandbox with your permissions,
 and its card says so in plain words.
 
-On macOS and Windows, and on a Linux whose kernel can't sandbox, a renderer runs as a
-program with your permissions. The line at the top of the Renderers page says which one
-your system is, and why.
+On Windows a renderer runs in an AppContainer of its own, with the same asks and card. It
+can't read your files or rox's data, see your windows or the clipboard, or reach a
+program on this computer, and with `network` it reaches the internet and your local
+network but not this computer. Windows can't stop it reading the registry, or anything
+on a FAT or exFAT drive, and the card names both. A renderer that asks for `read` gets
+those folders' files from rox on every system ([Files through
+rox](docs/03-implementation/11-renderers.md#files-through-rox)): it writes
+`{"files":{"id":1,"ask":"list","path":"..."}}` and reads the answer on stdin. On Windows
+that's the only way in, and an open answers with a handle.
+
+On macOS, and on a Linux whose kernel can't sandbox or a Windows whose rox data folder is
+on a FAT, exFAT or network drive, a renderer runs as a program with your permissions.
+The line at the top of the Renderers page says which one your system is, and why.
 
 ## Writing your first renderer
 
@@ -228,7 +238,8 @@ arrives isn't:
 | The cover and the spectrum | `fd` in their part of `hello` | the same as Linux | `handle` in their part of `hello` |
 | Mapping them | `mmap` with the length from `fstat` | the same, and the length can be up to a page more | `MapViewOfFile`, with the length worked out |
 | The GPU texture | Vulkan's, `"opaque-fd"` | none | Direct3D 11's, `"d3d11-texture"`, with other keys |
-| The sandbox | yes | no: your permissions | no: your permissions |
+| The sandbox | yes | no: your permissions | yes, an AppContainer |
+| Files from `read` folders | opened, or asked of rox | opened | asked of rox, answered with a handle |
 
 `texture` in `hello` has different keys on Linux and Windows. A parser that demands one
 system's keys throws away the whole first line on the other, and the renderer never draws.

@@ -58,10 +58,12 @@ pub struct HostConfig {
     pub timeouts: Timeouts,
     pub backoff: [Duration; 4],
     /// A start that can't be confined fails rather than run unconfined.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub confine: Option<(crate::sandbox::Profile, u32)>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub net: Arc<dyn crate::proxy::Net>,
+    /// The folders its card names, which it lists and opens through rox.
+    pub files: Option<Arc<crate::files::Handover>>,
 }
 
 impl HostConfig {
@@ -74,10 +76,11 @@ impl HostConfig {
             locale: String::new(),
             timeouts: Timeouts::default(),
             backoff: BACKOFF,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             confine: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             net: Arc::new(crate::proxy::System),
+            files: None,
         }
     }
 }
@@ -112,12 +115,66 @@ enum Phase {
     Stopped(String),
 }
 
+/// Answers to a plugin's own requests, queued and not yet written to its stdin. Past this rox
+/// stops reading the plugin's requests until it reads its answers.
+pub const ANSWERS_WAITING: usize = 16;
+
+/// A line for the plugin's stdin. Whatever it holds is let go once the line is written.
+struct Out {
+    line: Vec<u8>,
+    _held: Option<Held>,
+}
+
+impl From<Vec<u8>> for Out {
+    fn from(line: Vec<u8>) -> Out {
+        Out { line, _held: None }
+    }
+}
+
+/// One queued answer, and the files slot its work took.
+struct Held {
+    waiting: Arc<Waiting>,
+    _slot: Option<crate::files::Slot>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut count = self.waiting.count.lock().unwrap_or_else(|e| e.into_inner());
+        *count -= 1;
+        self.waiting.changed.notify_all();
+    }
+}
+
+#[derive(Default)]
+struct Waiting {
+    count: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Waiting {
+    /// Blocks the reader while the plugin has ANSWERS_WAITING unread. A writer that ends drops
+    /// what it held, so this never outlives the plugin's stdin.
+    fn hold(self: &Arc<Self>) -> Held {
+        let mut count = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        while *count >= ANSWERS_WAITING {
+            count = self.changed.wait(count).unwrap_or_else(|e| e.into_inner());
+        }
+        *count += 1;
+
+        Held {
+            waiting: Arc::clone(self),
+            _slot: None,
+        }
+    }
+}
+
 pub(crate) struct Conn {
-    writer: Sender<Vec<u8>>,
+    writer: Sender<Out>,
+    answers: Arc<Waiting>,
     pending: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     process: Mutex<Process>,
     dead: AtomicBool,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     proxy: Option<crate::proxy::Proxy>,
 }
 
@@ -185,7 +242,7 @@ impl Conn {
     }
 
     fn stop_proxy(&self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(proxy) = &self.proxy {
             proxy.stop();
         }
@@ -349,11 +406,11 @@ impl Host {
         let (process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
         let spawned = began.elapsed();
 
-        // Only the proxy changes the process, and only Linux has one.
-        #[cfg(target_os = "linux")]
+        // Only the proxy changes the process.
+        #[cfg(any(target_os = "linux", windows))]
         let mut process = process;
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let proxy = match self.serve_proxy(&id, &mut process) {
             Ok(proxy) => proxy,
             Err(e) => {
@@ -362,13 +419,14 @@ impl Host {
             }
         };
 
-        let (writer, lines) = mpsc::channel::<Vec<u8>>();
+        let (writer, lines) = mpsc::channel::<Out>();
         let conn = Arc::new(Conn {
             writer,
+            answers: Arc::default(),
             pending: Mutex::new(HashMap::new()),
             process: Mutex::new(process),
             dead: AtomicBool::new(false),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             proxy,
         });
 
@@ -393,6 +451,12 @@ impl Host {
             "platform": manifest::platform(),
             "features": wire::FEATURES,
         });
+        // Offered only to a plugin with folders to hand over, so one without walks its own.
+        if config.files.is_some()
+            && let Some(features) = params["features"].as_array_mut()
+        {
+            features.push(json!(crate::files::FEATURE));
+        }
         if !config.locale.is_empty() {
             params["locale"] = json!(config.locale);
         }
@@ -448,9 +512,57 @@ impl Host {
         )
     }
 
-    #[cfg(not(target_os = "linux"))]
+    /// The proxy is up before the start: the launcher is told where to reach it.
+    #[cfg(windows)]
+    fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
+        let config = &self.0.config;
+        let Some((profile, _)) = &config.confine else {
+            return process::spawn(id, command, &config.dir);
+        };
+
+        std::fs::create_dir_all(&config.data_dir)
+            .map_err(|e| format!("could not create {}: {e}", config.data_dir.display()))?;
+
+        let proxy = match profile.hosts.is_empty() {
+            true => None,
+            false => {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0")
+                    .map_err(|e| format!("could not start its proxy: {e}"))?;
+                let proxy = crate::proxy::Proxy::serve(
+                    &format!("plugin {id}"),
+                    listener,
+                    profile.hosts.clone(),
+                    Arc::clone(&config.net),
+                    Arc::clone(&self.0.refusals),
+                )
+                .map_err(|e| format!("could not start its proxy: {e}"))?;
+                Some(proxy)
+            }
+        };
+
+        process::spawn_confined(
+            "plugin",
+            id,
+            command,
+            &config.dir,
+            process::Extra::None,
+            profile,
+            proxy,
+        )
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
         process::spawn(id, command, &self.0.config.dir)
+    }
+
+    #[cfg(windows)]
+    fn serve_proxy(
+        &self,
+        _id: &str,
+        process: &mut Process,
+    ) -> Result<Option<crate::proxy::Proxy>, String> {
+        Ok(process.take_proxy())
     }
 
     #[cfg(target_os = "linux")]
@@ -498,7 +610,11 @@ impl Host {
             .map_err(|_| "the plugin's request table is poisoned")?
             .insert(id, tx);
 
-        if conn.writer.send(Request::line(id, method, params)).is_err() {
+        if conn
+            .writer
+            .send(Request::line(id, method, params).into())
+            .is_err()
+        {
             conn.forget(id);
             return Err("the plugin exited".into());
         }
@@ -598,13 +714,80 @@ impl Host {
     }
 }
 
-fn write_lines(id: &str, mut stdin: std::process::ChildStdin, lines: Receiver<Vec<u8>>) {
-    for line in lines {
-        let written = stdin.write_all(&line).and_then(|_| stdin.flush());
+fn write_lines(id: &str, mut stdin: std::process::ChildStdin, lines: Receiver<Out>) {
+    for out in lines {
+        let written = stdin.write_all(&out.line).and_then(|_| stdin.flush());
         if let Err(e) = written {
             log::debug!("plugin {id}: stdin closed: {e}");
             return;
         }
+    }
+}
+
+/// The work goes to a thread of its own, so a slow drive never holds up the plugin's answers.
+fn called(
+    id: &str,
+    host: &Weak<Shared>,
+    conn: &Arc<Conn>,
+    rid: Value,
+    method: &str,
+    params: &Value,
+) {
+    let held = conn.answers.hold();
+    let reply = |result, held| {
+        let _ = conn.writer.send(Out {
+            line: wire::answer_line(&rid, result),
+            _held: Some(held),
+        });
+    };
+
+    let files = host.upgrade().and_then(|host| host.config.files.clone());
+    let (Some(files), true) = (files, crate::files::is_ask(method)) else {
+        return reply(Err(format!("rox doesn't answer {method}")), held);
+    };
+
+    let ask = match crate::files::parse(method, params) {
+        Ok(ask) => ask,
+        Err(why) => return reply(Err(why), held),
+    };
+    let Some(slot) = files.begin() else {
+        return reply(
+            Err(format!(
+                "{} requests are waiting: wait for an answer before asking again",
+                crate::files::IN_FLIGHT
+            )),
+            held,
+        );
+    };
+
+    let pid = conn
+        .process
+        .lock()
+        .map(|process| process.pid())
+        .unwrap_or(0);
+    let writer = conn.writer.clone();
+    let tag = id.to_string();
+    let rid_out = rid.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("plugin-{id}-files"))
+        .spawn(move || {
+            let result = slot.handover().answer(&ask, pid);
+            if let Err(why) = &result {
+                log::debug!("plugin {tag}: {ask:?}: {why}");
+            }
+
+            // The slot stays taken until the plugin's stdin has the answer.
+            let mut held = held;
+            held._slot = Some(slot);
+            let _ = writer.send(Out {
+                line: wire::answer_line(&rid_out, result),
+                _held: Some(held),
+            });
+        });
+    if spawned.is_err() {
+        let _ = conn
+            .writer
+            .send(wire::answer_line(&rid, Err("rox couldn't take the request".into())).into());
     }
 }
 
@@ -626,6 +809,12 @@ fn read_answers(id: &str, host: Weak<Shared>, conn: Arc<Conn>, stdout: std::proc
                         None => log::debug!("plugin {id}: late or unknown answer to {rid}"),
                     }
                 }
+
+                Inbound::Call {
+                    id: rid,
+                    method,
+                    params,
+                } => called(id, &host, &conn, rid, &method, &params),
 
                 Inbound::Junk(why) => log::warn!("plugin {id}: {why}"),
             },

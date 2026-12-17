@@ -612,7 +612,43 @@ params, -32000 for anything else.
 
 stderr is free text. Each line goes to rox's log as `plugin <id>: <line>`, cut at 4 KiB.
 The log is live in the Console window (F12), and on disk at `<data>/logs/rox.log`, which
-rolls to `rox.log.1` at 2 MiB. The plugin never sends requests to rox.
+rolls to `rox.log.1` at 2 MiB. The plugin sends rox requests only to list and open the
+files in the folders its card names ([Files through rox](#files-through-rox)).
+
+### Files through rox
+
+When `hello`'s `features` lists `files`, a plugin can ask rox for the folders its card
+names, under `read` or picked in a config field. It's offered only to a plugin that has
+such folders. On Windows it's the only way a sandboxed plugin reads them, since rox
+writes no permission on your folders. On Linux and macOS the plugin can also open them
+itself. Use the same code everywhere: ask rox when `files` is offered, and open the
+folder yourself when it isn't.
+
+The plugin writes a request on stdout with an `id` of its own, and rox answers on stdin
+with the same `id`. Tell an answer from a request by its missing `method`:
+
+```json
+< {"jsonrpc":"2.0","id":"lf-1","method":"files.roots","params":{}}
+> {"jsonrpc":"2.0","id":"lf-1","result":{"folders":[{"name":"config:folder","path":"/home/me/Lyrics"}]}}
+< {"jsonrpc":"2.0","id":"lf-2","method":"files.list","params":{"path":"/home/me/Lyrics","after":null,"limit":500}}
+> {"jsonrpc":"2.0","id":"lf-2","result":{"path":"/home/me/Lyrics","entries":[{"name":"a","kind":"folder"},{"name":"Artist - Song.lrc","kind":"file","size":1840}],"next":null}}
+< {"jsonrpc":"2.0","id":"lf-3","method":"files.open","params":{"path":"/home/me/Lyrics/Artist - Song.lrc"}}
+> {"jsonrpc":"2.0","id":"lf-3","result":{"how":"path","path":"/home/me/Lyrics/Artist - Song.lrc","size":1840}}
+```
+
+- `files.roots` names each folder, `library`, `music` and the rest, or `config:<key>`.
+- `files.list` answers a page of a folder by name, `limit` from 1 to 1000 and 200 by
+  default. Pass `next` back as `after` for the next page; it's `null` on the last.
+- `files.open` answers `{"how":"path"}` on Linux and macOS, a path to open, and
+  `{"how":"handle","handle":732}` on Windows, a read-only handle's value in your own
+  process. Python reads one with `open(msvcrt.open_osfhandle(handle, os.O_RDONLY))`.
+- `files.close` with that handle, after you close it, tells rox it's gone. 64 can be
+  open at once.
+
+A path outside the folders, a missing file, a folder given to `files.open` and anything
+in rox's data folder all get the same error, so the answer never says what lies outside.
+Four requests can wait at once, and a fifth gets an error. The lyrics-folder example does
+all of this.
 
 ## Methods
 
@@ -1479,16 +1515,17 @@ differ:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| The sandbox | holds the plugin to what its card lists | none: the plugin has your permissions | none: the plugin has your permissions |
-| A host it doesn't list under `network` | can't be reached | can be reached | can be reached |
-| `HOME` | a folder of the plugin's own | yours | yours, as `USERPROFILE` |
+| The sandbox | holds the plugin to what its card lists | none: the plugin has your permissions | holds the plugin to what its card lists, and can't stop it reading the registry or FAT and exFAT drives |
+| A host it doesn't list under `network` | can't be reached | can be reached | can't be reached |
+| The folders it reads | opened directly, or through rox | opened directly | through rox alone, as handles ([Files through rox](#files-through-rox)) |
+| `HOME` | a folder of the plugin's own | yours | a folder of the plugin's own, also as `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` |
 | `python3` is looked up as | `python3`, then `python` | the same as Linux | `py -3`, then `python3`, then `python` |
 | A launcher in `bin/` | a script with its executable bit | the same as Linux | a `.cmd` or an `.exe`, found ahead of a file with no ending |
 | A path in a message | `/home/you/Music` | `/Users/you/Music` | `C:\\Users\\you\\Music` in JSON, with a drive letter |
 
-Since only Linux holds a plugin to its asks, one that reaches a computer or a folder it
-never listed works on macOS and Windows and fails on Linux. Test it on Linux before you
-share it. Build paths with your language's path functions, and take `data_dir` and the
+Since macOS doesn't hold a plugin to its asks, one that reaches a computer or a folder it
+never listed works there and fails on Linux and Windows. Test it on Linux or Windows
+before you share it. Build paths with your language's path functions, and take `data_dir` and the
 paths rox sends as they come.
 
 The Flatpak build runs plugins inside rox's own sandbox, which can't see programs on

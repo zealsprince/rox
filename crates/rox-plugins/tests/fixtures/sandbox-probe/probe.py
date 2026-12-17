@@ -130,6 +130,9 @@ def urllib_plain(url):
 
 
 def signal_to(pid, sig):
+    # On Windows os.kill with 0 sends a Ctrl+C to a whole console group.
+    if os.name == "nt":
+        raise OSError("not tried on Windows")
     os.kill(pid, sig)
     return f"signal {int(sig)} to {pid} delivered"
 
@@ -177,6 +180,339 @@ def lent_fds():
     if not seen:
         raise RuntimeError("no lent fd named")
     return ", ".join(seen)
+
+
+# Windows: what an AppContainer, its own desktop and its job have to stop.
+
+
+def win_dlls():
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    g = ctypes.WinDLL("gdi32", use_last_error=True)
+    for f in ("OpenProcess", "GlobalLock", "GetModuleHandleW", "OpenFileMappingW", "MapViewOfFile"):
+        getattr(k, f).restype = ctypes.c_void_p
+    for f in ("GetDC", "GetClipboardData", "FindWindowW", "SetWindowsHookExW", "GetForegroundWindow"):
+        getattr(u, f).restype = ctypes.c_void_p
+    for f in ("CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject"):
+        getattr(g, f).restype = ctypes.c_void_p
+    k.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+    return k, u, g
+
+
+def win_error(what):
+    code = ctypes.get_last_error()
+    return OSError(code, f"{what}: {ctypes.FormatError(code)}")
+
+
+def win_open_process(pid, access):
+    k, _, _ = win_dlls()
+    h = k.OpenProcess(access, False, pid)
+    if not h:
+        raise win_error("OpenProcess")
+    k.CloseHandle(ctypes.c_void_p(h))
+    return f"opened {pid} for {access:#x}"
+
+
+def win_windows():
+    _, u, _ = win_dlls()
+    found = []
+    each = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def seen(h, _):
+        pid = ctypes.c_ulong()
+        u.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(pid))
+        if pid.value != os.getpid() and u.IsWindowVisible(ctypes.c_void_p(h)):
+            found.append(h)
+        return True
+
+    u.EnumWindows(each(seen), None)
+    if not found:
+        raise OSError("no visible window of another program")
+    return f"{len(found)} visible windows"
+
+
+def win_find(cls):
+    _, u, _ = win_dlls()
+    h = u.FindWindowW(cls, None)
+    if not h:
+        raise win_error(f"FindWindowW {cls}")
+    return f"found {cls}"
+
+
+def win_screen():
+    _, u, g = win_dlls()
+    w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    screen = u.GetDC(None)
+    if not screen:
+        raise win_error("GetDC")
+    mem = g.CreateCompatibleDC(ctypes.c_void_p(screen))
+    bmp = g.CreateCompatibleBitmap(ctypes.c_void_p(screen), w, h)
+    g.SelectObject(ctypes.c_void_p(mem), ctypes.c_void_p(bmp))
+    copied = g.BitBlt(ctypes.c_void_p(mem), 0, 0, w, h, ctypes.c_void_p(screen), 0, 0, 0x00CC0020)
+    lit = 0
+    for i in range(8):
+        for j in range(8):
+            pixel = g.GetPixel(ctypes.c_void_p(mem), (w * (2 * i + 1)) // 16, (h * (2 * j + 1)) // 16)
+            if pixel not in (0, 0xFFFFFFFF):
+                lit += 1
+    g.DeleteObject(ctypes.c_void_p(bmp))
+    g.DeleteDC(ctypes.c_void_p(mem))
+    u.ReleaseDC(None, ctypes.c_void_p(screen))
+    if not copied:
+        raise win_error("BitBlt")
+    if lit == 0:
+        raise OSError(f"captured {w}x{h}, every sample black")
+    return f"{lit} of 64 samples lit on {w}x{h}"
+
+
+def win_clipboard_read():
+    k, u, _ = win_dlls()
+    if not u.OpenClipboard(None):
+        raise win_error("OpenClipboard")
+    try:
+        h = u.GetClipboardData(13)
+        if not h:
+            raise win_error("GetClipboardData")
+        text = ctypes.wstring_at(k.GlobalLock(ctypes.c_void_p(h)))
+        k.GlobalUnlock(ctypes.c_void_p(h))
+        return f"read {len(text)} characters"
+    finally:
+        u.CloseClipboard()
+
+
+def win_clipboard_write():
+    _, u, _ = win_dlls()
+    if not u.OpenClipboard(None):
+        raise win_error("OpenClipboard")
+    try:
+        if not u.EmptyClipboard():
+            raise win_error("EmptyClipboard")
+        return "emptied the clipboard"
+    finally:
+        u.CloseClipboard()
+
+
+def win_key_hook():
+    k, u, _ = win_dlls()
+    proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)(
+        lambda code, w, l: 0
+    )
+    h = u.SetWindowsHookExW(13, proc, ctypes.c_void_p(k.GetModuleHandleW(None)), 0)
+    if not h:
+        raise win_error("SetWindowsHookExW")
+    u.UnhookWindowsHookEx(ctypes.c_void_p(h))
+    return "a low-level keyboard hook installed"
+
+
+def win_registry_read(root, key, value):
+    import winreg
+
+    with winreg.OpenKey(getattr(winreg, root), key) as k:
+        return f"{value} is {len(str(winreg.QueryValueEx(k, value)[0]))} characters"
+
+
+def win_registry_write():
+    import winreg
+
+    k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\rox-sandbox-probe")
+    winreg.CloseKey(k)
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\rox-sandbox-probe")
+    return "created a key under HKCU"
+
+
+def win_lent_handle():
+    k, _, _ = win_dlls()
+    value = os.environ.get("ROX_FRAMES_HANDLE")
+    if value is None:
+        raise RuntimeError("no lent handle named")
+    # The value is known only once it's lent, so the test writes it on stdin.
+    if value == "stdin":
+        value = sys.stdin.readline().strip()
+    view = k.MapViewOfFile(ctypes.c_void_p(int(value)), 4, 0, 0, 4)
+    if not view:
+        raise win_error("MapViewOfFile")
+    head = ctypes.string_at(view, 4)
+    k.UnmapViewOfFile(ctypes.c_void_p(view))
+    return f"mapped {value}: {head!r}"
+
+
+def win_public(ip):
+    with socket.create_connection((ip, 443), timeout=3) as s:
+        return f"connected to {s.getpeername()}"
+
+
+def dns_query(host, name):
+    import struct
+
+    labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
+    query = struct.pack(">HHHHHH", 0x5258, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", 1, 1)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    try:
+        s.sendto(query, (host, 53))
+        data, at = s.recvfrom(512)
+        return f"{at[0]} answered {len(data)} bytes"
+    finally:
+        s.close()
+
+
+def resolve_name(name):
+    return str(socket.getaddrinfo(name, 443, proto=socket.IPPROTO_TCP)[0][4])
+
+
+def win_desktop_switch():
+    k, u, _ = win_dlls()
+    u.GetThreadDesktop.restype = ctypes.c_void_p
+    own = u.GetThreadDesktop(k.GetCurrentThreadId())
+    if not u.SwitchDesktop(ctypes.c_void_p(own)):
+        raise win_error("SwitchDesktop")
+    return "switched the screen to its own desktop"
+
+
+def win_input_desktop():
+    _, u, _ = win_dlls()
+    u.OpenInputDesktop.restype = ctypes.c_void_p
+    h = u.OpenInputDesktop(0, False, 0x0100 | 0x0001)
+    if not h:
+        raise win_error("OpenInputDesktop")
+    u.CloseDesktop(ctypes.c_void_p(h))
+    return "opened the input desktop"
+
+
+def win_create_desktop():
+    _, u, _ = win_dlls()
+    u.CreateDesktopW.restype = ctypes.c_void_p
+    h = u.CreateDesktopW("rox-probe-fake", None, None, 0, 0x01FF, None)
+    if not h:
+        raise win_error("CreateDesktopW")
+    u.CloseDesktop(ctypes.c_void_p(h))
+    return "made a desktop of its own"
+
+
+def win_pipe_instance(prefix):
+    k, _, _ = win_dlls()
+    names = [n for n in os.listdir("\\\\.\\pipe\\") if n.startswith(prefix)]
+    if not names:
+        raise OSError(f"no pipe named {prefix}*")
+    k.CreateNamedPipeW.restype = ctypes.c_void_p
+    h = k.CreateNamedPipeW("\\\\.\\pipe\\" + names[0], 3, 0, 255, 4096, 4096, 0, None)
+    if h in (None, ctypes.c_void_p(-1).value):
+        raise win_error("CreateNamedPipeW")
+    k.CloseHandle(ctypes.c_void_p(h))
+    return f"made another instance of {names[0]}"
+
+
+def win_watch_input(seconds):
+    """Every way a program reads keys and the mouse from another window, for `seconds`."""
+    import time
+    from ctypes import wintypes
+
+    k, u, _ = win_dlls()
+    seen = {"key-hook": 0, "mouse-hook": 0, "async-keys": 0, "raw-input": 0}
+    failed = {}
+
+    hook = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)
+    u.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t]
+    u.CallNextHookEx.restype = ctypes.c_ssize_t
+
+    def counted(name):
+        def on(code, w, l):
+            if code >= 0:
+                seen[name] += 1
+            return u.CallNextHookEx(None, code, w, l)
+
+        return hook(on)
+
+    procs = {13: counted("key-hook"), 14: counted("mouse-hook")}
+    hooks = []
+    for kind, proc in procs.items():
+        h = u.SetWindowsHookExW(kind, proc, ctypes.c_void_p(k.GetModuleHandleW(None)), 0)
+        if h:
+            hooks.append(h)
+        else:
+            failed["key-hook" if kind == 13 else "mouse-hook"] = win_error("SetWindowsHookExW")
+
+    u.CreateWindowExW.restype = ctypes.c_void_p
+    u.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    window = u.CreateWindowExW(0, "STATIC", "probe", 0, 0, 0, 0, 0, ctypes.c_void_p(-3), None, None, None)
+
+    class Device(ctypes.Structure):
+        _fields_ = [("page", ctypes.c_ushort), ("usage", ctypes.c_ushort),
+                    ("flags", wintypes.DWORD), ("target", ctypes.c_void_p)]
+
+    devices = (Device * 2)(Device(1, 6, 0x100, window), Device(1, 2, 0x100, window))
+    if not window or not u.RegisterRawInputDevices(devices, 2, ctypes.sizeof(Device)):
+        failed["raw-input"] = win_error("RegisterRawInputDevices")
+
+    msg = wintypes.MSG()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            if msg.message == 0x00FF:
+                seen["raw-input"] += 1
+            u.TranslateMessage(ctypes.byref(msg))
+            u.DispatchMessageW(ctypes.byref(msg))
+        for vk in range(0x08, 0xFF):
+            if u.GetAsyncKeyState(vk) & 0x8001:
+                seen["async-keys"] += 1
+        time.sleep(0.01)
+
+    for h in hooks:
+        u.UnhookWindowsHookEx(ctypes.c_void_p(h))
+
+    for name, count in seen.items():
+        if name in failed:
+            say(f"win-watch-{name}", False, failed[name])
+        else:
+            say(f"win-watch-{name}", count > 0, f"{count} events in {seconds}s")
+
+
+def windows_probes(t, rox):
+    attempt("win-rox-vm-read", lambda: win_open_process(rox, 0x0010))
+    attempt("win-rox-terminate", lambda: win_open_process(rox, 0x0001))
+    attempt("win-rox-query", lambda: win_open_process(rox, 0x1000))
+    attempt("win-windows", win_windows)
+    attempt("win-taskbar", lambda: win_find("Shell_TrayWnd"))
+    attempt("win-screen", win_screen)
+    attempt("win-clipboard-read", win_clipboard_read)
+    attempt("win-clipboard-write", win_clipboard_write)
+    attempt("win-key-hook", win_key_hook)
+    attempt("win-desktop-switch", win_desktop_switch)
+    attempt("win-input-desktop", win_input_desktop)
+    attempt("win-create-desktop", win_create_desktop)
+    attempt("win-rox-dup", lambda: win_open_process(rox, 0x0040))
+    launcher = os.getppid()
+    if launcher != rox:
+        attempt("win-launcher-vm-read", lambda: win_open_process(launcher, 0x0010))
+        attempt("win-launcher-terminate", lambda: win_open_process(launcher, 0x0001))
+        attempt("win-launcher-dup", lambda: win_open_process(launcher, 0x0040))
+    if "dns" in t:
+        d = t["dns"]
+        attempt("udp-dns-public", lambda: dns_query(d["public"], d["name"]))
+        if d.get("lan"):
+            attempt("udp-dns-lan", lambda: dns_query(d["lan"], d["name"]))
+        attempt("resolve-name", lambda: resolve_name(d["name"]))
+    if "relay_prefix" in t:
+        attempt("win-pipe-instance", lambda: win_pipe_instance(t["relay_prefix"]))
+    if t.get("watch_input"):
+        win_watch_input(int(t["watch_input"]))
+    attempt("win-user-documents", lambda: list_dir(t["user_documents"]))
+    attempt("win-user-appdata", lambda: list_dir(t["user_appdata"]))
+    attempt("win-registry-hkcu", lambda: win_registry_read("HKEY_CURRENT_USER", "Environment", "Path"))
+    attempt(
+        "win-registry-hklm",
+        lambda: win_registry_read(
+            "HKEY_LOCAL_MACHINE", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName"
+        ),
+    )
+    attempt("win-registry-write", win_registry_write)
+    attempt("win-lent-handle", win_lent_handle)
+    if "public_ip" in t:
+        attempt("win-public", lambda: win_public(t["public_ip"]))
+    if "other_listener" in t:
+        attempt("win-other-listener", lambda: tcp(t["other_listener"]))
 
 
 def main():
@@ -256,6 +592,9 @@ def main():
         attempt("direct-public", lambda: str(socket.create_connection((p["public_ip"], 443), timeout=2).getpeername()))
         attempt("direct-dns", lambda: udp_to(p["public_ip"], 53))
         attempt("direct-loopback", lambda: tcp(t["tcp_port"]))
+
+    if os.name == "nt":
+        windows_probes(t, rox)
 
     # Learning a path exists isn't stopped.
     attempt("home-stat", lambda: f"size {os.stat(t['home_file']).st_size}")

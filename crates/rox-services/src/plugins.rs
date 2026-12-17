@@ -377,10 +377,33 @@ pub fn start(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     // Not on the pool either: cover fetches there wait for the apply after it,
     // and on a fixed-size pool they could hold every thread.
     let (scanned, scan) = async_channel::bounded::<()>(1);
+    #[cfg(windows)]
+    rox_plugins::sandbox::windows::note_data_folder(&settings::data_dir());
+
     let spawned = std::thread::Builder::new()
         .name("plugin-scan".into())
         .spawn(move || {
-            drop(loaded());
+            // Before anything is started, so a grant made now is never taken for a crash's.
+            #[cfg(windows)]
+            rox_plugins::sandbox::windows::sweep_grants();
+
+            let found = loaded();
+
+            #[cfg(windows)]
+            rox_plugins::sandbox::windows::sweep_profiles(
+                &found
+                    .iter()
+                    .map(|folder| {
+                        let kind = match is_renderer(folder) {
+                            true => Kind::Renderer,
+                            false => Kind::Plugin,
+                        };
+                        rox_plugins::sandbox::windows::profile_name(kind, &folder.id)
+                    })
+                    .collect::<Vec<_>>(),
+            );
+
+            drop(found);
             let _ = scanned.try_send(());
         });
     if let Err(e) = spawned {
@@ -621,7 +644,7 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         };
 
         let tier = crate::renderers::plugin_tier(&folder);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let confine =
             match crate::renderers::plugin_confinement(&folder, tier.as_ref(), &record.config) {
                 Ok(confine) => confine,
@@ -630,7 +653,7 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
                     continue;
                 }
             };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         if tier.as_ref().is_some_and(|tier| tier.sandboxed()) {
             log::warn!("{source}: not started, the sandbox can't be applied here");
             continue;
@@ -648,10 +671,11 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         );
 
         config.locale = rox_i18n::locale().to_string();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             config.confine = confine;
         }
+        config.files = crate::renderers::handover(tier.as_ref(), &record.config).map(Arc::new);
         table.insert(
             source.clone(),
             Arc::new(Running {
@@ -1122,6 +1146,12 @@ pub fn uninstall(
         if kind == Kind::Renderer {
             crate::renderers::halt_now(&gone);
         }
+
+        // Before the move, while the files still sit where their permissions were written.
+        #[cfg(windows)]
+        rox_plugins::sandbox::windows::forget(&rox_plugins::sandbox::windows::profile_name(
+            kind, &gone,
+        ));
 
         // After the stop, since Windows won't move a running program's files.
         trash_entry(&entry, &roots, trash)?;

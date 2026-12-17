@@ -76,6 +76,12 @@ pub(crate) fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
             "settings-plugins-card-no-sandbox-failed",
             error = error.as_str()
         ),
+        Unavailable::NoPermissions => {
+            rox_i18n::t!("settings-plugins-card-no-sandbox-permissions-windows")
+        }
+        Unavailable::NetworkDrive => {
+            rox_i18n::t!("settings-plugins-card-no-sandbox-network-drive-windows")
+        }
     }
 }
 
@@ -580,13 +586,25 @@ impl EnableCard {
             if open.hosts {
                 gaps.push(gap("settings-plugins-card-gap-hosts"));
             }
+            if open.registry {
+                gaps.push(gap("settings-plugins-card-gap-registry-windows"));
+            }
+            if open.drives {
+                gaps.push(gap("settings-plugins-card-gap-drives-windows"));
+            }
         }
+
+        // The kernel isn't what falls short on Windows: the gaps are AppContainer's.
+        let heading = match cfg!(windows) {
+            true => "settings-plugins-card-gaps-windows",
+            false => "settings-plugins-card-gaps",
+        };
 
         Runs {
             tone: self.tone(),
             lines,
             asks: Section::of(rox_i18n::t!("settings-plugins-card-asks"), asks),
-            gaps: Section::of(rox_i18n::t!("settings-plugins-card-gaps"), gaps),
+            gaps: Section::of(rox_i18n::t!(heading), gaps),
         }
     }
 
@@ -601,6 +619,10 @@ impl EnableCard {
     fn grant_row(&self, grant: Grant) -> Row {
         let t = |key: &str| Some(rox_i18n::t!(key));
         let read_only = || t("settings-plugins-card-ask-read-note");
+        let network_note = match cfg!(windows) {
+            true => "settings-plugins-card-ask-network-note-windows",
+            false => "settings-plugins-card-ask-network-note",
+        };
 
         let (icon, text, note) = match grant {
             Grant::MusicSignals => (
@@ -641,7 +663,7 @@ impl EnableCard {
             Grant::Network => (
                 icons::GLOBE,
                 rox_i18n::t!("settings-plugins-card-ask-network"),
-                t("settings-plugins-card-ask-network-note"),
+                t(network_note),
             ),
             Grant::Hosts => {
                 let hosts = host_lines(&self.manifest);

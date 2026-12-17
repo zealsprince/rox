@@ -1702,8 +1702,10 @@ GPU memory, and the rest of the texture holds whatever was drawn there before. A
 at most 64 bytes, its ending included. The ending is `\n`, or the `\r\n` a text-mode
 stdout writes on Windows (`body`, `ANNOUNCE_MAX`, `parse_announce`,
 `parse_texture_announce` and `parse_sized_texture_announce`, `rox-frames/src/lib.rs`).
-Any other line, or a longer one, is dropped without a log line, and still counts toward
-the flood rule below, as `t` lines do. Of the lines waiting when rox reads, only the
+A `files` request ([Files through rox](#files-through-rox)) is the one other line rox
+reads, at most 4 KiB and 256 bytes with its ending. Any other line, or a longer one, is
+dropped without a log line, and still counts toward the flood rule below, as `t` lines
+and requests do. Of the lines waiting when rox reads, only the
 newest announce is acted on, `f` or `t` (`read`, `target.rs`).
 
 stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 KiB
@@ -1733,6 +1735,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | A tag's text | 256 bytes, cut on a character with `...`; the whole `tags` line stays under 4 KiB | `TAG_BYTES`, `target/wire.rs` |
 | The spectrum | 128 log bins and 512 linear bins, at most 62.5 writes a second | `LOG_BINS`, `LINEAR_BINS`, `RATE`, `rox-frames/src/spectrum.rs` |
 | The GPU texture | One per target, at its mapping's size; Linux and Windows; the canvas's wait to make it is 2 s, then the session runs on slots | `LIMITS.texture_wait`, `target.rs` |
+| File requests | 32 a second, 4 waiting, 64 handles open on Windows, a list page of 1000; past them a request is refused | `ASKS`, `target/files.rs`; `IN_FLIGHT`, `OPEN_MAX`, `LIST_MAX`, `rox-plugins/src/files.rs` |
 | A resize on the texture | Told three of rox's frames after it settles; the copy of the last frame shows for at most 1 s | `COPY_LANDS`, `texture.rs`; `HOLD_MAX`, `target.rs` |
 | `t` from a session lent no texture | Counts as a refused frame: 60 in a row stop the renderer | `show_texture`, `target.rs` |
 
@@ -1825,9 +1828,9 @@ Placed in another rox, the renderer reads that rox's pool.
 
 ## The sandbox
 
-The sandbox is Linux's. On macOS and Windows a renderer runs as a program with the
-user's permissions and its card says so, so a run there shows nothing of what Linux
-refuses ([Testing it confined](#testing-it-confined)).
+Linux and Windows sandbox a renderer, each with its own mechanism and the same tiers,
+asks and card ([The sandbox on Windows](#the-sandbox-on-windows) has what differs there). On macOS a renderer runs
+as a program with the user's permissions and its card says so.
 
 On Linux a renderer runs confined unless its manifest asks to run unconfined
 ([ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md)). rox applies the
@@ -2026,7 +2029,7 @@ a focused Switch On ignores Enter and Space, and Escape cancels (`switch_on_butt
 
 | Tier | When | The banner says |
 |---|---|---|
-| Sandboxed | Linux with Landlock and seccomp, and no `unconfined` | Sandboxed: it can't read your files or use the network. Then: It can use the graphics card and a cache folder of its own. With an ask, the first line names what it reads and reaches instead: Sandboxed: it can't read your files. It can reach any computer on the network. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders listed below. It can reach any computer on the network. Each ask is a row under "It asks for" |
+| Sandboxed | Linux with Landlock and seccomp, or Windows, and no `unconfined` | Sandboxed: it can't read your files or use the network. Then: It can use the graphics card and a cache folder of its own. With an ask, the first line names what it reads and reaches instead: Sandboxed: it can't read your files. It can reach any computer on the network. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders listed below. It can reach any computer on the network. Each ask is a row under "It asks for" |
 | Unconfined | The manifest says `"unconfined": true` | Asks to run outside the sandbox, as a program on this computer with your permissions. It can read and change your files, use the network, and reach your desktop and the other programs you run. |
 | Your permissions | macOS and Windows | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. Then: It can read and change your files, use the network, and reach your desktop and the other programs you run. |
 | Your permissions | Linux that can't sandbox: no Landlock, Landlock off, no seccomp, or applying it failed this session | rox can't sandbox it on this system: the kernel has no Landlock. If you switch it on, it runs as a program with your permissions. (or: Landlock is switched off in the kernel; the kernel can't filter what a program asks of it; rox couldn't sandbox it: the reason, until rox quits), then the same line as above on what it can reach |
@@ -2054,7 +2057,7 @@ manifest and this system allow now, which is at most that.
 
 ### Testing it confined
 
-Run it in rox on Linux. Its `sandboxed at Landlock ABI` line lists every rule it got,
+Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got,
 and what it was refused comes back to it as `EACCES` or `EPERM` and usually reaches its
 stderr in rox's log. `tests/fixtures/sandbox-probe` in `rox-plugins` is a renderer that
 tries every way out and logs what stopped it, and `tests/sandbox.rs` runs it confined.
@@ -2065,6 +2068,136 @@ A debug build of rox reads `ROX_SANDBOX_SIMULATE`: `no-landlock`, `landlock-off`
 ### What breaks
 
 A renderer written before the sandbox can need changes:
+
+### The sandbox on Windows
+
+A renderer runs in an AppContainer of its own, `rox.<copy>.r.<id>`, and a plugin in
+`rox.<copy>.p.<id>` (`profile_name`, `rox-plugins/src/sandbox/windows.rs`). `<copy>` is
+a short hash of rox's data folder, so an installed rox and a portable one on the same
+account keep separate containers. rox registers the profile for the signed-in user the
+first time the package starts, with no admin, and deletes it with every permission it
+wrote when the package is uninstalled (`forget`).
+
+At start rox removes its own profiles for packages that aren't installed
+(`sweep_profiles`), and leaves another copy's alone. It records each profile's data
+folder under `HKCU\Software\rox\Sandbox profiles`, and removes another copy's profiles
+once that folder is gone from a fixed drive that's mounted. A copy on a removable or
+network drive can't be told apart from one that's unplugged, so its profiles stay
+registered after the folder is deleted. They hold no permissions, since grants come off
+when a package stops.
+The container reaches only what rox grants its SID, on top of what Windows grants every
+AppContainer: the system's folders and Program Files, read and run.
+
+| | Reaches | |
+|---|---|---|
+| Its package folder | Read and run | |
+| Its cache folder | Read and write | `HOME`, `USERPROFILE`, `APPDATA` as `roaming`, `LOCALAPPDATA` as `local`, `TEMP` and `TMP` as `tmp`, emptied at each start, and `DENO_DIR` as `deno` (`Profile::environment`) |
+| The interpreter's install, outside the system's folders | Read and run | A python.org install is its folder, found by `Lib` and `DLLs` beside `python.exe`. A venv adds its base, named by `home` in its `pyvenv.cfg`. Anything else is the file alone (`interpreter_install`) |
+| The handles rox lends | Whatever they are | Handed to it in a handle list, never opened by path |
+| The user's library and standard folders | Through rox | rox writes no permission on them. The renderer lists and opens their files by asking ([Files through rox](#files-through-rox)) |
+
+rox writes each permission after the files are in place, at every start, and takes it
+off on a thread of its own once the last process using it ends (`grant`, `Granted`). A
+ledger in rox's data folder, `sandbox-grants.json`, names each one before it's written,
+and the next start takes off any a crash left behind (`sweep_grants`). A folder whose
+permissions rox can't change stops that package's start with the folder named, and
+nothing else is touched. Writing the permissions on an interpreter's install takes as
+long as Windows needs to walk it: a confined start measured 0.7 to 1.7 s against 37 ms
+unconfined, most of it Python's folder.
+
+rox starts the package through its own binary (`helper_main`,
+`rox-plugins/src/process/windows.rs`), which creates the process in the container with
+only the lent handles in its list and exits with it. The package runs on a desktop of
+its own, so it sees and reaches no window of the user's, and in a job that refuses the
+clipboard, other processes' window handles, display and system settings, and logging
+off. The job kills a package that crashes instead of showing a dialog, and the package
+starts with Windows' crash dialogs off.
+
+The network ask is the `internetClient` and `privateNetworkClientServer` capabilities:
+the internet and the local network. Windows never lets an AppContainer reach the
+machine's loopback, so a renderer with the network still can't reach a service on this
+computer, and the card's row says so ("Programs on this computer and your desktop stay
+out of reach.").
+
+Measured from a non-elevated process (`tests/sandbox_windows.rs`): a confined renderer
+couldn't read the user's home, Documents, AppData or rox's data folder, write outside
+its cache, open rox's process, see or find a window on the user's desktop including the
+taskbar, read the screen, read or write the clipboard, or reach a TCP or UDP listener on
+the machine. It couldn't open rox's process or the launcher's to read their memory, copy
+their handles or end them, switch the screen to its own desktop, open the input desktop
+or make a desktop of its own. Without the network ask a public address answered
+`WSAEACCES`, and a DNS query sent straight to a public resolver and to the local
+network's got no answer.
+
+With someone typing and moving the mouse on the user's desktop for 15 seconds, a
+low-level keyboard hook, a low-level mouse hook, `GetAsyncKeyState` and raw input each saw
+nothing in the container. Unconfined, the same probe saw each of them.
+
+What the sandbox doesn't stop on Windows, under the card's "Windows can't stop it":
+
+- Reading the registry, `HKEY_CURRENT_USER` and `HKEY_LOCAL_MACHINE`.
+- Reading and changing anything on a FAT or exFAT drive, which keeps no permissions.
+
+A low-level keyboard hook installs, on the package's own desktop, where nothing types. A
+datagram to a public address without the network ask gives the sender no error. On the
+test machine a capture of DNS showed none of the names a confined package looked up leave
+it, whether sent straight to a resolver or through Windows, while the same lookups
+unconfined did.
+
+Both gaps are in the tier's key as `gap:registry` and `gap:drives`, so an approval given
+on Linux asks again on Windows. When rox's data folder is on a drive that keeps no
+permissions or on a network drive, rox can't sandbox here: the card says which, and a
+sandboxed package stays off until the user switches it on with their permissions.
+
+### Files through rox
+
+A sandboxed renderer that asks for `read` lists and opens the files in those folders by
+asking rox. On Windows that's the only way in, since rox writes no permission on the
+user's folders. On Linux and macOS the sandbox lets it open them too, and asking works
+the same, so one renderer runs on all three.
+
+A request is one line on stdout, an object with `files`:
+
+```json
+{"files":{"id":1,"ask":"roots"}}
+{"files":{"id":2,"ask":"list","path":"C:\\Users\\me\\Music","after":null,"limit":200}}
+{"files":{"id":3,"ask":"open","path":"C:\\Users\\me\\Music\\cover.png"}}
+{"files":{"id":3,"ask":"close","handle":612}}
+```
+
+and its answer comes on stdin with the same id, `result` or `error`:
+
+```json
+{"files":{"id":1,"result":{"folders":[{"name":"music","path":"C:\\Users\\me\\Music"}]}}}
+{"files":{"id":2,"result":{"path":"C:\\Users\\me\\Music","entries":[{"name":"a","kind":"folder"},{"name":"cover.png","kind":"file","size":48213}],"next":null}}}
+{"files":{"id":3,"result":{"how":"handle","handle":612,"path":"C:\\Users\\me\\Music\\cover.png","size":48213}}}
+{"files":{"id":3,"result":{"how":"path","path":"/home/me/Music/cover.png","size":48213}}}
+```
+
+`how` says how to read the file. `handle` is a read-only handle's value in the renderer's
+own process, which it closes itself and then names in a `close` so rox stops counting
+it. `path` is a path the renderer opens. `list` answers by name in order, at most
+`limit` entries from 1 to 1000, and `next` is the name to pass as `after` for the next
+page, `null` on the last. Each folder is resolved when the first request comes, so
+`roots` names them as they are.
+
+rox first holds the path as written to the folders, name by name and case folded on
+Windows, before anything touches the disk, so a path naming another machine never has rox
+connect there. A path with `.` or `..` in it, a name Windows would trim of a trailing dot
+or space, and a short name that doesn't match the folder as written are refused at this
+step. A library that is itself on a share reads as any other. Then rox resolves the path,
+links and junctions included, and on Windows resolves the opened handle again and checks
+that. A path outside the folders,
+inside rox's data folder, a device, a stream, a folder given to `open`, a missing file
+and an entry a link leads out of the folders all get the same error, "not a file or
+folder rox hands over", so a renderer learns nothing of what lies outside. Four requests
+wait at most, 32 a second at most, and on Windows 64 handed handles stay open at most. A
+plugin's request keeps its place until its answer is written to the plugin's stdin, and
+past 16 answers it hasn't read rox stops reading its requests (`ANSWERS_WAITING`,
+`host.rs`).
+The work runs on a thread of its own, so a slow drive holds up the request and nothing
+else. A request isn't a frame announce, and counts toward the flood rule as any line
+does (`files.rs`, `rox-plugins/src/files.rs` and `rox/src/canvas/target/files.rs`).
 
 - Config, a cache or a font it keeps in the user's home. Its home is the cache folder,
   so what it writes there works and what it expects to find there isn't.
@@ -2087,8 +2220,8 @@ may; and, granted the network, reaching any port on this machine.
 ## Platforms
 
 A renderer reads the same lines, writes the same bytes and follows the same limits on
-Linux, macOS and Windows. Six things differ, and all of them happen before the first
-frame:
+Linux, macOS and Windows. These things differ, and all but the folders happen before
+the first frame:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -2097,7 +2230,8 @@ frame:
 | and maps it with | `mmap` | `mmap` | `MapViewOfFile` |
 | whose length is | `fstat`, exact | `fstat`, up to a page more than the block | worked out from `hello` |
 | The GPU texture in `hello` | Vulkan's numbers, `"handle_type":"opaque-fd"` | never there | Direct3D 11's numbers, `"handle_type":"d3d11-texture"` |
-| The sandbox | confines it, unless it asks for `unconfined` or the kernel can't | none: it has the user's permissions | none: it has the user's permissions |
+| The sandbox | confines it, unless it asks for `unconfined` or the kernel can't | none: it has the user's permissions | an AppContainer of its own, unless it asks for `unconfined` or rox's data folder is on a drive without permissions |
+| The folders it asks to read | it opens them, or asks rox | it opens them | it asks rox, and gets a handle ([Files through rox](#files-through-rox)) |
 
 The clock in `stamp_ns` differs too, `CLOCK_MONOTONIC` on Linux and macOS and the system
 clock since the Unix epoch on Windows, and rox does nothing with the one a renderer writes

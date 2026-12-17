@@ -437,10 +437,18 @@ fn picked_words(written: &str) -> SharedString {
     use rox_plugins::sandbox::NotGranted;
 
     match rox_services::renderers::chosen_folder(written) {
-        Ok(path) => rox_i18n::t!(
-            "settings-plugins-picked-granted",
-            path = path.display().to_string()
-        ),
+        Ok(path) => {
+            let path = path.display().to_string();
+
+            // A resolved path on Windows carries the `\\?\` prefix, which the user never wrote.
+            #[cfg(windows)]
+            let path = match path.strip_prefix(r"\\?\") {
+                Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
+                _ => path,
+            };
+
+            rox_i18n::t!("settings-plugins-picked-granted", path = path)
+        }
         Err(NotGranted::Unset) => rox_i18n::t!("settings-plugins-picked-unset"),
         Err(NotGranted::NotAbsolute) => rox_i18n::t!("settings-plugins-picked-relative"),
         Err(NotGranted::NotAFolder) => rox_i18n::t!("settings-plugins-picked-missing"),
@@ -469,6 +477,12 @@ pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> Option<Sh
             "settings-plugins-renderers-unsandboxed-failed",
             error = error.as_str()
         ),
+        Support::Unavailable(Unavailable::NoPermissions) => {
+            rox_i18n::t!("settings-plugins-renderers-unsandboxed-permissions-windows")
+        }
+        Support::Unavailable(Unavailable::NetworkDrive) => {
+            rox_i18n::t!("settings-plugins-renderers-unsandboxed-network-drive-windows")
+        }
     };
 
     Some(line)
@@ -2201,8 +2215,7 @@ mod tests {
         assert_eq!(
             sandbox_line(&sandbox(Gaps {
                 signals: true,
-                truncate: false,
-                hosts: false,
+                ..Gaps::default()
             })),
             None
         );

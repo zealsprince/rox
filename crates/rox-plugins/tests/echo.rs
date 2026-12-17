@@ -361,3 +361,62 @@ fn a_stream_from_a_dead_process_fails_without_restarting_it() {
         "the read didn't start a new one"
     );
 }
+
+/// A plugin that asks and never reads its answers gets only so many queued: past that rox stops
+/// reading what it asks, and its own stdout fills.
+#[test]
+fn a_plugin_that_never_reads_its_answers_is_held_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    for n in 0..200 {
+        std::fs::write(folder.join(format!("{n:03}.lrc")), "x").unwrap();
+    }
+    let folder = folder.canonicalize().unwrap();
+    let progress = tmp.path().join("progress");
+    let count = 5000;
+
+    let flood = json!({ "flood": { "path": folder, "count": count, "progress": progress } });
+    let Some(_) = host(&tmp, "flood-probe", json!({})) else {
+        return;
+    };
+    let dir = fixture();
+    let mut config = HostConfig::new(
+        dir.clone(),
+        manifest::load(&dir, Kind::Plugin).unwrap(),
+        flood,
+        tmp.path().join("data"),
+    );
+    config.files = Some(std::sync::Arc::new(rox_plugins::files::Handover::new(
+        vec![rox_plugins::files::Root {
+            name: "music".into(),
+            path: folder.clone(),
+        }],
+        None,
+        None,
+    )));
+    let host = Host::new(config);
+    // Starts it; the flood keeps it from ever reading this.
+    host.call("echo.hello", json!({}), Duration::from_secs(1))
+        .ok();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let sent = || {
+        std::fs::read_to_string(&progress)
+            .ok()
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    while Instant::now() < deadline && sent() < count {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let reached = sent();
+    host.stop("test over");
+
+    eprintln!("the plugin got {reached} of {count} requests out");
+    assert!(reached > 0, "the plugin started asking");
+    assert!(
+        reached < count,
+        "rox read every request with no answer read"
+    );
+}

@@ -2034,6 +2034,12 @@ settings-plugins-card-sends-join = {"; "}
 settings-plugins-card-sends-library = вміст папок вашої медіатеки
 settings-plugins-card-sends-folders = { $count ->
     [one] вміст вашої папки { $folders }
+settings-plugins-card-gaps-windows = Windows не може йому завадити
+settings-plugins-card-gap-registry-windows = Читати реєстр, де Windows і ваші програми зберігають свої налаштування
+settings-plugins-card-gap-drives-windows = Читати й змінювати все на дисках із файловою системою FAT або exFAT, як у багатьох флешок і карт пам'яті
+settings-plugins-card-ask-network-note-windows = Будь-який комп'ютер в інтернеті або у вашій локальній мережі. Програми на цьому комп'ютері та ваша стільниця лишаються недосяжними.
+settings-plugins-card-no-sandbox-permissions-windows = rox не може помістити його в пісочницю в цій системі: тека даних rox лежить на диску, який не зберігає дозволів, як-от FAT або exFAT.
+settings-plugins-card-no-sandbox-network-drive-windows = rox не може помістити його в пісочницю в цій системі: тека даних rox лежить на мережевому диску.
     [few] вміст ваших папок { $folders }
     [many] вміст ваших папок { $folders }
    *[other] вміст ваших папок { $folders }
@@ -2088,6 +2094,8 @@ settings-providers-artist = Last.fm
 settings-providers-deezer = Deezer
     .description = Шукати обкладинки на Deezer, до 1000 пікселів
 settings-providers-itunes = iTunes
+settings-plugins-renderers-unsandboxed-permissions-windows = Тут рендерери працюють як програми з вашими правами: тека даних rox лежить на диску, який не зберігає дозволів, як-от FAT або exFAT.
+settings-plugins-renderers-unsandboxed-network-drive-windows = Тут рендерери працюють як програми з вашими правами: тека даних rox лежить на мережевому диску.
     .description = Шукати обкладинки в iTunes; пошук у редакторі обкладинок показує збіги, з яких можна вибрати, перш ніж ставити
 settings-providers-lastfm-art = Last.fm
     .description = Шукати обкладинки на Last.fm

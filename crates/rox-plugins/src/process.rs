@@ -4,8 +4,13 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::env;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use crate::sandbox;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{HELPER_ENV, MARK, helper_main, set_helper};
 
 /// Without it every plugin start pops a console window.
 #[cfg(windows)]
@@ -50,6 +55,10 @@ pub struct Process {
     handles: Vec<u64>,
     #[cfg(target_os = "linux")]
     listener: Option<std::os::fd::OwnedFd>,
+    #[cfg(windows)]
+    confined: Option<windows::Held>,
+    #[cfg(windows)]
+    proxy: Option<crate::proxy::Proxy>,
 }
 
 pub struct Pipes {
@@ -114,9 +123,36 @@ pub fn spawn_confined(
     start(kind, id, command, dir, extra, Some((profile, abi)))
 }
 
+/// The proxy is served before the start, since the launcher is told where its pipe is.
+#[cfg(windows)]
+pub fn spawn_confined(
+    kind: &'static str,
+    id: &str,
+    mut command: Command,
+    dir: &Path,
+    extra: Extra,
+    profile: &sandbox::Profile,
+    proxy: Option<crate::proxy::Proxy>,
+) -> Result<(Process, Pipes), String> {
+    env::prepare(&mut command, Some(dir));
+    profile.environment(&mut command)?;
+
+    // Every part of it is the package's own, so a failure stops that package and no other.
+    let at = proxy.as_ref().map(crate::proxy::Proxy::address);
+    let launch = windows::Launch::prepare(profile, &mut command, at, &format!("{kind} {id}"))
+        .map_err(|why| format!("the sandbox couldn't be applied: {why}"))?;
+
+    let (mut process, pipes) = start(kind, id, command, dir, extra, Some(launch))?;
+    process.proxy = proxy;
+
+    Ok((process, pipes))
+}
+
 #[cfg(target_os = "linux")]
 type Confine<'a> = Option<(&'a sandbox::Profile, u32)>;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+type Confine<'a> = Option<windows::Launch>;
+#[cfg(not(any(target_os = "linux", windows)))]
 type Confine<'a> = Option<std::marker::PhantomData<&'a ()>>;
 
 fn start(
@@ -169,7 +205,7 @@ fn start(
         }
         None => None,
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = confine;
 
     let spawned = command.spawn();
@@ -213,8 +249,14 @@ fn start(
     }
 
     #[cfg(windows)]
-    let job = match job::Job::adopt(&child) {
+    let job = match job::Job::adopt(&child, confine.is_some()) {
         Ok(job) => Some(job),
+        // A confined package's desktop and window limits are on the job, so it never runs without.
+        Err(e) if confine.is_some() => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("the sandbox couldn't be applied: no job: {e}"));
+        }
         Err(e) => {
             log::warn!("{kind} {id}: no job object, its children may outlive it: {e}");
             None
@@ -246,11 +288,33 @@ fn start(
         return Err(format!("could not start: {e}"));
     }
 
+    #[cfg(windows)]
+    let (Some(mut stdin), Some(mut stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        return Err("could not attach to the plugin's pipes".into());
+    };
+    #[cfg(not(windows))]
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
         return Err("could not attach to the plugin's pipes".into());
+    };
+
+    #[cfg(windows)]
+    let confined = match confine {
+        Some(launch) => match launch.finish(dir, &handles, &mut stdin, &mut stdout) {
+            Ok(held) => Some(held),
+            Err(why) => {
+                drop(job);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("the sandbox couldn't be applied: {why}"));
+            }
+        },
+        None => None,
     };
 
     let tag = format!("{kind} {id}");
@@ -274,6 +338,10 @@ fn start(
         handles,
         #[cfg(target_os = "linux")]
         listener,
+        #[cfg(windows)]
+        confined,
+        #[cfg(windows)]
+        proxy: None,
     };
 
     Ok((process, Pipes { stdin, stdout }))
@@ -480,7 +548,17 @@ pub fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, cap: usize) -> io
 
 impl Process {
     pub fn pid(&self) -> u32 {
+        #[cfg(windows)]
+        if let Some(confined) = &self.confined {
+            return confined.pid;
+        }
+
         self.child.id()
+    }
+
+    #[cfg(windows)]
+    pub fn take_proxy(&mut self) -> Option<crate::proxy::Proxy> {
+        self.proxy.take()
     }
 
     #[cfg(target_os = "linux")]
@@ -562,9 +640,10 @@ mod job {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
 
     pub struct Job(HANDLE);
@@ -573,7 +652,9 @@ mod job {
     unsafe impl Send for Job {}
 
     impl Job {
-        pub fn adopt(child: &Child) -> Result<Job, String> {
+        /// A confined job also can't reach the user's clipboard, windows, atoms or display
+        /// settings, can't make a desktop, and a crash in it ends the process with no dialog.
+        pub fn adopt(child: &Child, confined: bool) -> Result<Job, String> {
             // SAFETY: plain Win32 calls on handles this function owns or borrows from `child` for
             // the call.
             unsafe {
@@ -585,6 +666,10 @@ mod job {
 
                 let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
                 limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if confined {
+                    limits.BasicLimitInformation.LimitFlags |=
+                        JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+                }
                 let set = SetInformationJobObject(
                     job.0,
                     JobObjectExtendedLimitInformation,
@@ -593,6 +678,21 @@ mod job {
                 );
                 if set == 0 {
                     return Err(std::io::Error::last_os_error().to_string());
+                }
+
+                if confined {
+                    let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+                        UIRestrictionsClass: 0xFF,
+                    };
+                    let set = SetInformationJobObject(
+                        job.0,
+                        JobObjectBasicUIRestrictions,
+                        &ui as *const _ as *const core::ffi::c_void,
+                        std::mem::size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+                    );
+                    if set == 0 {
+                        return Err(std::io::Error::last_os_error().to_string());
+                    }
                 }
 
                 if AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) == 0 {

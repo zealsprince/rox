@@ -606,13 +606,16 @@ panel's settings:
 
 | Size | Draws at |
 |---|---|
-| Follow, the default for a new target | The box's size on screen at rest, in device pixels, times the Render Scale: 50, 75, 100, 150 or 200% |
+| Follow, the default for a new target | The box's size on screen at rest, at the density below, times the Render Scale: 50, 75, 100, 150 or 200% |
 | Fixed | Its own width and height, from 16 by 16 to 3840 by 2160, whatever the box |
 
-Device pixels are the window's backing pixels. On a display at 2x a panel 1800 by 840
-points across draws at 3600 by 1680 at 100%, four times the pixels of the same panel
-at 1x, and a renderer whose cost follows the pixels runs that much slower at the same
-Render Scale. 50% there is the pixel count of 100% at 1x.
+The density is one pixel per logical pixel, and High DPI in Settings > Appearance >
+Visuals raises it to the display's own (`visuals::density`,
+`rox-core/src/settings/visuals.rs`). High DPI is off until the user turns it on. On a
+display at 2x a panel 1800 by 840 points across draws at 1800 by 840 at 100% with it off,
+and rox scales the picture up. With it on the panel draws at 3600 by 1680, four times the
+pixels, and a renderer whose cost follows the pixels runs that much slower. Turning the
+switch starts a following session again. A fixed size doesn't depend on the density.
 
 The box is a Renderer panel's whole body, or a canvas item's size at rest: its box and
 its own scale, and the own scale of each group it's inside, through the canvas's pixels
@@ -645,7 +648,7 @@ What the renderer gets depends on its manifest:
 
 The ceiling is the largest connected display's pixels on each side, times the Render
 Scale, held to 3840 by 2160 (`ceiling`, `target.rs`). It's worked out when the target's
-session is made, from gpui's displays and the window's scale factor, and holds for the
+session is made, from gpui's displays and the density, and holds for the
 target's life. A following session isn't made before the platform has named its displays,
 which on Wayland can be a frame or two after launch, so it never takes the 1920 by 1080
 fallback on a larger screen (`Shown::paint`). A box that outgrows it, as a window spanning two displays can, draws at
@@ -762,8 +765,9 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
   workspace window always does. With the section's All Windows on, so does each popped-out
   panel, settings window and dialog. Two windows are two processes, and a renderer can't
   tell one from the other.
-- The size is the window's content in device pixels times the Render Scale, 50% for a new
-  backdrop (`BACKDROP_RENDERER_SCALE`, `rox-core/src/settings.rs`). The window is the box
+- The size is the window's content at [the density a target has](#the-size) times the
+  Render Scale, 50% for a new backdrop (`BACKDROP_RENDERER_SCALE`,
+  `rox-core/src/settings.rs`). The window is the box
   [The size](#the-size) describes: a renderer that resizes is sent a `size` line once the
   window has held a new size for 250 ms, and one that doesn't keeps its first size for
   the session. The ceiling is a target's, the largest display's pixels times the scale and
@@ -1710,7 +1714,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | | Limit | Where |
 |---|---|---|
 | Resolution | 16 to 3840 by 16 to 2160 pixels | `WIDTHS`, `HEIGHTS`, `renderers.rs`; `WIDTH`, `HEIGHT`, `layout.rs` |
-| A following size | The box's device pixels times 50, 75, 100, 150 or 200%, in steps of 16, inside the ceiling | `SCALES`, `SIZE_STEP`, `follow_size`, `target.rs` |
+| A following size | The box at [its density](#the-size) times 50, 75, 100, 150 or 200%, in steps of 16, inside the ceiling | `SCALES`, `SIZE_STEP`, `follow_size`, `target.rs` |
 | The ceiling | The largest display's pixels times the scale, at most 3840 by 2160 | `ceiling`, `target.rs` |
 | A resize | Told once the box's size has held 250 ms | `SETTLE`, `target.rs` |
 | Settings | 32, each enum with 1 to 32 choices; a key of 32 bytes, a title or label of 48 characters, a choice value of 64 bytes | `MAX_SETTINGS`, `MAX_CHOICES`, `KEY_MAX`, `TEXT_MAX`, `VALUE_MAX`, `renderer_settings.rs` |

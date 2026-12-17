@@ -79,8 +79,9 @@ window (`patches/gpui/f8-windows-external-textures.patch`) on the `windows` crat
    from the spectrum. The stripe along the bottom takes a colour worked out from the
    playing track's title.
 
-The Python example needs Python 3.7 or later. On Windows it maps the section handle in
-`hello` through `ctypes` (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
+The Python example needs Python 3.7 or later, on any of the three systems. What changes
+between them is in [Platforms](#platforms): read it before you write a renderer meant for
+more than one. Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder. Swatch is a Cargo project in the same form, for trying the GPU
 texture on Windows ([On Windows](#on-windows)).
 
 ## The package
@@ -287,8 +288,9 @@ may live under the sandbox is in [The interpreter](#the-interpreter). A native e
 Every interpreter name is looked up on the search path a renderer's `PATH` is set to:
 the package's own `bin` folder first, then the Program Folders, then rox's own `PATH`
 (`search_path`, `rox-plugins/src/search.rs`; `interpreter` and `on_path`,
-`rox-plugins/src/manifest.rs`). On Windows each folder is also tried with every
-extension in `PATHEXT`, `.EXE;.CMD;.BAT;.COM` when that isn't set.
+`rox-plugins/src/manifest.rs`). On Windows each folder is tried with every extension in
+`PATHEXT` first, `.EXE;.CMD;.BAT;.COM` when that isn't set, and then with the name as
+written.
 
 Only `python3` is probed. Any other name is taken as found as soon as a file of that name
 is on the path: rox doesn't run it with `--version` and reads nothing it prints. The
@@ -337,12 +339,16 @@ runtime", and it isn't counted as an exit. It starts once the program is found: 
 to Program Folders rescans, and Start Again looks again (`missing_programs`,
 `rox-services/src/renderers.rs`).
 
-A launcher doesn't work on Windows. It would be `bin/run-runtime.cmd`, found through
-`PATHEXT`, and Rust's standard library starts a `.cmd` through `cmd.exe`. rox lends
-the frame, cover and spectrum handles to `cmd.exe` alone, not inheritable (`lend`,
-`rox-plugins/src/process.rs`), so the runtime the `.cmd` starts as its child wouldn't
-get them. On Windows a renderer's runtime has to be the program rox starts, which
-`args` gives it.
+On Windows the same manifest finds `bin/run-runtime.cmd` ahead of `bin/run-runtime`, through
+`PATHEXT`:
+
+```bat
+@runtime run --some-flag %*
+```
+
+`cmd.exe` runs it, and the runtime it starts inherits the handles `hello` names
+([Windows](#windows)). Ship both files to run on all three systems. Keep the `@`: without
+it `cmd.exe` echoes the line to stdout, where rox reads it as a line that isn't an announce.
 
 A `.roxr` keeps a file's executable bit, as a `.roxp` does. Pack stores each file's Unix
 mode in the archive
@@ -1212,17 +1218,11 @@ run past a pipe's atomic write size, and rox finishes a line it wrote in part be
 starts the next. Read each line as JSON. Key order and number spelling aren't part of
 the contract, and a line or key a renderer doesn't know should be skipped.
 
-These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
-`hello`; `pause_line`, `pool_line`, `signals_line`, `Pointer::line`, `palette_line`,
-`cover_line`, `Tempo::line`, `size_line` and `settings_line` in `target.rs`, and `Tags::line` in `target/wire.rs`):
+These are every line rox writes (`hello` in `rox-services/src/renderers/hello.rs`; `pause_line`, `pool_line`, `signals_line`, `Pointer::line`, `palette_line`,
+`cover_line`, `Tempo::line`, `size_line`, `settings_line` and `max_fps_line` in `target.rs`, and `Tags::line` in `target/wire.rs`):
 
 ```json
 {"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
-{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080}}
-{"hello":1,"width":1008,"height":560,"handle":0,"host":"panel","locale":"en-CA","frames":{"width":1920,"height":1080},"settings":{"look":"rainbow","rate":60}}
-{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA","cover":{"fd":4,"width":256,"height":256}}
-{"hello":1,"width":1280,"height":720,"handle":0,"host":"backdrop","locale":"en-CA","spectrum":{"fd":4,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
-{"hello":1,"width":1920,"height":1080,"handle":0,"host":"target","locale":"en-CA","texture":{"fd":4,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"}}
 {"pool":[{"id":1,"name":"Kick","kind":"band","low":30,"high":120},{"id":2,"name":"onset 30-120 Hz","kind":"onset","low":30,"high":120},{"id":3,"name":"level","kind":"level"},{"id":4,"name":"total of 1","kind":"aggregate"}]}
 {"signals":[0.3958,0.0,1.0],"time":4.224,"playing":true}
 {"pointer":{"kind":"move","x":0.27,"y":0.36}}
@@ -1235,6 +1235,8 @@ These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 {"tags":{}}
 {"size":{"width":1600,"height":896}}
 {"settings":{"look":"ember","rate":60}}
+{"max_fps":30}
+{"max_fps":null}
 {"pause":true}
 ```
 
@@ -1267,6 +1269,10 @@ gets no `texture` key. A renderer granted the spectrum finds it under `spectrum`
 the same number as `ROX_SPECTRUM_FD` on Unix, or `handle` on Windows, then the block's
 `bytes`, the two rows' bin counts and the most writes a second, each also in [the
 block's header](#the-spectrum). Without the grant `hello` has no `spectrum` key.
+
+`max_fps` is the most frames a second rox shows, a whole number from 1 up. `hello` has the key
+only while a limit holds, and a line of its own says when it moves or, with `null`, goes
+([The frame rate limit](#the-frame-rate-limit)).
 
 `pool` describes the signal pool by id, in pool order. A name is the user's, trimmed
 and cut at 64 characters, or one worded in English from the signal's source: `band
@@ -1626,6 +1632,36 @@ of a beat keeps the band up, the average climbs to meet it, and the next kick ju
 than 0.12 over it, so a rolling or sustained kick rarely fires an onset. A beat on the
 same band fires on that music, once a kick, and a trigger with a Threshold under the
 kick's peak and over its tail does too.
+
+### The frame rate limit
+
+Three settings can hold a renderer's frame rate, and rox tells the renderer the lowest of
+them: the Maximum Frame Rate on its panel or canvas item, the application's Maximum Frame
+Rate in Settings, Appearance, and the rate Lower in the Background drops to while no rox
+window is active (`lowest`, `rox-core/src/settings/visuals.rs`). All three are off until
+the user sets them.
+
+```text
+ hello has no max_fps       draw at your own rate
+ hello has "max_fps":30     at most 30 from the first frame on
+ {"max_fps":15}             at most 15 from the next frame on
+ {"max_fps":null}           no limit, back to your own rate
+```
+
+The line can come at any time, as rox gains and loses focus, and the session keeps running.
+During a pause rox holds it back and sends the newest after `{"pause":false}`, as it does a
+size.
+
+- Draw at the lower of the limit and your own rate. A `rate` setting of 60 under a
+  `max_fps` of 30 is 30.
+- Move by the time that passed and never by the frame, or the picture plays in slow motion
+  under a limit. A simulation with a fixed step keeps its steps and draws some of them.
+- Read the line as well as `hello`. A renderer that reads only `hello` keeps the wrong rate
+  as soon as the user clicks another window.
+
+rox also takes a renderer's newest frame no more often than the limit, and never copies the
+ones in between. A renderer that doesn't know the key is therefore shown at the limit too,
+and spends its time on frames nobody sees.
 
 ### The renderer to rox
 
@@ -2018,40 +2054,159 @@ may; and, granted the network, reaching any port on this machine.
 
 ## Platforms
 
-On Linux the block is a sealed `memfd`, lent as fd 3 with `ROX_FRAMES_FD=3`, and
-`hello`'s `handle` is 0. The cover is a second `memfd`, future-write sealed, lent as fd 4
-with `ROX_COVER_FD=4`. The GPU texture is lent on Linux alone, after the cover. The
-spectrum is a third `memfd`, future-write sealed, lent after all of those with its
-number in `ROX_SPECTRUM_FD`. On macOS
-gpui answers unsupported for the texture, rox never asks the canvas for one, and every
-target draws through the slots.
+A renderer reads the same lines, writes the same bytes and follows the same limits on
+Linux, macOS and Windows. Five things differ, and all of them happen before the first
+frame:
 
-On macOS the design is the same fd 3 handoff, with the block a POSIX shared memory
-object under a random name that's unlinked as soon as it's open. macOS has no seals.
-The design relies on a shared memory object refusing a second `ftruncate`, which would
-keep a renderer from shrinking it (`open` and `seal`, `rox-frames/src/map/unix.rs`).
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| A block of shared memory is | a sealed `memfd` | an unlinked shared memory object | a section with no name |
+| The renderer finds it by | an fd, in `ROX_FRAMES_FD`, `ROX_COVER_FD` and `ROX_SPECTRUM_FD` | the same as Linux | a handle's value, in `hello` alone. No `ROX_*_FD` is set |
+| and maps it with | `mmap` | `mmap` | `MapViewOfFile` |
+| The GPU texture in `hello` | Vulkan's numbers, `"handle_type":"opaque-fd"` | never there | Direct3D 11's numbers, `"handle_type":"d3d11-texture"` |
+| The sandbox | confines it, unless it asks for `unconfined` or the kernel can't | none: it has the user's permissions | none: it has the user's permissions |
 
-On Windows the design is an unnamed section backed by the page file, duplicated into
-the renderer with map read and map write rights only (`CHILD_ACCESS`,
-`rox-frames/src/map.rs`; `lend`, `rox-plugins/src/process.rs`). There's no
-`ROX_FRAMES_FD`. The section's handle value in the renderer is `hello`'s `handle`, which
-a renderer maps with `MapViewOfFile` for the block's whole length. rox's pipe to a
-renderer's stdin is blocking there, so the lines go through a writer thread that holds
-up to 16 before rox counts the pipe as full (`WRITER_LINES`, `target.rs`). The
-renderer starts with no console window and inside a job object, as a plugin does. The
-cover is a second section, duplicated with map read alone, and its value is `hello`'s
-`cover.handle`. The GPU texture is a Direct3D 11 texture's NT handle, duplicated with
-read and write, at `texture.handle` ([On Windows](#on-windows)). The spectrum is a third
-section, duplicated the same way as the cover, at `spectrum.handle`. They're duplicated
-in that order, the frames, the cover, the texture and the spectrum, each only when it's
-lent (`in_order` and `places`, `renderers.rs`).
-Python's `mmap` maps a file or a named mapping and has no way to take a section handle,
-so the Python example calls `MapViewOfFile` through `ctypes` for each handle in `hello`
-and writes through a `memoryview` over the view (`map_section`, `bars.py`).
-The Rust example takes the handle from `hello` too. An announce may end
-`\r\n`, which is what a text-mode stdout writes on Windows ([The renderer to
-rox](#the-renderer-to-rox)). The Python example writes bytes anyway, so its lines are the
-same on every platform.
+The clock in `stamp_ns` differs too, `CLOCK_MONOTONIC` on Linux and macOS and the system
+clock since the Unix epoch on Windows, and rox does nothing with the one a renderer writes
+([Writing a frame](#writing-a-frame)).
+
+```text
+                 Linux and macOS                        Windows
+
+ before it    fd 3  frames   ROX_FRAMES_FD=3         nothing lent yet
+ starts       fd 4  cover    ROX_COVER_FD=4
+              fd 5  texture  ROX_TEXTURE_FD=5
+              fd 6  spectrum ROX_SPECTRUM_FD=6
+
+ hello        "handle":0                             "handle":420
+              "cover":{"fd":4,...}                   "cover":{"handle":424,...}
+              "texture":{"fd":5,...}                 "texture":{"handle":428,...}
+              "spectrum":{"fd":6,...}                "spectrum":{"handle":432,...}
+
+ map          mmap(fd)                               MapViewOfFile(handle, length)
+
+ from here on, the same on all three:
+              write a slot, then "f 0 0\n", read signals, draw, ...
+```
+
+The fds are numbered from 3 in that order with no gap for one that isn't lent, so the
+spectrum is fd 4 for a renderer that asks for nothing else. Handle values have no order at
+all.
+
+### The first line on each system
+
+The two lines in each file under [`examples/renderers/hello`](../../examples/renderers/hello/)
+are what rox writes there, one to a renderer that asks for nothing and one to a renderer
+that asks for everything. A test holds rox's own code for all three to these files on
+whichever system it runs (`rox-services/src/renderers/hello.rs`).
+
+Linux:
+
+```json
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080},"max_fps":30,"settings":{"look":"rainbow","rate":60},"cover":{"fd":4,"width":256,"height":256},"texture":{"fd":5,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"},"spectrum":{"fd":6,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
+```
+
+macOS:
+
+```json
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080},"max_fps":30,"settings":{"look":"rainbow","rate":60},"cover":{"fd":4,"width":256,"height":256},"spectrum":{"fd":5,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
+```
+
+Windows:
+
+```json
+{"hello":1,"width":1280,"height":720,"handle":420,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":420,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080},"max_fps":30,"settings":{"look":"rainbow","rate":60},"cover":{"handle":424,"width":256,"height":256},"texture":{"handle":428,"width":1920,"height":1080,"handle_type":"d3d11-texture","format":27,"view_formats":[29,28],"bind_flags":168,"misc_flags":2050,"adapter_luid":"1032547601000000"},"spectrum":{"handle":432,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
+```
+
+### Reading it so it works on all three
+
+`cover`, `spectrum` and `texture` are each an object whose keys depend on the system, so a
+parser that demands `fd`, or demands Vulkan's keys of `texture`, fails on Windows. A strict
+typed parser fails the whole line, and a renderer that loses `hello` draws nothing, ever.
+
+- Make every key of the three optional, or read each object by itself, so one that doesn't
+  parse costs only that object.
+- Take the frames from `ROX_FRAMES_FD` where it's set and from `handle` where it isn't.
+- Look at `handle_type` before anything else in `texture`. One you don't know how to open,
+  or a texture you can't open, means draw into the slots and announce `f`.
+- Skip a key, a line or a `host` you don't know.
+
+[`later.jsonl`](../../examples/renderers/hello/later.jsonl) is a line no rox sends, with a
+key, a host and a texture nobody knows. Feed your parser all four files in a test, on any
+system: each line has to parse, and each has to leave you drawing into the slots or into a
+texture you can open. Then `standin.py --foreign-texture` runs the renderer with another
+system's texture in `hello` ([The stand-in host](#the-stand-in-host)).
+
+### Linux and macOS
+
+On Linux a block is a `memfd`. The frames are sealed against resizing. The cover and the
+spectrum are sealed against writing too, so the renderer can only read them
+(`seal` and `seal_cover`, `rox-frames/src/map/unix.rs`).
+
+macOS has no `memfd` and no seals. A block is a POSIX shared memory object under a random
+name that's unlinked as soon as it's open, and a renderer reads the cover and the spectrum
+through a second, read-only open of theirs. The design relies on a shared memory object
+refusing a second `ftruncate`, which keeps a renderer from shrinking it (`open`,
+`rox-frames/src/map/unix.rs`).
+
+`fstat` on the fd gives a block's length on both, and a length of 0 to Python's `mmap` maps
+all of it.
+
+### Windows
+
+A block is an unnamed section backed by the page file. rox starts the renderer suspended,
+duplicates each block's handle into it, then lets it run and writes the values in `hello`
+(`start`, `lend` and `resume`, `rox-plugins/src/process.rs`). The frames come with map read
+and map write rights, the cover and the spectrum with map read alone (`CHILD_ACCESS`,
+`rox-frames/src/map.rs`).
+
+- Nothing tells you a section's length, so work it out and pass it to `MapViewOfFile`:
+  `4096 + 2 * slot_bytes` for the frames ([The mapping](#the-mapping)), 266,240 bytes for
+  the cover, and `spectrum.bytes` for the spectrum. A length past the section's end fails
+  the call with error 5 too, so that error can mean a wrong length as well as a wrong
+  access.
+- Map the whole block from offset 0 and index into it. Windows takes an offset only on a
+  64 KiB boundary, and a slot starts on a multiple of 4096.
+- Ask for the access you were given: `FILE_MAP_WRITE` for the frames and `FILE_MAP_READ`
+  for the other two, where anything that writes, `FILE_MAP_ALL_ACCESS` included, fails with
+  error 5.
+- A handle's value is a 64-bit number in JSON and a pointer-sized one in the call. In
+  `ctypes`, set `argtypes` and `restype`, or the mapped address comes back cut in half.
+- Python's `mmap` maps a file or a named mapping and has no way to take a section handle, so
+  the Python example calls `MapViewOfFile` through `ctypes` and writes through a
+  `memoryview` over the view (`map_section`, `bars.py`).
+- `select` can't wait on a pipe, so read stdin on a thread of its own.
+- A text-mode stdout writes `\r\n`. rox takes either ending ([The renderer to
+  rox](#the-renderer-to-rox)).
+- The handles are inheritable, so a program the renderer starts with inheritance on finds
+  the blocks at the same values. A launcher works for that reason, whether it's a `.cmd` in
+  the package or the `python.exe` of a virtual environment, which starts the real Python
+  as its child.
+- The renderer has no console window, and it runs in a job object that ends it and
+  everything it started when rox stops it.
+- A running native renderer's `.exe` can't be replaced or deleted. Switch it off first.
+
+rox's pipe to a renderer's stdin is blocking on Windows, so the lines go through a writer
+thread that holds up to 16 before rox counts the pipe as full (`WRITER_LINES`,
+`target.rs`). The GPU texture has a section of its own ([On Windows](#on-windows)).
+
+### Before you list a system
+
+A native renderer's `entry` names a build for each system, and a listing in Add-ons names
+the systems a package runs on (`platforms`,
+[12-addons.md](12-addons.md#the-index)). What can be checked where:
+
+| To know that it | Run |
+|---|---|
+| reads every system's first line | your parser over the four files in `examples/renderers/hello`, on any system |
+| passes over a texture it can't open | `standin.py --foreign-texture`, on any system |
+| maps the blocks and draws | `standin.py --cover --spectrum`, on the system itself |
+| draws into the GPU texture | rox, on the system itself, with a graphics card |
+| follows the frame rate limit | `standin.py --max-fps 15`, on any system |
+| runs in the sandbox | rox, on Linux |
 
 ## A GPU renderer
 
@@ -2205,8 +2360,9 @@ finds.
 
 ## A GPU texture
 
-On Linux a renderer can draw into a GPU texture the render target owns, and rox shows it
-with no copy through the CPU. Importing it takes Vulkan's external memory calls, which
+On Linux and Windows a renderer can draw into a GPU texture the render target owns, and rox
+shows it with no copy through the CPU. The two lend different kinds of texture. This section
+is Linux's, and [On Windows](#on-windows) is the other. On Linux importing it takes Vulkan's external memory calls, which
 the WebGPU API doesn't have, so a runtime that offers only WebGPU can't import it and
 draws into the slots. rox makes the texture in the window that shows the target,
 exports its memory as an opaque fd and lends it at spawn beside the frame mapping
@@ -2269,8 +2425,9 @@ too:
 
 ### hello's texture
 
-The values are the image's create info as raw Vulkan numbers, for an importer to repeat
-exactly (`texture_hello`, `rox-services/src/renderers.rs`):
+On Linux the values are the image's create info as raw Vulkan numbers, for an importer to
+repeat exactly (`Texture::Vulkan`, `rox-services/src/renderers/hello.rs`). On Windows the
+keys are others ([On Windows](#on-windows)):
 
 | Key | Vulkan | Value |
 |---|---|---|
@@ -2428,7 +2585,9 @@ Draw into the slots and announce `f`, as described above, whenever:
 
 - `hello` has no `texture`: macOS, the manifest doesn't say `gpu`, the window couldn't
   make one, or the canvas didn't paint in time;
-- the UUIDs differ;
+- `handle_type` isn't one the renderer opens, as on Windows for one written against Vulkan's
+  `opaque-fd`;
+- the UUIDs differ, or on Windows the adapter's LUID;
 - the image's requirements don't match `allocation_size` and `memory_type`, or the import
   fails;
 - a submit or a wait fails mid-session.
@@ -2488,8 +2647,8 @@ exported once through `IDXGIResource1::CreateSharedHandle` with no name and no
 inheritance, and duplicated into the renderer at spawn with
 `DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE`, the rights it was made with
 (`lent_texture`, `rox-services/src/renderers.rs`; `lend`, `rox-plugins/src/process.rs`).
-The handle is the renderer's alone: it isn't a session-wide value another process can
-open by number, as a legacy shared handle is. There's no `ROX_TEXTURE_FD`. NT handles
+The handle belongs to the renderer and what it starts: it isn't a session-wide value another
+process can open by number, as a legacy shared handle is. There's no `ROX_TEXTURE_FD`. NT handles
 need Windows 8 or later.
 
 The texture is typeless, which lets rox sample it through an sRGB view and a renderer
@@ -2646,8 +2805,8 @@ A renderer can't run without a block rox made. `examples/renderers/standin.py` p
 rox's part, so a renderer can be run and checked outside rox. It's a development tool:
 it grants the renderer everything its flags ask for, with no enable card and no
 approval, and runs it unconfined, so run it only on a renderer you trust. Test the
-sandbox in rox ([Testing it confined](#testing-it-confined)). It's Python's standard library alone,
-on Linux and macOS:
+sandbox in rox ([Testing it confined](#testing-it-confined)). It's Python's standard library
+alone, on Linux, macOS and Windows, where it lends section handles as rox does:
 
 ```sh
 python3 examples/renderers/standin.py --spectrum --palette --cover path/to/renderer
@@ -2656,6 +2815,8 @@ python3 examples/renderers/standin.py --size 320x180 --frames 1280x720 --resize 
 python3 examples/renderers/standin.py --settings '{"look":"ember"}' --set look=ice@3 --set rate=30@5 path/to/renderer
 python3 examples/renderers/standin.py --host backdrop --palette path/to/renderer
 python3 examples/renderers/standin.py --spectrum --tempo 128 path/to/renderer
+python3 examples/renderers/standin.py --foreign-texture path/to/renderer
+python3 examples/renderers/standin.py --max-fps 15 path/to/renderer
 python3 examples/renderers/standin.py --tags '{"title": "A Very Long Title", "track_no": 4}' path/to/renderer
 ```
 
@@ -2689,8 +2850,17 @@ holds the counter odd for about half a microsecond. Partway through it pauses th
 renderer for half a second and reads nothing meanwhile, dropping the pointer events and
 `signals` lines still waiting as rox does, and it sends pointer moves, a press and
 release, a scroll and a leave, all but to a backdrop, which gets no pointer and the floor's
-`#1c1c1c` as its palette's `stage`, as from the stock dark look. At the end it closes stdin and kills the renderer's
-process group 200 ms later.
+`#1c1c1c` as its palette's `stage`, as from the stock dark look. At the end it closes stdin and kills the renderer and
+what it started 200 ms later.
+
+`--foreign-texture` puts another system's `texture` in `hello`, out of the samples in
+`examples/renderers/hello`: Windows' on Linux and macOS, Linux's on Windows, or the one named
+after it, `linux`, `windows` or `later`. No texture is lent, so the renderer has to draw into
+the slots, and a `t` is refused.
+
+`--max-fps` puts a `max_fps` in `hello` and lifts it with `{"max_fps":null}` about a third of
+the way in. The report's `fps_under_max` and `fps_after_max` are the rates before and after,
+so the first should be the limit and the second the renderer's own rate.
 
 For a renderer whose manifest says `resizes`, or a command after `--` with `--resizes`,
 it makes the mapping at `--frames`, says `--size` in `hello` with `frames` beside it, and

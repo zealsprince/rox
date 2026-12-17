@@ -12,8 +12,6 @@ macOS, where it doesn't try, it fills the shared memory slots with the same colo
 announces those. Its first line in rox's log says which: `drawing into the GPU texture`,
 or why it's on the slots.
 
-The Windows half type-checks for `x86_64-pc-windows-gnu` and has never run on Windows.
-
 The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md),
 the Windows texture under
 [On Windows](../../../docs/03-implementation/11-renderers.md#on-windows).

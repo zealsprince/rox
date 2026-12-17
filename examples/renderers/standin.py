@@ -23,7 +23,10 @@ tempo and tags lines, a pause and a resume, pointer events, and the music stoppi
 then closes stdin. It reads the renderer's announces and copies slots the way
 rox does, and reports what rox would have made of them.
 
-Linux and macOS, Python 3.8 or later, the standard library alone.
+Linux, macOS and Windows, Python 3.8 or later, the standard library alone.
+On Windows the blocks are sections whose handles `hello` names, as rox lends
+them there, and nothing is at fd 3. --foreign-texture adds a GPU texture of
+another system's shape to `hello`, which a renderer has to pass over.
 
     standin.py [options] <renderer folder>
     standin.py [options] -- <command> [args...]
@@ -33,7 +36,7 @@ the command runs as given, in the current folder. `--help` lists the options.
 """
 
 import argparse
-import fcntl
+import ctypes
 import hashlib
 import json
 import math
@@ -47,10 +50,16 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 import unicodedata
+
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import msvcrt
+else:
+    import fcntl
+    import termios
 
 # ── The layout ─────────────────────────────────────────────────────────────
 #
@@ -188,11 +197,17 @@ ALLOWED = [
 ]
 
 # Linux's seals, by number where this Python's fcntl doesn't name them.
-F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
-F_SEAL_SEAL = getattr(fcntl, "F_SEAL_SEAL", 0x1)
-F_SEAL_SHRINK = getattr(fcntl, "F_SEAL_SHRINK", 0x2)
-F_SEAL_GROW = getattr(fcntl, "F_SEAL_GROW", 0x4)
-F_SEAL_FUTURE_WRITE = getattr(fcntl, "F_SEAL_FUTURE_WRITE", 0x10)
+if not WINDOWS:
+    F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
+    F_SEAL_SEAL = getattr(fcntl, "F_SEAL_SEAL", 0x1)
+    F_SEAL_SHRINK = getattr(fcntl, "F_SEAL_SHRINK", 0x2)
+    F_SEAL_GROW = getattr(fcntl, "F_SEAL_GROW", 0x4)
+    F_SEAL_FUTURE_WRITE = getattr(fcntl, "F_SEAL_FUTURE_WRITE", 0x10)
+
+# Windows' access bits, which are the same as rox's (CHILD_ACCESS in rox-frames/src/map.rs).
+FILE_MAP_WRITE = 2
+FILE_MAP_READ = 4
+WRITER_LINES = 16  # WRITER_LINES in target.rs: lines waiting before the pipe counts as full
 
 READY_WAIT = 30  # seconds --ready waits for the renderer's `ready`
 SIGNALS_RATE = 60  # lines a second: one a paint, at a 60 Hz display
@@ -234,7 +249,9 @@ def page_up(n):
 
 
 def now_ns():
-    """The clock a slot's `stamp_ns` is read against on Unix (`clock_ns`)."""
+    """The clock a `stamp_ns` is in (`clock_ns` in rox-frames/src/lib.rs)."""
+    if WINDOWS:
+        return time.time_ns()
     return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
 
 
@@ -247,11 +264,18 @@ class Block:
     On Linux it's a memfd, sealed the way rox seals it (`seal` and
     `seal_cover` in rox-frames/src/map/unix.rs). macOS has no memfd, so it's
     an unlinked file, and a block the renderer only reads is lent as a second
-    read-only open of it, as rox's macOS design does with its shm object.
+    read-only open of it, as rox's macOS design does with its shm object. On
+    Windows it's a section with no name, which the renderer is given a handle
+    to once it runs, with map read alone for a block it only reads.
     """
 
     def __init__(self, name, size, readonly_for_renderer):
         self.size = size
+        self.access = FILE_MAP_READ if readonly_for_renderer else FILE_MAP_READ | FILE_MAP_WRITE
+        if WINDOWS:
+            self.lent, self.view = section(size)
+            return
+
         path = None
         if hasattr(os, "memfd_create"):
             flags = os.MFD_CLOEXEC | getattr(os, "MFD_ALLOW_SEALING", 2)
@@ -291,6 +315,52 @@ class Block:
 
     def f32(self, at, value):
         struct.pack_into("<f", self.view, at, value)
+
+
+def kernel32():
+    """kernel32 with the calls used here typed. Left to ctypes' default of
+    int, a 64-bit handle or address would come back cut in half."""
+    lib = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle, dword, size = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t
+
+    lib.CreateFileMappingW.argtypes = [handle, handle, dword, dword, dword, ctypes.c_wchar_p]
+    lib.CreateFileMappingW.restype = handle
+    lib.MapViewOfFile.argtypes = [handle, dword, dword, dword, size]
+    lib.MapViewOfFile.restype = handle
+    lib.GetCurrentProcess.restype = handle
+    lib.DuplicateHandle.argtypes = [handle, handle, handle, ctypes.POINTER(handle), dword, ctypes.c_int, dword]
+    lib.PeekNamedPipe.argtypes = [handle, handle, dword, handle, ctypes.POINTER(dword), handle]
+    return lib
+
+
+def failed(call):
+    sys.exit(f"standin: {call} failed: {ctypes.WinError(ctypes.get_last_error())}")
+
+
+def section(size):
+    """A section backed by the page file and this end's view of it
+    (rox-frames/src/map/windows.rs)."""
+    lib = kernel32()
+    page_readwrite, no_file = 4, ctypes.c_void_p(-1)
+    handle = lib.CreateFileMappingW(no_file, None, page_readwrite, size >> 32, size & 0xFFFFFFFF, None)
+    if not handle:
+        failed("CreateFileMappingW")
+
+    address = lib.MapViewOfFile(handle, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size)
+    if not address:
+        failed("MapViewOfFile")
+    return handle, memoryview((ctypes.c_ubyte * size).from_address(address)).cast("B")
+
+
+def lend(process, block):
+    """The block's handle in the renderer, with only the rights rox gives it
+    (`lend` in rox-plugins/src/process.rs). A program the renderer starts
+    inherits it at the same value."""
+    lib = kernel32()
+    copy = ctypes.c_void_p()
+    if not lib.DuplicateHandle(lib.GetCurrentProcess(), block.lent, int(process._handle), ctypes.byref(copy), block.access, 1, 0):
+        failed("DuplicateHandle")
+    return copy.value
 
 
 class Frames:
@@ -550,20 +620,38 @@ def pointer_events(seconds):
 
 def platform_key():
     """`<os>-<arch>` as rox's `platform` names it."""
-    system = {"linux": "linux", "darwin": "macos"}.get(sys.platform, sys.platform)
+    system = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
     machine = platform.machine().lower()
     arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
     return f"{system}-{arch}"
 
 
 def on_path(name, path):
-    """The first folder on `path` holding a file `name`. Like rox, this
-    checks the file exists, not that it can run (`on_path`)."""
+    """The first folder on `path` holding a file `name`, or on Windows `name`
+    with one of PATHEXT's endings. Like rox, this checks the file exists, not
+    that it can run (`on_path`)."""
+    endings = [""]
+    if WINDOWS:
+        # With an ending first: a file without one can't run there.
+        endings = [ext for ext in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT;.COM").split(";") if ext] + [""]
+
     for folder in path.split(os.pathsep):
-        candidate = os.path.join(folder, name)
-        if folder and os.path.isfile(candidate):
-            return candidate
+        for ending in endings:
+            candidate = os.path.join(folder, name + ending)
+            if folder and os.path.isfile(candidate):
+                return candidate
     return None
+
+
+def launched_python(launcher):
+    """The Python the `py` launcher would run (`launched_python`), which rox
+    starts in its place."""
+    asked = [launcher, "-3", "-c", "import sys; sys.stdout.write(sys.executable)"]
+    try:
+        said = subprocess.run(asked, capture_output=True, timeout=5, text=True).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return said if os.path.isabs(said) and os.path.isfile(said) else None
 
 
 def speaks_python3(program):
@@ -801,8 +889,12 @@ def entry(folder, path):
     if "script" in manifest["entry"]:
         script = manifest["entry"]["script"]
         names = ["python3", "python"] if script["interpreter"] == "python3" else [script["interpreter"]]
+        if WINDOWS and script["interpreter"] == "python3":
+            names.insert(0, "py")
         for name in names:
             found = on_path(name, path)
+            if found and name == "py":
+                found = launched_python(found)
             if found and (script["interpreter"] != "python3" or speaks_python3(found)):
                 return [found, *script.get("args", []), os.path.join(folder, script["path"])], manifest
         sys.exit(f"standin: interpreter {script['interpreter']} not found")
@@ -818,6 +910,9 @@ def environment(folder, program_folders, extra):
     """The environment rox builds from an empty one (`prepare` in
     rox-plugins/src/env.rs), then the renderer's own variables."""
     passes = set(ALLOWED) | {n.strip() for n in os.environ.get("ROX_PLUGIN_ENV", "").split(",") if n.strip()}
+    if WINDOWS:
+        # Python upper-cases these names, and Windows doesn't tell the cases apart.
+        passes = {name.upper() for name in passes}
     env = {k: v for k, v in os.environ.items() if k in passes or k.startswith("LC_")}
 
     search = ([os.path.join(folder, "bin")] if folder else []) + program_folders
@@ -831,7 +926,21 @@ def environment(folder, program_folders, extra):
 def spawn(command, cwd, env, lent):
     """Starts `command` leading its own process group with `lent` at fd 3
     and up, in order. Each is moved past fd 20 first and placed by the shell
-    that execs the renderer, so no fd this process holds can land on one."""
+    that execs the renderer, so no fd this process holds can land on one.
+
+    On Windows the renderer starts with no console window and none of the
+    blocks, which `lend` puts in it once it runs."""
+    if WINDOWS:
+        return subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+
     high = [fcntl.fcntl(fd, getattr(fcntl, "F_DUPFD_CLOEXEC", fcntl.F_DUPFD), 20) for fd in lent]
     moves = " ".join(f"{FIRST_FD + i}<&{fd} {fd}<&-" for i, fd in enumerate(high))
     process = subprocess.Popen(
@@ -847,6 +956,34 @@ def spawn(command, cwd, env, lent):
     for fd in high:
         os.close(fd)
     return process
+
+
+def kill(process):
+    """Ends the renderer and everything it started, as its process group or
+    rox's job object does."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def bytes_waiting(pipe):
+    """How much sits unread in a pipe."""
+    if WINDOWS:
+        waiting = ctypes.c_uint32()
+        kernel32().PeekNamedPipe(msvcrt.get_osfhandle(pipe.fileno()), None, 0, None, ctypes.byref(waiting), None)
+        return waiting.value
+    return struct.unpack("i", fcntl.ioctl(pipe.fileno(), termios.FIONREAD, b"\0" * 4))[0]
+
+
+def foreign_texture(system):
+    """Another system's `texture`, out of the samples in hello/ beside this."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hello", f"{system}.jsonl")
+    with open(path, encoding="utf-8") as f:
+        return json.loads(f.read().splitlines()[-1])["texture"]
 
 
 # ── The session ────────────────────────────────────────────────────────────
@@ -874,6 +1011,8 @@ class Report:
         self.exited_in_grace = None
         self.size_lines = 0
         self.sizes = set()
+        self.fps_held = None
+        self.fps_lifted = None
 
     def refused(self):
         return self.unwritten + self.wrong_size + self.texture
@@ -894,6 +1033,8 @@ class Report:
             "other_lines": self.other_lines,
             "announces_per_second": round(self.announces / seconds, 1) if seconds else 0,
             "fps": round(self.copied / seconds_running, 1) if seconds_running else 0,
+            "fps_under_max": self.fps_held,
+            "fps_after_max": self.fps_lifted,
             "longest_refused_run": self.longest_refused_run,
             "size_lines": self.size_lines,
             "sizes": sorted(f"{w}x{h}" for w, h in self.sizes),
@@ -955,16 +1096,18 @@ def run(args):
     spectrum = SpectrumBlock() if args.spectrum else None
 
     # The handles in rox's order (`places` in rox-services/src/renderers.rs).
-    lent = [frames.block.lent]
+    lent = [frames.block]
+    named = [None]
     extra = {
         "ROX_RENDER_API": str(API),
         "ROX_FRAMES_WIDTH": str(frames.width),
         "ROX_FRAMES_HEIGHT": str(frames.height),
-        "ROX_FRAMES_FD": str(FIRST_FD),
         # rox makes one per renderer under its data folder. This one is kept
         # between runs, as rox's is, and nothing confines the renderer to it.
         "ROX_CACHE_DIR": cache_dir(args.cache),
     }
+    if not WINDOWS:
+        extra["ROX_FRAMES_FD"] = str(FIRST_FD)
     hello = {"hello": API, "width": width, "height": height, "handle": 0, "host": args.host, "locale": args.locale}
     if resizes:
         hello["frames"] = {"width": frames.width, "height": frames.height}
@@ -975,19 +1118,28 @@ def run(args):
         if dropped:
             print(f"standin: set aside settings the manifest doesn't take: {', '.join(dropped)}", file=sys.stderr)
         hello["settings"] = settings
+    if args.max_fps:
+        hello["max_fps"] = args.max_fps
     if cover:
-        fd = FIRST_FD + len(lent)
-        lent.append(cover.block.lent)
-        extra["ROX_COVER_FD"] = str(fd)
-        hello["cover"] = {"fd": fd, "width": COVER_SIZE, "height": COVER_SIZE}
+        hello["cover"] = {"width": COVER_SIZE, "height": COVER_SIZE}
+        lent.append(cover.block)
+        named.append("cover")
+    if args.foreign_texture:
+        hello["texture"] = foreign_texture(args.foreign_texture)
     if spectrum:
-        fd = FIRST_FD + len(lent)
-        lent.append(spectrum.block.lent)
-        extra["ROX_SPECTRUM_FD"] = str(fd)
         hello["spectrum"] = {
-            "fd": fd, "bytes": SPECTRUM_BYTES, "log_bins": LOG_BINS,
+            "bytes": SPECTRUM_BYTES, "log_bins": LOG_BINS,
             "linear_bins": LINEAR_BINS, "rate": SPECTRUM_RATE,
         }
+        lent.append(spectrum.block)
+        named.append("spectrum")
+
+    # On Linux and macOS a block is at a known fd before the renderer runs. On
+    # Windows its handle's value is known only once it does.
+    if not WINDOWS:
+        for at, name in enumerate(named[1:], FIRST_FD + 1):
+            extra[f"ROX_{name.upper()}_FD"] = str(at)
+            hello[name]["fd"] = at
 
     folder = os.path.abspath(args.target[0]) if not args.command else None
     env = environment(folder, args.program_folders, extra)
@@ -995,7 +1147,10 @@ def run(args):
         command, _ = entry(folder, env["PATH"])
     else:
         command = args.target
-    process = spawn(command, folder or os.getcwd(), env, lent)
+    process = spawn(command, folder or os.getcwd(), env, [] if WINDOWS else [block.lent for block in lent])
+    if WINDOWS:
+        for block, name in zip(lent, named):
+            (hello[name] if name else hello)["handle"] = lend(process, block)
 
     report = Report()
     announced = queue.Queue()
@@ -1003,6 +1158,8 @@ def run(args):
     reading.set()
     ready = threading.Event()
     flood = {"since": None, "lines": 0, "over": 0}
+    # What the reader took off the pipe before it saw the pause.
+    held = [0]
 
     def note_line(at):
         # The flood rule, counted the way `Rate::note` counts it.
@@ -1027,6 +1184,9 @@ def run(args):
             line = process.stdout.readline()
             if not line:
                 return
+            if not reading.is_set():
+                held[0] = len(line)
+                reading.wait()
             report.lines += 1
             note_line(time.monotonic())
             parsed = parse_announce(line)
@@ -1048,7 +1208,26 @@ def run(args):
         reader.start()
 
     stdin = process.stdin.fileno()
-    os.set_blocking(stdin, False)
+    outgoing = queue.Queue(maxsize=WRITER_LINES)
+
+    def write_stdin():
+        # A pipe to a child blocks on Windows, so a thread writes the lines,
+        # as rox's does there. None ends it.
+        for line in iter(outgoing.get, None):
+            try:
+                process.stdin.write(line)
+                process.stdin.flush()
+            except OSError:
+                break
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+
+    if WINDOWS:
+        threading.Thread(target=write_stdin, daemon=True).start()
+    else:
+        os.set_blocking(stdin, False)
     # Whole lines with their messages. The first may be partly written.
     pending = []
     partly = [0]
@@ -1058,6 +1237,13 @@ def run(args):
 
     def flush():
         # rox never waits on a renderer's stdin: what doesn't fit waits.
+        while WINDOWS and pending:
+            try:
+                outgoing.put_nowait(pending[0][1])
+            except queue.Full:
+                return
+            pending.pop(0)
+
         while pending:
             try:
                 n = os.write(stdin, pending[0][1][partly[0]:])
@@ -1096,6 +1282,10 @@ def run(args):
     changes = sorted(args.set, key=lambda change: change[2])
     stored = dict(args.settings or {})
     pause_at, resume_at = 0.6 * args.seconds, 0.6 * args.seconds + 0.5
+    # The limit holds from hello and goes a third of the way in, so a renderer that reads it
+    # only at its start shows.
+    lift_at = 0.3 * args.seconds if args.max_fps else None
+    first_at = lifted = None
     paused = False
     settle_until = drive.stop + min(1.0, 0.1 * args.seconds)
     dumped = set()
@@ -1121,7 +1311,7 @@ def run(args):
     # The drive's clock starts once the renderer prints `ready`, for a test
     # that has to see the rest before the music.
     if args.ready and not ready.wait(READY_WAIT):
-        os.killpg(process.pid, signal.SIGKILL)
+        kill(process)
         sys.exit(f"standin: the renderer didn't print ready within {READY_WAIT} seconds")
 
     started = time.monotonic()
@@ -1149,8 +1339,11 @@ def run(args):
             reading.clear()
         elif paused and t >= resume_at:
             paused = False
-            waiting = struct.unpack("i", fcntl.ioctl(process.stdout.fileno(), termios.FIONREAD, b"\0" * 4))[0]
-            report.waiting_at_resume = waiting
+            # A reader still in its read has nothing to count, and on Windows
+            # looking into the pipe would wait for it.
+            if held[0] or not WINDOWS:
+                report.waiting_at_resume = held[0] + bytes_waiting(process.stdout)
+            held[0] = 0
             reading.set()
             send({"pause": False})
 
@@ -1219,6 +1412,17 @@ def run(args):
                 continue
             send({"settings": settings})
 
+        if first_at is None and report.copied:
+            first_at = t
+        if lift_at is not None and t >= lift_at:
+            lift_at = None
+            lifted = (t, report.copied)
+            if first_at is not None and t > first_at:
+                report.fps_held = round(report.copied / (t - first_at), 1)
+            send({"max_fps": None})
+        elif lifted and report.fps_lifted is None and t >= pause_at - 0.05:
+            report.fps_lifted = round((report.copied - lifted[1]) / (t - lifted[0]), 1)
+
         # The display: the newest announce waiting, copied once a frame.
         if not paused and now >= next_frame:
             next_frame = now + 1 / DISPLAY_RATE
@@ -1235,11 +1439,17 @@ def run(args):
         time.sleep(0.002)
 
     # Closing stdin asks it to go. After the grace it's killed, with its group.
-    os.set_blocking(stdin, True)
-    try:
-        process.stdin.close()
-    except BrokenPipeError:
-        pass
+    if WINDOWS:
+        try:
+            outgoing.put(None, timeout=GRACE_MS / 1000)
+        except queue.Full:
+            pass
+    else:
+        os.set_blocking(stdin, True)
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
     try:
         process.wait(timeout=GRACE_MS / 1000)
         report.exited_in_grace = True
@@ -1251,10 +1461,7 @@ def run(args):
             process.wait(timeout=READY_WAIT if args.ready else 0)
         except subprocess.TimeoutExpired:
             pass
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill(process)
         process.wait()
     report.exit = process.returncode
 
@@ -1387,6 +1594,8 @@ def main():
     parser.add_argument("--seconds", type=float, default=8.0, help="how long the session runs (8)")
     parser.add_argument("--cover", action="store_true", help="lend the cover mapping with a test picture")
     parser.add_argument("--spectrum", action="store_true", help="lend the spectrum mapping")
+    parser.add_argument("--foreign-texture", nargs="?", const="linux" if WINDOWS else "windows", choices=["linux", "windows", "later"], help="add a GPU texture of another system's shape to hello, which the renderer has to pass over and draw into the slots")
+    parser.add_argument("--max-fps", type=int, help="the most frames a second hello tells the renderer to draw, lifted by a line a third of the way in")
     parser.add_argument("--palette", action="store_true", help="send palette lines")
     parser.add_argument("--tempo", type=tempo_arg, default=False, help="send tempo lines with --spectrum, the playing track's beats a minute or `none` for a track rox has no tempo for")
     parser.add_argument("--tags", nargs="?", const=json.dumps(TEST_TAGS), help="send tags lines: the playing track's while the music plays, a made-up one or this JSON object, and {} before and after")

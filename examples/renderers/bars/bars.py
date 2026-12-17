@@ -283,6 +283,7 @@ if __name__ == "__main__":
 
     levels, position, playing = [], 0.0, False
     pointer, pressed, paused = None, False, False
+    rate = FPS
     backdrop = False  # hello's host; a missing or unknown one is a panel
     accent = None  # the theme's, once a palette line comes
     background = BACKGROUND  # the stage's, while a palette line names one
@@ -298,6 +299,8 @@ if __name__ == "__main__":
                 sys.exit(0)  # stdin closed: rox wants this renderer gone
 
             message = json.loads(line)
+            if "max_fps" in message:  # in hello, or a line of its own; null lifts it
+                rate = min(FPS, message["max_fps"] or FPS)
             if "hello" in message or "size" in message:
                 # The size to draw at, never past the block.
                 size = message if "hello" in message else message["size"]
@@ -334,11 +337,12 @@ if __name__ == "__main__":
                 if row:
                     # Raw each write, so the bars fall back slowly on their own.
                     pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
-                    bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
+                    fall = FALL ** (FPS / rate)  # as fast under a limit as without one
+                    bands = [max(new, old * fall) for new, old in zip(pairs, bands)]
 
             publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop, marker))
             frame += 1
-            due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up
+            due = max(due + 1 / rate, now)  # fall behind, and it doesn't race to catch up
 
         # Wait for a line or the next frame, whichever comes first. Paused,
         # only a line can wake it.

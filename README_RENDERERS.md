@@ -140,8 +140,7 @@ your system is, and why.
 [`bars`](examples/renderers/bars/) is one Python file on the standard library: a bar for
 each signal, a row of thin bars from the spectrum, the theme's accent, and a stripe in a
 colour worked out from the playing track's title. Start there. It
-maps the shared memory with `mmap` on Linux and macOS and through `ctypes` on Windows,
-where it has never been run.
+maps the shared memory with `mmap` on Linux and macOS and through `ctypes` on Windows.
 [`plasma`](examples/renderers/plasma/) is a Rust program on rox's own `rox-frames` crate,
 with settings a target lets the user change. [`swatch`](examples/renderers/swatch/) fills
 its target with one colour that turns through the hues, drawn into the GPU texture rox
@@ -209,6 +208,39 @@ about it.
 its sandbox tier, each thing it asks for past the sandbox and its enable card as text,
 without opening a window. [Checking a package](README_PLUGINS.md#checking-a-package) has
 the options.
+
+## Running on Linux, macOS and Windows
+
+The lines, the bytes of a frame and the limits are the same on all three. How the memory
+arrives isn't:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| The shared memory | an fd, in `ROX_FRAMES_FD` | an fd, in `ROX_FRAMES_FD` | a handle's value, `handle` in `hello`, and no `ROX_*_FD` |
+| The cover and the spectrum | `fd` in their part of `hello` | the same as Linux | `handle` in their part of `hello` |
+| Mapping them | `mmap` | `mmap` | `MapViewOfFile`, with the length worked out |
+| The GPU texture | Vulkan's, `"opaque-fd"` | none | Direct3D 11's, `"d3d11-texture"`, with other keys |
+| The sandbox | yes | no: your permissions | no: your permissions |
+
+`texture` in `hello` has different keys on Linux and Windows. A parser that demands one
+system's keys throws away the whole first line on the other, and the renderer never draws.
+Read it only when `handle_type` is one you open, and draw into the shared memory otherwise.
+
+You can check most of this on the system you have.
+[`examples/renderers/hello`](examples/renderers/hello/) holds the first line as each system
+writes it, and one from a rox that doesn't exist: every line has to parse. The stand-in runs
+on all three and takes `--foreign-texture`, which sends your renderer another system's
+texture. The guide's [Platforms](docs/03-implementation/11-renderers.md#platforms) has every
+difference, the calls on Windows and what to run before you list a system.
+
+## The frame rate limit
+
+The user can cap frame rates, and can have rox lower them while it's in the background.
+`hello` then has a `max_fps`, and a `{"max_fps":15}` line can follow at any time, with
+`null` when the limit goes. Draw at the lower of that and your own rate, and move things by
+the time that passed, so the motion keeps its speed. `standin.py --max-fps 15` checks both
+halves. The details are in the guide's [The frame rate
+limit](docs/03-implementation/11-renderers.md#the-frame-rate-limit).
 
 ## Screenshots
 

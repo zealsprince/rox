@@ -80,7 +80,12 @@ fn run() -> Result<(), String> {
         }
     };
 
-    let frame_time = Duration::from_nanos(1_000_000_000 / RATE);
+    // rox can hold it lower, in hello or in a line of its own. `null` lifts that.
+    let held = |line: &str| {
+        let limit = number(line, "max_fps").map_or(RATE, |fps| fps as u64);
+        Duration::from_nanos(1_000_000_000 / limit.clamp(1, RATE))
+    };
+    let mut frame_time = held(&hello);
     let mut stdout = std::io::stdout().lock();
     let mut due = Instant::now();
     let mut paused = false;
@@ -115,7 +120,8 @@ fn run() -> Result<(), String> {
                 .and_then(|_| stdout.flush())
                 .map_err(|e| format!("stdout: {e}"))?;
 
-            hue = (hue + STEP).fract();
+            // STEP is for a frame at RATE, so the colours turn as fast under a limit.
+            hue = (hue + STEP * RATE as f32 * frame_time.as_secs_f32()).fract();
             n += 1;
             due = (due + frame_time).max(now);
         }
@@ -129,6 +135,9 @@ fn run() -> Result<(), String> {
             Ok(line) => {
                 if let Some(on) = after(&line, "pause") {
                     paused = on.starts_with("true");
+                }
+                if after(&line, "max_fps").is_some() {
+                    frame_time = held(&line);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}

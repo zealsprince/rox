@@ -71,6 +71,7 @@ fn run() -> Result<(), String> {
         size,
         settings,
         backdrop,
+        max_fps,
     }) = rx.recv()
     else {
         return Err("no hello from rox".into());
@@ -83,19 +84,23 @@ fn run() -> Result<(), String> {
     let mut state = State {
         size,
         backdrop,
+        max_fps,
         ..State::default()
     };
     state.take(Line::Settings(settings));
 
     // Read once: rox starts this program again when `rate` moves.
     let rate = state.rate.unwrap_or(RATE).clamp(1, 240);
-    let frame_time = Duration::from_nanos(1_000_000_000 / rate);
     let mut stdout = std::io::stdout().lock();
     let mut due = Instant::now();
     let mut phase = 0.0f32;
     let mut n = 0u64;
 
     loop {
+        // Read every time round: rox moves its limit without starting this again.
+        let rate = rate.min(state.max_fps.unwrap_or(rate)).max(1);
+        let frame_time = Duration::from_nanos(1_000_000_000 / rate);
+
         let now = Instant::now();
         if !state.paused && now >= due {
             // Louder signals turn the plasma faster, and the backdrop slower.
@@ -149,6 +154,8 @@ struct State {
     look: Look,
     /// The `rate` setting, frames a second.
     rate: Option<u64>,
+    /// The most frames a second rox will show, while a limit holds.
+    max_fps: Option<u64>,
 }
 
 /// The palettes the `look` setting picks between, by the values its
@@ -166,6 +173,7 @@ impl State {
         match line {
             Line::Pause(on) => self.paused = on,
             Line::Size(size) => self.size = size,
+            Line::MaxFps(limit) => self.max_fps = limit,
             Line::Signals { values, time } => (self.signals, self.time) = (values, time),
             Line::Pointer { at, pressed } => {
                 self.pointer = at;
@@ -271,8 +279,11 @@ enum Line {
         settings: Settings,
         /// `host` says the backdrop. A missing or unknown host is a panel.
         backdrop: bool,
+        max_fps: Option<u64>,
     },
     Pause(bool),
+    /// None lifts the limit.
+    MaxFps(Option<u64>),
     /// Draw at this size from the next frame on.
     Size([u32; 2]),
     Settings(Settings),
@@ -318,11 +329,17 @@ fn parse(line: &str) -> Line {
             size,
             settings: settings(line),
             backdrop: host == Some("backdrop"),
+            max_fps: number(line, "max_fps").map(|fps| fps as u64),
         };
     }
 
     if let Some(on) = after(line, "pause") {
         return Line::Pause(on.starts_with("true"));
+    }
+
+    // `null` isn't a number, so it lifts the limit.
+    if after(line, "max_fps").is_some() {
+        return Line::MaxFps(number(line, "max_fps").map(|fps| fps as u64));
     }
 
     if let Some(size) = after(line, "size") {

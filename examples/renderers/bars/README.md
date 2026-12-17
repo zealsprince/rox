@@ -50,8 +50,7 @@ press the plus in the canvas inspector's header, and pick Add Render Target > Ba
 Python 3.7 or later has to be on PATH as `python3` or `python`, or as `py` on Windows.
 On Linux and macOS rox lends the shared memory as a file descriptor and `mmap` maps it.
 On Windows rox lends a section handle, named in `hello`, and `map_section` maps it
-through `ctypes`. That and the clock a frame is stamped with are all that differ, and
-the Windows path has never been run.
+through `ctypes`. That and the clock a frame is stamped with are all that differ.
 
 ## Making it yours
 

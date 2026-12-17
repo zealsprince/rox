@@ -1,0 +1,26 @@
+{
+  "id": "files-probe",
+  "name": "Files Probe",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": {
+    "script": { "path": "probe.py", "interpreter": "python3" }
+  },
+  "meta": {
+    "author": "rox",
+    "description": "A test fixture. Asks rox for files and tries to open paths itself.",
+    "website": "",
+    "license": "AGPL-3.0-only"
+  },
+  "capabilities": {
+    "providers": { "lyrics": true },
+    "sandbox": { "read": ["config:folder"] }
+  },
+  "programs": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "folder": { "type": "string", "format": "folder", "title": "Folder" }
+    }
+  }
+}

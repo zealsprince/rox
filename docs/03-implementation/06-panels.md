@@ -755,6 +755,15 @@ pages (from `PanelSettings::pages`) then a shared Appearance page editing the ch
 palette and frame override. Edits apply live to the
 panel and are written into its next layout dump.
 
+The window redraws for its panel's changes at most ten times a second, and at once for a
+quarter second after a press, drag or key in it (`Follow`). An animated panel notifies
+itself with every frame, and gpui redraws any window whose frame read a changed entity,
+so a settings window open on a renderer is otherwise laid out again sixty times a second.
+That measured 40% of a core against 15% in a debug build, and it holds the UI thread back
+for the panel's own window. The window drops the panel from what its frame read
+(`App::forget_read`, `patches/gpui/h1-forgotten-reads.patch`) and follows it through an
+observer.
+
 The sidebar opens with the Presets row (see [Panel presets](#panel-presets)) and a
 search box. A query runs against every page's setting labels, descriptions, and keywords
 at once and lists the pages with hits under their own headings. Picking a page clears

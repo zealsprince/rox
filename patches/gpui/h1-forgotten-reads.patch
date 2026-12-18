@@ -1,0 +1,32 @@
+A window can forget that its frame read an entity.
+
+Every entity a window reads while it draws is recorded, and a change in
+any of them redraws the window. That's right for an entity the window
+shows. It's wrong for a settings window open on a panel another window
+animates: the panel notifies itself with every frame it draws, the
+settings window read it to build its rows, and so the whole settings
+window is laid out again at the panel's frame rate.
+
+`App::forget_read` drops one entity from the ones the frame being drawn
+has read. Called at the end of a view's render, the window is no longer
+redrawn by that entity's changes, and an observer of the entity decides
+when it is.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -834,6 +834,13 @@
+         (result, entities_accessed_in_callback)
+     }
+ 
++    /// rox patch: forgets that the frame being drawn read this entity, so a change in it
++    /// doesn't redraw the window. For a window that shows another window's entity and paces
++    /// its own redraws with an observer.
++    pub fn forget_read(&mut self, entity: EntityId) {
++        self.entities.accessed_entities.borrow_mut().remove(&entity);
++    }
++
+     pub(crate) fn record_entities_accessed(
+         &mut self,
+         window_handle: AnyWindowHandle,

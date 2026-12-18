@@ -1,13 +1,16 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyEntity, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable as _, Global, Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollAnchor,
-    ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowHandle, actions, div,
-    prelude::*, px, size, svg,
+    Focusable as _, Global, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollAnchor, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, WindowHandle, actions, canvas, div, prelude::*, px,
+    size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -314,7 +317,7 @@ impl<P: PanelSettings> SettingsTarget for WeakEntity<P> {
 
     fn observe(&self, cx: &mut Context<PanelSettingsWindow>) -> Option<Subscription> {
         let panel = self.upgrade()?;
-        Some(cx.observe(&panel, |_, _, cx| cx.notify()))
+        Some(cx.observe(&panel, |this, _, cx| this.follow(cx)))
     }
 
     fn retarget(&self, rebuilt: &Arc<dyn PanelView>) -> Option<Target> {
@@ -1402,8 +1405,37 @@ enum ShadowChoice {
     Custom,
 }
 
+/// When the window redraws for a change in its panel. An animated panel changes with every
+/// frame it draws, and rebuilding this window each time takes the main thread from the panel's
+/// window and from the audio feed its picture follows.
+#[derive(Default)]
+struct Follow {
+    drawn: Option<Instant>,
+    /// The last press, drag or key here, whose edits show at once.
+    touched: Rc<Cell<Option<Instant>>>,
+    later: Option<Task<()>>,
+}
+
+impl Follow {
+    const EVERY: Duration = Duration::from_millis(100);
+    const TOUCH: Duration = Duration::from_millis(250);
+
+    /// How long the redraw waits, or None when it goes now.
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        let since = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at));
+        if since(self.touched.get()).is_some_and(|since| since < Self::TOUCH) {
+            return None;
+        }
+
+        since(self.drawn)
+            .and_then(|since| Self::EVERY.checked_sub(since))
+            .filter(|wait| !wait.is_zero())
+    }
+}
+
 struct PanelSettingsWindow {
     panel: Target,
+    follow: Follow,
     page: usize,
     /// The section the page scrolls to when it's next built.
     landing: Option<&'static str>,
@@ -1450,6 +1482,64 @@ struct PanelSettingsWindow {
 }
 
 impl PanelSettingsWindow {
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let Some(wait) = self.follow.wait(now) else {
+            self.follow.drawn = Some(now);
+            self.follow.later = None;
+            cx.notify();
+            return;
+        };
+        if self.follow.later.is_some() {
+            return;
+        }
+
+        self.follow.later = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.follow.drawn = Some(Instant::now());
+                this.follow.later = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Notes every press, drag and key in the window, open menus included.
+    fn touches(&self) -> impl IntoElement + use<> {
+        let touched = self.follow.touched.clone();
+
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let at = touched.clone();
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                    if phase.capture() {
+                        at.set(Some(Instant::now()));
+                    }
+                });
+                let at = touched.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
+                    if phase.capture() {
+                        at.set(Some(Instant::now()));
+                    }
+                });
+                let at = touched.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, _| {
+                    if phase.capture() && event.pressed_button.is_some() {
+                        at.set(Some(Instant::now()));
+                    }
+                });
+                window.on_key_event(move |_: &KeyDownEvent, phase, _, _| {
+                    if phase.capture() {
+                        touched.set(Some(Instant::now()));
+                    }
+                });
+            },
+        )
+        .absolute()
+    }
+
     fn new(panel: Target, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let facts = panel.read(cx);
         let theme = facts
@@ -1568,6 +1658,7 @@ impl PanelSettingsWindow {
         let app_frame = settings::app_frame();
         PanelSettingsWindow {
             panel,
+            follow: Follow::default(),
             page: 0,
             landing: None,
             pickers,
@@ -3639,6 +3730,10 @@ impl Render for PanelSettingsWindow {
                     }
                 };
 
+            // Building the rows read the panel, and gpui redraws a window for every change in
+            // what its frame read. `follow` paces this window instead.
+            cx.forget_read(self.panel.entity_id());
+
             div()
                 .size_full()
                 .track_focus(&self.focus)
@@ -3652,6 +3747,7 @@ impl Render for PanelSettingsWindow {
                 .text_sm()
                 .font_family(settings::app_font())
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
+                .child(self.touches())
                 .child(nav)
                 .child(
                     div()
@@ -3684,6 +3780,24 @@ impl Render for PanelSettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panels_frames_redraw_its_settings_ten_times_a_second_and_an_edit_at_once() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+
+        let mut follow = Follow::default();
+        assert_eq!(follow.wait(start), None, "the first change shows at once");
+
+        follow.drawn = Some(start);
+        assert_eq!(follow.wait(at(16)), Some(Duration::from_millis(84)));
+        assert_eq!(follow.wait(at(100)), None);
+
+        follow.touched.set(Some(at(10)));
+        assert_eq!(follow.wait(at(16)), None, "a drag's edits aren't held");
+        follow.drawn = Some(at(250));
+        assert_eq!(follow.wait(at(270)), Some(Duration::from_millis(80)));
+    }
 
     #[test]
     fn a_menu_heads_with_the_name_its_tab_shows() {

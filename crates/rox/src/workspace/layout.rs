@@ -487,6 +487,10 @@ impl Workspace {
         if !applied {
             self.apply_empty_layout(window, cx);
         }
+
+        // A new look opens to be used, not edited, whatever the window was doing before.
+        rox_core::settings::declared::DESIGN_MODE.set(false, cx);
+
         cx.notify();
         true
     }

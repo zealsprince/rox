@@ -270,6 +270,8 @@ struct IconsWindow {
     cursor: Option<&'static str>,
     hovered: Option<&'static str>,
     list: ListState,
+    /// Tiles a grid row holds at the window's width.
+    columns: usize,
     /// The rows the list was last measured for.
     shown: Vec<Row>,
     _filter_changed: Subscription,
@@ -327,7 +329,9 @@ impl IconsWindow {
             picking: false,
             cursor: None,
             hovered: None,
-            list: ListState::new(0, ListAlignment::Top, px(200.)),
+            // Every row is measured, so the scrollbar holds still while it scrolls.
+            list: ListState::new(0, ListAlignment::Top, px(200.)).measure_all(),
+            columns: 1,
             shown: Vec::new(),
             _filter_changed,
             _parent_gone,
@@ -425,6 +429,7 @@ impl IconsWindow {
 
             Row::Item { name, replaced, .. } => self.item(name, *replaced, cx),
 
+            // A short last row keeps its tiles the width of the rows above it.
             Row::Tiles { names, replaced } => div()
                 .flex()
                 .flex_row()
@@ -432,6 +437,10 @@ impl IconsWindow {
                 .gap(tokens::SPACE_XS)
                 .pb(tokens::SPACE_XS)
                 .children(names.iter().map(|name| self.tile(name, *replaced, cx)))
+                .children(
+                    (names.len()..self.columns)
+                        .map(|_| div().flex_1().min_w_0().into_any_element()),
+                )
                 .into_any_element(),
         }
     }
@@ -544,7 +553,8 @@ impl IconsWindow {
 
         div()
             .id(ElementId::Name(format!("icon-tile:{name}").into()))
-            .w(px(TILE_W))
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .items_center()
@@ -746,7 +756,7 @@ impl IconsWindow {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.filter).small()),
+                            .child(Input::new(&self.filter).small().cleanable(true)),
                     )
                     .child(panel::choices_icons(
                         &[
@@ -795,16 +805,11 @@ impl Render for IconsWindow {
         let (mine, rest) = listed(&filter, &replaced);
 
         let width = window.viewport_size().width - tokens::SPACE_MD * 2.;
-        let rows = rows(
-            &mine,
-            &rest,
-            self.view,
-            columns(f32::from(width)),
-            |name, replaced| {
-                self.refused.contains_key(name)
-                    || (replaced && crate::workspace_icons::broken(name).is_some())
-            },
-        );
+        self.columns = columns(f32::from(width));
+        let rows = rows(&mine, &rest, self.view, self.columns, |name, replaced| {
+            self.refused.contains_key(name)
+                || (replaced && crate::workspace_icons::broken(name).is_some())
+        });
         self.measure(rows);
 
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());

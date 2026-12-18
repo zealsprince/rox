@@ -5844,7 +5844,6 @@ canvas-ease-ms = { $ms } ミリ秒
 
 addons-tab-renderers = レンダラー
 addons-kind-renderer = レンダラー
-addons-elsewhere = { $host } のアドオン (設定で指定)
 addons-install-failed-from = { $host } からインストールできませんでした: { $reason }
 addons-installed-from-file = ファイルからインストール済み
 addons-why-not-a-package = ダウンロードしたものは rox が読めるパッケージではありません
@@ -5872,6 +5871,7 @@ addons-hidden = { $count ->
    *[other] フィルターで { $count } 件を隠しています
 }
 addons-rows-tip = 行をゆったり、またはコンパクトに
+addons-website-tip = アドオンのウェブサイトを開く (自分のアドオンを追加する手順もあります)
 addons-no-build-why = { $platform } には対応していません。対応しているのは { $platforms } です。
 addons-no-build-none = { $platform } には対応していません。
 addons-update-wider-mark = 求めるものが増える
@@ -5879,6 +5879,10 @@ addons-update-wider = この更新は、今あるバージョンより多くを�
 addons-wider-hosts = 今あるバージョンより多いホスト
 addons-update-changed = この更新で動き方が変わります。新しい権限は求めません。今あるバージョン: { $was }
 addons-update-uncompared = この更新が今あるバージョンより多くの権限を求めるかどうか、rox には判断できません。
+addons-no-listings = 設定にアドオンの一覧がありません。このコンピューターにあるものだけを表示しています。
+addons-unreached-saved = { $host } に接続できませんでした。そのパッケージは前回保存した一覧から表示しています。
+addons-unreached-missing = { $host } に接続できませんでした。そのパッケージは表示されていません。
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] レンダラー { $name } はインストールされていません
    *[plugin] プラグイン { $name } はインストールされていません
@@ -5910,8 +5914,10 @@ settings-plugins-renderer-last-words = 最後の出力
 settings-plugins-card-ask-programs = システムのフォルダー外にある、実行するプログラム
 settings-plugins-card-programs-moved = 実行するプログラムが、前回オンにしたときとは別のパスにあります。
 settings-application-section-addons = アドオン
-settings-application-addons-address = アドオンのアドレス
-    .description = アドオンのウィンドウと更新の確認が読み込む場所です。空にすると rox 自身のアドレスを使います。あるアドレスからインストールしたものは、そのアドレスからのみ更新されます
+settings-application-addons-listings = アドオンの一覧
+    .description = アドオンのウィンドウと更新の確認が読み込む場所です。ウィンドウにはすべてをまとめて表示します。ある一覧からインストールしたものは、その一覧からのみ更新されます
+settings-application-addons-own = rox 自身のもの
+settings-application-addons-none = 一覧がありません。アドオンにはこのコンピューターにあるものだけが表示されます。
 settings-application-addons-address-refused = https://addons.example.org のような、ホストだけの https アドレス
 track-info-scrobbles-need-account = Scrobble 数は、設定 > { $page } で Last.fm アカウントを接続すると表示されます
 track-info-scrobbles-need-lookups = Scrobble 数には、設定 > { $page } で Last.fm をオンにする必要があります

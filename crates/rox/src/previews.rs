@@ -41,7 +41,8 @@ enum Source {
     Folder(PathBuf),
     Archive(PathBuf, Limits),
     Shipped,
-    Addons,
+    /// The key of the listing the pictures come from.
+    Addons(String),
 }
 
 #[derive(Clone, Debug)]
@@ -138,12 +139,12 @@ impl Set {
         )
     }
 
-    pub(crate) fn of_addons(name: &str, list: &[Preview]) -> Option<Set> {
+    pub(crate) fn of_addons(name: &str, from: &str, list: &[Preview]) -> Option<Set> {
         Set::new(
             name,
-            Source::Addons,
+            Source::Addons(from.to_string()),
             list.iter().take(preview::MAX_COUNT).cloned().collect(),
-            "addons".into(),
+            format!("addons:{from}"),
         )
     }
 }
@@ -173,7 +174,7 @@ impl SetData {
             Source::Shipped => rox_design::assets::workspace_preview_bytes(&picture.file)
                 .map(|bytes| bytes.into_owned())
                 .ok_or_else(|| format!("{} isn't shipped", picture.file)),
-            Source::Addons => crate::addons::preview(&picture.file),
+            Source::Addons(from) => crate::addons::preview(from, &picture.file),
         }
     }
 

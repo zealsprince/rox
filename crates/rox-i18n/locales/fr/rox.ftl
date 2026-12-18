@@ -6141,7 +6141,6 @@ canvas-ease-ms = { $ms } ms
 
 addons-tab-renderers = Moteurs de rendu
 addons-kind-renderer = Moteur de rendu
-addons-elsewhere = Les modules complémentaires sur { $host }, choisis dans les réglages
 addons-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
 addons-installed-from-file = Installé depuis un fichier
 addons-why-not-a-package = le téléchargement n'est pas un paquet que rox sait lire
@@ -6170,6 +6169,7 @@ addons-hidden = { $count ->
    *[other] Les filtres en masquent { $count }
 }
 addons-rows-tip = Lignes aérées ou compactes
+addons-website-tip = Ouvrir le site des modules complémentaires, avec les étapes pour ajouter les vôtres
 addons-no-build-why = Pas de version pour { $platform }. Il fonctionne sur { $platforms }.
 addons-no-build-none = Pas de version pour { $platform }.
 addons-update-wider-mark = Demande plus
@@ -6177,6 +6177,10 @@ addons-update-wider = Cette mise à jour demande plus que la version que vous av
 addons-wider-hosts = Plus d'hôtes que la version que vous avez
 addons-update-changed = Cette mise à jour change sa façon de s'exécuter. Elle ne demande rien de nouveau. La version que vous avez : { $was }
 addons-update-uncompared = rox ne peut pas savoir si cette mise à jour demande plus que la version que vous avez.
+addons-no-listings = Aucune liste de modules complémentaires n'est définie dans les réglages. La liste ne montre que ce qui se trouve sur cet ordinateur.
+addons-unreached-saved = { $host } est injoignable. Ses paquets viennent de la dernière liste enregistrée.
+addons-unreached-missing = { $host } est injoignable. Ses paquets ne sont pas affichés.
+addons-unreached-why = { $host } : { $reason }
 need-missing = { $kind ->
     [renderer] Le moteur de rendu { $name } n'est pas installé
    *[plugin] Le plugin { $name } n'est pas installé
@@ -6209,8 +6213,10 @@ settings-plugins-renderer-last-words = Sa dernière sortie
 settings-plugins-card-ask-programs = Les programmes qu'il lance, hors des dossiers du système
 settings-plugins-card-programs-moved = Un programme qu'il lance se trouve à un autre chemin que lors de votre dernière activation.
 settings-application-section-addons = Modules complémentaires
-settings-application-addons-address = Adresse des modules complémentaires
-    .description = Là où la fenêtre des modules complémentaires et sa recherche de mises à jour lisent. Laissez vide pour l'adresse de rox. Ce que vous avez installé depuis une adresse n'est mis à jour que par celle-ci
+settings-application-addons-listings = Listes de modules complémentaires
+    .description = Là où la fenêtre des modules complémentaires et sa recherche de mises à jour lisent. La fenêtre les montre toutes ensemble. Ce que vous avez installé depuis une liste n'est mis à jour que par celle-ci
+settings-application-addons-own = celle de rox
+settings-application-addons-none = Aucune liste. Les modules complémentaires ne montrent que ce qui se trouve sur cet ordinateur.
 settings-application-addons-address-refused = Une adresse https avec seulement un hôte, comme https://addons.example.org
 track-info-scrobbles-need-account = Les compteurs de scrobbles apparaissent une fois un compte Last.fm connecté dans Réglages > { $page }
 track-info-scrobbles-need-lookups = Les compteurs de scrobbles demandent que Last.fm soit activé dans Réglages > { $page }

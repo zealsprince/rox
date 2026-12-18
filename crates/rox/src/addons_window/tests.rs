@@ -550,6 +550,32 @@ fn a_plugin_and_a_renderer_sharing_an_id_list_and_select_apart() {
 }
 
 #[test]
+fn two_listings_carrying_one_package_list_it_twice_and_name_the_other() {
+    use rox_net::sources::addons::{Index, Origin};
+
+    let shelf = |origin: &str| {
+        let index = Index {
+            packages: vec![summary("bars", "renderer", serde_json::json!({}))],
+            ..Index::default()
+        };
+        addons::Kept::new(Origin::new(origin).unwrap(), index)
+    };
+    let kept = [shelf(addons::ORIGIN), shelf("https://addons.example")];
+
+    let (entries, too_new) = entries_of(&kept);
+    let keys: Vec<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
+    let listings: Vec<Option<&str>> = entries.iter().map(|e| e.listing.as_deref()).collect();
+
+    assert!(too_new.is_empty());
+    assert_eq!(
+        keys,
+        ["renderer/bars", "renderer/bars@https://addons.example"]
+    );
+    assert_eq!(listings, [None, Some("addons.example")]);
+    assert!(entries.iter().all(|entry| entry.package == "renderer/bars"));
+}
+
+#[test]
 fn an_addons_entry_headline_is_the_one_its_card_will_show() {
     rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
     let asks = |network: bool, hosts: &[&str], read: &[&str]| wire::Asks {

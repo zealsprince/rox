@@ -5843,7 +5843,6 @@ canvas-ease-ms = { $ms } 毫秒
 
 addons-tab-renderers = 渲染器
 addons-kind-renderer = 渲染器
-addons-elsewhere = { $host } 上的附加组件，在设置中指定
 addons-install-failed-from = 无法从 { $host } 安装：{ $reason }
 addons-installed-from-file = 已从文件安装
 addons-why-not-a-package = 下载的内容不是 rox 能读取的包
@@ -5871,6 +5870,7 @@ addons-hidden = { $count ->
    *[other] 筛选隐藏了 { $count } 个
 }
 addons-rows-tip = 宽松或紧凑的行
+addons-website-tip = 打开附加组件网站，其中有添加你自己的附加组件的步骤
 addons-no-build-why = 没有适用于 { $platform } 的版本。适用于 { $platforms }。
 addons-no-build-none = 没有适用于 { $platform } 的版本。
 addons-update-wider-mark = 要求更多
@@ -5878,6 +5878,10 @@ addons-update-wider = 这个更新比你现有的版本要求更多：
 addons-wider-hosts = 比你现有的版本更多的主机
 addons-update-changed = 这个更新改变了它的运行方式，没有要求新的权限。你现有的版本：{ $was }
 addons-update-uncompared = rox 无法判断这个更新是否比你现有的版本要求更多。
+addons-no-listings = 设置中没有附加组件列表。列表中只有这台电脑上的内容。
+addons-unreached-saved = 连不上 { $host }。它的包来自上次保存的列表。
+addons-unreached-missing = 连不上 { $host }。它的包没有列出。
+addons-unreached-why = { $host }：{ $reason }
 need-missing = { $kind ->
     [renderer] 渲染器 { $name } 未安装
    *[plugin] 插件 { $name } 未安装
@@ -5909,8 +5913,10 @@ settings-plugins-renderer-last-words = 最后输出
 settings-plugins-card-ask-programs = 它运行的、位于系统文件夹之外的程序
 settings-plugins-card-programs-moved = 它运行的某个程序所在路径与你上次打开它时不同。
 settings-application-section-addons = 附加组件
-settings-application-addons-address = 附加组件地址
-    .description = 附加组件窗口及其更新检查读取的位置。留空则使用 rox 自己的地址。从某个地址安装的内容只会从该地址获取更新
+settings-application-addons-listings = 附加组件列表
+    .description = 附加组件窗口及其更新检查读取的位置。窗口会把它们一起显示。从某个列表安装的内容只会从该列表获取更新
+settings-application-addons-own = rox 自己的
+settings-application-addons-none = 没有列表。附加组件只显示这台电脑上的内容。
 settings-application-addons-address-refused = 只含主机的 https 地址，例如 https://addons.example.org
 track-info-scrobbles-need-account = 在“设置 > { $page }”中连接 Last.fm 账号后才会显示 Scrobble 数
 track-info-scrobbles-need-lookups = Scrobble 数需要在“设置 > { $page }”中开启 Last.fm

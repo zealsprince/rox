@@ -571,7 +571,7 @@ pub(crate) struct PlaceCard {
 
 impl PlaceCard {
     pub(crate) fn of(name: &str, bundle: &ObjectBundle) -> PlaceCard {
-        let needs = crate::needs::needs(&required(bundle));
+        let needs = crate::needs::needs(&required(bundle), None);
         PlaceCard::of_in(name, bundle, &roxo::objects_dir(), needs)
     }
 

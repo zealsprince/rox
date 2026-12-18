@@ -6170,7 +6170,6 @@ canvas-ease-ms = { $ms } ms
 
 addons-tab-renderers = Renderers
 addons-kind-renderer = Renderer
-addons-elsewhere = Add-ons at { $host }, set in Settings
 addons-install-failed-from = Couldn't install from { $host }: { $reason }
 addons-installed-from-file = Installed from a file
 addons-why-not-a-package = the download isn't a package rox can read
@@ -6199,6 +6198,7 @@ addons-hidden = { $count ->
    *[other] The filters hide { $count }
 }
 addons-rows-tip = Cozy or compact rows
+addons-website-tip = Open the add-ons website, with the steps to add your own
 addons-no-build-why = No build for { $platform }. It runs on { $platforms }.
 addons-no-build-none = No build for { $platform }.
 addons-update-wider-mark = Asks for more
@@ -6206,6 +6206,10 @@ addons-update-wider = This update asks for more than the version you have:
 addons-wider-hosts = More hosts than the version you have
 addons-update-changed = This update changes how it runs. It doesn't ask for anything new. The version you have: { $was }
 addons-update-uncompared = rox can't tell whether this update asks for more than the version you have.
+addons-no-listings = No add-on listings are set in Settings. This list has only what's on this computer.
+addons-unreached-saved = Couldn't reach { $host }. Its packages are from the last saved list.
+addons-unreached-missing = Couldn't reach { $host }. Its packages aren't listed.
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] The renderer { $name } isn't installed
    *[plugin] The plugin { $name } isn't installed
@@ -6238,8 +6242,10 @@ settings-plugins-renderer-last-words = It last wrote
 settings-plugins-card-ask-programs = The programs it runs, outside the system's folders
 settings-plugins-card-programs-moved = A program it runs is at another path than when you last switched it on.
 settings-application-section-addons = Add-ons
-settings-application-addons-address = Add-ons Address
-    .description = Where the Add-ons window and its update check read from. Leave it empty for rox's own address. What you installed from one address only gets updates from that one
+settings-application-addons-listings = Add-ons Listings
+    .description = Where the Add-ons window and its update check read from. The window shows them all together. What you installed from one listing only gets updates from that one
+settings-application-addons-own = rox's own
+settings-application-addons-none = No listings. Add-ons shows only what's on this computer.
 settings-application-addons-address-refused = An https address with only a host, like https://addons.example.org
 track-info-scrobbles-need-account = Scrobble counts show once a Last.fm account is connected under Settings > { $page }
 track-info-scrobbles-need-lookups = Scrobble counts need Last.fm switched on under Settings > { $page }

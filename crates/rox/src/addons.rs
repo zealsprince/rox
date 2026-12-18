@@ -22,7 +22,7 @@ use rox_services::plugins as host;
 
 use crate::startup::updates::CURRENT;
 
-pub(crate) const ORIGIN: &str = "https://addons.rox.music";
+pub(crate) const ORIGIN: &str = settings::ADDONS_ORIGIN;
 
 const INDEX_FILE: &str = "index.json";
 const INSTALLED_FILE: &str = "installed.json";
@@ -76,53 +76,86 @@ impl From<Failure> for Problem {
     }
 }
 
-/// Only the Settings field and settings.json write this, so nothing a package, link or socket
+/// Only the Settings list and settings.json write this, so nothing a package, link or socket
 /// sends can move it.
-static ADDRESS: RwLock<String> = RwLock::new(String::new());
+static ADDRESSES: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-pub(crate) fn set_address(text: &str) {
-    *ADDRESS.write().unwrap_or_else(PoisonError::into_inner) = text.trim().to_string();
+pub(crate) fn set_addresses(list: &[String]) {
+    *ADDRESSES.write().unwrap_or_else(PoisonError::into_inner) = trimmed(list);
+    note_unreadable(list);
 }
 
-/// The address moved while rox runs. False when it already used that one.
-pub(crate) fn readdress(text: &str, cx: &mut App) -> bool {
-    let text = text.trim();
-    if !swap_address(&ADDRESS, text) {
+/// The listings moved while rox runs. False when it already read those.
+pub(crate) fn readdress(list: &[String], cx: &mut App) -> bool {
+    if !swap_addresses(&ADDRESSES, list) {
         return false;
     }
 
-    log::info!(
-        "addons: address set to {}",
-        match text.is_empty() {
-            true => "rox's own",
-            false => text,
-        }
-    );
+    let hosts: Vec<&str> = list.iter().map(|address| address.trim()).collect();
+    log::info!("addons: listings set to [{}]", hosts.join(", "));
+    note_unreadable(list);
+
     moved(cx);
     true
 }
 
-fn swap_address(address: &RwLock<String>, text: &str) -> bool {
-    let mut address = address.write().unwrap_or_else(PoisonError::into_inner);
-    if *address == text {
+fn trimmed(list: &[String]) -> Vec<String> {
+    list.iter()
+        .map(|address| address.trim().to_string())
+        .collect()
+}
+
+fn swap_addresses(addresses: &RwLock<Vec<String>>, list: &[String]) -> bool {
+    let list = trimmed(list);
+    let mut addresses = addresses.write().unwrap_or_else(PoisonError::into_inner);
+    if *addresses == list {
         return false;
     }
 
-    *address = text.to_string();
+    *addresses = list;
     true
 }
 
-fn origin() -> Result<Origin, Problem> {
+/// Only a hand edit to settings.json gets one past the Settings list. It's left out.
+fn note_unreadable(list: &[String]) {
+    for address in list
+        .iter()
+        .filter(|address| origin_for(address.trim()).is_err())
+    {
+        log::warn!(
+            "addons: leaving out {:?}, it isn't an address rox can use",
+            address.chars().take(80).collect::<String>()
+        );
+    }
+}
+
+/// The listings in Settings order, each once.
+fn origins() -> Vec<Origin> {
     #[cfg(debug_assertions)]
     if let Ok(text) = std::env::var("ROX_ADDONS_ORIGIN") {
-        return Origin::new(&text).map_err(Problem::Other);
+        return Origin::new(&text).ok().into_iter().collect();
     }
 
-    let address = ADDRESS
+    let addresses = ADDRESSES
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    origin_for(&address)
+    origins_for(&addresses)
+}
+
+fn origins_for(addresses: &[String]) -> Vec<Origin> {
+    let mut origins: Vec<Origin> = Vec::new();
+
+    for origin in addresses
+        .iter()
+        .filter_map(|address| origin_for(address.trim()).ok())
+    {
+        if !origins.contains(&origin) {
+            origins.push(origin);
+        }
+    }
+
+    origins
 }
 
 fn origin_for(address: &str) -> Result<Origin, Problem> {
@@ -134,6 +167,21 @@ fn origin_for(address: &str) -> Result<Origin, Problem> {
         .map_err(|_| Problem::Other("the Add-ons address in Settings isn't one rox can use".into()))
 }
 
+/// The address as the list keeps it, or None when it isn't one rox can use.
+pub(crate) fn plain_address(address: &str) -> Option<String> {
+    origin_for(address.trim())
+        .ok()
+        .map(|origin| origin.as_str().to_string())
+}
+
+pub(crate) fn is_own(address: &str) -> bool {
+    plain_address(address).as_deref() == Some(ORIGIN)
+}
+
+pub(crate) fn has_listings() -> bool {
+    !origins().is_empty()
+}
+
 fn origin_key(origin: &Origin) -> String {
     match origin.as_str() == ORIGIN {
         true => String::new(),
@@ -141,23 +189,42 @@ fn origin_key(origin: &Origin) -> String {
     }
 }
 
-pub(crate) fn elsewhere() -> Option<String> {
-    let origin = origin().ok()?;
-    (origin.as_str() != ORIGIN).then(|| origin.host().to_string())
-}
-
-fn origin_dir() -> PathBuf {
-    let root = settings::addons_dir();
-    match origin() {
-        Ok(origin) if origin.as_str() != ORIGIN => {
-            root.join(ELSEWHERE).join(preview_name(origin.as_str()))
-        }
-        _ => root,
+/// An entry's key in the window: `<kind>/<id>` for rox's own listing, with the origin after it
+/// for another, so two listings carrying the same package stay two entries.
+pub(crate) fn entry_key(origin: &str, name: &str) -> String {
+    match origin.is_empty() {
+        true => name.to_string(),
+        false => format!("{name}@{origin}"),
     }
 }
 
-fn index_path() -> PathBuf {
-    origin_dir().join(INDEX_FILE)
+/// A listing named by its key, held to the ones in Settings: a key that comes back from the
+/// window never reaches an origin the user didn't list.
+fn listed_origin(key: &str) -> Result<Origin, Problem> {
+    origins()
+        .into_iter()
+        .find(|origin| origin_key(origin) == key)
+        .ok_or_else(|| Problem::Other("that add-ons listing isn't in Settings".into()))
+}
+
+/// Each listing's site, where its packages and the steps to add one live, named by its host.
+pub(crate) fn websites() -> Vec<(String, String)> {
+    origins()
+        .iter()
+        .map(|origin| (origin.host().to_string(), format!("{}/", origin.as_str())))
+        .collect()
+}
+
+fn origin_dir(origin: &Origin) -> PathBuf {
+    let root = settings::addons_dir();
+    match origin.as_str() == ORIGIN {
+        true => root,
+        false => root.join(ELSEWHERE).join(preview_name(origin.as_str())),
+    }
+}
+
+fn index_path(origin: &Origin) -> PathBuf {
+    origin_dir(origin).join(INDEX_FILE)
 }
 
 fn installed_path() -> PathBuf {
@@ -166,52 +233,99 @@ fn installed_path() -> PathBuf {
 
 // ── The index ──
 
-pub(crate) fn load() -> Option<Index> {
-    let text = read_capped(&index_path(), wire::INDEX_MAX)?;
-    let index = wire::parse_index(&text).ok()?;
-    keep(&index);
-
-    Some(index)
+/// One listing's index: the one its origin last served, or the copy kept for it.
+#[derive(Clone)]
+pub(crate) struct Kept {
+    pub origin: Origin,
+    /// `origin_key`: empty for rox's own.
+    pub key: String,
+    pub index: Arc<Index>,
 }
 
-static SAVED: RwLock<Option<(String, Arc<Index>)>> = RwLock::new(None);
+impl Kept {
+    pub(crate) fn new(origin: Origin, index: Index) -> Kept {
+        Kept {
+            key: origin_key(&origin),
+            origin,
+            index: Arc::new(index),
+        }
+    }
 
-fn keep(index: &Index) {
-    let Ok(origin) = origin() else {
-        return;
-    };
+    /// The host an entry names when it isn't from rox's own listing.
+    pub(crate) fn host(&self) -> Option<String> {
+        (!self.key.is_empty()).then(|| self.origin.host().to_string())
+    }
+}
 
-    *SAVED.write().unwrap_or_else(PoisonError::into_inner) =
-        Some((origin.as_str().to_string(), Arc::new(index.clone())));
+fn load_one(origin: &Origin) -> Option<Kept> {
+    let text = read_capped(&index_path(origin), wire::INDEX_MAX)?;
+    let index = wire::parse_index(&text).ok()?;
+
+    Some(Kept::new(origin.clone(), index))
+}
+
+/// Every listing's kept copy, in Settings order. A listing with none is left out.
+pub(crate) fn load_all() -> Vec<Kept> {
+    let kept: Vec<Kept> = origins().iter().filter_map(load_one).collect();
+    *SAVED.write().unwrap_or_else(PoisonError::into_inner) = kept.clone();
+
+    kept
+}
+
+static SAVED: RwLock<Vec<Kept>> = RwLock::new(Vec::new());
+
+fn keep(kept: &Kept) {
+    let mut saved = SAVED.write().unwrap_or_else(PoisonError::into_inner);
+    saved.retain(|other| other.origin != kept.origin);
+    saved.push(kept.clone());
+}
+
+/// The indexes in memory for the listings in Settings, in Settings order. Reads no file.
+pub(crate) fn kept() -> Vec<Kept> {
+    let saved = SAVED.read().unwrap_or_else(PoisonError::into_inner);
+
+    origins()
+        .iter()
+        .filter_map(|origin| saved.iter().find(|kept| kept.origin == *origin).cloned())
+        .collect()
 }
 
 pub(crate) enum Listed {
-    Entry(Box<Summary>),
+    /// The entry, and the key of the listing it's from.
+    Entry(Box<Summary>, String),
     Unlisted,
     NoIndex,
 }
 
-pub(crate) fn listed(kind: Kind, id: &str) -> Listed {
-    let Ok(origin) = origin() else {
-        return Listed::NoIndex;
-    };
-    let saved = SAVED.read().unwrap_or_else(PoisonError::into_inner);
+/// The listing `from` names when it has the package, else the first in Settings order that does.
+pub(crate) fn listed(kind: Kind, id: &str, from: Option<&str>) -> Listed {
+    listed_in(has_listings(), &kept(), kind, id, from)
+}
 
-    match saved.as_ref() {
-        Some((from, index)) if *from == origin.as_str() => match index.get(kind, id) {
-            Some(summary) => Listed::Entry(Box::new(summary.clone())),
+fn listed_in(listings: bool, kept: &[Kept], kind: Kind, id: &str, from: Option<&str>) -> Listed {
+    if !listings {
+        return Listed::Unlisted;
+    }
+    if kept.is_empty() {
+        return Listed::NoIndex;
+    }
+
+    let has = |kept: &&Kept| kept.index.get(kind, id).is_some();
+    let named = from.and_then(|from| kept.iter().filter(has).find(|kept| kept.key == from));
+
+    match named.or_else(|| kept.iter().find(has)) {
+        Some(kept) => match kept.index.get(kind, id) {
+            Some(summary) => Listed::Entry(Box::new(summary.clone()), kept.key.clone()),
             None => Listed::Unlisted,
         },
-        _ => Listed::NoIndex,
+        None => Listed::Unlisted,
     }
 }
 
 pub(crate) fn prime(cx: &mut App) {
     cx.background_executor()
         .spawn(async move {
-            if load().is_none() {
-                *SAVED.write().unwrap_or_else(PoisonError::into_inner) = None;
-            }
+            load_all();
         })
         .detach();
 }
@@ -231,42 +345,116 @@ fn read_bytes_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= cap).then_some(bytes)
 }
 
-pub(crate) fn refresh(cx: &mut App) -> Task<Result<Index, Problem>> {
+/// A listing that didn't answer, and whether a kept copy lists in its place.
+pub(crate) struct Missed {
+    pub origin: Origin,
+    pub problem: Problem,
+    pub saved: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Refreshed {
+    /// Every listing with an index, fetched or kept, in Settings order.
+    pub kept: Vec<Kept>,
+    pub missed: Vec<Missed>,
+    pub fetched: usize,
+    pub listings: usize,
+}
+
+pub(crate) fn refresh(cx: &mut App) -> Task<Refreshed> {
     let fetching = cx.background_executor().spawn(async move { refresh_now() });
 
     cx.spawn(async move |cx| {
-        let fetched = fetching.await;
-        if fetched.is_ok() {
+        let refreshed = fetching.await;
+        if refreshed.fetched > 0 {
             cx.update(landed).ok();
         }
 
-        fetched
+        refreshed
     })
 }
 
-pub(crate) fn refresh_now() -> Result<Index, Problem> {
-    let text = wire::fetch_index_text(&origin()?)?;
+/// Each listing is fetched on its own thread and fails on its own.
+pub(crate) fn refresh_now() -> Refreshed {
+    let origins = origins();
+    let fetched: Vec<Result<Kept, Problem>> = std::thread::scope(|scope| {
+        let running: Vec<_> = origins
+            .iter()
+            .map(|origin| scope.spawn(move || fetch_one(origin)))
+            .collect();
+
+        running
+            .into_iter()
+            .map(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err(Problem::Interrupted("the fetch stopped")))
+            })
+            .collect()
+    });
+
+    let mut refreshed = Refreshed {
+        listings: origins.len(),
+        ..Refreshed::default()
+    };
+    for (origin, fetched) in origins.into_iter().zip(fetched) {
+        match fetched {
+            Ok(kept) => {
+                refreshed.fetched += 1;
+                refreshed.kept.push(kept);
+            }
+
+            Err(problem) => {
+                log::warn!("addons: refreshing {}: {problem}", origin.host());
+
+                let saved = load_one(&origin);
+                if let Some(saved) = &saved {
+                    keep(saved);
+                }
+
+                refreshed.missed.push(Missed {
+                    origin,
+                    problem,
+                    saved: saved.is_some(),
+                });
+                refreshed.kept.extend(saved);
+            }
+        }
+    }
+
+    if refreshed.fetched > 0 {
+        edit_installs(|installs| installs.checked_at = crate::startup::updates::now());
+    }
+    note_updates();
+
+    refreshed
+}
+
+fn fetch_one(origin: &Origin) -> Result<Kept, Problem> {
+    let text = wire::fetch_index_text(origin)?;
     let index = wire::parse_index(&text).map_err(Failure::Unreadable)?;
 
     for reason in &index.dropped {
-        log::warn!("addons: index {reason}");
+        log::warn!("addons: index {}: {reason}", origin.host());
     }
 
-    write_atomic(&index_path(), text.as_bytes()).map_err(Problem::Other)?;
-    keep(&index);
-    edit_installs(|installs| installs.checked_at = crate::startup::updates::now());
-    note_updates();
-    prune_previews(&index);
+    write_atomic(&index_path(origin), text.as_bytes()).map_err(Problem::Other)?;
+    prune_previews(origin, &index);
 
-    log::info!("addons: {} packages", index.packages.len());
-    Ok(index)
+    log::info!(
+        "addons: {} packages at {}",
+        index.packages.len(),
+        origin.host()
+    );
+
+    let kept = Kept::new(origin.clone(), index);
+    keep(&kept);
+    Ok(kept)
 }
 
 pub(crate) fn moved(cx: &mut App) {
     let reading = cx.background_executor().spawn(async move {
-        if load().is_none() {
-            *SAVED.write().unwrap_or_else(PoisonError::into_inner) = None;
-        }
+        load_all();
         note_updates();
     });
 
@@ -302,11 +490,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 // ── Records and previews ──
 
-pub(crate) fn fetch_record(kind: Kind, id: &str, cx: &App) -> Task<Result<Record, Problem>> {
-    let id = id.to_string();
+pub(crate) fn fetch_record(
+    from: &str,
+    kind: Kind,
+    id: &str,
+    cx: &App,
+) -> Task<Result<Record, Problem>> {
+    let (from, id) = (from.to_string(), id.to_string());
 
     cx.background_executor().spawn(async move {
-        let record = wire::fetch_record(&origin()?, kind, &id)?;
+        let record = wire::fetch_record(&listed_origin(&from)?, kind, &id)?;
 
         // Only reached once the wire has checked the id is a slug.
         for reason in &record.dropped {
@@ -318,10 +511,10 @@ pub(crate) fn fetch_record(kind: Kind, id: &str, cx: &App) -> Task<Result<Record
 }
 
 /// The bytes are still undecoded: the caller decodes under its own pixel cap.
-pub(crate) fn preview(path: &str) -> Result<Vec<u8>, String> {
-    let origin = origin().map_err(|e| e.to_string())?;
+pub(crate) fn preview(from: &str, path: &str) -> Result<Vec<u8>, String> {
+    let origin = listed_origin(from).map_err(|e| e.to_string())?;
     let url = origin.resolve(path)?;
-    let file = origin_dir().join(PREVIEWS).join(preview_name(&url));
+    let file = origin_dir(&origin).join(PREVIEWS).join(preview_name(&url));
 
     if let Some(bytes) = read_bytes_capped(&file, wire::PREVIEW_MAX) {
         let _ = std::fs::File::options()
@@ -352,10 +545,7 @@ fn preview_name(url: &str) -> String {
 const PREVIEW_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Removes only plain files with the cache's name shape, follows no symlink, never recurses.
-fn prune_previews(index: &Index) {
-    let Ok(origin) = origin() else {
-        return;
-    };
+fn prune_previews(origin: &Origin, index: &Index) {
     let named: HashSet<String> = index
         .packages
         .iter()
@@ -364,7 +554,7 @@ fn prune_previews(index: &Index) {
         .map(|url| preview_name(&url))
         .collect();
 
-    let dir = origin_dir().join(PREVIEWS);
+    let dir = origin_dir(origin).join(PREVIEWS);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
@@ -479,29 +669,63 @@ fn record(installed: Installed) {
     edit_installs(move |installs| recorded(installs, installed));
 }
 
+/// A plugin or a renderer installs over its id's one file, so one record stands for it. A
+/// workspace from another listing is a file of its own, and keeps its own record beside the first.
 fn recorded(installs: &mut Installs, installed: Installed) {
-    installs
-        .installed
-        .retain(|record| !record.is(installed.kind, &installed.id));
+    installs.installed.retain(|record| {
+        let same = record.is(installed.kind, &installed.id)
+            && (installed.kind != Kind::Workspace
+                || record.origin == installed.origin
+                || record.file == installed.file);
+
+        !same
+    });
     installs.installed.push(installed);
 }
 
-pub(crate) fn updates() -> Vec<Summary> {
-    let Some(index) = load() else {
-        return Vec::new();
-    };
-
-    updates_in(&index, &read_installs().installed, CURRENT, &here())
+/// Each update, with the key of the listing it comes from.
+pub(crate) fn updates() -> Vec<(String, Summary)> {
+    updates_from(&kept_or_load())
 }
 
-fn here() -> String {
-    origin()
-        .map(|origin| origin_key(&origin))
-        .unwrap_or_default()
+pub(crate) fn updates_from(kept: &[Kept]) -> Vec<(String, Summary)> {
+    updates_across(&shelves(kept), &read_installs().installed, CURRENT)
 }
 
-pub(crate) fn from_here(record: &Installed) -> bool {
-    record.origin == here()
+type Shelf<'a> = (&'a str, &'a Index);
+
+fn shelves(kept: &[Kept]) -> Vec<Shelf<'_>> {
+    kept.iter()
+        .map(|kept| (kept.key.as_str(), kept.index.as_ref()))
+        .collect()
+}
+
+/// The kept indexes when every listing has one in memory, else read again from disk.
+fn kept_or_load() -> Vec<Kept> {
+    let kept = kept();
+
+    match kept.len() == origins().len() {
+        true => kept,
+        false => load_all(),
+    }
+}
+
+/// From one of the listings in Settings. One from a listing taken out gets no update offers.
+pub(crate) fn from_a_listing(record: &Installed) -> bool {
+    origins()
+        .iter()
+        .any(|origin| origin_key(origin) == record.origin)
+}
+
+/// The listing a file installed from Add-ons came from, from memory.
+pub(crate) fn installed_from(path: &Path) -> Option<String> {
+    let file = relative_in(&settings::data_dir_unmade(), path);
+
+    FROM.read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(kept, _)| *kept == file)
+        .map(|(_, origin)| origin.clone())
 }
 
 pub(crate) fn installed() -> Vec<Installed> {
@@ -639,49 +863,46 @@ pub(crate) fn workspace_mark(path: &Path) -> Option<bool> {
         .map(|(_, update)| *update)
 }
 
+/// Each installed file and the key of the listing it came from.
+static FROM: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
+
 pub(crate) fn note_updates() {
-    let index = load();
-    let from = here();
+    let kept = kept_or_load();
+    let shelves = shelves(&kept);
 
     edit_installs(|installs| {
         *MARKS.write().unwrap_or_else(PoisonError::into_inner) =
-            marks_in(&installs.installed, index.as_ref(), CURRENT, &from);
+            marks_in(&installs.installed, &shelves, CURRENT);
         *CHIP.write().unwrap_or_else(PoisonError::into_inner) =
-            chip_in(installs, index.as_ref(), CURRENT, &from);
+            chip_in(installs, &shelves, CURRENT);
+        *FROM.write().unwrap_or_else(PoisonError::into_inner) = installs
+            .installed
+            .iter()
+            .map(|record| (record.file.clone(), record.origin.clone()))
+            .collect();
     });
 }
 
-fn marks_in(
-    installed: &[Installed],
-    index: Option<&Index>,
-    current: &str,
-    from: &str,
-) -> Vec<(String, bool)> {
-    let pending: HashSet<String> = index
-        .map(|index| updates_in(index, installed, current, from))
-        .unwrap_or_default()
+fn marks_in(installed: &[Installed], shelves: &[Shelf], current: &str) -> Vec<(String, bool)> {
+    let pending: HashSet<String> = updates_across(shelves, installed, current)
         .into_iter()
-        .map(|summary| summary.key())
+        .map(|(from, summary)| entry_key(&from, &summary.key()))
         .collect();
 
     installed
         .iter()
         .filter(|record| record.kind == Kind::Workspace)
-        .map(|record| (record.file.clone(), pending.contains(&record.key())))
+        .map(|record| {
+            let key = entry_key(&record.origin, &record.key());
+            (record.file.clone(), pending.contains(&key))
+        })
         .collect()
 }
 
-fn chip_in(
-    installs: &mut Installs,
-    index: Option<&Index>,
-    current: &str,
-    from: &str,
-) -> Vec<Offered> {
-    let pending: Vec<Offered> = index
-        .map(|index| updates_in(index, &installs.installed, current, from))
-        .unwrap_or_default()
+fn chip_in(installs: &mut Installs, shelves: &[Shelf], current: &str) -> Vec<Offered> {
+    let pending: Vec<Offered> = updates_across(shelves, &installs.installed, current)
         .into_iter()
-        .map(|summary| Offered {
+        .map(|(_, summary)| Offered {
             id: summary.id,
             kind: summary.kind,
             sha256: summary.latest.sha256,
@@ -695,6 +916,22 @@ fn chip_in(
     pending
         .into_iter()
         .filter(|offered| !installs.dismissed.contains(offered))
+        .collect()
+}
+
+/// Each listing offers updates only for what was installed from it.
+fn updates_across(
+    shelves: &[Shelf],
+    installed: &[Installed],
+    current: &str,
+) -> Vec<(String, Summary)> {
+    shelves
+        .iter()
+        .flat_map(|(from, index)| {
+            updates_in(index, installed, current, from)
+                .into_iter()
+                .map(|summary| (from.to_string(), summary))
+        })
         .collect()
 }
 
@@ -795,8 +1032,14 @@ pub(crate) struct Update {
 
 const NOTES_MAX: usize = 1000;
 
-pub(crate) fn install(name: &str, cx: &mut App) -> Task<Result<Installed, Problem>> {
-    match start(name, cx) {
+/// `from` is the key of the listing to install from. Without one, the first listing in
+/// Settings that has the package.
+pub(crate) fn install(
+    name: &str,
+    from: Option<String>,
+    cx: &mut App,
+) -> Task<Result<Installed, Problem>> {
+    match start(name, from, cx) {
         Ok(answer) => cx.background_executor().spawn(async move {
             answer
                 .recv()
@@ -809,6 +1052,7 @@ pub(crate) fn install(name: &str, cx: &mut App) -> Task<Result<Installed, Proble
 
 fn start(
     name: &str,
+    from: Option<String>,
     cx: &mut App,
 ) -> Result<async_channel::Receiver<Result<Installed, Problem>>, Problem> {
     // The name may come from a link or a script: checked before it's looked up, logged or pathed.
@@ -821,8 +1065,14 @@ fn start(
         return Err(Problem::Busy(other));
     }
 
+    let from = from.or_else(|| match listed(kind, id, None) {
+        Listed::Entry(_, key) => Some(key),
+        Listed::Unlisted | Listed::NoIndex => None,
+    });
+    let key = entry_key(from.as_deref().unwrap_or_default(), &name);
+
     let progress = Arc::new(Progress::new());
-    cx.set_global(Running(Some((name.clone(), progress.clone()))));
+    cx.set_global(Running(Some((key, progress.clone()))));
 
     cx.on_app_quit({
         let progress = progress.clone();
@@ -841,7 +1091,18 @@ fn start(
             .background_executor()
             .spawn({
                 let id = id.clone();
-                async move { fetch_and_store(kind, &id, &progress) }
+                async move {
+                    let kept = kept_or_load();
+                    let fetched = fetch_and_store(&kept, kind, &id, from.as_deref(), &progress);
+                    let needs = match &fetched {
+                        Ok((installed, Stored::Workspace(bundle, _))) => {
+                            fetch_needs(&kept, bundle, &installed.origin, &progress)
+                        }
+                        _ => 0,
+                    };
+
+                    fetched.map(|(installed, stored)| (installed, stored, needs))
+                }
             })
             .await;
 
@@ -850,9 +1111,14 @@ fn start(
                 cx.set_global(Running(None));
 
                 match fetched {
-                    Ok((installed, stored)) => {
+                    Ok((installed, stored, needs)) => {
                         log::info!("addons: installed {}", installed.key());
-                        offer(stored, cx);
+
+                        // The apply card reads what's installed once, so it waits for the scan.
+                        match needs {
+                            0 => offer(stored, cx),
+                            _ => host::rescan_then(cx, move |cx| offer(stored, cx)),
+                        }
 
                         landed(cx);
                         Ok(installed)
@@ -878,20 +1144,48 @@ fn incoming_dir() -> PathBuf {
     settings::addons_dir().join(INCOMING)
 }
 
-fn fetch_and_store(
+/// The listing an install reads, and its entry. A listing that's named has to carry the package
+/// itself, so a workspace's needs never come from a listing it wasn't installed from.
+fn pick<'a>(
+    kept: &'a [Kept],
     kind: Kind,
     id: &str,
-    progress: &Progress,
-) -> Result<(Installed, Stored), Problem> {
-    let index = load().ok_or(Problem::NoIndex)?;
-    let summary = index
+    from: Option<&str>,
+) -> Result<(&'a Kept, &'a Summary), Problem> {
+    let listing = match from {
+        Some(from) => kept.iter().find(|kept| kept.key == from),
+        None => kept
+            .iter()
+            .find(|kept| kept.index.get(kind, id).is_some())
+            .or(kept.first()),
+    };
+    let listing = listing.ok_or(Problem::NoIndex)?;
+
+    let summary = listing
+        .index
         .get(kind, id)
         .ok_or_else(|| Problem::NoSuchPackage(wire::name(kind, id)))?;
+
+    Ok((listing, summary))
+}
+
+fn fetch_and_store(
+    kept: &[Kept],
+    kind: Kind,
+    id: &str,
+    from: Option<&str>,
+    progress: &Progress,
+) -> Result<(Installed, Stored), Problem> {
+    if let Some(from) = from {
+        listed_origin(from)?;
+    }
+
+    let (listing, summary) = pick(kept, kind, id, from)?;
     runs_here(&summary.latest.min_rox, CURRENT)?;
     builds_here(summary, &platform())?;
 
-    let origin = origin()?;
-    let from = origin
+    let origin = &listing.origin;
+    let source = origin
         .package(&summary.latest.file)
         .map_err(Problem::Other)?;
 
@@ -909,7 +1203,7 @@ fn fetch_and_store(
     let file = dir.join(format!("download-{n}.{ext}"));
 
     download::to_file(
-        &from,
+        &source,
         &file,
         summary.latest.bytes,
         &summary.latest.sha256,
@@ -918,14 +1212,14 @@ fn fetch_and_store(
 
     let earlier = installed()
         .into_iter()
-        .find(|record| record.is(summary.kind, &summary.id) && from_here(record));
+        .find(|record| record.is(summary.kind, &summary.id) && record.origin == listing.key);
     let into = written_over(&settings::data_dir(), summary, earlier.as_ref());
 
     let moved = earlier
         .as_ref()
         .is_some_and(|record| record.sha256 != summary.latest.sha256);
     let update = match (summary.kind, into.as_deref()) {
-        (Kind::Workspace, Some(into)) if moved => Some(update_of(summary, into)),
+        (Kind::Workspace, Some(into)) if moved => Some(update_of(origin, summary, into)),
         _ => None,
     };
 
@@ -938,7 +1232,7 @@ fn fetch_and_store(
         kind: summary.kind,
         sha256: summary.latest.sha256.clone(),
         file: relative(&path),
-        origin: origin_key(&origin),
+        origin: listing.key.clone(),
     };
     record(installed.clone());
     note_updates();
@@ -946,14 +1240,50 @@ fn fetch_and_store(
     Ok((installed, stored))
 }
 
-fn update_of(summary: &Summary, into: &Path) -> Update {
+/// A workspace's renderers and plugins go in beside it, switched off like any other install,
+/// and only from the listing the workspace came from. Each one's own switch-on card still asks
+/// first. One that fails leaves the workspace installed, and its apply card still names that
+/// package as missing.
+fn fetch_needs(kept: &[Kept], bundle: &WorkspaceBundle, from: &str, progress: &Progress) -> usize {
+    let here = host::loaded();
+    let mut fetched = 0;
+
+    for name in crate::workspaces::required(bundle) {
+        let Some((kind, id)) = wire::parse_name(&name) else {
+            continue;
+        };
+        let Some(package) = kind.package() else {
+            continue;
+        };
+
+        // One installed from a file stays as it is.
+        if here.iter().any(|folder| folder.is(package, id)) {
+            continue;
+        }
+
+        match fetch_and_store(kept, kind, id, Some(from), progress) {
+            Ok((installed, _)) => {
+                log::info!(
+                    "addons: installed {} for {:?}",
+                    installed.key(),
+                    bundle.name
+                );
+                fetched += 1;
+            }
+            Err(e) => log::warn!("addons: {:?} needs {name}: {e}", bundle.name),
+        }
+    }
+
+    fetched
+}
+
+fn update_of(origin: &Origin, summary: &Summary, into: &Path) -> Update {
     let from = roxw::read_bundle(into)
         .map(|saved| saved.meta.version)
         .unwrap_or_default();
 
-    let notes = origin()
+    let notes = wire::fetch_record(origin, summary.kind, &summary.id)
         .ok()
-        .and_then(|origin| wire::fetch_record(&origin, summary.kind, &summary.id).ok())
         .and_then(|record| record.versions.into_iter().next())
         .filter(|newest| newest.sha256 == summary.latest.sha256)
         .map(|newest| newest.notes)
@@ -1226,7 +1556,7 @@ mod tests {
             ..Installs::default()
         };
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, elsewhere),
+            chip_in(&mut installs, &[(elsewhere, &index)], CURRENT),
             vec![offered("lamp", NEW)]
         );
 
@@ -1258,7 +1588,7 @@ mod tests {
         };
 
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            chip_in(&mut installs, &[("", &index)], CURRENT),
             vec![offered("deleted", NEW)]
         );
         assert_eq!(installs.installed.len(), 2);
@@ -1347,13 +1677,13 @@ mod tests {
         };
 
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            chip_in(&mut installs, &[("", &index)], CURRENT),
             vec![offered("aurora", NEW)]
         );
 
         installs.dismissed.push(offered("aurora", NEW));
         for _ in 0..2 {
-            assert!(chip_in(&mut installs, Some(&index), CURRENT, "").is_empty());
+            assert!(chip_in(&mut installs, &[("", &index)], CURRENT).is_empty());
             assert_eq!(installs.dismissed, vec![offered("aurora", NEW)]);
         }
 
@@ -1373,7 +1703,7 @@ mod tests {
 
         let moved = index(&[("aurora", NEWER, "1.0.0"), ("lamp", NEW, "1.0.0")]);
         assert_eq!(
-            chip_in(&mut installs, Some(&moved), CURRENT, ""),
+            chip_in(&mut installs, &[("", &moved)], CURRENT),
             vec![offered("aurora", NEWER), offered("lamp", NEW)]
         );
         assert!(installs.dismissed.is_empty());
@@ -1384,7 +1714,7 @@ mod tests {
             ..Installs::default()
         };
         let current = index(&[("aurora", NEW, "1.0.0")]);
-        assert!(chip_in(&mut installs, Some(&current), CURRENT, "").is_empty());
+        assert!(chip_in(&mut installs, &[("", &current)], CURRENT).is_empty());
         assert!(installs.dismissed.is_empty());
     }
 
@@ -1535,7 +1865,7 @@ mod tests {
             sha256: NEW.into(),
         };
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            chip_in(&mut installs, &[("", &index)], CURRENT),
             std::slice::from_ref(&offer)
         );
         installs.dismissed.push(Offered {
@@ -1543,7 +1873,7 @@ mod tests {
             ..offer.clone()
         });
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            chip_in(&mut installs, &[("", &index)], CURRENT),
             [offer],
             "dismissing the renderer's id doesn't dismiss the workspace's update"
         );
@@ -1608,7 +1938,7 @@ mod tests {
         let installed = [installed("moved", OLD), installed("same", OLD), hello];
 
         assert_eq!(
-            marks_in(&installed, Some(&index), CURRENT, ""),
+            marks_in(&installed, &[("", &index)], CURRENT),
             vec![
                 ("workspaces/moved.roxw".to_string(), true),
                 ("workspaces/same.roxw".to_string(), false),
@@ -1616,7 +1946,7 @@ mod tests {
         );
 
         assert_eq!(
-            marks_in(&installed, None, CURRENT, ""),
+            marks_in(&installed, &[], CURRENT),
             vec![
                 ("workspaces/moved.roxw".to_string(), false),
                 ("workspaces/same.roxw".to_string(), false),
@@ -1644,7 +1974,7 @@ mod tests {
             vec!["look"]
         );
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            chip_in(&mut installs, &[("", &index)], CURRENT),
             vec![offered("look", NEW)]
         );
         assert!(installs.dismissed.is_empty());
@@ -1710,13 +2040,22 @@ mod tests {
     }
 
     #[test]
-    fn an_address_moves_only_when_it_differs() {
-        let address = RwLock::new(String::new());
+    fn the_listings_move_only_when_they_differ() {
+        let addresses = RwLock::new(Vec::new());
+        let list =
+            |items: &[&str]| -> Vec<String> { items.iter().map(|s| s.to_string()).collect() };
 
-        assert!(!swap_address(&address, ""));
-        assert!(swap_address(&address, "https://example.org"));
-        assert!(!swap_address(&address, "https://example.org"));
-        assert!(swap_address(&address, ""));
+        assert!(!swap_addresses(&addresses, &[]));
+        assert!(swap_addresses(&addresses, &list(&["https://example.org"])));
+        assert!(!swap_addresses(
+            &addresses,
+            &list(&[" https://example.org "])
+        ));
+        assert!(swap_addresses(
+            &addresses,
+            &list(&["https://example.org", ORIGIN])
+        ));
+        assert!(swap_addresses(&addresses, &[]));
     }
 
     #[test]
@@ -1797,6 +2136,206 @@ mod tests {
         assert_eq!(
             neither.sandboxed(),
             rox_plugins::sandbox::PLUGINS_SANDBOXED_BY_DEFAULT
+        );
+    }
+
+    const ELSEWHERE_ORIGIN: &str = "https://addons.example";
+
+    fn shelf(origin: &str, packages: Vec<Summary>) -> Kept {
+        Kept::new(
+            Origin::new(origin).unwrap(),
+            Index {
+                packages,
+                ..Index::default()
+            },
+        )
+    }
+
+    #[test]
+    fn rox_s_own_address_typed_back_in_is_rox_s_own() {
+        let typed = origins_for(&["https://Addons.Rox.Music/".to_string()]);
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0].as_str(), ORIGIN);
+        assert_eq!(origin_key(&typed[0]), "");
+        assert!(is_own(" https://addons.rox.music/ "));
+        assert!(!is_own(ELSEWHERE_ORIGIN));
+
+        let both = origins_for(&[
+            ELSEWHERE_ORIGIN.to_string(),
+            "https://addons.rox.music/".to_string(),
+            ORIGIN.to_string(),
+            "http://addons.example".to_string(),
+        ]);
+        let order: Vec<&str> = both.iter().map(Origin::as_str).collect();
+        assert_eq!(order, [ELSEWHERE_ORIGIN, ORIGIN]);
+    }
+
+    #[test]
+    fn no_listings_list_nothing_and_install_nothing() {
+        assert!(origins_for(&[]).is_empty());
+        assert!(matches!(
+            listed_in(false, &[], Kind::Renderer, "bars", None),
+            Listed::Unlisted
+        ));
+        assert!(matches!(
+            listed_in(true, &[], Kind::Renderer, "bars", None),
+            Listed::NoIndex
+        ));
+        assert!(matches!(
+            pick(&[], Kind::Renderer, "bars", None),
+            Err(Problem::NoIndex)
+        ));
+        assert!(updates_across(&[], &[installed("look", OLD)], CURRENT).is_empty());
+    }
+
+    #[test]
+    fn two_listings_carrying_one_package_each_offer_their_own() {
+        let own = shelf(ORIGIN, vec![package("bars", "renderer", OLD)]);
+        let other = shelf(ELSEWHERE_ORIGIN, vec![package("bars", "renderer", NEW)]);
+        let kept = [own, other];
+
+        let from = |listed: Listed| match listed {
+            Listed::Entry(summary, key) => (key, summary.latest.sha256),
+            _ => panic!("not listed"),
+        };
+        assert_eq!(
+            from(listed_in(true, &kept, Kind::Renderer, "bars", None)),
+            (String::new(), OLD.to_string())
+        );
+        assert_eq!(
+            from(listed_in(
+                true,
+                &kept,
+                Kind::Renderer,
+                "bars",
+                Some(ELSEWHERE_ORIGIN)
+            )),
+            (ELSEWHERE_ORIGIN.to_string(), NEW.to_string())
+        );
+        assert_eq!(
+            from(listed_in(
+                true,
+                &kept,
+                Kind::Renderer,
+                "bars",
+                Some("https://gone.example")
+            ))
+            .0,
+            "",
+            "a listing taken out of Settings falls back to the first in order"
+        );
+
+        assert_eq!(entry_key("", "renderer/bars"), "renderer/bars");
+        assert_eq!(
+            entry_key(ELSEWHERE_ORIGIN, "renderer/bars"),
+            "renderer/bars@https://addons.example"
+        );
+    }
+
+    #[test]
+    fn an_update_comes_only_from_the_listing_an_install_came_from() {
+        let own = index(&[("look", NEW, "1.0.0"), ("lamp", NEW, "1.0.0")]);
+        let other = index(&[("look", NEWER, "1.0.0"), ("lamp", NEWER, "1.0.0")]);
+        let shelves: [Shelf; 2] = [("", &own), (ELSEWHERE_ORIGIN, &other)];
+        let records = [
+            installed("look", OLD),
+            Installed {
+                origin: ELSEWHERE_ORIGIN.to_string(),
+                ..installed("lamp", OLD)
+            },
+            Installed {
+                origin: "https://removed.example".to_string(),
+                ..installed("gone", OLD)
+            },
+        ];
+
+        let offered: Vec<(String, String, String)> = updates_across(&shelves, &records, CURRENT)
+            .into_iter()
+            .map(|(from, summary)| (from, summary.id, summary.latest.sha256))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("".to_string(), "look".to_string(), NEW.to_string()),
+                (
+                    ELSEWHERE_ORIGIN.to_string(),
+                    "lamp".to_string(),
+                    NEWER.to_string()
+                ),
+            ]
+        );
+
+        let marks = marks_in(&records, &shelves, CURRENT);
+        assert_eq!(
+            marks,
+            [
+                ("workspaces/look.roxw".to_string(), true),
+                ("workspaces/lamp.roxw".to_string(), true),
+                ("workspaces/gone.roxw".to_string(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_workspace_from_another_listing_keeps_its_own_record() {
+        let mut installs = Installs::default();
+        let other = Installed {
+            origin: ELSEWHERE_ORIGIN.to_string(),
+            file: "workspaces/look (2).roxw".to_string(),
+            ..installed("look", NEW)
+        };
+
+        recorded(&mut installs, installed("look", OLD));
+        recorded(&mut installs, other.clone());
+        assert_eq!(installs.installed, [installed("look", OLD), other.clone()]);
+
+        let again = Installed {
+            sha256: NEWER.to_string(),
+            ..other
+        };
+        recorded(&mut installs, again.clone());
+        assert_eq!(installs.installed, [installed("look", OLD), again]);
+
+        let renderer = |origin: &str| Installed {
+            origin: origin.to_string(),
+            ..record("bars", Kind::Renderer, "renderers/bars.roxr")
+        };
+        let mut installs = Installs::default();
+        recorded(&mut installs, renderer(""));
+        recorded(&mut installs, renderer(ELSEWHERE_ORIGIN));
+        assert_eq!(installs.installed, [renderer(ELSEWHERE_ORIGIN)]);
+    }
+
+    #[test]
+    fn a_workspaces_needs_come_from_the_listing_it_came_from() {
+        let kept = [
+            shelf(
+                ORIGIN,
+                vec![
+                    package("bars", "renderer", OLD),
+                    package("tones", "plugin", OLD),
+                ],
+            ),
+            shelf(ELSEWHERE_ORIGIN, vec![package("bars", "renderer", NEW)]),
+        ];
+
+        let (listing, summary) =
+            pick(&kept, Kind::Renderer, "bars", Some(ELSEWHERE_ORIGIN)).unwrap();
+        assert_eq!(listing.key, ELSEWHERE_ORIGIN);
+        assert_eq!(summary.latest.sha256, NEW);
+
+        let missing = pick(&kept, Kind::Plugin, "tones", Some(ELSEWHERE_ORIGIN));
+        assert!(
+            matches!(missing, Err(Problem::NoSuchPackage(_))),
+            "rox's own listing has it, and still isn't asked"
+        );
+
+        let (listing, _) = pick(&kept, Kind::Plugin, "tones", None).unwrap();
+        assert_eq!(listing.key, "");
+        let (listing, summary) = pick(&kept, Kind::Renderer, "bars", None).unwrap();
+        assert_eq!(
+            (listing.key.as_str(), summary.latest.sha256.as_str()),
+            ("", OLD)
         );
     }
 }

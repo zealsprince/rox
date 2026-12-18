@@ -1,120 +1,194 @@
-use gpui::Focusable as _;
 use rox_net::sources::addons::Origin;
 
 use super::*;
 
-pub(super) struct AddonsAddress {
-    pub(super) input: Entity<InputState>,
+const ADDONS_KEYWORDS: &[&str] = &[
+    "addons", "add-ons", "address", "origin", "host", "server", "listing",
+];
+
+pub(super) struct AddonsListings {
+    input: Entity<InputState>,
+    listings: Vec<String>,
     refused: bool,
-    /// Typed into since the last commit. Only then does a commit write, so closing the window
-    /// can't put the field's old text back over a hand edit to the file.
-    touched: bool,
     _change: Subscription,
 }
 
-impl AddonsAddress {
+impl AddonsListings {
     pub(super) fn new(
-        value: &str,
+        listings: &[String],
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
-    ) -> AddonsAddress {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(crate::addons::ORIGIN)
-                .default_value(value.to_string())
-        });
+    ) -> AddonsListings {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://addons.example.org"));
 
         let _change = cx.subscribe_in(
             &input,
             window,
-            |this: &mut SettingsWindow, input, event: &InputEvent, _, cx| match event {
+            |this: &mut SettingsWindow, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    let address = &mut this.addons_address;
-                    address.refused = !address_reads(&text);
-                    address.touched |= text.trim() != Settings::load().addons_origin;
+                    this.addons_listings.refused = !address_reads(&text);
                     cx.notify();
                 }
 
-                InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    this.commit_addons_address(cx);
-                    this.field_left(cx);
-                }
+                InputEvent::PressEnter { .. } => this.add_addons_listing(window, cx),
 
                 _ => {}
             },
         );
 
-        AddonsAddress {
+        AddonsListings {
             input,
-            refused: !address_reads(value),
-            touched: false,
+            listings: listings.to_vec(),
+            refused: false,
             _change,
         }
     }
 
-    /// Untouched and unfocused, the field takes the file's address.
-    pub(super) fn follow_file(&self, saved: &Settings, window: &mut Window, cx: &mut App) {
-        let state = self.input.read(cx);
-        let focused = state.focus_handle(cx).is_focused(window);
-        if self.touched || focused || state.value().trim() == saved.addons_origin {
-            return;
+    pub(super) fn follow_file(&mut self, saved: &Settings) {
+        if self.listings != saved.addons_listings {
+            self.listings = saved.addons_listings.clone();
         }
-
-        let value = saved.addons_origin.clone();
-        self.input
-            .update(cx, |input, cx| input.set_value(value, window, cx));
     }
 }
 
+/// Empty isn't refused: there's nothing to add yet.
 fn address_reads(text: &str) -> bool {
     text.trim().is_empty() || Origin::user(text).is_ok()
 }
 
 impl SettingsWindow {
-    pub(super) fn commit_addons_address(&mut self, cx: &mut App) {
+    fn add_addons_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self
-            .addons_address
+            .addons_listings
             .input
             .read(cx)
             .value()
             .trim()
             .to_string();
-        if !self.addons_address.touched || !address_reads(&text) {
+        if text.is_empty() {
             return;
         }
-        self.addons_address.touched = false;
 
-        let saved = match text.is_empty() {
-            true => String::new(),
-            false => Origin::user(&text)
-                .map(|origin| origin.as_str().to_string())
-                .unwrap_or_default(),
+        let Ok(origin) = Origin::user(&text) else {
+            self.addons_listings.refused = true;
+            cx.notify();
+            return;
         };
-        if Settings::load().addons_origin == saved {
-            return;
+
+        let address = origin.as_str().to_string();
+        let listed =
+            self.addons_listings.listings.iter().any(|kept| {
+                crate::addons::plain_address(kept).as_deref() == Some(address.as_str())
+            });
+        if !listed {
+            self.addons_listings.listings.push(address);
+            self.save_addons_listings(cx);
         }
 
-        crate::addons::readdress(&saved, cx);
-        Settings::update(move |s| s.addons_origin = saved);
+        self.addons_listings.refused = false;
+        self.addons_listings
+            .input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
     }
 
-    fn addons_address_field(&self) -> AnyElement {
+    fn remove_addons_listing(&mut self, address: &str, cx: &mut Context<Self>) {
+        self.addons_listings.listings.retain(|kept| kept != address);
+        self.save_addons_listings(cx);
+        cx.notify();
+    }
+
+    /// Moves Add-ons at once, as settings.json does when it's edited by hand.
+    fn save_addons_listings(&self, cx: &mut App) {
+        let listings = self.addons_listings.listings.clone();
+
+        crate::addons::readdress(&listings, cx);
+        Settings::update(move |s| s.addons_listings = listings);
+    }
+
+    fn addons_listing_row(&self, address: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let reads = crate::addons::plain_address(address).is_some();
+        let own = (crate::addons::is_own(address))
+            .then(|| rox_i18n::t!("settings-application-addons-own"));
+
+        let remove = icon_button(icons::CLOSE, false, {
+            let address = address.to_string();
+            cx.listener(move |this, _, _, cx| this.remove_addons_listing(&address, cx))
+        });
+
+        div()
+            .id(ElementId::Name(format!("addons-listing:{address}").into()))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_MD)
+            .py(tokens::SPACE_XS)
+            .border_b_1()
+            .border_color(palette::border())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(tokens::SPACE_SM)
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(address.to_string()))
+                            .children(own.map(|own| {
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(palette::text_muted())
+                                    .child(own)
+                            })),
+                    )
+                    .when(!reads, |d| d.child(refused_line())),
+            )
+            .child(action_cell(remove))
+    }
+
+    fn addons_listings_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let listings = &self.addons_listings;
+
+        let mut table = div().flex().flex_col();
+        if listings.listings.is_empty() {
+            table = table.child(
+                div()
+                    .py(tokens::SPACE_XS)
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("settings-application-addons-none")),
+            );
+        }
+        for address in &listings.listings {
+            table = table.child(self.addons_listing_row(address, cx));
+        }
+
+        let add = div()
+            .flex()
+            .flex_row()
+            .gap(tokens::SPACE_SM)
+            .child(div().flex_1().min_w_0().child(Input::new(&listings.input)))
+            .child(small_button(
+                rox_i18n::t!("settings-common-add"),
+                icons::PLUS,
+                false,
+                cx.listener(|this, _, window, cx| this.add_addons_listing(window, cx)),
+            ));
+
         div()
             .flex()
             .flex_col()
-            .items_end()
-            .gap(tokens::SPACE_XS)
-            .child(Input::new(&self.addons_address.input).w(px(280.)))
-            .when(self.addons_address.refused, |d| {
-                d.child(
-                    div()
-                        .max_w(px(440.))
-                        .text_xs()
-                        .text_color(palette::tone_bad())
-                        .child(rox_i18n::t!("settings-application-addons-address-refused")),
-                )
-            })
+            .gap(tokens::SPACE_SM)
+            .child(table)
+            .child(add)
+            .when(listings.refused, |d| d.child(refused_line()))
             .into_any_element()
     }
 
@@ -276,10 +350,10 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-application-section-addons"),
                 None,
                 |rows| {
-                    rows.keyed(
-                        "settings-application-addons-address",
-                        &["addons", "add-ons", "address", "origin", "host", "server"],
-                        self.addons_address_field(),
+                    rows.block(
+                        "settings-application-addons-listings",
+                        ADDONS_KEYWORDS,
+                        self.addons_listings_field(cx),
                     )
                 },
             ))
@@ -572,6 +646,14 @@ impl SettingsWindow {
         })
         .detach();
     }
+}
+
+fn refused_line() -> Div {
+    div()
+        .max_w(px(440.))
+        .text_xs()
+        .text_color(palette::tone_bad())
+        .child(rox_i18n::t!("settings-application-addons-address-refused"))
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {

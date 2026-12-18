@@ -717,6 +717,11 @@ fn live_moved() -> bool {
 }
 
 pub fn rescan(cx: &mut App) {
+    rescan_then(cx, |_| {});
+}
+
+/// `then` runs once the new list is in, so it reads what was just installed.
+pub fn rescan_then(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
@@ -734,13 +739,15 @@ pub fn rescan(cx: &mut App) {
             _ => false,
         };
 
-        if moved {
-            cx.update(|cx| {
+        cx.update(|cx| {
+            if moved {
                 apply(cx);
                 cx.refresh_windows();
-            })
-            .ok();
-        }
+            }
+
+            then(cx);
+        })
+        .ok();
     })
     .detach();
 }

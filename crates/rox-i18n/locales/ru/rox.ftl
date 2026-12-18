@@ -6132,7 +6132,6 @@ canvas-ease-ms = { $ms } мс
 
 addons-tab-renderers = Рендереры
 addons-kind-renderer = Рендерер
-addons-elsewhere = Дополнения на { $host }, заданы в настройках
 addons-install-failed-from = Не удалось установить с { $host }: { $reason }
 addons-installed-from-file = Установлено из файла
 addons-why-not-a-package = загруженный файл не является пакетом, который rox может прочитать
@@ -6163,6 +6162,7 @@ addons-hidden = { $count ->
    *[other] Фильтры скрывают { $count } пакета
 }
 addons-rows-tip = Просторные или компактные строки
+addons-website-tip = Открыть сайт дополнений с инструкцией, как добавить свои
 addons-no-build-why = Нет сборки для { $platform }. Работает на { $platforms }.
 addons-no-build-none = Нет сборки для { $platform }.
 addons-update-wider-mark = Просит больше
@@ -6170,6 +6170,10 @@ addons-update-wider = Это обновление просит больше, ч�
 addons-wider-hosts = Больше хостов, чем у вашей версии
 addons-update-changed = Это обновление меняет то, как он работает, но не получает доступа ни к чему новому. Ваша версия: { $was }
 addons-update-uncompared = rox не может определить, требует ли это обновление больше, чем ваша версия.
+addons-no-listings = В настройках не задано ни одного списка дополнений. В списке только то, что есть на этом компьютере.
+addons-unreached-saved = Не удалось связаться с { $host }. Его пакеты взяты из последнего сохранённого списка.
+addons-unreached-missing = Не удалось связаться с { $host }. Его пакетов нет в списке.
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] Рендерер { $name } не установлен
    *[plugin] Плагин { $name } не установлен
@@ -6204,8 +6208,10 @@ settings-plugins-renderer-last-words = Последний вывод
 settings-plugins-card-ask-programs = Программы, которые он запускает, вне системных папок
 settings-plugins-card-programs-moved = Программа, которую он запускает, находится по другому пути, чем при последнем включении.
 settings-application-section-addons = Дополнения
-settings-application-addons-address = Адрес дополнений
-    .description = Откуда читают окно дополнений и его проверка обновлений. Оставьте пустым для собственного адреса rox. Установленное с одного адреса получает обновления только с него
+settings-application-addons-listings = Списки дополнений
+    .description = Откуда читают окно дополнений и его проверка обновлений. Окно показывает их все вместе. Установленное из одного списка получает обновления только из него
+settings-application-addons-own = собственный список rox
+settings-application-addons-none = Списков нет. В дополнениях только то, что есть на этом компьютере.
 settings-application-addons-address-refused = Адрес https только с хостом, например https://addons.example.org
 track-info-scrobbles-need-account = Счётчики скробблов появятся, когда в «Настройки > { $page }» будет подключён аккаунт Last.fm
 track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»

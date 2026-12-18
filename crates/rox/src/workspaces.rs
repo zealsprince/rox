@@ -432,8 +432,11 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
     ))
 }
 
-fn needs_of(bundle: &WorkspaceBundle) -> Vec<crate::needs::Need> {
-    crate::needs::needs(&required(bundle))
+/// One installed from an add-ons listing names a missing package from that listing first.
+fn needs_of(file: &Path, bundle: &WorkspaceBundle) -> Vec<crate::needs::Need> {
+    let from = crate::addons::installed_from(file);
+
+    crate::needs::needs(&required(bundle), from.as_deref())
 }
 
 /// Read from the layouts again, so a saved list naming no kind can't hide what the look uses.
@@ -487,7 +490,8 @@ impl ApplyCard {
                 rox_i18n::t!("workspace-byline-version", version = meta.version.trim()).to_string(),
             );
         }
-        let needs = needs_of(bundle);
+        let file = file_of_in(dir, &bundle.name);
+        let needs = needs_of(&file, bundle);
 
         ApplyCard {
             name: bundle.name.clone(),
@@ -501,7 +505,7 @@ impl ApplyCard {
             heavy: heavy_line(bundle),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::heaviest(bundle)),
             previews: crate::previews::Set::of_workspace(dir, &bundle.name),
-            icons: icon_pairs(&file_of_in(dir, &bundle.name), bundle),
+            icons: icon_pairs(&file, bundle),
         }
     }
 
@@ -1887,8 +1891,8 @@ fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
         applied.push("saved_orders");
     }
 
-    if crate::addons::readdress(&edited.addons_origin, cx) {
-        applied.push("addons_origin");
+    if crate::addons::readdress(&edited.addons_listings, cx) {
+        applied.push("addons_listings");
     }
 
     if crate::embeddings::set_analysis(edited.acoustic_analysis, cx) {

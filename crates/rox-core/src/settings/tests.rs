@@ -57,6 +57,43 @@ fn rating_style_saves_by_name_and_an_older_file_reads_as_it_did() {
 }
 
 #[test]
+fn an_older_addons_address_becomes_the_only_listing() {
+    let read = |json: serde_json::Value| -> Settings {
+        let mut settings: Settings = serde_json::from_value(json).unwrap();
+        settings.fold_legacy_addons();
+        settings
+    };
+
+    let moved = read(serde_json::json!({ "addons_origin": "https://addons.example" }));
+    assert_eq!(moved.addons_listings, ["https://addons.example"]);
+
+    for own in [
+        serde_json::json!({ "addons_origin": "" }),
+        serde_json::json!({ "addons_origin": "  " }),
+        serde_json::json!({}),
+    ] {
+        assert_eq!(read(own).addons_listings, [ADDONS_ORIGIN]);
+    }
+
+    let saved = serde_json::to_value(&moved).unwrap();
+    assert!(saved.get("addons_origin").is_none());
+    assert_eq!(
+        saved["addons_listings"],
+        serde_json::json!(["https://addons.example"])
+    );
+
+    let none = read(serde_json::json!({ "addons_listings": [] }));
+    assert!(none.addons_listings.is_empty());
+    assert_eq!(
+        serde_json::to_value(&none).unwrap()["addons_listings"],
+        serde_json::json!([])
+    );
+
+    let edited = Settings::from_edit(r#"{ "addons_origin": "https://addons.example" }"#).unwrap();
+    assert_eq!(edited.addons_listings, ["https://addons.example"]);
+}
+
+#[test]
 fn nothing_from_a_link_on_is_a_flag() {
     let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
 

@@ -555,7 +555,7 @@ fn main() {
         set_plugin_favourites(settings.plugin_favourites, cx);
         set_unknown_plugin(settings.unknown_plugin.clone());
         rox_plugins::search::set_extra_dirs(split_folders(&settings.program_folders));
-        addons::set_address(&settings.addons_origin);
+        addons::set_addresses(&settings.addons_listings);
         addons::prime(cx);
         rox_plugins::env::announce();
         set_acoustic_analysis(settings.acoustic_analysis, cx);

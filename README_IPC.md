@@ -92,7 +92,7 @@ did without a second round trip.
 | `debug.canvas_clock`                                       | `{"seconds": n}` or `{"seconds": null}`       | debug builds only: null; holds every canvas's clock at that many seconds, its time routes and the time its shader items see, or lets it run; a Shader panel keeps its own clock |
 | `debug.entities`                                           |                                               | `{"total": n, "by_type": [[name, count], ..]}`, live gpui entity counts  |
 | `debug.frames`                                             | `{"ms": 100..20000?, "window": id?}`          | after the span: `{"window", "frames", "span_ms", "mean_ms", "worst_ms"}`, what that workspace window drew |
-| `debug.addons`                                             | `{"refresh": true}`, `{"install": ".."}`, `{"updates": true}`, `{"chip": true}` or `{"cancel": true}` | debug builds only: `{"packages": [..], "dropped": [..]}`, `{"id", "kind", "sha256", "file"}`, `{"updates": [{"id", "sha256"}]}`, `{"chip": n}` or `{"cancelled": id}` |
+| `debug.addons`                                             | `{"refresh": true}`, `{"install": ".."}`, `{"updates": true}`, `{"chip": true}` or `{"cancel": true}` | debug builds only: `{"packages": [..], "dropped": [..], "missed": [..]}`, `{"id", "kind", "sha256", "file"}`, `{"updates": [{"id", "sha256"}]}`, `{"chip": n}` or `{"cancelled": id}` |
 | `debug.device_lost`                                        |                                               | debug builds only: `{"faulted": true}`; raises the output's device-lost flag, as an unplug does |
 | `debug.milkdrop`                                           | `{"op"?: "status"/"load"/"lock"/"rescan"/"next"/"prev"/"frame", "path"?, "on"?, "window": id?}` | debug builds only: the front workspace's Milkdrop panel state; `frame` answers `{"width", "height", "seq", "mime", "data_base64"}` |
 | `debug.reload_plays`                                       |                                               | debug builds only: null; the library rereads its play counts from the listens |
@@ -285,9 +285,12 @@ time the main thread never waits on doesn't show. A window with nothing moving
 draws no frames, so give it something to animate first. One timing runs at a time.
 
 `debug.addons` drives the Add-ons client, and exists in debug builds only: a release
-build has neither the method nor the origin override below. `refresh` fetches the
-index and answers its packages, with a reason for every entry it refused under
-`dropped`. `install` takes a package id from the cached index, downloads and verifies
+build has neither the method nor the origin override below. `refresh` fetches each
+listing's index and answers the packages of every listing that answered, each with its
+`listing` host, a reason for every entry it refused under `dropped`, and the hosts that
+didn't answer under `missed`. When none answers, it fails with the first one's reason.
+`install` takes a package id from the cached index of the first listing in Settings
+that has it, downloads and verifies
 the file, then hands it to the same import or install that file takes from disk, and
 answers the record it kept once the file is stored. It applies and switches on
 nothing: the apply confirm or the Plugins page follows in the front window, as it
@@ -300,8 +303,8 @@ was deleted by hand. `chip` answers how many of those the
 menubar's updates chip shows (the ones not dismissed), and `cancel` stops the install
 in flight. A `refresh` lands the way the launch check's does: an open Add-ons window
 reloads and the chip follows the new index. A debug build started with
-`ROX_ADDONS_ORIGIN=http://127.0.0.1:<port>` reads Add-ons from a local static
-server instead of the compiled-in `https://addons.rox.music`.
+`ROX_ADDONS_ORIGIN=http://127.0.0.1:<port>` reads Add-ons from that local static
+server alone, in place of every listing in Settings.
 
 `subscribe` enrols the connection in pushed frames. They arrive on the same
 connection as `event.track`, `event.playback`, and `event.queue` objects with a

@@ -537,16 +537,15 @@ fn check_addons(settings: &Settings, cx: &mut gpui::App) {
 
     let check = cx.background_executor().spawn(async move {
         let (installed, checked_at) = crate::addons::on_record();
-        let refreshed = addons_check_due(first_run, switch, installed, checked_at, now())
-            && crate::addons::refresh_now()
-                .inspect_err(|e| log::warn!("addons check: {e}"))
-                .is_ok();
 
-        if !refreshed {
-            crate::addons::note_updates();
+        // A refresh notes the updates whether or not each listing answers.
+        match addons_check_due(first_run, switch, installed, checked_at, now()) {
+            true => crate::addons::refresh_now().fetched > 0,
+            false => {
+                crate::addons::note_updates();
+                false
+            }
         }
-
-        refreshed
     });
 
     cx.spawn(async move |cx| {

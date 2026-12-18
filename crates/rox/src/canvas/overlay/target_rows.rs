@@ -524,7 +524,7 @@ fn target_status(
                 }
                 target::Fix::Addons => {
                     if let Some(renderer) = target::renderer_id(&owner) {
-                        crate::addons_window::open_package(renderer, cx);
+                        crate::addons_window::open_renderer(renderer, cx);
                     }
                 }
             },

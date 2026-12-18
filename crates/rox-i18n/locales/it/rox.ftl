@@ -6105,7 +6105,6 @@ canvas-ease-ms = { $ms } ms
 
 addons-tab-renderers = Renderer
 addons-kind-renderer = Renderer
-addons-elsewhere = I componenti aggiuntivi su { $host }, scelti nelle impostazioni
 addons-install-failed-from = Impossibile installare da { $host }: { $reason }
 addons-installed-from-file = Installato da un file
 addons-why-not-a-package = il download non è un pacchetto che rox sa leggere
@@ -6134,6 +6133,7 @@ addons-hidden = { $count ->
    *[other] I filtri ne nascondono { $count }
 }
 addons-rows-tip = Righe ampie o compatte
+addons-website-tip = Apri il sito dei componenti aggiuntivi, con i passaggi per aggiungere i tuoi
 addons-no-build-why = Nessuna versione per { $platform }. Funziona su { $platforms }.
 addons-no-build-none = Nessuna versione per { $platform }.
 addons-update-wider-mark = Chiede di più
@@ -6141,6 +6141,10 @@ addons-update-wider = Questo aggiornamento chiede più della versione che hai:
 addons-wider-hosts = Più host della versione che hai
 addons-update-changed = Questo aggiornamento cambia come gira. Non chiede niente di nuovo. La versione che hai: { $was }
 addons-update-uncompared = rox non può sapere se questo aggiornamento chiede più della versione che hai.
+addons-no-listings = Nelle impostazioni non c'è nessun elenco di componenti aggiuntivi. L'elenco mostra solo ciò che c'è su questo computer.
+addons-unreached-saved = Impossibile raggiungere { $host }. I suoi pacchetti vengono dall'ultimo elenco salvato.
+addons-unreached-missing = Impossibile raggiungere { $host }. I suoi pacchetti non sono elencati.
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] Il renderer { $name } non è installato
    *[plugin] Il plugin { $name } non è installato
@@ -6173,8 +6177,10 @@ settings-plugins-renderer-last-words = L'ultima cosa che ha scritto
 settings-plugins-card-ask-programs = I programmi che esegue, fuori dalle cartelle di sistema
 settings-plugins-card-programs-moved = Un programma che esegue si trova in un percorso diverso da quando l'hai attivato l'ultima volta.
 settings-application-section-addons = Componenti aggiuntivi
-settings-application-addons-address = Indirizzo dei componenti aggiuntivi
-    .description = Da dove leggono la finestra dei componenti aggiuntivi e il suo controllo degli aggiornamenti. Lascialo vuoto per l'indirizzo di rox. Ciò che hai installato da un indirizzo riceve aggiornamenti solo da quello
+settings-application-addons-listings = Elenchi dei componenti aggiuntivi
+    .description = Da dove leggono la finestra dei componenti aggiuntivi e il suo controllo degli aggiornamenti. La finestra li mostra tutti insieme. Ciò che hai installato da un elenco riceve aggiornamenti solo da quello
+settings-application-addons-own = quello di rox
+settings-application-addons-none = Nessun elenco. I componenti aggiuntivi mostrano solo ciò che c'è su questo computer.
 settings-application-addons-address-refused = Un indirizzo https con solo un host, come https://addons.example.org
 track-info-scrobbles-need-account = I conteggi degli scrobble compaiono dopo aver collegato un account Last.fm in Impostazioni > { $page }
 track-info-scrobbles-need-lookups = I conteggi degli scrobble richiedono Last.fm attivo in Impostazioni > { $page }

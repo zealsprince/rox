@@ -10,7 +10,8 @@ use crate::addons::{self, Listed};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    Addons(String),
+    /// The `<kind>/<id>`, and the key of the listing whose entry named it.
+    Addons(String, Option<String>),
     SwitchOn(Kind, String),
     Page(&'static str),
 }
@@ -49,7 +50,9 @@ fn listing(kind: Kind) -> Listing {
     }
 }
 
-pub(crate) fn need(kind: Kind, id: &str) -> Option<Need> {
+/// `from` is the key of the listing the package asking came from, which names a missing one
+/// first.
+pub(crate) fn need(kind: Kind, id: &str, from: Option<&str>) -> Option<Need> {
     let installed = host::loaded()
         .into_iter()
         .find(|folder| folder.is(kind, id));
@@ -76,7 +79,7 @@ pub(crate) fn need(kind: Kind, id: &str) -> Option<Need> {
         .and_then(|folder| folder.manifest.as_ref())
         .map(|manifest| manifest.name.clone());
     let listed = match here {
-        Here::Missing => addons::listed(listing(kind), id),
+        Here::Missing => addons::listed(listing(kind), id, from),
         _ => Listed::NoIndex,
     };
 
@@ -106,14 +109,14 @@ fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) 
     let (words, act) = match here {
         Here::Ready => return None,
         Here::Missing => match listed {
-            Listed::Entry(summary) => (
+            Listed::Entry(summary, from) => (
                 not_installed("need-missing", kind, id, Some(&summary.name)),
-                Some(Act::Addons(summary.key())),
+                Some(Act::Addons(summary.key(), Some(from))),
             ),
             Listed::Unlisted => (not_installed("need-unlisted", kind, id, None), None),
             Listed::NoIndex => (
                 not_installed("need-unknown", kind, id, None),
-                Some(Act::Addons(written.clone())),
+                Some(Act::Addons(written.clone(), None)),
             ),
         },
         Here::Off => (local("need-off"), Some(Act::SwitchOn(kind, id.to_string()))),
@@ -141,7 +144,7 @@ fn not_installed(key: &str, kind: Kind, id: &str, name: Option<&str>) -> SharedS
 }
 
 pub(crate) fn missing(id: &str) -> Need {
-    let listed = addons::listed(Listing::Renderer, id);
+    let listed = addons::listed(Listing::Renderer, id, None);
     let need = worded(Kind::Renderer, id, Here::Missing, None, listed);
 
     need.unwrap_or_else(|| Need {
@@ -153,12 +156,12 @@ pub(crate) fn missing(id: &str) -> Need {
 
 const NAME_MAX: usize = 80;
 
-pub(crate) fn needs(requires: &[String]) -> Vec<Need> {
+pub(crate) fn needs(requires: &[String], from: Option<&str>) -> Vec<Need> {
     requires
         .iter()
         .filter_map(|name| rox_plugins::kind::parse_name(name))
         .filter(|(_, id)| wire::is_slug(id))
-        .filter_map(|(kind, id)| need(kind, id))
+        .filter_map(|(kind, id)| need(kind, id, from))
         .collect()
 }
 
@@ -167,7 +170,7 @@ impl Act {
         use rox_design::assets::icons;
 
         match self {
-            Act::Addons(_) => (rox_i18n::t!("need-find"), icons::DOWNLOAD),
+            Act::Addons(..) => (rox_i18n::t!("need-find"), icons::DOWNLOAD),
             Act::SwitchOn(..) => (rox_i18n::t!("canvas-target-switch-on"), icons::POWER),
             Act::Page(page) if *page == PLUGINS_PAGE => {
                 (rox_i18n::t!("need-open-plugins"), icons::SETTINGS)
@@ -178,7 +181,7 @@ impl Act {
 
     pub(crate) fn run(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Act::Addons(name) => crate::addons_window::open_package(name, cx),
+            Act::Addons(name, from) => crate::addons_window::open_listed(name, from.clone(), cx),
             Act::SwitchOn(kind, id) => switch_on(*kind, id, window, cx),
             Act::Page(page) => rox_panel_api::panel_settings::open_app_page(page, window, cx),
         }
@@ -204,10 +207,10 @@ pub(crate) fn requested_card(cx: &mut App) -> Option<(Kind, String)> {
     cx.default_global::<RequestedCard>().0.take()
 }
 
-pub(crate) fn for_addons(name: &str) -> Option<Need> {
+pub(crate) fn for_addons(name: &str, from: &str) -> Option<Need> {
     let (kind, id) = wire::parse_name(name)?;
 
-    need(kind.package()?, id)
+    need(kind.package()?, id, Some(from))
 }
 
 pub(crate) fn row(need: &Need) -> gpui::AnyElement {
@@ -266,7 +269,7 @@ mod tests {
         }))
         .unwrap();
 
-        Listed::Entry(Box::new(summary))
+        Listed::Entry(Box::new(summary), String::new())
     }
 
     #[test]
@@ -290,7 +293,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(need.words, "The renderer Bars isn't installed");
-        assert_eq!(need.act, Some(Act::Addons("renderer/roxr-bars".into())));
+        assert_eq!(
+            need.act,
+            Some(Act::Addons(
+                "renderer/roxr-bars".into(),
+                Some(String::new())
+            ))
+        );
 
         let need = worded(
             Kind::Plugin,
@@ -332,7 +341,7 @@ mod tests {
         assert_eq!(need.words, "The renderer zealsprince-aero isn't installed");
         assert_eq!(
             need.act,
-            Some(Act::Addons("renderer/zealsprince-aero".into()))
+            Some(Act::Addons("renderer/zealsprince-aero".into(), None))
         );
 
         let plugin = worded(Kind::Plugin, "gone", Here::Missing, None, Listed::NoIndex).unwrap();
@@ -423,21 +432,27 @@ mod tests {
             listed("aero", "Aero", "renderer"),
         )
         .unwrap();
-        assert_eq!(found.act, Some(Act::Addons("renderer/aero".into())));
+        assert_eq!(
+            found.act,
+            Some(Act::Addons("renderer/aero".into(), Some(String::new())))
+        );
     }
 
     #[test]
     fn only_a_plugin_or_a_renderer_named_by_kind_is_needed() {
         assert!(
-            needs(&[
-                "aero".into(),
-                "workspace/aero".into(),
-                "renderer/Bad Id".into()
-            ])
+            needs(
+                &[
+                    "aero".into(),
+                    "workspace/aero".into(),
+                    "renderer/Bad Id".into()
+                ],
+                None
+            )
             .is_empty()
         );
-        assert_eq!(for_addons("workspace/aero"), None);
-        assert_eq!(for_addons("aero"), None);
+        assert_eq!(for_addons("workspace/aero", ""), None);
+        assert_eq!(for_addons("aero", ""), None);
     }
 
     #[test]

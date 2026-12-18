@@ -22,7 +22,7 @@ use rox_core::fmt::{fmt_bytes, fmt_count};
 use rox_core::settings::Settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_net::sources::addons::{self as wire, Index, Kind, Link, Record, Summary, Tier, is_slug};
+use rox_net::sources::addons::{self as wire, Kind, Link, Record, Summary, Tier, is_slug};
 use rox_panel_api::panel;
 use rox_panel_api::toast::{self, Toast};
 use rox_plugins::sandbox::{Support, Unavailable};
@@ -172,9 +172,27 @@ pub(crate) fn origin_moved(cx: &mut App) {
 }
 
 pub(crate) fn open_package(name: &str, cx: &mut App) {
-    if let Some((kind, id)) = wire::parse_name(name) {
-        open_on(Some(wire::name(kind, id)), false, cx);
-    }
+    open_listed(name, None, cx);
+}
+
+/// `from` is the key of the listing whose entry to select. Without one, or when that listing
+/// doesn't carry the package, the first listing in Settings that does.
+pub(crate) fn open_listed(name: &str, from: Option<String>, cx: &mut App) {
+    let Some((kind, id)) = wire::parse_name(name) else {
+        log::warn!("addons: can't open {name:?}, it isn't a <kind>/<id> name");
+        return;
+    };
+
+    let asked = Asked {
+        name: wire::name(kind, id),
+        from,
+    };
+    open_on(Some(asked), false, cx);
+}
+
+/// Takes the bare id a canvas or backdrop stores, without the `renderer/` in front.
+pub(crate) fn open_renderer(id: &str, cx: &mut App) {
+    open_package(&wire::name(Kind::Renderer, id), cx);
 }
 
 /// Any web page can make one of these, so a link only selects a package and installs nothing.
@@ -191,7 +209,7 @@ pub(crate) fn open_link(link: &str, cx: &mut App) {
         return;
     };
 
-    open_on(Some(name), false, cx);
+    open_on(Some(Asked { name, from: None }), false, cx);
 }
 
 fn install_rest(link: &str) -> Option<&str> {
@@ -210,12 +228,20 @@ fn install_name(link: &str) -> Option<String> {
     Some(wire::name(kind, id))
 }
 
+/// A package a link or a button asked for: its `<kind>/<id>`, and the key of the listing to
+/// take it from when one is named.
+#[derive(Clone, Debug, PartialEq)]
+struct Asked {
+    name: String,
+    from: Option<String>,
+}
+
 /// Deferred: reading the front workspace for the tint mid-update would panic.
-fn open_on(select: Option<String>, updates: bool, cx: &mut App) {
+fn open_on(select: Option<Asked>, updates: bool, cx: &mut App) {
     cx.defer(move |cx| open_now(select, updates, cx));
 }
 
-fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
+fn open_now(select: Option<Asked>, updates: bool, cx: &mut App) {
     if let Some(open) = cx.try_global::<OpenAddons>() {
         let (handle, view) = (open.window, open.view.clone());
         let link = select.clone();
@@ -223,8 +249,8 @@ fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
         let raised = handle.update(cx, |_, window, cx| {
             window.activate_window();
 
-            if let (Some(id), Some(view)) = (link, view.upgrade()) {
-                view.update(cx, |this, cx| this.follow_link(id, window, cx));
+            if let (Some(asked), Some(view)) = (link, view.upgrade()) {
+                view.update(cx, |this, cx| this.follow_link(asked, window, cx));
             }
             if updates && let Some(view) = view.upgrade() {
                 view.update(cx, |this, cx| this.want_updates(cx));
@@ -301,7 +327,15 @@ fn tabs(updates: usize) -> Vec<Tab> {
 struct Entry {
     id: String,
     kind: Kind,
+    /// Unique in the window: two listings carrying one package are two entries
+    /// (`addons::entry_key`).
     key: String,
+    /// `<kind>/<id>`, which a link, a record and a package on disk go by.
+    package: String,
+    /// The key of the listing it's from, empty for rox's own and for a package on this computer.
+    origin: String,
+    /// The listing's host, for an entry that isn't from rox's own.
+    listing: Option<String>,
     name: String,
     author: String,
     summary: String,
@@ -366,6 +400,9 @@ fn entry(summary: &Summary) -> Entry {
         id: summary.id.clone(),
         kind: summary.kind,
         key: summary.key(),
+        package: summary.key(),
+        origin: String::new(),
+        listing: None,
         name,
         author,
         summary: text,
@@ -451,6 +488,9 @@ fn local_entry(folder: &Loaded) -> Option<Entry> {
             pictures,
             stamp: format!("{key}@{}", folder.hash),
         }),
+        package: key.clone(),
+        origin: String::new(),
+        listing: None,
         key,
         name,
         author,
@@ -478,12 +518,12 @@ fn local_entry(folder: &Loaded) -> Option<Entry> {
     })
 }
 
-/// What's on this computer and not in the index lists beside the index's own entries.
+/// What's on this computer and in no listing lists beside the listings' own entries.
 fn add_local(entries: &mut Vec<Entry>, folders: &[Loaded]) {
-    let mut listed: HashSet<String> = entries.iter().map(|entry| entry.key.clone()).collect();
+    let mut listed: HashSet<String> = entries.iter().map(|entry| entry.package.clone()).collect();
 
     for entry in folders.iter().filter_map(local_entry) {
-        if listed.insert(entry.key.clone()) {
+        if listed.insert(entry.package.clone()) {
             entries.push(entry);
         }
     }
@@ -526,7 +566,11 @@ fn disk_paths(folders: &[Loaded]) -> HashMap<String, Disk> {
 /// Where a picture comes from, and the key it's kept under.
 #[derive(Clone)]
 enum Picture {
-    Addons(String),
+    Addons {
+        from: String,
+        path: String,
+        key: String,
+    },
     Local {
         key: String,
         set: crate::previews::Set,
@@ -535,16 +579,29 @@ enum Picture {
 }
 
 impl Picture {
+    /// Two listings may serve the same path, so another listing's picture is kept under both.
+    fn addons(from: &str, path: &str) -> Picture {
+        let key = match from.is_empty() {
+            true => path.to_string(),
+            false => format!("{from} {path}"),
+        };
+
+        Picture::Addons {
+            from: from.to_string(),
+            path: path.to_string(),
+            key,
+        }
+    }
+
     fn key(&self) -> &str {
         match self {
-            Picture::Addons(path) => path,
-            Picture::Local { key, .. } => key,
+            Picture::Addons { key, .. } | Picture::Local { key, .. } => key,
         }
     }
 
     fn read(&self) -> Result<Vec<u8>, String> {
         match self {
-            Picture::Addons(path) => addons::preview(path),
+            Picture::Addons { from, path, .. } => addons::preview(from, path),
             Picture::Local { set, index, .. } => set.read(*index),
         }
     }
@@ -552,7 +609,7 @@ impl Picture {
 
 fn picture_of(entry: &Entry, index: usize, file: &str) -> Option<Picture> {
     let Some(local) = &entry.local else {
-        return Some(Picture::Addons(file.to_string()));
+        return Some(Picture::addons(&entry.origin, file));
     };
 
     // A package on this computer never has a picture fetched from Add-ons.
@@ -570,7 +627,10 @@ fn thumb_of(entry: &Entry) -> Option<Picture> {
             let index = set.first();
             picture_of(entry, index, &set.list().get(index)?.file)
         }
-        None => entry.preview.clone().map(Picture::Addons),
+        None => entry
+            .preview
+            .as_deref()
+            .map(|path| Picture::addons(&entry.origin, path)),
     }
 }
 
@@ -624,7 +684,10 @@ fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool
 struct Listing {
     /// Off when no index has been read, so the list holds only what's on this computer.
     catalogue: bool,
+    /// Settings lists no listing at all.
+    unset: bool,
     entries: Vec<Entry>,
+    /// By `<kind>/<id>`: the name of a package only a newer rox can install.
     too_new: HashMap<String, String>,
     installed: HashSet<String>,
     updates: HashSet<String>,
@@ -669,21 +732,44 @@ fn from_a_file(entry: &Entry) -> bool {
     hex == entry.sha256
 }
 
-fn listing(index: Option<Index>) -> Listing {
+/// Each listing's entries in Settings order, so the first that carries a package comes first.
+fn entries_of(kept: &[addons::Kept]) -> (Vec<Entry>, HashMap<String, String>) {
+    let mut entries = Vec::new();
+    let mut too_new = HashMap::new();
+
+    for listed in kept {
+        let listing = listed.host();
+
+        for summary in &listed.index.packages {
+            let entry = entry(summary);
+            let entry = Entry {
+                key: addons::entry_key(&listed.key, &entry.package),
+                origin: listed.key.clone(),
+                listing: listing.clone(),
+                ..entry
+            };
+
+            if addons::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
+                too_new.entry(entry.package).or_insert(entry.name);
+                continue;
+            }
+
+            entries.push(entry);
+        }
+    }
+
+    (entries, too_new)
+}
+
+fn listing(kept: &[addons::Kept]) -> Listing {
+    let (entries, too_new) = entries_of(kept);
     let mut listing = Listing {
-        catalogue: index.is_some(),
+        catalogue: !kept.is_empty(),
+        unset: !addons::has_listings(),
+        entries,
+        too_new,
         ..Listing::default()
     };
-
-    for summary in index.iter().flat_map(|index| &index.packages) {
-        let entry = entry(summary);
-        if addons::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
-            listing.too_new.insert(entry.key, entry.name);
-            continue;
-        }
-
-        listing.entries.push(entry);
-    }
 
     // Read before the folders, so a scan that lands between the two lists again.
     listing.host = host::generation();
@@ -691,28 +777,38 @@ fn listing(index: Option<Index>) -> Listing {
     add_local(&mut listing.entries, &folders);
     listing.on_disk = disk_paths(&folders);
 
-    listing.installed = addons::installed()
+    let records: Vec<_> = addons::installed()
         .into_iter()
-        .filter(|record| addons::from_here(record) && addons::on_disk(record))
-        .map(|installed| installed.key())
+        .filter(|record| addons::from_a_listing(record) && addons::on_disk(record))
         .collect();
+    listing.installed = records
+        .iter()
+        .map(|record| addons::entry_key(&record.origin, &record.key()))
+        .collect();
+
+    // Another listing's install of the same package matches its file too, and isn't from a file.
+    let recorded: HashSet<String> = records.iter().map(|record| record.key()).collect();
     listing.from_file = listing
         .entries
         .iter()
-        .filter(|entry| entry.local.is_none())
-        .filter(|entry| !listing.installed.contains(&entry.key) && from_a_file(entry))
+        .filter(|entry| entry.local.is_none() && !recorded.contains(&entry.package))
+        .filter(|entry| from_a_file(entry))
         .map(|entry| entry.key.clone())
         .collect();
-    let updates = addons::updates();
+
+    let updates = addons::updates_from(kept);
     listing.was = updates
         .iter()
-        .filter(|summary| summary.tier.is_some())
-        .map(|summary| {
+        .filter(|(_, summary)| summary.tier.is_some())
+        .map(|(from, summary)| {
             let tier = addons::installed_tier(summary.kind, &summary.id);
-            (summary.key(), tier)
+            (addons::entry_key(from, &summary.key()), tier)
         })
         .collect();
-    listing.updates = updates.iter().map(Summary::key).collect();
+    listing.updates = updates
+        .iter()
+        .map(|(from, summary)| addons::entry_key(from, &summary.key()))
+        .collect();
 
     (listing.unavailable, listing.hosts_unheld) = match rox_plugins::sandbox::support() {
         Support::Sandbox { gaps, .. } => (None, gaps.hosts),
@@ -1034,6 +1130,14 @@ enum Outcome {
     Quiet,
 }
 
+/// A listing that didn't answer the last refresh.
+struct Missed {
+    host: String,
+    why: SharedString,
+    /// Its last saved list is shown in its place.
+    saved: bool,
+}
+
 /// A package waiting on the Remove confirm, or on its move to the trash.
 #[derive(Clone)]
 struct Removal {
@@ -1056,7 +1160,9 @@ struct AddonsWindow {
     generation: u64,
     host_seen: u64,
     relisting: bool,
-    failed: Option<SharedString>,
+    failed: Vec<Missed>,
+    /// Some listing answered the last refresh.
+    reached: bool,
     tab: Tab,
     query: String,
     shown: Vec<usize>,
@@ -1065,7 +1171,7 @@ struct AddonsWindow {
     hidden: usize,
     compact: bool,
     selected: Option<String>,
-    link: Option<String>,
+    link: Option<Asked>,
     updates_wanted: bool,
     cards: HashMap<String, Card>,
     previews: HashMap<String, Shot>,
@@ -1074,7 +1180,6 @@ struct AddonsWindow {
     outcome: Option<(String, Outcome)>,
     cancelled: Option<String>,
     polling: bool,
-    elsewhere: Option<String>,
     removal: Option<Removal>,
     removing: Option<String>,
     /// The detail pane's size, measured the frame before.
@@ -1089,7 +1194,7 @@ struct AddonsWindow {
 impl AddonsWindow {
     fn new(
         front: Option<(EntityId, Entity<NowPlayingArt>)>,
-        link: Option<String>,
+        link: Option<Asked>,
         updates_wanted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1131,7 +1236,8 @@ impl AddonsWindow {
             generation: 0,
             host_seen: host::generation(),
             relisting: false,
-            failed: None,
+            failed: Vec::new(),
+            reached: false,
             tab: Tab::All,
             query: String::new(),
             shown: Vec::new(),
@@ -1149,7 +1255,6 @@ impl AddonsWindow {
             outcome: None,
             cancelled: None,
             polling: false,
-            elsewhere: addons::elsewhere(),
             removal: None,
             removing: None,
             room: None,
@@ -1177,12 +1282,11 @@ impl AddonsWindow {
             let saved = cx
                 .background_executor()
                 .spawn(async move {
-                    let saved = listing(addons::load());
+                    let saved = listing(&addons::load_all());
                     let host = saved.host;
-                    (
-                        host,
-                        (saved.catalogue || !saved.entries.is_empty()).then_some(saved),
-                    )
+                    let shown = saved.catalogue || saved.unset || !saved.entries.is_empty();
+
+                    (host, shown.then_some(saved))
                 })
                 .await;
 
@@ -1211,15 +1315,18 @@ impl AddonsWindow {
         self.generation += 1;
         let generation = self.generation;
         self.refreshing = true;
-        self.failed = None;
+        self.failed.clear();
         cx.notify();
 
         let refreshing = addons::refresh(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let fetched = refreshing.await;
-            let fetched = cx
+            let refreshed = refreshing.await;
+            let (refreshed, fresh) = cx
                 .background_executor()
-                .spawn(async move { fetched.map(|index| listing(Some(index))) })
+                .spawn(async move {
+                    let fresh = listing(&refreshed.kept);
+                    (refreshed, fresh)
+                })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -1228,8 +1335,20 @@ impl AddonsWindow {
                 }
 
                 this.refreshing = false;
-                match fetched {
-                    Ok(fresh) => {
+                this.reached = refreshed.fetched > 0;
+                this.failed = refreshed
+                    .missed
+                    .iter()
+                    .map(|missed| Missed {
+                        host: missed.origin.host().to_string(),
+                        why: why(&missed.problem),
+                        saved: missed.saved,
+                    })
+                    .collect();
+
+                // With every listing failing, what was shown stays.
+                match this.reached || refreshed.listings == 0 {
+                    true => {
                         this.fresh = true;
 
                         this.cards
@@ -1239,11 +1358,7 @@ impl AddonsWindow {
                             this.select(id, cx);
                         }
                     }
-                    Err(reason) => {
-                        log::warn!("addons: refreshing: {reason}");
-                        this.failed = Some(why(&reason));
-                        this.settle_link(true, window, cx);
-                    }
+                    false => this.settle_link(true, window, cx),
                 }
                 cx.notify();
             })
@@ -1281,7 +1396,10 @@ impl AddonsWindow {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { addons::load().map(|index| listing(Some(index))) })
+                .spawn(async move {
+                    let kept = addons::load_all();
+                    (!kept.is_empty()).then(|| listing(&kept))
+                })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -1290,7 +1408,6 @@ impl AddonsWindow {
                 };
 
                 this.fresh = true;
-                this.failed = None;
                 this.take(saved, true, window, cx);
             })
             .ok();
@@ -1305,7 +1422,7 @@ impl AddonsWindow {
         cx.spawn_in(window, async move |this, cx| {
             let relisted = cx
                 .background_executor()
-                .spawn(async move { listing(addons::load()) })
+                .spawn(async move { listing(&addons::load_all()) })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -1316,7 +1433,7 @@ impl AddonsWindow {
                     return;
                 }
 
-                let nothing = !relisted.catalogue && relisted.entries.is_empty();
+                let nothing = !relisted.catalogue && !relisted.unset && relisted.entries.is_empty();
                 if nothing && this.listing.is_none() {
                     this.host_seen = relisted.host;
                     return;
@@ -1357,7 +1474,8 @@ impl AddonsWindow {
         self.previews.clear();
         self.queue.clear();
         self.outcome = None;
-        self.elsewhere = addons::elsewhere();
+        self.failed.clear();
+        self.reached = false;
         self.refilter(cx);
         self.load_saved(window, cx);
         self.refresh(window, cx);
@@ -1380,26 +1498,37 @@ impl AddonsWindow {
         )
     }
 
-    fn follow_link(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.link = Some(key);
+    fn follow_link(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        self.link = Some(asked);
         self.settle_link(false, window, cx);
         self.refresh(window, cx);
     }
 
     fn settle_link(&mut self, settled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.link.clone() else {
+        let Some(asked) = self.link.clone() else {
             return;
         };
         let Some(listing) = &self.listing else {
             return;
         };
 
-        if let Some(kind) = listing
+        // A named listing that hasn't answered yet gets until the refresh settles before another
+        // listing's entry stands in.
+        let named = |entry: &&Entry| asked.from.as_ref().is_none_or(|from| entry.origin == *from);
+        let carries = |entry: &&Entry| entry.package == asked.name;
+        let found = listing
             .entries
             .iter()
-            .find(|e| e.key == key)
-            .map(|e| e.kind)
-        {
+            .filter(carries)
+            .find(named)
+            .or_else(|| {
+                (settled || asked.from.is_none())
+                    .then(|| listing.entries.iter().find(carries))
+                    .flatten()
+            })
+            .map(|entry| (entry.key.clone(), entry.kind));
+
+        if let Some((key, kind)) = found {
             self.link = None;
             if let Some(tab) = Tab::of(kind)
                 && self.tab != Tab::All
@@ -1420,9 +1549,9 @@ impl AddonsWindow {
         }
 
         self.link = None;
-        let message = match listing.too_new.get(&key) {
+        let message = match listing.too_new.get(&asked.name) {
             Some(name) => rox_i18n::t!("addons-link-too-new", name = name.clone()),
-            None => rox_i18n::t!("addons-link-unknown", id = key),
+            None => rox_i18n::t!("addons-link-unknown", id = asked.name),
         };
         Toast::new(panel::Tone::Info, message).show(window, cx);
     }
@@ -1523,15 +1652,19 @@ impl AddonsWindow {
         ) {
             return;
         }
-        let Some((sha256, kind, package)) = self
-            .entry(&id)
-            .map(|entry| (entry.sha256.clone(), entry.kind, entry.id.clone()))
-        else {
+        let Some((sha256, kind, package, from)) = self.entry(&id).map(|entry| {
+            (
+                entry.sha256.clone(),
+                entry.kind,
+                entry.id.clone(),
+                entry.origin.clone(),
+            )
+        }) else {
             return;
         };
 
         self.cards.insert(id.clone(), Card::Loading);
-        let fetching = addons::fetch_record(kind, &package, cx);
+        let fetching = addons::fetch_record(&from, kind, &package, cx);
 
         cx.spawn(async move |this, cx| {
             let fetched = fetching.await;
@@ -1544,7 +1677,7 @@ impl AddonsWindow {
                 let card = match card {
                     Ok(detail) => {
                         for preview in &detail.previews {
-                            this.want_preview(Picture::Addons(preview.file.clone()), cx);
+                            this.want_preview(Picture::addons(&from, &preview.file), cx);
                         }
                         Card::Ready(detail)
                     }
@@ -1619,10 +1752,17 @@ impl AddonsWindow {
     // ── Install ──
 
     fn install(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some((package, from)) = self
+            .entry(&id)
+            .map(|entry| (entry.package.clone(), entry.origin.clone()))
+        else {
+            return;
+        };
+
         self.outcome = None;
         self.cancelled = None;
 
-        let installing = addons::install(&id, cx);
+        let installing = addons::install(&package, Some(from), cx);
         self.poll_install(cx);
         cx.notify();
 
@@ -1635,9 +1775,10 @@ impl AddonsWindow {
             this.update(cx, |this, cx| {
                 match outcome {
                     Ok(installed) => {
+                        let key = addons::entry_key(&installed.origin, &installed.key());
                         if let Some(listing) = &mut this.listing {
-                            listing.updates.remove(&installed.key());
-                            listing.installed.insert(installed.key());
+                            listing.updates.remove(&key);
+                            listing.installed.insert(key);
                         }
                         this.keep_tab(cx);
 
@@ -1650,12 +1791,10 @@ impl AddonsWindow {
 
                     Err(reason) => {
                         let reason = why(&reason).to_string();
-                        let linked = this
-                            .listing
-                            .as_ref()
-                            .and_then(|listing| listing.entries.iter().find(|e| e.key == id))
-                            .and_then(|entry| entry.file_host.as_ref());
-                        let said = match linked.or(this.elsewhere.as_ref()) {
+                        let entry = this.entry(&id);
+                        let linked = entry.and_then(|entry| entry.file_host.as_ref());
+                        let listing = entry.and_then(|entry| entry.listing.as_ref());
+                        let said = match linked.or(listing) {
                             Some(host) => rox_i18n::t!(
                                 "addons-install-failed-from",
                                 host = host.as_str(),
@@ -1712,7 +1851,7 @@ impl AddonsWindow {
         let disk = self
             .listing
             .as_ref()
-            .and_then(|listing| listing.on_disk.get(&entry.key));
+            .and_then(|listing| listing.on_disk.get(&entry.package));
         let Some(disk) = disk.cloned() else {
             return;
         };
@@ -1803,29 +1942,14 @@ impl AddonsWindow {
         div()
             .flex_none()
             .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
+            .items_center()
+            .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_SM)
             .border_b_1()
             .border_color(palette::border())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.find)))
-                    .child(rows),
-            )
-            .children(self.elsewhere.as_ref().map(|host| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tokens::SPACE_XS)
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(Icon::default().path(icons::GLOBE).xsmall())
-                    .child(rox_i18n::t!("addons-elsewhere", host = host.clone()))
-            }))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.find)))
+            .child(rows)
+            .children(websites(addons::websites()))
     }
 
     fn tab_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1931,10 +2055,29 @@ impl AddonsWindow {
     }
 
     fn status_row(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.failed.as_ref()?;
-        let said = match self.listing.as_ref()?.catalogue {
-            true => rox_i18n::t!("addons-saved-copy"),
-            false => rox_i18n::t!("addons-local-only"),
+        let listing = self.listing.as_ref()?;
+
+        // With others listed, each listing that didn't answer is named.
+        let lines: Vec<SharedString> = if listing.unset {
+            vec![rox_i18n::t!("addons-no-listings")]
+        } else if self.failed.is_empty() {
+            return None;
+        } else if !self.reached {
+            vec![match listing.catalogue {
+                true => rox_i18n::t!("addons-saved-copy"),
+                false => rox_i18n::t!("addons-local-only"),
+            }]
+        } else {
+            self.failed
+                .iter()
+                .map(|missed| {
+                    let host = missed.host.clone();
+                    match missed.saved {
+                        true => rox_i18n::t!("addons-unreached-saved", host = host),
+                        false => rox_i18n::t!("addons-unreached-missing", host = host),
+                    }
+                })
+                .collect()
         };
 
         Some(
@@ -1952,11 +2095,15 @@ impl AddonsWindow {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .flex()
+                        .flex_col()
                         .text_xs()
                         .text_color(palette::text())
-                        .child(said),
+                        .children(lines),
                 )
-                .child(self.retry_button(cx)),
+                .when(!self.failed.is_empty(), |row| {
+                    row.child(self.retry_button(cx))
+                }),
         )
     }
 
@@ -1986,14 +2133,30 @@ impl AddonsWindow {
     }
 
     fn nothing_yet(&self, cx: &mut Context<Self>) -> Div {
-        if let Some(reason) = self.failed.clone() {
+        if !self.failed.is_empty() {
+            let reasons: Vec<SharedString> = match self.failed.as_slice() {
+                [missed] => vec![missed.why.clone()],
+                failed => failed
+                    .iter()
+                    .map(|missed| {
+                        rox_i18n::t!(
+                            "addons-unreached-why",
+                            host = missed.host.clone(),
+                            reason = missed.why.to_string()
+                        )
+                    })
+                    .collect(),
+            };
+
             return Self::centered(rox_i18n::t!("addons-unreachable"))
                 .child(
                     div()
                         .max_w(px(420.))
+                        .flex()
+                        .flex_col()
                         .text_xs()
                         .text_color(palette::text_faint())
-                        .child(reason),
+                        .children(reasons),
                 )
                 .child(self.retry_button(cx));
         }
@@ -2190,6 +2353,12 @@ impl AddonsWindow {
                         .child(
                             line()
                                 .child(summary.text_color(palette::text_faint()))
+                                .children(
+                                    entry
+                                        .listing
+                                        .as_deref()
+                                        .map(|host| listing_line(host).flex_none().max_w(px(140.))),
+                                )
                                 .children(marks),
                         ),
                 )
@@ -2212,9 +2381,9 @@ impl AddonsWindow {
             .child(picture.w(px(COZY_PICTURE.0)).h(px(COZY_PICTURE.1)))
             .child(
                 // The picture's height, with the name at its top edge and the marks at its
-                // bottom one.
+                // bottom one. Another listing's line makes the card a line taller.
                 words
-                    .h(px(COZY_PICTURE.1))
+                    .min_h(px(COZY_PICTURE.1))
                     .justify_between()
                     .child(
                         line()
@@ -2232,7 +2401,8 @@ impl AddonsWindow {
                                 .children(standing)
                                 .children(marks),
                         ),
-                    ),
+                    )
+                    .children(entry.listing.as_deref().map(listing_line)),
             )
             .into_any_element()
     }
@@ -2458,7 +2628,7 @@ impl AddonsWindow {
     ) -> Option<Div> {
         let set = match &entry.local {
             Some(local) => local.pictures.clone()?,
-            None => crate::previews::Set::of_addons(&entry.name, previews)?,
+            None => crate::previews::Set::of_addons(&entry.name, &entry.origin, previews)?,
         };
         let first = set.first();
         let key = |ix: usize| {
@@ -2596,7 +2766,8 @@ impl AddonsWindow {
                             .when(!entry.author.is_empty(), |d| {
                                 d.child(rox_i18n::t!("addons-by", author = entry.author.clone()))
                             }),
-                    ),
+                    )
+                    .children(entry.listing.as_deref().map(listing_line)),
             )
             .child(
                 div()
@@ -2743,7 +2914,7 @@ impl AddonsWindow {
         let disk = self
             .listing
             .as_ref()
-            .and_then(|listing| listing.on_disk.get(&entry.key));
+            .and_then(|listing| listing.on_disk.get(&entry.package));
         let removing = self.removing.as_deref() == Some(entry.key.as_str());
 
         let controls = disk.map(|disk| {
@@ -2871,9 +3042,21 @@ impl AddonsWindow {
         )
     }
 
-    fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let listed = self.entry(id).cloned();
-        let need = crate::needs::for_addons(id);
+    /// The listing `from` names first, else the first that carries it.
+    fn carried(&self, package: &str, from: &str) -> Option<&Entry> {
+        let entries = &self.listing.as_ref()?.entries;
+        let carries = |entry: &&Entry| entry.package == package;
+
+        entries
+            .iter()
+            .filter(carries)
+            .find(|entry| entry.origin == from)
+            .or_else(|| entries.iter().find(carries))
+    }
+
+    fn needed(&self, id: &str, from: &str, cx: &mut Context<Self>) -> AnyElement {
+        let listed = self.carried(id, from).cloned();
+        let need = crate::needs::for_addons(id, from);
 
         let Some(need) = need else {
             let name = match &listed {
@@ -2888,7 +3071,7 @@ impl AddonsWindow {
         };
 
         let button = match (&need.act, &listed) {
-            (Some(crate::needs::Act::Addons(_)), Some(listed)) => {
+            (Some(crate::needs::Act::Addons(..)), Some(listed)) => {
                 let package = listed.key.clone();
                 let unbuilt = self
                     .listing
@@ -2908,7 +3091,7 @@ impl AddonsWindow {
                 )
             }
 
-            (Some(crate::needs::Act::Addons(_)), None) | (None, _) => None,
+            (Some(crate::needs::Act::Addons(..)), None) | (None, _) => None,
 
             (Some(act), _) => Some(crate::needs::button(act, id)),
         };
@@ -3000,7 +3183,7 @@ impl AddonsWindow {
             let needs: Vec<AnyElement> = entry
                 .requires
                 .iter()
-                .map(|id| self.needed(id, cx))
+                .map(|id| self.needed(id, &entry.origin, cx))
                 .collect();
             facts.push((
                 rox_i18n::t!("addons-needs"),
@@ -3119,6 +3302,70 @@ fn stats(entry: &Entry, detail: Option<&Detail>) -> Div {
                         .child(label),
                 )
         }))
+}
+
+/// One listing's site opens from the globe. Several are named in a menu under it.
+fn websites(sites: Vec<(String, String)>) -> Option<AnyElement> {
+    let tip = |window: &mut Window, cx: &mut App| {
+        Tooltip::new(rox_i18n::t!("addons-website-tip")).build(window, cx)
+    };
+
+    if let [(_, url)] = sites.as_slice() {
+        let url = url.clone();
+        let button = div()
+            .id("addons-website")
+            .flex_none()
+            .child(
+                rox_panel_kit::ui::icon_button(icons::GLOBE, false, move |_, _, cx| {
+                    rox_core::desktop::open_url(cx, "addons: open the website", &url)
+                })
+                .keyed("addons-website-button"),
+            )
+            .tooltip(tip);
+
+        return Some(button.into_any_element());
+    }
+
+    if sites.is_empty() {
+        return None;
+    }
+
+    let menu = menu_button("addons-websites", SharedString::default(), icons::GLOBE)
+        .tooltip(tip)
+        .dropdown_menu(move |mut menu, _, _| {
+            for (host, url) in &sites {
+                let url = url.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(SharedString::from(host.clone())).on_click(
+                        move |_, _, cx| {
+                            rox_core::desktop::open_url(cx, "addons: open a website", &url)
+                        },
+                    ),
+                );
+            }
+
+            menu
+        });
+
+    Some(menu.into_any_element())
+}
+
+/// The listing an entry comes from, where it isn't rox's own.
+fn listing_line(host: &str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .min_w_0()
+        .text_xs()
+        .text_color(palette::text_faint())
+        .child(Icon::default().path(icons::GLOBE).xsmall())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(host.to_string())),
+        )
 }
 
 fn row_mark(icon: &'static str, label: SharedString) -> Div {

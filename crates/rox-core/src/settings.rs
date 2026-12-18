@@ -207,7 +207,12 @@ pub struct Settings {
     pub prerelease_updates: bool,
     pub download_updates: bool,
     pub refresh_shipped: bool,
-    pub addons_origin: String,
+    /// Written even when empty: no key reads as rox's own listing alone.
+    #[serde(deserialize_with = "lenient::vec")]
+    pub addons_listings: Vec<String>,
+    /// The one address a file from before `addons_listings` held. Read, never written.
+    #[serde(skip_serializing)]
+    addons_origin: Option<String>,
     pub addons_compact: bool,
     /// The Add-ons window's order: `name`, `downloads` or `stars`.
     pub addons_sort: String,
@@ -469,6 +474,8 @@ pub struct UpdateCache {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge_from: Option<String>,
 }
+
+pub const ADDONS_ORIGIN: &str = "https://addons.rox.music";
 
 pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;
 
@@ -1716,7 +1723,8 @@ impl Default for Settings {
             resize_lock: false,
             panel_dragged: false,
             check_updates: true,
-            addons_origin: String::new(),
+            addons_listings: vec![ADDONS_ORIGIN.to_string()],
+            addons_origin: None,
             addons_compact: false,
             addons_sort: String::new(),
             addons_descending: false,
@@ -1760,6 +1768,7 @@ impl Settings {
     pub fn from_edit(text: &str) -> Option<Settings> {
         let mut settings: Settings = serde_json::from_str(text).ok()?;
         declared::bound_all(&mut settings, &Settings::default());
+        settings.fold_legacy_addons();
 
         // A change rox holds isn't in the user's text yet, and reads as running all the same.
         snapshot::STORE.overlay_core(&data_dir_unmade(), &mut settings);
@@ -1835,6 +1844,7 @@ impl Settings {
         self.backdrop_visual = visual;
 
         changed |= fix(&mut self.scrobble_threshold, clamp_threshold);
+        changed |= self.fold_legacy_addons();
 
         let saved = orders::tidy(self.saved_orders.clone());
         changed |= saved != self.saved_orders;
@@ -1862,6 +1872,21 @@ impl Settings {
         }
 
         changed
+    }
+
+    /// An address that replaced rox's own stays the only listing. An empty one was rox's own,
+    /// which the default list already holds.
+    fn fold_legacy_addons(&mut self) -> bool {
+        let Some(old) = self.addons_origin.take() else {
+            return false;
+        };
+
+        let old = old.trim();
+        if !old.is_empty() && self.addons_listings == [ADDONS_ORIGIN] {
+            self.addons_listings = vec![old.to_string()];
+        }
+
+        true
     }
 
     /// A file set aside or held gives the defaults.

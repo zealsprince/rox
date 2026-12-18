@@ -6040,7 +6040,6 @@ canvas-ease-ms = { $ms } ms
 
 addons-tab-renderers = Renderer
 addons-kind-renderer = Renderer
-addons-elsewhere = Die Add-ons unter { $host }, in den Einstellungen festgelegt
 addons-install-failed-from = Installation von { $host } fehlgeschlagen: { $reason }
 addons-installed-from-file = Aus einer Datei installiert
 addons-why-not-a-package = der Download ist kein Paket, das rox lesen kann
@@ -6069,6 +6068,7 @@ addons-hidden = { $count ->
    *[other] Die Filter blenden { $count } aus
 }
 addons-rows-tip = Geräumige oder kompakte Zeilen
+addons-website-tip = Die Add-on-Website öffnen, mit den Schritten, um eigene hinzuzufügen
 addons-no-build-why = Kein Build für { $platform }. Es läuft auf { $platforms }.
 addons-no-build-none = Kein Build für { $platform }.
 addons-update-wider-mark = Will mehr
@@ -6076,6 +6076,10 @@ addons-update-wider = Dieses Update will mehr als die Version, die du hast:
 addons-wider-hosts = Mehr Hosts als die Version, die du hast
 addons-update-changed = Dieses Update ändert, wie es läuft. Es verlangt nichts Neues. Die Version, die du hast: { $was }
 addons-update-uncompared = rox kann nicht erkennen, ob dieses Update mehr verlangt als die Version, die du hast.
+addons-no-listings = In den Einstellungen sind keine Add-on-Listen festgelegt. Die Liste zeigt nur, was auf diesem Computer ist.
+addons-unreached-saved = { $host } war nicht erreichbar. Seine Pakete stammen aus der zuletzt gespeicherten Liste.
+addons-unreached-missing = { $host } war nicht erreichbar. Seine Pakete werden nicht aufgeführt.
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] Der Renderer { $name } ist nicht installiert
    *[plugin] Das Plugin { $name } ist nicht installiert
@@ -6108,8 +6112,10 @@ settings-plugins-renderer-last-words = Zuletzt ausgegeben
 settings-plugins-card-ask-programs = Die Programme, die er ausführt, außerhalb der Systemordner
 settings-plugins-card-programs-moved = Ein Programm, das er ausführt, liegt an einem anderen Pfad als beim letzten Einschalten.
 settings-application-section-addons = Add-ons
-settings-application-addons-address = Add-on-Adresse
-    .description = Woher das Add-ons-Fenster und seine Update-Prüfung lesen. Leer lassen für die eigene Adresse von rox. Was du von einer Adresse installiert hast, bekommt Updates nur von dieser
+settings-application-addons-listings = Add-on-Listen
+    .description = Woher das Add-ons-Fenster und seine Update-Prüfung lesen. Das Fenster zeigt alle zusammen. Was du von einer Liste installiert hast, bekommt Updates nur von dieser
+settings-application-addons-own = die eigene von rox
+settings-application-addons-none = Keine Listen. Die Add-ons zeigen nur, was auf diesem Computer ist.
 settings-application-addons-address-refused = Eine https-Adresse nur mit einem Host, etwa https://addons.example.org
 track-info-scrobbles-need-account = Scrobble-Zahlen erscheinen, sobald unter Einstellungen > { $page } ein Last.fm-Konto verbunden ist
 track-info-scrobbles-need-lookups = Scrobble-Zahlen brauchen Last.fm, eingeschaltet unter Einstellungen > { $page }

@@ -391,7 +391,7 @@ impl SettingsWindow {
             }
             target::Fix::Addons => {
                 if let Some(id) = crate::backdrop_renderer::config().renderer() {
-                    crate::addons_window::open_package(id, cx);
+                    crate::addons_window::open_renderer(id, cx);
                 }
             }
         }

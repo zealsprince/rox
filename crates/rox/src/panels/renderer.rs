@@ -656,7 +656,7 @@ impl RendererPanel {
             }
             Fix::Addons => {
                 if let Some(id) = self.renderer() {
-                    crate::addons_window::open_package(id, cx);
+                    crate::addons_window::open_renderer(id, cx);
                 }
             }
         }

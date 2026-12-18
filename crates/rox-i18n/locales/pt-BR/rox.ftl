@@ -6071,7 +6071,6 @@ canvas-ease-ms = { $ms } ms
 
 addons-tab-renderers = Renderizadores
 addons-kind-renderer = Renderizador
-addons-elsewhere = Os complementos em { $host }, definidos nas configurações
 addons-install-failed-from = Não foi possível instalar de { $host }: { $reason }
 addons-installed-from-file = Instalado a partir de um arquivo
 addons-why-not-a-package = o download não é um pacote que o rox consiga ler
@@ -6100,6 +6099,7 @@ addons-hidden = { $count ->
    *[other] Os filtros ocultam { $count }
 }
 addons-rows-tip = Linhas espaçosas ou compactas
+addons-website-tip = Abrir o site de complementos, com os passos para adicionar os seus
 addons-no-build-why = Sem versão para { $platform }. Funciona em { $platforms }.
 addons-no-build-none = Sem versão para { $platform }.
 addons-update-wider-mark = Pede mais
@@ -6107,6 +6107,10 @@ addons-update-wider = Esta atualização pede mais que a versão que você tem:
 addons-wider-hosts = Mais hosts que a versão que você tem
 addons-update-changed = Esta atualização muda como ele roda. Não pede nada novo. A versão que você tem: { $was }
 addons-update-uncompared = O rox não consegue saber se esta atualização pede mais do que a versão que você tem.
+addons-no-listings = Não há listas de complementos nas configurações. A lista mostra só o que está neste computador.
+addons-unreached-saved = Não foi possível alcançar { $host }. Os pacotes dele vêm da última lista salva.
+addons-unreached-missing = Não foi possível alcançar { $host }. Os pacotes dele não aparecem.
+addons-unreached-why = { $host }: { $reason }
 need-missing = { $kind ->
     [renderer] O renderizador { $name } não está instalado
    *[plugin] O plugin { $name } não está instalado
@@ -6139,8 +6143,10 @@ settings-plugins-renderer-last-words = A última coisa que escreveu
 settings-plugins-card-ask-programs = Os programas que ele executa, fora das pastas do sistema
 settings-plugins-card-programs-moved = Um programa que ele executa está em outro caminho do que quando você o ligou pela última vez.
 settings-application-section-addons = Complementos
-settings-application-addons-address = Endereço dos complementos
-    .description = De onde a janela de complementos e a verificação de atualizações leem. Deixe vazio para o endereço do próprio rox. O que você instalou de um endereço só recebe atualizações dele
+settings-application-addons-listings = Listas de complementos
+    .description = De onde a janela de complementos e a verificação de atualizações leem. A janela mostra todas juntas. O que você instalou de uma lista só recebe atualizações dela
+settings-application-addons-own = a do próprio rox
+settings-application-addons-none = Nenhuma lista. Os complementos mostram só o que está neste computador.
 settings-application-addons-address-refused = Um endereço https só com um host, como https://addons.example.org
 track-info-scrobbles-need-account = As contagens de scrobbles aparecem quando uma conta do Last.fm é conectada em Configurações > { $page }
 track-info-scrobbles-need-lookups = As contagens de scrobbles precisam do Last.fm ativado em Configurações > { $page }

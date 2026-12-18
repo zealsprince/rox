@@ -1,12 +1,13 @@
 use super::*;
 
+use gpui_component::tooltip::Tooltip;
 use rox_core::settings::declared;
 use rox_panel_kit::ui::{Seg, kbd_line};
 
 impl Workspace {
     /// How to move a panel, floated at the foot of the dock while design mode is on, until the
-    /// first panel drop anywhere. Nothing in it takes a hitbox, so a press there still lands on
-    /// the panel beneath.
+    /// first panel drop anywhere or a press on its close button. Only that button takes a
+    /// hitbox, so a press on the rest still lands on the panel beneath.
     pub(super) fn design_hint(&self, dock_empty: bool, cx: &App) -> Option<AnyElement> {
         let dragging = rox_dock::panel_drag_in_flight(cx);
         if !design_hint_shows(
@@ -29,17 +30,32 @@ impl Workspace {
         ])
         .justify_center();
 
+        let close = rox_panel_kit::ui::icon_button(icons::CLOSE, false, |_, _, cx| {
+            declared::PANEL_DRAGGED.set(true, cx);
+        })
+        .keyed("design-hint-close");
+        let close = div()
+            .id("design-hint-close-tip")
+            .flex_none()
+            .child(close)
+            .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("welcome-close")).build(window, cx));
+
         let pill = div()
             .mx(tokens::SPACE_MD)
-            .px(tokens::SPACE_MD)
+            .pl(tokens::SPACE_MD)
+            .pr(tokens::SPACE_XS)
             .py(tokens::SPACE_XS)
+            .flex()
+            .items_center()
+            .gap(tokens::SPACE_SM)
             .bg(palette::bg_menu())
             .border_1()
             .border_color(palette::border())
             .rounded(tokens::RADIUS)
             .shadow_md()
             .text_xs()
-            .child(hint);
+            .child(hint)
+            .child(close);
 
         Some(
             overlay_phase(

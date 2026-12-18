@@ -59,11 +59,12 @@ container hides the controls it floats over its slots. A fresh install starts wi
 
 While it's on, a hint floats at the foot of the dock with the welcome tour's words: drag a
 tab, or hold the middle button or Alt and the left button anywhere in a panel, to move it
-(`Workspace::design_hint`, `workspace/launcher.rs`). Nothing in it takes a hitbox, so a
-press on it lands on the panel beneath. It hides while a panel drag is in flight
+(`Workspace::design_hint`, `workspace/launcher.rs`). Only its close button takes a hitbox,
+so a press on the words lands on the panel beneath. It hides while a panel drag is in flight
 (`rox_dock::panel_drag_in_flight`). The first drop that moves a panel, in any window, runs
 the app's `rox_dock::on_panel_dropped` hook, which saves `panel_dragged` (a declared setting
-with no row). Once that's set, no window shows the hint again. A fresh install and a
+with no row), and the close button saves the same setting. Once that's set, no window shows
+the hint again. A fresh install and a
 settings file without the key both start unset. An empty window has its own launcher, so it
 shows none. The Keymap page lists the same drags
 under Dragging Panels, with Escape to cancel one (`drag_rows`,

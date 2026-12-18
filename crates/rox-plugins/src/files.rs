@@ -784,6 +784,94 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_root_is_asked_through_its_junction_its_drive_letter_and_its_share() {
+        let scene = scene();
+        let real = scene.handover.roots()[0].path.clone();
+        let parent = real.parent().unwrap();
+        let junction = parent.join("spelled");
+        let run = |program: &str, args: &[&std::ffi::OsStr]| {
+            let done = std::process::Command::new(program).args(args).output();
+            assert!(done.as_ref().is_ok_and(|d| d.status.success()), "{done:?}");
+        };
+        run(
+            "cmd",
+            &[
+                "/c".as_ref(),
+                "mklink".as_ref(),
+                "/J".as_ref(),
+                junction.as_os_str(),
+                real.as_os_str(),
+            ],
+        );
+
+        let list = |path: String| Ask::List {
+            path,
+            after: None,
+            limit: LIST_DEFAULT,
+        };
+        let granted = |path: &Path| {
+            Handover::new(
+                vec![Root {
+                    name: "config:folder".into(),
+                    path: path.to_path_buf(),
+                }],
+                None,
+                None,
+            )
+        };
+
+        let handover = granted(&junction);
+        for spelling in [&real, &junction] {
+            let answer = handover.answer(&list(shown(spelling)), 0).unwrap();
+            assert_eq!(answer["path"], shown(&real));
+        }
+
+        // The share this computer offers of the same folder is a spelling nobody granted.
+        let share = shown(&real).replacen(':', "$", 1);
+        for path in [
+            format!(r"\\localhost\{share}"),
+            format!(r"\\127.0.0.1\{share}"),
+            format!("{}-other", shown(&junction)),
+            format!(r"{}\..\beside", shown(&junction)),
+        ] {
+            assert_eq!(
+                handover.answer(&list(path.clone()), 0),
+                Err(REFUSED.into()),
+                "{path}"
+            );
+        }
+
+        // Pointed elsewhere after the first request, what it resolves to has left the folder.
+        std::fs::remove_dir(&junction).unwrap();
+        run(
+            "cmd",
+            &[
+                "/c".as_ref(),
+                "mklink".as_ref(),
+                "/J".as_ref(),
+                junction.as_os_str(),
+                scene.root.join("beside").as_os_str(),
+            ],
+        );
+        assert_eq!(
+            handover.answer(&list(shown(&junction)), 0),
+            Err(REFUSED.into())
+        );
+        std::fs::remove_dir(&junction).unwrap();
+
+        let letter = ('P'..='Y')
+            .map(|c| format!("{c}:"))
+            .find(|c| !Path::new(&format!(r"{c}\")).exists())
+            .unwrap();
+        run("subst", &[letter.as_ref(), real.as_os_str()]);
+        let drive = PathBuf::from(format!(r"{letter}\"));
+        let answer = granted(&drive).answer(&list(shown(&drive)), 0);
+        run("subst", &[letter.as_ref(), "/D".as_ref()]);
+        assert_eq!(answer.unwrap()["path"], shown(&real));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_out_of_the_folders_is_refused_and_unlisted() {

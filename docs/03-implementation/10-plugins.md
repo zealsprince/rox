@@ -1251,7 +1251,10 @@ A root's `name` is the card's: `library`, `music` and the other standard folders
 `config:<key>`. `how` is `handle` on Windows, a read-only handle's value in the plugin's
 own process that it closes itself before it says `files.close`, and `path` on Linux and
 macOS. `files.list` takes a limit from 1 to 1000, 200 by default, answers by name in
-order, and `next` is the `after` for the next page. The rules are the renderer's
+order, and `next` is the `after` for the next page. A request names a folder by its real
+path, which `files.roots` answers, or by the spelling the card or the setting holds, which
+differs for a folder reached through a link and for one under `/tmp` or `/var` on macOS.
+Every answer carries the real path, the one the sandbox's rule names. The rules are the renderer's
 ([Files through rox](11-renderers.md#files-through-rox)): every path and every opened
 handle resolved and held to the folders, rox's data folder never handed over, devices
 and streams refused, and one error for everything refused, so nothing outside is

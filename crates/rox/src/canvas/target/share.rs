@@ -24,7 +24,8 @@ pub(crate) fn share_owner(id: &SenderId) -> String {
 pub(crate) fn share_id(owner: &str) -> Option<SenderId> {
     let pair = owner.strip_prefix(PREFIX)?;
     let [app, name]: [String; 2] = serde_json::from_str(pair).ok()?;
-    if name.is_empty() || name.len() >= 256 || app.len() >= 256 {
+    // A Syphon server may have no name, and is told apart by its app alone.
+    if name.is_empty() && app.is_empty() || name.len() >= 256 || app.len() >= 256 {
         return None;
     }
     Some(SenderId { app, name })

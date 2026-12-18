@@ -100,6 +100,14 @@ pub fn parse(method: &str, params: &Value) -> Result<Ask, String> {
     }
 }
 
+struct Resolved {
+    roots: Vec<Root>,
+    /// A granted root as the card or the user spelled it, where that isn't its real path: a
+    /// folder under `/tmp` on macOS, or one reached through a link.
+    written: Vec<PathBuf>,
+    data: Option<PathBuf>,
+}
+
 /// One package's folders, and what it holds of them.
 pub struct Handover {
     named: Vec<Root>,
@@ -107,7 +115,7 @@ pub struct Handover {
     /// rox's data folder, never handed over, wherever a root reaches.
     data: Option<PathBuf>,
     /// Resolved at the first request, on its thread: a folder on a slow drive holds up only that.
-    resolved: OnceLock<(Vec<Root>, Option<PathBuf>)>,
+    resolved: OnceLock<Resolved>,
     in_flight: AtomicUsize,
     handed: Mutex<HashSet<u64>>,
 }
@@ -129,15 +137,15 @@ impl Handover {
     /// Each root held to the grant rule a read ask is: never the home or above it, never near
     /// rox's data. One that doesn't hold is left out.
     pub fn roots(&self) -> &[Root] {
-        &self.resolve().0
+        &self.resolve().roots
     }
 
-    fn resolve(&self) -> &(Vec<Root>, Option<PathBuf>) {
+    fn resolve(&self) -> &Resolved {
         self.resolved.get_or_init(|| {
             let home = self.home.as_deref().and_then(canonical);
             let data = self.data.as_deref().and_then(canonical);
 
-            let roots = self
+            let granted: Vec<(Root, PathBuf)> = self
                 .named
                 .iter()
                 .filter_map(|root| {
@@ -152,14 +160,26 @@ impl Handover {
                             crate::sandbox::grantable(&root.path, home.as_deref(), data.as_deref())
                         }
                     }?;
-                    Some(Root {
+                    let resolved = Root {
                         name: root.name.clone(),
                         path: canonical(&granted)?,
-                    })
+                    };
+                    Some((resolved, root.path.clone()))
                 })
                 .collect();
 
-            (roots, data)
+            let written = granted
+                .iter()
+                .filter(|(root, written)| segments(written) != segments(&root.path))
+                .map(|(_, written)| written.clone())
+                .collect();
+            let roots = granted.into_iter().map(|(root, _)| root).collect();
+
+            Resolved {
+                roots,
+                written,
+                data,
+            }
         })
     }
 
@@ -198,8 +218,16 @@ impl Handover {
     fn asked(&self, path: &str) -> Result<PathBuf, String> {
         let path = plain_request(path)?;
         let asked = segments(&path);
-        let under = self.roots().iter().any(|root| {
-            let root = segments(&root.path);
+        // A package may ask in the spelling its setting holds, so that one counts too. What it
+        // resolves to is held to the roots again before anything is read or answered.
+        let resolved = self.resolve();
+        let spellings = resolved
+            .roots
+            .iter()
+            .map(|root| &root.path)
+            .chain(&resolved.written);
+        let under = spellings.into_iter().any(|root| {
+            let root = segments(root);
             asked.len() >= root.len() && asked[..root.len()] == root[..]
         });
 
@@ -211,10 +239,10 @@ impl Handover {
 
     /// The resolved path, when it's inside a root and outside rox's data folder.
     fn inside(&self, path: &Path) -> Option<PathBuf> {
-        let (roots, never) = self.resolve();
+        let Resolved { roots, data, .. } = self.resolve();
         let resolved = canonical(path)?;
         let within = roots.iter().any(|root| resolved.starts_with(&root.path));
-        let data = never
+        let data = data
             .as_ref()
             .is_some_and(|never| resolved.starts_with(never));
 
@@ -675,6 +703,85 @@ mod tests {
             Err(REFUSED.to_string()),
             "a relative path"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_reached_through_a_link_is_asked_in_either_spelling() {
+        let scene = scene();
+        let real = scene.handover.roots()[0].path.clone();
+        let link = real.parent().unwrap().join("spelled");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let handover = Handover::new(
+            vec![Root {
+                name: "config:folder".into(),
+                path: link.clone(),
+            }],
+            None,
+            None,
+        );
+
+        for spelling in [&real, &link] {
+            let asked = Ask::List {
+                path: shown(spelling),
+                after: None,
+                limit: LIST_DEFAULT,
+            };
+            let answer = handover.answer(&asked, 0).unwrap();
+            assert_eq!(answer["path"], shown(&real), "the real path is answered");
+        }
+
+        // A sibling whose name only starts like the link's isn't under it.
+        let near = Ask::List {
+            path: format!("{}-other", shown(&link)),
+            after: None,
+            limit: LIST_DEFAULT,
+        };
+        assert_eq!(handover.answer(&near, 0), Err(REFUSED.into()));
+
+        // A doubled separator reads as one under either spelling, and a step is refused.
+        for spelling in [&real, &link] {
+            let asked = Ask::List {
+                path: format!("{}//album", shown(spelling)),
+                after: None,
+                limit: LIST_DEFAULT,
+            };
+            let answer = handover.answer(&asked, 0).unwrap();
+            assert_eq!(answer["path"], shown(&real.join("album")));
+        }
+        for odd in ["/../beside", "/./album", "/album/.."] {
+            for spelling in [&real, &link] {
+                let asked = Ask::List {
+                    path: format!("{}{odd}", shown(spelling)),
+                    after: None,
+                    limit: LIST_DEFAULT,
+                };
+                assert_eq!(
+                    handover.answer(&asked, 0),
+                    Err(REFUSED.into()),
+                    "{odd} under {spelling:?}"
+                );
+            }
+        }
+
+        // Pointed elsewhere after the first request, the link's spelling still matches as text
+        // and what it resolves to has left the folder.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(scene.root.join("beside"), &link).unwrap();
+        for path in [shown(&link), shown(&link.join("secret.txt"))] {
+            let list = Ask::List {
+                path: path.clone(),
+                after: None,
+                limit: LIST_DEFAULT,
+            };
+            assert_eq!(handover.answer(&list, 0), Err(REFUSED.into()), "{path}");
+            assert_eq!(
+                handover.answer(&Ask::Open { path: path.clone() }, 0),
+                Err(REFUSED.into()),
+                "{path}"
+            );
+        }
     }
 
     #[cfg(unix)]

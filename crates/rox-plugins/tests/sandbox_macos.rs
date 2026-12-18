@@ -692,6 +692,154 @@ fn a_renderer_never_looks_up_another_programs_surface() {
     );
 }
 
+/// The files-probe fixture, confined as rox confines a plugin whose card names `written`.
+fn files_host(tmp: &Path, tag: &str, written: &Path) -> Option<rox_plugins::Host> {
+    use rox_plugins::files::{Handover, Root};
+    use rox_plugins::{HostConfig, Kind, manifest};
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/files-probe");
+    let own = tmp.join("hosts").join(tag);
+    let dir = own.join("plugin");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["probe.py", "plugin.json"] {
+        std::fs::copy(source.join(name), dir.join(name)).unwrap();
+    }
+
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the fixture's manifest loads");
+    let command = match manifest::entry_for(&manifest, &dir) {
+        Ok(command) => command,
+        Err(e) => {
+            eprintln!("skipping the files probe: {e}");
+            return None;
+        }
+    };
+
+    let interpreter =
+        sandbox::interpreter_install(Path::new(command.get_program()), &dir, None, None);
+    let (home, data) = (own.join("home"), own.join("data"));
+    let written_text = written.to_string_lossy();
+    let reads = vec![sandbox::chosen_folder(&written_text, None, None).unwrap()];
+    let profile = Profile::plugin(&dir, &interpreter, &home, &data, &reads, false);
+
+    let config = serde_json::json!({ "folder": written });
+    let mut config = HostConfig::new(dir, manifest, config, data);
+    config.confine = Some(profile);
+    config.files = Some(std::sync::Arc::new(Handover::new(
+        vec![Root {
+            name: "config:folder".into(),
+            path: written.to_path_buf(),
+        }],
+        None,
+        None,
+    )));
+
+    Some(rox_plugins::Host::new(config))
+}
+
+#[test]
+fn a_confined_plugin_reads_its_folder_through_rox_and_nothing_past_it() {
+    if !sandbox_here() {
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().canonicalize().unwrap();
+
+    let sheets = real.join("sheets");
+    std::fs::create_dir_all(sheets.join("sub")).unwrap();
+    std::fs::write(sheets.join("song.lrc"), "a line\n").unwrap();
+    std::fs::write(sheets.join("sub/deep.lrc"), "deeper\n").unwrap();
+
+    let outside = real.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), "a key\n").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), sheets.join("escape.lrc")).unwrap();
+
+    // Two spellings that aren't the folder's real path: the temp folder as the system names
+    // it, which on macOS runs through the `/var` link, and a link of the test's own.
+    let through_var = tmp.path().join("sheets");
+    let link = real.join("link");
+    std::os::unix::fs::symlink(&sheets, &link).unwrap();
+
+    for (tag, written) in [("real", &sheets), ("var", &through_var), ("link", &link)] {
+        let Some(host) = files_host(&real, tag, written) else {
+            return;
+        };
+        host.ensure()
+            .expect("hello answers from inside the sandbox");
+
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let asked = serde_json::json!({
+            "list": [text(&sheets), text(written), text(&outside)],
+            "open": [
+                text(&sheets.join("song.lrc")),
+                text(&written.join("sub/deep.lrc")),
+                text(&sheets.join("escape.lrc")),
+                text(&outside.join("secret.txt")),
+            ],
+            "direct": [
+                text(&sheets.join("song.lrc")),
+                text(&written.join("sub/deep.lrc")),
+                text(&sheets.join("escape.lrc")),
+                text(&outside.join("secret.txt")),
+            ],
+        });
+        let got = host
+            .call("probe.run", asked, Duration::from_secs(20))
+            .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        host.stop("test over");
+
+        // Asked in either spelling, rox lists and opens the folder and answers its real path,
+        // which is the one the profile names.
+        let deep = text(&sheets.join("sub/deep.lrc"));
+        for spelling in [&sheets, written] {
+            let list = &got["list"][text(spelling)];
+            assert_eq!(list["path"], text(&sheets), "{tag}: {got:#}");
+            assert_eq!(
+                list["names"],
+                serde_json::json!(["song.lrc", "sub"]),
+                "{tag}: the link out of the folder is left out: {got:#}"
+            );
+        }
+        let opened = &got["open"][text(&written.join("sub/deep.lrc"))];
+        assert_eq!(opened["path"], deep, "{tag}: {got:#}");
+        assert_eq!(opened["text"], "deeper\n", "{tag}: {got:#}");
+        assert_eq!(
+            got["open"][text(&sheets.join("song.lrc"))]["text"],
+            "a line\n",
+            "{tag}: {got:#}"
+        );
+
+        // The sandbox opens the same files with no word to rox.
+        assert_eq!(
+            got["direct"][text(&written.join("sub/deep.lrc"))]["text"],
+            "deeper\n",
+            "{tag}: {got:#}"
+        );
+
+        // Past the folder, and through a link that leaves it, rox refuses and so does the
+        // sandbox.
+        let refused = rox_plugins::files::REFUSED;
+        assert_eq!(
+            got["list"][text(&outside)]["refused"],
+            refused,
+            "{tag}: {got:#}"
+        );
+        for past in [outside.join("secret.txt"), sheets.join("escape.lrc")] {
+            assert_eq!(
+                got["open"][text(&past)]["refused"],
+                refused,
+                "{tag}: {got:#}"
+            );
+            assert_eq!(
+                got["direct"][text(&past)]["blocked"],
+                "PermissionError",
+                "{tag}: {got:#}"
+            );
+        }
+    }
+}
+
 /// Names that resolve to public addresses, every one of which is the test's own server.
 struct Stand {
     names: HashMap<String, std::net::IpAddr>,

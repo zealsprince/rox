@@ -1,0 +1,784 @@
+Frame export on macOS: an exporting window draws each finished frame into
+a global IOSurface, and keeps drawing while it isn't shown.
+
+rox sends one panel to Syphon the way g9 sends one to Spout: a window
+that's never shown, whose frames go out on the GPU. Nothing here speaks
+Syphon, but the surface is laid out the way its clients read one, since
+that's what lets rox offer it with no copy.
+
+`SharedFrame::IoSurface` holds a `SharedSurface`, a retained reference to a
+global BGRA IOSurface, and a count of the frames drawn into it. Global
+means any program of the user's can look the surface up by its id, which
+is what a Syphon client does, so a window makes one only while it exports.
+Its rows are bottom first and its alpha straight. The GPU writes it, so
+nothing locks it and its seed never moves: a reader tells a new frame by
+the count. A resize makes another surface and a new generation.
+
+The frame gets there as a draw. The main pass lands in the intermediate
+texture, as it does for a post shader, and one more pass draws that into a
+texture whose pixels are the surface's own
+(`create_texture_from_iosurface`, patches/blade-graphics/b0), flipped and
+with its alpha made straight for whichever alpha mode the window's surface
+has. With a post shader the shader draws into a second texture first, so
+the surface and the window both read its output and it runs once. The
+count moves when the frame is handed to the GPU. Nothing waits for the GPU
+to finish, so the main thread isn't held, and a reader that looks in that
+moment sees the frame before. A window that doesn't export draws exactly
+as before.
+
+The display link runs only while a window is visible, so a 60 Hz timer on
+the main run loop asks for the frames of an exporting window that isn't.
+gpui still draws only when something invalidated the window. A visible
+window keeps its display link's clock.
+
+Also here: `request_decorations` sent `setHidden:` to the three title bar
+buttons without looking, and a window with no title bar has none. A
+message to nil is nothing in a release build and a panic in a debug one,
+which is how the exporting window found it.
+
+Only the blade renderer exports, which is the one rox builds with.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -513,13 +513,12 @@
+     pub shared: SharedFrame,
+ }
+ 
+-/// rox patch: the platform's handle to a [`FrameExport`]'s texture. Every
+-/// kind holds premultiplied alpha.
++/// rox patch: the platform's handle to a [`FrameExport`]'s texture.
+ #[derive(Debug)]
+ #[non_exhaustive]
+ pub enum SharedFrame {
+-    /// An NT handle to a `DXGI_FORMAT_B8G8R8A8_UNORM` texture with a keyed
+-    /// mutex. Key 1 holds a frame not yet taken. A reader takes it with key 1
++    /// An NT handle to a premultiplied `DXGI_FORMAT_B8G8R8A8_UNORM` texture
++    /// with a keyed mutex. Key 1 holds a frame not yet taken. A reader takes it with key 1
+     /// and gives it back with key 0, never waiting.
+     #[cfg(target_os = "windows")]
+     Dxgi {
+@@ -528,6 +527,127 @@
+         /// `DXGI_ADAPTER_DESC1::AdapterLuid`, low part first.
+         adapter_luid: [u8; 8],
+     },
++    /// A global BGRA IOSurface the GPU draws each frame into, bottom row
++    /// first with straight alpha, which is how Syphon's clients read one.
++    /// Nothing locks it and its seed never moves.
++    #[cfg(target_os = "macos")]
++    IoSurface {
++        /// The caller's own reference.
++        surface: SharedSurface,
++        /// Counts the frames drawn into the surface. It moves when a frame
++        /// is handed to the GPU, a moment before the pixels are there.
++        frames: std::sync::Arc<std::sync::atomic::AtomicU64>,
++    },
++}
++
++/// rox patch: a reference to an IOSurface a window exports its frames into.
++#[cfg(target_os = "macos")]
++pub struct SharedSurface(std::ptr::NonNull<std::ffi::c_void>);
++
++#[cfg(target_os = "macos")]
++mod shared_surface {
++    use super::SharedSurface;
++    use std::ffi::c_void;
++    use std::ptr::NonNull;
++
++    type Ref = *const c_void;
++
++    #[link(name = "CoreFoundation", kind = "framework")]
++    unsafe extern "C" {
++        static kCFTypeDictionaryKeyCallBacks: c_void;
++        static kCFTypeDictionaryValueCallBacks: c_void;
++
++        fn CFDictionaryCreateMutable(
++            allocator: Ref,
++            capacity: isize,
++            keys: *const c_void,
++            values: *const c_void,
++        ) -> Ref;
++        static kCFBooleanTrue: Ref;
++
++        fn CFDictionarySetValue(dictionary: Ref, key: Ref, value: Ref);
++        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
++        fn CFRetain(object: Ref) -> Ref;
++        fn CFRelease(object: Ref);
++    }
++
++    #[link(name = "IOSurface", kind = "framework")]
++    unsafe extern "C" {
++        static kIOSurfaceWidth: Ref;
++        static kIOSurfaceHeight: Ref;
++        static kIOSurfaceBytesPerElement: Ref;
++        static kIOSurfacePixelFormat: Ref;
++        static kIOSurfaceIsGlobal: Ref;
++
++        fn IOSurfaceCreate(properties: Ref) -> Ref;
++    }
++
++    const INT32: isize = 3;
++    const BGRA: i32 = 0x4247_5241;
++
++    impl SharedSurface {
++        /// A global surface: any program of the user's can look it up by its
++        /// id, read it and write it. That's what a Syphon client needs, and
++        /// it's why a window makes one only while it exports.
++        pub(crate) fn new(width: u32, height: u32) -> Option<SharedSurface> {
++            // SAFETY: plain CoreFoundation objects made and released here, and
++            // a surface whose one reference the result owns.
++            unsafe {
++                let properties = CFDictionaryCreateMutable(
++                    std::ptr::null(),
++                    0,
++                    &kCFTypeDictionaryKeyCallBacks,
++                    &kCFTypeDictionaryValueCallBacks,
++                );
++                for (key, value) in [
++                    (kIOSurfaceWidth, width as i32),
++                    (kIOSurfaceHeight, height as i32),
++                    (kIOSurfaceBytesPerElement, 4),
++                    (kIOSurfacePixelFormat, BGRA),
++                ] {
++                    let number = CFNumberCreate(std::ptr::null(), INT32, (&raw const value).cast());
++                    CFDictionarySetValue(properties, key, number);
++                    CFRelease(number);
++                }
++                CFDictionarySetValue(properties, kIOSurfaceIsGlobal, kCFBooleanTrue);
++
++                let surface = IOSurfaceCreate(properties);
++                CFRelease(properties);
++
++                NonNull::new(surface.cast_mut()).map(SharedSurface)
++            }
++        }
++
++        /// The `IOSurfaceRef`, good for as long as this reference lives.
++        pub fn as_ptr(&self) -> *mut c_void {
++            self.0.as_ptr()
++        }
++    }
++
++    impl Clone for SharedSurface {
++        fn clone(&self) -> Self {
++            // SAFETY: a live surface, and the new reference is the clone's.
++            unsafe { CFRetain(self.0.as_ptr()) };
++            SharedSurface(self.0)
++        }
++    }
++
++    impl Drop for SharedSurface {
++        fn drop(&mut self) {
++            // SAFETY: this reference is ours to give up.
++            unsafe { CFRelease(self.0.as_ptr()) }
++        }
++    }
++
++    impl std::fmt::Debug for SharedSurface {
++        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++            write!(f, "SharedSurface({:p})", self.0)
++        }
++    }
++
++    // SAFETY: IOSurface is thread-safe, and nothing here reaches its pixels.
++    unsafe impl Send for SharedSurface {}
++    unsafe impl Sync for SharedSurface {}
+ }
+ 
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+--- a/src/platform/blade/blade_renderer.rs
++++ b/src/platform/blade/blade_renderer.rs
+@@ -273,6 +273,45 @@
+ }
+ ";
+ 
++// rox patch: the composed frame as a Syphon client reads one, bottom row
++// first with straight alpha. One fragment entry per alpha mode the window's
++// surface can have, so the pipeline needs no uniform.
++#[cfg(target_os = "macos")]
++const EXPORT_SHADER: &str = "
++var screen: texture_2d<f32>;
++var samp: sampler;
++
++struct ExportVarying {
++    @builtin(position) position: vec4<f32>,
++    @location(0) uv: vec2<f32>,
++}
++
++@vertex
++fn vs_export(@builtin(vertex_index) vertex_id: u32) -> ExportVarying {
++    let corner = vec2<f32>(f32((vertex_id << 1u) & 2u), f32(vertex_id & 2u));
++    var out = ExportVarying();
++    out.position = vec4<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
++    out.uv = vec2<f32>(corner.x, 1.0 - corner.y);
++    return out;
++}
++
++@fragment
++fn fs_export_straight(input: ExportVarying) -> @location(0) vec4<f32> {
++    return textureSample(screen, samp, input.uv);
++}
++
++@fragment
++fn fs_export_premultiplied(input: ExportVarying) -> @location(0) vec4<f32> {
++    let color = textureSample(screen, samp, input.uv);
++    return vec4<f32>(color.rgb / max(color.a, 0.0001), color.a);
++}
++
++@fragment
++fn fs_export_opaque(input: ExportVarying) -> @location(0) vec4<f32> {
++    return vec4<f32>(textureSample(screen, samp, input.uv).rgb, 1.0);
++}
++";
++
+ // A shader's clock. Every step is capped so one long-parked frame doesn't
+ // jump time, and `delta` is that same capped step - zero on the first tick.
+ #[derive(Default)]
+@@ -720,6 +759,14 @@
+     // read, waiting to be taken.
+     capture_requested: bool,
+     captured: Option<crate::FrameCapture>,
++    // rox patch: the surface each finished frame is drawn into while export
++    // is on, see `set_frame_export`.
++    #[cfg(target_os = "macos")]
++    export: Option<frame_export::Export>,
++    #[cfg(target_os = "macos")]
++    export_generation: u64,
++    #[cfg(target_os = "macos")]
++    export_pipeline: Option<gpu::RenderPipeline>,
+     // Ping-pong pair for a post shader that reads `prev`: this frame renders
+     // into one and samples the other, then they swap. Only allocated when a
+     // post shader actually asks for feedback.
+@@ -860,6 +907,12 @@
+             post_intermediate: None,
+             capture_requested: false,
+             captured: None,
++            #[cfg(target_os = "macos")]
++            export: None,
++            #[cfg(target_os = "macos")]
++            export_generation: 0,
++            #[cfg(target_os = "macos")]
++            export_pipeline: None,
+             post_prev: None,
+             post_prev_index: 0,
+             post_targets: Vec::new(),
+@@ -1066,6 +1119,10 @@
+             if let Some(mut pipeline) = self.blit_pipeline.take() {
+                 self.gpu.destroy_render_pipeline(&mut pipeline);
+             }
++            #[cfg(target_os = "macos")]
++            if let Some(mut pipeline) = self.export_pipeline.take() {
++                self.gpu.destroy_render_pipeline(&mut pipeline);
++            }
+         }
+     }
+ 
+@@ -1664,6 +1721,180 @@
+         self.captured.take()
+     }
+ 
++    /// rox patch: while on, every frame drawn is also drawn into an IOSurface
++    /// of the window's size that `frame_export` hands out. The surface is
++    /// made at the next frame, and again whenever the size changes.
++    #[cfg(target_os = "macos")]
++    pub fn set_frame_export(&mut self, on: bool) {
++        match on {
++            true if self.export.is_none() => {
++                self.export_generation += 1;
++                self.export = Some(frame_export::Export::default());
++            }
++            false => {
++                if let Some(export) = self.export.take() {
++                    export.destroy(&self.gpu);
++                }
++            }
++            _ => {}
++        }
++    }
++
++    /// rox patch: the surface the last frame went into, once one has.
++    #[cfg(target_os = "macos")]
++    pub fn frame_export(&self) -> Option<crate::FrameExport> {
++        let export = self.export.as_ref()?;
++        let (surface, ..) = export.target.as_ref()?;
++
++        Some(crate::FrameExport {
++            width: export.width,
++            height: export.height,
++            generation: export.generation,
++            shared: crate::SharedFrame::IoSurface {
++                surface: surface.clone(),
++                frames: export.frames.clone(),
++            },
++        })
++    }
++
++    /// rox patch: the view to draw this frame's export into, with a surface
++    /// of the window's size behind it. `None` when the window's format isn't
++    /// one an IOSurface holds, or the device won't make the texture.
++    #[cfg(target_os = "macos")]
++    fn export_target(&mut self) -> Option<gpu::TextureView> {
++        let (width, height) = (
++            self.surface_config.size.width,
++            self.surface_config.size.height,
++        );
++        let format = self.surface.info().format;
++        if !matches!(
++            format,
++            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb
++        ) {
++            return None;
++        }
++
++        let export = self.export.as_mut()?;
++        if let (Some((_, _, view)), true) = (
++            export.target.as_ref(),
++            (export.width, export.height) == (width, height),
++        ) {
++            return Some(*view);
++        }
++
++        // A new size, or the first frame: the old surface stays with whoever
++        // still holds it, and readers find the new one by its generation.
++        if let Some((_, texture, view)) = export.target.take() {
++            self.gpu.destroy_texture_view(view);
++            self.gpu.destroy_texture(texture);
++        }
++        if let Some((texture, view)) = export.post.take() {
++            self.gpu.destroy_texture_view(view);
++            self.gpu.destroy_texture(texture);
++        }
++
++        let surface = crate::SharedSurface::new(width, height)?;
++        // SAFETY: a live BGRA surface of this size, made just above.
++        let texture = unsafe {
++            self.gpu.create_texture_from_iosurface(
++                gpu::TextureDesc {
++                    name: "frame export",
++                    format,
++                    size: gpu::Extent {
++                        width,
++                        height,
++                        depth: 1,
++                    },
++                    array_layer_count: 1,
++                    mip_level_count: 1,
++                    sample_count: 1,
++                    dimension: gpu::TextureDimension::D2,
++                    usage: gpu::TextureUsage::TARGET,
++                    external: None,
++                },
++                surface.as_ptr(),
++            )
++        }?;
++        let view = self.gpu.create_texture_view(
++            texture,
++            gpu::TextureViewDesc {
++                name: "frame export view",
++                format,
++                dimension: gpu::ViewDimension::D2,
++                subresources: &Default::default(),
++            },
++        );
++
++        self.export_generation += 1;
++        export.target = Some((surface, texture, view));
++        export.width = width;
++        export.height = height;
++        export.generation = self.export_generation;
++        Some(view)
++    }
++
++    /// rox patch: draws `source_view`, the frame as the window shows it, into
++    /// the export surface. `false` when there's no surface to draw into.
++    #[cfg(target_os = "macos")]
++    fn draw_export(&mut self, source_view: gpu::TextureView) -> bool {
++        let Some(target_view) = self.export_target() else {
++            return false;
++        };
++        if self.export_pipeline.is_none() {
++            self.export_pipeline = Some(create_export_pipeline(&self.gpu, self.surface.info()));
++        }
++        let Some(pipeline) = &self.export_pipeline else {
++            return false;
++        };
++
++        if let mut pass = self.command_encoder.render(
++            "frame export",
++            gpu::RenderTargetSet {
++                colors: &[gpu::RenderTarget {
++                    view: target_view,
++                    init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
++                    finish_op: gpu::FinishOp::Store,
++                }],
++                depth_stencil: None,
++            },
++        ) {
++            let mut encoder = pass.with(pipeline);
++            encoder.bind(
++                0,
++                &ShaderBlitData {
++                    screen: source_view,
++                    samp: self.atlas_sampler,
++                },
++            );
++            encoder.draw(0, 3, 0, 1);
++        }
++        true
++    }
++
++    /// rox patch: where an exporting window's post shader draws, so its
++    /// output can be read twice: once for the surface, once for the window.
++    #[cfg(target_os = "macos")]
++    fn export_post_target(&mut self) -> Option<(gpu::Texture, gpu::TextureView)> {
++        let (width, height) = (
++            self.surface_config.size.width,
++            self.surface_config.size.height,
++        );
++        let format = self.surface.info().format;
++        let export = self.export.as_mut()?;
++
++        // `export_target` drops this one with the surface on a resize.
++        if export.post.is_none() || (export.width, export.height) != (width, height) {
++            if let Some((texture, view)) = export.post.take() {
++                self.gpu.destroy_texture_view(view);
++                self.gpu.destroy_texture(texture);
++            }
++            export.post = Some(create_post_intermediate_texture(
++                &self.gpu, format, width, height,
++            ));
++        }
++        export.post
++    }
++
+     pub fn destroy(&mut self) {
+         // rox patch: the resources below are handed back by raw pointer and
+         // the fields keep pointing at them, so a second pass through here
+@@ -1741,6 +1972,15 @@
+         if let Some(mut pipeline) = self.blit_pipeline.take() {
+             self.gpu.destroy_render_pipeline(&mut pipeline);
+         }
++        #[cfg(target_os = "macos")]
++        {
++            if let Some(export) = self.export.take() {
++                export.destroy(&self.gpu);
++            }
++            if let Some(mut pipeline) = self.export_pipeline.take() {
++                self.gpu.destroy_render_pipeline(&mut pipeline);
++            }
++        }
+     }
+ 
+     /// Re-runs one registered shader over everything already composed under
+@@ -2818,9 +3058,15 @@
+         // rox patch: a capture takes the frame through the intermediate too,
+         // so there's a copyable texture holding it.
+         let capturing = std::mem::take(&mut self.capture_requested);
++        // rox patch: an exporting window draws every frame out of the
++        // intermediate too. A frame that's captured isn't exported.
++        #[cfg(target_os = "macos")]
++        let exporting = self.export.is_some() && !capturing;
+         let needs_intermediate = capturing
+             || self.post_shader.is_some()
+             || !scene.user_shader_regions().is_empty();
++        #[cfg(target_os = "macos")]
++        let needs_intermediate = needs_intermediate || exporting;
+         if needs_intermediate && self.post_intermediate.is_none() {
+             self.post_intermediate = Some(create_post_intermediate_texture(
+                 &self.gpu,
+@@ -3218,8 +3464,25 @@
+         // shader its pass lands in a copyable texture first and that is
+         // blitted to the swapchain, so the shader runs once either way.
+         let mut capture = None;
++        #[cfg(target_os = "macos")]
++        let mut exported = false;
+         if let Some((intermediate_texture, intermediate_view)) = intermediate {
+             match (self.post_shader.is_some(), capturing) {
++                #[cfg(target_os = "macos")]
++                (true, _) if exporting => match self.export_post_target() {
++                    Some((texture, view)) => {
++                        self.command_encoder.init_texture(texture);
++                        self.draw_post_pass(view, intermediate_view);
++                        exported = self.draw_export(view);
++                        self.blit(frame.texture_view(), view);
++                    }
++                    None => self.draw_post_pass(frame.texture_view(), intermediate_view),
++                },
++                #[cfg(target_os = "macos")]
++                (false, _) if exporting => {
++                    exported = self.draw_export(intermediate_view);
++                    self.blit(frame.texture_view(), intermediate_view);
++                }
+                 (true, true) => {
+                     let (texture, view) = create_post_intermediate_texture(
+                         &self.gpu,
+@@ -3246,6 +3509,15 @@
+         self.command_encoder.present(frame);
+         let sync_point = self.gpu.submit(&mut self.command_encoder);
+ 
++        // rox patch: the frame is with the GPU, which draws it in well under
++        // a frame's time. Waiting for that here would hold the main thread.
++        #[cfg(target_os = "macos")]
++        if let (true, Some(export)) = (exported, self.export.as_ref()) {
++            export
++                .frames
++                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        }
++
+         if let Some((buffer, (width, height), scratch)) = capture {
+             self.captured = self.read_capture(&sync_point, buffer, width, height);
+             if let Some((texture, view)) = scratch {
+@@ -3680,3 +3952,74 @@
+         ]
+     }
+ }
++
++// rox patch: see `BladeRenderer::set_frame_export`.
++#[cfg(target_os = "macos")]
++mod frame_export {
++    use super::gpu;
++    use std::sync::Arc;
++    use std::sync::atomic::AtomicU64;
++
++    #[derive(Default)]
++    pub(super) struct Export {
++        /// The surface, and the texture and view that draw into it.
++        pub(super) target: Option<(crate::SharedSurface, gpu::Texture, gpu::TextureView)>,
++        /// See `BladeRenderer::export_post_target`.
++        pub(super) post: Option<(gpu::Texture, gpu::TextureView)>,
++        pub(super) width: u32,
++        pub(super) height: u32,
++        pub(super) generation: u64,
++        pub(super) frames: Arc<AtomicU64>,
++    }
++
++    impl Export {
++        pub(super) fn destroy(self, gpu: &gpu::Context) {
++            if let Some((_, texture, view)) = self.target {
++                gpu.destroy_texture_view(view);
++                gpu.destroy_texture(texture);
++            }
++            if let Some((texture, view)) = self.post {
++                gpu.destroy_texture_view(view);
++                gpu.destroy_texture(texture);
++            }
++        }
++    }
++}
++
++// rox patch: see `EXPORT_SHADER`. The target is the window's own format, so
++// the bytes that land in the surface are the bytes the window shows.
++#[cfg(target_os = "macos")]
++fn create_export_pipeline(
++    gpu: &gpu::Context,
++    surface_info: gpu::SurfaceInfo,
++) -> gpu::RenderPipeline {
++    use gpu::ShaderData as _;
++
++    let shader = gpu.create_shader(gpu::ShaderDesc {
++        source: EXPORT_SHADER,
++    });
++    let fragment = match surface_info.alpha {
++        gpu::AlphaMode::PostMultiplied => "fs_export_straight",
++        gpu::AlphaMode::PreMultiplied => "fs_export_premultiplied",
++        gpu::AlphaMode::Ignored => "fs_export_opaque",
++    };
++
++    gpu.create_render_pipeline(gpu::RenderPipelineDesc {
++        name: "frame export",
++        data_layouts: &[&ShaderBlitData::layout()],
++        vertex: shader.at("vs_export"),
++        vertex_fetches: &[],
++        primitive: gpu::PrimitiveState {
++            topology: gpu::PrimitiveTopology::TriangleList,
++            ..Default::default()
++        },
++        depth_stencil: None,
++        fragment: Some(shader.at(fragment)),
++        color_targets: &[gpu::ColorTargetState {
++            format: surface_info.format,
++            blend: None,
++            write_mask: gpu::ColorWrites::default(),
++        }],
++        multisample_state: gpu::MultisampleState::default(),
++    })
++}
+--- a/src/platform/mac/window.rs
++++ b/src/platform/mac/window.rs
+@@ -398,6 +398,10 @@
+     native_view: NonNull<Object>,
+     blurred_view: Option<id>,
+     display_link: Option<DisplayLink>,
++    // rox patch: asks for an exporting window's frames while it isn't
++    // visible, see `set_frame_export`.
++    #[cfg(feature = "macos-blade")]
++    export_timer: Option<frame_export::Timer>,
+     renderer: renderer::Renderer,
+     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+     event_callback: Option<Box<dyn FnMut(PlatformInput) -> crate::DispatchEventResult>>,
+@@ -695,6 +699,8 @@
+                 native_view: NonNull::new_unchecked(native_view),
+                 blurred_view: None,
+                 display_link: None,
++                #[cfg(feature = "macos-blade")]
++                export_timer: None,
+                 renderer: renderer::new_renderer(
+                     renderer_context,
+                     native_window as *mut _,
+@@ -957,6 +963,8 @@
+         this.renderer.destroy();
+         let window = this.native_window;
+         this.display_link.take();
++        #[cfg(feature = "macos-blade")]
++        this.export_timer.take();
+         unsafe {
+             this.native_window.setDelegate_(nil);
+         }
+@@ -1479,7 +1487,11 @@
+                 NSWindowButton::NSWindowZoomButton,
+             ] {
+                 let native_button: id = msg_send![window, standardWindowButton: button];
+-                let _: () = msg_send![native_button, setHidden: client as BOOL];
++                // rox patch: a window with no title bar has no buttons, and
++                // a debug build panics on a message to nil.
++                if native_button != nil {
++                    let _: () = msg_send![native_button, setHidden: client as BOOL];
++                }
+             }
+         }
+         let mut lock = self.0.lock();
+@@ -1675,6 +1687,27 @@
+         self.0.lock().renderer.release_user_texture(id);
+     }
+ 
++    // rox patch: the display link runs only while the window is visible, so
++    // a timer on the main run loop asks for the frames of one that isn't. A
++    // visible window keeps its display link's clock.
++    #[cfg(feature = "macos-blade")]
++    fn set_frame_export(&self, on: bool) -> bool {
++        let mut this = self.0.lock();
++        this.renderer.set_frame_export(on);
++        this.export_timer = match on {
++            true => Some(frame_export::Timer::start(
++                this.native_view.as_ptr() as *mut c_void
++            )),
++            false => None,
++        };
++        true
++    }
++
++    #[cfg(feature = "macos-blade")]
++    fn frame_export(&self) -> Option<crate::FrameExport> {
++        self.0.lock().renderer.frame_export()
++    }
++
+     #[cfg(feature = "macos-blade")]
+     fn set_post_shader(&self, chain: Option<&[ChainPassDesc]>) {
+         self.0.lock().renderer.set_post_shader(chain);
+@@ -2374,6 +2407,105 @@
+     }
+ }
+ 
++// rox patch: see `set_frame_export`.
++#[cfg(feature = "macos-blade")]
++mod frame_export {
++    use super::{c_void, get_window_state, id};
++
++    type Ref = *const c_void;
++
++    #[repr(C)]
++    struct Context {
++        version: isize,
++        info: *mut c_void,
++        retain: *const c_void,
++        release: *const c_void,
++        copy_description: *const c_void,
++    }
++
++    #[link(name = "CoreFoundation", kind = "framework")]
++    unsafe extern "C" {
++        static kCFRunLoopCommonModes: Ref;
++
++        fn CFAbsoluteTimeGetCurrent() -> f64;
++        fn CFRunLoopGetMain() -> Ref;
++        fn CFRunLoopTimerCreate(
++            allocator: Ref,
++            fire: f64,
++            interval: f64,
++            flags: usize,
++            order: isize,
++            callout: extern "C" fn(Ref, *mut c_void),
++            context: *const Context,
++        ) -> Ref;
++        fn CFRunLoopAddTimer(run_loop: Ref, timer: Ref, mode: Ref);
++        fn CFRunLoopTimerInvalidate(timer: Ref);
++        fn CFRelease(object: Ref);
++    }
++
++    const INTERVAL: f64 = 1.0 / 60.0;
++
++    pub(super) struct Timer(Ref);
++
++    impl Timer {
++        /// `view` has to outlive the timer: the window drops it first.
++        pub(super) fn start(view: *mut c_void) -> Timer {
++            let context = Context {
++                version: 0,
++                info: view,
++                retain: std::ptr::null(),
++                release: std::ptr::null(),
++                copy_description: std::ptr::null(),
++            };
++
++            // SAFETY: the context is copied by the call, and the timer is
++            // invalidated before the view it points at goes.
++            unsafe {
++                let timer = CFRunLoopTimerCreate(
++                    std::ptr::null(),
++                    CFAbsoluteTimeGetCurrent() + INTERVAL,
++                    INTERVAL,
++                    0,
++                    0,
++                    tick,
++                    &context,
++                );
++                CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
++
++                Timer(timer)
++            }
++        }
++    }
++
++    impl Drop for Timer {
++        fn drop(&mut self) {
++            // SAFETY: ours, and invalidating takes it off the run loop.
++            unsafe {
++                CFRunLoopTimerInvalidate(self.0);
++                CFRelease(self.0);
++            }
++        }
++    }
++
++    extern "C" fn tick(_: Ref, view: *mut c_void) {
++        let view = view as id;
++        // SAFETY: the timer is dropped with the window state, before the view.
++        let window_state = unsafe { get_window_state(&*view) };
++        let mut lock = window_state.lock();
++
++        // Visible: the display link is asking already.
++        if lock.display_link.is_some() {
++            return;
++        }
++
++        if let Some(mut callback) = lock.request_frame_callback.take() {
++            drop(lock);
++            callback(Default::default());
++            window_state.lock().request_frame_callback = Some(callback);
++        }
++    }
++}
++
+ extern "C" fn valid_attributes_for_marked_text(_: &Object, _: Sel) -> id {
+     unsafe { msg_send![class!(NSArray), array] }
+ }

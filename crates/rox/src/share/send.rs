@@ -56,7 +56,7 @@ pub(super) struct Host;
 
 impl share::Host for Host {
     fn system(&self) -> &'static str {
-        "Spout"
+        super::SYSTEM
     }
 
     fn sendable(&self, panel: &str) -> bool {
@@ -591,7 +591,20 @@ fn texture_of(export: gpui::FrameExport) -> Option<rox_share::Texture> {
         });
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let gpui::SharedFrame::IoSurface { surface, frames } = export.shared {
+        // SAFETY: the export's own live surface, and the sender takes a reference to it.
+        let surface = unsafe { rox_share::Surface::retain(surface.as_ptr()) }?;
+        return Some(rox_share::Texture {
+            surface,
+            width: export.width,
+            height: export.height,
+            generation: export.generation,
+            frames,
+        });
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = export;
     None
 }

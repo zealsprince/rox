@@ -656,6 +656,10 @@ with the same `id`. Tell an answer from a request by its missing `method`:
 - `files.close` with that handle, after you close it, tells rox it's gone. 64 can be
   open at once.
 
+Ask with a folder's path as `files.roots` answers it or as your setting holds it. Where
+the two differ, a folder reached through a link or one under `/tmp` on macOS, rox takes
+either and answers the real path, which is the one to open.
+
 A path outside the folders, a missing file, a folder given to `files.open` and anything
 in rox's data folder all get the same error, so the answer never says what lies outside.
 Four requests can wait at once, and a fifth gets an error. The lyrics-folder example does

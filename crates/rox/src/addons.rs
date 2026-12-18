@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, Global, Task};
@@ -77,8 +77,10 @@ impl From<Failure> for Problem {
 }
 
 /// Only the Settings list and settings.json write this, so nothing a package, link or socket
-/// sends can move it.
-static ADDRESSES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// sends can move it. It starts at the default, so a process that never sets the listings,
+/// like a test, doesn't take the default for a move and reach for the data folder.
+static ADDRESSES: LazyLock<RwLock<Vec<String>>> =
+    LazyLock::new(|| RwLock::new(vec![ORIGIN.to_string()]));
 
 pub(crate) fn set_addresses(list: &[String]) {
     *ADDRESSES.write().unwrap_or_else(PoisonError::into_inner) = trimmed(list);

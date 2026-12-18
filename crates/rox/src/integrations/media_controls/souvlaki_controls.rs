@@ -25,9 +25,7 @@ impl Controls {
         let hwnd = window_hwnd(window);
         // souvlaki's SMTC backend panics without an HWND.
         #[cfg(target_os = "windows")]
-        if hwnd.is_none() {
-            return None;
-        }
+        hwnd?;
         // souvlaki's zbus thread unwraps the name request, so a shared name panics with NameTaken.
         let dbus_name = format!("{APP_ID}.instance{}", std::process::id());
         let config = PlatformConfig {

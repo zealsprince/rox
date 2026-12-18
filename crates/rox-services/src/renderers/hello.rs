@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn the_guide_shows_the_samples_word_for_word() {
-        let guide = include_str!("../../../../docs/03-implementation/11-renderers.md");
+        let guide = include_str!("../../../../README_RENDERERS.md");
 
         for name in ["linux.jsonl", "macos.jsonl", "windows.jsonl"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

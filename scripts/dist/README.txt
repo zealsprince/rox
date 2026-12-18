@@ -529,7 +529,7 @@ press Start Again under the target's Status in the canvas inspector, or
 switch it off and on.
 
 How to write one, with two examples to copy, is in the source at
-https://github.com/zealsprince/rox/blob/main/docs/03-implementation/11-renderers.md
+https://github.com/zealsprince/rox/blob/main/README_RENDERERS.md
 
 
 License

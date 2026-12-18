@@ -498,7 +498,7 @@ fn what_starting_confined_costs() {
     }
 }
 
-// ── Plugins (ADR 39) ──
+// ── Plugins ──
 
 impl Scene {
     fn plugin_folders(&self) -> (PathBuf, PathBuf) {
@@ -701,7 +701,7 @@ fn a_sandboxed_host_runs_the_tones_example() {
     host.stop("test over");
 }
 
-// ── A plugin's host list (ADR 39, amended 2026-11-28) ──
+// ── A plugin's host list ──
 
 struct Stand {
     names: HashMap<String, Vec<std::net::IpAddr>>,

@@ -6,7 +6,7 @@ for, the cover and the spectrum included, with no enable card and no
 approval, and it runs whatever command it's given as you. Run it only on a
 renderer you trust.
 
-It plays rox's part as docs/03-implementation/11-renderers.md specifies it:
+It plays rox's part as README_RENDERERS.md specifies it:
 it makes the frame mapping with its header, at --frames for a renderer whose
 manifest says `resizes` (or with --resizes after `--`), and sends that one
 the sizes --resize names on `size` lines. It checks the manifest's settings

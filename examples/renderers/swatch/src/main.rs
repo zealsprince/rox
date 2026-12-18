@@ -1,7 +1,7 @@
 //! A test renderer for the GPU texture: one colour over the whole target,
 //! turning through the hues a little each frame, so a frame that never shows
 //! or a frame shown twice is easy to see. The contract is
-//! `docs/03-implementation/11-renderers.md`.
+//! `README_RENDERERS.md`.
 //!
 //! On Windows it opens the texture `hello` lends with Direct3D 11, on the
 //! adapter whose LUID `hello` names, clears it, waits for its own GPU work

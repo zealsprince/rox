@@ -53,11 +53,11 @@
   <url type="vcs-browser">https://github.com/zealsprince/rox</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/0S-screenshots/Preview_Dark.png</image>
+      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/screenshots/Preview_Dark.png</image>
       <caption>The default workspace in the dark theme: art grid, playlists, spectrum, and waveform</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/0S-screenshots/Preview_Light.png</image>
+      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/screenshots/Preview_Light.png</image>
       <caption>The same workspace in the light theme</caption>
     </screenshot>
   </screenshots>

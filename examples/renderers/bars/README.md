@@ -32,7 +32,7 @@ It says `"resizes": true` too, so it reads the size to draw at from `hello` and 
 `size` line, and draws its next frame at that size into the start of its slot. Take that
 line out and rox gives it one size for each session and fits the picture to the box.
 
-The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md).
+The contract it follows is in [the renderers README](../../../README_RENDERERS.md).
 
 ## Trying it
 

@@ -353,8 +353,8 @@ fn shared_texture(
     Ok((texture, width, height, handle.0 as usize as u32))
 }
 
-/// A texture rox made, opened on the sender's device. It's rox's own memory, so this isn't
-/// the import ADR 37 rules out.
+/// A texture rox made, opened on the sender's device. rox never imports a renderer's memory,
+/// since a lying import can crash the driver in the importing process. This is rox's own.
 fn open_own(
     device: &ID3D11Device,
     handle: &OwnedHandle,

@@ -86,10 +86,10 @@ opt-level = 3
 strip = true
 
 [workspace.dependencies]
-# gpui is pre-1.0 with frequent breaking changes; pinned exactly per ADR 1.
+# gpui is pre-1.0 with frequent breaking changes, so it's pinned exactly.
 # Upgrades are a budgeted task, bump this deliberately.
 gpui = "=0.2.2"
-# The dock and widget baseline per ADR 7. Also pre-1.0 and tracking gpui's
+# The dock and widget baseline. Also pre-1.0 and tracking gpui's
 # churn, so pinned exactly and bumped together with gpui above. The assets
 # crate bundles the icon SVGs the widgets reference.
 gpui-component = "=0.5.1"
@@ -116,7 +116,7 @@ image = { version = "0.25", default-features = false, features = [
 gpui = { path = "vendor/gpui" }
 gpui-component = { path = "vendor/gpui-component" }
 # gpui's GPU layer on Linux, and on macOS under macos-blade. Vendored for the
-# GPU frame path (ADR 37): a texture rox allocates and lends to a renderer
+# GPU frame path: a texture rox allocates and lends to a renderer
 # process as an opaque fd. gpui 0.2.2 asks for ^0.7.0 and the lock holds
 # 0.7.1, so a gpui bump re-checks this copy too.
 blade-graphics = { path = "vendor/blade-graphics" }

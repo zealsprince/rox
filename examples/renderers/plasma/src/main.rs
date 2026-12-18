@@ -2,7 +2,7 @@
 //! signals, tinted by the playing position, with a ring under the pointer.
 //! The mapping goes through `rox_frames::Writer`, which keeps the frame
 //! counter the way the contract wants it. The contract is
-//! `docs/03-implementation/11-renderers.md`.
+//! `README_RENDERERS.md`.
 //!
 //! Its manifest says `resizes`, so rox makes the mapping at the target's
 //! largest size and tells it the size to draw at: in `hello`, then in a

@@ -97,7 +97,7 @@ which is the profile that catches the shift overflow at all.
 opus-rs, mousiki, opus-wave and rusty-opus are wrong on their own terms, not
 through misuse: each was called the way its own examples and tests call it.
 `ropus`, `soundkit-opus` and `opus-embedded` are disqualified before measuring
-because they build C (ADR 2).
+because they build C.
 
 opus-pure wins on more than the number. It has no dependencies and no build
 script, its `unsafe` is all AVX2 and NEON intrinsics behind runtime feature

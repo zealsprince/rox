@@ -10,7 +10,7 @@ rox starts this program for a render target, lends it a block of shared
 memory and writes one JSON object per line to its stdin. The program draws
 RGBA pixels into one of the block's two slots and prints `f <frame> <slot>`
 on stdout when a frame is whole. The full contract is in
-docs/03-implementation/11-renderers.md.
+README_RENDERERS.md.
 
 `hello` says where the picture is shown. As the backdrop it sits behind the
 panels and their text, so the bars draw at half strength there.

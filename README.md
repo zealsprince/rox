@@ -13,7 +13,7 @@ to trust with a real collection, and the whole thing stays fast at tens of thous
 tracks. Rust, built on gpui, with Linux, Mac, and Windows all first-class. If it doesn't
 start in under a second, it isn't rox.
 
-![rox](docs/0S-screenshots/Preview_Dark.png)
+![rox](docs/screenshots/Preview_Dark.png)
 
 <details>
 <summary><strong>The feature rundown</strong></summary>
@@ -310,11 +310,6 @@ Info stay empty.
 Debug builds accept a `--fresh` flag that runs rox against a wiped scratch data
 directory in the OS temp folder, so `cargo run -- --fresh` goes through the first-run
 experience without touching your real settings or library. Release builds ignore it.
-
-## Spec
-
-Check out the [docs index](docs/README.md) which lists the altitude spec for how `rox` is built.
-The vision, including what's out of scope, is in the [product docs](docs/01-product/01-vision.md).
 
 ## Bugs & Feature Requests
 

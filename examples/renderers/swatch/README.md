@@ -12,9 +12,9 @@ macOS, where it doesn't try, it fills the shared memory slots with the same colo
 announces those. Its first line in rox's log says which: `drawing into the GPU texture`,
 or why it's on the slots.
 
-The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md),
+The contract it follows is in [the renderers README](../../../README_RENDERERS.md),
 the Windows texture under
-[On Windows](../../../docs/03-implementation/11-renderers.md#on-windows).
+[On Windows](../../../README_RENDERERS.md#on-windows).
 
 It's a Cargo project of its own with its own lockfile, outside rox's workspace, so rox's
 build never compiles it. It depends on std, `rox-frames` with the `writer` feature and, on

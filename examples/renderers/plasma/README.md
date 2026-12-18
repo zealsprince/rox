@@ -16,7 +16,7 @@ to as soon as the `settings` line comes, and Frames a Second, which it reads onc
 start, so its `apply` is `restart`. Copy those two entries in `renderer.json` to give a
 renderer of your own settings.
 
-The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md).
+The contract it follows is in [the renderers README](../../../README_RENDERERS.md).
 
 It's a Cargo project of its own with its own lockfile, outside rox's workspace, so
 rox's build never compiles it. It depends on std and `rox-frames` with the `writer`
@@ -58,5 +58,5 @@ to a `.roxr` to share.
 ## Where a GPU renderer differs
 
 This one fills the slot from the CPU. What changes when a frame is drawn on the GPU and
-read back is in the renderers doc, under
-[A GPU renderer](../../../docs/03-implementation/11-renderers.md#a-gpu-renderer).
+read back is in the renderers README, under
+[A GPU renderer](../../../README_RENDERERS.md#a-gpu-renderer).

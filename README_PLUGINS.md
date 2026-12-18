@@ -389,6 +389,10 @@ card as someone who approved the older file sees it, with what changed at the to
 `--previews <folder>` writes the pictures that passed into a new folder. An add-ons site's
 build runs the same command on every file it lists.
 
+A package the machine can't run still passes, when the only reason is that the
+interpreter it names isn't installed or it has no build for this platform. The report's
+`here` says which: `{"runs": false, "why": "interpreter deno not found"}`.
+
 The card is worded for a system that holds the whole sandbox, with the programs your
 manifest declares as not found. A plugin whose interpreter isn't on the checking
 machine's PATH doesn't load there, so check on a machine that has it.

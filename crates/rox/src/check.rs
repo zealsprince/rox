@@ -10,7 +10,7 @@ use rox_core::settings::{self, PluginRecord, roxo, roxw};
 use rox_net::sources::addons as wire;
 use rox_package::preview::{self, Preview};
 use rox_plugins::sandbox::{Gaps, Support, Tier};
-use rox_plugins::{Kind, Loaded, package};
+use rox_plugins::{Kind, LoadError, Loaded, package};
 use rox_services::plugins::{self as host, Grant};
 
 use crate::enable_card::{self, EnableCard, Mark, Model, ORDER, Part, Row, Section, Tone};
@@ -256,10 +256,45 @@ fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, St
         .find(|loaded| loaded.id == peek.manifest.id)
         .ok_or_else(|| format!("{} didn't scan", peek.manifest.id))?;
 
-    match loaded.error.clone() {
-        Some(why) => Err(why.to_string()),
-        None if loaded.manifest.is_none() => Err(format!("{} doesn't load", loaded.id)),
+    let Some(read) = loaded.manifest.as_ref() else {
+        return Err(match &loaded.error {
+            Some(why) => why.to_string(),
+            None => format!("{} doesn't load", loaded.id),
+        });
+    };
+
+    match &loaded.error {
         None => Ok(loaded),
+
+        // What this machine has installed is no fact about the file, and a list of add-ons is
+        // built on one machine for all of them. The loader stops at this, so what it checks
+        // after it is checked here.
+        Some(why) if not_here(why) => {
+            rox_plugins::manifest::entries_present(read, &loaded.dir).map_err(|e| e.to_string())?;
+            rox_plugins::manifest::icon_for(read, &loaded.dir).map_err(|e| e.to_string())?;
+            rox_plugins::manifest::action_icons_for(read, &loaded.dir)
+                .map_err(|e| e.to_string())?;
+
+            Ok(loaded)
+        }
+
+        Some(why) => Err(why.to_string()),
+    }
+}
+
+/// A package that loads on a machine with the interpreter it names, or on a platform it has a
+/// build for.
+fn not_here(why: &LoadError) -> bool {
+    matches!(
+        why,
+        LoadError::NoInterpreter { .. } | LoadError::NoBuild { .. }
+    )
+}
+
+fn here(loaded: &Loaded) -> Value {
+    match loaded.error.as_ref().filter(|why| not_here(why)) {
+        Some(why) => json!({ "runs": false, "why": why.to_string() }),
+        None => json!({ "runs": true }),
     }
 }
 
@@ -370,6 +405,7 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         "requires": [],
         "api": manifest.api,
         "entry": entry_json(&manifest.entry),
+        "here": here(&loaded),
         "programs": manifest.programs,
         "sandbox": sandbox,
         "sandboxed": tier.as_ref().is_some_and(Tier::sandboxed),
@@ -1176,6 +1212,92 @@ mod tests {
         assert_eq!(report["sandbox"], "unconfined");
         assert_eq!(report["sandboxed"], json!(false));
         assert_eq!(report["card"]["runs"]["tone"], "strong");
+    }
+
+    fn folder_as(scratch: &Scratch, id: &str, entry: Value, files: &[&str]) -> PathBuf {
+        let folder = scratch.join(&format!("src/{id}"));
+        let manifest = json!({
+            "id": id,
+            "name": "Far",
+            "version": "1",
+            "api": 1,
+            "entry": entry,
+            "meta": { "author": "someone", "license": "MIT" },
+            "capabilities": { "renderer": { "label": "Far" } },
+        });
+        write(
+            &folder.join("renderer.json"),
+            manifest.to_string().as_bytes(),
+        );
+        for file in files {
+            write(&folder.join(file), b"bytes");
+        }
+
+        // The packer refuses what this machine can't run, so the archive is made without it.
+        let mut entries = vec![("renderer.json".to_string(), folder.join("renderer.json"))];
+        entries.extend(
+            files
+                .iter()
+                .map(|file| (file.to_string(), folder.join(file))),
+        );
+        let archive = scratch.join(&format!("{id}.roxr"));
+        rox_package::pack(&archive, &entries).unwrap();
+
+        archive
+    }
+
+    #[test]
+    fn a_package_this_machine_cant_run_passes_and_says_so() {
+        let scratch = Scratch::new("test-not-here");
+
+        let here = renderer(&scratch, "glow", "1.0", json!({ "label": "Glow" }));
+        let report = check_file(&scratch, &here, None, None);
+        assert_eq!(report["here"], json!({ "runs": true }), "{report}");
+
+        let script =
+            json!({ "script": { "path": "run.js", "interpreter": "rox-no-such-interpreter" } });
+        let unheard = folder_as(&scratch, "unheard", script, &["run.js"]);
+        let report = check_file(&scratch, &unheard, None, None);
+        assert_eq!(report["ok"], json!(true), "{report}");
+        assert_eq!(
+            report["here"],
+            json!({ "runs": false, "why": "interpreter rox-no-such-interpreter not found" })
+        );
+
+        let elsewhere = match rox_plugins::manifest::platform().as_str() {
+            "linux-x86_64" => "windows-x86_64",
+            _ => "linux-x86_64",
+        };
+        let abroad = folder_as(
+            &scratch,
+            "abroad",
+            json!({ "native": { elsewhere: "bin/far" } }),
+            &["bin/far"],
+        );
+        let report = check_file(&scratch, &abroad, None, None);
+        assert_eq!(report["ok"], json!(true), "{report}");
+        assert_eq!(report["here"]["runs"], json!(false));
+        assert!(
+            report["here"]["why"]
+                .as_str()
+                .unwrap()
+                .starts_with("no build for "),
+            "{report}"
+        );
+
+        // A build the manifest names and the package doesn't hold is the file's own fault.
+        let hollow = folder_as(
+            &scratch,
+            "hollow",
+            json!({ "native": { elsewhere: "bin/far" } }),
+            &[],
+        );
+        let report = check_file(&scratch, &hollow, None, None);
+        assert_eq!(report["ok"], json!(false), "{report}");
+        assert!(
+            report["refused"].as_str().unwrap().contains("missing"),
+            "{report}"
+        );
     }
 
     #[test]

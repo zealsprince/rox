@@ -807,6 +807,18 @@ fn entry_with(
     }
 }
 
+/// Whether the package holds every entry its manifest names, whatever this machine could run:
+/// the script, or each platform's build.
+pub fn entries_present(manifest: &Manifest, dir: &Path) -> Result<(), LoadError> {
+    match &manifest.entry {
+        Entry::Script(script) => inside(dir, &script.path, Part::Entry).map(drop),
+
+        Entry::Native(builds) => builds
+            .values()
+            .try_for_each(|rel| inside(dir, rel, Part::Entry).map(drop)),
+    }
+}
+
 fn inside(dir: &Path, rel: &str, part: Part) -> Result<PathBuf, LoadError> {
     let rel_path = Path::new(rel);
     let plain = rel_path

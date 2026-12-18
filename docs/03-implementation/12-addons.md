@@ -271,6 +271,16 @@ the same report. `--since` builds the card with a record approved for the older 
 so the change list is the one someone updating sees. Building the card approves
 nothing: approval is still only `EnableCard::accept`.
 
+What the machine running the check has installed doesn't decide whether a package
+passes. A scan that stops only because the interpreter a script names isn't on this
+machine, or because a native package has no build for this platform, still passes
+(`not_here`). The report's `here` is `{"runs": true}`, or `{"runs": false, "why": ...}`
+with the loader's line. The loader stops at that point, so the check makes the ones that
+come after it itself: every entry the manifest names is in the package, each platform's
+build included (`entries_present`, `rox-plugins/src/manifest.rs`), and its icons read. A
+site's build runs on one machine for every platform, so it needs no interpreter
+installed and a package with no Linux build can be listed.
+
 `--check-addons` reads `<site folder>/v1/` the way the client does: the index and every
 record, at `packages/<kind>/<id>.json`, through `parse_index` and `parse_record` under their caps, nothing dropped, each
 record's newest version equal to the index's `latest`, every `min_rox` readable by

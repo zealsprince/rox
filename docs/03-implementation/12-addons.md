@@ -140,14 +140,14 @@ runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspac
 the Updates tab hold nothing back.
 
 On a system rox has no sandbox for, that rule would hold back every renderer and plugin
-there is. The window has no Sandboxed only switch there and lists them all
+there is. The view menu has no Sandboxed only there and lists them all
 (`never_sandboxes`). Each row keeps its tier's icon, and the enable card says what the
 package can reach before anything runs.
 
 | Where | What it does |
 |---|---|
-| All, Renderers, Plugins | What is sandboxed and runs on this computer, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. Two switches beside the tabs, Sandboxed only and Runs on this computer, are on at every open (`Shows`). Off, what each held back lists after the rest. A line under the list counts the matches they hide |
-| A link or Find in Add-ons | The entry it names lists and opens whatever the switches say, with its tier on the card |
+| All, Renderers, Plugins | What is sandboxed and runs on this computer, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. The view menu beside the tabs holds three filters as checked items: Sandboxed only and Runs on this computer, on at every open, and Hide what's only on this computer, off (`Shows`). Under the Name sort, what the first two let through when they're off lists after the rest. A line under the list counts the matches the filters hide |
+| A link or Find in Add-ons | The entry it names lists and opens whatever the filters say, with its tier on the card |
 | The Add-ons Needs row | Names the tier beside Install when the need isn't sandboxed |
 | Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |
 
@@ -164,20 +164,99 @@ tone. A row in the list has the icon and tone, and the banner's words on hover:
 
 A program the entry names is looked up on the search path a package gets
 (`find_program`), found or not, and nothing is run. An entry whose `platforms` don't
-hold this computer's key is left out by that switch and counted under the list. Listed, its
+hold this computer's key is left out by that filter and counted under the list. Listed, its
 row has a red mark and its Install is off, both naming the platforms it runs on.
 The install refuses it too (`builds_here`, `rox/src/addons.rs`), so a script gets the same
 answer as the window.
 
-A row is a card with the name, the summary, then the author beside the marks. The button
-next to the search switches to compact, two lines with no card (`addons_compact` in
-`settings.json`). The marks are icons that say themselves on hover. The tier's has the first lines of the enable card and
+A row is a card with a picture and four lines: the name, the summary, the author beside
+the row's standing (installed, an update, or installed from a file), then the download and
+star counts beside the marks. A count the index leaves out isn't shown. The button next to
+the search switches to compact, two lines with no card and no counts (`addons_compact` in
+`settings.json`).
+
+### Order
+
+The view menu's Sort items order every tab, and the menu's button names the one picked,
+adding "filters changed" when a filter is off its default. Name orders by name under All
+and by the index's own order elsewhere, with what a filter let through after the rest. Most downloaded and Most stars put the highest count first, ties by
+name, and what has no count after everything that has one. A count ranks on its own there:
+what doesn't build here or isn't sandboxed sits where its count puts it, with its mark. An
+entry from this computer has no counts, so it lists after the index's. The sort and the
+filters are kept while the window is open and start over at every open. The marks are icons that say themselves on hover. The tier's has the first lines of the enable card and
 what the entry asks for. A mark shows for each system in `platforms`, once whatever its
 processors, and the details name each platform. An entry without the field shows none.
 
 The source shows as text with Copy beside it, and its `source_url` as a link labelled
 with its host. rox holds no table of forges: the index builds the URL, and rox only
 checks it.
+
+## What's on this computer
+
+A renderer or a plugin on this computer that the index doesn't list is listed beside the
+index's entries, under All and its kind's tab, and search finds it (`add_local`,
+`rox/src/addons_window.rs`). Its row says "Installed from a file". The packages are the ones
+the Renderers and Plugins pages show, packed files and loose folders both
+(`plugins::loaded`). One that doesn't load far enough to have a manifest isn't listed, and
+one the index lists shows as the index's entry.
+
+Everything on its row and its details comes from its own manifest, held to the caps an
+index entry's text is held to (`local_entry`): the name, author, version, license,
+description, homepage (`meta.website`) and previews. The previews are read from the package
+the way its enable card reads them (`previews::Set::of_plugin`), and never fetched from the
+Add-ons address. Its tier is the one its manifest declares (`declared`, `rox/src/addons.rs`),
+hosts included. A native entry's platforms are the keys it has builds under, and a script
+entry has none. The Sandboxed only and Runs on this computer filters treat it as they treat
+an index entry with the same tier and platforms. Hide what's only on this computer leaves
+these out and counts them under the list. One that's selected or that a link names still
+lists.
+
+It has no Install or Update. In their place the details offer Open Renderers Settings or
+Open Plugins Settings, which opens that page and switches nothing on. The size under it is
+the packed file's, and a folder shows none. Showing it loads and runs nothing.
+
+The "Installed from a file" line in the details has two buttons. They show for this
+computer's packages and for an index entry whose file on disk matches the index's, since
+both draw that line. An entry installed through Add-ons doesn't draw it and has neither.
+
+| Button | What it does |
+|---|---|
+| Reveal | Shows the package's `.roxr` or `.roxp` in the system file browser, or its folder for a loose one (`reveal_path`) |
+| Remove | Asks first, in the words of the Renderers and Plugins pages' Uninstall: what goes, and for a plugin the folder of files it saved, which stays. Cancel is the default, and Escape or Enter is a no. Remove is the uninstall those pages run (`plugins::uninstall` with the same trash): it switches the package off, stops a running plugin, moves the file or folder to the system trash, removes its cached copy, then drops its record, approval, cache and library rows, and forgets its Add-ons install record. The entry leaves the list and the details close. When the move fails nothing is removed, and the line under the buttons says why |
+
+## Keeping the list current
+
+The window lists the folders when it opens, and Retry rescans them (`plugins::rescan`),
+which reads the folders and runs nothing. It also watches the host's plugin generation, the
+number the Renderers and Plugins pages watch (`plugins::generation`). An install from any
+door (the window's Install, a dropped file, `roxctl`, the Settings pages) and a removal from
+either side rescan, which moves that number, and the window lists again from the saved index
+and the folders (`relist`). A package that left takes the selection with it.
+
+## The details' pictures
+
+The first picture is drawn across the page and the rest in one row under it that scrolls
+sideways. The first is as wide as the page. Its height is in pixels from the pane, measured
+the frame before: the height its own shape gives at that width (a shape narrower than 1.2:1
+counts as 1.2:1), and no more than 45% of the pane, so the row and the header stay in view
+at the smallest window. A pane too short for the shape crops the picture.
+
+The page is at most 720 pixels wide (`PAGE_MAX_W`) and takes that width in pixels once the
+pane is measured. Under a `max_w` alone, a paragraph was laid out for the pane's width and
+drawn at the cap, which left it one line taller than its box and over the block below.
+
+A wheel over the row moves the page. A sideways wheel, or Shift with the wheel, moves the
+row. Both scrollers are held to their own axis, because gpui otherwise gives each the
+other's axis and the two move at once.
+
+These list with no index at all. When the window has no saved index and the fetch fails,
+what's on this computer still lists, and the line under the tabs says "Couldn't reach
+Add-ons. This list has only what's on this computer." in place of the saved-copy line.
+"Nothing here yet" shows only when a tab has nothing from either.
+
+Workspaces and objects aren't listed this way. A workspace imported from a file is stored
+in `workspaces/` beside the user's own, with nothing that tells them apart, and Add-ons lists
+no objects.
 
 ## What a look needs
 
@@ -297,7 +376,7 @@ checking nor installing runs a file the package ships.
 |---|---|
 | `rox-net/src/sources/addons.rs` | The wire: `Origin`, `Origin::user`, `Kind`, the index and the record |
 | `rox/src/addons.rs` | The client: the origin in use, the saved index, the record of installs, the install |
-| `rox/src/addons_window.rs` | The window: tabs by kind, the filter, the card, the Needs row |
+| `rox/src/addons_window.rs` | The window: tabs by kind, the view menu's sort and filters, the card, the Needs row, what's on this computer, Reveal and Remove, relisting on the host's generation |
 | `rox/src/needs.rs` | A required id's words and what it offers |
 | `rox/src/settings/window/application_page.rs` | The Add-ons Address field |
 | `rox/src/check.rs` | `rox --check` and `rox --check-addons` |

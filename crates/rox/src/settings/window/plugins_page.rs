@@ -48,10 +48,6 @@ fn stored_package(kind: Kind, id: &str) -> std::path::PathBuf {
     settings::package_dir(kind).join(format!("{id}.{}", kind.ext()))
 }
 
-fn to_trash(path: &std::path::Path) -> Result<(), String> {
-    trash::delete(path).map_err(|e| crate::duplicates::trash_failure(path, &e))
-}
-
 pub(super) const PROGRAM_FOLDERS_KEY: &str = "settings-common-program-folders";
 
 pub(super) const PROGRAM_FOLDERS_KEYWORDS: &[&str] = &[
@@ -900,7 +896,7 @@ impl SettingsWindow {
     pub(super) fn uninstall_plugin(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
         self.plugin_page.trash_failed.remove(&(kind, id.clone()));
 
-        let uninstalling = host::uninstall(kind, &id, to_trash, cx);
+        let uninstalling = host::uninstall(kind, &id, crate::duplicates::to_trash, cx);
         self.refresh_plugins(cx);
 
         cx.spawn(async move |this, cx| {

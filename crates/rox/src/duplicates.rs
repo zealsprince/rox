@@ -905,6 +905,10 @@ impl Duplicates {
     }
 }
 
+pub(crate) fn to_trash(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| trash_failure(path, &e))
+}
+
 pub(crate) fn trash_failure(path: &Path, error: &trash::Error) -> String {
     let name = path
         .file_name()

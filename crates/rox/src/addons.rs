@@ -552,7 +552,7 @@ pub(crate) fn installed_tier(kind: Kind, id: &str) -> Option<wire::Tier> {
         .map(|record| from_key(&record.sandbox))
 }
 
-fn declared(caps: &rox_plugins::manifest::Capabilities) -> wire::Tier {
+pub(crate) fn declared(caps: &rox_plugins::manifest::Capabilities) -> wire::Tier {
     let (unconfined, access) = match &caps.renderer {
         Some(cap) => (cap.unconfined, cap.access.clone()),
         None => match rox_plugins::sandbox::plugin_asks(caps) {
@@ -564,14 +564,19 @@ fn declared(caps: &rox_plugins::manifest::Capabilities) -> wire::Tier {
         return wire::Tier::Unconfined;
     }
 
-    sandboxed(
-        access.network,
-        access
-            .folders()
-            .iter()
-            .map(|folder| folder.key().to_string())
-            .collect(),
-    )
+    // A manifest that lists hosts says `network` is false, where the index says true beside them.
+    let hosts = access.host_list().to_vec();
+    let network = access.network || !hosts.is_empty();
+    let read = access
+        .folders()
+        .iter()
+        .map(|folder| folder.key().to_string())
+        .collect();
+
+    match sandboxed(network, read) {
+        wire::Tier::Asks(asks) => wire::Tier::Asks(wire::Asks { hosts, ..asks }),
+        tier => tier,
+    }
 }
 
 fn sandboxed(network: bool, read: Vec<String>) -> wire::Tier {
@@ -1771,6 +1776,16 @@ mod tests {
                 serde_json::json!({ "renderer": { "label": "Bars", "unconfined": true } })
             )),
             wire::Tier::Unconfined
+        );
+        assert_eq!(
+            declared(&caps(serde_json::json!({
+                "sandbox": { "network": ["api.example.org"] }
+            }))),
+            wire::Tier::Asks(wire::Asks {
+                network: true,
+                hosts: vec!["api.example.org".into()],
+                read: Vec::new(),
+            })
         );
         assert!(declared(&caps(serde_json::json!({ "sandbox": { "network": true } }))).sandboxed());
         assert_eq!(

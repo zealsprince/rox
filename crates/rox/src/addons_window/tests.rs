@@ -328,11 +328,15 @@ fn listed(fields: &[(&str, &str, serde_json::Value)]) -> Listing {
 const UNSANDBOXED: Shows = Shows {
     unsandboxed: true,
     other_systems: false,
+    only_here: true,
+    sort: Sort::Name,
 };
 
 const EVERYTHING: Shows = Shows {
     unsandboxed: true,
     other_systems: true,
+    only_here: true,
+    sort: Sort::Name,
 };
 
 fn ids(listing: &Listing, view: &View) -> Vec<String> {
@@ -629,28 +633,335 @@ fn an_entry_names_the_host_its_file_is_linked_on() {
     );
 }
 
+fn on_disk(document: serde_json::Value) -> Loaded {
+    let manifest = rox_plugins::manifest::parse(&document.to_string()).unwrap();
+
+    Loaded {
+        id: manifest.id.clone(),
+        dir: "/data/renderers/x".into(),
+        origin: rox_plugins::Origin::Folder,
+        kind: manifest.kind(),
+        manifest: Some(manifest),
+        document,
+        hash: "beef".into(),
+        programs: Vec::new(),
+        error: None,
+        icon: None,
+        action_icons: Vec::new(),
+    }
+}
+
+fn renderer(id: &str, renderer: serde_json::Value) -> Loaded {
+    on_disk(serde_json::json!({
+        "id": id, "name": "Ember", "version": "1.0.0", "api": 1,
+        "meta": {
+            "author": "zealsprince",
+            "license": "MIT",
+            "description": "Jets of glowing gas.\n\nColoured from the track's cover.",
+        },
+        "entry": { "native": { "linux-x86_64": "bin/linux-x86_64/ember" } },
+        "capabilities": { "renderer": renderer },
+    }))
+}
+
 #[test]
-fn pictures_fill_every_line() {
-    let wide = |count| vec![16. / 9.; count];
-    let tall_first = |count| {
-        let mut shapes = wide(count);
-        shapes[0] = 0.6;
-        shapes
+fn a_package_on_this_computer_lists_under_all_and_its_kind() {
+    use serde_json::json;
+
+    let mut listing = listed(&[("bars", "renderer", json!({ "sandbox": "sandboxed" }))]);
+    add_local(
+        &mut listing.entries,
+        &[renderer("ember", json!({ "label": "Ember" }))],
+    );
+
+    let ember = listing.entries.iter().find(|e| e.id == "ember").unwrap();
+    assert_eq!(ember.key, "renderer/ember");
+    assert_eq!(ember.kind, Kind::Renderer);
+    assert!(ember.local.is_some());
+    assert_eq!(ember.tier, Some(Tier::Sandboxed));
+    assert_eq!(
+        ember.platforms.as_deref(),
+        Some(&["linux-x86_64".into()][..])
+    );
+
+    for tab in [Tab::All, Tab::Renderers] {
+        let shown = view(&listing, tab, "", Shows::default(), None);
+        assert!(ids(&listing, &shown).contains(&"ember".into()), "{tab:?}");
+    }
+    let plugins = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    assert!(plugins.hits.is_empty());
+
+    for query in ["ember", "zealsprince", "glowing", "linux"] {
+        let found = view(&listing, Tab::All, query, Shows::default(), None);
+        assert_eq!(ids(&listing, &found), vec!["ember"], "{query:?}");
+    }
+}
+
+#[test]
+fn a_package_the_index_lists_is_not_listed_twice() {
+    use serde_json::json;
+
+    let mut listing = listed(&[("ember", "renderer", json!({ "sandbox": "sandboxed" }))]);
+    let mut broken = renderer("lost", json!({ "label": "Lost" }));
+    broken.manifest = None;
+
+    add_local(
+        &mut listing.entries,
+        &[
+            renderer("ember", json!({ "label": "Ember" })),
+            renderer("twice", json!({ "label": "Twice" })),
+            renderer("twice", json!({ "label": "Twice" })),
+            broken,
+        ],
+    );
+
+    let keys: Vec<(&str, bool)> = listing
+        .entries
+        .iter()
+        .map(|entry| (entry.key.as_str(), entry.local.is_some()))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![("renderer/ember", false), ("renderer/twice", true)]
+    );
+}
+
+#[test]
+fn packages_on_this_computer_list_with_no_index() {
+    let mut entries = Vec::new();
+    add_local(
+        &mut entries,
+        &[renderer("ember", serde_json::json!({ "label": "Ember" }))],
+    );
+    let listing = Listing {
+        entries,
+        platform: "linux-x86_64".into(),
+        ..Listing::default()
     };
 
-    assert_eq!(picture_lines(&[]), Vec::<usize>::new());
-    assert_eq!(picture_lines(&wide(1)), vec![1]);
-    assert_eq!(picture_lines(&wide(2)), vec![2]);
-    assert_eq!(picture_lines(&wide(3)), vec![1, 2]);
-    assert_eq!(picture_lines(&wide(6)), vec![1, 3, 2]);
-    assert_eq!(picture_lines(&tall_first(3)), vec![3]);
-    assert_eq!(picture_lines(&tall_first(5)), vec![2, 3]);
+    assert!(!listing.catalogue);
+    let shown = view(&listing, Tab::All, "", Shows::default(), None);
+    assert_eq!(ids(&listing, &shown), vec!["ember"]);
+}
 
-    for count in 1..20 {
-        assert_eq!(picture_lines(&wide(count)).iter().sum::<usize>(), count);
-        assert_eq!(
-            picture_lines(&tall_first(count)).iter().sum::<usize>(),
-            count
-        );
-    }
+#[test]
+fn the_switches_hold_a_package_on_this_computer_to_what_its_manifest_says() {
+    use serde_json::json;
+
+    let mut entries = Vec::new();
+    add_local(
+        &mut entries,
+        &[
+            renderer("loose", json!({ "label": "Loose", "unconfined": true })),
+            renderer("tight", json!({ "label": "Tight" })),
+            on_disk(json!({
+                "id": "far", "name": "Far", "version": "1", "api": 1,
+                "entry": { "native": { "macos-aarch64": "bin/far" } },
+                "capabilities": { "renderer": { "label": "Far" } },
+            })),
+            on_disk(json!({
+                "id": "script", "name": "Script", "version": "1", "api": 1,
+                "entry": { "script": { "path": "draw.py", "interpreter": "python3" } },
+                "capabilities": { "renderer": { "label": "Script" } },
+            })),
+        ],
+    );
+    let listing = Listing {
+        entries,
+        platform: "linux-x86_64".into(),
+        ..Listing::default()
+    };
+
+    let shown = view(&listing, Tab::Renderers, "", Shows::default(), None);
+    assert_eq!(ids(&listing, &shown), vec!["tight", "script"]);
+    assert_eq!(shown.hidden, 2);
+
+    let all = view(&listing, Tab::Renderers, "", EVERYTHING, None);
+    assert_eq!(ids(&listing, &all), vec!["tight", "script", "loose", "far"]);
+}
+
+#[test]
+fn a_package_on_this_computer_says_what_it_reaches() {
+    let radio = local_entry(&on_disk(serde_json::json!({
+        "id": "radio", "name": "Radio", "version": "1", "api": 1,
+        "entry": { "native": { "linux-x86_64": "bin/radio" } },
+        "capabilities": {
+            "sandbox": { "network": ["api.example.org"], "read": ["music"] },
+        },
+    })))
+    .unwrap();
+
+    assert_eq!(radio.kind, Kind::Plugin);
+    assert_eq!(
+        radio.tier,
+        Some(Tier::Asks(wire::Asks {
+            network: true,
+            hosts: vec!["api.example.org".into()],
+            read: vec!["music".into()],
+        }))
+    );
+}
+
+#[test]
+fn a_package_on_this_computer_is_cleaned_and_capped_like_an_index_entry() {
+    let long = "word ".repeat(2000);
+    let ember = local_entry(&on_disk(serde_json::json!({
+        "id": "ember", "name": "\u{202E}Ember\u{0007}", "version": "1", "api": 1,
+        "meta": { "author": "\u{202E}", "description": long, "website": "javascript:alert(1)" },
+        "entry": { "native": { "linux-x86_64": "bin/ember" } },
+        "capabilities": { "renderer": { "label": "Ember" } },
+    })))
+    .unwrap();
+
+    assert_eq!(ember.name, "Ember");
+    assert_eq!(ember.author, "");
+    assert!(ember.summary.chars().count() <= SUMMARY_MAX);
+
+    let detail = &ember.local.as_ref().unwrap().detail;
+    assert!(detail.description.chars().count() <= DESCRIPTION_MAX);
+    assert!(detail.homepage.is_none());
+    assert!(detail.previews.is_empty());
+}
+
+#[test]
+fn a_picture_from_this_computer_is_kept_apart_from_one_from_addons() {
+    let loaded = renderer("ember", serde_json::json!({ "label": "Ember" }));
+    let ember = local_entry(&loaded).unwrap();
+    let catalogued = entry(&summary("ember", "renderer", serde_json::json!({})));
+
+    assert!(picture_of(&ember, 0, "previews/a.webp").is_none());
+    assert_eq!(
+        picture_of(&catalogued, 0, "previews/a.webp").unwrap().key(),
+        "previews/a.webp"
+    );
+
+    let mut document = loaded.document.clone();
+    document["meta"]["previews"] = serde_json::json!([{ "file": "previews/a.webp" }]);
+    let with_previews = local_entry(&on_disk(document)).unwrap();
+    let local = picture_of(&with_previews, 0, "previews/a.webp").unwrap();
+    assert!(matches!(local, Picture::Local { .. }));
+    assert_ne!(local.key(), "previews/a.webp");
+    assert!(local.key().contains("beef"));
+}
+
+fn counted() -> Listing {
+    use serde_json::json;
+
+    let mut listing = listed(&[
+        ("quiet", "renderer", json!({ "sandbox": "sandboxed" })),
+        (
+            "loved",
+            "renderer",
+            json!({ "sandbox": "sandboxed", "downloads": 40, "stars": 90 }),
+        ),
+        (
+            "busy",
+            "renderer",
+            json!({ "sandbox": "sandboxed", "downloads": 900, "stars": 3 }),
+        ),
+        (
+            "elsewhere",
+            "renderer",
+            json!({ "sandbox": "sandboxed", "downloads": 5000, "platforms": ["macos-aarch64"] }),
+        ),
+    ]);
+    add_local(
+        &mut listing.entries,
+        &[renderer("ember", json!({ "label": "Ember" }))],
+    );
+
+    listing
+}
+
+fn sorted(sort: Sort) -> Shows {
+    Shows { sort, ..EVERYTHING }
+}
+
+#[test]
+fn a_count_puts_the_most_first_and_what_has_none_after() {
+    let listing = counted();
+
+    let downloads = view(&listing, Tab::Renderers, "", sorted(Sort::Downloads), None);
+    assert_eq!(
+        ids(&listing, &downloads),
+        vec!["elsewhere", "busy", "loved", "ember", "quiet"]
+    );
+
+    let stars = view(&listing, Tab::Renderers, "", sorted(Sort::Stars), None);
+    assert_eq!(
+        ids(&listing, &stars),
+        vec!["loved", "busy", "elsewhere", "ember", "quiet"]
+    );
+}
+
+#[test]
+fn the_name_sort_still_puts_what_doesnt_build_here_last() {
+    let listing = counted();
+
+    let named = view(&listing, Tab::All, "", sorted(Sort::Name), None);
+    assert_eq!(
+        ids(&listing, &named),
+        vec!["busy", "ember", "loved", "quiet", "elsewhere"]
+    );
+}
+
+#[test]
+fn hiding_what_is_only_here_counts_it_and_keeps_a_selected_one() {
+    let listing = counted();
+    let hiding = Shows {
+        only_here: false,
+        ..EVERYTHING
+    };
+
+    let shown = view(&listing, Tab::Renderers, "", hiding, None);
+    assert!(!ids(&listing, &shown).contains(&"ember".to_string()));
+    assert_eq!(shown.hidden, 1);
+
+    let picked = view(&listing, Tab::All, "", hiding, Some("renderer/ember"));
+    assert!(ids(&listing, &picked).contains(&"ember".to_string()));
+    assert_eq!(picked.hidden, 0);
+
+    let default = view(&listing, Tab::Renderers, "", EVERYTHING, None);
+    assert!(ids(&listing, &default).contains(&"ember".to_string()));
+}
+
+#[test]
+fn the_menu_says_when_a_filter_is_off_its_default() {
+    assert!(!Shows::default().filters_moved());
+    assert!(EVERYTHING.filters_moved());
+    assert!(
+        !Shows {
+            sort: Sort::Downloads,
+            ..Shows::default()
+        }
+        .filters_moved()
+    );
+    assert!(
+        Shows {
+            only_here: false,
+            ..Shows::default()
+        }
+        .filters_moved()
+    );
+    assert!(UNSANDBOXED.filters_moved());
+}
+
+#[test]
+fn a_package_on_this_computer_is_found_by_its_file_or_its_folder() {
+    use serde_json::json;
+
+    let folder = renderer("ember", json!({ "label": "Ember" }));
+    let mut packed = renderer("bars", json!({ "label": "Bars" }));
+    packed.origin = rox_plugins::Origin::Package("/data/renderers/bars.roxr".into());
+
+    let paths = disk_paths(&[folder, packed]);
+
+    let ember = &paths["renderer/ember"];
+    assert_eq!(ember.path, PathBuf::from("/data/renderers/x"));
+    assert!(!ember.package);
+    assert_eq!(ember.kind, rox_plugins::Kind::Renderer);
+
+    let bars = &paths["renderer/bars"];
+    assert_eq!(bars.path, PathBuf::from("/data/renderers/bars.roxr"));
+    assert!(bars.package);
 }

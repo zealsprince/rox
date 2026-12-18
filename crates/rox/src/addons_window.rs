@@ -1,16 +1,19 @@
 //! Every entry is a stranger's text and pictures: text is cleaned and capped, pictures capped.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable as _, Global, KeyDownEvent, ObjectFit, Pixels, RenderImage, Rgba, SharedString,
-    Subscription, WeakEntity, Window, div, img, prelude::*, px, relative, size, svg,
+    Focusable as _, Global, KeyDownEvent, ObjectFit, Pixels, RenderImage, Rgba, ScrollHandle,
+    ScrollWheelEvent, SharedString, Subscription, WeakEntity, Window, canvas, div, img, prelude::*,
+    px, relative, size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, Sizable as _};
 use rox_panel_api::spin::Spinner;
@@ -23,12 +26,15 @@ use rox_net::sources::addons::{self as wire, Index, Kind, Link, Record, Summary,
 use rox_panel_api::panel;
 use rox_panel_api::toast::{self, Toast};
 use rox_plugins::sandbox::{Support, Unavailable};
+use rox_plugins::{Loaded, Origin};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
+use rox_services::plugins as host;
 
 use crate::addons;
 use crate::startup::updates::CURRENT;
 use rox_package::preview::Preview;
 use rox_panel_kit::PlaceholderKey as _;
+use rox_panel_kit::ui::{dialog_button, dialog_card, menu_button, small_button};
 
 mod runs;
 
@@ -56,9 +62,17 @@ const PAGE_MAX_W: Pixels = px(720.);
 /// A picture that hasn't loaded holds the place of a wide one.
 const SHAPE_WAITING: f32 = 16. / 9.;
 
-/// A picture narrower than this shares its line, or is cropped to it when it's alone.
+/// The first picture is cropped to this when it's narrower.
 const SHAPE_WIDE: f32 = 1.2;
-const LINE_MAX: usize = 4;
+const STRIP_H: f32 = 88.;
+
+const COZY_PICTURE: (f32, f32) = (96., 72.);
+
+/// The first picture's height, as a share of the pane's, so the row and the header under it
+/// stay in view.
+const LEAD_TALLEST: f32 = 0.45;
+
+const CONFIRM_W: f32 = 320.;
 
 const NAME_MAX: usize = 80;
 const AUTHOR_MAX: usize = 60;
@@ -273,6 +287,16 @@ struct Entry {
     /// Set when the file isn't on the add-ons address itself.
     file_host: Option<String>,
     haystack: String,
+    local: Option<Local>,
+}
+
+/// A package on this computer that the index doesn't list, read from its own manifest.
+#[derive(Clone, Debug)]
+struct Local {
+    detail: Detail,
+    pictures: Option<crate::previews::Set>,
+    /// Moves with the package's hash, so a picture kept from an older copy isn't shown.
+    stamp: String,
 }
 
 fn entry(summary: &Summary) -> Entry {
@@ -294,18 +318,14 @@ fn entry(summary: &Summary) -> Entry {
         .platforms
         .as_ref()
         .map(|keys| keys.iter().map(|key| line(key, TAG_MAX)).collect());
-    let systems: Vec<String> = systems(platforms.as_deref().unwrap_or_default())
-        .into_iter()
-        .map(|system| system_name(system).to_string())
-        .collect();
 
-    let haystack = [&name, &author, &text]
-        .into_iter()
-        .chain(&tags)
-        .chain(&systems)
-        .map(|field| field.to_lowercase())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let haystack = haystack(
+        [&name, &author, &text]
+            .into_iter()
+            .chain(&tags)
+            .map(String::as_str),
+        platforms.as_deref().unwrap_or_default(),
+    );
 
     Entry {
         id: summary.id.clone(),
@@ -334,6 +354,188 @@ fn entry(summary: &Summary) -> Entry {
         stars: summary.stars,
         file_host: wire::file_host(&summary.latest.file).map(str::to_string),
         haystack,
+        local: None,
+    }
+}
+
+fn haystack<'a>(words: impl IntoIterator<Item = &'a str>, platforms: &'a [String]) -> String {
+    words
+        .into_iter()
+        .chain(systems(platforms).into_iter().map(system_name))
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Its manifest is a stranger's too: every word goes through the caps an index entry's do.
+fn local_entry(folder: &Loaded) -> Option<Entry> {
+    let manifest = folder.manifest.as_ref()?;
+    let kind = wire_kind(folder.kind);
+
+    let meta = &manifest.meta;
+    let name = match line(&manifest.name, NAME_MAX) {
+        name if name.is_empty() => folder.id.clone(),
+        name => name,
+    };
+    let author = line(&meta.author, AUTHOR_MAX);
+    let text = line(&meta.description, SUMMARY_MAX);
+    let platforms: Option<Vec<String>> = match &manifest.entry {
+        rox_plugins::manifest::Entry::Native(builds) => {
+            Some(builds.keys().map(|key| line(key, TAG_MAX)).collect())
+        }
+        rox_plugins::manifest::Entry::Script(_) => None,
+    };
+    let bytes = match &folder.origin {
+        Origin::Package(file) => std::fs::metadata(file).map_or(0, |meta| meta.len()),
+        Origin::Folder => 0,
+    };
+
+    let pictures = crate::previews::Set::of_plugin(folder);
+    let detail = Detail {
+        description: block(&meta.description, DESCRIPTION_MAX, DESCRIPTION_LINES),
+        homepage: wire::link(&meta.website),
+        previews: pictures
+            .as_ref()
+            .map(|set| set.list().to_vec())
+            .unwrap_or_default(),
+        published: String::new(),
+        notes: String::new(),
+    };
+
+    let key = wire::name(kind, &folder.id);
+    let haystack = haystack(
+        [name.as_str(), &author, &text],
+        platforms.as_deref().unwrap_or_default(),
+    );
+
+    Some(Entry {
+        id: folder.id.clone(),
+        kind,
+        local: Some(Local {
+            detail,
+            pictures,
+            stamp: format!("{key}@{}", folder.hash),
+        }),
+        key,
+        name,
+        author,
+        summary: text,
+        tags: Vec::new(),
+        license: line(&meta.license, LICENSE_MAX),
+        version: line(&manifest.version, VERSION_MAX),
+        bytes,
+        sha256: String::new(),
+        requires: Vec::new(),
+        preview: None,
+        tier: Some(plain_tier(addons::declared(&manifest.capabilities))),
+        programs: manifest
+            .programs
+            .iter()
+            .map(|program| line(program, PROGRAM_MAX))
+            .collect(),
+        platforms,
+        source: String::new(),
+        source_url: None,
+        downloads: None,
+        stars: None,
+        file_host: None,
+        haystack,
+    })
+}
+
+/// What's on this computer and not in the index lists beside the index's own entries.
+fn add_local(entries: &mut Vec<Entry>, folders: &[Loaded]) {
+    let mut listed: HashSet<String> = entries.iter().map(|entry| entry.key.clone()).collect();
+
+    for entry in folders.iter().filter_map(local_entry) {
+        if listed.insert(entry.key.clone()) {
+            entries.push(entry);
+        }
+    }
+}
+
+fn wire_kind(kind: rox_plugins::Kind) -> Kind {
+    match kind {
+        rox_plugins::Kind::Renderer => Kind::Renderer,
+        rox_plugins::Kind::Plugin => Kind::Plugin,
+    }
+}
+
+/// Where a package sits on this computer: its file, or its folder when it's a loose one.
+#[derive(Clone, Debug, PartialEq)]
+struct Disk {
+    kind: rox_plugins::Kind,
+    path: PathBuf,
+    package: bool,
+}
+
+fn disk_paths(folders: &[Loaded]) -> HashMap<String, Disk> {
+    folders
+        .iter()
+        .map(|folder| {
+            let (path, package) = match &folder.origin {
+                Origin::Package(file) => (file.clone(), true),
+                Origin::Folder => (folder.dir.clone(), false),
+            };
+            let disk = Disk {
+                kind: folder.kind,
+                path,
+                package,
+            };
+
+            (wire::name(wire_kind(folder.kind), &folder.id), disk)
+        })
+        .collect()
+}
+
+/// Where a picture comes from, and the key it's kept under.
+#[derive(Clone)]
+enum Picture {
+    Addons(String),
+    Local {
+        key: String,
+        set: crate::previews::Set,
+        index: usize,
+    },
+}
+
+impl Picture {
+    fn key(&self) -> &str {
+        match self {
+            Picture::Addons(path) => path,
+            Picture::Local { key, .. } => key,
+        }
+    }
+
+    fn read(&self) -> Result<Vec<u8>, String> {
+        match self {
+            Picture::Addons(path) => addons::preview(path),
+            Picture::Local { set, index, .. } => set.read(*index),
+        }
+    }
+}
+
+fn picture_of(entry: &Entry, index: usize, file: &str) -> Option<Picture> {
+    let Some(local) = &entry.local else {
+        return Some(Picture::Addons(file.to_string()));
+    };
+
+    // A package on this computer never has a picture fetched from Add-ons.
+    Some(Picture::Local {
+        key: format!("{}#{file}", local.stamp),
+        set: local.pictures.clone()?,
+        index,
+    })
+}
+
+fn thumb_of(entry: &Entry) -> Option<Picture> {
+    match entry.local.as_ref() {
+        Some(local) => {
+            let set = local.pictures.as_ref()?;
+            let index = set.first();
+            picture_of(entry, index, &set.list().get(index)?.file)
+        }
+        None => entry.preview.clone().map(Picture::Addons),
     }
 }
 
@@ -385,6 +587,8 @@ fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool
 
 #[derive(Default)]
 struct Listing {
+    /// Off when no index has been read, so the list holds only what's on this computer.
+    catalogue: bool,
     entries: Vec<Entry>,
     too_new: HashMap<String, String>,
     installed: HashSet<String>,
@@ -395,6 +599,9 @@ struct Listing {
     platform: String,
     found: HashSet<String>,
     was: HashMap<String, Option<Tier>>,
+    on_disk: HashMap<String, Disk>,
+    /// The host's plugin generation the packages on this computer were read at.
+    host: u64,
 }
 
 fn from_a_file(entry: &Entry) -> bool {
@@ -427,10 +634,13 @@ fn from_a_file(entry: &Entry) -> bool {
     hex == entry.sha256
 }
 
-fn listing(index: Index) -> Listing {
-    let mut listing = Listing::default();
+fn listing(index: Option<Index>) -> Listing {
+    let mut listing = Listing {
+        catalogue: index.is_some(),
+        ..Listing::default()
+    };
 
-    for summary in &index.packages {
+    for summary in index.iter().flat_map(|index| &index.packages) {
         let entry = entry(summary);
         if addons::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
             listing.too_new.insert(entry.key, entry.name);
@@ -440,6 +650,12 @@ fn listing(index: Index) -> Listing {
         listing.entries.push(entry);
     }
 
+    // Read before the folders, so a scan that lands between the two lists again.
+    listing.host = host::generation();
+    let folders = host::loaded();
+    add_local(&mut listing.entries, &folders);
+    listing.on_disk = disk_paths(&folders);
+
     listing.installed = addons::installed()
         .into_iter()
         .filter(|record| addons::from_here(record) && addons::on_disk(record))
@@ -448,6 +664,7 @@ fn listing(index: Index) -> Listing {
     listing.from_file = listing
         .entries
         .iter()
+        .filter(|entry| entry.local.is_none())
         .filter(|entry| !listing.installed.contains(&entry.key) && from_a_file(entry))
         .map(|entry| entry.key.clone())
         .collect();
@@ -492,11 +709,64 @@ fn never_sandboxes(listing: &Listing) -> bool {
     listing.unavailable == Some(Unavailable::Platform)
 }
 
-/// What the Renderers and Plugins tabs list besides what's sandboxed and runs here.
-#[derive(Clone, Copy, Default)]
+/// The orders the view menu offers. The two counts put the most first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Sort {
+    #[default]
+    Name,
+    Downloads,
+    Stars,
+}
+
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::Name, Sort::Downloads, Sort::Stars];
+
+    fn label(self) -> SharedString {
+        match self {
+            Sort::Name => rox_i18n::t!("addons-sort-name"),
+            Sort::Downloads => rox_i18n::t!("addons-sort-downloads"),
+            Sort::Stars => rox_i18n::t!("addons-sort-stars"),
+        }
+    }
+
+    fn count(self, entry: &Entry) -> Option<u64> {
+        match self {
+            Sort::Name => None,
+            Sort::Downloads => entry.downloads,
+            Sort::Stars => entry.stars,
+        }
+    }
+}
+
+/// What the view menu picks: the order, and what the filtered tabs list besides what's
+/// sandboxed and runs here.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Shows {
     unsandboxed: bool,
     other_systems: bool,
+    /// Packages on this computer that the index doesn't list.
+    only_here: bool,
+    sort: Sort,
+}
+
+impl Default for Shows {
+    fn default() -> Self {
+        Shows {
+            unsandboxed: false,
+            other_systems: false,
+            only_here: true,
+            sort: Sort::Name,
+        }
+    }
+}
+
+impl Shows {
+    fn filters_moved(self) -> bool {
+        Shows {
+            sort: Sort::Name,
+            ..self
+        } != Shows::default()
+    }
 }
 
 fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option<&str>) -> View {
@@ -513,8 +783,11 @@ fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option
 
         let loose = filtered && loose(entry, sandbox_here);
         let unbuilt = !builds_here(entry, &listing.platform);
+        let only_here = filtered && entry.local.is_some();
 
-        let left_out = (loose && !unsandboxed) || (filtered && unbuilt && !shows.other_systems);
+        let left_out = (loose && !unsandboxed)
+            || (filtered && unbuilt && !shows.other_systems)
+            || (only_here && !shows.only_here);
         if left_out && selected != Some(entry.key.as_str()) {
             view.hidden += 1;
             continue;
@@ -523,10 +796,21 @@ fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option
         hits.push((unbuilt, loose, ix));
     }
 
-    // The index groups its entries by kind, which would put one kind first here.
+    // The index groups its entries by kind, which would put one kind first here. A count
+    // ranks on its own, and what has none goes last.
     hits.sort_by_cached_key(|(unbuilt, loose, ix)| {
-        let name = (tab == Tab::All).then(|| listing.entries[*ix].name.to_lowercase());
-        (*unbuilt, *loose, name)
+        let entry = &listing.entries[*ix];
+        let name = || entry.name.to_lowercase();
+
+        match shows.sort {
+            Sort::Name => ((*unbuilt, *loose), false, 0, (tab == Tab::All).then(name)),
+
+            sort => {
+                let count = sort.count(entry);
+                let most = u64::MAX - count.unwrap_or(0);
+                ((false, false), count.is_none(), most, Some(name()))
+            }
+        }
     });
     view.hits = hits.into_iter().map(|(_, _, ix)| ix).collect();
 
@@ -655,6 +939,15 @@ enum Outcome {
     Quiet,
 }
 
+/// A package waiting on the Remove confirm, or on its move to the trash.
+#[derive(Clone)]
+struct Removal {
+    key: String,
+    id: String,
+    name: String,
+    disk: Disk,
+}
+
 // ── The window ──
 
 struct AddonsWindow {
@@ -666,6 +959,8 @@ struct AddonsWindow {
     fresh: bool,
     refreshing: bool,
     generation: u64,
+    host_seen: u64,
+    relisting: bool,
     failed: Option<SharedString>,
     tab: Tab,
     query: String,
@@ -679,13 +974,19 @@ struct AddonsWindow {
     updates_wanted: bool,
     cards: HashMap<String, Card>,
     previews: HashMap<String, Shot>,
-    queue: VecDeque<String>,
+    queue: VecDeque<Picture>,
     fetching: usize,
     outcome: Option<(String, Outcome)>,
     cancelled: Option<String>,
     polling: bool,
     elsewhere: Option<String>,
+    removal: Option<Removal>,
+    removing: Option<String>,
+    /// The detail pane's size, measured the frame before.
+    room: Option<(f32, f32)>,
+    strip: ScrollHandle,
     focus: FocusHandle,
+    confirm_focus: FocusHandle,
     _find_events: Subscription,
     _art_changed: Option<Subscription>,
 }
@@ -733,6 +1034,8 @@ impl AddonsWindow {
             fresh: false,
             refreshing: false,
             generation: 0,
+            host_seen: host::generation(),
+            relisting: false,
             failed: None,
             tab: Tab::All,
             query: String::new(),
@@ -752,7 +1055,12 @@ impl AddonsWindow {
             cancelled: None,
             polling: false,
             elsewhere: addons::elsewhere(),
+            removal: None,
+            removing: None,
+            room: None,
+            strip: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            confirm_focus: cx.focus_handle(),
             _find_events,
             _art_changed,
         };
@@ -773,13 +1081,23 @@ impl AddonsWindow {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { addons::load().map(listing) })
+                .spawn(async move {
+                    let saved = listing(addons::load());
+                    let host = saved.host;
+                    (
+                        host,
+                        (saved.catalogue || !saved.entries.is_empty()).then_some(saved),
+                    )
+                })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
                 if this.fresh {
                     return;
                 }
+
+                let (host, saved) = saved;
+                this.host_seen = host;
 
                 if let Some(saved) = saved {
                     this.take(saved, false, window, cx);
@@ -791,6 +1109,10 @@ impl AddonsWindow {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The scan only reads the folders. A change it finds moves the host's generation,
+        // which lists this window again.
+        host::rescan(cx);
+
         self.generation += 1;
         let generation = self.generation;
         self.refreshing = true;
@@ -802,7 +1124,7 @@ impl AddonsWindow {
             let fetched = refreshing.await;
             let fetched = cx
                 .background_executor()
-                .spawn(async move { fetched.map(listing) })
+                .spawn(async move { fetched.map(|index| listing(Some(index))) })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -842,6 +1164,7 @@ impl AddonsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.host_seen = listing.host;
         self.listing = Some(listing);
 
         if self.updates_wanted && self.tabs().contains(&Tab::Updates) {
@@ -863,7 +1186,7 @@ impl AddonsWindow {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { addons::load().map(listing) })
+                .spawn(async move { addons::load().map(|index| listing(Some(index))) })
                 .await;
 
             this.update_in(cx, |this, window, cx| {
@@ -878,6 +1201,57 @@ impl AddonsWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Lists again when a package lands on or leaves this computer, the way Settings learns of it.
+    fn relist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.relisting = true;
+
+        cx.spawn_in(window, async move |this, cx| {
+            let relisted = cx
+                .background_executor()
+                .spawn(async move { listing(addons::load()) })
+                .await;
+
+            this.update_in(cx, |this, window, cx| {
+                this.relisting = false;
+
+                // A refresh under way lists the folders when it lands.
+                if this.refreshing {
+                    return;
+                }
+
+                let nothing = !relisted.catalogue && relisted.entries.is_empty();
+                if nothing && this.listing.is_none() {
+                    this.host_seen = relisted.host;
+                    return;
+                }
+
+                this.take(relisted, false, window, cx);
+                this.reselect(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A package that left takes the selection with it. One still here is read again, since a
+    /// copy of it from this computer may have changed.
+    fn reselect(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.selected.clone() else {
+            return;
+        };
+
+        match self.entry(&key).map(|entry| entry.local.is_some()) {
+            None => {
+                self.selected = None;
+                self.refilter(cx);
+            }
+
+            Some(true) => self.select(key, cx),
+
+            Some(false) => {}
+        }
     }
 
     fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -980,13 +1354,13 @@ impl AddonsWindow {
         self.shown = view.hits.into_iter().take(RESULT_LIMIT).collect();
         self.hidden = view.hidden;
 
-        let wanted: Vec<String> = self
+        let wanted: Vec<Picture> = self
             .shown
             .iter()
-            .filter_map(|&ix| listing.entries[ix].preview.clone())
+            .filter_map(|&ix| thumb_of(&listing.entries[ix]))
             .collect();
-        for path in wanted {
-            self.want_preview(path, cx);
+        for picture in wanted {
+            self.want_preview(picture, cx);
         }
 
         cx.notify();
@@ -1029,7 +1403,24 @@ impl AddonsWindow {
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected = Some(id.clone());
+        self.strip.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
+
+        // A package on this computer was read when the listing was built, so nothing is fetched.
+        let local = self
+            .entry(&id)
+            .and_then(|entry| Some((entry.clone(), entry.local.as_ref()?.detail.clone())));
+        if let Some((entry, detail)) = local {
+            let pictures = detail.previews.iter().enumerate();
+            for picture in
+                pictures.filter_map(|(ix, preview)| picture_of(&entry, ix, &preview.file))
+            {
+                self.want_preview(picture, cx);
+            }
+
+            self.cards.insert(id, Card::Ready(detail));
+            return;
+        }
 
         if matches!(
             self.cards.get(&id),
@@ -1058,7 +1449,7 @@ impl AddonsWindow {
                 let card = match card {
                     Ok(detail) => {
                         for preview in &detail.previews {
-                            this.want_preview(preview.file.clone(), cx);
+                            this.want_preview(Picture::Addons(preview.file.clone()), cx);
                         }
                         Card::Ready(detail)
                     }
@@ -1080,33 +1471,32 @@ impl AddonsWindow {
 
     // ── Previews ──
 
-    fn want_preview(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.previews.contains_key(&path) {
+    fn want_preview(&mut self, picture: Picture, cx: &mut Context<Self>) {
+        if self.previews.contains_key(picture.key()) {
             return;
         }
 
-        self.previews.insert(path.clone(), Shot::Loading);
-        self.queue.push_back(path);
+        self.previews
+            .insert(picture.key().to_string(), Shot::Loading);
+        self.queue.push_back(picture);
         self.pump(cx);
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) {
         while self.fetching < PREVIEW_JOBS {
-            let Some(path) = self.queue.pop_front() else {
+            let Some(picture) = self.queue.pop_front() else {
                 break;
             };
+            let path = picture.key().to_string();
             self.fetching += 1;
 
             cx.spawn(async move |this, cx| {
                 let decoded = cx
                     .background_executor()
-                    .spawn({
-                        let path = path.clone();
-                        async move {
-                            addons::preview(&path).and_then(|bytes| {
-                                crate::previews::render_image(&bytes, Some(BANNER_SIDE))
-                            })
-                        }
+                    .spawn(async move {
+                        picture.read().and_then(|bytes| {
+                            crate::previews::render_image(&bytes, Some(BANNER_SIDE))
+                        })
                     })
                     .await;
 
@@ -1221,6 +1611,86 @@ impl AddonsWindow {
         .detach();
     }
 
+    // ── Remove ──
+
+    fn ask_remove(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        let disk = self
+            .listing
+            .as_ref()
+            .and_then(|listing| listing.on_disk.get(&entry.key));
+        let Some(disk) = disk.cloned() else {
+            return;
+        };
+
+        self.removal = Some(Removal {
+            key: entry.key.clone(),
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            disk,
+        });
+        cx.notify();
+    }
+
+    /// The way Settings uninstalls: switched off, stopped, its file or folder to the system
+    /// trash, then its record, approval, cache and library rows go.
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(removal) = self.removal.take() else {
+            return;
+        };
+        self.refocus(window, cx);
+
+        let (kind, id, key) = (removal.disk.kind, removal.id, removal.key);
+        let removing = host::uninstall(kind, &id, crate::duplicates::to_trash, cx);
+        self.removing = Some(key.clone());
+        self.outcome = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = removing.await;
+
+            this.update(cx, |this, cx| {
+                this.removing = None;
+
+                match outcome {
+                    Ok(()) => {
+                        let stored = rox_core::settings::package_dir(kind)
+                            .join(format!("{id}.{}", kind.ext()));
+                        addons::forget(&stored, cx);
+
+                        this.cards.remove(&key);
+                        if this.selected.as_deref() == Some(key.as_str()) {
+                            this.selected = None;
+                        }
+                    }
+
+                    Err(e) => {
+                        let failed = rox_i18n::t!("settings-plugins-uninstall-failed");
+                        let said = SharedString::from(format!("{failed}: {e}"));
+                        this.outcome = Some((key, Outcome::Failed(said)));
+                    }
+                }
+
+                this.refilter(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.removal = None;
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// Back to the search field, where the window opens. Deferred, since the pressed button
+    /// takes focus as the click ends and leaves with the confirm.
+    fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            window.focus(&this.find.focus_handle(cx));
+        });
+    }
+
     // ── Drawing ──
 
     fn search_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1288,55 +1758,73 @@ impl AddonsWindow {
                 |this: &mut Self, tab, cx| this.pick_tab(tab, cx),
                 cx,
             ))
-            .when(self.tab.filtered(), |d| d.child(self.filters(cx)))
+            .child(self.view_menu(cx))
     }
 
-    fn filters(&self, cx: &mut Context<Self>) -> Div {
-        let mut switch = |label: SharedString, on: bool, show: fn(&mut Shows) -> &mut bool| {
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(tokens::SPACE_SM)
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(label)
-                .child(panel::toggle(
-                    on,
-                    move |this: &mut Self, on, cx| {
-                        *show(&mut this.shows) = !on;
-                        this.refilter(cx);
-                    },
-                    cx,
-                ))
+    /// The sort and the filters in one menu. Its button names the order, and says so when a
+    /// filter is off its default.
+    fn view_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let shows = self.shows;
+        let filtered = self.tab.filtered();
+        let sandboxes = !self.listing.as_ref().is_some_and(never_sandboxes);
+
+        let label = match filtered && shows.filters_moved() {
+            true => rox_i18n::t!(
+                "addons-view-filtered",
+                sort = shows.sort.label().to_string()
+            ),
+            false => shows.sort.label(),
         };
 
-        let sandboxed = switch(
-            rox_i18n::t!("addons-sandboxed-only"),
-            !self.shows.unsandboxed,
-            |shows| &mut shows.unsandboxed,
-        );
-        let compatible = switch(
-            rox_i18n::t!("addons-compatible"),
-            !self.shows.other_systems,
-            |shows| &mut shows.other_systems,
-        );
+        menu_button("addons-view", label, icons::LIST_ORDERED).dropdown_menu(
+            move |mut menu, _, _| {
+                menu = menu.label(rox_i18n::t!("addons-sort"));
+                for sort in Sort::ALL {
+                    let change = move |shows: &mut Shows| shows.sort = sort;
+                    menu = menu.item(pick(
+                        &this,
+                        sort.label(),
+                        shows.sort == sort,
+                        Box::new(change),
+                    ));
+                }
 
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(tokens::SPACE_MD)
-            .gap_y(tokens::SPACE_XS)
-            .when(!self.listing.as_ref().is_some_and(never_sandboxes), |d| {
-                d.child(sandboxed)
-            })
-            .child(compatible)
+                if !filtered {
+                    return menu;
+                }
+
+                menu = menu.separator().label(rox_i18n::t!("addons-filters"));
+                if sandboxes {
+                    menu = menu.item(pick(
+                        &this,
+                        rox_i18n::t!("addons-sandboxed-only"),
+                        !shows.unsandboxed,
+                        Box::new(|shows| shows.unsandboxed = !shows.unsandboxed),
+                    ));
+                }
+                menu.item(pick(
+                    &this,
+                    rox_i18n::t!("addons-compatible"),
+                    !shows.other_systems,
+                    Box::new(|shows| shows.other_systems = !shows.other_systems),
+                ))
+                .item(pick(
+                    &this,
+                    rox_i18n::t!("addons-hide-local"),
+                    !shows.only_here,
+                    Box::new(|shows| shows.only_here = !shows.only_here),
+                ))
+            },
+        )
     }
 
     fn status_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.failed.as_ref()?;
-        self.listing.as_ref()?;
+        let said = match self.listing.as_ref()?.catalogue {
+            true => rox_i18n::t!("addons-saved-copy"),
+            false => rox_i18n::t!("addons-local-only"),
+        };
 
         Some(
             div()
@@ -1355,7 +1843,7 @@ impl AddonsWindow {
                         .min_w_0()
                         .text_xs()
                         .text_color(palette::text())
-                        .child(rox_i18n::t!("addons-saved-copy")),
+                        .child(said),
                 )
                 .child(self.retry_button(cx)),
         )
@@ -1527,6 +2015,8 @@ impl AddonsWindow {
             Some(update_mark())
         } else if listing.installed.contains(&entry.key) {
             Some(installed_mark())
+        } else if entry.local.is_some() {
+            Some(from_file_mark())
         } else {
             None
         };
@@ -1534,7 +2024,7 @@ impl AddonsWindow {
 
         let line = || div().flex().items_center().gap(tokens::SPACE_SM).min_w_0();
         let words = div().flex_1().min_w_0().flex().flex_col();
-        let downloads = entry.downloads.map(|count| {
+        let count = |icon: &'static str, count: u64| {
             div()
                 .flex_none()
                 .flex()
@@ -1544,13 +2034,22 @@ impl AddonsWindow {
                 .text_color(palette::text_faint())
                 .child(
                     svg()
-                        .path(icons::DOWNLOAD)
+                        .path(icon)
                         .size(px(12.))
                         .text_color(palette::text_faint()),
                 )
                 .child(SharedString::from(fmt_count(count)))
-        });
-        let picture = self.picture(entry.preview.as_deref(), entry.kind, ObjectFit::Cover);
+        };
+        let counts = [
+            entry.downloads.map(|n| count(icons::DOWNLOAD, n)),
+            entry.stars.map(|n| count(icons::STAR, n)),
+        ];
+        let thumb = thumb_of(entry);
+        let picture = self.picture(
+            thumb.as_ref().map(Picture::key),
+            entry.kind,
+            ObjectFit::Cover,
+        );
 
         let row = div()
             .id(("addons-row", ix))
@@ -1598,18 +2097,24 @@ impl AddonsWindow {
                     .border_color(palette::border())
                     .hover(|row| row.bg(palette::bg_control_hover())),
             })
-            .child(picture.w(px(88.)).h(px(66.)))
+            .child(picture.w(px(COZY_PICTURE.0)).h(px(COZY_PICTURE.1)))
             .child(
                 words
                     .gap(px(3.))
+                    .child(line().child(name.flex_1()))
+                    .child(line().child(summary.text_color(palette::text_muted())))
+                    .child(line().child(author).children(standing))
                     .child(
                         line()
-                            .child(name.flex_1())
-                            .children(downloads)
-                            .children(standing),
-                    )
-                    .child(line().child(summary.text_color(palette::text_muted())))
-                    .child(line().child(author).children(marks)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .gap(tokens::SPACE_SM)
+                                    .children(counts.into_iter().flatten()),
+                            )
+                            .children(marks),
+                    ),
             )
             .into_any_element()
     }
@@ -1650,7 +2155,14 @@ impl AddonsWindow {
     }
 
     fn detail_pane(&self, cx: &mut Context<Self>) -> AnyElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let pane = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(self.room_probe(cx));
 
         let Some(entry) = self.selected.as_deref().and_then(|id| self.entry(id)) else {
             return pane
@@ -1680,7 +2192,7 @@ impl AddonsWindow {
             .flex_col()
             .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_MD)
-            .children(self.banner(&previews, entry))
+            .children(self.banner(&previews, entry, cx.entity_id()))
             .child(self.header(entry, cx))
             .children(self.standing(entry, cx))
             .child(stats(entry, detail));
@@ -1690,7 +2202,7 @@ impl AddonsWindow {
             page = page.child(moved_block(moved));
         }
 
-        if !entry.summary.is_empty() {
+        if !entry.summary.is_empty() && entry.local.is_none() {
             page = page.child(
                 div()
                     .text_sm()
@@ -1745,86 +2257,146 @@ impl AddonsWindow {
                 );
         }
 
-        pane.child(
-            div()
-                .id("addons-detail")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(page.w_full().max_w(PAGE_MAX_W)),
-        )
-        .into_any_element()
+        // A width in pixels where the pane is measured: under `max_w` a paragraph was laid out
+        // for the pane's width and drawn at the cap, a line taller than its box.
+        let page = match self.room {
+            Some((room_w, _)) => page.w(px(room_w.min(f32::from(PAGE_MAX_W)))),
+            None => page.w_full().max_w(PAGE_MAX_W),
+        };
+        let mut scrolled = div()
+            .id("addons-detail")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(page);
+        scrolled.style().restrict_scroll_to_axis = Some(true);
+
+        pane.child(scrolled).into_any_element()
     }
 
-    /// Pictures in lines that each fill the width, a line's pictures sharing one height.
-    fn banner(&self, previews: &[Preview], entry: &Entry) -> Option<Div> {
-        let set = crate::previews::Set::of_addons(&entry.name, previews)?;
+    /// A notify made while the window draws is dropped, so the size lands after the frame.
+    fn room_probe(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let room = self.room;
+
+        canvas(
+            move |bounds, _, cx| {
+                let measured = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if room == Some(measured) {
+                    return;
+                }
+
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    this.update(cx, |this, cx| {
+                        this.room = Some(measured);
+                        cx.notify();
+                    })
+                    .ok();
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// The first picture across the width, and the rest in one row that scrolls sideways.
+    fn banner(&self, previews: &[Preview], entry: &Entry, view: EntityId) -> Option<Div> {
+        let set = match &entry.local {
+            Some(local) => local.pictures.clone()?,
+            None => crate::previews::Set::of_addons(&entry.name, previews)?,
+        };
         let first = set.first();
+        let key = |ix: usize| {
+            picture_of(entry, ix, &previews[ix].file)
+                .map(|picture| picture.key().to_string())
+                .unwrap_or_default()
+        };
 
         let order: Vec<usize> = std::iter::once(first)
             .chain((0..previews.len()).filter(|ix| *ix != first))
             .collect();
-        let shapes: Vec<f32> = order
-            .iter()
-            .map(|ix| self.shape(&previews[*ix].file))
-            .collect();
+        let shapes: Vec<f32> = order.iter().map(|ix| self.shape(&key(*ix))).collect();
 
-        let mut at = 0;
-        let lines = picture_lines(&shapes).into_iter().map(|count| {
-            let line = at..at + count;
-            at += count;
+        let shot = |n: usize| {
+            let (index, set) = (order[n], set.clone());
 
-            let whole = match count {
-                1 => shapes[line.start].max(SHAPE_WIDE),
-                _ => shapes[line.clone()].iter().sum(),
-            };
-            let mut row = div().w_full().flex().gap(tokens::SPACE_SM);
-            row.style().aspect_ratio = Some(whole);
+            div()
+                .id(("addons-preview", index))
+                .flex_none()
+                .cursor_pointer()
+                .child(
+                    self.picture(Some(&key(index)), entry.kind, ObjectFit::Cover)
+                        .size_full(),
+                )
+                .on_click(move |_, _, cx| crate::previews::open(set.clone(), index, cx))
+        };
 
-            row.children(line.map(|n| {
-                let (index, set) = (order[n], set.clone());
-                let mut cell = div()
-                    .id(("addons-preview", index))
-                    .h_full()
-                    .min_w_0()
-                    .flex_basis(px(0.))
-                    .cursor_pointer()
-                    .child(
-                        self.picture(Some(&previews[index].file), entry.kind, ObjectFit::Cover)
-                            .size_full(),
-                    )
-                    .on_click(move |_, _, cx| crate::previews::open(set.clone(), index, cx));
-                cell.style().flex_grow = Some(shapes[n]);
-                cell
-            }))
+        // The height is in pixels from the measured pane. One from `aspect_ratio` in this
+        // scrolled page drew no picture at some window sizes. A pane too short for the
+        // picture's shape crops it.
+        let (room_w, room_h) = self.room?;
+        let shape = shapes[0].max(SHAPE_WIDE);
+        let across = room_w.min(f32::from(PAGE_MAX_W)) - 2. * f32::from(tokens::SPACE_MD);
+        let tall = (across / shape).min(room_h * LEAD_TALLEST).max(0.).floor();
+        let lead = shot(0).w_full().h(px(tall));
+
+        let strip = (order.len() > 1).then(|| {
+            let sideways = self.strip.clone();
+            let mut strip = div()
+                .id("addons-previews")
+                .w_full()
+                .flex()
+                .gap(tokens::SPACE_SM)
+                .overflow_x_scroll()
+                .track_scroll(&self.strip)
+                .on_scroll_wheel(move |event: &ScrollWheelEvent, _, cx| {
+                    if !event.modifiers.shift {
+                        return;
+                    }
+
+                    let delta = event.delta.pixel_delta(px(20.));
+                    let by = if delta.x == px(0.) { delta.y } else { delta.x };
+                    let mut offset = sideways.offset();
+                    offset.x = (offset.x + by).clamp(-sideways.max_offset().width, px(0.));
+                    sideways.set_offset(offset);
+
+                    cx.stop_propagation();
+                    cx.notify(view);
+                })
+                .children(
+                    (1..order.len())
+                        .map(|n| shot(n).h(px(STRIP_H)).w(px((STRIP_H * shapes[n]).round()))),
+                );
+
+            // A wheel moves the page and Shift with it moves this row, as on a source's shelf.
+            // Left to gpui, each of the two takes the other's axis and both move at once.
+            strip.style().restrict_scroll_to_axis = Some(true);
+            strip
         });
-
-        let caption = previews
-            .get(first)
-            .map(|preview| line(&preview.caption, rox_package::preview::CAPTION_MAX))
-            .filter(|caption| !caption.is_empty());
 
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(tokens::SPACE_SM)
-                .children(lines)
-                .children(caption.map(|caption| {
-                    div()
-                        .text_xs()
-                        .italic()
-                        .text_color(palette::text_muted())
-                        .child(SharedString::from(caption))
-                })),
+                .child(lead)
+                .children(strip),
         )
     }
 
     fn header(&self, entry: &Entry, cx: &mut Context<Self>) -> Div {
         let size = fmt_bytes(entry.bytes);
-        let size = match &entry.file_host {
-            Some(host) => rox_i18n::t!("addons-size-from", size = size, host = host.as_str()),
-            None => size.into(),
+        let size: Option<SharedString> = match &entry.file_host {
+            Some(host) => Some(rox_i18n::t!(
+                "addons-size-from",
+                size = size,
+                host = host.as_str()
+            )),
+            // A folder has no one file to measure.
+            None if entry.local.is_some() && entry.bytes == 0 => None,
+            None => Some(size.into()),
         };
 
         div()
@@ -1866,12 +2438,12 @@ impl AddonsWindow {
                     .items_end()
                     .gap(tokens::SPACE_XS)
                     .child(self.action(entry, cx))
-                    .child(
+                    .children(size.map(|size| {
                         div()
                             .text_xs()
                             .text_color(palette::text_faint())
-                            .child(size),
-                    ),
+                            .child(size)
+                    })),
             )
     }
 
@@ -1896,6 +2468,15 @@ impl AddonsWindow {
 
         if installed && !update {
             return installed_mark().into_any_element();
+        }
+
+        // Nothing here installs it: its Settings page is where it's switched on or removed.
+        if entry.local.is_some() {
+            let page = match entry.kind {
+                Kind::Renderer => crate::panels::canvas::RENDERERS_PAGE,
+                _ => crate::needs::PLUGINS_PAGE,
+            };
+            return crate::needs::button(&crate::needs::Act::Page(page), &entry.key);
         }
 
         let label = match update {
@@ -1963,8 +2544,9 @@ impl AddonsWindow {
                     let builds = entry.platforms.as_deref().unwrap_or_default();
                     lines.push(said(no_build_words(&listing.platform, builds), muted));
                 }
-                if has(|listing| &listing.from_file) && !update {
-                    lines.push(said(rox_i18n::t!("addons-installed-from-file"), muted));
+                let local = entry.local.is_some();
+                if (local || has(|listing| &listing.from_file)) && !update {
+                    lines.push(self.file_line(entry, cx));
                 }
             }
         }
@@ -1986,6 +2568,138 @@ impl AddonsWindow {
                 .gap(tokens::SPACE_XS)
                 .children(lines)
         })
+    }
+
+    fn file_line(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let disk = self
+            .listing
+            .as_ref()
+            .and_then(|listing| listing.on_disk.get(&entry.key));
+        let removing = self.removing.as_deref() == Some(entry.key.as_str());
+
+        let controls = disk.map(|disk| {
+            let path = disk.path.clone();
+            let key = entry.key.clone();
+
+            div()
+                .flex()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .child(small_button(
+                    rox_i18n::t!("settings-common-reveal"),
+                    icons::FOLDER,
+                    false,
+                    move |_, _, cx| {
+                        rox_core::desktop::reveal_path(cx, "addons: reveal package", &path);
+                    },
+                ))
+                .child(small_button(
+                    rox_i18n::t!("settings-common-remove"),
+                    icons::TRASH,
+                    removing,
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(entry) = this.entry(&key).cloned() {
+                            this.ask_remove(&entry, cx);
+                        }
+                    }),
+                ))
+        });
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("addons-installed-from-file"))
+            .children(controls)
+            .into_any_element()
+    }
+
+    fn confirm_overlay(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let removal = self.removal.as_ref()?;
+
+        // Take focus unless it's already inside, so Escape and Enter reach the confirm.
+        if !self.confirm_focus.contains_focused(window, cx) {
+            window.focus(&self.confirm_focus);
+        }
+
+        let body = match (removal.disk.kind, removal.disk.package) {
+            (rox_plugins::Kind::Renderer, true) => {
+                rox_i18n::t!("settings-plugins-uninstall-renderer-package-body")
+            }
+            (rox_plugins::Kind::Renderer, false) => {
+                rox_i18n::t!("settings-plugins-uninstall-renderer-body")
+            }
+            (rox_plugins::Kind::Plugin, true) => {
+                rox_i18n::t!("settings-plugins-uninstall-package-body")
+            }
+            (rox_plugins::Kind::Plugin, false) => rox_i18n::t!("settings-plugins-uninstall-body"),
+        };
+        let data = rox_core::settings::plugin_data_dir(&removal.id);
+        let kept = (removal.disk.kind == rox_plugins::Kind::Plugin && data.is_dir()).then(|| {
+            let path = data.to_string_lossy().into_owned();
+            rox_i18n::t!("settings-plugins-uninstall-data", path = path)
+        });
+        let line = |text: SharedString| {
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(text)
+        };
+
+        let card = dialog_card(
+            "addons-remove-confirm",
+            div()
+                .flex()
+                .flex_col()
+                .gap(tokens::SPACE_MD)
+                .child(div().child(rox_i18n::t!(
+                    "settings-plugins-remove-title",
+                    name = removal.name.clone()
+                )))
+                .child(line(body))
+                .children(kept.map(line)),
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .justify_end()
+                .gap(tokens::SPACE_SM)
+                .child(dialog_button(
+                    rox_i18n::t!("workspace-dialog-cancel"),
+                    true,
+                    cx.listener(|this, _, window, cx| this.keep(window, cx)),
+                ))
+                .child(dialog_button(
+                    rox_i18n::t!("settings-common-remove"),
+                    false,
+                    cx.listener(|this, _, window, cx| this.remove(window, cx)),
+                )),
+        )
+        .w(px(CONFIRM_W));
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(tokens::SPACE_MD)
+                .bg(gpui::rgba(0x00000066))
+                .track_focus(&self.confirm_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    // Enter on a remove means no, as it does on Settings' confirms.
+                    if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
+                        this.keep(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(card),
+        )
     }
 
     fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -2238,25 +2952,6 @@ fn stats(entry: &Entry, detail: Option<&Detail>) -> Div {
         }))
 }
 
-/// How many pictures go on each line. The first leads on its own when it's wide, two share
-/// a line, and the rest are split so no line is left with a straggler.
-fn picture_lines(shapes: &[f32]) -> Vec<usize> {
-    let lead = match shapes {
-        [] => return Vec::new(),
-        [_] | [_, _] => return vec![shapes.len()],
-        [first, ..] if *first >= SHAPE_WIDE => 1,
-        [_, _, _] => 3,
-        _ => 2,
-    };
-
-    let rest = shapes.len() - lead;
-    let lines = rest.div_ceil(LINE_MAX);
-    let mut counts = vec![lead];
-    counts.extend((0..lines).map(|n| rest / lines + usize::from(n < rest % lines)));
-
-    counts
-}
-
 fn row_mark(icon: &'static str, label: SharedString) -> Div {
     div()
         .flex_none()
@@ -2273,6 +2968,10 @@ fn installed_mark() -> Div {
     row_mark(icons::CHECK, rox_i18n::t!("addons-installed"))
 }
 
+fn from_file_mark() -> Div {
+    row_mark(icons::CHECK, rox_i18n::t!("addons-installed-from-file"))
+}
+
 fn update_mark() -> Div {
     row_mark(icons::ARROW_UP, rox_i18n::t!("addons-update-available"))
         .px(tokens::SPACE_XS)
@@ -2281,10 +2980,36 @@ fn update_mark() -> Div {
         .text_color(palette::text_on_accent())
 }
 
+type Change = Box<dyn Fn(&mut Shows)>;
+
+fn pick(
+    this: &WeakEntity<AddonsWindow>,
+    label: SharedString,
+    checked: bool,
+    change: Change,
+) -> PopupMenuItem {
+    let this = this.clone();
+
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            this.update(cx, |this, cx| {
+                change(&mut this.shows);
+                this.refilter(cx);
+            })
+            .ok();
+        })
+}
+
 impl Render for AddonsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);
+
+        // Settings learns of an install or removal from the same number.
+        if self.host_seen != host::generation() && !self.relisting && !self.refreshing {
+            self.relist(window, cx);
+        }
 
         // Build inside the closure: anything built outside paints untinted.
         panel::window_body(player, || {
@@ -2305,6 +3030,7 @@ impl Render for AddonsWindow {
             };
 
             div()
+                .relative()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -2313,15 +3039,30 @@ impl Render for AddonsWindow {
                 .text_sm()
                 .children(backdrop)
                 .track_focus(&self.focus)
-                .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
-                    if event.keystroke.key == "escape" {
-                        window.remove_window();
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key != "escape" {
+                        return;
+                    }
+
+                    match this.removal.is_some() {
+                        true => this.keep(window, cx),
+                        false => window.remove_window(),
                     }
                 }))
-                .child(self.search_row(cx))
-                .when(self.listing.is_some(), |d| d.child(self.tab_row(cx)))
-                .children(self.status_row(cx))
-                .child(body)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .bg(palette::bg_elevated())
+                        .child(self.search_row(cx))
+                        .when(self.listing.is_some(), |d| d.child(self.tab_row(cx)))
+                        .children(self.status_row(cx))
+                        .child(body),
+                )
+                .children(self.confirm_overlay(window, cx))
                 .into_any_element()
         })
     }

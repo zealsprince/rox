@@ -157,7 +157,11 @@ impl SetData {
         self.list.len()
     }
 
-    fn read(&self, index: usize) -> Result<Vec<u8>, String> {
+    pub(crate) fn list(&self) -> &[Preview] {
+        &self.list
+    }
+
+    pub(crate) fn read(&self, index: usize) -> Result<Vec<u8>, String> {
         let picture = self
             .list
             .get(index)

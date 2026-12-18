@@ -32,7 +32,7 @@ enum Here {
     NoProgram,
 }
 
-const PLUGINS_PAGE: &str = "settings-page-plugins";
+pub(crate) const PLUGINS_PAGE: &str = "settings-page-plugins";
 
 fn switched_on(kind: Kind, id: &str) -> bool {
     rox_core::settings::Settings::load()

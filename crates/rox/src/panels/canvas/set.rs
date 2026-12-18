@@ -186,8 +186,13 @@ impl CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let rows: Vec<String> = edit::layers(&self.config.canvas, self.viewport())
+            .into_iter()
+            .map(|(item, _)| item.id.clone())
+            .collect();
         self.selected = selection::tree_click(
             &self.config.canvas.items,
+            &rows,
             &self.selected,
             id,
             modifiers.shift,

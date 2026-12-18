@@ -7,7 +7,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel;
 
-use super::{begin_typing, number, trimmed, typing_field, typing_input};
+use super::{begin_typing, number, number_face, number_typing, trimmed, typing_input};
 use crate::canvas::edit;
 use crate::panels::canvas::CanvasPanel;
 
@@ -224,7 +224,7 @@ pub(super) fn limit_rows(
     let fields = div()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(tokens::SPACE_XS)
         .child(field(false, cx))
         .child(field(true, cx));
 
@@ -447,10 +447,7 @@ fn limit_field(
 ) -> AnyElement {
     let field = format!("limit{axis}{}:{id}", if most { "max" } else { "min" });
     if let Some(input) = typing_input(panel, &field) {
-        return div()
-            .w(px(64.))
-            .child(typing_field(&input))
-            .into_any_element();
+        return number_typing(&input);
     }
 
     let (text, typed) = match limit {
@@ -474,16 +471,7 @@ fn limit_field(
         }
     });
 
-    div()
-        .id(SharedString::from(format!("canvas-number-{field}")))
-        .min_w(px(48.))
-        .px(tokens::SPACE_XS)
-        .rounded(tokens::RADIUS)
-        .bg(palette::bg_control())
-        .text_right()
-        .whitespace_nowrap()
-        .cursor_text()
-        .hover(|d| d.bg(palette::bg_control_hover()))
+    number_face(&field)
         .when(limit.is_none(), |d| d.text_color(palette::text_muted()))
         .child(text)
         .on_mouse_down(
@@ -527,7 +515,7 @@ pub(super) fn pivot_rows(
             )
         }),
     );
-    let mut rows = div().flex().flex_col().child(panel::setting_row_wrap(
+    let mut rows = super::column().child(panel::setting_row_wrap(
         rox_i18n::t!("canvas-item-pivot"),
         Some(rox_i18n::t!("canvas-item-pivot.description")),
         centre,

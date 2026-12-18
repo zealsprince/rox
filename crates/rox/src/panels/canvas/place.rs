@@ -252,20 +252,22 @@ pub(super) fn place(
                 };
                 let (shown, faint) = text::in_design(line.render(draw.values), pattern, at.design);
                 let paint = text::Paint {
+                    id: item.id.clone(),
                     text: SharedString::from(shown),
                     family: font.clone(),
-                    size: size * parent.k * projected.scale,
+                    size: size * parent.rest * item.place.scale,
                     color: text::mixed(&faded.colors, color),
                     opacity: projected.opacity * if faint { text::FAINT } else { 1. },
                     align: *align,
                 };
+                let rest = rox_canvas::rest_size(item, parent);
                 let element = canvas::on_stage(&projected.corners, at.viewport)
-                    .then(|| text::element(paint, &projected.corners));
+                    .then(|| text::element(paint, projected.corners, rest));
 
                 layers.push(Layer {
                     depth: projected.depth,
                     elements: element.into_iter().collect(),
-                    shapes: vec![shape(projected.corners, ShapeKind::Flat)],
+                    shapes: vec![shape(projected.corners, kind)],
                 });
             }
 

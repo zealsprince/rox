@@ -37,7 +37,7 @@ pub(super) fn rows(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyEle
             rox_i18n::t!("canvas-order"),
             None,
             None,
-            tool_row(order_tools(cx)),
+            tool_row(vec![order_tools(cx)]),
         ));
 
     column()
@@ -85,7 +85,11 @@ fn arrange(count: usize, stack: Option<Stack>, cx: &mut Context<CanvasPanel>) ->
         })
         .collect();
 
+    let vertical = tools.split_off(3);
+    let mut groups = vec![tools, vertical];
+
     if count >= 3 {
+        let mut spreading = Vec::new();
         let spread = [
             (icons::MOVE_HORIZONTAL, "canvas-distribute-x", "x", 0),
             (icons::MOVE_VERTICAL, "canvas-distribute-y", "y", 1),
@@ -98,7 +102,7 @@ fn arrange(count: usize, stack: Option<Stack>, cx: &mut Context<CanvasPanel>) ->
                 true => tip(name, true),
                 false => rox_i18n::t!(name),
             };
-            tools.push(tool(
+            spreading.push(tool(
                 icon,
                 tip,
                 format!("canvas-distribute-{key}"),
@@ -107,13 +111,14 @@ fn arrange(count: usize, stack: Option<Stack>, cx: &mut Context<CanvasPanel>) ->
                 cx,
             ));
         }
+        groups.push(spreading);
     }
 
     setting_block(
         rox_i18n::t!("canvas-align-to-selection"),
         None,
         None,
-        tool_row(tools),
+        tool_row(groups),
     )
     .into_any_element()
 }

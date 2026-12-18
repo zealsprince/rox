@@ -72,7 +72,7 @@ mod set;
 pub(crate) use adding::Land;
 use adding::NewItem;
 pub(crate) use commands::*;
-pub(crate) use menus::panel_label;
+pub(crate) use menus::{panel_icon, panel_label};
 use place::place;
 
 pub const PANEL_NAME: &str = "canvas";
@@ -1086,7 +1086,7 @@ impl CanvasPanel {
             }
             target::Ask::Fix(target::Fix::Addons) => {
                 if let Some(renderer) = target::renderer_id(&owner) {
-                    crate::addons_window::open_package(renderer, cx);
+                    crate::addons_window::open_renderer(renderer, cx);
                 }
             }
         }
@@ -2214,6 +2214,22 @@ impl CanvasPanel {
             .find(|shape| inside(&shape.corners, local))
             .cloned();
 
+        // Ahead of the panel hand-off: a grid over the selection would otherwise keep it.
+        if self.design
+            && event.button == MouseButton::Left
+            && !(event.modifiers.shift || event.modifiers.secondary())
+            && let Some(top) = hit.as_ref()
+        {
+            let chain = top.chain();
+            if let Some(held) = self.held_under(local, &chain) {
+                // A grid picks only from its strip, so a click on one leaves the selection be.
+                let picks = (top.kind != ShapeKind::Grid).then(|| chain[0].clone());
+                cx.stop_propagation();
+                self.grab_held(&held, picks, local, window, cx);
+                return;
+            }
+        }
+
         if menus::passes_to_panel(event.button, hit.as_ref()) {
             return;
         }
@@ -2245,6 +2261,38 @@ impl CanvasPanel {
             Some(shape) => self.pick(local, &shape.chain(), event.modifiers, window, cx),
             None => self.start_marquee(local, event.modifiers, window, cx),
         }
+    }
+
+    /// A selected item under the pointer that something else covers. It takes the drag, since
+    /// the pick would otherwise only ever reach what's on top.
+    fn held_under(&self, local: [f32; 2], chain: &[String]) -> Option<String> {
+        if chain.iter().any(|id| self.selected.contains(id)) {
+            return None;
+        }
+
+        self.shapes
+            .iter()
+            .rev()
+            .filter(|shape| self.selected.contains(&shape.id))
+            .find(|shape| !shape.hidden && !shape.locked && inside(&shape.corners, local))
+            .map(|shape| shape.id.clone())
+    }
+
+    /// Drags the covered selection. A click that doesn't move selects `picks`, what's on top.
+    fn grab_held(
+        &mut self,
+        held: &str,
+        picks: Option<String>,
+        local: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_press = None;
+        self.activate(window, cx);
+        cx.notify();
+
+        self.pending = picks.map(|id| (id, local));
+        self.begin(held, local, Begin::Move, window, cx);
     }
 
     /// A press on one of the selected item's markers: its pivot, its turn handles, or with
@@ -2959,27 +3007,10 @@ impl CanvasPanel {
         };
 
         let viewport = self.viewport();
+        let levels = self.levels_left();
         self.change(
             |canvas| {
-                let Some(parent) = edit::parent_frame(canvas, &id, viewport) else {
-                    return;
-                };
-                let Some(siblings) = edit::siblings(&canvas.items, &id) else {
-                    return;
-                };
-                let Some(index) = siblings.iter().position(|item| item.id == id) else {
-                    return;
-                };
-
-                let depths = edit::depths(siblings, &parent);
-                let Some(target) = edit::step_depth(&depths, index, forward) else {
-                    return;
-                };
-                let z = edit::z_for_depth(&siblings[index], &parent, depths[index], target);
-
-                if let Some(item) = canvas.find_mut(&id) {
-                    item.place.position.z = z;
-                }
+                edit::step_layer(canvas, &id, forward, viewport, levels);
             },
             window,
             cx,

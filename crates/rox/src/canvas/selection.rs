@@ -155,8 +155,10 @@ pub(crate) fn scope(items: &[CanvasItem], selection: &Selection) -> Vec<String> 
         .unwrap_or_default()
 }
 
+/// A click on a row of the item list. A shift-click runs along `rows`, the list's order.
 pub(crate) fn tree_click(
     items: &[CanvasItem],
+    rows: &[String],
     selection: &Selection,
     id: &str,
     shift: bool,
@@ -170,15 +172,19 @@ pub(crate) fn tree_click(
     match (shift, anchor) {
         (true, Some(anchor)) => {
             let siblings = edit::siblings(items, id).unwrap_or_default();
-            let at = |want: &str| siblings.iter().position(|item| item.id == want);
+            let listed: Vec<&String> = rows
+                .iter()
+                .filter(|row| siblings.iter().any(|item| &item.id == *row))
+                .collect();
+            let at = |want: &str| listed.iter().position(|row| *row == want);
             let (Some(from), Some(to)) = (at(anchor), at(id)) else {
                 return out;
             };
 
             let (lo, hi) = (from.min(to), from.max(to));
-            let mut run: Vec<String> = siblings[lo..=hi]
+            let mut run: Vec<String> = listed[lo..=hi]
                 .iter()
-                .map(|item| item.id.clone())
+                .map(|row| row.to_string())
                 .filter(|run_id| run_id != anchor)
                 .collect();
             run.push(anchor.to_string());
@@ -440,7 +446,7 @@ fn permuted(before: &[usize], picked: &[bool], order: Order) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use rox_canvas::{Anchor, Length, Position};
+    use rox_canvas::{Anchor, CanvasState, Length, Position};
 
     use super::*;
 
@@ -636,6 +642,15 @@ mod tests {
     #[test]
     fn a_tree_click_takes_a_run_toggles_or_starts_again() {
         let items = tree();
+        let mut rows = Vec::new();
+        CanvasState {
+            items: items.clone(),
+            ..CanvasState::default()
+        }
+        .walk(&mut |item, _| rows.push(item.id.clone()));
+        let tree_click = |items: &[CanvasItem], selection: &Selection, id: &str, shift, toggle| {
+            super::tree_click(items, &rows, selection, id, shift, toggle)
+        };
 
         let run = tree_click(&items, &one("a"), "e", true, false);
         assert_eq!(ids(&run), ["b", "g", "e", "a"], "the anchor stays primary");
@@ -654,6 +669,10 @@ mod tests {
         assert_eq!(ids(&tree_click(&items, &one("a"), "c", true, false)), ["c"]);
         assert_eq!(ids(&tree_click(&items, &one("a"), "c", false, true)), ["c"]);
         assert_eq!(ids(&tree_click(&items, &run, "d", false, false)), ["d"]);
+
+        let listed = chain(&["b", "e", "a", "g", "c", "d"]);
+        let along = super::tree_click(&items, &listed, &one("b"), "a", true, false);
+        assert_eq!(ids(&along), ["e", "a", "b"], "the run follows the list");
     }
 
     #[test]

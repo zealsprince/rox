@@ -19,7 +19,7 @@ const MAX_UNDOS: usize = 200;
 const MERGE_WINDOW: Duration = Duration::from_millis(800);
 
 pub(crate) fn is_flat(content: &Content) -> bool {
-    matches!(content, Content::Grid { .. } | Content::Text { .. })
+    matches!(content, Content::Grid { .. })
 }
 
 // ── Undo ──
@@ -614,28 +614,6 @@ pub(crate) fn snapped(angle: f32, shift: bool) -> f32 {
 
 // ── Depth ──
 
-pub(crate) fn step_depth(depths: &[f32], index: usize, forward: bool) -> Option<f32> {
-    let order = paint_order(depths);
-    let at = order.iter().position(|&ix| ix == index)?;
-
-    let (passed, beyond) = if forward {
-        (*order.get(at + 1)?, order.get(at + 2).copied())
-    } else {
-        (
-            *order.get(at.checked_sub(1)?)?,
-            at.checked_sub(2).map(|ix| order[ix]),
-        )
-    };
-
-    let target = depths[passed];
-    let sign = if forward { 1. } else { -1. };
-
-    Some(match beyond {
-        Some(beyond) if (depths[beyond] - target) * sign > 0. => (target + depths[beyond]) / 2.,
-        _ => target + sign * DEPTH_STEP,
-    })
-}
-
 pub(crate) fn end_depth(depths: &[f32], index: usize, front: bool) -> Option<f32> {
     let order = paint_order(depths);
     let at = order.iter().position(|&ix| ix == index)?;
@@ -650,15 +628,14 @@ pub(crate) fn end_depth(depths: &[f32], index: usize, front: bool) -> Option<f32
 }
 
 pub(crate) fn depths(siblings: &[CanvasItem], parent: &Frame) -> Vec<f32> {
-    siblings
-        .iter()
-        .map(|item| {
-            let frame = child_frame(item, parent, &Live::default());
-            frame
-                .transform
-                .point([frame.size[0] / 2., frame.size[1] / 2., 0.])[2]
-        })
-        .collect()
+    siblings.iter().map(|item| depth_of(item, parent)).collect()
+}
+
+fn depth_of(item: &CanvasItem, parent: &Frame) -> f32 {
+    let frame = child_frame(item, parent, &Live::default());
+    frame
+        .transform
+        .point([frame.size[0] / 2., frame.size[1] / 2., 0.])[2]
 }
 
 pub(crate) fn z_for_depth(item: &CanvasItem, parent: &Frame, current: f32, target: f32) -> f32 {
@@ -668,6 +645,237 @@ pub(crate) fn z_for_depth(item: &CanvasItem, parent: &Frame, current: f32, targe
     }
 
     item.place.position.z + (target - current) / along
+}
+
+/// Every item with its level, frontmost first within each group, the way the canvas paints
+/// them. Each sibling is weighed in its own frame, since a stack gives each one a cell.
+pub(crate) fn layers(canvas: &CanvasState, viewport: Viewport) -> Vec<(&CanvasItem, usize)> {
+    let mut out = Vec::new();
+    let frames = vec![Frame::stage(&canvas.stage, viewport); canvas.items.len()];
+    layers_into(&canvas.items, &frames, 0, &mut out);
+    out
+}
+
+fn layers_into<'a>(
+    items: &'a [CanvasItem],
+    frames: &[Frame],
+    level: usize,
+    out: &mut Vec<(&'a CanvasItem, usize)>,
+) {
+    let depths: Vec<f32> = items
+        .iter()
+        .zip(frames)
+        .map(|(item, frame)| depth_of(item, frame))
+        .collect();
+
+    for ix in paint_order(&depths).into_iter().rev() {
+        let item = &items[ix];
+        out.push((item, level));
+
+        if let Content::Group { items: children } = &item.content {
+            let frame = child_frame(item, &frames[ix], &Live::default());
+            let frames = child_frames(item, &frame, children, stack::shown);
+            layers_into(children, &frames, level + 1, out);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Front,
+    Back,
+}
+
+/// Where the item at `index` goes to end up with `slot` of its siblings behind it: the depth
+/// it takes and its index in the list once it's out of it. It keeps its depth when that
+/// already fits, and a tie with its new neighbours is settled by the index alone.
+pub(crate) fn layer_slot(depths: &[f32], index: usize, slot: usize) -> Option<(f32, usize)> {
+    let order = paint_order(depths);
+    let rest: Vec<usize> = order.iter().copied().filter(|&ix| ix != index).collect();
+    if order.iter().position(|&ix| ix == index)? == slot || slot > rest.len() {
+        return None;
+    }
+
+    let behind = slot.checked_sub(1).map(|k| depths[rest[k]]);
+    let ahead = rest.get(slot).map(|&ix| depths[ix]);
+    let current = depths[index];
+
+    let fits = behind.is_none_or(|lo| lo <= current) && ahead.is_none_or(|hi| current <= hi);
+    let depth = match (behind, ahead) {
+        _ if fits => current,
+        (Some(lo), Some(hi)) if hi > lo => (lo + hi) / 2.,
+        (Some(lo), Some(_)) => lo,
+        (Some(lo), None) => lo + DEPTH_STEP,
+        (None, Some(hi)) => hi - DEPTH_STEP,
+        (None, None) => current,
+    };
+
+    // Paint order sorts by depth and keeps list order on a tie, so the item sits in the list
+    // right after the last tied sibling meant to be behind it, or before the first one ahead.
+    let shifted = |ix: usize| if ix > index { ix - 1 } else { ix };
+    let tied = |ix: &&usize| depths[**ix] == depth;
+    let last_behind = rest[..slot]
+        .iter()
+        .filter(tied)
+        .map(|&ix| shifted(ix))
+        .max();
+    let first_ahead = rest[slot..]
+        .iter()
+        .filter(tied)
+        .map(|&ix| shifted(ix))
+        .min();
+    let to = match (last_behind, first_ahead) {
+        (Some(ix), _) => ix + 1,
+        (None, Some(ix)) => ix,
+        (None, None) => index,
+    };
+
+    Some((depth, to))
+}
+
+/// Moves `id` to just in front of or behind `target`, into `target`'s group first when it
+/// lives in another one.
+pub(crate) fn layer_beside(
+    canvas: &mut CanvasState,
+    id: &str,
+    target: &str,
+    side: Side,
+    viewport: Viewport,
+    levels_left: usize,
+) -> bool {
+    if id == target {
+        return false;
+    }
+    let (Some(own), Some(beside)) = (path_to(&canvas.items, id), path_to(&canvas.items, target))
+    else {
+        return false;
+    };
+    if beside.iter().any(|step| step == id) {
+        return false;
+    }
+
+    let before = canvas.clone();
+    let parent = |path: &[String]| path.len().checked_sub(2).map(|ix| path[ix].clone());
+    let into = parent(&beside);
+    let moved = parent(&own) != into;
+    if moved && !move_into(canvas, id, into.as_deref(), viewport, levels_left) {
+        return false;
+    }
+
+    let Some((wanted, depth, to, z)) = layer_plan(canvas, id, target, side, viewport) else {
+        return moved;
+    };
+    let Some((list, index)) = siblings_mut(&mut canvas.items, id) else {
+        *canvas = before;
+        return false;
+    };
+
+    let mut item = list.remove(index);
+    if let Some(z) = z {
+        item.place.position.z = z;
+    }
+    list.insert(to, item);
+
+    // A tie only holds when the new depth lands exactly, and a parent turned edge-on can't
+    // move it at all. Either way the canvas goes back to how it was rather than half moved.
+    let landed = weigh(canvas, id, viewport).map(|weighed| weighed.back_to_front());
+    if landed.as_ref() != Some(&wanted) {
+        log::debug!("canvas: {id} didn't land at depth {depth} beside {target}");
+        *canvas = before;
+        return false;
+    }
+
+    true
+}
+
+/// Moves `id` past the sibling beside it in the order the canvas paints, the same move a
+/// drag in the Items list makes, so a tie moves one row and not to the front.
+pub(crate) fn step_layer(
+    canvas: &mut CanvasState,
+    id: &str,
+    forward: bool,
+    viewport: Viewport,
+    levels_left: usize,
+) -> bool {
+    let Some(order) = weigh(canvas, id, viewport).map(|weighed| weighed.back_to_front()) else {
+        return false;
+    };
+    let Some(at) = order.iter().position(|other| other == id) else {
+        return false;
+    };
+
+    let (passed, side) = match forward {
+        true => (order.get(at + 1), Side::Front),
+        false => (at.checked_sub(1).and_then(|ix| order.get(ix)), Side::Back),
+    };
+    let Some(passed) = passed.cloned() else {
+        return false;
+    };
+
+    layer_beside(canvas, id, &passed, side, viewport, levels_left)
+}
+
+/// The sibling ids back to front once `id` sits beside `target`, the list index it moves to,
+/// and the z it takes when its depth has to change. `None` when it's already there.
+fn layer_plan(
+    canvas: &CanvasState,
+    id: &str,
+    target: &str,
+    side: Side,
+    viewport: Viewport,
+) -> Option<(Vec<String>, f32, usize, Option<f32>)> {
+    let weighed = weigh(canvas, id, viewport)?;
+    let mut wanted = weighed.back_to_front();
+    wanted.retain(|other| other != id);
+
+    let at = wanted.iter().position(|other| other == target)?;
+    let slot = match side {
+        Side::Front => at + 1,
+        Side::Back => at,
+    };
+    wanted.insert(slot, id.to_string());
+
+    let index = weighed.index;
+    let (depth, to) = layer_slot(&weighed.depths, index, slot)?;
+    let z = (depth != weighed.depths[index]).then(|| {
+        let item = &weighed.siblings[index];
+        z_for_depth(item, &weighed.frames[index], weighed.depths[index], depth)
+    });
+
+    Some((wanted, depth, to, z))
+}
+
+struct Weighed<'a> {
+    siblings: &'a [CanvasItem],
+    frames: Vec<Frame>,
+    depths: Vec<f32>,
+    index: usize,
+}
+
+impl Weighed<'_> {
+    fn back_to_front(&self) -> Vec<String> {
+        paint_order(&self.depths)
+            .into_iter()
+            .map(|ix| self.siblings[ix].id.clone())
+            .collect()
+    }
+}
+
+fn weigh<'a>(canvas: &'a CanvasState, id: &str, viewport: Viewport) -> Option<Weighed<'a>> {
+    let (frames, index) = sibling_frames(canvas, id, viewport)?;
+    let siblings = siblings(&canvas.items, id)?;
+    let depths = siblings
+        .iter()
+        .zip(&frames)
+        .map(|(item, frame)| depth_of(item, frame))
+        .collect();
+
+    Some(Weighed {
+        siblings,
+        frames,
+        depths,
+        index,
+    })
 }
 
 // ── Placing ──
@@ -1814,24 +2022,31 @@ mod tests {
 
     #[test]
     fn bring_forward_passes_exactly_one_sibling() {
-        let depths = [0., 10., 20., 30.];
+        let spread = || {
+            flat_canvas(vec![
+                at_z("a", 0.),
+                at_z("b", 10.),
+                at_z("c", 20.),
+                at_z("d", 30.),
+            ])
+        };
 
-        let z = step_depth(&depths, 0, true).expect("room to go");
-        let mut moved = depths;
-        moved[0] = z;
-        assert_eq!(paint_order(&moved), [1, 0, 2, 3]);
+        let mut canvas = spread();
+        assert!(step_layer(&mut canvas, "a", true, VIEW, MAX_DEPTH));
+        assert_eq!(front_to_back(&canvas), ["d", "c", "a", "b"]);
 
-        let z = step_depth(&depths, 3, false).expect("room to go");
-        let mut moved = depths;
-        moved[3] = z;
-        assert_eq!(paint_order(&moved), [0, 1, 3, 2]);
+        let mut canvas = spread();
+        assert!(step_layer(&mut canvas, "d", false, VIEW, MAX_DEPTH));
+        assert_eq!(front_to_back(&canvas), ["c", "d", "b", "a"]);
+        assert!(!step_layer(&mut canvas, "c", true, VIEW, MAX_DEPTH));
 
-        assert_eq!(step_depth(&depths, 3, true), None);
-        let tied = [5., 5., 5.];
-        let z = step_depth(&tied, 0, true).expect("room to go");
-        let mut moved = tied;
-        moved[0] = z;
-        assert_eq!(paint_order(&moved)[2], 0);
+        let mut tied = flat_canvas(vec![at_z("a", 5.), at_z("b", 5.), at_z("c", 5.)]);
+        assert!(step_layer(&mut tied, "a", true, VIEW, MAX_DEPTH));
+        assert_eq!(front_to_back(&tied), ["c", "a", "b"]);
+        assert!(tied.items.iter().all(|item| item.place.position.z == 5.));
+
+        assert!(step_layer(&mut tied, "c", false, VIEW, MAX_DEPTH));
+        assert_eq!(front_to_back(&tied), ["a", "c", "b"]);
     }
 
     #[test]
@@ -2995,5 +3210,272 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ── Layer order ──
+
+    fn flat_canvas(items: Vec<CanvasItem>) -> CanvasState {
+        CanvasState {
+            items,
+            ..CanvasState::default()
+        }
+    }
+
+    fn at_z(id: &str, z: f32) -> CanvasItem {
+        image(id, [0., 0., z], [100., 100.])
+    }
+
+    fn group_of(id: &str, items: Vec<CanvasItem>) -> CanvasItem {
+        CanvasItem {
+            id: id.into(),
+            content: Content::Group { items },
+            ..CanvasItem::default()
+        }
+    }
+
+    fn listed(canvas: &CanvasState) -> Vec<(&str, usize)> {
+        layers(canvas, VIEW)
+            .into_iter()
+            .map(|(item, level)| (item.id.as_str(), level))
+            .collect()
+    }
+
+    fn front_to_back(canvas: &CanvasState) -> Vec<&str> {
+        listed(canvas).into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn the_list_reads_frontmost_first_inside_every_group() {
+        let canvas = flat_canvas(vec![
+            at_z("back", -50.),
+            group_of("g", vec![at_z("low", 0.), at_z("high", 20.)]),
+            at_z("tied", 0.),
+            at_z("front", 40.),
+        ]);
+
+        assert_eq!(
+            listed(&canvas),
+            [
+                ("front", 0),
+                ("tied", 0),
+                ("g", 0),
+                ("high", 1),
+                ("low", 1),
+                ("back", 0),
+            ],
+            "a tie paints later in the list, so it lists higher"
+        );
+    }
+
+    #[test]
+    fn a_tied_row_moves_by_its_place_in_the_list_and_keeps_its_depth() {
+        let mut canvas = flat_canvas(vec![at_z("a", 0.), at_z("b", 0.), at_z("c", 0.)]);
+        assert_eq!(front_to_back(&canvas), ["c", "b", "a"]);
+
+        assert!(layer_beside(
+            &mut canvas,
+            "a",
+            "b",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["c", "a", "b"]);
+        assert!(canvas.items.iter().all(|item| item.place.position.z == 0.));
+
+        assert!(layer_beside(
+            &mut canvas,
+            "c",
+            "b",
+            Side::Back,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["a", "b", "c"]);
+
+        assert!(
+            !layer_beside(&mut canvas, "a", "b", Side::Front, VIEW, MAX_DEPTH),
+            "already there"
+        );
+        assert!(!layer_beside(
+            &mut canvas,
+            "a",
+            "a",
+            Side::Back,
+            VIEW,
+            MAX_DEPTH
+        ));
+    }
+
+    #[test]
+    fn a_row_dropped_between_depths_takes_one_between_them() {
+        let mut canvas = flat_canvas(vec![at_z("a", 0.), at_z("b", 20.), at_z("c", 40.)]);
+
+        assert!(layer_beside(
+            &mut canvas,
+            "c",
+            "a",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["b", "c", "a"]);
+        assert!(near(canvas.find("c").unwrap().place.position.z, 10.));
+
+        assert!(layer_beside(
+            &mut canvas,
+            "a",
+            "b",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["a", "b", "c"], "to the very front");
+        assert!(near(
+            canvas.find("a").unwrap().place.position.z,
+            20. + DEPTH_STEP
+        ));
+
+        assert!(layer_beside(
+            &mut canvas,
+            "a",
+            "c",
+            Side::Back,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["b", "c", "a"], "to the very back");
+        assert!(near(
+            canvas.find("a").unwrap().place.position.z,
+            10. - DEPTH_STEP
+        ));
+    }
+
+    #[test]
+    fn a_row_dropped_between_a_tie_meets_it_and_slots_in_by_index() {
+        let mut canvas = flat_canvas(vec![at_z("a", 0.), at_z("b", 0.), at_z("c", 30.)]);
+
+        assert!(layer_beside(
+            &mut canvas,
+            "c",
+            "a",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["b", "c", "a"]);
+        assert!(near(canvas.find("c").unwrap().place.position.z, 0.));
+        let order: Vec<&str> = canvas.items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(order, ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn inside_a_group_rows_reorder_among_their_own_siblings() {
+        let mut canvas = flat_canvas(vec![
+            at_z("out", 0.),
+            group_of("g", vec![at_z("x", 0.), at_z("y", 0.), at_z("z", 0.)]),
+        ]);
+        assert_eq!(front_to_back(&canvas), ["g", "z", "y", "x", "out"]);
+
+        assert!(layer_beside(
+            &mut canvas,
+            "x",
+            "z",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["g", "x", "z", "y", "out"]);
+        assert_eq!(
+            path_to(&canvas.items, "x"),
+            Some(vec!["g".into(), "x".into()])
+        );
+    }
+
+    #[test]
+    fn a_row_dropped_beside_one_in_another_group_moves_there_and_stays_put() {
+        // Depths that already fit both times, so the item never has to change its z.
+        let mut pic = image("pic", [120., -40., -30.], [300., 200.]);
+        pic.place.rotation = [0., 0., 10.];
+        let turned = CanvasItem {
+            place: Place {
+                position: Position::units([250., -60., 0.]),
+                rotation: [0., 0., 20.],
+                ..Place::default()
+            },
+            ..group_of("g", vec![at_z("x", -50.), at_z("y", 0.)])
+        };
+        let mut canvas = flat_canvas(vec![pic, turned]);
+        assert_eq!(front_to_back(&canvas), ["g", "y", "x", "pic"]);
+        let before = on_screen(&canvas, "pic");
+
+        assert!(layer_beside(
+            &mut canvas,
+            "pic",
+            "x",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["g", "y", "pic", "x"]);
+        assert!(same_corners(&before, &on_screen(&canvas, "pic")));
+
+        assert!(layer_beside(
+            &mut canvas,
+            "pic",
+            "g",
+            Side::Back,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(front_to_back(&canvas), ["g", "y", "x", "pic"]);
+        assert!(same_corners(&before, &on_screen(&canvas, "pic")));
+    }
+
+    #[test]
+    fn a_group_never_lands_beside_its_own_children() {
+        let mut canvas = flat_canvas(vec![group_of("g", vec![at_z("x", 0.)]), at_z("a", 0.)]);
+        let before = canvas.clone();
+
+        assert!(!layer_beside(
+            &mut canvas,
+            "g",
+            "x",
+            Side::Front,
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert_eq!(canvas, before);
+    }
+
+    #[test]
+    fn a_reorder_is_one_undo_step() {
+        let mut canvas = flat_canvas(vec![at_z("a", 0.), at_z("b", 20.), at_z("c", 40.)]);
+        let mut undo = History::default();
+
+        let before = canvas.clone();
+        assert!(layer_beside(
+            &mut canvas,
+            "c",
+            "a",
+            Side::Back,
+            VIEW,
+            MAX_DEPTH
+        ));
+        undo.record(before.clone(), canvas.clone(), None, Instant::now());
+        assert_eq!(front_to_back(&canvas), ["b", "a", "c"]);
+
+        let back = undo.undo().expect("one step");
+        assert_eq!(back, before);
+        assert_eq!(front_to_back(&back), ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn a_slot_keeps_a_depth_that_already_fits() {
+        assert_eq!(layer_slot(&[0., 10., 20.], 0, 0), None, "already there");
+        assert_eq!(layer_slot(&[0., 0., 0.], 0, 2), Some((0., 2)));
+        assert_eq!(layer_slot(&[0., 0., 0.], 2, 0), Some((0., 0)));
+        assert_eq!(layer_slot(&[0., 10., 20.], 0, 1), Some((15., 0)));
+        assert_eq!(layer_slot(&[4.], 0, 0), None);
     }
 }

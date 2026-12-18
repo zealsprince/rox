@@ -104,7 +104,7 @@ fn is_panel_label(name: &str) -> bool {
         .any(|def| rox_i18n::t!(def.label).as_ref() == name)
 }
 
-fn panel_icon(view: &Arc<dyn PanelView>, cx: &App) -> &'static str {
+pub(crate) fn panel_icon(view: &Arc<dyn PanelView>, cx: &App) -> &'static str {
     catalog::def_for(view.panel_name(cx)).map_or(icons::APP_WINDOW, |def| def.icon)
 }
 

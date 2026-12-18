@@ -748,17 +748,24 @@ pub enum SliderWidth {
 
 pub const SLIDER_STEP: f32 = 0.025;
 
+/// What a value row drags: a track, or a dial for an angle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Track(SliderWidth),
+    Dial,
+}
+
 fn slider_strip(
     scrub: &ScrubState,
     fraction: f32,
-    width: SliderWidth,
+    face: Face,
     step: f32,
     host: SliderHost,
 ) -> SliderStrip {
     SliderStrip {
         scrub: scrub.clone(),
         fraction,
-        width,
+        face,
         step,
         host,
     }
@@ -805,7 +812,7 @@ impl SliderHost {
 struct SliderStrip {
     scrub: ScrubState,
     fraction: f32,
-    width: SliderWidth,
+    face: Face,
     step: f32,
     host: SliderHost,
 }
@@ -821,15 +828,17 @@ impl RenderOnce for SliderStrip {
         let SliderStrip {
             scrub,
             fraction,
-            width,
+            face,
             step,
             host,
         } = self;
         let look = tokens::slider_look();
+        let dial = face == Face::Dial;
         div()
-            .map(|d| match width {
-                SliderWidth::Fixed => d.w(SLIDER_W).flex_none(),
-                SliderWidth::Fill => d.flex_1(),
+            .map(|d| match face {
+                Face::Track(SliderWidth::Fixed) => d.w(SLIDER_W).flex_none(),
+                Face::Track(SliderWidth::Fill) => d.flex_1(),
+                Face::Dial => d.w(tokens::CONTROL_H).flex_none(),
             })
             .h(tokens::CONTROL_H)
             .key_context(ui::CONTROL_CONTEXT)
@@ -841,7 +850,11 @@ impl RenderOnce for SliderStrip {
                 move |event: &MouseDownEvent, _, cx| {
                     ui::note_pointer_press(cx);
                     scrub.begin();
-                    if let Some(fraction) = scrub.fraction(event.position.x) {
+                    let at = match dial {
+                        true => scrub.fraction_around(event.position),
+                        false => scrub.fraction(event.position.x),
+                    };
+                    if let Some(fraction) = at {
                         host.apply(fraction, cx);
                         host.notify(cx);
                     }
@@ -874,11 +887,15 @@ impl RenderOnce for SliderStrip {
                     {
                         let scrub = scrub.clone();
                         move |bounds, _, window, _| {
-                            paint_slider(fraction, false, look, bounds, window);
                             let host = host.clone();
-                            scrub_on_paint(&scrub, window, move |fraction, cx| {
-                                host.apply(fraction, cx)
-                            });
+                            let apply = move |fraction, cx: &mut App| host.apply(fraction, cx);
+                            if dial {
+                                paint_dial(fraction, bounds, window);
+                                scrub_on_paint_around(&scrub, window, apply);
+                            } else {
+                                paint_slider(fraction, false, look, bounds, window);
+                                scrub_on_paint(&scrub, window, apply);
+                            }
                         }
                     },
                 )
@@ -992,6 +1009,34 @@ pub fn value_slider_edit_over<P: 'static>(
         to_fraction,
         apply,
         cx,
+    )
+}
+
+/// `value_slider_edit` as a dial, for an angle: `fraction` 0 and 1 are both straight down and
+/// a half is straight up. The readout takes a typed value as the slider's does.
+#[allow(clippy::too_many_arguments)]
+pub fn value_dial_edit<P: 'static>(
+    scrub: &ScrubState,
+    edit: &ValueEdit,
+    fraction: f32,
+    readout: String,
+    edit_text: String,
+    to_fraction: impl Fn(f32) -> f32 + Clone + 'static,
+    apply: impl Fn(&mut P, f32, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Div {
+    slider_edit_reaching_with(
+        scrub,
+        edit,
+        fraction,
+        readout,
+        edit_text,
+        [0.0, 1.0],
+        Face::Dial,
+        SLIDER_STEP / 2.0,
+        parse_number,
+        Rc::new(to_fraction),
+        SliderHost::new(cx.entity().downgrade(), Rc::new(apply)),
     )
 }
 
@@ -1112,7 +1157,7 @@ fn slider_edit_reaching<P: 'static>(
         readout,
         edit_text,
         reach,
-        width,
+        Face::Track(width),
         step,
         parse,
         Rc::new(to_fraction),
@@ -1129,7 +1174,7 @@ fn slider_edit_reaching_with(
     readout: String,
     edit_text: String,
     reach: [f32; 2],
-    width: SliderWidth,
+    face: Face,
     step: f32,
     parse: ParseTyped,
     to_fraction: Rc<dyn Fn(f32) -> f32>,
@@ -1140,11 +1185,8 @@ fn slider_edit_reaching_with(
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
-        .map(|d| match width {
-            SliderWidth::Fixed => d,
-            SliderWidth::Fill => d.w_full(),
-        })
-        .child(slider_strip(scrub, fraction, width, step, host.clone()));
+        .when(face == Face::Track(SliderWidth::Fill), |d| d.w_full())
+        .child(slider_strip(scrub, fraction, face, step, host.clone()));
     if let Some(input) = edit.editing(scrub.id()) {
         let id = scrub.id();
         return row.child(

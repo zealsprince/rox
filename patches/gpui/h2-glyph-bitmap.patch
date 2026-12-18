@@ -1,0 +1,52 @@
+Text can be drawn into a picture of the caller's own.
+
+gpui rasterizes a glyph only on its way into the sprite atlas, where it
+is painted flat into the scene. rox draws canvas text into an image so
+it can be turned and scaled in perspective like a picture, which needs
+each glyph's coverage handed back instead.
+
+`TextSystem::glyph_bitmap` rasterizes one shaped glyph at a font size
+and scale factor and returns its device-pixel bounds from the glyph's
+baseline origin with its bytes: one coverage value per pixel, or BGRA
+for an emoji.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -354,6 +354,35 @@
+         self.platform_text_system
+             .rasterize_glyph(params, raster_bounds)
+     }
++
++    /// rox patch: one shaped glyph drawn on its own, for a caller that composes text into a
++    /// picture rather than painting it into the scene. The bounds are in device pixels from the
++    /// glyph's origin on the baseline. The bytes are one coverage value per pixel, or BGRA for an
++    /// emoji. `None` for a glyph with nothing to draw, like a space.
++    pub fn glyph_bitmap(
++        &self,
++        font_id: FontId,
++        glyph_id: GlyphId,
++        font_size: Pixels,
++        scale_factor: f32,
++        is_emoji: bool,
++    ) -> Result<Option<(Bounds<DevicePixels>, Vec<u8>)>> {
++        let params = RenderGlyphParams {
++            font_id,
++            glyph_id,
++            font_size,
++            subpixel_variant: Point::default(),
++            scale_factor,
++            is_emoji,
++        };
++        let bounds = self.raster_bounds(&params)?;
++        if bounds.size.width.0 == 0 || bounds.size.height.0 == 0 {
++            return Ok(None);
++        }
++
++        let (size, bytes) = self.rasterize_glyph(&params)?;
++        Ok(Some((Bounds::new(bounds.origin, size), bytes)))
++    }
+ }
+ 
+ /// The GPUI text layout subsystem.

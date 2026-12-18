@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Along, App, Axis, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, UniformListScrollHandle, Window, fill, point, px, size,
+    Along, App, Axis, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, Point, ScrollHandle, UniformListScrollHandle, Window, fill, point, px, size,
 };
 use rox_design::{palette, tokens};
 
@@ -78,6 +78,19 @@ impl ScrubState {
             return None;
         }
         Some((1.0 - f32::from(y - bounds.origin.y) / h).clamp(0.0, 1.0))
+    }
+
+    /// Where the pointer sits around a dial, as a fraction of a turn that starts and ends at the
+    /// bottom, so straight up is a half. Too near the middle to have a direction, it's `None`.
+    pub fn fraction_around(&self, at: Point<Pixels>) -> Option<f32> {
+        let bounds = (*self.bounds.lock().unwrap())?;
+        let centre = bounds.center();
+        let (dx, dy) = (f32::from(at.x - centre.x), f32::from(at.y - centre.y));
+        if dx.hypot(dy) < 2.0 {
+            return None;
+        }
+
+        Some(dial_fraction(dx.atan2(-dy).to_degrees()))
     }
 
     pub fn set_hover(&self, fraction: Option<f32>) -> bool {
@@ -288,6 +301,64 @@ fn paint_slider_marked(
         )
         .corner_radii(px(look.rounding.min(knob / 2.0))),
     );
+}
+
+/// A heading clockwise from straight up, in degrees, as a dial's fraction.
+fn dial_fraction(degrees: f32) -> f32 {
+    ((degrees + 180.0) / 360.0).clamp(0.0, 1.0)
+}
+
+/// A point on a dial's rim, `degrees` clockwise from straight up.
+fn on_dial(centre: Point<Pixels>, radius: f32, degrees: f32) -> Point<Pixels> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    point(centre.x + px(radius * sin), centre.y - px(radius * cos))
+}
+
+/// A round control that points where its value does: straight up is the middle of the range and
+/// the bottom is both ends. The arc from the top shows how far it's turned and which way.
+pub fn paint_dial(fraction: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+    let side = f32::from(bounds.size.width.min(bounds.size.height));
+    if side <= 4.0 {
+        return;
+    }
+
+    let centre = bounds.center();
+    let radius = side / 2.0;
+    let face = Bounds::new(
+        point(centre.x - px(radius), centre.y - px(radius)),
+        size(px(side), px(side)),
+    );
+    window.paint_quad(
+        fill(face, palette::bg_control())
+            .corner_radii(px(radius))
+            .border_widths(px(1.))
+            .border_color(palette::border_light()),
+    );
+
+    let degrees = fraction.clamp(0.0, 1.0) * 360.0 - 180.0;
+    let rim = radius - 3.0;
+
+    if degrees.abs() >= 1.0 {
+        let mut arc = PathBuilder::stroke(px(2.));
+        arc.move_to(on_dial(centre, rim, 0.0));
+        arc.arc_to(
+            point(px(rim), px(rim)),
+            px(0.),
+            false,
+            degrees > 0.0,
+            on_dial(centre, rim, degrees),
+        );
+        if let Ok(path) = arc.build() {
+            window.paint_path(path, palette::accent());
+        }
+    }
+
+    let mut needle = PathBuilder::stroke(px(2.));
+    needle.move_to(centre);
+    needle.line_to(on_dial(centre, rim, degrees));
+    if let Ok(path) = needle.build() {
+        window.paint_path(path, palette::text());
+    }
 }
 
 pub const RESUME_IDLE: Duration = Duration::from_secs(12);
@@ -600,6 +671,15 @@ pub fn scrub_on_paint_vertical(
     );
 }
 
+/// `scrub_on_paint` for a dial, read through `ScrubState::fraction_around`.
+pub fn scrub_on_paint_around(
+    scrub: &ScrubState,
+    window: &mut Window,
+    apply: impl Fn(f32, &mut App) + 'static,
+) {
+    scrub_on_paint_by(scrub, window, |scrub, at| scrub.fraction_around(at), apply);
+}
+
 fn scrub_on_paint_by(
     scrub: &ScrubState,
     window: &mut Window,
@@ -657,6 +737,15 @@ mod tests {
             "no viewport to bring it into"
         );
         assert!(spans(300., 0., 0., 0, 0), "nothing listed");
+    }
+
+    #[test]
+    fn a_dial_reads_up_as_the_middle_and_the_bottom_as_both_ends() {
+        assert_eq!(super::dial_fraction(0.0), 0.5);
+        assert_eq!(super::dial_fraction(90.0), 0.75);
+        assert_eq!(super::dial_fraction(-90.0), 0.25);
+        assert_eq!(super::dial_fraction(180.0), 1.0);
+        assert_eq!(super::dial_fraction(-180.0), 0.0);
     }
 
     #[test]

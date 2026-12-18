@@ -1597,30 +1597,20 @@ pub fn bindable_row<P: RouteHost>(
             )
         })
         .child(control)
-        .map(|d| {
-            if !bound.is_empty() {
-                d.child(settings_ui::icon_button(
-                    icons::AUDIO_WAVEFORM,
-                    false,
-                    cx.listener({
-                        let target = target.clone();
-                        move |this: &mut P, _, _, cx| {
-                            let open =
-                                this.signal_ui().open_bind.as_deref() == Some(target.as_str());
-                            this.signal_ui_mut().open_bind =
-                                if open { None } else { Some(target.clone()) };
-                            cx.notify();
-                        }
-                    }),
-                ))
-            } else {
-                d.child(
-                    div()
-                        .flex_none()
-                        .w(tokens::SPACE_XS * 2.0 + px(14.))
-                        .h(px(14.)),
-                )
-            }
+        .when(!bound.is_empty(), |d| {
+            d.child(settings_ui::icon_button(
+                icons::AUDIO_WAVEFORM,
+                false,
+                cx.listener({
+                    let target = target.clone();
+                    move |this: &mut P, _, _, cx| {
+                        let open = this.signal_ui().open_bind.as_deref() == Some(target.as_str());
+                        this.signal_ui_mut().open_bind =
+                            if open { None } else { Some(target.clone()) };
+                        cx.notify();
+                    }
+                }),
+            ))
         });
     // `context_menu` keys its state on the element id path, so rows need unique ids or they share
     // one menu and swallow its clicks.

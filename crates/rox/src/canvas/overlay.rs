@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, Focusable, KeyContext, MouseButton, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, Entity, Focusable, KeyContext, MouseButton, Pixels,
+    Render, SharedString, Stateful, Subscription, Window, div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
@@ -153,19 +153,39 @@ struct Scrubs {
 struct RowDrag {
     id: String,
     label: SharedString,
+    icon: &'static str,
 }
 
-struct RowDragView(SharedString);
+/// Drawn as a menu is, raised off the rows it passes over.
+struct RowDragView {
+    label: SharedString,
+    icon: &'static str,
+}
 
 impl Render for RowDragView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .flex()
+            .items_center()
+            .gap(tokens::SPACE_XS)
             .px(tokens::SPACE_SM)
-            .py(px(2.))
+            .py(tokens::SPACE_XS)
             .rounded(tokens::RADIUS)
-            .bg(palette::bg_control())
+            .bg(palette::bg_menu_opaque())
+            .border_1()
+            .border_color(palette::border_light())
+            .shadow_md()
             .text_xs()
-            .child(self.0.clone())
+            .text_color(palette::text())
+            .whitespace_nowrap()
+            .child(
+                svg()
+                    .path(self.icon)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(palette::text_muted()),
+            )
+            .child(self.label.clone())
     }
 }
 
@@ -205,7 +225,7 @@ pub(crate) fn render(
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
         .rounded(tokens::RADIUS)
-        .bg(palette::bg_menu_opaque())
+        .bg(palette::bg_elevated_opaque())
         .border_1()
         .border_color(palette::border())
         .text_sm()
@@ -560,18 +580,14 @@ fn item_rows(
         rox_i18n::t!("canvas-item-rotation-y"),
         rox_i18n::t!("canvas-item-rotation-z"),
     ];
-    for (axis, label) in axes.into_iter().enumerate() {
+    // A flat item ignores its turn and scale, so the section is only the reason why.
+    for (axis, label) in axes.into_iter().enumerate().filter(|_| !flat) {
         let degrees = place.rotation[axis];
         let readout = format!("{}°", whole(degrees));
 
-        if flat {
-            turn = turn.child(setting_row(label, None, inert_readout(readout)));
-            continue;
-        }
-
         let property = ["rx", "ry", "rz"][axis];
         let setter = id.clone();
-        let slider = panel::value_slider_edit(
+        let slider = panel::value_dial_edit(
             &scrubs.rotation[axis],
             &panel.inspector.edit,
             (degrees + TURN_RANGE) / (2. * TURN_RANGE),
@@ -608,13 +624,7 @@ fn item_rows(
     }
 
     let scale_readout = format!("{:.2}", place.scale);
-    turn = turn.child(if flat {
-        setting_row(
-            rox_i18n::t!("canvas-item-scale"),
-            None,
-            inert_readout(scale_readout),
-        )
-    } else {
+    if !flat {
         let setter = id.clone();
         let slider = panel::value_slider_edit(
             &scrubs.scale,
@@ -637,15 +647,15 @@ fn item_rows(
             },
             cx,
         );
-        bindable_row(
+        turn = turn.child(bindable_row(
             panel,
             rox_i18n::t!("canvas-item-scale"),
             None,
             format!("{id}.scale"),
             slider,
             cx,
-        )
-    });
+        ));
+    }
 
     // A flat item ignores its turn and scale, so it has nothing to pivot.
     if !flat {
@@ -655,7 +665,6 @@ fn item_rows(
     if flat {
         let note = match item.content {
             Content::Shader { .. } => rox_i18n::t!("canvas-shader-flat-note"),
-            Content::Text { .. } => rox_i18n::t!("canvas-text-flat-note"),
             _ => rox_i18n::t!("canvas-item-flat-note"),
         };
         turn = turn.child(
@@ -1448,10 +1457,10 @@ pub(crate) fn line_face(
 
 pub(super) fn order_tools(cx: &mut Context<CanvasPanel>) -> Vec<gpui::Stateful<Div>> {
     [
-        (icons::BRING_TO_FRONT, "canvas-bring-to-front", "front"),
-        (icons::ARROW_UP, "canvas-bring-forward", "forward"),
-        (icons::ARROW_DOWN, "canvas-send-back", "back"),
         (icons::SEND_TO_BACK, "canvas-send-to-back", "to-back"),
+        (icons::ARROW_DOWN, "canvas-send-back", "back"),
+        (icons::ARROW_UP, "canvas-bring-forward", "forward"),
+        (icons::BRING_TO_FRONT, "canvas-bring-to-front", "front"),
     ]
     .into_iter()
     .map(|(icon, tip, key)| {
@@ -1473,14 +1482,40 @@ pub(super) fn order_tools(cx: &mut Context<CanvasPanel>) -> Vec<gpui::Stateful<D
     .collect()
 }
 
-pub(super) fn tool_row(tools: Vec<gpui::Stateful<Div>>) -> Div {
-    div()
+/// One bar across the inspector, its tools spread evenly, with a rule between each run of
+/// tools that belong together.
+pub(super) fn tool_row(groups: Vec<Vec<gpui::Stateful<Div>>>) -> Div {
+    let mut bar = div()
         .flex()
         .flex_row()
-        .flex_wrap()
         .items_center()
-        .gap(px(2.))
-        .children(tools)
+        .w_full()
+        .p(px(2.))
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .border_1()
+        .border_color(palette::border_light());
+
+    for (at, tools) in groups.into_iter().enumerate() {
+        if at > 0 {
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .mx(px(2.))
+                    .bg(palette::border_light()),
+            );
+        }
+
+        bar = bar.children(
+            tools
+                .into_iter()
+                .map(|tool| tool.flex_1().flex().justify_center()),
+        );
+    }
+
+    bar
 }
 
 fn arrange_rows(
@@ -1554,15 +1589,22 @@ fn arrange_rows(
             .rotation
             .iter()
             .any(|degrees| degrees.abs() > f32::EPSILON);
-    let align = tool_row(align_tools).when(turned, |d| {
-        d.child(
-            div()
-                .w_full()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(rox_i18n::t!("canvas-align-turned")),
-        )
-    });
+    // Left to right, then top to bottom, then the two that size it.
+    let sizing = align_tools.split_off(6);
+    let vertical = align_tools.split_off(3);
+    let align = div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_XS)
+        .child(tool_row(vec![align_tools, vertical, sizing]))
+        .when(turned, |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("canvas-align-turned")),
+            )
+        });
 
     div()
         .flex()
@@ -1573,7 +1615,7 @@ fn arrange_rows(
             rox_i18n::t!("canvas-order"),
             None,
             None,
-            tool_row(order_tools(cx)),
+            tool_row(vec![order_tools(cx)]),
         ))
         .into_any_element()
 }
@@ -1664,22 +1706,53 @@ fn content_rows(
 
 /// What a grid holds, with the rows to change it or add to it.
 fn grid_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    let held: Vec<SharedString> = panel
+    let held: Vec<(&'static str, SharedString)> = panel
         .grid_panels(&item.id, cx)
         .iter()
-        .map(|(view, _)| canvas::panel_label(view, cx).into())
+        .map(|(view, _)| {
+            (
+                canvas::panel_icon(view, cx),
+                canvas::panel_label(view, cx).into(),
+            )
+        })
         .collect();
 
-    let shown: AnyElement = match held.is_empty() {
-        true => div()
-            .text_color(palette::text_muted())
-            .child(rox_i18n::t!("canvas-grid-empty"))
-            .into_any_element(),
-        false => div()
-            .flex()
-            .flex_col()
-            .children(held.into_iter().map(|name| div().truncate().child(name)))
-            .into_any_element(),
+    // The same framed box the Align and Order bars use, so the list reads as its own thing
+    // rather than more labels.
+    let list = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .p(px(2.))
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .border_1()
+        .border_color(palette::border_light());
+
+    let list = match held.is_empty() {
+        true => list.child(
+            div()
+                .px(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("canvas-grid-empty")),
+        ),
+        false => list.children(held.into_iter().map(|(icon, name)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .px(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(palette::text_muted()),
+                )
+                .child(div().min_w_0().truncate().child(name))
+        })),
     };
 
     let id = item.id.clone();
@@ -1700,18 +1773,13 @@ fn grid_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPane
     )
     .keyed("canvas-grid-panels-menu");
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(setting_block(
-            rox_i18n::t!("canvas-grid-panels"),
-            None,
-            None,
-            shown,
-        ))
-        .child(div().flex().child(open))
-        .into_any_element()
+    setting_block(
+        rox_i18n::t!("canvas-grid-panels"),
+        None,
+        Some(open.into_any_element()),
+        list,
+    )
+    .into_any_element()
 }
 
 // ── Controls ──
@@ -1825,7 +1893,14 @@ fn length_row(
     let value = place_rows::length_value(panel, id, side, length, viewport, cx);
     let unit = place_rows::length_unit(id, side, length, viewport, cx);
 
-    setting_block(label, None, Some(unit.into_any_element()), value).into_any_element()
+    // The value goes under the unit picker at the right edge, where the other rows end theirs.
+    setting_block(
+        label,
+        None,
+        Some(unit.into_any_element()),
+        div().flex().justify_end().child(value),
+    )
+    .into_any_element()
 }
 
 fn number(
@@ -1837,10 +1912,7 @@ fn number(
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
     if let Some(input) = typing_input(panel, field) {
-        return div()
-            .w(px(64.))
-            .child(typing_field(&input))
-            .into_any_element();
+        return number_typing(&input);
     }
 
     let text = if whole {
@@ -1851,16 +1923,7 @@ fn number(
     let apply = Rc::new(apply);
     let field = field.to_string();
 
-    div()
-        .id(SharedString::from(format!("canvas-number-{field}")))
-        .min_w(px(48.))
-        .px(tokens::SPACE_XS)
-        .rounded(tokens::RADIUS)
-        .bg(palette::bg_control())
-        .text_right()
-        .whitespace_nowrap()
-        .cursor_text()
-        .hover(|d| d.bg(palette::bg_control_hover()))
+    number_face(&field)
         .child(text.clone())
         .on_mouse_down(
             MouseButton::Left,
@@ -1928,7 +1991,39 @@ fn begin_typing(
 fn typing_field(input: &Entity<InputState>) -> AnyElement {
     div()
         .key_context("SearchInput")
-        .child(Input::new(input).small())
+        .w_full()
+        .child(Input::new(input).small().w_full())
+        .into_any_element()
+}
+
+/// How wide a number reads and types, the same both ways so clicking one doesn't move its row.
+const NUMBER_W: Pixels = px(64.);
+
+/// A number's readout box, which `number_typing` swaps in place for an input of the same size.
+fn number_face(field: &str) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("canvas-number-{field}")))
+        .min_w(NUMBER_W)
+        .h(tokens::CONTROL_H)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_end()
+        .px(tokens::SPACE_XS)
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .whitespace_nowrap()
+        .cursor_text()
+        .hover(|d| d.bg(palette::bg_control_hover()))
+}
+
+fn number_typing(input: &Entity<InputState>) -> AnyElement {
+    // The small input stands 2px taller than CONTROL_H. Held to it, it matches the readout.
+    div()
+        .key_context("SearchInput")
+        .w(NUMBER_W)
+        .flex_none()
+        .child(Input::new(input).small().w_full().h(tokens::CONTROL_H))
         .into_any_element()
 }
 

@@ -1701,6 +1701,12 @@ pub fn bg_menu_opaque() -> Rgba {
     active_role(|p| p.bg_menu)
 }
 
+/// The ground Settings draws on, kept opaque for a panel that floats over a canvas. Controls
+/// read against it, where on `bg_menu` they sit only a shade apart.
+pub fn bg_elevated_opaque() -> Rgba {
+    active_role(|p| p.bg_elevated)
+}
+
 pub fn bg_root_opaque() -> Rgba {
     active_role(|p| p.bg_root)
 }

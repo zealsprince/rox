@@ -1,9 +1,12 @@
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ContentMask, Font, Hsla, Rgba, SharedString, TextRun, canvas, point,
-    prelude::*, px,
+    AnyElement, App, Bounds, Font, RenderImage, Rgba, SharedString, TextRun, Window, WindowId,
+    canvas, point, prelude::*, px, size,
 };
 use rox_canvas::{Align, CanvasItem, CanvasState, Content};
 use rox_core::pattern::{self, Name, Pattern, PatternField};
@@ -210,76 +213,79 @@ pub(crate) fn mixed(colors: &Mix, own: &str) -> Rgba {
 }
 
 pub(crate) struct Paint {
+    pub id: String,
     pub text: SharedString,
     pub family: Option<String>,
+    /// At the item's resting size, the box `rest` measures.
     pub size: f32,
     pub color: Rgba,
     pub opacity: f32,
     pub align: Align,
 }
 
-pub(crate) fn element(paint: Paint, corners: &[[f32; 2]; 4]) -> AnyElement {
-    let (origin, extent) = canvas::bbox(corners);
+/// The longest side a text picture is drawn at, in device pixels.
+const MAX_SIDE: f32 = 4096.;
+
+/// How long a text picture no frame has drawn stays in the atlas.
+const KEEP: Duration = Duration::from_secs(5);
+
+#[derive(Clone, PartialEq)]
+struct Key {
+    text: SharedString,
+    font: Font,
+    size: u32,
+    color: [u8; 4],
+    align: Align,
+    rest: [u32; 2],
+    scale: u32,
+}
+
+struct Kept {
+    key: Key,
+    image: Arc<RenderImage>,
+    used: Instant,
+}
+
+thread_local! {
+    /// Each window's text pictures by item. An atlas belongs to one window, so a picture is
+    /// dropped from the window that drew it.
+    static PICTURES: RefCell<HashMap<(WindowId, String), Kept>> = RefCell::new(HashMap::new());
+}
+
+/// The line drawn into a picture at the item's resting size, then painted on its projected
+/// corners like an image, so it turns and scales with the item. The picture is redrawn only when
+/// what it shows changes, or when the item grows past the detail it was drawn at.
+pub(crate) fn element(paint: Paint, corners: [[f32; 2]; 4], rest: [f32; 2]) -> AnyElement {
+    let (origin, extent) = canvas::bbox(&corners);
+    let local = corners.map(|[x, y]| [x - origin[0], y - origin[1]]);
 
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, cx| {
-            if paint.text.is_empty() || paint.size <= 0. {
+        move |bounds, _, window, _| {
+            if paint.text.is_empty() || paint.size <= 0. || rest[0] < 1. || rest[1] < 1. {
                 return;
             }
 
-            let style = window.text_style();
-            let base = style.font();
-            let font = match &paint.family {
-                Some(family) => Font {
-                    family: SharedString::from(family.clone()),
-                    ..base
-                },
-                None => base,
+            let scale = (window.scale_factor() * detail(&corners, rest))
+                .min(MAX_SIDE / rest[0].max(rest[1]));
+            let Some(image) = picture(&paint, rest, scale, window) else {
+                return;
             };
 
-            let mut color: Hsla = paint.color.into();
-            color.a *= paint.opacity.clamp(0., 1.);
-
-            // A pattern's tag value or a hand-edited line can carry a newline.
-            let text: SharedString = match rox_panel_kit::one_line(&paint.text) {
-                Cow::Borrowed(_) => paint.text.clone(),
-                Cow::Owned(text) => text.into(),
-            };
-
-            // Shaped here rather than through a text element, so the panel's case is applied here.
-            let text: SharedString = match style.text_case.apply(&text) {
-                Cow::Borrowed(_) => text,
-                Cow::Owned(cased) => cased.into(),
-            };
-
-            let run = TextRun {
-                len: text.len(),
-                font,
-                color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let font_size = px(paint.size);
-            let line = window
-                .text_system()
-                .shape_line(text, font_size, &[run], None);
-
-            let width = f32::from(bounds.size.width);
-            let spare = width - f32::from(line.width);
-            let x = match paint.align {
-                Align::Left => 0.,
-                Align::Center => spare / 2.,
-                Align::Right => spare,
-            };
-            let line_height = font_size * 1.25;
-            let y = (f32::from(bounds.size.height) - f32::from(line_height)) / 2.;
-            let at = point(bounds.origin.x + px(x), bounds.origin.y + px(y));
-
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let _ = line.paint(at, line_height, window, cx);
-            });
+            let corners =
+                local.map(|[x, y]| point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
+            let whole = Bounds::new(point(0., 0.), size(1., 1.));
+            window
+                .paint_image_quad(
+                    corners,
+                    whole,
+                    image,
+                    0,
+                    false,
+                    [paint.opacity.clamp(0., 1.); 4],
+                    gpui::transparent_black(),
+                )
+                .ok();
         },
     )
     .absolute()
@@ -288,6 +294,218 @@ pub(crate) fn element(paint: Paint, corners: &[[f32; 2]; 4]) -> AnyElement {
     .w(px(extent[0]))
     .h(px(extent[1]))
     .into_any_element()
+}
+
+/// How much finer than its resting size the text is drawn, in steps of two so a zoom or a
+/// scale animation redraws it only a few times. Never coarser than rest: far text samples down.
+fn detail(corners: &[[f32; 2]; 4], rest: [f32; 2]) -> f32 {
+    let span = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let wide = span(corners[0], corners[1]).max(span(corners[3], corners[2])) / rest[0];
+    let tall = span(corners[0], corners[3]).max(span(corners[1], corners[2])) / rest[1];
+    let ratio = wide.max(tall);
+
+    if ratio <= 1. {
+        return 1.;
+    }
+    ratio.log2().ceil().exp2().min(4.)
+}
+
+/// The picture for `paint`, kept from the last frame when nothing it shows has changed.
+fn picture(
+    paint: &Paint,
+    rest: [f32; 2],
+    scale: f32,
+    window: &mut Window,
+) -> Option<Arc<RenderImage>> {
+    let style = window.text_style();
+    let base = style.font();
+    let font = match &paint.family {
+        Some(family) => Font {
+            family: SharedString::from(family.clone()),
+            ..base
+        },
+        None => base,
+    };
+
+    // A pattern's tag value or a hand-edited line can carry a newline.
+    let text: SharedString = match rox_panel_kit::one_line(&paint.text) {
+        Cow::Borrowed(_) => paint.text.clone(),
+        Cow::Owned(text) => text.into(),
+    };
+
+    // Shaped here rather than through a text element, so the panel's case is applied here.
+    let text: SharedString = match style.text_case.apply(&text) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(cased) => cased.into(),
+    };
+
+    let rgba = paint.color;
+    let key = Key {
+        text,
+        font,
+        size: paint.size.to_bits(),
+        color: [rgba.r, rgba.g, rgba.b, rgba.a].map(|c| (c.clamp(0., 1.) * 255.).round() as u8),
+        align: paint.align,
+        rest: rest.map(f32::to_bits),
+        scale: scale.to_bits(),
+    };
+
+    let window_id = window.window_handle().window_id();
+    let slot = (window_id, paint.id.clone());
+    let now = Instant::now();
+
+    let kept = PICTURES.with_borrow_mut(|pictures| {
+        let kept = pictures.get_mut(&slot).filter(|kept| kept.key == key)?;
+        kept.used = now;
+        Some(kept.image.clone())
+    });
+    if kept.is_some() {
+        return kept;
+    }
+
+    let image = draw(&key, paint, rest, scale, window)?;
+
+    // The picture it replaces, and any this window hasn't drawn lately, leave the atlas.
+    let gone: Vec<Arc<RenderImage>> = PICTURES.with_borrow_mut(|pictures| {
+        let mut gone: Vec<Arc<RenderImage>> = pictures
+            .insert(
+                slot,
+                Kept {
+                    key,
+                    image: image.clone(),
+                    used: now,
+                },
+            )
+            .map(|old| old.image)
+            .into_iter()
+            .collect();
+
+        let stale: Vec<(WindowId, String)> = pictures
+            .iter()
+            .filter(|((owner, _), kept)| *owner == window_id && now - kept.used > KEEP)
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in stale {
+            gone.extend(pictures.remove(&slot).map(|kept| kept.image));
+        }
+        gone
+    });
+    for old in gone {
+        window.drop_image(old).ok();
+    }
+
+    Some(image)
+}
+
+/// Lays the line out in the resting box and composes its glyphs into a BGRA picture, the order
+/// the canvas's other pictures use, with straight alpha.
+fn draw(
+    key: &Key,
+    paint: &Paint,
+    rest: [f32; 2],
+    scale: f32,
+    window: &mut Window,
+) -> Option<Arc<RenderImage>> {
+    let width = (rest[0] * scale).ceil() as u32;
+    let height = (rest[1] * scale).ceil() as u32;
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let rgba = paint.color;
+    let run = TextRun {
+        len: key.text.len(),
+        font: key.font.clone(),
+        color: rgba.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let font_size = px(paint.size);
+    let text_system = window.text_system().clone();
+    let line = text_system.shape_line(key.text.clone(), font_size, &[run], None);
+
+    // Placed as `ShapedLine::paint` places it: the line box centred in the item, the baseline
+    // centred in the line box.
+    let spare = rest[0] - f32::from(line.width);
+    let x = match paint.align {
+        Align::Left => 0.,
+        Align::Center => spare / 2.,
+        Align::Right => spare,
+    };
+    let line_height = paint.size * 1.25;
+    let top = (rest[1] - line_height) / 2.;
+    let ascent = f32::from(line.ascent);
+    let descent = f32::from(line.descent);
+    let baseline = top + (line_height - ascent - descent) / 2. + ascent;
+
+    let ink = [rgba.b, rgba.g, rgba.r, rgba.a];
+    let mut pixels = image::RgbaImage::new(width, height);
+
+    for shaped in &line.runs {
+        for glyph in &shaped.glyphs {
+            let Ok(Some((bounds, bytes))) = text_system.glyph_bitmap(
+                shaped.font_id,
+                glyph.id,
+                font_size,
+                scale,
+                glyph.is_emoji,
+            ) else {
+                continue;
+            };
+
+            let left =
+                ((x + f32::from(glyph.position.x)) * scale).floor() as i32 + bounds.origin.x.0;
+            let up = ((baseline + f32::from(glyph.position.y)) * scale).floor() as i32
+                + bounds.origin.y.0;
+            let [w, h] = [bounds.size.width.0, bounds.size.height.0];
+
+            for row in 0..h {
+                for col in 0..w {
+                    let (px_x, px_y) = (left + col, up + row);
+                    if px_x < 0 || px_y < 0 || px_x >= width as i32 || px_y >= height as i32 {
+                        continue;
+                    }
+
+                    let at = (row * w + col) as usize;
+                    let source = match glyph.is_emoji {
+                        true => match bytes.get(at * 4..at * 4 + 4) {
+                            Some(bgra) => {
+                                [bgra[0], bgra[1], bgra[2], bgra[3]].map(|c| f32::from(c) / 255.)
+                            }
+                            None => continue,
+                        },
+                        false => match bytes.get(at) {
+                            Some(&cover) => {
+                                [ink[0], ink[1], ink[2], ink[3] * f32::from(cover) / 255.]
+                            }
+                            None => continue,
+                        },
+                    };
+                    over(pixels.get_pixel_mut(px_x as u32, px_y as u32), source);
+                }
+            }
+        }
+    }
+
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+}
+
+/// `source`, BGRA from 0 to 1 with straight alpha, laid over a pixel of the same order.
+fn over(pixel: &mut image::Rgba<u8>, source: [f32; 4]) {
+    let sa = source[3];
+    if sa <= 0. {
+        return;
+    }
+
+    let da = f32::from(pixel[3]) / 255.;
+    let out_a = sa + da * (1. - sa);
+    for channel in 0..3 {
+        let dc = f32::from(pixel[channel]) / 255.;
+        let out = (source[channel] * sa + dc * da * (1. - sa)) / out_a;
+        pixel[channel] = (out * 255.).round() as u8;
+    }
+    pixel[3] = (out_a * 255.).round() as u8;
 }
 
 #[cfg(test)]
@@ -299,6 +517,36 @@ mod tests {
             (CanvasField::Artist, artist.to_string()),
             (CanvasField::Title, title.to_string()),
         ]
+    }
+
+    #[test]
+    fn text_is_drawn_finer_in_steps_of_two_as_it_grows() {
+        let quad = |w: f32, h: f32| [[0., 0.], [w, 0.], [w, h], [0., h]];
+
+        assert_eq!(detail(&quad(100., 20.), [100., 20.]), 1.);
+        assert_eq!(
+            detail(&quad(50., 10.), [100., 20.]),
+            1.,
+            "far text samples down"
+        );
+        assert_eq!(detail(&quad(150., 20.), [100., 20.]), 2.);
+        assert_eq!(detail(&quad(100., 70.), [100., 20.]), 4.);
+        assert_eq!(detail(&quad(1000., 20.), [100., 20.]), 4.);
+    }
+
+    #[test]
+    fn a_glyph_lays_over_what_is_under_it() {
+        let mut clear = image::Rgba([0, 0, 0, 0]);
+        over(&mut clear, [1., 0., 0., 0.5]);
+        assert_eq!(clear.0, [255, 0, 0, 128]);
+
+        let mut solid = image::Rgba([0, 0, 255, 255]);
+        over(&mut solid, [1., 0., 0., 0.5]);
+        assert_eq!(solid.0, [128, 0, 128, 255]);
+
+        let mut kept = image::Rgba([10, 20, 30, 40]);
+        over(&mut kept, [1., 1., 1., 0.]);
+        assert_eq!(kept.0, [10, 20, 30, 40]);
     }
 
     #[test]

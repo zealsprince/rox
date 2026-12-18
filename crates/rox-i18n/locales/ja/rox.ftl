@@ -5864,11 +5864,9 @@ addons-sandboxed-only = サンドボックス内のみ
 addons-compatible = このコンピューターで動くもの
 addons-sort = 並べ替え
 addons-sort-name = 名前
-addons-sort-downloads = ダウンロード数の多い順
-addons-sort-stars = スターの多い順
 addons-filters = フィルター
 addons-hide-local = このコンピューターにだけあるものを隠す
-addons-view-filtered = { $sort }、フィルター変更あり
+addons-view-filtered = { $sort }、フィルター適用中
 addons-filtered = フィルターに合うものがありません
 addons-hidden = { $count ->
    *[other] フィルターで { $count } 件を隠しています

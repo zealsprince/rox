@@ -8,8 +8,8 @@ use std::time::Duration;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
     Focusable as _, Global, KeyDownEvent, ObjectFit, Pixels, RenderImage, Rgba, ScrollHandle,
-    ScrollWheelEvent, SharedString, Subscription, WeakEntity, Window, canvas, div, img, prelude::*,
-    px, relative, size, svg,
+    ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div, img,
+    prelude::*, px, relative, size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -66,11 +66,46 @@ const SHAPE_WAITING: f32 = 16. / 9.;
 const SHAPE_WIDE: f32 = 1.2;
 const STRIP_H: f32 = 88.;
 
-const COZY_PICTURE: (f32, f32) = (96., 72.);
+/// A cozy row's picture is as tall as its three lines.
+const COZY_PICTURE: (f32, f32) = (88., 66.);
 
 /// The first picture's height, as a share of the pane's, so the row and the header under it
-/// stay in view.
+/// stay in view. Beside the words it has the pane's height to itself.
 const LEAD_TALLEST: f32 = 0.45;
+const LEAD_TALLEST_BESIDE: f32 = 0.6;
+const STRIP_TALLEST: f32 = 0.22;
+
+/// From this width the pictures sit beside the words, so a wide window isn't half empty.
+const BESIDE_FROM: f32 = 800.;
+const WORDS_W: (f32, f32) = (340., 520.);
+const WORDS_SHARE: f32 = 0.38;
+const BESIDE_GAP: f32 = 16.;
+
+/// The widths of the pictures and of the words where the pane has room for both side by side.
+fn beside(room_w: f32) -> Option<(f32, f32)> {
+    if room_w < BESIDE_FROM {
+        return None;
+    }
+
+    let words = (room_w * WORDS_SHARE).clamp(WORDS_W.0, WORDS_W.1).floor();
+    let pictures = room_w - 2. * f32::from(tokens::SPACE_MD) - BESIDE_GAP - words;
+
+    Some((pictures.floor(), words))
+}
+
+/// The height of a row of pictures with these shapes, and whether it has to scroll. A row
+/// that fits is grown to fill the width, so two or three pictures don't leave it half empty.
+fn strip_height(shapes: &[f32], across: f32, tallest: f32) -> (f32, bool) {
+    let gaps = f32::from(tokens::SPACE_SM) * shapes.len().saturating_sub(1) as f32;
+    let natural: f32 = shapes.iter().map(|shape| STRIP_H * shape).sum();
+    if natural <= 0. || natural + gaps > across {
+        return (STRIP_H, true);
+    }
+
+    let filled = STRIP_H * (across - gaps) / natural;
+
+    (filled.min(tallest.max(STRIP_H)).floor(), false)
+}
 
 const CONFIRM_W: f32 = 320.;
 
@@ -724,8 +759,8 @@ impl Sort {
     fn label(self) -> SharedString {
         match self {
             Sort::Name => rox_i18n::t!("addons-sort-name"),
-            Sort::Downloads => rox_i18n::t!("addons-sort-downloads"),
-            Sort::Stars => rox_i18n::t!("addons-sort-stars"),
+            Sort::Downloads => rox_i18n::t!("addons-downloads"),
+            Sort::Stars => rox_i18n::t!("addons-stars"),
         }
     }
 
@@ -735,6 +770,27 @@ impl Sort {
             Sort::Downloads => entry.downloads,
             Sort::Stars => entry.stars,
         }
+    }
+
+    /// The way a sort runs when it's picked: names from A, counts from the most.
+    fn descends_first(self) -> bool {
+        self != Sort::Name
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Sort::Name => "name",
+            Sort::Downloads => "downloads",
+            Sort::Stars => "stars",
+        }
+    }
+
+    /// A spelling this build doesn't know orders by name.
+    fn from_stored(stored: &str) -> Sort {
+        Sort::ALL
+            .into_iter()
+            .find(|sort| sort.stored() == stored)
+            .unwrap_or_default()
     }
 }
 
@@ -747,25 +803,45 @@ struct Shows {
     /// Packages on this computer that the index doesn't list.
     only_here: bool,
     sort: Sort,
+    descending: bool,
 }
 
+/// No filter is on until the user picks one.
 impl Default for Shows {
     fn default() -> Self {
         Shows {
-            unsandboxed: false,
-            other_systems: false,
+            unsandboxed: true,
+            other_systems: true,
             only_here: true,
             sort: Sort::Name,
+            descending: false,
         }
     }
 }
 
 impl Shows {
-    fn filters_moved(self) -> bool {
+    fn saved(settings: &Settings) -> Shows {
         Shows {
-            sort: Sort::Name,
-            ..self
-        } != Shows::default()
+            unsandboxed: !settings.addons_sandboxed_only,
+            other_systems: !settings.addons_runs_here_only,
+            only_here: !settings.addons_hide_local,
+            sort: Sort::from_stored(&settings.addons_sort),
+            descending: settings.addons_descending,
+        }
+    }
+
+    fn save(self) {
+        Settings::update(move |s| {
+            s.addons_sandboxed_only = !self.unsandboxed;
+            s.addons_runs_here_only = !self.other_systems;
+            s.addons_hide_local = !self.only_here;
+            s.addons_sort = self.sort.stored().into();
+            s.addons_descending = self.descending;
+        });
+    }
+
+    fn filtered(self) -> bool {
+        !(self.unsandboxed && self.other_systems && self.only_here)
     }
 }
 
@@ -796,19 +872,38 @@ fn view(listing: &Listing, tab: Tab, query: &str, shows: Shows, selected: Option
         hits.push((unbuilt, loose, ix));
     }
 
-    // The index groups its entries by kind, which would put one kind first here. A count
-    // ranks on its own, and what has none goes last.
-    hits.sort_by_cached_key(|(unbuilt, loose, ix)| {
-        let entry = &listing.entries[*ix];
-        let name = || entry.name.to_lowercase();
+    let names: Vec<String> = listing
+        .entries
+        .iter()
+        .map(|entry| entry.name.to_lowercase())
+        .collect();
+    let turn = |order: std::cmp::Ordering| match shows.descending {
+        true => order.reverse(),
+        false => order,
+    };
+
+    hits.sort_by(|a, b| {
+        let by_name = names[a.2].cmp(&names[b.2]);
 
         match shows.sort {
-            Sort::Name => ((*unbuilt, *loose), false, 0, (tab == Tab::All).then(name)),
+            // The index groups its entries by kind, which would put one kind first under
+            // All. What a filter let through stays after the rest either way round.
+            Sort::Name => {
+                let rank = match tab {
+                    Tab::All => by_name,
+                    _ => a.2.cmp(&b.2),
+                };
+                (a.0, a.1).cmp(&(b.0, b.1)).then(turn(rank))
+            }
 
+            // A count ranks on its own, and what has none goes last either way round.
             sort => {
-                let count = sort.count(entry);
-                let most = u64::MAX - count.unwrap_or(0);
-                ((false, false), count.is_none(), most, Some(name()))
+                let count = |hit: &(bool, bool, usize)| sort.count(&listing.entries[hit.2]);
+                let (one, other) = (count(a), count(b));
+
+                (one.is_none().cmp(&other.is_none()))
+                    .then(turn(one.cmp(&other)))
+                    .then(by_name)
             }
         }
     });
@@ -1041,7 +1136,7 @@ impl AddonsWindow {
             query: String::new(),
             shown: Vec::new(),
             matched: 0,
-            shows: Shows::default(),
+            shows: Shows::saved(&Settings::load()),
             hidden: 0,
             compact: Settings::load().addons_compact,
             selected: None,
@@ -1769,7 +1864,7 @@ impl AddonsWindow {
         let filtered = self.tab.filtered();
         let sandboxes = !self.listing.as_ref().is_some_and(never_sandboxes);
 
-        let label = match filtered && shows.filters_moved() {
+        let label = match filtered && shows.filtered() {
             true => rox_i18n::t!(
                 "addons-view-filtered",
                 sort = shows.sort.label().to_string()
@@ -1781,12 +1876,28 @@ impl AddonsWindow {
             move |mut menu, _, _| {
                 menu = menu.label(rox_i18n::t!("addons-sort"));
                 for sort in Sort::ALL {
-                    let change = move |shows: &mut Shows| shows.sort = sort;
+                    let change = move |shows: &mut Shows| {
+                        shows.sort = sort;
+                        shows.descending = sort.descends_first();
+                    };
                     menu = menu.item(pick(
                         &this,
                         sort.label(),
                         shows.sort == sort,
                         Box::new(change),
+                    ));
+                }
+
+                menu = menu.separator();
+                for (label, descending) in [
+                    (rox_i18n::t!("order-ascending"), false),
+                    (rox_i18n::t!("order-descending"), true),
+                ] {
+                    menu = menu.item(pick(
+                        &this,
+                        label,
+                        shows.descending == descending,
+                        Box::new(move |shows| shows.descending = descending),
                     ));
                 }
 
@@ -2012,11 +2123,12 @@ impl AddonsWindow {
             .text_xs()
             .child(SharedString::from(entry.summary.clone()));
         let standing = if listing.updates.contains(&entry.key) {
-            Some(update_mark())
+            Some(update_mark().into_any_element())
         } else if listing.installed.contains(&entry.key) {
-            Some(installed_mark())
+            Some(installed_mark(ix, rox_i18n::t!("addons-installed")).into_any_element())
         } else if entry.local.is_some() {
-            Some(from_file_mark())
+            let said = rox_i18n::t!("addons-installed-from-file");
+            Some(installed_mark(ix, said).into_any_element())
         } else {
             None
         };
@@ -2099,21 +2211,27 @@ impl AddonsWindow {
             })
             .child(picture.w(px(COZY_PICTURE.0)).h(px(COZY_PICTURE.1)))
             .child(
+                // The picture's height, with the name at its top edge and the marks at its
+                // bottom one.
                 words
-                    .gap(px(3.))
-                    .child(line().child(name.flex_1()))
-                    .child(line().child(summary.text_color(palette::text_muted())))
-                    .child(line().child(author).children(standing))
+                    .h(px(COZY_PICTURE.1))
+                    .justify_between()
                     .child(
                         line()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .gap(tokens::SPACE_SM)
-                                    .children(counts.into_iter().flatten()),
-                            )
-                            .children(marks),
+                            .child(name.flex_1())
+                            .children(counts.into_iter().flatten()),
+                    )
+                    .child(line().child(summary.text_color(palette::text_muted())))
+                    .child(
+                        line().child(author).child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .children(standing)
+                                .children(marks),
+                        ),
                     ),
             )
             .into_any_element()
@@ -2187,23 +2305,35 @@ impl AddonsWindow {
                 .collect(),
         };
 
-        let mut page = div()
+        // The pictures sit beside the words where the pane is wide enough for both.
+        let padding = 2. * f32::from(tokens::SPACE_MD);
+        let columns = self.room.and_then(|(room_w, _)| beside(room_w));
+        let pictures = self.room.and_then(|(room_w, room_h)| {
+            let (across, tallest) = match columns {
+                Some((across, _)) => (across, room_h * LEAD_TALLEST_BESIDE),
+                None => (room_w - padding, room_h * LEAD_TALLEST),
+            };
+            let strip = room_h * STRIP_TALLEST;
+
+            self.banner(&previews, entry, cx.entity_id(), (across, tallest, strip))
+        });
+
+        let mut words = div()
             .flex()
             .flex_col()
             .gap(tokens::SPACE_SM)
-            .p(tokens::SPACE_MD)
-            .children(self.banner(&previews, entry, cx.entity_id()))
+            .min_w_0()
             .child(self.header(entry, cx))
             .children(self.standing(entry, cx))
             .child(stats(entry, detail));
 
         let listing = self.listing.as_ref();
         if let Some(moved) = listing.and_then(|listing| moved(entry, listing)) {
-            page = page.child(moved_block(moved));
+            words = words.child(moved_block(moved));
         }
 
         if !entry.summary.is_empty() && entry.local.is_none() {
-            page = page.child(
+            words = words.child(
                 div()
                     .text_sm()
                     .text_color(palette::text())
@@ -2211,14 +2341,14 @@ impl AddonsWindow {
             );
         }
 
-        page = match card {
-            Some(Card::Ready(detail)) if !detail.description.is_empty() => page.child(
+        words = match card {
+            Some(Card::Ready(detail)) if !detail.description.is_empty() => words.child(
                 div()
                     .text_sm()
                     .text_color(palette::text_muted())
                     .child(SharedString::from(detail.description.clone())),
             ),
-            Some(Card::Loading) => page.child(
+            Some(Card::Loading) => words.child(
                 div()
                     .flex()
                     .items_center()
@@ -2228,20 +2358,20 @@ impl AddonsWindow {
                     .child(Spinner::new())
                     .child(rox_i18n::t!("addons-record-loading")),
             ),
-            Some(Card::Failed(line)) => page.child(
+            Some(Card::Failed(line)) => words.child(
                 div()
                     .text_xs()
                     .text_color(palette::tone_bad())
                     .child(line.clone()),
             ),
-            _ => page,
+            _ => words,
         };
 
-        page = page.children(listing.and_then(|listing| runs_block(entry, listing)));
-        page = page.child(self.facts(entry, detail, cx));
+        words = words.children(listing.and_then(|listing| runs_block(entry, listing)));
+        words = words.child(self.facts(entry, detail, cx));
 
         if let Some(detail) = detail.filter(|detail| !detail.notes.is_empty()) {
-            page = page
+            words = words
                 .child(
                     div()
                         .pt(tokens::SPACE_SM)
@@ -2257,11 +2387,27 @@ impl AddonsWindow {
                 );
         }
 
-        // A width in pixels where the pane is measured: under `max_w` a paragraph was laid out
-        // for the pane's width and drawn at the cap, a line taller than its box.
-        let page = match self.room {
-            Some((room_w, _)) => page.w(px(room_w.min(f32::from(PAGE_MAX_W)))),
-            None => page.w_full().max_w(PAGE_MAX_W),
+        // Widths are in pixels where the pane is measured: under `max_w` a paragraph was laid
+        // out for the pane's width and drawn at the cap, a line taller than its box. Words
+        // with no pictures keep to a width that reads.
+        let page = div().p(tokens::SPACE_MD);
+        let page = match (pictures, columns, self.room) {
+            (Some(pictures), Some((across, beside)), _) => page
+                .flex()
+                .items_start()
+                .gap(px(BESIDE_GAP))
+                .child(pictures.flex_none().w(px(across)))
+                .child(words.flex_none().w(px(beside))),
+            (pictures, _, room) => {
+                let page = page.flex().flex_col().gap(tokens::SPACE_SM);
+                let page = match (room, pictures.is_some()) {
+                    (Some((room_w, _)), true) => page.w(px(room_w)),
+                    (Some((room_w, _)), false) => page.w(px(room_w.min(f32::from(PAGE_MAX_W)))),
+                    (None, _) => page.w_full().max_w(PAGE_MAX_W),
+                };
+
+                page.children(pictures).child(words)
+            }
         };
         let mut scrolled = div()
             .id("addons-detail")
@@ -2301,8 +2447,15 @@ impl AddonsWindow {
         .inset_0()
     }
 
-    /// The first picture across the width, and the rest in one row that scrolls sideways.
-    fn banner(&self, previews: &[Preview], entry: &Entry, view: EntityId) -> Option<Div> {
+    /// A package's pictures in `across` pixels: one fills the width, two share it, and from
+    /// three the first leads a row of the rest. `tallest` bounds the first and `strip` the row.
+    fn banner(
+        &self,
+        previews: &[Preview],
+        entry: &Entry,
+        view: EntityId,
+        (across, tallest, strip): (f32, f32, f32),
+    ) -> Option<Div> {
         let set = match &entry.local {
             Some(local) => local.pictures.clone()?,
             None => crate::previews::Set::of_addons(&entry.name, previews)?,
@@ -2324,7 +2477,6 @@ impl AddonsWindow {
 
             div()
                 .id(("addons-preview", index))
-                .flex_none()
                 .cursor_pointer()
                 .child(
                     self.picture(Some(&key(index)), entry.kind, ObjectFit::Cover)
@@ -2332,58 +2484,74 @@ impl AddonsWindow {
                 )
                 .on_click(move |_, _, cx| crate::previews::open(set.clone(), index, cx))
         };
+        let gap = f32::from(tokens::SPACE_SM);
+        let banner = div().flex().flex_col().gap(tokens::SPACE_SM);
 
-        // The height is in pixels from the measured pane. One from `aspect_ratio` in this
-        // scrolled page drew no picture at some window sizes. A pane too short for the
+        // Heights are in pixels from the measured pane. One from `aspect_ratio` in this
+        // scrolled page drew no picture at some window sizes. A pane too short for a
         // picture's shape crops it.
-        let (room_w, room_h) = self.room?;
         let shape = shapes[0].max(SHAPE_WIDE);
-        let across = room_w.min(f32::from(PAGE_MAX_W)) - 2. * f32::from(tokens::SPACE_MD);
-        let tall = (across / shape).min(room_h * LEAD_TALLEST).max(0.).floor();
-        let lead = shot(0).w_full().h(px(tall));
+        let tall = |across: f32| (across / shape).min(tallest).max(0.).floor();
 
-        let strip = (order.len() > 1).then(|| {
-            let sideways = self.strip.clone();
-            let mut strip = div()
-                .id("addons-previews")
-                .w_full()
+        // Two pictures share the width. One under the other as a lone thumbnail read as a
+        // mistake.
+        if order.len() == 2 {
+            let tall = tall((across - gap) / 2.);
+            let pair = div()
                 .flex()
                 .gap(tokens::SPACE_SM)
-                .overflow_x_scroll()
-                .track_scroll(&self.strip)
-                .on_scroll_wheel(move |event: &ScrollWheelEvent, _, cx| {
-                    if !event.modifiers.shift {
-                        return;
-                    }
+                .children((0..2).map(|n| shot(n).flex_1().min_w_0().h(px(tall))));
 
-                    let delta = event.delta.pixel_delta(px(20.));
-                    let by = if delta.x == px(0.) { delta.y } else { delta.x };
-                    let mut offset = sideways.offset();
-                    offset.x = (offset.x + by).clamp(-sideways.max_offset().width, px(0.));
-                    sideways.set_offset(offset);
+            return Some(banner.child(pair));
+        }
 
-                    cx.stop_propagation();
-                    cx.notify(view);
-                })
-                .children(
-                    (1..order.len())
-                        .map(|n| shot(n).h(px(STRIP_H)).w(px((STRIP_H * shapes[n]).round()))),
-                );
+        let lead = shot(0).w_full().h(px(tall(across)));
+        if order.len() == 1 {
+            return Some(banner.child(lead));
+        }
 
-            // A wheel moves the page and Shift with it moves this row, as on a source's shelf.
-            // Left to gpui, each of the two takes the other's axis and both move at once.
-            strip.style().restrict_scroll_to_axis = Some(true);
-            strip
+        let (strip_h, scrolls) = strip_height(&shapes[1..], across, strip);
+        let cells = (1..order.len()).map(|n| {
+            let wide = px((STRIP_H * shapes[n]).round());
+            let cell = shot(n).h(px(strip_h));
+
+            match scrolls {
+                true => cell.flex_none().w(wide),
+                false => cell.flex_grow().flex_shrink().flex_basis(wide).min_w_0(),
+            }
         });
+        let row = div().w_full().flex().gap(tokens::SPACE_SM).children(cells);
+        if !scrolls {
+            return Some(banner.child(lead).child(row));
+        }
 
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(tokens::SPACE_SM)
-                .child(lead)
-                .children(strip),
-        )
+        // A wheel over the row moves it sideways, and moves the page once the row is at its
+        // end. Left to gpui, the row and the page each take the other's axis and both move.
+        let sideways = self.strip.clone();
+        let mut row = row
+            .id("addons-previews")
+            .overflow_x_scroll()
+            .track_scroll(&self.strip)
+            .on_scroll_wheel(move |event: &ScrollWheelEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(20.));
+                if delta.x != px(0.) {
+                    return;
+                }
+
+                let was = sideways.offset();
+                let reach = sideways.max_offset().width;
+                let x = (was.x + delta.y).clamp(-reach, px(0.));
+                if x == was.x {
+                    return;
+                }
+
+                sideways.set_offset(gpui::point(x, was.y));
+                cx.stop_propagation();
+                cx.notify(view);
+            });
+        row.style().restrict_scroll_to_axis = Some(true);
+
+        Some(banner.child(lead).child(row))
     }
 
     fn header(&self, entry: &Entry, cx: &mut Context<Self>) -> Div {
@@ -2467,7 +2635,8 @@ impl AddonsWindow {
         }
 
         if installed && !update {
-            return installed_mark().into_any_element();
+            let said = rox_i18n::t!("addons-installed");
+            return row_mark(icons::CHECK, said).into_any_element();
         }
 
         // Nothing here installs it: its Settings page is where it's switched on or removed.
@@ -2964,12 +3133,14 @@ fn row_mark(icon: &'static str, label: SharedString) -> Div {
         .child(label)
 }
 
-fn installed_mark() -> Div {
-    row_mark(icons::CHECK, rox_i18n::t!("addons-installed"))
-}
-
-fn from_file_mark() -> Div {
-    row_mark(icons::CHECK, rox_i18n::t!("addons-installed-from-file"))
+/// A check that says on hover how the package got here.
+fn installed_mark(ix: usize, said: SharedString) -> Stateful<Div> {
+    icon_mark(
+        ("addons-installed", ix),
+        icons::CHECK,
+        palette::accent(),
+        move |window, cx| Tooltip::new(said.clone()).build(window, cx),
+    )
 }
 
 fn update_mark() -> Div {
@@ -2995,6 +3166,7 @@ fn pick(
         .on_click(move |_, _, cx| {
             this.update(cx, |this, cx| {
                 change(&mut this.shows);
+                this.shows.save();
                 this.refilter(cx);
             })
             .ok();

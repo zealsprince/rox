@@ -6152,11 +6152,9 @@ addons-sandboxed-only = Только в песочнице
 addons-compatible = Работает на этом компьютере
 addons-sort = Сортировка
 addons-sort-name = Название
-addons-sort-downloads = Больше всего загрузок
-addons-sort-stars = Больше всего звёзд
 addons-filters = Фильтры
 addons-hide-local = Скрыть то, что есть только на этом компьютере
-addons-view-filtered = { $sort }, фильтры изменены
+addons-view-filtered = { $sort }, с фильтром
 addons-filtered = Здесь ничего не проходит фильтры
 addons-hidden = { $count ->
     [one] Фильтры скрывают { $count } пакет

@@ -134,19 +134,19 @@ package's own manifest once it's installed, is what's true, and only its Switch 
 approves. The card in Add-ons says so once, under its banner: "Its own card says
 what it gets on this computer before you switch it on."
 
-An entry that runs code is held back on its tab when its tier isn't sandboxed, when it's
-`Unknown`, or when this system can't sandbox at all (`support`), since there everything
-runs with the user's permissions (`loose`, `rox/src/addons_window.rs`). Workspaces and
-the Updates tab hold nothing back.
+With the Sandboxed only filter on, an entry that runs code is held back on its tab when its
+tier isn't sandboxed, when it's `Unknown`, or when this system can't sandbox at all
+(`support`), since there everything runs with the user's permissions (`loose`,
+`rox/src/addons_window.rs`). Workspaces and the Updates tab hold nothing back.
 
-On a system rox has no sandbox for, that rule would hold back every renderer and plugin
+On a system rox has no sandbox for, that filter would hold back every renderer and plugin
 there is. The view menu has no Sandboxed only there and lists them all
 (`never_sandboxes`). Each row keeps its tier's icon, and the enable card says what the
 package can reach before anything runs.
 
 | Where | What it does |
 |---|---|
-| All, Renderers, Plugins | What is sandboxed and runs on this computer, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. The view menu beside the tabs holds three filters as checked items: Sandboxed only and Runs on this computer, on at every open, and Hide what's only on this computer, off (`Shows`). Under the Name sort, what the first two let through when they're off lists after the rest. A line under the list counts the matches the filters hide |
+| All, Renderers, Plugins | Everything of that kind, and every workspace in All. All is the tab the window opens on. It sorts by name, and its rows name their kind. The view menu beside the tabs holds three filters as checked items: Sandboxed only, Runs on this computer, and Hide what's only on this computer. None is on until the user picks it (`Shows`). Under the Name sort, what isn't sandboxed or doesn't run here lists after the rest. A line under the list counts the matches the filters hide |
 | A link or Find in Add-ons | The entry it names lists and opens whatever the filters say, with its tier on the card |
 | The Add-ons Needs row | Names the tier beside Install when the need isn't sandboxed |
 | Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |
@@ -169,21 +169,28 @@ row has a red mark and its Install is off, both naming the platforms it runs on.
 The install refuses it too (`builds_here`, `rox/src/addons.rs`), so a script gets the same
 answer as the window.
 
-A row is a card with a picture and four lines: the name, the summary, the author beside
-the row's standing (installed, an update, or installed from a file), then the download and
-star counts beside the marks. A count the index leaves out isn't shown. The button next to
-the search switches to compact, two lines with no card and no counts (`addons_compact` in
-`settings.json`).
+A row is a card with a picture and three lines as tall as the picture: the name beside the
+download and star counts, the summary, then the author beside the marks. A count the index
+leaves out isn't shown. Installed, and installed from a file, are a check among the marks
+that says which on hover. An update keeps its words. The button next to the search switches
+to compact, two lines with no card and no counts (`addons_compact` in `settings.json`).
 
 ### Order
 
 The view menu's Sort items order every tab, and the menu's button names the one picked,
-adding "filters changed" when a filter is off its default. Name orders by name under All
-and by the index's own order elsewhere, with what a filter let through after the rest. Most downloaded and Most stars put the highest count first, ties by
-name, and what has no count after everything that has one. A count ranks on its own there:
-what doesn't build here or isn't sandboxed sits where its count puts it, with its mark. An
-entry from this computer has no counts, so it lists after the index's. The sort and the
-filters are kept while the window is open and start over at every open. The marks are icons that say themselves on hover. The tier's has the first lines of the enable card and
+adding "filtered" when a filter is on. Name orders by name under All and by the index's own
+order elsewhere, with what isn't sandboxed or doesn't run here after the rest. Downloads
+and Stars rank by the count, ties by name. A count ranks on its own there: what doesn't
+build here or isn't sandboxed sits where its count puts it, with its mark.
+
+Ascending and Descending under the sorts turn the order round. Picking a sort sets the way
+it usually runs: names from A, counts from the most. What has no count lists after
+everything that has one either way round, so an entry from this computer lists after the
+index's.
+
+The sort, its direction and the filters are saved in `settings.json` (`addons_sort`,
+`addons_descending`, `addons_sandboxed_only`, `addons_runs_here_only`,
+`addons_hide_local`), so the window opens as it was left. The marks are icons that say themselves on hover. The tier's has the first lines of the enable card and
 what the entry asks for. A mark shows for each system in `platforms`, once whatever its
 processors, and the details name each platform. An entry without the field shows none.
 
@@ -235,19 +242,30 @@ and the folders (`relist`). A package that left takes the selection with it.
 
 ## The details' pictures
 
-The first picture is drawn across the page and the rest in one row under it that scrolls
-sideways. The first is as wide as the page. Its height is in pixels from the pane, measured
-the frame before: the height its own shape gives at that width (a shape narrower than 1.2:1
-counts as 1.2:1), and no more than 45% of the pane, so the row and the header stay in view
-at the smallest window. A pane too short for the shape crops the picture.
+How the pictures are laid out depends on how many there are (`banner`):
 
-The page is at most 720 pixels wide (`PAGE_MAX_W`) and takes that width in pixels once the
-pane is measured. Under a `max_w` alone, a paragraph was laid out for the pane's width and
-drawn at the cap, which left it one line taller than its box and over the block below.
+| Pictures | Layout |
+|---|---|
+| One | Across the width |
+| Two | Side by side, sharing the width |
+| Three or more | The first across the width, the rest in one row under it |
 
-A wheel over the row moves the page. A sideways wheel, or Shift with the wheel, moves the
-row. Both scrollers are held to their own axis, because gpui otherwise gives each the
-other's axis and the two move at once.
+The row grows to fill the width when its pictures fit, and keeps to 88 pixels and scrolls
+sideways when they don't (`strip_height`). A wheel over a row that scrolls moves it
+sideways, and moves the page once the row is at its end. The row and the page are each
+held to their own axis, because gpui otherwise gives each the other's axis and the two
+move at once.
+
+Heights are in pixels from the pane, measured the frame before. The first picture takes the
+height its own shape gives at its width (a shape narrower than 1.2:1 counts as 1.2:1), up
+to a share of the pane's height, and a pane too short for the shape crops it.
+
+From 800 pixels of pane the pictures sit beside the words (`beside`): the words take 38% of
+the width, between 340 and 520 pixels, and the pictures the rest. Narrower than that the
+pictures are above the words, both across the pane. A package with no pictures keeps its
+words to 720 pixels (`PAGE_MAX_W`). Widths are set in pixels once the pane is measured.
+Under a `max_w` alone, a paragraph was laid out for the pane's width and drawn at the cap,
+which left it one line taller than its box and over the block below.
 
 These list with no index at all. When the window has no saved index and the fetch fails,
 what's on this computer still lists, and the line under the tabs says "Couldn't reach

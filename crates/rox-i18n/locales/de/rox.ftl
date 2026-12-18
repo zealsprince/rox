@@ -6060,11 +6060,9 @@ addons-sandboxed-only = Nur in der Sandbox
 addons-compatible = Läuft auf diesem Computer
 addons-sort = Sortieren
 addons-sort-name = Name
-addons-sort-downloads = Meiste Downloads
-addons-sort-stars = Meiste Sterne
 addons-filters = Filter
 addons-hide-local = Ausblenden, was nur auf diesem Computer ist
-addons-view-filtered = { $sort }, Filter geändert
+addons-view-filtered = { $sort }, gefiltert
 addons-filtered = Nichts hier kommt durch die Filter
 addons-hidden = { $count ->
     [one] Die Filter blenden eines aus

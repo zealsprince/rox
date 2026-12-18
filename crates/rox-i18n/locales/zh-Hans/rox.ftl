@@ -5863,11 +5863,9 @@ addons-sandboxed-only = 仅限沙盒内
 addons-compatible = 可在这台电脑上运行
 addons-sort = 排序
 addons-sort-name = 名称
-addons-sort-downloads = 下载最多
-addons-sort-stars = 星标最多
 addons-filters = 筛选
 addons-hide-local = 隐藏只在这台电脑上的
-addons-view-filtered = { $sort }，筛选已更改
+addons-view-filtered = { $sort }、已筛选
 addons-filtered = 这里没有符合筛选条件的内容
 addons-hidden = { $count ->
    *[other] 筛选隐藏了 { $count } 个

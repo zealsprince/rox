@@ -54,7 +54,7 @@ pub(super) fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
 }
 
 /// A row's marks are icons alone, and each says itself on hover.
-fn icon_mark(
+pub(super) fn icon_mark(
     id: (&'static str, usize),
     icon: &'static str,
     color: Rgba,

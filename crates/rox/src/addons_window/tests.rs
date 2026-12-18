@@ -325,11 +325,21 @@ fn listed(fields: &[(&str, &str, serde_json::Value)]) -> Listing {
     }
 }
 
+/// Sandboxed only and Runs on this computer, both on.
+const FILTERED: Shows = Shows {
+    unsandboxed: false,
+    other_systems: false,
+    only_here: true,
+    sort: Sort::Name,
+    descending: false,
+};
+
 const UNSANDBOXED: Shows = Shows {
     unsandboxed: true,
     other_systems: false,
     only_here: true,
     sort: Sort::Name,
+    descending: false,
 };
 
 const EVERYTHING: Shows = Shows {
@@ -337,6 +347,7 @@ const EVERYTHING: Shows = Shows {
     other_systems: true,
     only_here: true,
     sort: Sort::Name,
+    descending: false,
 };
 
 fn ids(listing: &Listing, view: &View) -> Vec<String> {
@@ -371,7 +382,7 @@ fn mixed() -> Listing {
 fn the_default_view_lists_what_is_sandboxed_and_runs_here() {
     let listing = mixed();
 
-    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    let shown = view(&listing, Tab::Plugins, "", FILTERED, None);
     assert_eq!(ids(&listing, &shown), vec!["tones", "radio"]);
     assert_eq!(shown.hidden, 3);
 
@@ -391,7 +402,7 @@ fn the_default_view_lists_what_is_sandboxed_and_runs_here() {
     );
     assert_eq!(all.hidden, 0);
 
-    let renderers = view(&listing, Tab::Renderers, "", Shows::default(), None);
+    let renderers = view(&listing, Tab::Renderers, "", FILTERED, None);
     assert!(renderers.hits.is_empty());
     assert_eq!(renderers.hidden, 1);
 }
@@ -403,7 +414,7 @@ fn all_lists_every_kind_by_name_behind_the_same_filters() {
         .entries
         .push(entry(&summary("Opal", "workspace", serde_json::json!({}))));
 
-    let shown = view(&listing, Tab::All, "", Shows::default(), None);
+    let shown = view(&listing, Tab::All, "", FILTERED, None);
     assert_eq!(ids(&listing, &shown), vec!["Opal", "radio", "tones"]);
     assert_eq!(shown.hidden, 4);
 
@@ -416,18 +427,18 @@ fn all_lists_every_kind_by_name_behind_the_same_filters() {
 fn a_search_counts_only_the_matches_the_filters_hide() {
     let listing = mixed();
 
-    let searched = view(&listing, Tab::Plugins, "loose", Shows::default(), None);
+    let searched = view(&listing, Tab::Plugins, "loose", FILTERED, None);
     assert!(searched.hits.is_empty());
     assert_eq!(searched.hidden, 1);
 
-    let missed = view(&listing, Tab::Plugins, "nothing", Shows::default(), None);
+    let missed = view(&listing, Tab::Plugins, "nothing", FILTERED, None);
     assert_eq!(missed.hidden, 0);
 }
 
 #[test]
 fn an_entry_asked_for_by_name_lists_whatever_the_filters_say() {
     let listing = mixed();
-    let asked = |key| view(&listing, Tab::Plugins, "", Shows::default(), Some(key));
+    let asked = |key| view(&listing, Tab::Plugins, "", FILTERED, Some(key));
 
     let unsandboxed = asked("plugin/loose");
     assert_eq!(ids(&listing, &unsandboxed), vec!["tones", "radio", "loose"]);
@@ -444,7 +455,7 @@ fn updates_hold_nothing_back() {
         .map(String::from)
         .into();
 
-    let updates = view(&listing, Tab::Updates, "", Shows::default(), None);
+    let updates = view(&listing, Tab::Updates, "", FILTERED, None);
     assert_eq!(ids(&listing, &updates), vec!["loose", "bars", "far"]);
     assert_eq!(updates.hidden, 0);
 }
@@ -454,7 +465,7 @@ fn a_system_rox_never_sandboxes_lists_what_runs_there() {
     let mut listing = mixed();
     listing.unavailable = Some(Unavailable::Platform);
 
-    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    let shown = view(&listing, Tab::Plugins, "", FILTERED, None);
     assert_eq!(
         ids(&listing, &shown),
         vec!["loose", "silent", "tones", "radio"]
@@ -467,7 +478,7 @@ fn without_the_kernels_sandbox_everything_that_runs_code_is_held_back() {
     let mut listing = mixed();
     listing.unavailable = Some(Unavailable::NoLandlock);
 
-    let shown = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    let shown = view(&listing, Tab::Plugins, "", FILTERED, None);
     assert!(shown.hits.is_empty());
     assert_eq!(shown.hidden, 5);
 
@@ -515,14 +526,8 @@ fn a_plugin_and_a_renderer_sharing_an_id_list_and_select_apart() {
     ]);
     listing.installed = ["renderer/aero".to_string()].into();
 
-    let plugins = view(
-        &listing,
-        Tab::Plugins,
-        "",
-        Shows::default(),
-        Some("renderer/aero"),
-    );
-    let renderers = view(&listing, Tab::Renderers, "", Shows::default(), None);
+    let plugins = view(&listing, Tab::Plugins, "", FILTERED, Some("renderer/aero"));
+    let renderers = view(&listing, Tab::Renderers, "", FILTERED, None);
     assert_eq!(plugins.hits, [0]);
     assert_eq!(renderers.hits, [1]);
     assert!(!selection_in_tab(
@@ -685,14 +690,14 @@ fn a_package_on_this_computer_lists_under_all_and_its_kind() {
     );
 
     for tab in [Tab::All, Tab::Renderers] {
-        let shown = view(&listing, tab, "", Shows::default(), None);
+        let shown = view(&listing, tab, "", FILTERED, None);
         assert!(ids(&listing, &shown).contains(&"ember".into()), "{tab:?}");
     }
-    let plugins = view(&listing, Tab::Plugins, "", Shows::default(), None);
+    let plugins = view(&listing, Tab::Plugins, "", FILTERED, None);
     assert!(plugins.hits.is_empty());
 
     for query in ["ember", "zealsprince", "glowing", "linux"] {
-        let found = view(&listing, Tab::All, query, Shows::default(), None);
+        let found = view(&listing, Tab::All, query, FILTERED, None);
         assert_eq!(ids(&listing, &found), vec!["ember"], "{query:?}");
     }
 }
@@ -740,7 +745,7 @@ fn packages_on_this_computer_list_with_no_index() {
     };
 
     assert!(!listing.catalogue);
-    let shown = view(&listing, Tab::All, "", Shows::default(), None);
+    let shown = view(&listing, Tab::All, "", FILTERED, None);
     assert_eq!(ids(&listing, &shown), vec!["ember"]);
 }
 
@@ -772,7 +777,7 @@ fn the_switches_hold_a_package_on_this_computer_to_what_its_manifest_says() {
         ..Listing::default()
     };
 
-    let shown = view(&listing, Tab::Renderers, "", Shows::default(), None);
+    let shown = view(&listing, Tab::Renderers, "", FILTERED, None);
     assert_eq!(ids(&listing, &shown), vec!["tight", "script"]);
     assert_eq!(shown.hidden, 2);
 
@@ -874,7 +879,11 @@ fn counted() -> Listing {
 }
 
 fn sorted(sort: Sort) -> Shows {
-    Shows { sort, ..EVERYTHING }
+    Shows {
+        sort,
+        descending: sort.descends_first(),
+        ..EVERYTHING
+    }
 }
 
 #[test]
@@ -926,24 +935,19 @@ fn hiding_what_is_only_here_counts_it_and_keeps_a_selected_one() {
 }
 
 #[test]
-fn the_menu_says_when_a_filter_is_off_its_default() {
-    assert!(!Shows::default().filters_moved());
-    assert!(EVERYTHING.filters_moved());
+fn the_menu_says_when_a_filter_is_on() {
+    assert!(!Shows::default().filtered());
+    assert!(!EVERYTHING.filtered());
+    assert!(FILTERED.filtered());
+    assert!(UNSANDBOXED.filtered());
     assert!(
         !Shows {
             sort: Sort::Downloads,
-            ..Shows::default()
+            descending: true,
+            ..EVERYTHING
         }
-        .filters_moved()
+        .filtered()
     );
-    assert!(
-        Shows {
-            only_here: false,
-            ..Shows::default()
-        }
-        .filters_moved()
-    );
-    assert!(UNSANDBOXED.filters_moved());
 }
 
 #[test]
@@ -964,4 +968,97 @@ fn a_package_on_this_computer_is_found_by_its_file_or_its_folder() {
     let bars = &paths["renderer/bars"];
     assert_eq!(bars.path, PathBuf::from("/data/renderers/bars.roxr"));
     assert!(bars.package);
+}
+
+#[test]
+fn the_view_menu_opens_as_it_was_saved() {
+    // Settings written before the menu existed open with no filter on.
+    assert_eq!(Shows::saved(&Settings::default()), Shows::default());
+
+    let mut saved = Settings::default();
+    saved.addons_sort = "stars".into();
+    saved.addons_descending = true;
+    saved.addons_sandboxed_only = true;
+    saved.addons_hide_local = true;
+
+    let expected = Shows {
+        unsandboxed: false,
+        other_systems: true,
+        only_here: false,
+        sort: Sort::Stars,
+        descending: true,
+    };
+    assert_eq!(Shows::saved(&saved), expected);
+
+    for sort in Sort::ALL {
+        assert_eq!(Sort::from_stored(sort.stored()), sort);
+    }
+    assert_eq!(Sort::from_stored("newest"), Sort::Name);
+}
+
+#[test]
+fn the_pictures_sit_beside_the_words_on_a_wide_pane() {
+    assert_eq!(beside(799.), None);
+
+    let (pictures, words) = beside(800.).unwrap();
+    assert_eq!(words, 340.);
+    assert_eq!(pictures + words + 16. + 24., 800.);
+
+    // The words stop growing, and the pictures take the rest.
+    let (pictures, words) = beside(1460.).unwrap();
+    assert_eq!(words, 520.);
+    assert_eq!(pictures, 900.);
+}
+
+#[test]
+fn a_row_of_pictures_fills_the_width_or_scrolls() {
+    let wide = 16. / 9.;
+
+    // Two pictures under the first grow to share the width.
+    let (tall, scrolls) = strip_height(&[wide, wide], 696., 400.);
+    assert!(!scrolls);
+    assert_eq!(tall, 193.);
+
+    // A short pane holds the row down, and it still doesn't scroll.
+    assert_eq!(strip_height(&[wide, wide], 696., 120.), (120., false));
+
+    // Five don't fit, so the row keeps its height and scrolls.
+    assert_eq!(strip_height(&[wide; 5], 696., 400.), (STRIP_H, true));
+}
+
+#[test]
+fn either_order_keeps_what_has_no_count_last() {
+    let listing = counted();
+    let most = view(&listing, Tab::Renderers, "", sorted(Sort::Downloads), None);
+    let least = Shows {
+        descending: false,
+        ..sorted(Sort::Downloads)
+    };
+    let least = view(&listing, Tab::Renderers, "", least, None);
+
+    let (most, least) = (ids(&listing, &most), ids(&listing, &least));
+    let counted = listing
+        .entries
+        .iter()
+        .filter(|entry| entry.downloads.is_some())
+        .count();
+    assert!(counted > 1 && counted < most.len());
+
+    // The counted ones turn round, and the rest stay where they were, after them.
+    let turned: Vec<String> = most[..counted].iter().rev().cloned().collect();
+    assert_eq!(least[..counted], turned[..]);
+    assert_eq!(least[counted..], most[counted..]);
+
+    // Under Name what doesn't build here stays last, and the rest turn round.
+    let z_first = Shows {
+        descending: true,
+        ..sorted(Sort::Name)
+    };
+    let a_first = ids(
+        &listing,
+        &view(&listing, Tab::All, "", sorted(Sort::Name), None),
+    );
+    let z_first = ids(&listing, &view(&listing, Tab::All, "", z_first, None));
+    assert_eq!(a_first, ["busy", "ember", "loved", "quiet", "elsewhere"]);
+    assert_eq!(z_first, ["quiet", "loved", "ember", "busy", "elsewhere"]);
 }

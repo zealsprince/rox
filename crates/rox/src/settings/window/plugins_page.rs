@@ -795,7 +795,7 @@ impl SettingsWindow {
             self.plugin_page.open.insert(kind.name(id));
             self.refresh_plugins(cx);
             if kind == Kind::Renderer {
-                self.offer_renderer_signals(id);
+                self.offer_backdrop_signals(id);
             }
         } else if let Some(card) = EnableCard::of(folder, self.record(kind, id)) {
             self.pending = Some(Pending::EnablePlugin(Box::new(card)));
@@ -811,9 +811,18 @@ impl SettingsWindow {
         self.plugin_page.open.insert(kind.name(&id));
         self.refresh_plugins(cx);
         if kind == Kind::Renderer {
-            self.offer_renderer_signals(&id);
+            self.offer_backdrop_signals(&id);
         }
         cx.notify();
+    }
+
+    /// Switching a renderer on offers its signals here only when it draws the backdrop. A panel
+    /// or a canvas offers them where it's added.
+    fn offer_backdrop_signals(&mut self, id: &str) {
+        let backdrop = crate::backdrop_renderer::config();
+        if backdrop.enabled && backdrop.renderer() == Some(id) {
+            self.offer_renderer_signals(id);
+        }
     }
 
     fn renderer_signals_missing(&self, id: &str) -> (String, Vec<rox_viz::signal::Signal>) {

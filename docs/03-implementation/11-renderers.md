@@ -801,9 +801,9 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
   Start Again.
 
 Picking a renderer that isn't switched on raises its enable card over the settings window,
-and only the card's Switch On approves it. The settings window doesn't offer the signals
-a renderer follows, as a canvas and a Renderer panel do after the card: the pool stays as
-it is, and the renderer meets the pool the user made.
+and only the card's Switch On approves it. Picking one that is switched on offers the
+signals it follows and the pool lacks, over the settings window
+(`pick_backdrop_renderer`, `rox/src/settings/window/appearance_page.rs`).
 
 A look carries its backdrop at the top level of the workspace bundle, beside
 `backdrop_shader` (`BackdropRendererConfig`):
@@ -1542,11 +1542,24 @@ target's inspector shows a Signals row, "Not in the pool yet:" and the list, wit
 Signals button. Both add them the way an object's signals are merged: fresh ids, and a
 name already taken gets a number after it (`add_wanted_signals`, `rox/src/panels/canvas.rs`).
 
+A Renderer panel asks the same over its own window: when it's added from a list of panels
+(an empty window's list, Add Panel, the Panels menu), and when a renderer is picked for it
+in its menu or on its settings' Source page. A list marks the panel it adds with `added`
+in its config, which is read once and never saved, so a layout that restores the panel
+doesn't ask again (`renderer_preset`, `rox/src/panel_catalog.rs`). While any are still
+missing, the Source page shows the same Signals row with its Add Signals button
+(`RendererPanel::add_signals`, `rox/src/panels/renderer.rs`).
+
+Switching a renderer on in Renderers settings asks nothing: the question comes up where
+the renderer is put to use. The one exception is a renderer the backdrop already draws
+with, which has no other place to ask (`offer_backdrop_signals`,
+`rox/src/settings/window/plugins_page.rs`).
+
 What's missing is worked out by kind and band, never by name: a wanted `band` from 30 to
 120 Hz is answered by any pool band from 30 to 120 Hz, whatever the user called it, with
 the band rounded to whole hertz as the pool line carries it. An `aggregate` is answered by
 a total of whatever answers its input (`missing_signals` and `signals_to_add`,
-`rox-services/src/renderers.rs`). Nothing is added outside design mode, nothing
+`rox-services/src/renderers.rs`). On a canvas nothing is added outside design mode. Nothing
 is offered for a renderer that isn't approved as it stands, and nothing is added without
 the click. A renderer still meets the pool the user made, so it reads what it got by
 `kind` and band from the pool line, as below.

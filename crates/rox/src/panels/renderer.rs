@@ -71,6 +71,11 @@ pub struct RendererConfig {
     /// The most frames a second it shows. None leaves it to the application's limits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_fps: Option<u32>,
+
+    /// Set by a list of panels on the one it adds, which offers its signals once it shows.
+    /// Never saved, so a layout that restores the panel doesn't ask again.
+    #[serde(skip_serializing)]
+    pub added: bool,
 }
 
 impl Default for RendererConfig {
@@ -87,6 +92,7 @@ impl Default for RendererConfig {
             aside: BTreeMap::new(),
             show_frame_rate: false,
             max_fps: None,
+            added: false,
         }
     }
 }
@@ -323,7 +329,12 @@ impl RendererPanel {
         cx.notify();
     }
 
-    fn ask_enable_later(&mut self, cx: &mut Context<Self>) {
+    /// Asks in the panel's own window, for a choice made in its settings window.
+    fn ask_later(
+        &mut self,
+        ask: fn(&mut Self, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         let Some(handle) = self.window else {
             return;
         };
@@ -334,7 +345,7 @@ impl RendererPanel {
             handle
                 .update(cx, |_, window, cx| {
                     window.activate_window();
-                    me.update(cx, |this, cx| this.ask_enable(window, cx)).ok();
+                    me.update(cx, |this, cx| ask(this, window, cx)).ok();
                 })
                 .ok();
         });
@@ -381,9 +392,13 @@ impl RendererPanel {
             .unwrap_or_default()
     }
 
-    fn add_signals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let adding = self.missing_signals();
+    fn confirm_signals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_prompt(window, cx);
+        self.add_signals(cx);
+    }
+
+    fn add_signals(&mut self, cx: &mut Context<Self>) {
+        let adding = self.missing_signals();
         if adding.is_empty() {
             return;
         }
@@ -394,6 +409,7 @@ impl RendererPanel {
         });
         rox_panel_api::signal_ui::persist_pool_soon(&hub, cx);
         log::info!("renderer panel: added {} signals it asks for", adding.len());
+        cx.notify();
     }
 
     fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -717,7 +733,7 @@ impl RendererPanel {
                 let add = settings_ui::dialog_button(
                     rox_i18n::t!("canvas-target-signals-confirm"),
                     true,
-                    cx.listener(|this, _, window, cx| this.add_signals(window, cx)),
+                    cx.listener(|this, _, window, cx| this.confirm_signals(window, cx)),
                 );
                 (body, vec![not_now, add], 360.)
             }
@@ -861,10 +877,10 @@ impl PanelSettings for RendererPanel {
             owner,
             rows,
             false,
-            |this: &mut Self, picked: String, cx| {
-                if this.choose(picked, cx) {
-                    this.ask_enable_later(cx);
-                }
+            |this: &mut Self, picked: String, cx| match this.choose(picked, cx) {
+                true => this.ask_later(Self::ask_enable, cx),
+                false if this.missing_signals().is_empty() => {}
+                false => this.ask_later(Self::offer_signals, cx),
             },
             cx,
         );
@@ -945,6 +961,20 @@ impl PanelSettings for RendererPanel {
 
         let settings = self.setting_rows(cx);
 
+        let missing = self.missing_signals();
+        let signals = (!missing.is_empty()).then(|| {
+            let words = target::words_for(&missing, &self.state.signals.pool());
+            let add = settings_ui::small_button(
+                rox_i18n::t!("canvas-target-signals-add"),
+                icons::PLUS,
+                false,
+                cx.listener(|this, _, _, cx| this.add_signals(cx)),
+            )
+            .keyed("renderer-panel-signals-add");
+            let line = rox_i18n::t!("canvas-target-signals-missing", signals = words.join(", "));
+            (line, add)
+        });
+
         let page = PageBody::new().section(Section::new(
             q,
             icons::MONITOR_PLAY,
@@ -956,6 +986,14 @@ impl PanelSettings for RendererPanel {
                     &["renderer", "program", "draw"],
                     renderer,
                 )
+                .when_some(signals, |rows, (line, add)| {
+                    rows.row_dyn(
+                        &["signals", "pool", "music"],
+                        rox_i18n::t!("canvas-target-signals"),
+                        Some(line),
+                        add,
+                    )
+                })
                 .keyed(
                     "canvas-target-panel-sizing",
                     &["resolution", "size", "pixels", "follow", "match"],
@@ -1169,6 +1207,9 @@ impl Panel for RendererPanel {
 impl Render for RendererPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window = Some(window.window_handle());
+        if std::mem::take(&mut self.config.added) && !self.missing_signals().is_empty() {
+            self.ask_later(Self::offer_signals, cx);
+        }
         self.read(cx);
         let picture = self.picture(window, cx);
         let empty = self.empty_state(cx);
@@ -1306,6 +1347,19 @@ mod tests {
             written.get("aside").is_none(),
             "nothing aside is nothing written"
         );
+    }
+
+    #[test]
+    fn a_panel_added_from_a_list_offers_its_signals_and_never_saves_that() {
+        let preset = crate::panel_catalog::renderer_preset("bars");
+        let config: RendererConfig =
+            serde_json::from_value(preset.panel["info"]["panel"].clone()).unwrap();
+        assert!(config.added);
+
+        let written = serde_json::to_value(&config).unwrap();
+        assert!(written.get("added").is_none());
+        let restored: RendererConfig = serde_json::from_value(written).unwrap();
+        assert!(!restored.added, "a restored panel doesn't ask");
     }
 
     #[test]

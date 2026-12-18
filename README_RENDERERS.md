@@ -50,7 +50,9 @@ with Explain When Empty in the inspector.
 2. Switch it on, with the switch on its row, or by picking it in a Renderer panel, a
    render target or the Renderer Backdrop picker. Either way its enable card comes up
    first, and only the card's Switch On switches it on. When it asks for signals your
-   pool doesn't have, rox then offers to add them, and adds nothing until you press Add.
+   pool doesn't have, rox offers to add them where you put it to use: on adding its panel
+   or render target, or on picking it for the backdrop. It adds nothing until you press
+   Add, and a Renderer panel's settings keep an Add Signals button while any are missing.
 
 To update a renderer, install its new `.roxr`. It replaces the old one, and the renderer
 switches off until you switch it on again, when the card lists what changed. Install

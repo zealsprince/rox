@@ -724,7 +724,10 @@ pub(crate) fn renderer_preset(id: &str) -> PanelPreset {
         panel: serde_json::json!({
             "panel_name": "renderer",
             "children": [],
-            "info": { "panel": { "owner": crate::canvas::target::owner_of(id) } },
+            "info": { "panel": {
+                "owner": crate::canvas::target::owner_of(id),
+                "added": true,
+            } },
         }),
     }
 }

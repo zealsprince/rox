@@ -2154,8 +2154,9 @@ mod tests {
             r#"read hello
 printf '%s\n' "$hello"
 printf '%s|%s|%s|%s|%sx%s\n' "$ROX_FRAMES_FD" "${ROX_COVER_FD-}" "${ROX_TEXTURE_FD-}" "${ROX_SPECTRUM_FD-unset}" "$ROX_FRAMES_WIDTH" "$ROX_FRAMES_HEIGHT"
+# Checked from a child process: dash's builtins also see dash's own fds at 10 and up.
 n=3; while [ $n -le 24 ]; do
-  if [ -e /dev/fd/$n ]; then printf '%s=' $n; eval "cat <&$n"; fi
+  if env test -e /dev/fd/$n; then printf '%s=' $n; cat /dev/fd/$n; fi
   n=$((n+1))
 done
 "#,

@@ -942,10 +942,21 @@ def environment(folder, program_folders, extra):
     return env
 
 
+PLACE_FDS = """\
+import os, sys
+first, count = int(sys.argv[1]), int(sys.argv[2])
+high = [int(fd) for fd in sys.argv[3:3 + count]]
+for i, fd in enumerate(high):
+    os.dup2(fd, first + i)
+    os.close(fd)
+os.execvp(sys.argv[3 + count], sys.argv[3 + count:])
+"""
+
+
 def spawn(command, cwd, env, lent):
     """Starts `command` leading its own process group with `lent` at fd 3
-    and up, in order. Each is moved past fd 20 first and placed by the shell
-    that execs the renderer, so no fd this process holds can land on one.
+    and up, in order. Each is moved past fd 20 first and placed by a Python
+    that then execs the renderer, so no fd this process holds can land on one.
 
     On Windows the renderer starts with no console window and none of the
     blocks, which `lend` puts in it once it runs."""
@@ -960,10 +971,11 @@ def spawn(command, cwd, env, lent):
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
 
+    # Python places them, not /bin/sh: dash, Debian's and Ubuntu's sh, refuses a
+    # redirection from an fd above 9.
     high = [fcntl.fcntl(fd, getattr(fcntl, "F_DUPFD_CLOEXEC", fcntl.F_DUPFD), 20) for fd in lent]
-    moves = " ".join(f"{FIRST_FD + i}<&{fd} {fd}<&-" for i, fd in enumerate(high))
     process = subprocess.Popen(
-        ["/bin/sh", "-c", f'exec "$@" {moves}', "sh", *command],
+        [sys.executable, "-I", "-c", PLACE_FDS, str(FIRST_FD), str(len(high)), *map(str, high), *command],
         cwd=cwd,
         env=env,
         stdin=subprocess.PIPE,

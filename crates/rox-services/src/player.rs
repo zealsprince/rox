@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -53,9 +53,11 @@ pub use rox_core::fmt::{fmt_time, fmt_time_padded, fmt_time_precise};
 
 pub use rox_playback::engine::LoopMode;
 
-/// The tap ring holds 16,384 samples (about 170 ms at 48 kHz stereo), so a
-/// frame-length tick has headroom before the callback drops pushes.
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
+
+/// The tap ring holds 16,384 samples (about 170 ms at 48 kHz stereo), so this has headroom
+/// before the callback drops pushes.
+const TAP_INTERVAL: Duration = Duration::from_millis(5);
 
 /// How long a play waits on the UI thread for its output before going on without it. Opens took
 /// 20 to 38 ms on a healthy desktop, so a healthy play lands inside this and nothing changes.
@@ -283,10 +285,56 @@ struct OutputOpen {
     woke: Task<()>,
 }
 
+/// Moves what the output taps into the feed on a thread of its own. On the UI thread a
+/// window busy drawing holds back every visual that follows the music, and a stall past the
+/// ring's length drops samples.
+struct Tap {
+    stop: Arc<AtomicBool>,
+}
+
+impl Tap {
+    fn start(mut tap: Consumer<f32>, feed: Arc<AudioFeed>) -> Tap {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+
+        let spawned = std::thread::Builder::new()
+            .name("audio-tap".into())
+            .spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    Self::drain(&mut tap, &feed);
+                    std::thread::sleep(TAP_INTERVAL);
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("audio tap: no thread, so visuals hear nothing: {e}");
+        }
+
+        Tap { stop }
+    }
+
+    fn drain(tap: &mut Consumer<f32>, feed: &AudioFeed) {
+        let n = tap.slots();
+        let Ok(chunk) = tap.read_chunk(n) else {
+            return;
+        };
+
+        let (a, b) = chunk.as_slices();
+        feed.push(a);
+        feed.push(b);
+        chunk.commit_all();
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Session {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Cmd>,
-    tap: Consumer<f32>,
+    _tap: Tap,
     /// A faulted device is released before its replacement opens: a backend asked
     /// for the same card while the dead handle holds it answers busy.
     hold: Option<output::Hold>,
@@ -323,6 +371,7 @@ impl Session {
         paused_at: Option<f64>,
         crossfade: (f32, bool),
         rule: gain::GainRule,
+        feed: Arc<AudioFeed>,
     ) -> Result<Session, String> {
         shared
             .volume_bits
@@ -371,7 +420,7 @@ impl Session {
         Ok(Session {
             shared,
             tx,
-            tap: out.tap,
+            _tap: Tap::start(out.tap, feed),
             hold: Some(out.hold),
             device_rate,
             negotiated: out.negotiated,
@@ -2229,6 +2278,7 @@ impl Player {
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
             self.settings.replay_gain.rule(),
+            self.feed.clone(),
         ) {
             Ok(session) => {
                 self.feed.set_sample_rate(session.device_rate);
@@ -2335,8 +2385,6 @@ impl Player {
                     if this.follow_source_rate(cx) {
                         return false;
                     }
-                    this.drain_tap();
-
                     let entry = this.playing_entry();
                     this.feed.set_track(entry);
                     this.tick_sleep(cx);
@@ -2881,7 +2929,7 @@ impl Player {
             out.negotiated.device
         );
         session.negotiated = out.negotiated;
-        session.tap = out.tap;
+        session._tap = Tap::start(out.tap, self.feed.clone());
         session.hold = Some(out.hold);
 
         session.post(Cmd::SwapOutput(out.producer));
@@ -3302,20 +3350,6 @@ impl Player {
             .unwrap_or(0);
 
         Some((track, secs, moved))
-    }
-
-    fn drain_tap(&mut self) {
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let n = session.tap.slots();
-        let Ok(chunk) = session.tap.read_chunk(n) else {
-            return;
-        };
-        let (a, b) = chunk.as_slices();
-        self.feed.push(a);
-        self.feed.push(b);
-        chunk.commit_all();
     }
 
     fn prime_feed(&self, locator: Locator, secs: f64, rate: u32, cx: &mut Context<Self>) {
@@ -4804,6 +4838,31 @@ mod tests {
         (conn, ids)
     }
 
+    #[test]
+    fn the_tap_reaches_the_feed_with_no_ui_thread_draining_it() {
+        let (mut producer, consumer) = rox_playback::rtrb::RingBuffer::<f32>::new(1024);
+        let feed = Arc::new(AudioFeed::new());
+        let tap = Tap::start(consumer, feed.clone());
+
+        let chunk = [0.25_f32; 512];
+        for sample in chunk {
+            producer.push(sample).unwrap();
+        }
+
+        let until = Instant::now() + Duration::from_secs(5);
+        while feed.written() < chunk.len() as u64 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(feed.written(), chunk.len() as u64);
+
+        // A dropped tap stops its thread, which then lets the ring go.
+        drop(tap);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !producer.is_abandoned() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(producer.is_abandoned());
+    }
     #[test]
     fn the_ab_cycle_marks_then_loops_then_clears() {
         assert_eq!(ab_step(AbState::Off, 12.0), AbStep::Pending(12.0));

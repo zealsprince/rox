@@ -1,7 +1,8 @@
 //! Magnitudes only, never samples or phase: a renderer could record what the user plays.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Entity};
@@ -33,6 +34,12 @@ struct Writer {
 
 static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
 
+/// The mapping's layout promises at most this many writes a second.
+const STEP: Duration = Duration::from_millis(16);
+
+static PLAYING: AtomicBool = AtomicBool::new(false);
+static WRITER: OnceLock<Thread> = OnceLock::new();
+
 pub(crate) struct Lease {
     shared: &'static Shared,
 }
@@ -42,7 +49,12 @@ pub(crate) fn lease() -> Option<Lease> {
         Shared::create().inspect_err(|e| log::warn!("renderers: no spectrum mapping: {e}"))
     });
 
-    shared.as_ref().ok().map(Shared::lease)
+    let lease = shared.as_ref().ok().map(Shared::lease);
+    if let Some(writer) = WRITER.get() {
+        writer.unpark();
+    }
+
+    lease
 }
 
 impl Lease {
@@ -70,18 +82,42 @@ impl Drop for Lease {
     }
 }
 
+/// Writes on a thread of its own: on the UI thread a window busy drawing halves the writes, and
+/// a renderer's picture falls behind the music.
 pub(crate) fn follow(player: &Entity<Player>, cx: &mut App) {
+    PLAYING.store(player.read(cx).is_playing(), Ordering::Relaxed);
     player::observe_clock_app(player, cx, |player, cx| {
-        let Some(Ok(shared)) = SHARED.get() else {
-            return;
-        };
-        if shared.leases.load(Ordering::Acquire) == 0 {
-            return;
-        }
-
-        let player = player.read(cx);
-        shared.step(&player.feed(), player.is_playing(), Instant::now());
+        PLAYING.store(player.read(cx).is_playing(), Ordering::Relaxed);
     });
+
+    let feed = player.read(cx).feed();
+    let spawned = thread::Builder::new()
+        .name("spectrum".into())
+        .spawn(move || write(&feed));
+    match spawned {
+        Ok(writer) => {
+            WRITER.set(writer.thread().clone()).ok();
+        }
+        Err(e) => log::warn!("renderers: no spectrum thread, so the mapping stays silent: {e}"),
+    }
+}
+
+fn write(feed: &Arc<AudioFeed>) {
+    loop {
+        let leased = match SHARED.get() {
+            Some(Ok(shared)) if shared.leases.load(Ordering::Acquire) > 0 => Some(shared),
+            _ => None,
+        };
+
+        match leased {
+            Some(shared) => {
+                shared.step(feed, PLAYING.load(Ordering::Relaxed), Instant::now());
+                thread::sleep(STEP);
+            }
+            // `lease` unparks this. The timeout covers a lease taken before the thread was up.
+            None => thread::park_timeout(Duration::from_secs(1)),
+        }
+    }
 }
 
 impl Shared {

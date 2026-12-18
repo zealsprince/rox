@@ -1214,10 +1214,11 @@ The bars example reads it the same way (`read_spectrum`, `examples/renderers/bar
 
 ### When it's written
 
-rox writes it on the player's pump, the 16 ms tick that hands the visualizers new audio,
-on rox's UI thread and never on the audio thread (`follow`, `rox/src/canvas/spectrum.rs`).
-That's one write for each fresh window of audio, which came to 61 a second in rox's own
-measurement. It doesn't ride on the canvas's paints the way a `signals` line does, so a
+rox writes it every 16 ms on a thread of its own, never on the audio thread and never on
+the UI thread (`write`, `rox/src/canvas/spectrum.rs`). On the UI thread a second
+window busy drawing halves the writes, and a renderer's picture falls behind the
+music. That's one write for each fresh window of audio, which came to 60 a second in
+rox's own measurement, and stayed there with the UI thread held to 22 frames a second. It doesn't ride on the canvas's paints the way a `signals` line does, so a
 renderer gets the spectrum at that rate whatever its own frame rate, and whether or not
 it publishes frames. The FFT is the one the pool and a spectrum panel share, so with one
 of those showing, the spectrum costs rox no FFT of its own. The audio comes from before

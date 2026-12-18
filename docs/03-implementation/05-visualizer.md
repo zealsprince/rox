@@ -27,9 +27,9 @@ the same tap the [playback doc](01-playback.md#thread-and-channel-wiring) descri
 the producer side.
 
 ```
- RT output callback            UI pump (60 Hz)                 paint callback (canvas)
- ──────────────────            ───────────────                 ───────────────────────
- push pre-volume   ──tap ring──▶ drain_tap: read all slots
+ RT output callback            tap thread (5 ms)               paint callback (canvas)
+ ──────────────────            ─────────────────               ───────────────────────
+ push pre-volume   ──tap ring──▶ Tap::drain: read all slots
  stereo frames                   push into AudioFeed
                                  (interleaved stereo)  ──feed──▶ latest_mono window
                                                                   Hann + FFT per zone
@@ -37,11 +37,13 @@ the producer side.
                                                                   paint quads
 ```
 
-The consumer side is one drain on the UI pump. `Player::drain_tap` (in
-`crates/rox-services/src/player.rs`) runs on the pump timer, `PUMP_INTERVAL` = 16 ms so
-about 60 Hz, reads every available slot in one `read_chunk`, and pushes the two ring
-slices into the `AudioFeed`. Nothing here is real-time; the RT boundary is the tap ring
-itself.
+The consumer side is one drain on a thread of its own. `Tap` (in
+`crates/rox-services/src/player.rs`) starts it with the session, and every
+`TAP_INTERVAL` = 5 ms it reads every available slot in one `read_chunk` and pushes the
+two ring slices into the `AudioFeed`. Nothing here is real-time; the RT boundary is the
+tap ring itself. The drain is off the UI thread because a window busy drawing holds it
+back there: the feed goes stale for every visual at once, and a stall longer than the
+ring drops samples.
 
 `AudioFeed` (`crates/rox-viz/src/feed.rs`) is the seam. A `Mutex<VecDeque<f32>>` of
 interleaved stereo, newest at the back, capped at `KEEP_SAMPLES` = `MAX_FFT_SIZE * 2 * 2`
@@ -49,7 +51,7 @@ interleaved stereo, newest at the back, capped at `KEEP_SAMPLES` = `MAX_FFT_SIZE
 every push. The feed also holds three atomics: `sample_rate` (`AtomicU32`, set per
 session, 48,000 default), `written` (`AtomicU64`, total samples ever pushed), which lets
 a view tell silence, nothing new, from a repeat of the same window, and `track`, the
-queue entry that's audible, which the pump stamps on the tick it drains the tap.
+queue entry that's audible, which the player's pump stamps on its 16 ms tick.
 `latest_mono(out)` copies the newest `out.len()` frames folded to mono ((L+R)/2),
 newest last, and returns how many it copied; short means not enough buffered yet.
 
@@ -275,7 +277,7 @@ the dev profile too.
 Two clocks drive redraws, so the panel animates while playing and settles cleanly when
 it stops:
 
-- **Playing**: the pump drains the tap and ticks the player's clock, which the panel
+- **Playing**: the pump ticks the player's clock, which the panel
   observes through `observe_clock`, so it repaints on the next frame. The player itself
   notifies only on state changes, so a window with nothing moving draws nothing.
   `step` reads the feed's `written` counter moving as fresh audio.
@@ -803,7 +805,7 @@ machine), `crates/rox-panels/src/oscilloscope.rs` (`OscilloscopePanel`,
 `OscilloscopeConfig`, the `Scope` state and the triggers),
 `crates/rox-panels/src/waveform.rs` (`WaveformPanel`, the peaks load and the
 morphing strip), `crates/rox-library/src/peaks.rs` (the cache format), and
-`crates/rox-services/src/player.rs` (`drain_tap`, `prime_feed`). The tap producer and
+`crates/rox-services/src/player.rs` (`Tap`, `prime_feed`). The tap producer and
 the offline decoders (`decode_peaks`, `decode_window`) are in `crates/rox-playback`:
 `output.rs`, `engine.rs`.
 Milkdrop is three crates: `crates/rox-milkdrop-sys` (`build.rs` runs cmake on

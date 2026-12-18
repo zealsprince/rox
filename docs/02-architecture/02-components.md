@@ -168,7 +168,7 @@ Three rendering paths read from it, and they differ in what does the drawing:
   ([ADR 28](decisions/28-adr-milkdrop.md)).
 
 Boundary: the real-time line is the tap ring. The callback pushes into it and never
-waits, a timer on the player service drains it into the shared feed rather than any
+waits, a thread of the player service drains it into the shared feed rather than any
 render pass, and a slow consumer loses samples instead of slowing audio. Past the ring
 the work splits by what it reads. Windowed analysis (the spectrum's bars, the
 spectrogram's columns, the signal hub's bands) runs inline in the paint of the view that

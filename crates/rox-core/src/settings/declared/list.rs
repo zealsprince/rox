@@ -435,7 +435,7 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
-/// No row: only a panel drop sets it.
+/// No row: a panel drop or the design notice's close button sets it.
 pub static PANEL_DRAGGED: Toggle<Settings> = Toggle {
     name: "panel_dragged",
     label: "",

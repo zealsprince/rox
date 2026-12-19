@@ -6173,6 +6173,14 @@ addons-no-listings = В настройках не задано ни одного
 addons-unreached-saved = Не удалось связаться с { $host }. Его пакеты взяты из последнего сохранённого списка.
 addons-unreached-missing = Не удалось связаться с { $host }. Его пакетов нет в списке.
 addons-unreached-why = { $host }: { $reason }
+addons-refresh-tip = Обновить списки
+addons-refresh-running = Списки обновляются
+addons-refresh-fetched = { $count ->
+    [one] { $host }: { $count } пакет
+    [few] { $host }: { $count } пакета
+    [many] { $host }: { $count } пакетов
+   *[other] { $host }: { $count } пакета
+}
 need-missing = { $kind ->
     [renderer] Рендерер { $name } не установлен
    *[plugin] Плагин { $name } не установлен
@@ -6216,14 +6224,6 @@ track-info-scrobbles-need-account = Счётчики скробблов появ
 track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»
 lastfm-pro-required-own = Last.fm отклоняет ваш API-ключ: аккаунту, которому принадлежит ключ, нужна подписка Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока у этого аккаунта нет Pro
 lastfm-pro-required-builtin = Last.fm отклоняет API-ключ, встроенный в эту сборку rox, потому что у владельца ключа нет активной подписки Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока это не будет исправлено на стороне rox
-addons-refresh-tip = Обновить списки
-addons-refresh-running = Списки обновляются
-addons-refresh-fetched = { $count ->
-    [one] { $host }: { $count } пакет
-    [few] { $host }: { $count } пакета
-    [many] { $host }: { $count } пакетов
-   *[other] { $host }: { $count } пакета
-}
 settings-library-link-recordings = Связывать одинаковые записи
     .description = Трек с нескольких релизов считается одной песней, если в его файлах один и тот же идентификатор записи MusicBrainz или ISRC: одна оценка, одно сердечко, один счётчик прослушиваний. Вручную треки можно связать в любом случае
 panel-link-recordings = Связать как одну запись

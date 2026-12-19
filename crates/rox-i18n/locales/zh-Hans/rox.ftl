@@ -5881,6 +5881,11 @@ addons-no-listings = 设置中没有附加组件列表。列表中只有这台�
 addons-unreached-saved = 连不上 { $host }。它的包来自上次保存的列表。
 addons-unreached-missing = 连不上 { $host }。它的包没有列出。
 addons-unreached-why = { $host }：{ $reason }
+addons-refresh-tip = 刷新列表
+addons-refresh-running = 正在刷新列表
+addons-refresh-fetched = { $count ->
+   *[other] { $host }：{ $count } 个包
+}
 need-missing = { $kind ->
     [renderer] 渲染器 { $name } 未安装
    *[plugin] 插件 { $name } 未安装
@@ -5924,11 +5929,6 @@ lastfm-pro-required-builtin = Last.fm 拒绝了此版本 rox 自带的 API 密�
 settings-library-link-recordings = 关联相同的录音
     .description = 文件带有相同的 MusicBrainz 录音 ID 或 ISRC 时，收录在多张发行里的曲目算作同一首歌，共用评分、红心和播放次数。无论是否开启，都可以手动关联曲目
 panel-link-recordings = 关联为同一录音
-addons-refresh-tip = 刷新列表
-addons-refresh-running = 正在刷新列表
-addons-refresh-fetched = { $count ->
-   *[other] { $host }：{ $count } 个包
-}
 panel-unlink-recording = 取消录音关联
 duplicates-link = 关联
 duplicates-link-tooltip = 把这些副本当作同一录音：它们共用评分、红心和播放次数，并从这个列表中移除

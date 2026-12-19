@@ -5882,6 +5882,11 @@ addons-no-listings = 設定にアドオンの一覧がありません。この�
 addons-unreached-saved = { $host } に接続できませんでした。そのパッケージは前回保存した一覧から表示しています。
 addons-unreached-missing = { $host } に接続できませんでした。そのパッケージは表示されていません。
 addons-unreached-why = { $host }: { $reason }
+addons-refresh-tip = リストを更新
+addons-refresh-running = リストを更新しています
+addons-refresh-fetched = { $count ->
+   *[other] { $host }: { $count } 件のパッケージ
+}
 need-missing = { $kind ->
     [renderer] レンダラー { $name } はインストールされていません
    *[plugin] プラグイン { $name } はインストールされていません
@@ -5925,11 +5930,6 @@ lastfm-pro-required-builtin = Last.fm が、このビルドの rox に含まれ�
 settings-library-link-recordings = 同じ録音をリンク
     .description = ファイルの MusicBrainz 録音 ID または ISRC が同じなら、複数のリリースにあるトラックを 1 曲として扱い、評価、ハート、再生回数を共有します。手動でのリンクはいつでもできます
 panel-link-recordings = 同じ録音としてリンク
-addons-refresh-tip = リストを更新
-addons-refresh-running = リストを更新しています
-addons-refresh-fetched = { $count ->
-   *[other] { $host }: { $count } 件のパッケージ
-}
 panel-unlink-recording = 録音のリンクを解除
 duplicates-link = リンク
 duplicates-link-tooltip = これらのコピーを 1 つの録音として扱います。評価、ハート、再生回数を共有し、この一覧から外れます

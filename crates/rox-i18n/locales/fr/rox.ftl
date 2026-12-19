@@ -6180,6 +6180,12 @@ addons-no-listings = Aucune liste de modules complémentaires n'est définie dan
 addons-unreached-saved = { $host } est injoignable. Ses paquets viennent de la dernière liste enregistrée.
 addons-unreached-missing = { $host } est injoignable. Ses paquets ne sont pas affichés.
 addons-unreached-why = { $host } : { $reason }
+addons-refresh-tip = Actualiser les listes
+addons-refresh-running = Actualisation des listes
+addons-refresh-fetched = { $count ->
+    [one] { $host } : un paquet
+   *[other] { $host } : { $count } paquets
+}
 need-missing = { $kind ->
     [renderer] Le moteur de rendu { $name } n'est pas installé
    *[plugin] Le plugin { $name } n'est pas installé
@@ -6223,12 +6229,6 @@ lastfm-pro-required-own = Last.fm refuse votre clé d’API : le compte proprié
 lastfm-pro-required-builtin = Last.fm refuse la clé d’API fournie avec cette version de rox, car son propriétaire n’a pas d’abonnement Last.fm Pro actif. Le scrobbling fonctionne toujours. Les titres aimés, l’import de l’historique d’écoute, les infos d’artiste et les compteurs de scrobbles restent vides tant que ce n’est pas réglé du côté de rox
 settings-library-link-recordings = Lier les enregistrements identiques
     .description = Un titre présent sur plusieurs sorties compte comme un seul morceau quand ses fichiers partagent l’identifiant d’enregistrement MusicBrainz ou l’ISRC, avec une note, un cœur et un compteur d’écoutes. Les titres peuvent toujours être liés à la main
-addons-refresh-tip = Actualiser les listes
-addons-refresh-running = Actualisation des listes
-addons-refresh-fetched = { $count ->
-    [one] { $host } : un paquet
-   *[other] { $host } : { $count } paquets
-}
 panel-link-recordings = Lier comme le même enregistrement
 panel-unlink-recording = Délier l’enregistrement
 duplicates-link = Lier

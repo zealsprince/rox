@@ -1168,6 +1168,19 @@
       "parts": {
         "palette_light/highlight": "8244d8fa0526588c856318e04a214a2a3dbcbcd4fc642d2ce3210f29a1659ed6"
       }
+    },
+    {
+      "print": "f0751af062590aba769562334f91f92907ffec98a3975980173091e901e5a338",
+      "layouts": [
+        [
+          "Evergreen",
+          "3c63b839c993c13d559c0cc76484587ac1d2a248218296fd97bb93dea6b30a7f"
+        ],
+        [
+          "Evergreen Mini",
+          "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
+        ]
+      ]
     }
   ],
   "Foobar": [

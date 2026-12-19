@@ -515,13 +515,12 @@
                                   "search": false,
                                   "query_source": "local",
                                   "vertical": false,
-                                  "tile": 480.0,
+                                  "tile": 220.0,
                                   "sort_button": false,
                                   "rounding": 8.0,
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
-                                  "max_height": 248.0,
                                   "order": [
                                     {
                                       "key": "Added",
@@ -735,7 +734,6 @@
                               "info": {
                                 "panel": {
                                   "title": "About the artist",
-                                  "max_height": 360.0,
                                   "min_height": 100.0,
                                   "theme": {
                                     "padding": {

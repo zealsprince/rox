@@ -388,7 +388,7 @@ impl GroupPanel {
         let seams = self.config.dividers.clone();
         let weak = cx.entity().downgrade();
 
-        let share = |cell: Div, basis: f32, cap: Option<gpui::Size<gpui::Pixels>>| {
+        let share = |cell: Div, basis: f32, cap: Option<gpui::Size<gpui::Pixels>>, grow: bool| {
             cell.map(|d| match axis {
                 Axis::Horizontal => d.h_full(),
                 Axis::Vertical => d.w_full(),
@@ -408,7 +408,7 @@ impl GroupPanel {
                 }
             })
             .flex_basis(relative(basis))
-            .flex_grow()
+            .when(grow, |d| d.flex_grow())
             .flex_shrink()
         };
 
@@ -425,12 +425,26 @@ impl GroupPanel {
 
         // A cell free to grow leaves no room to center, so the alignment only decides where
         // cells that can't fit go. Off the far end, the column keeps its top.
-        let open = (0..count).any(|ix| {
+        let unbounded = |ix: usize| {
             self.cell_bounds(ix, cx).is_none_or(|(_, max)| match axis {
                 Axis::Horizontal => max.width >= gpui::Pixels::MAX,
                 Axis::Vertical => max.height >= gpui::Pixels::MAX,
             })
-        });
+        };
+        let open = (0..count).any(unbounded);
+
+        // A spacer takes only the room no panel can use. Growing beside an open panel, it would
+        // split the leftover with it.
+        let spacers: Vec<bool> = self
+            .slots
+            .iter()
+            .map(|slot| {
+                slot.as_ref()
+                    .is_some_and(|child| child.panel_name(cx) == "spacer")
+            })
+            .collect();
+        let panel_open = (0..count).any(|ix| !spacers[ix] && unbounded(ix));
+
         let mut row = div()
             .size_full()
             .flex()
@@ -448,6 +462,7 @@ impl GroupPanel {
                 self.cell(ix, window, cx),
                 (end - start).max(0.0),
                 cap,
+                !(panel_open && spacers[ix]),
             ));
             if ix + 1 < count {
                 let line = div()

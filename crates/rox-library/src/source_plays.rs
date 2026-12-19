@@ -30,6 +30,13 @@ impl Counted {
         self.plays.is_none() && self.last_played.is_none()
     }
 
+    /// No plays and no last play is a service with nothing on the track, so rox's own listens
+    /// show. Taking it as "never played" would hide them for a service that never hears rox's
+    /// plays.
+    fn is_nothing(&self) -> bool {
+        self.plays == Some(0) && self.last_played.unwrap_or(0) == 0
+    }
+
     /// A time a little ahead is the service's clock running fast, and reads as the present. One
     /// further out is no figure at all.
     fn taken_in(self, now: i64) -> Counted {
@@ -55,8 +62,8 @@ fn unix_now() -> i64 {
         .map_or(0, |since| since.as_secs() as i64)
 }
 
-/// Takes the source's word for each key that has a row. A figure left out keeps what was held.
-/// Returns how many rows changed.
+/// Takes the source's word for each key that has a row. A figure left out keeps what was held,
+/// and no plays with no last play drops what was held. Returns how many rows changed.
 pub fn set(
     conn: &mut Connection,
     source: &str,
@@ -87,11 +94,19 @@ pub(crate) fn keep(
              OR last_played IS NOT COALESCE(excluded.last_played, last_played)",
     )?;
 
+    let mut forget =
+        conn.prepare_cached("DELETE FROM source_plays WHERE source = ?1 AND path = ?2")?;
+
     let now = unix_now();
     let mut changed = 0;
     for (key, counted) in counted.iter() {
         let counted = counted.taken_in(now);
         if counted.is_unknown() {
+            continue;
+        }
+
+        if counted.is_nothing() {
+            changed += forget.execute(params![source, key])?;
             continue;
         }
 
@@ -271,13 +286,13 @@ mod tests {
         ];
         assert_eq!(
             set(&mut conn, DEMO, &said).unwrap(),
-            2,
-            "c says nothing, gone has no row"
+            1,
+            "b has no plays and no last play, c says nothing, gone has no row"
         );
 
         let mut counts = HashMap::from([(a, 3), (b, 3), (c, 3)]);
         overlay_counts(&conn, &mut counts).unwrap();
-        assert_eq!((counts[&a], counts[&b], counts[&c]), (12, 0, 3));
+        assert_eq!((counts[&a], counts[&b], counts[&c]), (12, 3, 3));
 
         let mut last = HashMap::from([(a, 100), (b, 100), (c, 100)]);
         overlay_last_played(&conn, &mut last).unwrap();
@@ -335,19 +350,32 @@ mod tests {
     }
 
     #[test]
-    fn a_source_that_counts_none_reads_as_never_played() {
-        let (_tmp, mut conn) = library(&["a"]);
-        let a = id_of(&conn, "a");
-
-        set(
-            &mut conn,
-            DEMO,
-            &[("a".to_string(), counted(Some(0), Some(0)))],
-        )
-        .unwrap();
-
+    fn a_source_with_no_plays_and_no_last_play_leaves_rox_own_figures() {
+        let (_tmp, mut conn) = library(&["a", "b"]);
+        let (a, b) = (id_of(&conn, "a"), id_of(&conn, "b"));
         let own = Played { count: 4, last: 50 };
-        assert_eq!(over(&conn, a, Some(own)).unwrap(), None);
+
+        for nothing in [counted(Some(0), Some(0)), counted(Some(0), None)] {
+            assert_eq!(
+                set(&mut conn, DEMO, &[("a".to_string(), nothing)]).unwrap(),
+                0
+            );
+            assert_eq!(over(&conn, a, Some(own)).unwrap(), Some(own));
+            assert_eq!(over(&conn, a, None).unwrap(), None);
+        }
+
+        // A figure it held goes when the service has nothing on the track any more.
+        let held = [("a".to_string(), counted(Some(9), Some(500)))];
+        assert_eq!(set(&mut conn, DEMO, &held).unwrap(), 1);
+        let nothing = [("a".to_string(), counted(Some(0), Some(0)))];
+        assert_eq!(set(&mut conn, DEMO, &nothing).unwrap(), 1);
+        assert_eq!(over(&conn, a, Some(own)).unwrap(), Some(own));
+
+        // No plays with a last play is still the service's word.
+        let dated = [("b".to_string(), counted(Some(0), Some(500)))];
+        assert_eq!(set(&mut conn, DEMO, &dated).unwrap(), 1);
+        let played = over(&conn, b, Some(own)).unwrap().unwrap();
+        assert_eq!((played.count, played.last), (0, 500));
     }
 
     fn local_track(conn: &Connection, path: &str) -> i64 {
@@ -410,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn every_reader_agrees_on_what_a_source_left_out_and_what_it_said_was_never() {
+    fn every_reader_agrees_on_what_a_source_left_out_and_what_it_had_nothing_on() {
         let (_tmp, mut conn) = library(&["both", "plays", "zero", "none"]);
         let ids: Vec<i64> = ["both", "plays", "zero", "none"]
             .iter()
@@ -427,7 +455,7 @@ mod tests {
         ];
         set(&mut conn, DEMO, &said).unwrap();
 
-        let wanted = [(12, 500), (7, 300), (0, 0), (1, 300)];
+        let wanted = [(12, 500), (7, 300), (1, 300), (1, 300)];
         for (&id, wanted) in ids.iter().zip(wanted) {
             assert_eq!(read_everywhere(&conn, id), [wanted; 3], "track {id}");
         }

@@ -156,12 +156,8 @@ mod tests {
         let (db_path, conn) = library(&tmp);
 
         assert!(
-            refresh(&host, &db_path, ECHO),
-            "the service's zeroes are figures too"
-        );
-        assert!(
             !refresh(&host, &db_path, ECHO),
-            "a second ask moves nothing"
+            "no plays and no last play is nothing to hold"
         );
         assert_eq!(plays_of(&conn, "t1"), None);
 

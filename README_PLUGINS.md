@@ -1851,7 +1851,9 @@ as the present, and one further ahead as left out.
 
 A figure the service gave stands in for rox's own on that track in the library: the Plays
 and Last Played columns, sorting, smart playlists, track info and the control socket all
-read it. A figure it left out stays rox's own count of its listens. History and the stats
+read it. A figure it left out stays rox's own count of its listens. No plays with no last
+play, `"plays": 0` with a `last_played` of 0 or none, is the service having nothing on the
+track: rox drops any figure it held and shows its own listens. History and the stats
 window always show what was played in rox, whatever the service says.
 
 When rox counts a play of such a track it adds one to the figure it holds and moves

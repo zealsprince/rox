@@ -1161,6 +1161,8 @@ struct AddonsWindow {
     host_seen: u64,
     relisting: bool,
     failed: Vec<Missed>,
+    /// Each listing that answered the last refresh, with how many packages it lists.
+    answered: Vec<(String, usize)>,
     /// Some listing answered the last refresh.
     reached: bool,
     tab: Tab,
@@ -1237,6 +1239,7 @@ impl AddonsWindow {
             host_seen: host::generation(),
             relisting: false,
             failed: Vec::new(),
+            answered: Vec::new(),
             reached: false,
             tab: Tab::All,
             query: String::new(),
@@ -1344,6 +1347,19 @@ impl AddonsWindow {
                         why: why(&missed.problem),
                         saved: missed.saved,
                     })
+                    .collect();
+
+                // A missed listing's saved list is in `kept` too, so it's left out here.
+                this.answered = refreshed
+                    .kept
+                    .iter()
+                    .filter(|kept| {
+                        !refreshed
+                            .missed
+                            .iter()
+                            .any(|missed| missed.origin.host() == kept.origin.host())
+                    })
+                    .map(|kept| (kept.origin.host().to_string(), kept.index.packages.len()))
                     .collect();
 
                 // With every listing failing, what was shown stays.
@@ -1947,9 +1963,107 @@ impl AddonsWindow {
             .p(tokens::SPACE_SM)
             .border_b_1()
             .border_color(palette::border())
+            .child(self.refresh_button(cx))
             .child(div().flex_1().min_w_0().child(Input::new(&self.find)))
             .child(rows)
             .children(websites(addons::websites()))
+    }
+
+    /// Refreshes every listing. Its tooltip names each one and how the last refresh went, and a
+    /// dot marks a listing that didn't answer: amber when its saved list stands in, red when
+    /// nothing does.
+    fn refresh_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let dot = match self.failed.iter().any(|missed| !missed.saved) {
+            _ if self.refreshing => None,
+            true => Some(palette::tone_bad()),
+            false => (!self.failed.is_empty()).then(palette::tone_warn),
+        };
+        let lines = self.refresh_lines();
+
+        div()
+            .id("addons-refresh")
+            .flex_none()
+            .relative()
+            .child(
+                rox_panel_kit::ui::icon_button(
+                    icons::REFRESH_CW,
+                    self.refreshing,
+                    cx.listener(|this, _, window, cx| {
+                        if !this.refreshing {
+                            this.refresh(window, cx);
+                        }
+                    }),
+                )
+                .keyed("addons-refresh-button"),
+            )
+            .children(dot.map(|color| {
+                div()
+                    .absolute()
+                    .top(px(1.))
+                    .right(px(1.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(palette::bg_elevated())
+                    .bg(color)
+            }))
+            .tooltip(move |window, cx| {
+                let lines = lines.clone();
+
+                // A set width and a block per line, or wrapped text measures one line tall.
+                Tooltip::element(move |_, _| {
+                    div()
+                        .w(px(320.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(lines.iter().map(|(line, faint)| {
+                            div()
+                                .when(*faint, |line| line.text_color(palette::text_faint()))
+                                .child(line.clone())
+                        }))
+                })
+                .build(window, cx)
+            })
+    }
+
+    /// The refresh button's tooltip, a line per listing. True marks a line to read fainter.
+    fn refresh_lines(&self) -> Vec<(SharedString, bool)> {
+        if self.refreshing {
+            return vec![(rox_i18n::t!("addons-refresh-running"), false)];
+        }
+
+        let mut lines = vec![(rox_i18n::t!("addons-refresh-tip"), false)];
+
+        if self.listing.as_ref().is_some_and(|listing| listing.unset) {
+            lines.push((rox_i18n::t!("addons-no-listings"), true));
+            return lines;
+        }
+
+        for (host, count) in &self.answered {
+            lines.push((
+                rox_i18n::t!(
+                    "addons-refresh-fetched",
+                    host = host.clone(),
+                    count = *count
+                ),
+                true,
+            ));
+        }
+
+        for missed in &self.failed {
+            let host = missed.host.clone();
+            lines.push((
+                match missed.saved {
+                    true => rox_i18n::t!("addons-unreached-saved", host = host),
+                    false => rox_i18n::t!("addons-unreached-missing", host = host),
+                },
+                false,
+            ));
+            lines.push((missed.why.clone(), true));
+        }
+
+        lines
     }
 
     fn tab_row(&self, cx: &mut Context<Self>) -> Div {

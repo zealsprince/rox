@@ -6187,6 +6187,12 @@ lastfm-pro-required-own = Last.fm rifiuta la tua chiave API: l’account proprie
 lastfm-pro-required-builtin = Last.fm rifiuta la chiave API inclusa in questa versione di rox, perché il suo proprietario non ha un abbonamento Last.fm Pro attivo. Lo scrobbling funziona ancora. Brani preferiti, importazione della cronologia di ascolto, informazioni sugli artisti e conteggi degli scrobble restano vuoti finché la cosa non viene risolta dal lato di rox
 settings-library-link-recordings = Collega le registrazioni uguali
     .description = Un brano presente su più pubblicazioni conta come un solo brano quando i suoi file condividono l'ID di registrazione MusicBrainz o l'ISRC, con una valutazione, un cuore e un contatore di ascolti. Collegare a mano funziona in ogni caso
+addons-refresh-tip = Aggiorna gli elenchi
+addons-refresh-running = Aggiornamento degli elenchi
+addons-refresh-fetched = { $count ->
+    [one] { $host }: un pacchetto
+   *[other] { $host }: { $count } pacchetti
+}
 panel-link-recordings = Collega come stessa registrazione
 panel-unlink-recording = Scollega registrazione
 duplicates-link = Collega

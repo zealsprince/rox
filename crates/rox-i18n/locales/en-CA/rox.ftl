@@ -6252,6 +6252,12 @@ lastfm-pro-required-own = Last.fm is refusing your API key: the account that own
 lastfm-pro-required-builtin = Last.fm is refusing the API key this build of rox ships with, because the key's owner has no active Last.fm Pro subscription. Scrobbling still works. Loved tracks, the play history import, artist info and scrobble counts stay empty until that is sorted out on rox's side
 settings-library-link-recordings = Link matching recordings
     .description = A track on several releases counts as one song when its files share a MusicBrainz recording ID or ISRC, with one rating, heart and play count. Linking by hand works either way
+addons-refresh-tip = Refresh the listings
+addons-refresh-running = Refreshing the listings
+addons-refresh-fetched = { $count ->
+    [one] { $host }: one package
+   *[other] { $host }: { $count } packages
+}
 panel-link-recordings = Link as Same Recording
 panel-unlink-recording = Unlink Recording
 duplicates-link = Link

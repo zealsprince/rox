@@ -6122,6 +6122,12 @@ lastfm-pro-required-own = Last.fm lehnt deinen API-Schlüssel ab: Das Konto, dem
 lastfm-pro-required-builtin = Last.fm lehnt den API-Schlüssel ab, den dieser rox-Build mitbringt, weil sein Besitzer kein aktives Last.fm-Pro-Abo hat. Scrobbeln funktioniert weiter. Lieblingslieder, der Import des Wiedergabeverlaufs, Künstlerinfos und Scrobble-Zahlen bleiben leer, bis das auf der Seite von rox geklärt ist
 settings-library-link-recordings = Gleiche Aufnahmen verknüpfen
     .description = Ein Titel auf mehreren Veröffentlichungen zählt als ein Lied, wenn seine Dateien dieselbe MusicBrainz-Aufnahme-ID oder ISRC tragen, mit einer Bewertung, einem Herz und einem Wiedergabezähler. Von Hand verknüpfen geht in jedem Fall
+addons-refresh-tip = Listen aktualisieren
+addons-refresh-running = Listen werden aktualisiert
+addons-refresh-fetched = { $count ->
+    [one] { $host }: ein Paket
+   *[other] { $host }: { $count } Pakete
+}
 panel-link-recordings = Als dieselbe Aufnahme verknüpfen
 panel-unlink-recording = Verknüpfung der Aufnahme lösen
 duplicates-link = Verknüpfen

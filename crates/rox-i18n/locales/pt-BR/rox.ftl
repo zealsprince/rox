@@ -6153,6 +6153,12 @@ lastfm-pro-required-own = O Last.fm está recusando sua chave de API: a conta do
 lastfm-pro-required-builtin = O Last.fm está recusando a chave de API que vem com esta versão do rox, porque o dono dela não tem uma assinatura Last.fm Pro ativa. O scrobbling continua funcionando. Faixas amadas, a importação do histórico de reprodução, informações de artistas e contagens de scrobbles ficam vazias até isso ser resolvido do lado do rox
 settings-library-link-recordings = Vincular gravações iguais
     .description = Uma faixa em vários lançamentos conta como uma só música quando seus arquivos compartilham o ID de gravação do MusicBrainz ou o ISRC, com uma avaliação, um coração e um contador de reproduções. Vincular à mão funciona de qualquer forma
+addons-refresh-tip = Atualizar as listas
+addons-refresh-running = Atualizando as listas
+addons-refresh-fetched = { $count ->
+    [one] { $host }: um pacote
+   *[other] { $host }: { $count } pacotes
+}
 panel-link-recordings = Vincular como a mesma gravação
 panel-unlink-recording = Desvincular gravação
 duplicates-link = Vincular

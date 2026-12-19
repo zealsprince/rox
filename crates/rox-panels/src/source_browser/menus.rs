@@ -111,6 +111,7 @@ impl SourceBrowserPanel {
                     after_next: similar,
                     go_to,
                     plugin: add.into_iter().collect(),
+                    copy: None,
                 };
                 panel::track_actions_with(
                     menu,

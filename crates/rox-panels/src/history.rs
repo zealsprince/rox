@@ -187,6 +187,31 @@ enum Row {
     Track(u32),
 }
 
+/// The row a track menu opened on, taken whole: the menu's index into `tracks` would point at
+/// another listen once a reload or a new page lands under the open menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Listened {
+    track_id: i64,
+    last_played: i64,
+}
+
+impl Listened {
+    fn of(row: &TrackPlays) -> Listened {
+        Listened {
+            track_id: row.track_id,
+            last_played: row.last_played,
+        }
+    }
+
+    /// A recent listen is the track at its time. The other views hold one row per track.
+    fn find(&self, view: HistoryView, tracks: &[TrackPlays]) -> Option<usize> {
+        tracks.iter().position(|row| {
+            row.track_id == self.track_id
+                && (view != HistoryView::Recent || row.last_played == self.last_played)
+        })
+    }
+}
+
 fn is_unknown(t: &TrackPlays) -> bool {
     unknown_play::is_unknown(&t.source)
 }
@@ -870,17 +895,26 @@ impl HistoryPanel {
     fn play_from_menu(
         &self,
         menu: PopupMenu,
-        ti: usize,
+        listened: Listened,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         unknown_play::play_from_menu(
             menu,
             cx.entity(),
-            move |this, source, cx| this.play_unknown(ti, Some(source), None, cx),
+            move |this, source, cx| {
+                if let Some(ti) = this.find(listened) {
+                    this.play_unknown(ti, Some(source), None, cx);
+                }
+            },
             window,
             cx,
         )
+    }
+
+    /// Where a row a menu opened on sits now, after any reload under the open menu.
+    fn find(&self, listened: Listened) -> Option<usize> {
+        listened.find(self.config.view, &self.tracks)
     }
 
     fn selected_track_ids(&self) -> Vec<i64> {
@@ -897,6 +931,31 @@ impl HistoryPanel {
                 _ => None,
             })
             .filter(|&id| seen.insert(id))
+            .collect()
+    }
+
+    /// The selected rows' songs as their listens recorded them, or `ti`'s alone when it isn't
+    /// selected.
+    fn copy_texts(&self, ti: usize) -> Vec<panel::CopyText> {
+        let mut seen = HashSet::new();
+        let picked: Vec<usize> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Track(ti) => Some(*ti as usize),
+                _ => None,
+            })
+            .filter(|ti| self.selected.contains(ti) && seen.insert(*ti))
+            .collect();
+
+        let rows = match picked.contains(&ti) {
+            true => picked,
+            false => vec![ti],
+        };
+
+        rows.into_iter()
+            .filter_map(|ti| self.tracks.get(ti))
+            .map(panel::CopyText::from_listen)
             .collect()
     }
 
@@ -1850,9 +1909,13 @@ impl HistoryPanel {
                     return this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx));
                 };
 
+                let texts = this.read(cx).copy_texts(ti);
+                let listened = Listened::of(&this.read(cx).tracks[ti]);
+
                 if unknown {
                     return this.update(cx, |this, cx| {
-                        let menu = this.play_from_menu(menu, ti, window, cx);
+                        let menu = this.play_from_menu(menu, listened, window, cx);
+                        let menu = panel::copy_texts_submenu(menu, window, cx, texts);
                         this.dropdown_menu(menu.separator(), window, cx)
                     });
                 }
@@ -1860,16 +1923,24 @@ impl HistoryPanel {
                 let state = this.read(cx).state.clone();
                 let panel = weak.clone();
 
-                let menu = panel::track_actions(
+                let menu = panel::track_actions_with(
                     menu,
                     state,
                     ids,
                     rox_i18n::t!("library-play"),
+                    panel::Extras {
+                        copy: Some(texts),
+                        ..panel::Extras::default()
+                    },
                     window,
                     cx,
                     move |_, cx| {
                         if let Some(this) = panel.upgrade() {
-                            this.update(cx, |this, cx| this.play_from(ti, None, cx));
+                            this.update(cx, |this, cx| {
+                                if let Some(ti) = this.find(listened) {
+                                    this.play_from(ti, None, cx);
+                                }
+                            });
                         }
                     },
                 );
@@ -1883,6 +1954,47 @@ impl HistoryPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listen(track_id: i64, last_played: i64) -> TrackPlays {
+        TrackPlays {
+            track_id,
+            plays: 1,
+            last_played,
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            album_artist: String::new(),
+            year: 0,
+            genre: String::new(),
+            duration_ms: 0,
+            codec: String::new(),
+            bitrate_kbps: 0,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            rating: 0,
+            path: String::new(),
+            live: false,
+            source: "local".into(),
+        }
+    }
+
+    #[test]
+    fn a_row_menu_follows_its_listen_through_a_reload() {
+        let tracks = [listen(1, 300), listen(2, 200)];
+        let opened = Listened::of(&tracks[1]);
+
+        // A new listen lands on top while the menu is open.
+        let reloaded = vec![listen(5, 400), listen(1, 300), listen(2, 200)];
+        assert_eq!(opened.find(HistoryView::Recent, &reloaded), Some(2));
+
+        let again = vec![listen(2, 500), listen(1, 300)];
+        assert_eq!(
+            opened.find(HistoryView::Recent, &again),
+            None,
+            "a later listen of the same track is another row"
+        );
+        assert_eq!(opened.find(HistoryView::Most, &again), Some(0));
+    }
 
     #[test]
     fn queue_window_centres_on_the_click_and_holds_at_the_ends() {

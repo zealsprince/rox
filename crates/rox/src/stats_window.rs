@@ -4,11 +4,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Image, ObjectFit,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, WindowHandle, div, img,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Image, MouseButton,
+    ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, Window, WindowHandle, div, img,
     linear_color_stop, linear_gradient, prelude::*, px, relative, size, svg,
 };
 use gpui_component::Root;
+use gpui_component::menu::{ContextMenuExt, PopupMenu};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
@@ -186,7 +187,7 @@ enum ArtShape {
     Square,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum TrackList {
     Top,
     Recent,
@@ -260,6 +261,8 @@ struct StatsWindow {
     listened_read: LibraryRead,
     bar_hover: charts::BarHover,
     clearing: bool,
+    /// The track row a right press last landed on, for the menu it opens.
+    menu_row: Option<(TrackList, usize)>,
     dialog_focus: FocusHandle,
     scroll: ScrollHandle,
     backdrop: WindowBackdrop,
@@ -309,6 +312,7 @@ impl StatsWindow {
             listened_read: LibraryRead::default(),
             bar_hover: charts::BarHover::default(),
             clearing: false,
+            menu_row: None,
             dialog_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             backdrop: WindowBackdrop::default(),
@@ -565,11 +569,83 @@ impl StatsWindow {
             .update(cx, |player, cx| player.play(keys, cx));
     }
 
-    fn play_track(&mut self, list: TrackList, ix: usize, cx: &mut Context<Self>) {
-        let (rows, files) = match list {
+    fn track_rows(&self, list: TrackList) -> (&[TrackPlays], &[Option<LocalCopy>]) {
+        match list {
             TrackList::Top => (&self.data.top_tracks, &self.data.top_files),
             TrackList::Recent => (&self.data.recents, &self.data.recent_files),
-        };
+        }
+    }
+
+    fn menu_target(&self, list: TrackList) -> Option<MenuTarget> {
+        let (at, ix) = self.menu_row.filter(|(at, _)| *at == list)?;
+        let (rows, files) = self.track_rows(at);
+
+        MenuTarget::at(rows, files, ix)
+    }
+
+    fn track_menu(&self, list: TrackList, body: Div, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+
+        body.context_menu(move |menu: PopupMenu, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return menu;
+            };
+            let Some(target) = this.read(cx).menu_target(list) else {
+                return menu;
+            };
+
+            if target.unknown {
+                return panel::copy_texts_submenu(menu, window, cx, vec![target.text]);
+            }
+
+            let state = this.read(cx).state.clone();
+            let weak = weak.clone();
+
+            panel::track_actions_with(
+                menu,
+                state,
+                vec![target.id],
+                rox_i18n::t!("library-play"),
+                panel::Extras {
+                    copy: Some(vec![target.text.clone()]),
+                    ..panel::Extras::default()
+                },
+                window,
+                cx,
+                move |_, cx| {
+                    weak.update(cx, |this, cx| this.play_target(list, &target, cx))
+                        .ok();
+                },
+            )
+        })
+    }
+
+    /// Plays the row the menu opened on from where it sits in the list, or alone when a reload
+    /// took it out.
+    fn play_target(&mut self, list: TrackList, target: &MenuTarget, cx: &mut Context<Self>) {
+        let (rows, _) = self.track_rows(list);
+        if let Some(ix) = target.position(list, rows) {
+            self.play_track(list, ix, cx);
+            return;
+        }
+
+        let keys = self
+            .state
+            .library
+            .read(cx)
+            .queue_keys_for(&[target.id])
+            .unwrap_or_default();
+        if keys.is_empty() {
+            return;
+        }
+
+        self.state
+            .player
+            .update(cx, |player, cx| player.play(keys, cx));
+    }
+
+    fn play_track(&mut self, list: TrackList, ix: usize, cx: &mut Context<Self>) {
+        let (rows, files) = self.track_rows(list);
 
         if ix >= rows.len() {
             return;
@@ -838,11 +914,16 @@ impl StatsWindow {
                     row.plays,
                 )
                 .id(("top-track-row", ix))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, _| this.menu_row = Some((TrackList::Top, ix))),
+                )
                 .when_some(tip, |d, tip| {
                     d.tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                 }),
             );
         }
+        let body = self.track_menu(TrackList::Top, body, cx);
         section(rox_i18n::t!("stats-section-top-tracks"), None, body)
     }
 
@@ -955,6 +1036,12 @@ impl StatsWindow {
             body = body.child(
                 div()
                     .id(("recent-row", ix))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, _| {
+                            this.menu_row = Some((TrackList::Recent, ix))
+                        }),
+                    )
                     .group(ROW_GROUP)
                     .flex()
                     .flex_row()
@@ -1001,6 +1088,7 @@ impl StatsWindow {
                     ),
             );
         }
+        let body = self.track_menu(TrackList::Recent, body, cx);
         section(rox_i18n::t!("stats-section-recent-listens"), None, body)
     }
 }
@@ -1253,6 +1341,48 @@ fn row_tip(row: &TrackPlays, has_file: bool) -> Option<&'static str> {
         true => rox_i18n::t_static("history-live-plays-file"),
         false => rox_i18n::t_static("history-live-plays-station"),
     })
+}
+
+/// The row a track menu opened on, taken whole so a reload under the open menu can't move it.
+#[derive(Clone)]
+struct MenuTarget {
+    /// The song as its listen recorded it, with the path of the copy the menu acts on.
+    text: panel::CopyText,
+    /// The id the menu's actions run on: the local copy's when there is one, as play_track
+    /// queues, so a radio row never runs on the station.
+    id: i64,
+    track_id: i64,
+    last_played: i64,
+    unknown: bool,
+}
+
+impl MenuTarget {
+    fn at(rows: &[TrackPlays], files: &[Option<LocalCopy>], ix: usize) -> Option<MenuTarget> {
+        let row = rows.get(ix)?;
+        let local = files.get(ix).and_then(|local| local.as_ref());
+
+        let mut text = panel::CopyText::from_listen(row);
+        if let Some(local) = local {
+            text.path = local.path.clone();
+        }
+
+        Some(MenuTarget {
+            text,
+            id: local.map_or(row.track_id, |local| local.track_id),
+            track_id: row.track_id,
+            last_played: row.last_played,
+            unknown: is_unknown(row),
+        })
+    }
+
+    /// Where the row sits in `rows` as they are now. A recent listen is the track at its time;
+    /// a top track is the track.
+    fn position(&self, list: TrackList, rows: &[TrackPlays]) -> Option<usize> {
+        rows.iter().position(|row| {
+            row.track_id == self.track_id
+                && (list == TrackList::Top || row.last_played == self.last_played)
+        })
+    }
 }
 
 fn is_unknown(row: &TrackPlays) -> bool {
@@ -1528,6 +1658,8 @@ impl Render for StatsWindow {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use chrono::{Days, FixedOffset, Timelike};
     use rox_library::listens::Listen;
     use rox_library::rusqlite::Connection;
@@ -1669,5 +1801,64 @@ mod tests {
             2,
             "a first listen this morning makes one day bar"
         );
+    }
+
+    fn listened(track_id: i64, last_played: i64, path: &str) -> TrackPlays {
+        TrackPlays {
+            track_id,
+            plays: 1,
+            last_played,
+            title: "t".into(),
+            artist: "a".into(),
+            album: "b".into(),
+            album_artist: String::new(),
+            year: 0,
+            genre: String::new(),
+            duration_ms: 0,
+            codec: String::new(),
+            bitrate_kbps: 0,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            rating: 0,
+            path: path.into(),
+            live: false,
+            source: "local".into(),
+        }
+    }
+
+    #[test]
+    fn a_track_menu_copies_and_plays_the_same_track_and_follows_it_through_a_reload() {
+        let rows = vec![
+            listened(1, 300, "http://radio.example/stream"),
+            listened(2, 200, "/m/b.flac"),
+        ];
+        let copy = LocalCopy {
+            track_id: 9,
+            path: PathBuf::from("/m/a.flac"),
+        };
+        let files = vec![Some(copy), None];
+
+        let target = MenuTarget::at(&rows, &files, 0).unwrap();
+        assert_eq!(target.id, 9, "the local copy, never the station");
+        assert_eq!(target.text.path, PathBuf::from("/m/a.flac"));
+
+        let plain = MenuTarget::at(&rows, &files, 1).unwrap();
+        assert_eq!((plain.id, plain.text.path), (2, PathBuf::from("/m/b.flac")));
+
+        // A new listen lands on top while the menu is open.
+        let reloaded = vec![
+            listened(5, 400, "/m/e.flac"),
+            rows[0].clone(),
+            rows[1].clone(),
+        ];
+        assert_eq!(target.position(TrackList::Recent, &reloaded), Some(1));
+
+        let again = vec![listened(1, 500, "/m/a.flac"), rows[1].clone()];
+        assert_eq!(
+            target.position(TrackList::Recent, &again),
+            None,
+            "a later listen of the same track is another row"
+        );
+        assert_eq!(target.position(TrackList::Top, &again), Some(0));
     }
 }

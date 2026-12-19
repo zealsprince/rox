@@ -709,6 +709,7 @@ fn follow_link(source: String, item: String, open: bool, origin: AnyWindowHandle
     .detach();
 }
 
+#[derive(Clone)]
 pub struct CopyText {
     pub path: PathBuf,
     pub title: String,
@@ -719,6 +720,16 @@ pub struct CopyText {
 impl CopyText {
     pub fn from_key(key: &rox_library::cue::TrackKey, library: &Library) -> Self {
         CopyText::from_tags(key, library.meta_for_key(key).as_ref())
+    }
+
+    /// What the listen recorded, which for a station is the song and not the station.
+    pub fn from_listen(row: &rox_library::listens::TrackPlays) -> Self {
+        CopyText {
+            path: PathBuf::from(&row.path),
+            title: row.title.clone(),
+            artist: row.artist.clone(),
+            album: row.album.clone(),
+        }
     }
 
     pub fn playing(state: &AppState, cx: &App) -> Option<Self> {
@@ -744,14 +755,10 @@ impl CopyText {
 
 pub type CopyResolver = Rc<dyn Fn(&App) -> Vec<CopyText>>;
 
-pub fn copy_submenu(
-    menu: PopupMenu,
-    window: &mut Window,
-    cx: &mut App,
-    resolve: CopyResolver,
-) -> PopupMenu {
-    type Pick = fn(&CopyText) -> String;
-    let entries: [(SharedString, &str, Pick); 5] = [
+type CopyPick = fn(&CopyText) -> String;
+
+fn copy_picks() -> Vec<(SharedString, &'static str, CopyPick)> {
+    vec![
         (rox_i18n::t!("panel-copy-title"), icons::FILE_TEXT, |t| {
             t.title.clone()
         }),
@@ -770,9 +777,47 @@ pub fn copy_submenu(
         (rox_i18n::t!("panel-copy-path"), icons::FOLDER, |t| {
             t.path.to_string_lossy().into_owned()
         }),
-    ];
+    ]
+}
+
+pub fn copy_submenu(
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut App,
+    resolve: CopyResolver,
+) -> PopupMenu {
+    picks_submenu(menu, window, cx, resolve, copy_picks())
+}
+
+/// For rows that hold their own text, like a listen's snapshot. A pick none of them fills, a
+/// path for a song rox never had, is left out.
+pub fn copy_texts_submenu(
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut App,
+    texts: Vec<CopyText>,
+) -> PopupMenu {
+    let picks: Vec<_> = copy_picks()
+        .into_iter()
+        .filter(|(_, _, pick)| texts.iter().any(|text| !pick(text).is_empty()))
+        .collect();
+
+    if picks.is_empty() {
+        return menu;
+    }
+
+    picks_submenu(menu, window, cx, Rc::new(move |_| texts.clone()), picks)
+}
+
+fn picks_submenu(
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut App,
+    resolve: CopyResolver,
+    picks: Vec<(SharedString, &'static str, CopyPick)>,
+) -> PopupMenu {
     let submenu = PopupMenu::build(window, cx, move |mut submenu, _, _| {
-        for (label, icon, pick) in entries {
+        for (label, icon, pick) in picks.iter().cloned() {
             let resolve = resolve.clone();
             submenu = submenu.item(
                 PopupMenuItem::new(label)
@@ -930,6 +975,9 @@ pub struct Extras {
     pub after_next: Option<PopupMenuItem>,
     pub go_to: Option<PopupMenuItem>,
     pub plugin: Vec<PopupMenuItem>,
+    /// Copies this text in place of the tracks' tags. A station's listens share its id, so only
+    /// the row knows which song played.
+    pub copy: Option<Vec<CopyText>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1148,7 +1196,10 @@ fn track_actions_erased(
         go_to_submenu(state.clone(), source, stored, window, cx)
     });
 
-    let menu = copy_ids_submenu(menu, state.clone(), ids.clone(), window, cx);
+    let menu = match extras.copy {
+        Some(texts) => copy_texts_submenu(menu, window, cx, texts),
+        None => copy_ids_submenu(menu, state.clone(), ids.clone(), window, cx),
+    };
     let menu = menu.when_some(go_to, |menu, item| menu.item(item));
     let menu = reveal_item(menu, state.clone(), reveal);
     trash_item(menu, state, ids, cx)

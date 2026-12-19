@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, FocusHandle, Global,
     KeyDownEvent, MouseButton, ObjectFit, Pixels, ScrollHandle, SharedString, Subscription, Window,
-    WindowHandle, canvas, div, img, point, prelude::*, px, size, svg,
+    WindowHandle, canvas, div, img, point, prelude::*, px, relative, rems, size, svg,
 };
 use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
@@ -14,6 +14,7 @@ use rox_core::settings::{Settings, app_font, set_language};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
+use rox_panel_kit::plate::{self, Baseline, Face};
 use rox_panel_kit::ui::{SECTION_GAP, Seg, chord, kbd_line, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
@@ -44,7 +45,7 @@ pub fn open(state: AppState, cx: &mut App) {
         }
     }
 
-    let bounds = Bounds::centered(None, size(px(1240.), px(660.)), cx);
+    let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
     let handle = rox_panel_api::panel::open_child_window(
         cx,
         || rox_i18n::t!("welcome-window-title"),
@@ -228,14 +229,36 @@ fn line(text: impl Into<SharedString>) -> Div {
 
 const CARD_BASIS: f32 = 300.0;
 
-const MIN_TILE_W: f32 = 400.0;
+const MIN_TILE_W: f32 = 300.0;
 
 const MAX_TILE_COLUMNS: f32 = 3.0;
 
 const MAX_TILE_W: f32 = 900.0;
 
-fn card(icon: &'static str, title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+const FLOOD_WIDTH: f32 = 200.;
+
+const CARD_TITLE_SIZE: f32 = 1.125;
+
+const CARD_TITLE_LINE: f32 = 1.375;
+
+const CARD_TITLE: Baseline = Baseline::new(
+    CARD_TITLE_LINE,
+    &[
+        (Face::Mono, plate::MONO_SIZE),
+        (Face::Grotesk, CARD_TITLE_SIZE),
+    ],
+);
+
+const LOGO_SIZE: f32 = 88.;
+
+fn card(
+    index: usize,
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    body: impl IntoElement,
+) -> Div {
     div()
+        .relative()
         .flex()
         .flex_col()
         .flex_grow()
@@ -244,24 +267,43 @@ fn card(icon: &'static str, title: impl Into<SharedString>, body: impl IntoEleme
         .min_w_0()
         .gap(tokens::SPACE_SM)
         .p(tokens::SPACE_MD)
-        .rounded(tokens::RADIUS)
         .border_1()
         .border_color(palette::border())
         .bg(palette::bg_panel())
+        .child(plate::marker().absolute().top(px(-1.)).left(px(-1.)))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(tokens::SPACE_XS)
+            CARD_TITLE
+                .row()
+                .gap(tokens::SPACE_SM)
+                .child(CARD_TITLE.set(
+                    plate::mono_label().flex_none().child(plate::number(index)),
+                    Face::Mono,
+                    plate::MONO_SIZE,
+                ))
                 .child(
-                    svg()
-                        .path(icon)
-                        .size(px(14.))
-                        .flex_none()
-                        .text_color(palette::text_muted()),
+                    CARD_TITLE.set(
+                        plate::display()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(palette::text_bright())
+                            .child(title.into()),
+                        Face::Grotesk,
+                        CARD_TITLE_SIZE,
+                    ),
                 )
-                .child(title.into()),
+                .child(
+                    div()
+                        .flex_none()
+                        .h(rems(CARD_TITLE_LINE))
+                        .flex()
+                        .items_center()
+                        .child(
+                            svg()
+                                .path(icon)
+                                .size(px(14.))
+                                .text_color(palette::text_muted()),
+                        ),
+                ),
         )
         .child(body)
 }
@@ -270,6 +312,7 @@ fn cards(cards: impl IntoIterator<Item = Div>) -> Div {
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .gap(tokens::SPACE_MD)
         .children(cards)
 }
@@ -308,7 +351,16 @@ impl TilePreviews {
 
 const FRAME_ASPECT: f32 = 16. / 9.;
 
+/// The body text size the window sets with `text_sm`, in rems.
+const CAPTION_SIZE: f32 = 0.875;
+
+const CAPTION: Baseline = Baseline::new(
+    1.25,
+    &[(Face::Mono, plate::MONO_SIZE), (Face::Body, CAPTION_SIZE)],
+);
+
 fn workspace_tile(
+    index: usize,
     name: SharedString,
     author: Option<SharedString>,
     preview: Option<(SharedString, f32)>,
@@ -322,7 +374,6 @@ fn workspace_tile(
         .h(px(frame_height))
         .flex_none()
         .relative()
-        .rounded(tokens::RADIUS)
         .overflow_hidden()
         .bg(palette::bg_control())
         .map(|d| match preview {
@@ -339,7 +390,6 @@ fn workspace_tile(
                         .h(px(height))
                         .object_fit(ObjectFit::Fill)
                         .grayscale(!hovered)
-                        .rounded(tokens::RADIUS)
                 };
                 if hovered && !rox_core::settings::reduce_motion() {
                     let duration = Duration::from_secs_f32((pan / 12.).clamp(4., 16.));
@@ -361,8 +411,7 @@ fn workspace_tile(
                     .size_full()
                     .overflow_hidden()
                     .object_fit(ObjectFit::Cover)
-                    .grayscale(!hovered)
-                    .rounded(tokens::RADIUS),
+                    .grayscale(!hovered),
             ),
             None => d.flex().items_center().justify_center().child(
                 svg()
@@ -382,18 +431,46 @@ fn workspace_tile(
         .on_mouse_down(MouseButton::Left, on_click)
         .child(picture)
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap(tokens::SPACE_XS)
-                .child(div().text_color(palette::text_muted()).child(name))
+            CAPTION
+                .row()
+                .gap(tokens::SPACE_SM)
+                .child(
+                    CAPTION.set(
+                        plate::mono_label()
+                            .flex_none()
+                            .when(hovered, |d| d.text_color(palette::accent()))
+                            .child(plate::number(index)),
+                        Face::Mono,
+                        plate::MONO_SIZE,
+                    ),
+                )
+                .child(
+                    CAPTION.set(
+                        div()
+                            .min_w_0()
+                            .text_color(if hovered {
+                                palette::text_bright()
+                            } else {
+                                palette::text_muted()
+                            })
+                            .child(name),
+                        Face::Body,
+                        CAPTION_SIZE,
+                    ),
+                )
                 .when_some(author, |d, author| {
                     d.child(
-                        div()
-                            .text_xs()
-                            .text_color(palette::text_faint())
-                            .child(rox_i18n::t!("welcome-tile-by", author = author.to_string())),
+                        CAPTION.set(
+                            plate::mono_label()
+                                .min_w_0()
+                                .text_color(palette::text_faint())
+                                .child(rox_i18n::t!(
+                                    "welcome-tile-by",
+                                    author = author.to_string()
+                                )),
+                            Face::Mono,
+                            plate::MONO_SIZE,
+                        ),
                     )
                 }),
         )
@@ -402,10 +479,12 @@ fn workspace_tile(
 impl WelcomeWindow {
     fn stage_body(&self, stage: Stage, cx: &mut Context<Self>) -> AnyElement {
         match stage {
+            // A tighter leading than the window's lets all six cards show at the default size.
             Stage::Welcome => div()
                 .flex()
                 .flex_col()
-                .gap(SECTION_GAP)
+                .gap(tokens::SPACE_MD)
+                .line_height(relative(1.45))
                 .child(
                     div()
                         .flex()
@@ -423,6 +502,7 @@ impl WelcomeWindow {
                 .when_some(self.menu_offer(cx), |d, offer| d.child(offer))
                 .child(cards([
                     card(
+                        0,
                         icons::MUSIC,
                         rox_i18n::t!("welcome-card-music-title"),
                         div()
@@ -441,6 +521,7 @@ impl WelcomeWindow {
                             .child(line(rox_i18n::t!("welcome-music-note"))),
                     ),
                     card(
+                        1,
                         icons::PLAY,
                         rox_i18n::t!("welcome-card-playback-title"),
                         div()
@@ -463,6 +544,7 @@ impl WelcomeWindow {
                             ])),
                     ),
                     card(
+                        2,
                         icons::SETTINGS,
                         rox_i18n::t!("welcome-card-settings-title"),
                         div()
@@ -478,6 +560,7 @@ impl WelcomeWindow {
                 ]))
                 .child(cards([
                     card(
+                        3,
                         icons::LAYOUT_DASHBOARD,
                         rox_i18n::t!("welcome-card-panels-title"),
                         div()
@@ -488,6 +571,7 @@ impl WelcomeWindow {
                             .child(line(rox_i18n::t!("welcome-design-mode-note"))),
                     ),
                     card(
+                        4,
                         icons::MOVE_HORIZONTAL,
                         rox_i18n::t!("welcome-card-rearranging-title"),
                         div()
@@ -506,6 +590,7 @@ impl WelcomeWindow {
                             .child(line(rox_i18n::t!("welcome-drop-note"))),
                     ),
                     card(
+                        5,
                         icons::KEYBOARD,
                         rox_i18n::t!("welcome-card-menubar-title"),
                         kbd_line([
@@ -574,6 +659,7 @@ impl WelcomeWindow {
                             .children(self.workspaces.iter().enumerate().map(|(i, tile)| {
                                 let apply = tile.name.clone();
                                 workspace_tile(
+                                    i,
                                     tile.title.clone(),
                                     tile.author.clone(),
                                     tile.previews.pick(palette::mode()),
@@ -607,29 +693,36 @@ impl WelcomeWindow {
             .into_any_element()
     }
 
-    fn dots(&self, cx: &mut Context<Self>) -> Div {
+    /// The stages listed down the flood, the one showing inverted. Each goes to its stage.
+    fn stage_nav(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .children(STAGES.iter().enumerate().map(|(i, _)| {
+            .flex_col()
+            .gap(px(2.))
+            .children(STAGES.iter().enumerate().map(|(i, stage)| {
                 let here = i == self.stage;
-                div()
-                    .size(px(8.))
-                    .flex_none()
-                    .rounded_full()
+                plate::mono_label()
+                    .flex()
+                    .flex_row()
+                    .gap(tokens::SPACE_SM)
+                    .px(tokens::SPACE_XS)
+                    .py(px(2.))
                     .cursor_pointer()
-                    .bg(if here {
-                        palette::accent()
-                    } else {
-                        palette::bg_control()
+                    .map(|d| {
+                        if here {
+                            d.bg(palette::text_on_accent())
+                                .text_color(palette::accent())
+                        } else {
+                            d.text_color(palette::text_on_accent())
+                                .hover(|d| d.bg(palette::alpha(palette::text_on_accent(), 0x24)))
+                        }
                     })
-                    .when(!here, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| this.go_to(i, cx)),
                     )
+                    .child(div().flex_none().child(plate::number(i)))
+                    .child(div().min_w_0().child(stage.title()))
             }))
     }
 }
@@ -644,61 +737,59 @@ impl Render for WelcomeWindow {
         let last = index + 1 == STAGES.len();
 
         panel::window_body(player, || {
-            let heading_copy = div()
+            let title = stage.title();
+            let emphasis = match stage {
+                Stage::Welcome => "rox",
+                Stage::Workspaces => plate::last_word(&title),
+            };
+
+            let controls = div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_MD)
+                .child(
+                    div()
+                        .id("welcome-check-updates")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .text_color(palette::text_muted())
+                        .child(rox_i18n::t!("settings-application-check-updates"))
+                        .child(panel::toggle(
+                            self.check_updates,
+                            Self::set_check_updates,
+                            cx,
+                        )),
+                )
+                .child(panel::language_picker(
+                    "welcome-language",
+                    self.language.clone(),
+                    Self::set_language,
+                    cx,
+                ));
+
+            let heading = div()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(tokens::SPACE_XS)
-                .when(first, |d| {
-                    d.child(
-                        svg()
-                            .path(icons::LOGO)
-                            .size(px(44.))
-                            .text_color(palette::text_bright())
-                            .mb(tokens::SPACE_SM),
-                    )
-                })
-                .child(div().text_lg().child(stage.title()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(tokens::SPACE_MD)
+                        .min_h(px(24.))
+                        .child(plate::mono_label().child(plate::count(index, STAGES.len())))
+                        .when(first, |d| d.child(controls)),
+                )
+                .child(plate::heading(title.clone(), Some(emphasis)).text_size(rems(2.25)))
                 .child(line(stage.lead()));
-
-            let heading = div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .justify_between()
-                .flex_none()
-                .gap(tokens::SPACE_MD)
-                .child(heading_copy)
-                .when(first, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(tokens::SPACE_MD)
-                            .child(
-                                div()
-                                    .id("welcome-check-updates")
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(tokens::SPACE_SM)
-                                    .text_color(palette::text_muted())
-                                    .child(rox_i18n::t!("settings-application-check-updates"))
-                                    .child(panel::toggle(
-                                        self.check_updates,
-                                        Self::set_check_updates,
-                                        cx,
-                                    )),
-                            )
-                            .child(panel::language_picker(
-                                "welcome-language",
-                                self.language.clone(),
-                                Self::set_language,
-                                cx,
-                            )),
-                    )
-                });
 
             let body = div()
                 .id("welcome-stage")
@@ -707,14 +798,6 @@ impl Render for WelcomeWindow {
                 .track_scroll(&self.scroll)
                 .pr(px(SCROLL_LANE))
                 .child(self.stage_body(stage, cx));
-
-            let page = div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .gap(SECTION_GAP)
-                .child(heading)
-                .child(scroll_lane(body, &self.scroll).flex_1().min_h_0());
 
             let buttons = div()
                 .flex()
@@ -751,19 +834,45 @@ impl Render for WelcomeWindow {
                     )
                 });
 
-            let footer = div()
+            // The buttons sit inside the rail, over the seam along its foot.
+            let page = div()
                 .flex()
-                .flex_row()
-                .items_center()
+                .flex_col()
+                .size_full()
+                .gap(tokens::SPACE_MD)
+                .pt(tokens::SPACE_MD)
+                .pb(plate::SEAM_ROOM)
+                .pl(SECTION_GAP)
+                .pr(plate::RAIL_ROOM)
+                .child(heading)
+                .child(scroll_lane(body, &self.scroll).flex_1().min_h_0())
+                .child(div().flex().flex_row().justify_end().child(buttons));
+
+            let scale = palette::font_scale();
+            let flood = plate::flood()
+                .flex_none()
+                .w(px(FLOOD_WIDTH * scale))
+                .h_full()
+                .flex()
+                .flex_col()
                 .justify_between()
-                .gap(tokens::SPACE_SM)
-                .px(tokens::SPACE_MD)
-                .py(tokens::SPACE_SM)
-                .border_t_1()
-                .border_color(palette::border())
-                .bg(palette::bg_panel())
-                .child(self.dots(cx))
-                .child(buttons);
+                .gap(tokens::SPACE_MD)
+                .p(tokens::SPACE_MD)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(SECTION_GAP)
+                        .child(
+                            svg()
+                                .path(icons::LOGO)
+                                .size(px(LOGO_SIZE * scale))
+                                .flex_none()
+                                .text_color(palette::text_on_accent()),
+                        )
+                        .child(self.stage_nav(cx)),
+                )
+                .child(plate::display().text_size(rems(3.)).child("rox"));
 
             div()
                 .size_full()
@@ -789,11 +898,20 @@ impl Render for WelcomeWindow {
                     div()
                         .flex_1()
                         .min_h_0()
+                        .flex()
+                        .flex_row()
                         .bg(palette::bg_elevated())
-                        .p(tokens::SPACE_MD)
-                        .child(page),
+                        .child(flood)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .relative()
+                                .child(page)
+                                .child(plate::rail()),
+                        ),
                 )
-                .child(footer)
                 .into_any_element()
         })
     }

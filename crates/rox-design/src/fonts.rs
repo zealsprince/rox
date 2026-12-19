@@ -1,7 +1,6 @@
-//! The typeface rox ships for the looks that name it, and the family every window's root text
-//! takes. Inter comes as static faces, so each weight is a face of its own on every platform
-//! rather than an instance of a variable font. Registering them with gpui is the app's job,
-//! beside the fonts a workspace bundles.
+//! The typefaces rox ships, and the family every window's root text takes. Every face is static,
+//! so each weight is a face of its own on every platform rather than an instance of a variable
+//! font. Registering them with gpui is the app's job, beside the fonts a workspace bundles.
 
 use std::borrow::Cow;
 use std::sync::RwLock;
@@ -13,6 +12,21 @@ use crate::assets::Assets;
 
 /// The family rox ships, there on every machine for a look that names it.
 pub const INTER: &str = "Inter";
+
+/// rox.music's display face, for headings. One weight only: gpui draws a variable font at its
+/// default instance whatever weight it's asked for, so this is a static instance.
+pub const MARTIAN_GROTESK: &str = "Martian Grotesk";
+
+/// The weight the bundled Martian Grotesk faces are cut at. rox.music sets 720. cosmic-text's
+/// script fallback takes a face only at the exact weight, and 700 is one CJK families ship, so
+/// a Japanese or Chinese heading can find its face there before the search over every face.
+pub const MARTIAN_GROTESK_WEIGHT: f32 = 700.;
+
+/// rox.music's mono face, for small labels. A static instance at 500.
+pub const MARTIAN_MONO: &str = "Martian Mono";
+
+/// The weight the bundled Martian Mono face is cut at.
+pub const MARTIAN_MONO_WEIGHT: f32 = 500.;
 
 /// gpui's name for the OS interface font, which rox draws in when the app font setting is left at
 /// its default: San Francisco on macOS, the system UI font on Windows, and on Linux gpui's own
@@ -27,6 +41,9 @@ const FACES: &[&str] = &[
     "fonts/Inter-Medium.ttf",
     "fonts/Inter-SemiBold.ttf",
     "fonts/Inter-Bold.ttf",
+    "fonts/MartianGrotesk-Bold.ttf",
+    "fonts/MartianGrotesk-BoldItalic.ttf",
+    "fonts/MartianMono-Medium.ttf",
 ];
 
 static CHOSEN: RwLock<Option<SharedString>> = RwLock::new(None);

@@ -1,6 +1,6 @@
 use gpui::{
     App, Bounds, Context, Div, Global, MouseButton, Pixels, ScrollHandle, SharedString, Size,
-    Subscription, Window, WindowHandle, div, prelude::*, px, size, svg,
+    Subscription, Window, WindowHandle, div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
@@ -12,6 +12,7 @@ use rox_core::settings::{self, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
+use rox_panel_kit::plate;
 use rox_panel_kit::ui::{SECTION_GAP, SmallButton, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
@@ -23,6 +24,9 @@ const WINDOW_WIDTH: f32 = 960.;
 const WINDOW_HEIGHT: f32 = 240.;
 
 const MAJOR_NOTE_ROOM: f32 = 58.;
+
+const FLOOD_WIDTH: f32 = 208.;
+const LOGO_SIZE: f32 = 104.;
 
 fn window_size(major: bool) -> Size<Pixels> {
     let scale = palette::font_scale();
@@ -263,13 +267,11 @@ impl AboutWindow {
             .min_w_0()
             .gap(tokens::SPACE_MD)
             .child(
-                div()
-                    .text_xl()
-                    .text_color(palette::text_bright())
-                    .child(rox_i18n::t!(
-                        "about-major-update",
-                        version = version.clone()
-                    )),
+                plate::heading(
+                    rox_i18n::t!("about-major-update", version = version.clone()),
+                    Some(&version),
+                )
+                .text_size(rems(1.5)),
             )
             .child(line(rox_i18n::t!(
                 "about-major-converts",
@@ -473,21 +475,23 @@ impl Render for AboutWindow {
                         .flex_col()
                         .gap(tokens::SPACE_XS)
                         .child(
-                            div()
-                                .text_xl()
-                                .text_color(palette::text_bright())
-                                .child("rox"),
+                            plate::mono_label().child(
+                                prose()
+                                    .child(rox_i18n::t!("about-copyright"))
+                                    .child(link("Andrew Lake", SITE))
+                                    .child(link("(@zealsprince)", PROFILE)),
+                            ),
                         )
-                        .child(line(rox_i18n::t!(
-                            "about-version",
-                            version = updates::CURRENT.to_string()
-                        ))),
-                )
-                .child(
-                    prose()
-                        .child(rox_i18n::t!("about-copyright"))
-                        .child(link("Andrew Lake", SITE))
-                        .child(link("(@zealsprince)", PROFILE)),
+                        .child(
+                            plate::heading(
+                                rox_i18n::t!(
+                                    "about-version",
+                                    version = updates::CURRENT.to_string()
+                                ),
+                                Some(updates::CURRENT),
+                            )
+                            .text_size(rems(2.5)),
+                        ),
                 )
                 .child(
                     prose()
@@ -502,19 +506,23 @@ impl Render for AboutWindow {
                 .children(major_note)
                 .child(update_control);
 
-            let page = div()
+            let scale = palette::font_scale();
+            let flood = plate::flood()
+                .flex_none()
+                .w(px(FLOOD_WIDTH * scale))
+                .h_full()
                 .flex()
-                .flex_row()
-                .items_start()
-                .gap(SECTION_GAP)
+                .flex_col()
+                .justify_between()
+                .p(tokens::SPACE_MD)
                 .child(
                     svg()
                         .path(icons::LOGO)
-                        .size(px(192. * palette::font_scale()))
+                        .size(px(LOGO_SIZE * scale))
                         .flex_none()
-                        .text_color(palette::text_bright()),
+                        .text_color(palette::text_on_accent()),
                 )
-                .child(step.unwrap_or(identity));
+                .child(plate::display().text_size(rems(3.)).child("rox"));
 
             div()
                 .size_full()
@@ -529,20 +537,35 @@ impl Render for AboutWindow {
                     div()
                         .flex_1()
                         .min_h_0()
-                        .relative()
+                        .flex()
+                        .flex_row()
                         .bg(palette::bg_elevated())
+                        .child(flood)
                         .child(
                             div()
-                                .id("about-page")
-                                .size_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .p(tokens::SPACE_MD)
-                                .child(page),
-                        )
-                        .child(div().absolute().inset_0().child(
-                            Scrollbar::vertical(&self.scroll).scrollbar_show(ScrollbarShow::Always),
-                        )),
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .relative()
+                                .child(
+                                    div()
+                                        .id("about-page")
+                                        .size_full()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.scroll)
+                                        .py(tokens::SPACE_MD)
+                                        .pl(SECTION_GAP)
+                                        .pr(plate::RAIL_ROOM)
+                                        .child(step.unwrap_or(identity)),
+                                )
+                                .child(plate::rail())
+                                .child(
+                                    div().absolute().inset_0().child(
+                                        Scrollbar::vertical(&self.scroll)
+                                            .scrollbar_show(ScrollbarShow::Always),
+                                    ),
+                                ),
+                        ),
                 )
                 .into_any_element()
         })

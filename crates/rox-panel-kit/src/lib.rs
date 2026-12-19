@@ -31,6 +31,8 @@ pub mod grade;
 
 pub mod matching;
 
+pub mod plate;
+
 pub mod wall;
 
 mod font_picker;

@@ -28,6 +28,10 @@ use rox_library::writer;
 use crate::sources_registry;
 use crate::undo::{self, History};
 
+mod mirrors;
+
+pub use mirrors::MirrorEdit;
+
 pub enum LibraryEvent {
     /// The database is open and its schema current. Readers that came up before it read again.
     Opened,
@@ -436,11 +440,30 @@ struct Held {
     count: u32,
 }
 
-struct PlaylistStep(playlist_undo::Step);
+struct PlaylistStep {
+    step: playlist_undo::Step,
+    /// The mirrors the step's rows are in, named when it was made. A read that rewrites one of
+    /// them drops the step, since the rows it names may be other tracks by then.
+    mirrors: Vec<(String, i64)>,
+}
+
+impl PlaylistStep {
+    fn touches(&self, playlist_id: i64) -> bool {
+        self.step.touches(playlist_id) || self.mirrors.iter().any(|(_, id)| *id == playlist_id)
+    }
+}
 
 impl undo::Step for PlaylistStep {
     fn merge(self, older: Self) -> Self {
-        PlaylistStep(self.0.then(older.0))
+        let mut mirrors = self.mirrors;
+        mirrors.extend(older.mirrors);
+        mirrors.sort_unstable();
+        mirrors.dedup();
+
+        PlaylistStep {
+            step: self.step.then(older.step),
+            mirrors,
+        }
     }
 }
 
@@ -1027,6 +1050,8 @@ impl Library {
     }
 
     pub fn reload_projection(&mut self, cx: &mut Context<Self>) {
+        self.forget_rewritten();
+
         if self.busy.is_some() {
             self.load_owed = true;
             return;
@@ -1901,11 +1926,24 @@ impl Library {
             .unwrap_or_default()
     }
 
+    /// A switched-off or missing plugin's playlists are hidden, as its tracks are.
     pub fn playlists(&self) -> Vec<playlists::Playlist> {
-        self.conn
+        let Some(listed) = self
+            .conn
             .as_ref()
             .and_then(|conn| playlists::list(conn).ok())
-            .unwrap_or_default()
+        else {
+            return Vec::new();
+        };
+        listed
+            .into_iter()
+            .filter(|playlist| {
+                !playlist
+                    .source
+                    .as_deref()
+                    .is_some_and(crate::plugins::hides)
+            })
+            .collect()
     }
 
     pub fn playlist_tracks(&self, id: i64) -> Vec<playlists::PlaylistTrack> {
@@ -2209,6 +2247,11 @@ impl Library {
         def: &playlists::SmartDef,
         cx: &mut Context<Self>,
     ) {
+        // A service's playlist holds what its service says, never a query.
+        if self.playlist_source(id).is_some() {
+            return;
+        }
+
         let Some(conn) = &self.conn else { return };
         match playlists::set_definition(conn, id, def, now_secs()) {
             Ok(_) => cx.emit(LibraryEvent::PlaylistsChanged),
@@ -2217,6 +2260,18 @@ impl Library {
     }
 
     pub fn rename_playlist(&mut self, id: i64, name: &str, cx: &mut Context<Self>) {
+        if let Some(why) = self.playlist_edit_refused(id, MirrorEdit::Rename) {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        let _hold = match self.hold_mirrors([id]) {
+            Ok(hold) => hold,
+            Err(e) => {
+                self.write_failed(Failed::PlaylistRename { name }, &e, cx);
+                return;
+            }
+        };
         let Some(conn) = &self.conn else { return };
         let was = playlist_undo::name(conn, id).ok().flatten();
         if let Err(e) = playlists::rename(conn, id, name, now_secs()) {
@@ -2229,31 +2284,80 @@ impl Library {
                 playlist_id: id,
                 name: was,
             }]);
+            self.send_playlist(id, MirrorEdit::Rename, cx);
         }
         cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
     pub fn delete_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(why) = self.playlist_edit_refused(id, MirrorEdit::Delete) {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        // Read before the row goes: the delete is sent once it's gone from rox.
+        let mirrored = self.playlist_source(id).map(|source| {
+            let remote = self.conn.as_ref().and_then(|conn| {
+                rox_library::source_playlists::remote(conn, id)
+                    .ok()
+                    .flatten()
+            });
+            let name = self
+                .conn
+                .as_ref()
+                .and_then(|conn| playlist_undo::name(conn, id).ok().flatten())
+                .unwrap_or_default();
+            (source, remote, name)
+        });
+
+        // Named as being deleted before the row goes, so no refresh makes it again meanwhile.
+        if let Some((source, remote, _)) = &mirrored {
+            crate::plugin_playlists::deleting(source, id, remote.clone());
+        }
+
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
         if let Err(e) = playlists::delete(conn, id) {
+            if let Some((source, remote, _)) = &mirrored {
+                crate::plugin_playlists::not_deleting(source, id, remote.as_deref());
+            }
             self.write_failed(Failed::PlaylistDelete, &e, cx);
             return;
         }
 
-        self.playlist_undo.retain(|step| !step.0.touches(id));
+        self.playlist_undo.retain(|step| !step.touches(id));
         cx.emit(LibraryEvent::PlaylistsChanged);
+
+        if let Some((source, remote, name)) = mirrored {
+            let edit = crate::plugin_playlists::Edit::Delete;
+            let (library, db_path) = (cx.entity(), self.db_path());
+            crate::plugin_playlists::push(library, db_path, &source, id, remote, &name, edit, cx);
+        }
     }
 
     pub fn add_to_playlist(&mut self, id: i64, track_ids: &[i64], cx: &mut Context<Self>) {
+        if let Some(why) = self.playlist_refuses(id, track_ids) {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        let _hold = match self.hold_mirrors([id]) {
+            Ok(hold) => hold,
+            Err(e) => return self.add_failed(id, track_ids.len(), &e, cx),
+        };
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
         match playlists::add(conn, id, track_ids, now_secs()) {
             Ok(added) => {
+                let sent = !added.is_empty();
                 self.record_playlists(vec![Change::Delete(added)]);
                 cx.emit(LibraryEvent::PlaylistsChanged);
+
+                if sent {
+                    self.send_sets([id], cx);
+                }
             }
             Err(e) => self.add_failed(id, track_ids.len(), &e, cx),
         }
@@ -2266,6 +2370,26 @@ impl Library {
         before: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(why) = self.playlist_refuses(id, track_ids) {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        if let Some(before) = before
+            && !self.members_current(&[], Some((id, before)))
+        {
+            return self.refuse_stale(cx);
+        }
+
+        let _hold = match self.hold_mirrors([id]) {
+            Ok(hold) => hold,
+            Err(e) => return self.add_failed(id, track_ids.len(), &e, cx),
+        };
+        if let Some(before) = before
+            && !self.members_current(&[], Some((id, before)))
+        {
+            return self.refuse_stale(cx);
+        }
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
@@ -2290,6 +2414,7 @@ impl Library {
 
         self.record_playlists(vec![Change::Delete(members), Change::Place(placed)]);
         cx.emit(LibraryEvent::PlaylistsChanged);
+        self.send_sets([id], cx);
 
         if let Err(e) = place {
             let name = self
@@ -2317,6 +2442,32 @@ impl Library {
         before: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        let anchor = before.map(|before| (playlist_id, before));
+        if !self.members_current(members, anchor) {
+            return self.refuse_stale(cx);
+        }
+
+        if let Some(why) = self.playlist_move_refused(playlist_id, members) {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        let leaving = self
+            .conn
+            .as_ref()
+            .and_then(|conn| playlist_undo::rows(conn, members).ok())
+            .unwrap_or_default();
+        let held = leaving.iter().map(|row| row.playlist_id);
+        let _hold = match self.hold_mirrors(held.chain([playlist_id])) {
+            Ok(hold) => hold,
+            Err(e) => {
+                self.write_failed(Failed::PlaylistMove, &e, cx);
+                return;
+            }
+        };
+        if !self.members_current(members, anchor) {
+            return self.refuse_stale(cx);
+        }
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
@@ -2344,6 +2495,7 @@ impl Library {
             .iter()
             .map(|row| row.id)
             .collect();
+        let touched: Vec<i64> = held.iter().map(|row| row.playlist_id).collect();
         let placed = held
             .iter()
             .map(|row| playlist_undo::Placement {
@@ -2359,22 +2511,53 @@ impl Library {
 
         self.record_playlists(vec![Change::Insert(deduped), Change::Place(placed)]);
         cx.emit(LibraryEvent::PlaylistsChanged);
+        self.send_sets(touched.into_iter().chain([playlist_id]), cx);
     }
 
     pub fn remove_playlist_members(&mut self, member_ids: &[i64], cx: &mut Context<Self>) {
+        if !self.members_current(member_ids, None) {
+            return self.refuse_stale(cx);
+        }
+
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
 
         let gone = playlist_undo::rows(conn, member_ids).unwrap_or_default();
+        let touched: HashSet<i64> = gone.iter().map(|row| row.playlist_id).collect();
+        let refused = touched
+            .iter()
+            .find_map(|&id| self.playlist_edit_refused(id, MirrorEdit::Items));
+        if let Some(why) = refused {
+            self.refuse_playlist(why, cx);
+            return;
+        }
+
+        let count = member_ids.len();
+        let _hold = match self.hold_mirrors(touched.iter().copied()) {
+            Ok(hold) => hold,
+            Err(e) => {
+                self.write_failed(Failed::PlaylistRemove { count }, &e, cx);
+                return;
+            }
+        };
+
+        // A read that was writing when the check ran has committed by the time the hold's mark
+        // is in, and none starts over a held playlist, so the rows stand from here.
+        if !self.members_current(member_ids, None) {
+            return self.refuse_stale(cx);
+        }
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
         if let Err(e) = playlists::remove_members(conn, member_ids, now_secs()) {
-            let count = member_ids.len();
             self.write_failed(Failed::PlaylistRemove { count }, &e, cx);
             return;
         }
 
         self.record_playlists(vec![Change::Insert(gone)]);
         cx.emit(LibraryEvent::PlaylistsChanged);
+        self.send_sets(touched, cx);
     }
 
     pub fn undo_playlists(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2386,16 +2569,57 @@ impl Library {
     }
 
     fn step_playlists(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
-        let Some(conn) = self.conn.as_mut() else {
+        if self.conn.is_none() {
             return false;
-        };
+        }
 
         loop {
             let step = match back {
                 true => self.playlist_undo.take_undo(),
                 false => self.playlist_undo.take_redo(),
             };
-            let Some(PlaylistStep(step)) = step else {
+            let Some(taken) = step else {
+                return false;
+            };
+
+            // Held before the steps a read rewrote are dropped: a read that writes after this
+            // leaves the held mirrors alone, and one that wrote before has named them.
+            let _hold = match self.hold_step(&taken) {
+                Ok(hold) => hold,
+                Err(e) => {
+                    let failed = match back {
+                        true => {
+                            self.playlist_undo.restore_undo(taken);
+                            Failed::PlaylistUndo
+                        }
+                        false => {
+                            self.playlist_undo.restore_redo(taken);
+                            Failed::PlaylistRedo
+                        }
+                    };
+                    self.write_failed(failed, &e, cx);
+                    return false;
+                }
+            };
+            if self.forget_rewritten_with(&taken) {
+                continue;
+            }
+
+            let PlaylistStep { step, mirrors } = taken;
+            let again = |step| PlaylistStep {
+                step,
+                mirrors: mirrors.clone(),
+            };
+
+            if let Some(why) = self.step_refused(&step) {
+                match back {
+                    true => self.playlist_undo.restore_undo(again(step)),
+                    false => self.playlist_undo.restore_redo(again(step)),
+                }
+                self.refuse_playlist(why, cx);
+                return false;
+            }
+            let Some(conn) = self.conn.as_mut() else {
                 return false;
             };
 
@@ -2406,8 +2630,8 @@ impl Library {
                 Ok(None) => continue,
                 Err(e) => {
                     match back {
-                        true => self.playlist_undo.restore_undo(PlaylistStep(step)),
-                        false => self.playlist_undo.restore_redo(PlaylistStep(step)),
+                        true => self.playlist_undo.restore_undo(again(step)),
+                        false => self.playlist_undo.restore_redo(again(step)),
                     }
                     let failed = match back {
                         true => Failed::PlaylistUndo,
@@ -2418,9 +2642,10 @@ impl Library {
                 }
             };
 
+            self.send_step(&step, &reverse, cx);
             match back {
-                true => self.playlist_undo.undone(PlaylistStep(reverse)),
-                false => self.playlist_undo.redone(PlaylistStep(reverse)),
+                true => self.playlist_undo.undone(again(reverse)),
+                false => self.playlist_undo.redone(again(reverse)),
             }
             cx.emit(LibraryEvent::PlaylistsChanged);
             return true;
@@ -2441,8 +2666,14 @@ impl Library {
             return;
         }
 
+        // A read that wrote before this edit was made can't have touched its rows, so what it
+        // named goes before the step is kept.
+        self.forget_rewritten();
+
+        let step = playlist_undo::Step::new(changes);
+        let mirrors = self.step_mirrors(&step);
         self.playlist_undo.record(
-            PlaylistStep(playlist_undo::Step::new(changes)),
+            PlaylistStep { step, mirrors },
             None,
             std::time::Instant::now(),
         );
@@ -2674,7 +2905,12 @@ impl Library {
         let mut played = false;
         for id in self.linked(id) {
             if let Some(&row) = self.row_by_id.get(&id) {
-                projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+                // A source's figure can sit at the top of the range.
+                let _ = projection.plays[row as usize].try_update(
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                    |n| n.checked_add(1),
+                );
                 projection.last_played[row as usize].fetch_max(now, Ordering::Relaxed);
                 played = true;
             }
@@ -2698,6 +2934,11 @@ impl Library {
             return;
         };
         if links::fold_last_played(conn, &mut last).is_err() {
+            return;
+        }
+
+        // A source's own count for a row goes over rox's.
+        if rox_library::source_plays::overlay_both(conn, &mut counts, &mut last).is_err() {
             return;
         }
 
@@ -3662,7 +3903,8 @@ fn tidy_at_launch(
 
     let ensured = playlists::ensure_favourites(conn, now_secs()).map(|_| ());
     let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
-    ensured.and(deduped).and(departed)
+    let unsent = rox_library::source_playlists::fail_unsent(conn).map(|_| ());
+    ensured.and(deduped).and(unsent).and(departed)
 }
 
 /// A library step that failed, as the status line words it.
@@ -5296,6 +5538,94 @@ mod tests {
                 "Couldn't add 2 tracks to \"Road Trip\": forced"
             );
             assert_eq!(failed.borrow().len(), 2);
+        }
+
+        #[gpui::test]
+        fn a_mirror_whose_plugin_takes_no_edit_stays_as_its_service_has_it(
+            cx: &mut TestAppContext,
+        ) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, _) = opened(&db, cx);
+            let id = seed(&library, cx);
+
+            let mirror = library.update(cx, |library, _| {
+                let conn = library.conn.as_mut().unwrap();
+                let listed = [("p1".to_string(), "Road Trip".to_string())];
+                rox_library::source_playlists::put_listed(
+                    conn,
+                    "plugin:off",
+                    &listed,
+                    |_| false,
+                    |_| false,
+                    1,
+                )
+                .unwrap();
+                rox_library::source_playlists::mirrors(conn, "plugin:off").unwrap()[0].id
+            });
+            let read_only = Some(crate::plugin_playlists::Edits::default());
+            assert_eq!(
+                library.read_with(cx, |library, _| library.mirror_edits(mirror)),
+                read_only
+            );
+
+            library.update(cx, |library, cx| library.add_to_playlist(mirror, &[id], cx));
+            assert_eq!(
+                status(&library, cx),
+                "\"Road Trip\" only holds tracks from plugin:off"
+            );
+
+            library.update(cx, |library, cx| {
+                library.rename_playlist(mirror, "Elsewhere", cx)
+            });
+            assert_eq!(
+                status(&library, cx),
+                "\"Road Trip\" can't be changed that way from rox"
+            );
+
+            library.update(cx, |library, cx| {
+                library.rename_playlist(mirror, "Elsewhere", cx);
+                library.delete_playlist(mirror, cx);
+                let def = rox_library::playlists::SmartDef::default();
+                library.set_playlist_definition(mirror, &def, cx);
+            });
+
+            let listed = library.read_with(cx, |library, _| library.playlists());
+            let kept = listed
+                .iter()
+                .find(|playlist| playlist.id == mirror)
+                .unwrap();
+            assert_eq!(kept.name, "Road Trip");
+            assert_eq!(kept.tracks, 0);
+            assert_eq!(kept.kind, rox_library::playlists::PlaylistKind::Static);
+        }
+
+        #[gpui::test]
+        fn a_mirror_takes_no_track_from_another_source(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, _) = opened(&db, cx);
+            let id = seed(&library, cx);
+
+            let mirror = library.update(cx, |library, _| {
+                let conn = library.conn.as_mut().unwrap();
+                rox_library::source_playlists::create(conn, "plugin:off", "Fresh", 1).unwrap()
+            });
+
+            let why = library.read_with(cx, |library, _| library.playlist_refuses(mirror, &[id]));
+            assert_eq!(
+                why.as_ref().map(|why| why.as_ref()),
+                Some("\"Fresh\" only holds tracks from plugin:off")
+            );
+            let own = library
+                .update(cx, |library, cx| library.create_playlist("Mine", cx))
+                .unwrap();
+            assert_eq!(
+                library.read_with(cx, |library, _| library.playlist_refuses(own, &[id])),
+                None
+            );
         }
 
         #[gpui::test]

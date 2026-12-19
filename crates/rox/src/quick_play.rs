@@ -48,6 +48,7 @@ const ABSENCE_FIELDS: &[&str] = &[
     "title",
     "rating",
     "plays",
+    "lastplayed",
 ];
 
 const SYNTAX_KEYS: &[&str] = &[

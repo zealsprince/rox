@@ -215,6 +215,21 @@ pub struct SourceCap {
     pub ratings: bool,
     #[serde(default)]
     pub plays: bool,
+    #[serde(default)]
+    pub play_counts: bool,
+    #[serde(default)]
+    pub playlists: Option<PlaylistsDecl>,
+}
+
+/// The service's playlists show in rox. Each switch lets rox make that edit there, and the
+/// object with none on mirrors them read-only.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaylistsDecl {
+    pub create: bool,
+    pub rename: bool,
+    pub delete: bool,
+    pub items: bool,
 }
 
 /// Each waits on its own switch on the Plugins page; the declaration alone reaches no user.
@@ -751,15 +766,50 @@ fn check_panels(manifest: &Manifest) -> Result<(), String> {
         };
 
         // A plugin's panel shows its own source, never another plugin's.
-        if kind == "source browser" {
+        if kind == "source browser" || kind == "source tree" {
             let own = format!("{SOURCE_PREFIX}{}", manifest.id);
             if config.get("source").and_then(|s| s.as_str()) != Some(own.as_str()) {
                 return refuse(&format!("has to name its own source, {own}"));
             }
         }
+
+        // A button or canvas item in the panel could run another plugin's action as the user.
+        if let Some(other) = foreign_action(&panel.preset, &manifest.id) {
+            return refuse(&format!(
+                "runs {other:?}; a declared panel runs only {RUN_PLUGIN_ACTION}:{}/<action>",
+                manifest.id
+            ));
+        }
     }
 
     Ok(())
+}
+
+/// The command a button, canvas item or key runs a plugin's action with, as
+/// `run_plugin_action:<plugin>/<action>`.
+pub const RUN_PLUGIN_ACTION: &str = "run_plugin_action";
+
+/// The first `run_plugin_action` anywhere in `value`, key or string, that names a plugin other
+/// than `own`. The walk reads every string so it holds for any panel's config shape.
+fn foreign_action(value: &serde_json::Value, own: &str) -> Option<String> {
+    let foreign = |text: &str| {
+        let (command, arg) = text.split_once(':')?;
+        if command.trim() != RUN_PLUGIN_ACTION {
+            return None;
+        }
+
+        let plugin = arg.split_once('/').map(|(plugin, _)| plugin);
+        (plugin != Some(own)).then(|| text.to_string())
+    };
+
+    match value {
+        serde_json::Value::String(text) => foreign(text),
+        serde_json::Value::Array(items) => items.iter().find_map(|item| foreign_action(item, own)),
+        serde_json::Value::Object(map) => map
+            .iter()
+            .find_map(|(key, item)| foreign(key).or_else(|| foreign_action(item, own))),
+        _ => None,
+    }
 }
 
 pub fn platform() -> String {
@@ -1311,6 +1361,8 @@ mod tests {
                 favourites: None,
                 ratings: false,
                 plays: false,
+                play_counts: false,
+                playlists: None,
             })
         );
     }
@@ -1424,6 +1476,53 @@ mod tests {
 
         let left_out = parse(&script_manifest("")).unwrap();
         assert!(!left_out.capabilities.source.unwrap().plays);
+    }
+
+    #[test]
+    fn play_counts_is_a_switch_on_the_source() {
+        let declared = script_manifest("").replace(
+            r#""scrobble": false"#,
+            r#""scrobble": false, "play_counts": true"#,
+        );
+        let source = parse(&declared).unwrap().capabilities.source.unwrap();
+        assert!(source.play_counts);
+        assert!(!source.plays, "hearing of plays is a switch of its own");
+
+        let left_out = parse(&script_manifest("")).unwrap();
+        assert!(!left_out.capabilities.source.unwrap().play_counts);
+    }
+
+    #[test]
+    fn playlists_say_which_edits_rox_may_make() {
+        let with = |playlists: &str| {
+            script_manifest("").replace(
+                r#""scrobble": false"#,
+                &format!(r#""scrobble": false, "playlists": {playlists}"#),
+            )
+        };
+
+        let some = parse(&with(r#"{ "create": true, "items": true }"#)).unwrap();
+        assert_eq!(
+            some.capabilities.source.unwrap().playlists,
+            Some(PlaylistsDecl {
+                create: true,
+                rename: false,
+                delete: false,
+                items: true,
+            })
+        );
+
+        let read_only = parse(&with("{}")).unwrap();
+        assert_eq!(
+            read_only.capabilities.source.unwrap().playlists,
+            Some(PlaylistsDecl::default())
+        );
+
+        let left_out = parse(&script_manifest("")).unwrap();
+        assert_eq!(left_out.capabilities.source.unwrap().playlists, None);
+
+        assert!(parse(&with(r#"{ "reorder": true }"#)).is_err());
+        assert!(parse(&with("true")).is_err());
     }
 
     #[test]
@@ -2160,6 +2259,23 @@ mod tests {
     }
 
     #[test]
+    fn a_source_tree_has_to_name_its_own_source() {
+        let tree = |source: &str| {
+            format!(
+                r#"[{{ "name": "Folders", "preset": {{ "panel_name": "source tree", "info": {{ "panel": {{ "source": {source:?}, "root": "folders" }} }} }} }}]"#
+            )
+        };
+
+        let own = parse(&with_panels(&tree("plugin:example-tones"))).expect("its own source");
+        assert_eq!(own.capabilities.panels[0].panel_name(), Some("source tree"));
+
+        for source in ["plugin:someone-else", ""] {
+            let err = parse(&with_panels(&tree(source))).unwrap_err().to_string();
+            assert!(err.contains("its own source"), "{source:?}: {err}");
+        }
+    }
+
+    #[test]
     fn a_declared_panel_with_children_is_refused() {
         let text = with_panels(
             r#"[{ "name": "Pair", "preset": { "panel_name": "group", "children": [{ "panel_name": "library", "children": [], "info": { "panel": {} } }], "info": { "panel": {} } } }]"#,
@@ -2197,6 +2313,33 @@ mod tests {
         ));
         let err = parse(&twice).unwrap_err().to_string();
         assert!(err.contains("twice"), "{err}");
+    }
+
+    #[test]
+    fn a_declared_panel_runs_only_its_own_plugins_actions() {
+        let controls = |action: &str| {
+            with_panels(&format!(
+                r#"[{{ "name": "Pad", "preset": {{ "panel_name": "custom controls", "info": {{ "panel": {{ "buttons": [{{ "id": 1, "action": {action:?} }}] }} }} }} }}]"#
+            ))
+        };
+
+        parse(&controls("run_plugin_action:example-tones/export")).expect("its own action");
+        parse(&controls("toggle_playback")).expect("a rox command");
+
+        for action in [
+            "run_plugin_action:someone-else/delete",
+            " run_plugin_action :someone-else/delete",
+            "run_plugin_action:example-tones",
+            "run_plugin_action:",
+        ] {
+            let err = parse(&controls(action)).unwrap_err().to_string();
+            assert!(err.contains("runs only"), "{action:?}: {err}");
+        }
+
+        let canvas = with_panels(
+            r#"[{ "name": "Board", "preset": { "panel_name": "canvas", "info": { "panel": { "pages": [{ "items": [{ "action": "run_plugin_action:someone-else/delete" }] }] } } } }]"#,
+        );
+        assert!(parse(&canvas).is_err(), "deep in any panel's config");
     }
 
     #[test]

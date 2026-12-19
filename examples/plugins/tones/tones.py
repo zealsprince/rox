@@ -16,12 +16,19 @@ in any plugin:
   on every OS when rox goes away without saying goodbye.
 
 It also offers one action, Export WAV, which writes tones to files as a job
-rox polls for progress and can stop. A chord names its notes twice: as
-chapters on the seek strip, and as a timed lyrics sheet.
+rox polls for progress and can stop. Its Note field lists the notes in what
+the user picked, so one note of a chord can be written on its own. A chord
+names its notes twice: as chapters on the seek strip, and as a timed lyrics
+sheet.
+
+Beside the two collections sits a folder, By Note, that files every track
+under its octave and then its root note. The manifest declares a Source Tree
+panel on it.
 
 Both collections show each track's pitch in a Hertz column and can be sorted
 by rox. Tones applies the whole order rox asks for. Chords applies only the
-first level and says so, and rox sorts by the rest itself.
+first level and says so, and rox sorts by the rest itself. Every track also
+carries its sample rate, bit depth and a comment saying what it's made of.
 
 Only the standard library is used, so there's nothing to install.
 """
@@ -190,19 +197,53 @@ def page_of(items, cursor):
 
 
 def node(node_id):
+    place = CATALOG.get(node_id) or FOLDERS[node_id]
     return {"node": {
         "id": node_id,
-        "title": CATALOG[node_id]["title"],
-        "subtitle": CATALOG[node_id]["subtitle"],
-        "collection": True,
+        "title": place["title"],
+        "subtitle": place["subtitle"],
+        "collection": node_id in CATALOG,
     }}
 
 
 def tracks_of(node_id):
-    if node_id not in CATALOG:
-        raise Failure(-32602, f"no node {node_id!r}")
+    if node_id in CATALOG:
+        return [t for t, _, _ in CATALOG[node_id]["tracks"]]
 
-    return [t for t, _, _ in CATALOG[node_id]["tracks"]]
+    if "keys" in FOLDERS.get(node_id, {}):
+        return [BY_KEY[key][0] for key in FOLDERS[node_id]["keys"]]
+
+    raise Failure(-32602, f"no node {node_id!r}")
+
+
+def keys_under(item):
+    # A track's key, or every track under a node however deep, so an action
+    # picked on a folder reaches what's in it.
+    if item in BY_KEY:
+        return [item]
+
+    if item in FOLDERS and "children" in FOLDERS[item]:
+        return [key for child in FOLDERS[item]["children"] for key in keys_under(child)]
+
+    if item in CATALOG or item in FOLDERS:
+        return [t["key"] for t in tracks_of(item)]
+
+    return []
+
+
+def detailed(t):
+    # Details are newer than the protocol's first version, so they wait for
+    # hello to list them. Only what's true of a generated tone is sent.
+    if "track-details" not in state["features"]:
+        return t
+
+    hertz = [str(f) for _, f in voices_of(t["key"])]
+    if len(hertz) == 1:
+        comment = f"A sine wave at {hertz[0]} Hz"
+    else:
+        comment = f"Sine waves at {', '.join(hertz[:-1])} and {hertz[-1]} Hz together"
+
+    return dict(t, sample_rate_hz=RATE, bit_depth=16, comment=comment)
 
 
 def token_of(tracks):
@@ -271,11 +312,17 @@ def sorted_by(tracks, order):
 
 def browse(params):
     if params.get("node") is None:
-        roots = [node(node_id) for node_id in CATALOG]
+        roots = [node(node_id) for node_id in [*CATALOG, "notes"]]
         return {"entries": roots, "cursor": None}
 
     node_id = params["node"]
-    tracks = tracks_of(node_id)
+
+    # A folder that holds folders lists them, a page at a time like tracks.
+    if "children" in FOLDERS.get(node_id, {}):
+        listed, cursor = page_of(FOLDERS[node_id]["children"], params.get("cursor"))
+        return {"entries": [node(child) for child in listed], "cursor": cursor}
+
+    tracks = [detailed(t) for t in tracks_of(node_id)]
     answer = {}
 
     # Fields and sorting are newer than the protocol's first version, so they
@@ -298,7 +345,7 @@ def browse(params):
 
 def search(params):
     query = str(params.get("query", "")).strip().lower()
-    found = [t for t, _, _ in BY_KEY.values() if query in t["title"].lower()]
+    found = [detailed(t) for t, _, _ in BY_KEY.values() if query in t["title"].lower()]
 
     listed, cursor = page_of(found, params.get("cursor"))
     return {"entries": [{"track": t} for t in listed], "cursor": cursor}
@@ -315,7 +362,7 @@ def sync(params):
     listed, cursor = page_of(tracks, params.get("cursor"))
     return {
         "unchanged": False,
-        "tracks": listed,
+        "tracks": [detailed(t) for t in listed],
         "cursor": cursor,
         # Sent on the last page only: rox stores it once every page is in.
         "token": token if cursor is None else None,
@@ -351,6 +398,52 @@ def open_stream(params):
 
 def notes_of(key):
     return CHORD_NOTES.get(key[len("chord:"):]) if key.startswith("chord:") else None
+
+
+def voices_of(key):
+    # Each note sounding in a track, with its pitch.
+    _, freqs, _ = BY_KEY[key]
+    names = notes_of(key) or [key[len("tone:"):]]
+    return list(zip(names, freqs))
+
+
+def root_of(key):
+    # The lowest note is the root of every chord here.
+    return min(voices_of(key), key=lambda voice: voice[1])
+
+
+# The By Note folder: an octave, then the notes in it, then the tracks rooted
+# on each. Folders aren't collections, so there's nothing to keep, and their
+# ids are as fixed as the keys are.
+def folders():
+    rooted = {}
+    for key in BY_KEY:
+        rooted.setdefault(root_of(key), []).append(key)
+
+    notes = sorted(rooted, key=lambda voice: voice[1])
+    octaves = sorted({name[-1] for name, _ in notes})
+
+    found = {"notes": {
+        "title": "By Note",
+        "subtitle": "Tones and chords by root note",
+        "children": [f"octave:{octave}" for octave in octaves],
+    }}
+    for octave in octaves:
+        names = [name for name, _ in notes if name[-1] == octave]
+        found[f"octave:{octave}"] = {
+            "title": f"Octave {octave}",
+            "subtitle": ", ".join(names),
+            "children": [f"note:{name}" for name in names],
+        }
+    for voice in notes:
+        keys = rooted[voice]
+        noun = "track" if len(keys) == 1 else "tracks"
+        found[f"note:{voice[0]}"] = {"title": voice[0], "subtitle": f"{len(keys)} {noun}", "keys": keys}
+
+    return found
+
+
+FOLDERS = folders()
 
 
 def lyrics(params):
@@ -410,20 +503,24 @@ def action(params):
     if params.get("action") != "export":
         raise Failure(-32602, f"no action {params.get('action')!r}")
 
-    # Items are tracks' keys or collections' ids, so a collection exports
-    # every tone in it.
-    keys = []
-    for item in params.get("items") or []:
-        if item in CATALOG:
-            keys.extend(t["key"] for t, _, _ in CATALOG[item]["tracks"])
-        elif item in BY_KEY:
-            keys.append(item)
+    # Items are tracks' keys or nodes' ids, so a collection or a folder
+    # exports every tone in it.
+    keys = picked(params)
     if not keys:
         raise Failure(-32602, "nothing to export")
 
-    seconds = (params.get("params") or {}).get("seconds", TONE_SECS)
+    given = params.get("params") or {}
+    seconds = given.get("seconds", TONE_SECS)
     if not isinstance(seconds, int) or not 1 <= seconds <= 60:
         raise Failure(-32602, "the length has to be 1 to 60 seconds")
+
+    # A host without action-options shows Note as a text box, so a typed
+    # name lands here too and has to be checked.
+    note = given.get("note") or ALL_NOTES
+    if note != ALL_NOTES:
+        keys = [key for key in keys if note in dict(voices_of(key))]
+        if not keys:
+            raise Failure(-32602, f"nothing picked has the note {note}")
 
     folder = export_dir()
     job = {"done": 0, "total": len(keys), "text": "", "stop": False, "end": None}
@@ -431,11 +528,36 @@ def action(params):
         job_id = f"j{next(job_ids)}"
         jobs[job_id] = job
 
-    threading.Thread(target=export, args=(job, keys, seconds, folder), daemon=True).start()
+    threading.Thread(target=export, args=(job, keys, seconds, note, folder), daemon=True).start()
     return {"job": job_id}
 
 
-def export(job, keys, seconds, folder):
+def picked(params):
+    keys = []
+    for item in params.get("items") or []:
+        keys.extend(key for key in keys_under(item) if key not in keys)
+    return keys
+
+
+# The Note field's value for a whole tone or chord.
+ALL_NOTES = "all"
+
+
+def options(params):
+    # The dialog asks for Export's Note choices when it opens, with the same
+    # items the action will get. Only the plugin knows which notes they hold.
+    if (params.get("action"), params.get("field")) != ("export", "note"):
+        raise Failure(-32602, f"no options for {params.get('action')!r} {params.get('field')!r}")
+
+    voices = {}
+    for key in picked(params):
+        voices.update(voices_of(key))
+
+    notes = sorted(voices, key=voices.get)
+    return {"options": [{"value": ALL_NOTES, "label": "Every note"}] + [{"value": note} for note in notes]}
+
+
+def export(job, keys, seconds, note, folder):
     for key in keys:
         if job["stop"]:
             job["end"] = {"error": "stopped"}
@@ -443,9 +565,11 @@ def export(job, keys, seconds, folder):
 
         t, freqs, _ = BY_KEY[key]
         job["text"] = t["title"]
+        if note != ALL_NOTES:
+            freqs = [dict(voices_of(key))[note]]
         data = wav(tuple(freqs), seconds, state["volume"])
 
-        name = key.replace(":", " ") + ".wav"
+        name = key.replace(":", " ") + ("" if note == ALL_NOTES else f" {note}") + ".wav"
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
 
@@ -490,6 +614,7 @@ METHODS = {
     "source.action": action,
     "source.job": job_state,
     "source.cancel": cancel,
+    "source.options": options,
     "source.lyrics": lyrics,
 }
 

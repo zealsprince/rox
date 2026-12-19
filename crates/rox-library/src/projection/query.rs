@@ -19,6 +19,7 @@ pub enum QueryField {
     Composer,
     Rating,
     Plays,
+    LastPlayed,
     Added,
 }
 
@@ -26,7 +27,7 @@ impl QueryField {
     pub fn numeric(self) -> bool {
         matches!(
             self,
-            QueryField::Rating | QueryField::Plays | QueryField::Added
+            QueryField::Rating | QueryField::Plays | QueryField::LastPlayed | QueryField::Added
         )
     }
 
@@ -52,6 +53,7 @@ pub const QUERY_FIELDS: &[(&str, QueryField)] = &[
     ("composer", QueryField::Composer),
     ("rating", QueryField::Rating),
     ("plays", QueryField::Plays),
+    ("lastplayed", QueryField::LastPlayed),
     ("added", QueryField::Added),
 ];
 

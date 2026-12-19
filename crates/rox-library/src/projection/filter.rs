@@ -148,6 +148,7 @@ pub(super) fn blank_comments() -> SymTable {
         lower: vec![String::new()],
         sort: Vec::new(),
         sort_lower: Vec::new(),
+        elsewhere: Vec::new(),
     }
 }
 
@@ -244,6 +245,7 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
             Some(
                 QueryField::Rating
                 | QueryField::Plays
+                | QueryField::LastPlayed
                 | QueryField::Added
                 | QueryField::Comment
                 | QueryField::Composer,

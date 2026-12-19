@@ -220,13 +220,13 @@ mod tests {
     use super::*;
 
     fn track(title: &str, artist: &str, album: &str) -> Entry {
-        Entry::Track(Track {
+        Entry::Track(Box::new(Track {
             key: title.into(),
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
             ..Default::default()
-        })
+        }))
     }
 
     fn titles(entries: &[Entry]) -> Vec<&str> {

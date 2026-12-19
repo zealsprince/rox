@@ -17,6 +17,7 @@ use rox_library::cue::{PLUGIN_PREFIX, TrackKey};
 use rox_library::locator::{Locator, PluginStream};
 use rox_library::members::{self, PluginTrack};
 use rox_library::rusqlite::Connection;
+use rox_library::source_plays::Counted;
 use rox_library::store;
 use rox_net::providers::{LyricsCandidate, MetadataCandidate, TrackQuery};
 use rox_playback::continuation::{self, Pick};
@@ -192,8 +193,8 @@ static AFTER_APPLY: OnceLock<fn(&mut App)> = OnceLock::new();
 
 static LIVE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// The least time between two asks for a plugin's flags and ratings when rox's window
-/// comes back to the front.
+/// The least time between two asks for a plugin's flags, ratings, play counts and playlists when
+/// rox's window comes back to the front.
 pub const FOCUS_REFRESH_GAP: Duration = Duration::from_secs(5 * 60);
 
 static ASKED: LazyLock<Mutex<Asked>> = LazyLock::new(Default::default);
@@ -557,6 +558,7 @@ pub fn apply(cx: &mut App) {
     if live_moved() || !changed.is_empty() {
         library.update(cx, |library, cx| library.reload_projection(cx));
     }
+    crate::plugin_playlists::offers_moved(&library, cx);
 
     crate::renderers::enforce(cx);
 
@@ -702,6 +704,17 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
     }
 
     (stopping, fresh)
+}
+
+/// Whether the source is a plugin switched off or gone from the plugins folder, as of the last
+/// apply. Before the first apply nothing is.
+pub(crate) fn hides(source: &str) -> bool {
+    let Ok(live) = LIVE.lock() else {
+        return false;
+    };
+
+    live.as_ref()
+        .is_some_and(|live| source.starts_with(PLUGIN_PREFIX) && !live.contains(source))
 }
 
 fn live_moved() -> bool {
@@ -1108,6 +1121,8 @@ pub fn remove(kind: Kind, id: &str, cx: &mut App) -> Task<Result<usize, String>>
     let caches = caches_of(kind, id);
     let source = source_of(id);
     let stopping = take_host(kind, id);
+    crate::plugin_playlists::forget(&source, &library.read(cx).db_path(), cx);
+    crate::plugin_playlists::offers_moved(&library, cx);
 
     settings::forget_plugin(kind, id);
     set_developing(kind, id, false);
@@ -1999,6 +2014,25 @@ fn track(mut wire: wire::Track) -> PluginTrack {
         live: wire.live,
         go_to,
         rating: wire.rating,
+        counted: Counted {
+            plays: wire.plays,
+            last_played: wire.last_played,
+        },
+        details: Box::new(members::Details {
+            comment: wire.comment,
+            composer: wire.composer,
+            month: wire.month,
+            day: wire.day,
+            sample_rate_hz: wire.sample_rate_hz,
+            bit_depth: wire.bit_depth,
+            title_sort: wire.title_sort,
+            artist_sort: wire.artist_sort,
+            album_artist_sort: wire.album_artist_sort,
+            album_sort: wire.album_sort,
+            bpm: wire.bpm,
+            isrc: wire.isrc,
+            recording_id: wire.recording_id,
+        }),
     }
 }
 
@@ -2037,7 +2071,7 @@ fn page(wire: wire::Page) -> Page {
                     go_to.insert(t.key.clone(), go_to_of((**nodes).clone()));
                 }
 
-                (Entry::Track(track(t)), values)
+                (Entry::Track(track(*t)), values)
             }
             wire::Entry::Section(section) => (
                 Entry::Section {
@@ -2335,11 +2369,22 @@ pub fn has_ratings(source: &str) -> bool {
     offers(source, |cap| cap.ratings)
 }
 
+pub fn has_play_counts(source: &str) -> bool {
+    offers(source, |cap| cap.play_counts)
+}
+
 // A rating from a plugin that didn't declare `ratings` would be overwritten by rox's own and
-// never sent back, so only a declared one is kept.
-fn rated_by(source: &str, mut tracks: Vec<PluginTrack>) -> Vec<PluginTrack> {
+// never sent back, so only a declared one is kept. Play counts are kept on the same terms: a
+// row holding one stops showing rox's own listens.
+pub(crate) fn declared_only(source: &str, mut tracks: Vec<PluginTrack>) -> Vec<PluginTrack> {
     if !has_ratings(source) {
         tracks.iter_mut().for_each(|track| track.rating = None);
+    }
+
+    if !has_play_counts(source) {
+        tracks
+            .iter_mut()
+            .for_each(|track| track.counted = Counted::default());
     }
 
     tracks
@@ -2687,7 +2732,7 @@ impl Station {
             .filter(|track| self.skip.as_ref() != Some(&track.key))
             .cloned()
             .collect();
-        let tracks = rated_by(&self.source, tracks);
+        let tracks = declared_only(&self.source, tracks);
 
         let write = || -> Result<Vec<i64>, String> {
             let mut conn = store::open(&self.db_path).map_err(|e| e.to_string())?;
@@ -2741,7 +2786,7 @@ fn list_node(source: &str, node: &str) -> Result<Vec<PluginTrack>, String> {
             .and_then(wire::decode::<wire::Page>)?;
 
         tracks.extend(page.entries.into_iter().filter_map(|entry| match entry {
-            wire::Entry::Track(t) => Some(track(t)),
+            wire::Entry::Track(t) => Some(track(*t)),
             _ => None,
         }));
 
@@ -2876,7 +2921,7 @@ fn tracks_in(entries: &[Entry]) -> usize {
 }
 
 pub enum RadioSeed {
-    Track(PluginTrack),
+    Track(Box<PluginTrack>),
     Node(String),
 }
 
@@ -2972,7 +3017,7 @@ pub fn play_similar_to_key(
         library,
         player,
         &source,
-        RadioSeed::Track(track),
+        RadioSeed::Track(Box::new(track)),
         cx,
     ))
 }
@@ -3015,8 +3060,9 @@ pub fn icon(source: &str) -> Option<gpui::SharedString> {
     Some(rox_design::assets::plugin_icon(id, &folder.hash, bytes))
 }
 
-/// Asks each running plugin for its rows' flags and ratings again. The projection reloads
-/// only when a rating moved.
+/// Asks each running plugin for its rows' flags, ratings, play counts and playlists again. The
+/// projection reloads only when a rating or a playlist moved, and the counts are reread when
+/// only they did.
 pub fn refresh_on_focus(library: &Entity<Library>, cx: &mut App) {
     if !allowed() {
         return;
@@ -3025,7 +3071,12 @@ pub fn refresh_on_focus(library: &Entity<Library>, cx: &mut App) {
     let asks: Vec<(String, Host)> = match HOSTS.read() {
         Ok(table) => table
             .iter()
-            .filter(|(_, running)| asks_flags(&running.host) || rates(&running.host))
+            .filter(|(_, running)| {
+                asks_flags(&running.host)
+                    || rates(&running.host)
+                    || counts(&running.host)
+                    || crate::plugin_playlists::lists(&running.host)
+            })
             .map(|(source, running)| (source.clone(), running.host.clone()))
             .collect(),
         Err(_) => return,
@@ -3037,12 +3088,28 @@ pub fn refresh_on_focus(library: &Entity<Library>, cx: &mut App) {
             continue;
         };
 
-        write_if(library.clone(), cx, move |db_path| {
+        let asked = write_if(library.clone(), cx, move |db_path| {
             let _asking = asking;
             refresh_flags(&host, &db_path, &source);
-            let moved = crate::plugin_ratings::refresh(&host, &db_path, &source);
+            let rerated = crate::plugin_ratings::refresh(&host, &db_path, &source);
+            let recounted = crate::plugin_counts::refresh(&host, &db_path, &source);
+            let relisted = crate::plugin_playlists::refresh(&host, &db_path, &source);
 
-            (Ok(()), moved)
+            (Ok(recounted && !rerated && !relisted), rerated || relisted)
+        });
+
+        // A reload after a rating moved reads the counts too. Counts alone are cheaper to
+        // reread than the whole projection.
+        // A plugin that stopped for good since shows its playlists read only.
+        let library = library.clone();
+        cx.spawn(async move |cx| {
+            if let Ok(true) = asked.await {
+                library
+                    .update(cx, |library, cx| library.reload_plays(cx))
+                    .ok();
+            }
+            cx.update(|cx| crate::plugin_playlists::offers_moved(&library, cx))
+                .ok();
         })
         .detach();
     }
@@ -3054,6 +3121,14 @@ pub(crate) fn rates(host: &Host) -> bool {
         .source
         .as_ref()
         .is_some_and(|cap| cap.ratings)
+}
+
+pub(crate) fn counts(host: &Host) -> bool {
+    host.manifest()
+        .capabilities
+        .source
+        .as_ref()
+        .is_some_and(|cap| cap.play_counts)
 }
 
 fn refresh_flags(host: &Host, db_path: &Path, source: &str) {
@@ -3085,11 +3160,23 @@ fn refresh_flags(host: &Host, db_path: &Path, source: &str) {
     }
 }
 
-fn fetch_collection(
+pub(crate) fn fetch_collection(
     host: &Host,
     collection: &str,
     token: &str,
 ) -> Result<Option<(Vec<PluginTrack>, String)>, String> {
+    fetch_collection_upto(host, collection, token, usize::MAX)
+        .map(|read| read.map(|(tracks, token, _)| (tracks, token)))
+}
+
+/// Reads a collection, stopping at the first page that takes it past `cap` tracks. A read cut
+/// short comes back with no token and `false`, so the next read starts over.
+pub(crate) fn fetch_collection_upto(
+    host: &Host,
+    collection: &str,
+    token: &str,
+    cap: usize,
+) -> Result<Option<(Vec<PluginTrack>, String, bool)>, String> {
     let timeouts = host.timeouts();
     let mut tracks = Vec::new();
     let mut cursor: Option<String> = None;
@@ -3110,10 +3197,13 @@ fn fetch_collection(
         }
 
         tracks.extend(answer.tracks.into_iter().map(track));
+        if tracks.len() > cap {
+            return Ok(Some((tracks, String::new(), false)));
+        }
 
         match answer.cursor {
             Some(next) => cursor = Some(next),
-            None => return Ok(Some((tracks, answer.token.unwrap_or_default()))),
+            None => return Ok(Some((tracks, answer.token.unwrap_or_default(), true))),
         }
     }
 
@@ -3146,7 +3236,7 @@ fn sync_collection(
         return Ok(None);
     };
 
-    let tracks = rated_by(source, tracks);
+    let tracks = declared_only(source, tracks);
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
     members::set_collection(&mut conn, source, &synced.id, &tracks).map_err(|e| e.to_string())?;
 
@@ -3273,6 +3363,7 @@ pub fn set_synced(
             let synced = sync_collection(&host, &db_path, &source, &collection);
             refresh_flags(&host, &db_path, &source);
             crate::plugin_ratings::refresh(&host, &db_path, &source);
+            crate::plugin_counts::refresh(&host, &db_path, &source);
             synced.map(|rows| rows.unwrap_or(0))
         }
 
@@ -3342,7 +3433,9 @@ pub fn sync_now(
 
         refresh_flags(&host, &db_path, &source);
         let rerated = crate::plugin_ratings::refresh(&host, &db_path, &source);
-        (Ok(written), wrote || rerated)
+        let recounted = crate::plugin_counts::refresh(&host, &db_path, &source);
+        let relisted = crate::plugin_playlists::refresh(&host, &db_path, &source);
+        (Ok(written), wrote || rerated || recounted || relisted)
     })
 }
 
@@ -3356,7 +3449,7 @@ pub fn pick(
         return Task::ready(Err(NO_HOST.to_string()));
     }
 
-    let tracks = rated_by(source, tracks);
+    let tracks = declared_only(source, tracks);
     let source = source.to_string();
     write(library, cx, move |db_path| {
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
@@ -3370,7 +3463,7 @@ pub fn save(
     tracks: Vec<PluginTrack>,
     cx: &mut App,
 ) -> Task<Result<Vec<TrackKey>, String>> {
-    let tracks = rated_by(source, tracks);
+    let tracks = declared_only(source, tracks);
     let source = source.to_string();
     write(library, cx, move |db_path| {
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
@@ -3577,6 +3670,26 @@ fn same_song(tracks: &[PluginTrack], artist: &str, title: &str) -> Option<usize>
 
     let found = crate::names::Index::build(rows).resolve(artist, title);
     found.into_iter().min().map(|at| at as usize)
+}
+
+/// Puts a host in the table the way an apply does, for a test that drives rox's own calls.
+#[cfg(test)]
+pub(crate) fn run_for_test(source: &str, host: Host) {
+    let running = Running {
+        host,
+        label: source.to_string(),
+        hash: String::new(),
+        config: Value::Null,
+    };
+    HOSTS
+        .write()
+        .unwrap()
+        .insert(source.to_string(), Arc::new(running));
+}
+
+#[cfg(test)]
+pub(crate) fn stop_for_test(source: &str) {
+    HOSTS.write().unwrap().remove(source);
 }
 
 #[cfg(test)]

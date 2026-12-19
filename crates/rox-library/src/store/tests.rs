@@ -1829,19 +1829,237 @@ fn schema_32() -> serde_json::Value {
     schema
 }
 
+/// The schema at 33: 32 plus the table of what a source's service counts for its tracks.
+fn schema_33() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_32();
+    schema["user_version"] = 33.into();
+
+    let sql = "CREATE TABLE source_plays (
+            source      TEXT NOT NULL,
+            path        TEXT NOT NULL,
+            plays       INTEGER,
+            last_played INTEGER,
+            PRIMARY KEY (source, path)
+        )";
+    let index = "sqlite_autoindex_source_plays_1";
+    let master = schema["master"].as_array_mut().unwrap();
+    master.push(json!(["table", "source_plays", "source_plays", sql]));
+    master.push(json!(["index", index, "source_plays", null]));
+
+    schema["tables"]["source_plays"] = json!([
+        [0, "source", "TEXT", 1, null, 1, 0],
+        [1, "path", "TEXT", 1, null, 2, 0],
+        [2, "plays", "INTEGER", 0, null, 0, 0],
+        [3, "last_played", "INTEGER", 0, null, 0, 0],
+    ]);
+    schema["indexes"][index] = json!([
+        [0, 0, "source", 0, "BINARY", 1],
+        [1, 1, "path", 0, "BINARY", 1],
+        [2, -1, null, 0, "BINARY", 0],
+    ]);
+    schema["foreign_keys"]["source_plays"] = json!([]);
+    schema
+}
+
+/// The schema at 34: 33 with `playlists` and `playlist_tracks` rebuilt with AUTOINCREMENT, and
+/// `playlists` holding the columns that tie a playlist to a source's service. The rebuilt tables
+/// go to the end of sqlite_master, after the sequence table the first of them makes.
+fn schema_34() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_33();
+    schema["user_version"] = 34.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let rebuilt = ["playlists", "playlist_tracks", "playlist_tracks_list"];
+    let before = master.len();
+    master.retain(|row| !rebuilt.contains(&row[1].as_str().unwrap()));
+    assert_eq!(master.len(), before - 3);
+
+    let playlists = "CREATE TABLE \"playlists\" (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            name       TEXT NOT NULL,
+            created    INTEGER NOT NULL,
+            updated    INTEGER NOT NULL,
+            favourite  INTEGER NOT NULL DEFAULT 0,
+            kind       INTEGER NOT NULL DEFAULT 0,
+            definition TEXT,
+            source     TEXT,
+            remote     TEXT,
+            token      TEXT NOT NULL DEFAULT '',
+            whole      INTEGER NOT NULL DEFAULT 0,
+            unsent     INTEGER NOT NULL DEFAULT 0
+        )";
+    let members = "CREATE TABLE \"playlist_tracks\" (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            playlist_id INTEGER NOT NULL,
+            track_id    INTEGER NOT NULL,
+            position    INTEGER NOT NULL,
+            title       TEXT NOT NULL,
+            artist      TEXT NOT NULL,
+            album       TEXT NOT NULL,
+            path        TEXT NOT NULL DEFAULT '',
+            source      TEXT NOT NULL DEFAULT 'local'
+        )";
+    let remote = "CREATE UNIQUE INDEX playlists_remote ON playlists (source, remote) \
+                  WHERE remote IS NOT NULL";
+    let list = "CREATE INDEX playlist_tracks_list ON playlist_tracks (playlist_id, position)";
+    master.push(json!(["table", "playlists", "playlists", playlists]));
+    master.push(json!([
+        "table",
+        "sqlite_sequence",
+        "sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)"
+    ]));
+    master.push(json!(["index", "playlists_remote", "playlists", remote]));
+    master.push(json!([
+        "table",
+        "playlist_tracks",
+        "playlist_tracks",
+        members
+    ]));
+    master.push(json!([
+        "index",
+        "playlist_tracks_list",
+        "playlist_tracks",
+        list
+    ]));
+
+    // The columns as 33 had them, in the same order, so every reader's SELECT still holds.
+    let columns = schema["tables"]["playlists"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(json!([next, "source", "TEXT", 0, null, 0, 0]));
+    columns.push(json!([next + 1, "remote", "TEXT", 0, null, 0, 0]));
+    columns.push(json!([next + 2, "token", "TEXT", 1, "''", 0, 0]));
+    columns.push(json!([next + 3, "whole", "INTEGER", 1, "0", 0, 0]));
+    columns.push(json!([next + 4, "unsent", "INTEGER", 1, "0", 0, 0]));
+
+    schema["tables"]["sqlite_sequence"] = json!([
+        [0, "name", "", 0, null, 0, 0],
+        [1, "seq", "", 0, null, 0, 0],
+    ]);
+    schema["foreign_keys"]["sqlite_sequence"] = json!([]);
+
+    schema["indexes"]["playlists_remote"] = json!([
+        [0, next, "source", 0, "BINARY", 1],
+        [1, next + 1, "remote", 0, "BINARY", 1],
+        [2, -1, null, 0, "BINARY", 0],
+    ]);
+    schema
+}
+
 #[test]
-fn a_fresh_library_ends_at_32_with_the_composer_column() {
+fn a_fresh_library_ends_at_34_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 32);
+    assert_eq!(latest_version(), 34);
     assert_eq!(LAST_V1_VERSION, 31);
+    assert_eq!(schema_of(&conn), schema_34());
+}
+
+#[test]
+fn the_steps_through_source_plays_leave_the_schema_at_33() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..3]).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_33());
+}
+
+#[test]
+fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_ids_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..3]).unwrap();
+
+    // Rox's own playlist, a smart one, the favourites and one at the top of the ids, as 33
+    // holds them.
+    conn.execute_batch(
+        "INSERT INTO tracks (id, path, title, artist, album, genre, year, track_no,
+                             duration_ms, size, mtime)
+         VALUES (1, '/m/a.flac', 'A', '', '', '', 0, 0, 0, 0, 0),
+                (2, '/m/b.flac', 'B', '', '', '', 0, 0, 0, 0, 0);
+         INSERT INTO playlists (id, name, created, updated, favourite, kind, definition)
+         VALUES (3, 'Mine', 1, 2, 0, 0, NULL),
+                (5, 'Loud', 1, 2, 0, 1, '{\"query\":\"loud\"}'),
+                (7, 'Favourites', 1, 2, 1, 0, NULL),
+                (8, 'Top', 1, 2, 0, 0, NULL);
+         INSERT INTO playlist_tracks
+                (id, playlist_id, track_id, position, title, artist, album, path, source)
+         VALUES (10, 3, 1, 0, 'A', '', '', '/m/a.flac', 'local'),
+                (11, 3, 2, 1, 'B', '', '', '/m/b.flac', 'local'),
+                (12, 7, 1, 0, 'A', '', '', '/m/a.flac', 'local'),
+                (13, 8, 2, 0, 'B', '', '', '/m/b.flac', 'local');",
+    )
+    .unwrap();
+
+    let dump = |conn: &Connection, sql: &str| -> Vec<Vec<String>> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let width = stmt.column_count();
+        stmt.query_map([], |row| {
+            (0..width)
+                .map(|i| {
+                    row.get::<_, rusqlite::types::Value>(i)
+                        .map(|value| format!("{value:?}"))
+                })
+                .collect()
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    let playlists_sql = "SELECT id, name, created, updated, favourite, kind, definition
+                           FROM playlists ORDER BY id";
+    let members_sql = "SELECT * FROM playlist_tracks ORDER BY id";
+    let playlists_before = dump(&conn, playlists_sql);
+    let members_before = dump(&conn, members_sql);
+
+    init_schema(&conn).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_34());
+    assert_eq!(dump(&conn, playlists_sql), playlists_before);
+    assert_eq!(dump(&conn, members_sql), members_before);
+
+    let marks: Vec<Vec<String>> = dump(
+        &conn,
+        "SELECT DISTINCT source, remote, token, whole, unsent FROM playlists",
+    );
+    assert_eq!(
+        marks,
+        [["Null", "Null", "Text(\"\")", "Integer(0)", "Integer(0)"]],
+        "every playlist is still rox's own"
+    );
+
+    assert_eq!(crate::playlists::favourites_id(&conn).unwrap(), Some(7));
+    assert_eq!(crate::playlists::favourite_track_ids(&conn).unwrap(), [1]);
+    let smart = crate::playlists::definition(&conn, 5).unwrap().unwrap();
+    assert_eq!(smart.query, "loud");
+    assert_eq!(crate::playlists::ids(&conn, 3).unwrap(), [1, 2]);
+
+    // The top playlist and member go, and the next ones made take ids past them.
+    crate::playlists::delete(&mut conn, 8).unwrap();
+    crate::playlists::remove_members(&mut conn, &[11], 3).unwrap();
+    let made = crate::playlists::create(&conn, "Next", 4).unwrap();
+    let added = crate::playlists::add(&mut conn, 3, &[2], 4).unwrap();
+    assert_eq!(made, 9);
+    assert_eq!(added, [14]);
+}
+
+#[test]
+fn the_composer_step_alone_leaves_the_schema_at_32() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..2]).unwrap();
+
     assert_eq!(schema_of(&conn), schema_32());
 }
 
 #[test]
-fn a_library_1_36_4_left_runs_only_the_composer_step() {
+fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
 
@@ -1857,10 +2075,10 @@ fn a_library_1_36_4_left_runs_only_the_composer_step() {
     )
     .unwrap();
 
-    // The baseline would fail on its first CREATE TABLE, so a clean run means only 32 ran.
+    // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_32());
+    assert_eq!(schema_of(&conn), schema_34());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -1879,7 +2097,7 @@ fn a_library_1_36_4_left_runs_only_the_composer_step() {
 }
 
 #[test]
-fn a_library_at_32_runs_nothing() {
+fn a_library_at_the_latest_step_runs_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
@@ -1897,7 +2115,7 @@ fn a_library_at_32_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_32());
+    assert_eq!(schema_of(&conn), schema_34());
 }
 
 #[test]

@@ -311,6 +311,7 @@ fn numeric_hints(field: QueryField) -> &'static [&'static str] {
     match field {
         QueryField::Rating => &[">=4", ">=3", "5", "0"],
         QueryField::Plays => &["0", ">0", ">10"],
+        QueryField::LastPlayed => &["<7d", "<30d", ">90d", ">365d"],
         QueryField::Added => &["<7d", "<30d", "<90d", "<365d"],
         _ => &[],
     }
@@ -389,7 +390,10 @@ impl CompletionProvider for QuerySuggestions {
                     )));
                 }
 
-                QueryField::Rating | QueryField::Plays | QueryField::Added => {
+                QueryField::Rating
+                | QueryField::Plays
+                | QueryField::LastPlayed
+                | QueryField::Added => {
                     return Task::ready(Ok(CompletionResponse::Array(
                         numeric_hints(field)
                             .iter()

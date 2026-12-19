@@ -107,6 +107,7 @@ impl Projection {
             Composer(Vec<bool>),
             Year(Vec<bool>),
             Num(QueryField, NumTerm),
+            Unplayed,
         }
 
         let hit = |table: &SymTable, q: &str| -> Vec<bool> {
@@ -150,6 +151,7 @@ impl Projection {
                     mask[0] = true;
                     Hits::Year(mask)
                 }
+                QueryField::LastPlayed => Hits::Unplayed,
 
                 field => Hits::Num(
                     field,
@@ -224,7 +226,10 @@ impl Projection {
                             )
                         }
                         Some(
-                            field @ (QueryField::Rating | QueryField::Plays | QueryField::Added),
+                            field @ (QueryField::Rating
+                            | QueryField::Plays
+                            | QueryField::LastPlayed
+                            | QueryField::Added),
                         ) => Hits::Num(field, t.num.unwrap_or(NUM_NEVER)),
                     },
                 };
@@ -254,6 +259,14 @@ impl Projection {
                     Hits::Comment(mask) => mask[self.comment_sym(i) as usize],
                     Hits::Composer(mask) => mask[self.composer_sym(i) as usize],
                     Hits::Year(mask) => mask[self.year[i] as usize],
+                    Hits::Unplayed => self.last_played[i].load(Ordering::Relaxed) == 0,
+                    // A track never played has no day to compare, so no comparison holds.
+                    Hits::Num(QueryField::LastPlayed, num) => {
+                        match self.last_played[i].load(Ordering::Relaxed) {
+                            0 => false,
+                            at => num.holds((now - i64::from(at)) / 86_400),
+                        }
+                    }
                     Hits::Num(field, num) => num.holds(match field {
                         QueryField::Rating => rating_stars(self.rating[i].load(Ordering::Relaxed)),
                         QueryField::Plays => self.plays[i].load(Ordering::Relaxed) as i64,

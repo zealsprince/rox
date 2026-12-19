@@ -133,6 +133,36 @@ pub enum Started {
     Job(Arc<Job>),
 }
 
+/// The choices for one `"format": "options"` field of an action, as `(value, label)`.
+pub fn options(
+    source: &str,
+    action: &str,
+    field: &str,
+    items: Vec<String>,
+    cx: &App,
+) -> Task<Result<Vec<(String, String)>, String>> {
+    let source = source.to_string();
+    let params = json!({ "action": action, "field": field, "items": items });
+
+    cx.background_executor().spawn(async move {
+        await_first_apply(&source);
+        let host = host_for(&source)?;
+
+        ask_options(&host, params)
+    })
+}
+
+fn ask_options(host: &rox_plugins::Host, params: Value) -> Result<Vec<(String, String)>, String> {
+    let answer = host.call("source.options", params, host.timeouts().listing)?;
+    let answer: wire::OptionsAnswer = wire::decode(answer)?;
+
+    Ok(answer
+        .options
+        .into_iter()
+        .map(|option| (option.value, option.label))
+        .collect())
+}
+
 pub fn run(
     source: &str,
     action: &ActionDecl,
@@ -322,6 +352,32 @@ mod tests {
         report(source, flags("t1", &["favourite", "online"]));
         assert_eq!(known_flags(source)["t1"], ["favourite", "online"]);
         assert_eq!(flags_since(source, 0).map(|(seen, _)| seen), Some(1));
+    }
+
+    #[test]
+    fn a_fields_options_come_from_the_plugin_as_values_with_labels() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(host) = crate::plugin_ratings::tests::echo(&tmp, json!({})) else {
+            return;
+        };
+
+        let asked = json!({ "action": "add", "field": "playlist", "items": ["t1", "t2"] });
+        assert_eq!(
+            ask_options(&host, asked).unwrap(),
+            [
+                ("playlist-1".to_string(), "One of 2".to_string()),
+                ("playlist-2".to_string(), "playlist-2".to_string()),
+            ],
+            "an option with no label shows its value"
+        );
+        host.stop("test over");
+
+        let refusing =
+            crate::plugin_ratings::tests::echo(&tmp, json!({ "refuse": "source.options" }))
+                .unwrap();
+        let asked = json!({ "action": "add", "field": "playlist", "items": [] });
+        assert!(ask_options(&refusing, asked).is_err());
+        refusing.stop("test over");
     }
 
     #[test]

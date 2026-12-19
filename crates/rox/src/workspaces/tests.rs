@@ -2351,7 +2351,7 @@ fn library_version(data: &Path) -> i64 {
 }
 
 #[test]
-fn a_1_36_5_folder_is_backed_up_before_its_library_steps_to_32() {
+fn a_1_36_5_folder_is_backed_up_before_its_library_steps_on() {
     use crate::startup::adopt::{Shape, classify};
 
     let tmp = tempfile::tempdir().unwrap();
@@ -2368,7 +2368,7 @@ fn a_1_36_5_folder_is_backed_up_before_its_library_steps_to_32() {
 
     let conn = rox_library::store::open(&data.join("library.db")).unwrap();
     rox_library::store::init_schema(&conn).unwrap();
-    assert_eq!(library_version(&data), 32);
+    assert_eq!(library_version(&data), rox_library::store::latest_version());
     assert_eq!(
         library_version(&data.join("backup/1.36.5")),
         31,

@@ -254,6 +254,7 @@ mod tests {
             lower,
             sort,
             sort_lower,
+            elsewhere: Vec::new(),
         }
     }
 

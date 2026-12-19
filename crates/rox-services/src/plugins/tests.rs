@@ -1511,3 +1511,78 @@ fn removing_a_renderer_takes_its_cache_and_no_other_folder() {
     #[cfg(not(target_os = "macos"))]
     assert_eq!(caches, [cache]);
 }
+
+#[test]
+fn a_synced_tracks_details_land_in_the_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let details = json!({"t1": {
+        "comment": "Live take",
+        "composer": "Example Composer",
+        "month": 6,
+        "day": 12,
+        "sample_rate_hz": 96_000,
+        "bit_depth": 24,
+        "title_sort": "Tone One",
+        "artist_sort": "Echo, The",
+        "album_sort": "Fixtures, The",
+        "bpm": 128,
+        "isrc": "GB-AYE-65-00001",
+    }});
+    let Some(host) = crate::plugin_ratings::tests::echo(&tmp, json!({ "details": details })) else {
+        return;
+    };
+
+    let (tracks, _) = fetch_collection(&host, "all", "").unwrap().unwrap();
+    host.stop("test over");
+
+    let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+    store::init_schema(&conn).unwrap();
+    members::set_collection(&mut conn, "plugin:echo", "all", &tracks).unwrap();
+
+    let stored = |key: &str| {
+        let key = TrackKey {
+            source: rox_library::cue::source_id("plugin:echo"),
+            path: key.into(),
+            sub: 0,
+        };
+        rox_library::track_row::by_key(&conn, &key)
+            .unwrap()
+            .unwrap()
+    };
+    let t1 = stored("t1");
+    assert_eq!(
+        (t1.comment.as_str(), t1.composer.as_str()),
+        ("Live take", "Example Composer")
+    );
+    assert_eq!((t1.year, t1.month, t1.day), (0, 6, 12));
+    assert_eq!((t1.sample_rate_hz, t1.bit_depth), (96_000, 24));
+    assert_eq!(
+        (
+            t1.title_sort.as_str(),
+            t1.artist_sort.as_str(),
+            t1.album_sort.as_str()
+        ),
+        ("Tone One", "Echo, The", "Fixtures, The")
+    );
+    assert_eq!(t1.bpm, Some(128.0));
+    let isrc: String = conn
+        .query_row("SELECT isrc FROM tracks WHERE path = 't1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(isrc, "GBAYE6500001");
+
+    let t2 = stored("t2");
+    assert_eq!(
+        (t2.comment.as_str(), t2.month, t2.sample_rate_hz),
+        ("", 0, 0)
+    );
+}
+
+#[test]
+fn the_wire_holds_a_tempo_to_the_librarys_bounds() {
+    assert_eq!(
+        (wire::MIN_BPM, wire::MAX_BPM),
+        (rox_library::tempo::SLOWEST, rox_library::tempo::FASTEST)
+    );
+}

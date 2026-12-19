@@ -114,6 +114,13 @@ pub(crate) struct SwitchLayout {
     pub(crate) name: String,
 }
 
+/// Runs a plugin's action by `<plugin>/<action>`, as a button or a key holds it.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct RunPluginAction {
+    pub(crate) name: String,
+}
+
 pub fn init(cx: &mut App) {
     closed::init(cx);
     rox_dock::on_panel_dropped(cx, launcher::panel_dropped);
@@ -686,6 +693,13 @@ pub fn init(cx: &mut App) {
         let name = switch.name.clone();
         with_front_workspace(cx, move |ws, window, cx| {
             ws.switch_layout(&name, window, cx)
+        });
+    });
+
+    cx.on_action(|run: &RunPluginAction, cx| {
+        let name = run.name.clone();
+        with_front_workspace(cx, move |ws, window, cx| {
+            crate::plugin_buttons::run(&name, &ws.state, window, cx)
         });
     });
 

@@ -35,7 +35,33 @@ pub struct PluginTrack {
     pub go_to: String,
     /// What the source holds, 0 for unrated. `None` leaves the row's rating alone.
     pub rating: Option<u8>,
+    /// What the source's service counts. A figure it leaves out stays rox's own.
+    pub counted: crate::source_plays::Counted,
+    pub details: Box<Details>,
 }
+
+/// The fields a source can add to a track beyond its listing's own. One left out keeps what
+/// the row holds, and an empty text clears it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    pub comment: Option<String>,
+    pub composer: Option<String>,
+    /// Written with `day`, so a date never mixes two answers.
+    pub month: Option<u8>,
+    pub day: Option<u8>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub title_sort: Option<String>,
+    pub artist_sort: Option<String>,
+    pub album_artist_sort: Option<String>,
+    pub album_sort: Option<String>,
+    pub bpm: Option<f32>,
+    pub isrc: Option<String>,
+    pub recording_id: Option<String>,
+}
+
+// A tempo is never NaN: the wire refuses one outside its bounds.
+impl Eq for Details {}
 
 fn album_artist_of(track: &PluginTrack) -> &str {
     match track.album_artist.is_empty() {
@@ -44,7 +70,30 @@ fn album_artist_of(track: &PluginTrack) -> &str {
     }
 }
 
+/// The track's details read the way a file's tags are: a trimmed comment, an ISRC and a
+/// recording id that are empty unless they have their shape, and an album artist sort that
+/// follows the artist's when the album artist is the artist.
+fn details_of(track: &PluginTrack) -> Details {
+    let mut details = Details::clone(&track.details);
+
+    details.comment = details.comment.map(|comment| comment.trim().to_string());
+    details.composer = details.composer.map(|composer| composer.trim().to_string());
+    details.isrc = details.isrc.as_deref().map(crate::links::isrc);
+    details.recording_id = details
+        .recording_id
+        .as_deref()
+        .map(crate::links::recording_id);
+
+    if details.album_artist_sort.is_none() && album_artist_of(track) == track.artist {
+        details.album_artist_sort = details.artist_sort.clone();
+    }
+
+    details
+}
+
 pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
+    let details = details_of(track);
+
     TrackRow {
         path: track.key.clone(),
         sub: 0,
@@ -55,28 +104,28 @@ pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
         artist: track.artist.clone(),
         album_artist: album_artist_of(track).to_string(),
         album: track.album.clone(),
-        title_sort: String::new(),
-        artist_sort: String::new(),
-        album_artist_sort: String::new(),
-        album_sort: String::new(),
+        title_sort: details.title_sort.unwrap_or_default(),
+        artist_sort: details.artist_sort.unwrap_or_default(),
+        album_artist_sort: details.album_artist_sort.unwrap_or_default(),
+        album_sort: details.album_sort.unwrap_or_default(),
         genre: track.genre.clone(),
-        comment: String::new(),
-        composer: String::new(),
-        recording_id: String::new(),
-        isrc: String::new(),
-        month: 0,
-        day: 0,
+        comment: details.comment.unwrap_or_default(),
+        composer: details.composer.unwrap_or_default(),
+        recording_id: details.recording_id.unwrap_or_default(),
+        isrc: details.isrc.unwrap_or_default(),
+        month: details.month.unwrap_or_default(),
+        day: details.month.and(details.day).unwrap_or_default(),
         year: track.year,
         disc_no: track.disc_no,
         track_no: track.track_no,
         duration_ms: track.duration_ms,
         codec: track.codec.clone(),
         bitrate_kbps: track.bitrate_kbps,
-        sample_rate_hz: 0,
-        bit_depth: 0,
+        sample_rate_hz: details.sample_rate_hz.unwrap_or_default(),
+        bit_depth: details.bit_depth.unwrap_or_default(),
         rating: 0,
         replay_gain: ReplayGain::default(),
-        bpm: None,
+        bpm: details.bpm,
         size: 0,
         mtime: now,
     }
@@ -336,6 +385,10 @@ pub fn expire_picks(
                 AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.track_id = t.id)
                 AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
                                   JOIN playlists l ON l.id = f.playlist_id AND l.favourite = 1
+                                 WHERE f.track_id = t.id)
+                AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
+                                  JOIN playlists l ON l.id = f.playlist_id
+                                   AND l.source = t.source
                                  WHERE f.track_id = t.id)"
         );
         let mut stmt = tx.prepare(&sql)?;
@@ -358,6 +411,7 @@ pub fn expire_picks(
         let sources: HashSet<&String> = stale.iter().map(|(_, source, _)| source).collect();
         for source in sources {
             drop_stale_go_to(&tx, source)?;
+            crate::source_plays::drop_stale(&tx, source)?;
         }
 
         playlists::reattach(&tx)?;
@@ -448,6 +502,7 @@ pub fn remove_track(conn: &mut Connection, source: &str, path: &str) -> rusqlite
         params![source, path],
     )?;
     drop_stale_go_to(&tx, source)?;
+    crate::source_plays::drop_stale(&tx, source)?;
     playlists::reattach(&tx)?;
     listens::reattach(&tx)?;
     bookmarks::reattach(&tx)?;
@@ -462,6 +517,8 @@ pub fn remove_source(conn: &mut Connection, source: &str) -> rusqlite::Result<us
     tx.execute("DELETE FROM source_saved WHERE source = ?1", [source])?;
     let removed = tx.execute("DELETE FROM tracks WHERE source = ?1", [source])?;
     tx.execute("DELETE FROM source_go_to WHERE source = ?1", [source])?;
+    crate::source_plays::clear(&tx, source)?;
+    crate::source_playlists::clear(&tx, source)?;
     tx.execute("DELETE FROM source_resync WHERE source = ?1", [source])?;
     playlists::reattach(&tx)?;
     listens::reattach(&tx)?;
@@ -502,6 +559,8 @@ pub fn track(conn: &Connection, source: &str, key: &str) -> rusqlite::Result<Opt
         live: row.get::<_, i64>(11)? != 0,
         go_to: row.get(12)?,
         rating: None,
+        counted: Default::default(),
+        details: Default::default(),
     }))
 }
 
@@ -557,7 +616,7 @@ pub fn collections(conn: &Connection, source: &str) -> rusqlite::Result<Vec<(Str
 }
 
 /// A membership write aimed at another source shape would prune rows its own sync owns.
-fn refuse_other_shapes(source: &str) -> rusqlite::Result<()> {
+pub(crate) fn refuse_other_shapes(source: &str) -> rusqlite::Result<()> {
     let other = source == cue::LOCAL
         || source == stations::SOURCE
         || source == crate::unknown::SOURCE
@@ -573,7 +632,11 @@ fn refuse_other_shapes(source: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn upsert(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::Result<()> {
+pub(crate) fn upsert(
+    conn: &Connection,
+    source: &str,
+    tracks: &[PluginTrack],
+) -> rusqlite::Result<()> {
     let now = unix_now();
     let rows: Vec<TrackRow> = tracks.iter().map(|track| row_for(track, now)).collect();
     store::upsert_source_rows_in(conn, source, &rows)?;
@@ -586,11 +649,19 @@ fn upsert(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::
         go_to.execute(params![source, track.key, track.go_to])?;
     }
 
+    detail(conn, source, tracks)?;
+
     let rated: Vec<(String, u8)> = tracks
         .iter()
         .filter_map(|track| Some((track.key.clone(), track.rating?)))
         .collect();
     rate(conn, source, &rated)?;
+
+    let counted: Vec<(String, crate::source_plays::Counted)> = tracks
+        .iter()
+        .map(|track| (track.key.clone(), track.counted))
+        .collect();
+    crate::source_plays::keep(conn, source, &counted)?;
 
     Ok(())
 }
@@ -609,6 +680,65 @@ pub fn set_ratings(
     tx.commit()?;
 
     Ok(changed)
+}
+
+// The shared upsert writes none of the rest and keeps a sort name, sample rate or bit depth sent
+// empty, so a detail the source sent is written here and one it left out keeps the row's. Its
+// recording id follows a file's tag: a found one survives a blank, and only a local file is
+// looked up or linked by one.
+fn detail(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "UPDATE tracks SET
+            comment = COALESCE(?3, comment),
+            composer = COALESCE(?4, composer),
+            month = COALESCE(?5, month),
+            day = CASE WHEN ?5 IS NULL THEN day ELSE ?6 END,
+            sample_rate = COALESCE(?7, sample_rate),
+            bit_depth = COALESCE(?8, bit_depth),
+            title_sort = COALESCE(?9, title_sort),
+            artist_sort = COALESCE(?10, artist_sort),
+            album_artist_sort = COALESCE(?11, album_artist_sort),
+            album_sort = COALESCE(?12, album_sort),
+            bpm = COALESCE(?13, bpm),
+            bpm_source = CASE WHEN ?13 IS NULL THEN bpm_source ELSE 0 END,
+            isrc = COALESCE(?14, isrc),
+            recording_id = CASE
+                WHEN ?15 IS NULL THEN recording_id
+                WHEN ?15 <> '' THEN ?15
+                WHEN recording_source = 1 THEN recording_id
+                ELSE '' END,
+            recording_source = CASE
+                WHEN ?15 IS NULL THEN recording_source
+                WHEN ?15 = '' AND recording_source = 1 THEN 1
+                ELSE 0 END
+          WHERE source = ?1 AND path = ?2 AND sub = 0",
+    )?;
+
+    for track in tracks
+        .iter()
+        .filter(|track| *track.details != Details::default())
+    {
+        let d = details_of(track);
+        stmt.execute(params![
+            source,
+            track.key,
+            d.comment,
+            d.composer,
+            d.month,
+            d.month.and(d.day).unwrap_or_default(),
+            d.sample_rate_hz,
+            d.bit_depth,
+            d.title_sort,
+            d.artist_sort,
+            d.album_artist_sort,
+            d.album_sort,
+            d.bpm.map(f64::from),
+            d.isrc,
+            d.recording_id,
+        ])?;
+    }
+
+    Ok(())
 }
 
 // The shared upsert keeps a row's rating when the new one is 0, so an unrated answer has to be
@@ -701,7 +831,7 @@ pub fn needs_resync(conn: &Connection, source: &str, collection: &str) -> rusqli
     )
 }
 
-fn hold(
+pub(crate) fn hold(
     conn: &Connection,
     source: &str,
     collection: &str,
@@ -728,6 +858,27 @@ fn hold(
 }
 
 fn prune_orphans(conn: &Connection, source: &str) -> rusqlite::Result<usize> {
+    // A row a mirror of its own service holds stays: rox added it there from a collection or the
+    // saved tracks, and a deleted row's id goes to the next track made. It stays as a pick, so
+    // the library's own views leave it out like any other track only a playlist holds.
+    conn.execute(
+        "INSERT OR IGNORE INTO source_members (source, collection, path, position)
+         SELECT ?1, '', t.path,
+                (SELECT COALESCE(MAX(position) + 1, 0) FROM source_members
+                  WHERE source = ?1 AND collection = '')
+                + ROW_NUMBER() OVER (ORDER BY t.id) - 1
+           FROM tracks t
+          WHERE t.source = ?1
+            AND NOT EXISTS (SELECT 1 FROM source_members m
+                             WHERE m.source = ?1 AND m.path = t.path)
+            AND NOT EXISTS (SELECT 1 FROM source_saved s
+                             WHERE s.source = ?1 AND s.path = t.path)
+            AND t.id IN (SELECT f.track_id FROM playlist_tracks f
+                           JOIN playlists l ON l.id = f.playlist_id
+                          WHERE l.source = ?1)",
+        [source],
+    )?;
+
     let pruned = conn.execute(
         "DELETE FROM tracks WHERE source = ?1
            AND NOT EXISTS (SELECT 1 FROM source_members m
@@ -737,6 +888,7 @@ fn prune_orphans(conn: &Connection, source: &str) -> rusqlite::Result<usize> {
         [source],
     )?;
     drop_stale_go_to(conn, source)?;
+    crate::source_plays::drop_stale(conn, source)?;
 
     Ok(pruned)
 }
@@ -993,6 +1145,266 @@ mod tests {
         drop_collection(&mut conn, DEMO, "liked").unwrap();
         assert_eq!(stored_go_to(&conn, "a"), None);
         assert_eq!(stored_go_to(&conn, "b"), None);
+    }
+
+    const MBID: &str = "b1a9c0e9-d987-4042-ae91-78d6a3267d69";
+
+    fn detailed(key: &str) -> PluginTrack {
+        PluginTrack {
+            details: Box::new(Details {
+                comment: Some("  Live take  ".into()),
+                composer: Some(" Example Composer  ".into()),
+                month: Some(6),
+                day: Some(12),
+                sample_rate_hz: Some(96_000),
+                bit_depth: Some(24),
+                title_sort: Some("Song, The".into()),
+                artist_sort: Some("Artist, The".into()),
+                album_artist_sort: None,
+                album_sort: Some("Album, The".into()),
+                bpm: Some(128.5),
+                isrc: Some("gb-aye-65-00001".into()),
+                recording_id: Some(MBID.to_uppercase()),
+            }),
+            ..track(key, key)
+        }
+    }
+
+    fn with_details(key: &str, details: Details) -> PluginTrack {
+        PluginTrack {
+            details: Box::new(details),
+            ..track(key, key)
+        }
+    }
+
+    fn stored(conn: &Connection, key: &str) -> crate::track_row::StoredTrack {
+        let key = TrackKey {
+            source: cue::source_id(DEMO),
+            path: PathBuf::from(key),
+            sub: 0,
+        };
+        crate::track_row::by_key(conn, &key).unwrap().unwrap()
+    }
+
+    fn ids_of(conn: &Connection, key: &str) -> (String, String, i64) {
+        conn.query_row(
+            "SELECT isrc, recording_id, recording_source FROM tracks
+              WHERE source = ?1 AND path = ?2",
+            params![DEMO, key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listings_details_are_stored_the_way_a_files_tags_are() {
+        let mut conn = store();
+        set_collection(&mut conn, DEMO, "liked", &[detailed("a")]).unwrap();
+
+        let row = stored(&conn, "a");
+        assert_eq!(row.comment, "Live take", "trimmed like a tag's comment");
+        assert_eq!(
+            row.composer, "Example Composer",
+            "trimmed like an edited composer"
+        );
+        assert_eq!((row.month, row.day), (6, 12));
+        assert_eq!((row.sample_rate_hz, row.bit_depth), (96_000, 24));
+        assert_eq!(row.title_sort, "Song, The");
+        assert_eq!(row.artist_sort, "Artist, The");
+        assert_eq!(
+            row.album_artist_sort, "Artist, The",
+            "the album artist is the artist, so its sort name follows"
+        );
+        assert_eq!(row.album_sort, "Album, The");
+        assert_eq!(row.bpm, Some(128.5));
+        assert_eq!(row.bpm_source, crate::tempo::Source::Tags);
+        assert_eq!(
+            ids_of(&conn, "a"),
+            ("GBAYE6500001".to_string(), MBID.to_string(), 0)
+        );
+
+        let p = crate::projection::Projection::load_serial(&conn, false).unwrap();
+        let v = p.resolve(0);
+        assert_eq!((v.comment, v.composer), ("Live take", "Example Composer"));
+        assert_eq!(
+            (v.month, v.day, v.sample_rate_hz, v.bit_depth),
+            (6, 12, 96_000, 24)
+        );
+        assert_eq!((v.title_sort, v.album_sort), ("Song, The", "Album, The"));
+        assert_eq!(v.bpm, Some(128.5));
+    }
+
+    #[test]
+    fn details_left_out_on_a_resync_keep_what_the_row_holds() {
+        let mut conn = store();
+        set_collection(&mut conn, DEMO, "liked", &[detailed("a")]).unwrap();
+        let before = stored(&conn, "a");
+
+        set_collection(&mut conn, DEMO, "liked", &[track("a", "a")]).unwrap();
+        pick(&mut conn, DEMO, &[track("a", "a")]).unwrap();
+        let after = stored(&conn, "a");
+        assert_eq!(
+            (after.comment, after.composer, after.month, after.day),
+            (before.comment, before.composer, before.month, before.day)
+        );
+        assert_eq!(
+            (after.sample_rate_hz, after.bit_depth, after.bpm),
+            (before.sample_rate_hz, before.bit_depth, before.bpm)
+        );
+        assert_eq!(
+            (after.title_sort, after.artist_sort, after.album_sort),
+            (before.title_sort, before.artist_sort, before.album_sort)
+        );
+        assert_eq!(ids_of(&conn, "a").0, "GBAYE6500001");
+
+        let cleared = Details {
+            composer: Some(String::new()),
+            title_sort: Some(String::new()),
+            month: Some(3),
+            ..Details::default()
+        };
+        pick(&mut conn, DEMO, &[with_details("a", cleared)]).unwrap();
+        let row = stored(&conn, "a");
+        assert_eq!(row.composer, "", "an empty text clears the row's");
+        assert_eq!(row.title_sort, "");
+        assert_eq!(
+            (row.month, row.day),
+            (3, 0),
+            "a month without a day drops the old day"
+        );
+        assert_eq!(row.comment, "Live take", "the rest stays");
+    }
+
+    #[test]
+    fn a_kept_detail_goes_when_what_it_describes_changes() {
+        let mut conn = store();
+        let first = PluginTrack {
+            album_artist: String::new(),
+            year: 2019,
+            codec: "flac".into(),
+            ..detailed("a")
+        };
+        pick(&mut conn, DEMO, std::slice::from_ref(&first)).unwrap();
+        let row = stored(&conn, "a");
+        assert_eq!(row.album_artist_sort, "Artist, The");
+        assert_eq!((row.year, row.month, row.day), (2019, 6, 12));
+
+        let compiled = PluginTrack {
+            album_artist: "Various Artists".into(),
+            details: Box::default(),
+            ..first.clone()
+        };
+        pick(&mut conn, DEMO, &[compiled]).unwrap();
+        let row = stored(&conn, "a");
+        assert_eq!(
+            row.album_artist_sort, "",
+            "a sort name leaves with its name"
+        );
+        assert_eq!(
+            (row.title_sort, row.artist_sort, row.album_sort),
+            (
+                "Song, The".into(),
+                "Artist, The".into(),
+                "Album, The".into()
+            ),
+            "the names that held keep theirs"
+        );
+        assert_eq!((row.month, row.day, row.sample_rate_hz), (6, 12, 96_000));
+
+        let renamed = PluginTrack {
+            title: "Other".into(),
+            artist: "Other Artist".into(),
+            album: "Other Album".into(),
+            year: 2021,
+            codec: "mp3".into(),
+            details: Box::default(),
+            ..first
+        };
+        pick(&mut conn, DEMO, &[renamed]).unwrap();
+        let row = stored(&conn, "a");
+        assert_eq!(
+            (
+                row.title_sort,
+                row.artist_sort,
+                row.album_artist_sort,
+                row.album_sort
+            ),
+            Default::default()
+        );
+        assert_eq!(
+            (row.year, row.month, row.day),
+            (2021, 0, 0),
+            "a month and day go with their year"
+        );
+        assert_eq!(
+            (row.sample_rate_hz, row.bit_depth),
+            (0, 0),
+            "a format goes with its codec"
+        );
+    }
+
+    #[test]
+    fn a_misshapen_isrc_or_recording_id_stores_empty_like_a_tag() {
+        let mut conn = store();
+        let junk = Details {
+            isrc: Some("GBAYE65".into()),
+            recording_id: Some("not-an-id".into()),
+            ..Details::default()
+        };
+        pick(&mut conn, DEMO, &[with_details("a", junk)]).unwrap();
+
+        assert_eq!(ids_of(&conn, "a"), (String::new(), String::new(), 0));
+    }
+
+    #[test]
+    fn a_found_recording_id_outlasts_a_blank_one_and_yields_to_a_sent_one() {
+        let mut conn = store();
+        pick(&mut conn, DEMO, &[track("a", "a")]).unwrap();
+        conn.execute(
+            "UPDATE tracks SET recording_id = ?2, recording_source = 1 WHERE path = ?1",
+            params!["a", MBID],
+        )
+        .unwrap();
+
+        let blank = Details {
+            recording_id: Some(String::new()),
+            ..Details::default()
+        };
+        pick(&mut conn, DEMO, &[with_details("a", blank)]).unwrap();
+        assert_eq!(ids_of(&conn, "a"), (String::new(), MBID.to_string(), 1));
+
+        let other = "0f8f8a3a-36b4-4b27-9a4e-2a4b64a2b5f0";
+        let sent = Details {
+            recording_id: Some(other.into()),
+            ..Details::default()
+        };
+        pick(&mut conn, DEMO, &[with_details("a", sent)]).unwrap();
+        assert_eq!(ids_of(&conn, "a"), (String::new(), other.to_string(), 0));
+    }
+
+    #[test]
+    fn a_sent_tempo_replaces_a_measured_one() {
+        let mut conn = store();
+        pick(&mut conn, DEMO, &[track("a", "a")]).unwrap();
+        conn.execute(
+            "UPDATE tracks SET bpm = 90, bpm_source = 1 WHERE path = 'a'",
+            [],
+        )
+        .unwrap();
+
+        pick(&mut conn, DEMO, &[track("a", "a")]).unwrap();
+        assert_eq!(stored(&conn, "a").bpm, Some(90.0), "left out keeps it");
+
+        let sent = Details {
+            bpm: Some(120.0),
+            ..Details::default()
+        };
+        pick(&mut conn, DEMO, &[with_details("a", sent)]).unwrap();
+        let row = stored(&conn, "a");
+        assert_eq!(
+            (row.bpm, row.bpm_source),
+            (Some(120.0), crate::tempo::Source::Tags)
+        );
     }
 
     fn album_artists(conn: &Connection) -> Vec<(String, String)> {

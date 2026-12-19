@@ -93,7 +93,10 @@ fn it_says_hello_and_lists_two_collections() {
             )
         })
         .collect();
-    assert_eq!(nodes, vec![("tones", true), ("chords", true)]);
+    assert_eq!(
+        nodes,
+        vec![("tones", true), ("chords", true), ("notes", false)]
+    );
     assert!(roots["cursor"].is_null());
 
     let found = call(
@@ -360,6 +363,165 @@ fn chords_apply_the_first_level_only_and_say_so() {
 
     assert_eq!(page.applied(&asked), Ok(asked[..1].to_vec()));
     assert_eq!(titles, ["G major", "F major", "C major", "A minor"]);
+}
+
+#[test]
+fn a_track_carries_the_details_a_tone_has() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "details") else {
+        return;
+    };
+
+    let page: wire::Page = wire::decode(call(
+        &host,
+        "source.browse",
+        json!({"node": "chords", "cursor": null}),
+    ))
+    .expect("the host takes the details");
+    let wire::Entry::Track(chord) = &page.entries[0] else {
+        panic!("a chord lists as a track");
+    };
+    assert_eq!(
+        (chord.sample_rate_hz, chord.bit_depth),
+        (Some(44_100), Some(16))
+    );
+    assert_eq!(
+        chord.comment.as_deref(),
+        Some("Sine waves at 262, 330 and 392 Hz together")
+    );
+    assert_eq!(chord.composer, None, "nothing a tone doesn't have");
+
+    let synced: wire::SyncPage = wire::decode(call(
+        &host,
+        "source.sync",
+        json!({"collection": "tones", "token": null, "cursor": null}),
+    ))
+    .unwrap();
+    assert_eq!(
+        synced.tracks[0].comment.as_deref(),
+        Some("A sine wave at 220 Hz"),
+        "a kept row gets them too"
+    );
+
+    host.stop("test over");
+}
+
+/// The ids of the nodes a place lists.
+fn node_ids(host: &Host, node: &str) -> Vec<String> {
+    let page: wire::Page = wire::decode(call(
+        host,
+        "source.browse",
+        json!({"node": node, "cursor": null}),
+    ))
+    .expect("the page reads");
+
+    page.entries
+        .iter()
+        .filter_map(|entry| match entry {
+            wire::Entry::Node(node) => Some(node.id.clone()),
+
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_notes_folder_unfolds_two_levels_in_a_declared_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "folders") else {
+        return;
+    };
+
+    let manifest = manifest::load(&examples().join("tones"), Kind::Plugin).unwrap();
+    let tree = &manifest.capabilities.panels[0];
+    assert_eq!(tree.panel_name(), Some("source tree"));
+    assert_eq!(tree.preset["info"]["panel"]["root"], "notes");
+
+    assert_eq!(
+        node_ids(&host, "notes"),
+        ["octave:3", "octave:4", "octave:5"]
+    );
+    assert_eq!(
+        node_ids(&host, "octave:3"),
+        ["note:F3", "note:G3", "note:A3"],
+        "lowest first"
+    );
+
+    let rooted: Vec<String> = call(
+        &host,
+        "source.browse",
+        json!({"node": "note:A3", "cursor": null}),
+    )["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["track"]["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(rooted, ["tone:A3", "chord:A minor"]);
+    assert!(
+        node_ids(&host, "note:A3").is_empty(),
+        "a note is the tree's last level"
+    );
+
+    host.stop("test over");
+}
+
+#[test]
+fn export_lists_the_notes_in_what_was_picked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "options") else {
+        return;
+    };
+
+    let manifest = manifest::load(&examples().join("tones"), Kind::Plugin).unwrap();
+    let export = &manifest.capabilities.source.unwrap().actions[0];
+    assert_eq!(export.params["properties"]["note"]["format"], "options");
+
+    let answer: wire::OptionsAnswer = wire::decode(call(
+        &host,
+        "source.options",
+        json!({"action": "export", "field": "note", "items": ["chord:A minor", "tone:E5"]}),
+    ))
+    .expect("the options read");
+    let values: Vec<&str> = answer.options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(values, ["all", "A3", "C4", "E4", "E5"]);
+
+    let started: wire::ActionAnswer = wire::decode(call(
+        &host,
+        "source.action",
+        json!({"action": "export", "items": ["chords"], "params": {"seconds": 1, "note": "C4"}}),
+    ))
+    .unwrap();
+    let job = started.job.expect("export is a job");
+
+    let state = loop {
+        let state: wire::JobState =
+            wire::decode(call(&host, "source.job", json!({"job": job}))).unwrap();
+        if state.finished || state.error.is_some() {
+            break state;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    host.stop("test over");
+
+    assert_eq!(state.error, None);
+    assert_eq!(state.total, 3, "C4 is in three of the chords");
+
+    let folder = PathBuf::from(state.reveal.unwrap());
+    let mut written: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    written.sort();
+    assert_eq!(
+        written,
+        [
+            "chord A minor C4.wav",
+            "chord C major C4.wav",
+            "chord F major C4.wav"
+        ]
+    );
 }
 
 fn decode(bytes: Vec<u8>) -> (u32, u64) {

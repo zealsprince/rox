@@ -126,15 +126,19 @@ impl Builder {
             return false;
         }
         self.db_id.push(row.id);
+
+        let owned = crate::cue::Origin::of(row.source) != crate::cue::Origin::Plugin;
         self.artist
-            .push(self.artists.intern(row.artist, row.artist_sort));
-        self.album_artist.push(
-            self.album_artists
-                .intern(row.album_artist, row.album_artist_sort),
-        );
+            .push(self.artists.intern_row(row.artist, row.artist_sort, owned));
+        self.album_artist.push(self.album_artists.intern_row(
+            row.album_artist,
+            row.album_artist_sort,
+            owned,
+        ));
         self.album
-            .push(self.albums.intern(row.album, row.album_sort));
-        self.genre.push(self.genres.intern(row.genre, ""));
+            .push(self.albums.intern_row(row.album, row.album_sort, owned));
+        self.genre
+            .push(self.genres.intern_row(row.genre, "", owned));
         self.year.push(row.year);
         self.month.push(row.month);
         self.day.push(row.day);
@@ -163,8 +167,10 @@ impl Builder {
         };
         self.folder.push(self.folders.intern(&folder, ""));
         self.source.push(self.sources.intern(row.source, ""));
-        self.comment.push(self.comments.intern(row.comment, ""));
-        self.composer.push(self.composers.intern(row.composer, ""));
+        self.comment
+            .push(self.comments.intern_row(row.comment, "", owned));
+        self.composer
+            .push(self.composers.intern_row(row.composer, "", owned));
         true
     }
 
@@ -234,9 +240,8 @@ pub(super) fn absorb_shard(
     };
     for sym in 0..other.table.len() {
         let display = other.display(sym).to_string();
-        let sort = weighted_pick(&other.sorts[sym])
-            .cloned()
-            .unwrap_or_default();
+        let (sort, foreign) = other.pick_sort(sym);
+        let elsewhere = other.elsewhere(sym);
         let key: Box<str> = if fold {
             display.to_lowercase().into()
         } else {
@@ -244,7 +249,13 @@ pub(super) fn absorb_shard(
         };
         let target = match map.get(&key) {
             Some(&known) => {
-                if table.adopt_sort(known as usize, &sort) {
+                // An owned row takes a name only plugins carried, its casing with it.
+                let taken = !elsewhere && table.is_elsewhere(known as usize);
+                if taken && table.recase(known as usize, &display) {
+                    absorbed.moved = true;
+                    absorbed.reordered = true;
+                }
+                if table.settle_sort(known as usize, &sort, foreign, !elsewhere) {
                     absorbed.moved = true;
 
                     absorbed.reordered = true;
@@ -252,7 +263,7 @@ pub(super) fn absorb_shard(
                 known
             }
             None => {
-                let fresh = table.push_symbol(&display, &sort);
+                let fresh = table.push_named(&display, &sort, elsewhere);
                 map.insert(key, fresh);
                 absorbed.moved = true;
                 fresh

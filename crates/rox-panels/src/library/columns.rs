@@ -243,6 +243,16 @@ pub fn columns() -> &'static [ColumnDef] {
             sort: SortKey::Plays,
         },
         ColumnDef {
+            key: "last_played",
+            label: rox_i18n::t_static("history-column-last-played"),
+            // Without Click to Sort the header's sort arrow is its only click target, and at
+            // Scanned's width the label pushes it out of sight.
+            default_width: 104.,
+            right: true,
+            default_on: false,
+            sort: SortKey::LastPlayed,
+        },
+        ColumnDef {
             key: "added",
             label: rox_i18n::t_static("columns-scanned"),
             default_width: 84.,
@@ -1255,6 +1265,7 @@ mod tests {
         for (group, column, key) in [
             ("album", "title", SortKey::Title),
             ("album", "plays", SortKey::Plays),
+            ("album", "last_played", SortKey::LastPlayed),
             ("artist", "album", SortKey::Album),
             ("artist", "year", SortKey::Year),
             ("genre", "artist", SortKey::Artist),
@@ -1557,6 +1568,7 @@ mod tests {
             ],
             sort: vec![String::new(), "Yonezu, Kenshi".to_string(), String::new()],
             sort_lower: vec![String::new(), "yonezu, kenshi".to_string(), String::new()],
+            elsewhere: Vec::new(),
         };
         let mut order: Vec<usize> = (0..table.strings.len()).collect();
         order.sort_by(|&a, &b| table.sort_key(a).cmp(table.sort_key(b)));
@@ -1575,6 +1587,21 @@ mod tests {
         let mut sorted = letters.clone();
         sorted.sort();
         assert!(sorted == letters, "the rail's letters have to climb");
+    }
+
+    #[test]
+    fn last_played_sits_beside_plays_and_sorts_by_the_last_play() {
+        let def = super::column_def("last_played").expect("registered");
+        assert!(!def.default_on);
+        assert!(def.right);
+        assert_eq!(
+            super::sort_key("last_played"),
+            Some(rox_library::projection::SortKey::LastPlayed)
+        );
+
+        let keys: Vec<&str> = super::offered().map(|def| def.key).collect();
+        let plays = keys.iter().position(|key| *key == "plays").unwrap();
+        assert_eq!(keys[plays + 1], "last_played");
     }
 
     #[test]

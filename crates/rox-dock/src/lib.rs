@@ -329,6 +329,48 @@ pub(crate) fn lives_inside(panel: EntityId, mut host: Option<EntityId>, cx: &App
     false
 }
 
+/// Where a tab group's docks top out.
+pub enum Home {
+    /// A dock that sits straight in a window, like a workspace's.
+    Window(gpui::AnyWindowHandle),
+    /// A panel hosting a nested dock that no tab group holds, like a popped-out canvas.
+    Host(EntityId),
+}
+
+/// Walks up from `tabs` through the docks it nests in, read fresh each time so a group that
+/// moved windows and hasn't drawn since still answers right. None when the chain breaks.
+pub fn home_of(tabs: &Entity<TabPanel>, cx: &App) -> Option<Home> {
+    let mut tabs = tabs.clone();
+    for _ in 0..64 {
+        let area = tabs.read(cx).dock_area.upgrade()?;
+        let area = area.read(cx);
+        let Some(host) = area.nested else {
+            return Some(Home::Window(area.window));
+        };
+
+        // The owner is only noted on adding, so it outlives a pop-out. Trust it only while it
+        // still holds the host.
+        let owner = cx
+            .try_global::<PanelOwners>()
+            .and_then(|owners| owners.0.get(&host))
+            .and_then(WeakEntity::upgrade)
+            .filter(|owner| {
+                owner
+                    .read(cx)
+                    .panels
+                    .iter()
+                    .any(|panel| panel.view().entity_id() == host)
+            });
+
+        match owner {
+            Some(owner) => tabs = owner,
+            None => return Some(Home::Host(host)),
+        }
+    }
+
+    None
+}
+
 pub enum DockEvent {
     LayoutChanged,
 
@@ -359,6 +401,9 @@ pub struct DockArea {
     pub(crate) middle_drag: Option<MiddleDrag>,
 
     nested: Option<EntityId>,
+
+    /// Where the area was made. Only a nested area moves windows, with its host.
+    window: gpui::AnyWindowHandle,
 
     middle_drag_out: Option<Box<dyn Fn(Arc<dyn PanelView>, Point<Pixels>, &mut Window, &mut App)>>,
 
@@ -924,6 +969,7 @@ impl DockArea {
             panel_style: PanelStyle::default(),
             middle_drag: None,
             nested: None,
+            window: window.window_handle(),
             middle_drag_out: None,
             _subscriptions: vec![],
         };

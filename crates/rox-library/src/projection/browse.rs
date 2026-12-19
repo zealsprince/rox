@@ -314,6 +314,7 @@ impl Projection {
                     lower,
                     sort: Vec::new(),
                     sort_lower: Vec::new(),
+                    elsewhere: Vec::new(),
                 });
             }
             let mut order: Vec<String> = Vec::new();
@@ -348,6 +349,7 @@ impl Projection {
                 lower,
                 sort: Vec::new(),
                 sort_lower: Vec::new(),
+                elsewhere: Vec::new(),
             })
         })
     }

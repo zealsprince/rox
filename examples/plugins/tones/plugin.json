@@ -33,12 +33,28 @@
                 "minimum": 1,
                 "maximum": 60,
                 "default": 10
+              },
+              "note": {
+                "type": "string",
+                "format": "options",
+                "title": "Note",
+                "description": "Write each tone whole, or only this note of it.",
+                "default": "all"
               }
             }
           }
         }
       ]
-    }
+    },
+    "panels": [
+      {
+        "name": "Notes",
+        "preset": {
+          "panel_name": "source tree",
+          "info": { "panel": { "source": "plugin:tones", "root": "notes" } }
+        }
+      }
+    ]
   },
   "programs": [],
   "config_schema": {
@@ -65,7 +81,8 @@
         "export": {
           "label": "Als WAV exportieren",
           "params": {
-            "seconds": { "title": "Länge", "description": "Sekunden jedes Tons, die geschrieben werden." }
+            "seconds": { "title": "Länge", "description": "Sekunden jedes Tons, die geschrieben werden." },
+            "note": { "title": "Note", "description": "Jeden Ton ganz schreiben, oder nur diese Note daraus." }
           }
         }
       }

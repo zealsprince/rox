@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{Context, Entity, EventEmitter, Subscription};
 
-use rox_library::{listens, store};
+use rox_library::{listens, source_plays, store};
 
 use crate::lastfm::{Listened, Scrobbler};
 
@@ -50,6 +50,10 @@ impl History {
                 .spawn(async move {
                     let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
                     listens::append(&conn, &listen).map_err(|e| e.to_string())?;
+
+                    if let Err(e) = source_plays::bump(&conn, listen.track_id, listen.played_at) {
+                        log::warn!("history: counting the play on its source's figures: {e}");
+                    }
 
                     let claimed =
                         crate::unknown::claim(&mut conn, listen.track_id).unwrap_or_else(|e| {

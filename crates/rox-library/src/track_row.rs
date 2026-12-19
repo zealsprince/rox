@@ -60,8 +60,13 @@ impl StoredTrack {
 const COLUMNS: &str = "t.id, t.source, t.path, t.sub, t.title, t.artist, t.album_artist,
      t.album, t.genre, t.year, t.disc_no, t.track_no, t.duration_ms, t.codec, t.bitrate,
      t.sample_rate, t.bit_depth, t.rating,
-     (SELECT COUNT(*) FROM listens l WHERE l.track_id = t.id),
-     (SELECT MAX(played_at) FROM listens l WHERE l.track_id = t.id),
+     COALESCE(
+         (SELECT p.plays FROM source_plays p WHERE p.source = t.source AND p.path = t.path),
+         (SELECT COUNT(*) FROM listens l WHERE l.track_id = t.id)),
+     NULLIF(COALESCE(
+         (SELECT p.last_played FROM source_plays p
+           WHERE p.source = t.source AND p.path = t.path),
+         (SELECT MAX(played_at) FROM listens l WHERE l.track_id = t.id)), 0),
      t.added, t.size, t.comment, t.title_sort, t.artist_sort, t.album_artist_sort,
      t.album_sort, t.remote_url, t.remote_live,
      t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.rg_source,
@@ -91,7 +96,7 @@ fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
         sample_rate_hz: row.get::<_, i64>(15)? as u32,
         bit_depth: row.get::<_, i64>(16)? as u8,
         rating: row.get::<_, i64>(17)? as u8,
-        plays: row.get::<_, i64>(18)? as u32,
+        plays: row.get::<_, i64>(18)?.clamp(0, u32::MAX as i64) as u32,
         last_played: row.get(19)?,
         added: row.get(20)?,
         size: row.get::<_, i64>(21)?.max(0) as u64,

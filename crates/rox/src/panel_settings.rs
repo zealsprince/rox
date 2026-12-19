@@ -38,6 +38,8 @@ use rox_panels::playlists::PlaylistsPanel;
 use rox_panels::queue::QueuePanel;
 use rox_panels::search::SearchPanel;
 use rox_panels::shader::ShaderPanel;
+use rox_panels::source_browser::SourceBrowserPanel;
+use rox_panels::source_tree::SourceTreePanel;
 use rox_panels::spacer::SpacerPanel;
 use rox_panels::spectrogram::SpectrogramPanel;
 use rox_panels::spectrum::SpectrumPanel;
@@ -93,6 +95,8 @@ macro_rules! with_settings_panel {
             SlidePanel,
             NavigationPanel,
             FolderTreePanel,
+            SourceBrowserPanel,
+            SourceTreePanel,
             ThemeTogglePanel,
             SpacerPanel,
             VuPanel,

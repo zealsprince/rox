@@ -377,10 +377,11 @@ impl Projection {
 
     fn fill_plays(&self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let mut counts = crate::listens::counts(conn)?;
-        if counts.is_empty() {
-            return Ok(());
+        if !counts.is_empty() {
+            crate::links::fold_counts(conn, &mut counts)?;
         }
-        crate::links::fold_counts(conn, &mut counts)?;
+        crate::source_plays::overlay_counts(conn, &mut counts)?;
+
         for (i, id) in self.db_id.iter().enumerate() {
             if let Some(&n) = counts.get(id) {
                 self.plays[i].store(n, Ordering::Relaxed);
@@ -391,10 +392,10 @@ impl Projection {
 
     fn fill_last_played(&self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let mut last = crate::listens::last_played(conn)?;
-        if last.is_empty() {
-            return Ok(());
+        if !last.is_empty() {
+            crate::links::fold_last_played(conn, &mut last)?;
         }
-        crate::links::fold_last_played(conn, &mut last)?;
+        crate::source_plays::overlay_last_played(conn, &mut last)?;
 
         for (i, id) in self.db_id.iter().enumerate() {
             if let Some(&at) = last.get(id) {

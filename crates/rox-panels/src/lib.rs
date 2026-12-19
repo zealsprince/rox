@@ -26,6 +26,7 @@ pub mod queue;
 pub mod search;
 pub mod shader;
 pub mod source_browser;
+pub mod source_tree;
 pub mod spacer;
 pub mod spectrogram;
 pub mod spectrum;

@@ -49,6 +49,7 @@ use rox_library::playlist_file::Format;
 use rox_library::playlists::{PlaylistKind, PlaylistTrack, Stored};
 use rox_library::projection::{FilterSet, Filterable, Term, parse_query};
 use rox_panel_kit::config::default_true;
+use rox_services::plugin_playlists::Edits;
 
 mod drop;
 mod rows;
@@ -358,10 +359,19 @@ enum Row {
         favourite: bool,
         smart: bool,
         reversed: bool,
+        /// The edits its service takes, for a playlist that mirrors one.
+        service: Option<Service>,
     },
     Album(u32),
     AlbumMeta(u32),
     Track(TrackRow),
+}
+
+#[derive(Clone)]
+struct Service {
+    source: String,
+    edits: Edits,
+    icon: SharedString,
 }
 
 struct TrackRow {
@@ -369,6 +379,8 @@ struct TrackRow {
     member_id: i64,
     track_id: i64,
     smart: bool,
+    /// Its playlist's membership can't change from rox.
+    fixed: bool,
     pos: u32,
     title: String,
     artist: String,
@@ -383,6 +395,14 @@ struct TrackRow {
     plays: u32,
     path: String,
     source: String,
+}
+
+fn fix(rows: &mut [Row], fixed: bool) {
+    for row in rows {
+        if let Row::Track(t) = row {
+            t.fixed = fixed;
+        }
+    }
 }
 
 /// Forced negative so it can't collide with a real member id: `member < 0` means "from a query".
@@ -418,6 +438,7 @@ impl TrackRow {
             },
             track_id: t.track_id,
             smart,
+            fixed: false,
             pos,
             title: t.title.clone(),
             artist: t.artist.clone(),
@@ -730,6 +751,13 @@ impl PlaylistsPanel {
             if searching && visible.is_empty() {
                 continue;
             }
+            let service = playlist.source.clone().map(|source| Service {
+                edits: library.mirror_edits(playlist.id).unwrap_or_default(),
+                icon: rox_services::plugins::icon(&source).unwrap_or_else(|| icons::PLUG.into()),
+                source,
+            });
+            let fixed = service.as_ref().is_some_and(|service| !service.edits.items);
+            let first_track = rows.len() + 1;
             rows.push(Row::Head {
                 id: playlist.id,
                 name: playlist.name,
@@ -738,6 +766,7 @@ impl PlaylistsPanel {
                 favourite: playlist.favourite,
                 smart,
                 reversed,
+                service,
             });
             if !show_tracks {
                 continue;
@@ -764,6 +793,7 @@ impl PlaylistsPanel {
                         smart,
                     )));
                 }
+                fix(&mut rows[first_track..], fixed);
                 continue;
             }
 
@@ -799,6 +829,7 @@ impl PlaylistsPanel {
                 }
                 k = m;
             }
+            fix(&mut rows[first_track..], fixed);
         }
         self.rows = rows;
         self.drag_gen += 1;
@@ -1883,7 +1914,7 @@ impl PlaylistsPanel {
         match self.rows.get(ix) {
             Some(Row::Track(t)) => {
                 let (playlist_id, member_id, track_id) = (t.playlist_id, t.member_id, t.track_id);
-                let smart = t.smart;
+                let smart = t.smart || t.fixed;
 
                 let menu = if unknown_play::is_unknown(&t.source) {
                     unknown_play::play_from_menu(
@@ -1946,9 +1977,20 @@ impl PlaylistsPanel {
                 favourite,
                 smart,
                 tally,
+                service,
                 ..
             }) => {
                 let (id, name, favourite, smart) = (*id, name.clone(), *favourite, *smart);
+                let service = service.clone();
+                let renames = !favourite && service.as_ref().is_none_or(|s| s.edits.rename);
+                let deletes = !favourite && service.as_ref().is_none_or(|s| s.edits.delete);
+                let delete_body = match &service {
+                    Some(service) => rox_i18n::t!(
+                        "playlists-delete-body-service",
+                        service = rox_library::cue::source_label(&service.source)
+                    ),
+                    None => rox_i18n::t!("playlists-delete-body"),
+                };
                 let locked = *tally == Tally::Locked;
                 let play_panel = weak.clone();
                 let menu = menu.item(
@@ -2002,7 +2044,7 @@ impl PlaylistsPanel {
 
                 let delete_name = name.clone();
                 let rename_state = self.state.clone();
-                let menu = menu.when(!favourite, |menu| {
+                let menu = menu.when(renames, |menu| {
                     menu.item(
                         PopupMenuItem::new(rox_i18n::t!("playlists-rename"))
                             .icon(Icon::default().path(icons::PENCIL))
@@ -2017,7 +2059,7 @@ impl PlaylistsPanel {
                     )
                 });
                 let library = self.state.library.clone();
-                let menu = menu.when(!favourite, |menu| {
+                let menu = menu.when(deletes, |menu| {
                     menu.item(
                         PopupMenuItem::new(rox_i18n::t!("playlists-delete"))
                             .icon(Icon::default().path(icons::TRASH))
@@ -2028,7 +2070,7 @@ impl PlaylistsPanel {
                                         "workspace-dialog-delete-title",
                                         name = delete_name.to_string()
                                     ),
-                                    body: rox_i18n::t!("playlists-delete-body"),
+                                    body: delete_body.clone(),
                                     yes: rox_i18n::t!("settings-common-delete"),
                                     run: Box::new(move |cx| {
                                         library.update(cx, |library, cx| {
@@ -2072,6 +2114,7 @@ mod tests {
             member_id,
             track_id,
             smart: false,
+            fixed: false,
             pos: 0,
             title: String::new(),
             artist: String::new(),

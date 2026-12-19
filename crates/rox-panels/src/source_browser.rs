@@ -178,7 +178,7 @@ fn kept_line(subtitle: &str, count: usize) -> SharedString {
     }
 }
 
-fn node_glyph(kind: Option<NodeKind>, collection: bool) -> &'static str {
+pub fn node_glyph(kind: Option<NodeKind>, collection: bool) -> &'static str {
     match (kind, collection) {
         (Some(NodeKind::Album), _) => icons::DISC,
         (Some(NodeKind::Playlist), _) | (None, true) => icons::LIST_MUSIC,
@@ -233,6 +233,81 @@ pub fn go_to_open(
     false
 }
 
+/// Shows the page of the last node of `path`, a run of nodes from the top of `source` down, in
+/// an External Sources panel on the source in this window, with `path` as its trail. Its tab
+/// comes forward and the keyboard stays where it was. False when the window has none.
+///
+/// Every window shares `tab_hosts`, so groups in another window are skipped.
+pub fn show_path(
+    state: &AppState,
+    source: &str,
+    path: &[Target],
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+
+    let mut found = None;
+    for tabs in state.tab_hosts.read(cx).groups() {
+        if !in_window(&tabs, window, cx) {
+            continue;
+        }
+
+        let hit = tabs.read(cx).panels().iter().find_map(|panel| {
+            let browser = panel.view().downcast::<SourceBrowserPanel>().ok()?;
+            (browser.read(cx).config.source == source).then(|| (panel.clone(), browser))
+        });
+        let Some((panel, browser)) = hit else {
+            continue;
+        };
+
+        // A browser already in front beats one behind another tab.
+        let front = tabs.read(cx).active_panel(cx).as_ref() == Some(&panel);
+        if front {
+            found = Some((tabs, panel, browser, true));
+            break;
+        }
+        found.get_or_insert((tabs, panel, browser, false));
+    }
+
+    let Some((tabs, panel, browser, front)) = found else {
+        return false;
+    };
+
+    browser.update(cx, |this, cx| {
+        let place = Place::along(path);
+        if *this.listing.target() != place {
+            this.go(place, cx);
+        }
+    });
+
+    if !front {
+        let held = window.focused(cx);
+        tabs.update(cx, |tabs, cx| tabs.focus_panel(&panel, window, cx));
+        if let Some(held) = held {
+            window.focus(&held);
+        }
+    }
+
+    true
+}
+
+/// Whether `tabs` sits in `window`, asked of the docks it nests in when called.
+pub fn in_window(tabs: &gpui::Entity<TabPanel>, window: &Window, cx: &App) -> bool {
+    let here = window.window_handle();
+    match rox_dock::home_of(tabs, cx) {
+        Some(rox_dock::Home::Window(home)) => home == here,
+
+        Some(rox_dock::Home::Host(host)) => {
+            rox_panel_api::panel::popout_window(host, cx) == Some(here.window_id().as_u64())
+        }
+
+        None => false,
+    }
+}
+
 pub fn opened_at(
     state: AppState,
     source: String,
@@ -246,6 +321,24 @@ pub fn opened_at(
     };
     let browser = cx.new(|cx| SourceBrowserPanel::new(state, config, window, cx));
     browser.update(cx, |this, cx| this.open_target(target, cx));
+    browser
+}
+
+/// Makes an External Sources panel on `source` at the last node of `path`, with `path` as its
+/// trail.
+pub fn opened_along(
+    state: AppState,
+    source: String,
+    path: &[Target],
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Entity<SourceBrowserPanel> {
+    let config = SourceBrowserConfig {
+        source,
+        ..SourceBrowserConfig::default()
+    };
+    let browser = cx.new(|cx| SourceBrowserPanel::new(state, config, window, cx));
+    browser.update(cx, |this, cx| this.go(Place::along(path), cx));
     browser
 }
 
@@ -321,6 +414,24 @@ impl Place {
     fn library() -> Place {
         Place {
             library: true,
+            ..Place::default()
+        }
+    }
+
+    fn along(path: &[Target]) -> Place {
+        let trail = path
+            .iter()
+            .map(|node| Crumb {
+                id: node.id.clone(),
+                title: node.title.clone(),
+                query: None,
+                collection: node.collection,
+                kind: node.kind,
+            })
+            .collect();
+
+        Place {
+            trail,
             ..Place::default()
         }
     }
@@ -906,16 +1017,7 @@ impl SourceBrowserPanel {
     fn read_record(&mut self, cx: &mut Context<Self>) {
         let record = plugins::record_for(self.source());
 
-        let live = plugins::live_sources()
-            .into_iter()
-            .find(|(source, _)| source == self.source())
-            .map(|(_, label)| label);
-        let label = live
-            .or_else(|| record.as_ref().map(|record| record.label.clone()))
-            .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| self.source().to_string());
-
-        self.label = label.into();
+        self.label = labelled(self.source(), record.as_ref()).into();
         self.synced = record.map(|record| record.synced).unwrap_or_default();
 
         let source = self.source().to_string();
@@ -2431,6 +2533,37 @@ fn open_plugins_button() -> SmallButton {
         false,
         |_, window, cx| panel_settings::open_app_page(PLUGINS_PAGE, window, cx),
     )
+}
+
+/// The name `source` goes by: its running plugin's, else the one it last ran under, else its id.
+pub fn source_label(source: &str) -> String {
+    labelled(source, plugins::record_for(source).as_ref())
+}
+
+fn labelled(source: &str, record: Option<&rox_core::settings::PluginRecord>) -> String {
+    let live = plugins::live_sources()
+        .into_iter()
+        .find(|(live, _)| live == source)
+        .map(|(_, label)| label);
+
+    live.or_else(|| record.map(|record| record.label.clone()))
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| source.to_string())
+}
+
+/// Why `source`, by its label, can't answer, with a way to the Plugins page.
+pub fn unavailable_banner(reason: Unavailable, source: &str) -> Div {
+    let source = source.to_string();
+    let headline = match reason {
+        Unavailable::PluginsOff => rox_i18n::t!("source-browser-plugins-off"),
+        Unavailable::SwitchedOff => rox_i18n::t!("source-browser-switched-off", source = source),
+        Unavailable::Changed => rox_i18n::t!("source-browser-changed", source = source),
+        Unavailable::Missing => rox_i18n::t!("source-browser-missing", source = source),
+        Unavailable::Failed => rox_i18n::t!("source-browser-cant-load", source = source),
+        Unavailable::Stopped => rox_i18n::t!("source-browser-stopped", source = source),
+    };
+
+    panel::banner(Tone::Warn, headline, Vec::new()).child(open_plugins_button())
 }
 
 fn open_link_button(link: NoticeLink) -> SmallButton {

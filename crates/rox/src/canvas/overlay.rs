@@ -901,6 +901,13 @@ fn command_row(
             rox_i18n::t!("button-editor-view.description"),
             controls::view_options(arg, &names),
         )
+    } else if controls::takes_plugin_action(&item.action) {
+        (
+            "canvas-item-plugin-action",
+            rox_i18n::t!("button-editor-plugin-action"),
+            rox_i18n::t!("button-editor-plugin-action.description"),
+            crate::plugin_buttons::options(arg),
+        )
     } else {
         return row.into_any_element();
     };

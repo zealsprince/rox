@@ -766,7 +766,7 @@ impl SourceBrowserPanel {
                 .icon(Icon::default().path(icons::RADIO))
                 .on_click(move |_, window, cx| {
                     let (busy, title) = (track.key.clone(), track.title.clone());
-                    let seed = RadioSeed::Track(track.clone());
+                    let seed = RadioSeed::Track(Box::new(track.clone()));
                     let origin = window.window_handle();
                     panel
                         .update(cx, |this, cx| {

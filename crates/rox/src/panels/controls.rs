@@ -238,7 +238,10 @@ fn needs_position(action: &str) -> bool {
     POSITION_BOUND.contains(&action)
 }
 
-const STOCK_ICONS: &[(&str, &str)] = &[("jump_to_playing", icons::LOCATE)];
+const STOCK_ICONS: &[(&str, &str)] = &[
+    ("jump_to_playing", icons::LOCATE),
+    ("run_plugin_action", icons::PLUG),
+];
 
 fn stock_icon(action: &str) -> Option<&'static str> {
     STOCK_ICONS
@@ -401,6 +404,11 @@ pub(crate) fn takes_layout(action: &str) -> bool {
 pub(crate) fn takes_view(action: &str) -> bool {
     keymap::command(keymap::split(action).0)
         .is_some_and(|command| command.takes == Some(keymap::Takes::View))
+}
+
+pub(crate) fn takes_plugin_action(action: &str) -> bool {
+    keymap::command(keymap::split(action).0)
+        .is_some_and(|command| command.takes == Some(keymap::Takes::PluginAction))
 }
 
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
@@ -944,6 +952,14 @@ impl ControlsPanel {
             ));
         }
 
+        if takes_plugin_action(&def.action) {
+            block = block.child(setting_row(
+                rox_i18n::t!("button-editor-plugin-action"),
+                Some(rox_i18n::t!("button-editor-plugin-action.description")),
+                self.plugin_action_field(id, def, cx),
+            ));
+        }
+
         block = block
             .child(setting_row(
                 rox_i18n::t!("button-editor-state"),
@@ -996,6 +1012,34 @@ impl ControlsPanel {
             "button-view",
             arg.unwrap_or_default().to_string(),
             view_options(arg, views),
+            false,
+            move |this: &mut Self, name: String, cx| {
+                if let Some(def) = this.button_mut(id) {
+                    def.action = match name.is_empty() {
+                        true => command.clone(),
+                        false => keymap::with_arg(&command, &name),
+                    };
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn plugin_action_field(
+        &self,
+        id: u64,
+        def: &CustomButton,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (command, arg) = keymap::split(&def.action);
+        let command = command.to_string();
+
+        picker(
+            "button-plugin-action",
+            arg.unwrap_or_default().to_string(),
+            crate::plugin_buttons::options(arg),
             false,
             move |this: &mut Self, name: String, cx| {
                 if let Some(def) = this.button_mut(id) {

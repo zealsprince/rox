@@ -949,3 +949,30 @@ fn an_older_remembered_track_number_level_reads_as_the_wire_key() {
         ]
     );
 }
+
+#[test]
+fn a_path_from_the_tree_becomes_the_trail() {
+    let target = |id: &str| Target {
+        id: id.to_string(),
+        title: id.to_uppercase(),
+        collection: false,
+        kind: Some(NodeKind::Folder),
+    };
+    let place = Place::along(&[target("music"), target("rock")]);
+
+    let trail: Vec<(&str, &str)> = place
+        .trail
+        .iter()
+        .map(|crumb| (crumb.id.as_str(), crumb.title.as_str()))
+        .collect();
+    assert_eq!(trail, [("music", "MUSIC"), ("rock", "ROCK")]);
+    assert!(place.query.is_none() && !place.library);
+    assert_eq!(place.node().map(|crumb| crumb.id.as_str()), Some("rock"));
+
+    let up = place.going_to(&target("music"));
+    assert_eq!(
+        up.trail.len(),
+        1,
+        "going to a node on the trail goes back up to it"
+    );
+}

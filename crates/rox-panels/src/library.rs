@@ -1572,6 +1572,7 @@ impl TrackTable {
             | QueryField::Folder
             | QueryField::Rating
             | QueryField::Plays
+            | QueryField::LastPlayed
             | QueryField::Added => return None,
         };
         Some((key, rest))
@@ -2206,6 +2207,15 @@ impl TableDelegate for TrackTable {
                 } else {
                     SharedString::from(rox_i18n::format::format_int(v.plays as i64))
                 }),
+            "last_played" => {
+                let at =
+                    projection.last_played[row as usize].load(std::sync::atomic::Ordering::Relaxed);
+                cell.text_color(palette::text_muted()).child(if at == 0 {
+                    SharedString::default()
+                } else {
+                    SharedString::from(fmt_ago(self.added_now() - i64::from(at)))
+                })
+            }
             "added" => cell
                 .text_color(palette::text_muted())
                 .child(if v.added <= 0 {

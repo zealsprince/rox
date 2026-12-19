@@ -63,6 +63,38 @@ impl Step {
             .iter()
             .any(|change| change.playlists().contains(&playlist_id))
     }
+
+    /// The playlists the step renames and those whose members it changes, as they stand. A
+    /// deleted member is found in the playlist it's still in.
+    pub fn touched(&self, conn: &Connection) -> rusqlite::Result<(Vec<i64>, Vec<i64>)> {
+        let mut renamed = Vec::new();
+        let mut membered = Vec::new();
+
+        for change in &self.changes {
+            match change {
+                Change::Rename { playlist_id, .. } => renamed.push(*playlist_id),
+
+                Change::Delete(members) => {
+                    membered.extend(rows(conn, members)?.iter().map(|row| row.playlist_id));
+                }
+
+                Change::Place(places) => {
+                    let members: Vec<i64> = places.iter().map(|place| place.member).collect();
+                    membered.extend(rows(conn, &members)?.iter().map(|row| row.playlist_id));
+                    membered.extend(change.playlists());
+                }
+
+                Change::Insert(_) => membered.extend(change.playlists()),
+            }
+        }
+
+        renamed.sort_unstable();
+        renamed.dedup();
+        membered.sort_unstable();
+        membered.dedup();
+
+        Ok((renamed, membered))
+    }
 }
 
 pub fn rows(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<MemberRow>> {
@@ -377,6 +409,32 @@ mod tests {
         assert_eq!(name(&conn, list).unwrap().as_deref(), Some("Mix"));
         apply(&mut conn, &redo, 2).unwrap().expect("redoes");
         assert_eq!(name(&conn, list).unwrap().as_deref(), Some("Road Trip"));
+    }
+
+    #[test]
+    fn a_step_names_the_playlists_it_renames_and_those_whose_members_it_moves() {
+        let (mut conn, tracks) = seed();
+        let mix = playlists::create(&conn, "Mix", 0).unwrap();
+        let other = playlists::create(&conn, "Other", 0).unwrap();
+        let members = playlists::add(&mut conn, mix, &tracks, 0).unwrap();
+
+        let step = Step::new(vec![
+            Change::Rename {
+                playlist_id: other,
+                name: "Was".into(),
+            },
+            Change::Delete(vec![members[0]]),
+            Change::Place(vec![Placement {
+                member: members[1],
+                playlist_id: other,
+                position: 0,
+            }]),
+        ]);
+
+        assert_eq!(
+            step.touched(&conn).unwrap(),
+            (vec![other], vec![mix, other])
+        );
     }
 
     #[test]

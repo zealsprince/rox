@@ -231,6 +231,13 @@ fn flags(value: &Option<Vec<String>>) -> Result<(), String> {
     flags.iter().try_for_each(|flag| string("flag", flag))
 }
 
+fn last_played(at: i64) -> Result<(), String> {
+    match at < 0 {
+        true => Err(format!("a last play at {at} is before 1970")),
+        false => Ok(()),
+    }
+}
+
 fn rating(value: u8) -> Result<(), String> {
     match value > MAX_RATING {
         true => Err(format!("a rating of {value} is over {MAX_RATING}")),
@@ -495,6 +502,10 @@ pub const FEATURES: &[&str] = &[
     "chapters",
     "ratings",
     "sort",
+    "play-counts",
+    "action-options",
+    "playlists",
+    "track-details",
 ];
 
 pub const MAX_CHAPTERS: usize = 500;
@@ -509,6 +520,19 @@ pub const MAX_FLAGS: usize = 16;
 
 /// rox's own scale: 0 is unrated, 100 is the top of it.
 pub const MAX_RATING: u8 = 100;
+
+pub const MIN_SAMPLE_RATE: u32 = 8_000;
+
+pub const MAX_SAMPLE_RATE: u32 = 768_000;
+
+pub const MIN_BIT_DEPTH: u8 = 8;
+
+pub const MAX_BIT_DEPTH: u8 = 64;
+
+/// The bounds the library holds a tagged tempo to.
+pub const MIN_BPM: f32 = 40.0;
+
+pub const MAX_BPM: f32 = 300.0;
 
 pub const MAX_VIEWS: usize = 12;
 
@@ -645,7 +669,7 @@ impl Checked for Page {
 #[serde(rename_all = "lowercase")]
 pub enum Entry {
     Node(Node),
-    Track(Track),
+    Track(Box<Track>),
     Section(Section),
 }
 
@@ -766,6 +790,22 @@ pub struct Track {
     pub go_to: Option<Box<GoTo>>,
     pub flags: Option<Vec<String>>,
     pub rating: Option<u8>,
+    pub plays: Option<u32>,
+    /// Unix seconds, 0 for never.
+    pub last_played: Option<i64>,
+    pub comment: Option<String>,
+    pub composer: Option<String>,
+    pub month: Option<u8>,
+    pub day: Option<u8>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub title_sort: Option<String>,
+    pub artist_sort: Option<String>,
+    pub album_artist_sort: Option<String>,
+    pub album_sort: Option<String>,
+    pub bpm: Option<f32>,
+    pub isrc: Option<String>,
+    pub recording_id: Option<String>,
 }
 
 impl Checked for Track {
@@ -789,7 +829,62 @@ impl Checked for Track {
         values("track value", &self.values)?;
         flags(&self.flags)?;
         self.rating.map_or(Ok(()), rating)?;
+        self.last_played.map_or(Ok(()), last_played)?;
+        self.check_details()?;
         self.go_to.as_ref().map_or(Ok(()), |go_to| go_to.check())
+    }
+}
+
+impl Track {
+    fn check_details(&self) -> Result<(), String> {
+        [
+            ("comment", &self.comment),
+            ("composer", &self.composer),
+            ("title_sort", &self.title_sort),
+            ("artist_sort", &self.artist_sort),
+            ("album_artist_sort", &self.album_artist_sort),
+            ("album_sort", &self.album_sort),
+            ("isrc", &self.isrc),
+            ("recording_id", &self.recording_id),
+        ]
+        .into_iter()
+        .filter_map(|(field, value)| Some((field, value.as_deref()?)))
+        .try_for_each(|(field, value)| string(field, value))?;
+
+        in_range("month", self.month, 1..=12)?;
+        in_range("day", self.day, 1..=31)?;
+        if self.day.is_some() && self.month.is_none() {
+            return Err("a track has a day and no month".into());
+        }
+
+        in_range(
+            "sample_rate_hz",
+            self.sample_rate_hz,
+            MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE,
+        )?;
+        in_range("bit_depth", self.bit_depth, MIN_BIT_DEPTH..=MAX_BIT_DEPTH)?;
+
+        match self.bpm {
+            Some(bpm) if !(MIN_BPM..=MAX_BPM).contains(&bpm) => {
+                Err(format!("a bpm of {bpm} is outside {MIN_BPM} to {MAX_BPM}"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn in_range<T: PartialOrd + std::fmt::Display>(
+    field: &str,
+    value: Option<T>,
+    range: std::ops::RangeInclusive<T>,
+) -> Result<(), String> {
+    match value {
+        Some(value) if !range.contains(&value) => Err(format!(
+            "a {field} of {value} is outside {} to {}",
+            range.start(),
+            range.end()
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -1160,6 +1255,55 @@ impl Outcome {
     }
 }
 
+/// One choice for an action's `"format": "options"` field: what's sent back, and what's shown.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionOption {
+    pub value: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// The answer to `source.options`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct OptionsAnswer {
+    pub options: Vec<ActionOption>,
+}
+
+impl Checked for OptionsAnswer {
+    fn check(&self) -> Result<(), String> {
+        if self.options.len() > MAX_ENTRIES {
+            return Err(format!("options name more than {MAX_ENTRIES} choices"));
+        }
+
+        for (ix, option) in self.options.iter().enumerate() {
+            if option.value.is_empty() {
+                return Err("an option has an empty value".into());
+            }
+            if self.options[..ix].iter().any(|o| o.value == option.value) {
+                return Err(format!("option {:?} is offered twice", option.value));
+            }
+
+            string("option value", &option.value)?;
+            string("option label", &option.label)?;
+        }
+
+        Ok(())
+    }
+
+    /// Only the label is drawn. The value goes back to the plugin as it sent it.
+    fn shown(&mut self) {
+        for option in &mut self.options {
+            label(&mut option.label);
+            if option.label.trim().is_empty() {
+                option.label = option.value.clone();
+                label(&mut option.label);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActionAnswer {
@@ -1243,6 +1387,129 @@ impl Checked for RatingsAnswer {
             string("rated item", item)?;
             rating(value)
         })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayCount {
+    pub plays: Option<u32>,
+    /// Unix seconds, 0 for never.
+    pub last_played: Option<i64>,
+}
+
+/// The answer to `source.play_counts`, by track key.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayCountsAnswer {
+    pub counts: HashMap<String, PlayCount>,
+}
+
+impl Checked for PlayCountsAnswer {
+    fn check(&self) -> Result<(), String> {
+        if self.counts.len() > MAX_ENTRIES {
+            return Err(format!("counts name more than {MAX_ENTRIES} items"));
+        }
+
+        self.counts.iter().try_for_each(|(item, count)| {
+            string("counted item", item)?;
+            count.last_played.map_or(Ok(()), last_played)
+        })
+    }
+}
+
+/// The most keys rox sends for one playlist. A longer one keeps its membership read-only in rox.
+pub const MAX_PLAYLIST_ITEMS: usize = 10_000;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListedPlaylist {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// The answer to `source.playlists`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaylistsAnswer {
+    pub playlists: Vec<ListedPlaylist>,
+}
+
+impl Checked for PlaylistsAnswer {
+    fn check(&self) -> Result<(), String> {
+        list("playlists", &self.playlists)?;
+
+        let mut seen = std::collections::HashSet::new();
+        self.playlists.iter().try_for_each(|playlist| {
+            if playlist.id.is_empty() {
+                return Err("a playlist has an empty id".to_string());
+            }
+            if !seen.insert(playlist.id.as_str()) {
+                return Err(format!("playlist {:?} is listed twice", playlist.id));
+            }
+
+            string("playlist id", &playlist.id)?;
+            string("playlist name", &playlist.name)
+        })
+    }
+
+    fn shown(&mut self) {
+        for playlist in &mut self.playlists {
+            label(&mut playlist.name);
+            if playlist.name.trim().is_empty() {
+                playlist.name = playlist.id.clone();
+                label(&mut playlist.name);
+            }
+        }
+    }
+}
+
+/// The answer to `source.playlist_create`: the id the service gave the playlist, and the token a
+/// read of it would answer with as it now stands, when the service keeps one.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CreatedPlaylist {
+    pub id: String,
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+impl Checked for CreatedPlaylist {
+    fn check(&self) -> Result<(), String> {
+        if self.id.is_empty() {
+            return Err("the created playlist has an empty id".to_string());
+        }
+
+        string("playlist id", &self.id)?;
+        self.token
+            .as_deref()
+            .map_or(Ok(()), |token| string("token", token))
+    }
+}
+
+/// The answer to `source.playlist_set`: `null`, or the token a read of the playlist would answer
+/// with after the write. A `source.playlist_rename` answers `null`, and a token on it is read
+/// and dropped.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct WrittenPlaylist {
+    pub token: Option<String>,
+}
+
+impl Checked for WrittenPlaylist {
+    fn check(&self) -> Result<(), String> {
+        self.token
+            .as_deref()
+            .map_or(Ok(()), |token| string("token", token))
+    }
+}
+
+/// Reads an edit's answer, where `null` stands for one with no token.
+pub fn written(value: Value) -> Result<WrittenPlaylist, String> {
+    match value.is_null() {
+        true => Ok(WrittenPlaylist::default()),
+        false => decode(value),
     }
 }
 
@@ -2052,6 +2319,271 @@ mod tests {
             let page = json!({"entries": [{"track": {"key": "t", "rating": bad}}]});
             assert!(decode::<Page>(page).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_track_says_what_its_service_counts_or_leaves_it_out() {
+        let page = json!({"entries": [
+            {"track": {"key": "t1", "plays": 12, "last_played": 1_765_500_000}},
+            {"track": {"key": "t2", "plays": 0, "last_played": 0}},
+            {"track": {"key": "t3"}},
+        ]});
+        let page: Page = decode(page).unwrap();
+        let counted: Vec<(Option<u32>, Option<i64>)> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Track(t) => (t.plays, t.last_played),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            counted,
+            [
+                (Some(12), Some(1_765_500_000)),
+                (Some(0), Some(0)),
+                (None, None)
+            ]
+        );
+
+        for bad in [
+            json!({"plays": -1}),
+            json!({"plays": 1.5}),
+            json!({"last_played": -1}),
+        ] {
+            let mut track = bad;
+            track["key"] = json!("t");
+            assert!(decode::<Page>(json!({"entries": [{ "track": track }]})).is_err());
+        }
+    }
+
+    #[test]
+    fn a_track_carries_its_details_or_leaves_them_out() {
+        let full = json!({
+            "key": "t1",
+            "comment": "Live take",
+            "composer": "Example Composer",
+            "month": 6,
+            "day": 12,
+            "sample_rate_hz": 96_000,
+            "bit_depth": 24,
+            "title_sort": "Song, The",
+            "artist_sort": "Artist, The",
+            "album_artist_sort": "Artist, The",
+            "album_sort": "Album, The",
+            "bpm": 128.5,
+            "isrc": "GBAYE6500001",
+            "recording_id": "b1a9c0e9-d987-4042-ae91-78d6a3267d69",
+        });
+        let page: Page =
+            decode(json!({"entries": [{"track": full}, {"track": {"key": "t2"}}]})).unwrap();
+        let tracks: Vec<&Track> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Track(t) => &**t,
+                _ => unreachable!(),
+            })
+            .collect();
+
+        let t1 = tracks[0];
+        assert_eq!(t1.comment.as_deref(), Some("Live take"));
+        assert_eq!(t1.composer.as_deref(), Some("Example Composer"));
+        assert_eq!((t1.month, t1.day), (Some(6), Some(12)));
+        assert_eq!((t1.sample_rate_hz, t1.bit_depth), (Some(96_000), Some(24)));
+        assert_eq!(t1.album_sort.as_deref(), Some("Album, The"));
+        assert_eq!(t1.bpm, Some(128.5));
+        assert_eq!(t1.isrc.as_deref(), Some("GBAYE6500001"));
+
+        let t2 = tracks[1];
+        assert_eq!(t2.comment, None);
+        assert_eq!((t2.month, t2.day, t2.bpm), (None, None, None));
+        assert_eq!(t2.recording_id, None);
+    }
+
+    #[test]
+    fn a_detail_out_of_range_or_too_long_refuses_the_answer() {
+        for bad in [
+            json!({"month": 0}),
+            json!({"month": 13}),
+            json!({"month": 1, "day": 0}),
+            json!({"month": 1, "day": 32}),
+            json!({"day": 5}),
+            json!({"sample_rate_hz": 0}),
+            json!({"sample_rate_hz": 7_999}),
+            json!({"sample_rate_hz": 768_001}),
+            json!({"bit_depth": 4}),
+            json!({"bit_depth": 65}),
+            json!({"bpm": 39.9}),
+            json!({"bpm": 300.5}),
+            json!({"bpm": "120"}),
+            json!({"comment": "x".repeat(MAX_STRING + 1)}),
+            json!({"composer": "x".repeat(MAX_STRING + 1)}),
+            json!({"album_sort": "x".repeat(MAX_STRING + 1)}),
+            json!({"isrc": "x".repeat(MAX_STRING + 1)}),
+        ] {
+            let mut track = bad.clone();
+            track["key"] = json!("t");
+            assert!(
+                decode::<Page>(json!({"entries": [{ "track": track }]})).is_err(),
+                "{bad}"
+            );
+            assert!(
+                decode::<SyncPage>(json!({"tracks": [track]})).is_err(),
+                "{bad} in a sync page"
+            );
+        }
+
+        for edge in [
+            json!({"month": 12, "day": 31}),
+            json!({"month": 1}),
+            json!({"sample_rate_hz": 8_000, "bit_depth": 64}),
+            json!({"bpm": 40.0}),
+            json!({"comment": "x".repeat(MAX_STRING)}),
+        ] {
+            let mut track = edge.clone();
+            track["key"] = json!("t");
+            assert!(
+                decode::<Page>(json!({"entries": [{ "track": track }]})).is_ok(),
+                "{edge}"
+            );
+        }
+    }
+
+    #[test]
+    fn this_host_lists_track_details() {
+        assert!(FEATURES.contains(&"track-details"));
+    }
+
+    #[test]
+    fn an_option_is_drawn_plain_and_sent_back_as_the_plugin_gave_it() {
+        let value = hostile("p1");
+        let answer: OptionsAnswer = decode(json!({"options": [
+            {"value": value, "label": hostile("Road Trip")},
+            {"value": hostile("p2")},
+        ]}))
+        .unwrap();
+
+        for option in &answer.options {
+            assert!(plain(&option.label), "{:?}", option.label);
+            assert!(option.label.len() <= rox_package::text::NAME_MAX * 4);
+        }
+        assert!(answer.options[1].label.starts_with("p2"));
+
+        assert_eq!(
+            answer.options[0].value, value,
+            "the value is the plugin's own bytes"
+        );
+        assert_eq!(answer.options[1].value, hostile("p2"));
+    }
+
+    #[test]
+    fn an_options_answer_lists_values_with_what_to_show() {
+        let answer: OptionsAnswer = decode(json!({"options": [
+            {"value": "p1", "label": "Road Trip"},
+            {"value": "p2"},
+        ]}))
+        .unwrap();
+        assert_eq!(answer.options[0].label, "Road Trip");
+        assert_eq!(
+            answer.options[1].label, "p2",
+            "a bare value is shown as itself"
+        );
+
+        let twice = json!({"options": [{"value": "p1"}, {"value": "p1", "label": "Again"}]});
+        assert!(decode::<OptionsAnswer>(twice).is_err());
+
+        assert_eq!(decode::<OptionsAnswer>(json!({})).unwrap().options.len(), 0);
+        assert!(decode::<OptionsAnswer>(json!({"options": [{"value": ""}]})).is_err());
+        assert!(decode::<OptionsAnswer>(json!({"options": [{"label": "No value"}]})).is_err());
+
+        let crowded: Vec<Value> = (0..=MAX_ENTRIES)
+            .map(|i| json!({ "value": i.to_string() }))
+            .collect();
+        assert!(decode::<OptionsAnswer>(json!({ "options": crowded })).is_err());
+    }
+
+    #[test]
+    fn a_playlists_answer_lists_each_playlist_once() {
+        let answer: PlaylistsAnswer = decode(json!({"playlists": [
+            {"id": "p1", "name": "Road Trip"},
+            {"id": "p2"},
+            {"id": "p3", "name": "  "},
+        ]}))
+        .unwrap();
+        assert_eq!(answer.playlists[0].name, "Road Trip");
+        assert_eq!(
+            answer.playlists[1].name, "p2",
+            "a nameless one shows its id"
+        );
+        assert_eq!(answer.playlists[2].name, "p3");
+        assert!(
+            decode::<PlaylistsAnswer>(json!({}))
+                .unwrap()
+                .playlists
+                .is_empty()
+        );
+
+        let twice = json!({"playlists": [{"id": "p1"}, {"id": "p1"}]});
+        assert!(decode::<PlaylistsAnswer>(twice).is_err());
+        assert!(decode::<PlaylistsAnswer>(json!({"playlists": [{"id": ""}]})).is_err());
+        assert!(decode::<PlaylistsAnswer>(json!({"playlists": [{"id": "p", "size": 3}]})).is_err());
+
+        let many: Vec<_> = (0..=MAX_ENTRIES)
+            .map(|i| json!({"id": i.to_string()}))
+            .collect();
+        assert!(decode::<PlaylistsAnswer>(json!({ "playlists": many })).is_err());
+    }
+
+    #[test]
+    fn a_created_playlist_names_its_id() {
+        let created: CreatedPlaylist = decode(json!({"id": "p9"})).unwrap();
+        assert_eq!(created.id, "p9");
+
+        assert_eq!(created.token, None);
+        let tokened: CreatedPlaylist = decode(json!({"id": "p9", "token": "v1"})).unwrap();
+        assert_eq!(tokened.token.as_deref(), Some("v1"));
+
+        assert!(decode::<CreatedPlaylist>(json!({"id": ""})).is_err());
+        assert!(decode::<CreatedPlaylist>(json!({})).is_err());
+        assert!(decode::<CreatedPlaylist>(json!(null)).is_err());
+        assert!(decode::<CreatedPlaylist>(json!({"id": "p9", "token": 3})).is_err());
+    }
+
+    #[test]
+    fn an_edits_answer_is_null_or_carries_the_playlists_token() {
+        assert_eq!(written(json!(null)).unwrap().token, None);
+        assert_eq!(written(json!({})).unwrap().token, None);
+        assert_eq!(
+            written(json!({"token": "v2"})).unwrap().token.as_deref(),
+            Some("v2")
+        );
+
+        assert!(written(json!({"token": "v2", "ok": true})).is_err());
+        assert!(written(json!({"token": "x".repeat(10_000)})).is_err());
+        assert!(written(json!(true)).is_err());
+    }
+
+    #[test]
+    fn a_play_counts_answer_holds_each_items_figures() {
+        let answer: PlayCountsAnswer = decode(json!({"counts": {
+            "t1": {"plays": 3, "last_played": 9},
+            "t2": {"plays": 4},
+            "t3": {},
+        }}))
+        .unwrap();
+        assert_eq!(answer.counts["t1"].plays, Some(3));
+        assert_eq!(answer.counts["t2"].last_played, None);
+        assert_eq!(answer.counts["t3"], PlayCount::default());
+
+        assert_eq!(
+            decode::<PlayCountsAnswer>(json!({})).unwrap().counts.len(),
+            0
+        );
+        assert!(
+            decode::<PlayCountsAnswer>(json!({"counts": {"t1": {"last_played": -5}}})).is_err()
+        );
+        assert!(decode::<PlayCountsAnswer>(json!({"counts": {"t1": {"played": 1}}})).is_err());
     }
 
     #[test]

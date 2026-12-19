@@ -254,7 +254,9 @@ impl SourceBrowserPanel {
                     panel
                         .update(cx, |this, cx| {
                             let seed = match this.listing.entries.get(row) {
-                                Some(Entry::Track(track)) => RadioSeed::Track(track.clone()),
+                                Some(Entry::Track(track)) => {
+                                    RadioSeed::Track(Box::new(track.clone()))
+                                }
                                 _ => RadioSeed::Node(busy.clone()),
                             };
                             this.play_similar(seed, busy, title, origin, cx)

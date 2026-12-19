@@ -789,6 +789,20 @@ impl EnableCard {
                     Some(t("settings-plugins-card-adds-plays-note")),
                 ));
             }
+            if source.play_counts {
+                rows.push(Row::new(
+                    icons::HASH,
+                    t("settings-plugins-card-adds-play-counts"),
+                    Some(t("settings-plugins-card-adds-play-counts-note")),
+                ));
+            }
+            if let Some(playlists) = source.playlists {
+                rows.push(Row::new(
+                    icons::LIST_MUSIC,
+                    t("settings-plugins-card-adds-playlists"),
+                    Some(playlists_note(playlists)),
+                ));
+            }
             if !source.actions.is_empty() {
                 let labels: Vec<String> = source
                     .actions
@@ -1592,6 +1606,29 @@ fn sends_view(sends: SharedString) -> Div {
                 .text_color(palette::text())
                 .child(sends),
         )
+}
+
+/// Which of rox's playlist edits reach the service, in the order the Playlists panel offers them.
+fn playlists_note(playlists: rox_plugins::manifest::PlaylistsDecl) -> SharedString {
+    let edits: Vec<SharedString> = [
+        (playlists.create, "settings-plugins-card-playlists-create"),
+        (playlists.rename, "settings-plugins-card-playlists-rename"),
+        (playlists.items, "settings-plugins-card-playlists-items"),
+        (playlists.delete, "settings-plugins-card-playlists-delete"),
+    ]
+    .into_iter()
+    .filter(|(allowed, _)| *allowed)
+    .map(|(_, key)| rox_i18n::t!(key))
+    .collect();
+
+    if edits.is_empty() {
+        return rox_i18n::t!("settings-plugins-card-adds-playlists-note-read-only");
+    }
+
+    rox_i18n::t!(
+        "settings-plugins-card-adds-playlists-note",
+        edits = edits.join(", ")
+    )
 }
 
 #[cfg(test)]

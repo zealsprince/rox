@@ -1,0 +1,24 @@
+{
+  "id": "tone-lists",
+  "name": "Tone Lists",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": {
+    "script": { "path": "tone_lists.py", "interpreter": "python3" }
+  },
+  "meta": {
+    "author": "rox",
+    "description": "An example source plugin with playlists. It keeps them in a file in its data folder, standing in for a service, and plays sine tones it makes on the fly.",
+    "website": "https://github.com/zealsprince/rox",
+    "license": "AGPL-3.0-only"
+  },
+  "capabilities": {
+    "sandbox": {},
+    "source": {
+      "label": "Tone Lists",
+      "scrobble": false,
+      "playlists": { "create": true, "rename": true, "delete": true, "items": true }
+    }
+  },
+  "programs": []
+}

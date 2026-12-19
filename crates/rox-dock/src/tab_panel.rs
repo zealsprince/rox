@@ -245,6 +245,14 @@ impl TabPanel {
         }
     }
 
+    /// Whether `add_panel_at` can split beside this group: it sits in a stack, not a slot of its
+    /// own.
+    pub fn splits(&self) -> bool {
+        self.stack_panel
+            .as_ref()
+            .is_some_and(|stack| stack.upgrade().is_some())
+    }
+
     pub fn content_bounds(&self) -> Bounds<Pixels> {
         self.content_bounds.get()
     }

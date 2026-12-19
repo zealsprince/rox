@@ -84,6 +84,7 @@ use rox_panels::queue::QueuePanel;
 use rox_panels::search::{SearchConfig, SearchPanel};
 use rox_panels::shader::ShaderPanel;
 use rox_panels::source_browser::{self, SourceBrowserPanel};
+use rox_panels::source_tree::SourceTreePanel;
 use rox_panels::spacer::SpacerPanel;
 use rox_panels::spectrogram::SpectrogramPanel;
 use rox_panels::spectrum::SpectrumPanel;

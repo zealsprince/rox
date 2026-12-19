@@ -107,6 +107,7 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
         ),
     )?;
 
+    // A service's playlist holds its own source's tracks only, so no local file stands in there.
     let by_tags = update_if_any(
         conn,
         "playlist_tracks",
@@ -118,6 +119,8 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
             "{DANGLING}
                AND NOT (playlist_tracks.title = '' AND playlist_tracks.artist = ''
                         AND playlist_tracks.album = '')
+               AND playlist_tracks.playlist_id NOT IN
+                   (SELECT id FROM playlists WHERE source IS NOT NULL)
                AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
                     AND c.title = playlist_tracks.title AND c.artist = playlist_tracks.artist
                     AND c.album = playlist_tracks.album) = 1"
@@ -294,6 +297,8 @@ pub struct Playlist {
     pub tracks: u64,
     pub favourite: bool,
     pub kind: PlaylistKind,
+    /// The source whose service holds it, `None` for one of rox's own.
+    pub source: Option<String>,
 }
 
 #[derive(Clone)]
@@ -408,7 +413,7 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Playlist>> {
     let mut stmt = conn.prepare_cached(
         "SELECT p.id, p.name,
                 (SELECT COUNT(*) FROM playlist_tracks m WHERE m.playlist_id = p.id),
-                p.favourite, p.kind
+                p.favourite, p.kind, p.source
          FROM playlists p
          ORDER BY p.favourite DESC, p.updated DESC, p.id DESC",
     )?;
@@ -419,6 +424,7 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Playlist>> {
             tracks: row.get::<_, i64>(2)? as u64,
             favourite: row.get::<_, i64>(3)? != 0,
             kind: PlaylistKind::from_column(row.get(4)?),
+            source: row.get(5)?,
         })
     })?;
     rows.collect()
@@ -583,6 +589,7 @@ fn add_in(
                 (playlist_id, track_id, position, title, artist, album, path, source)
              SELECT ?1, t.id, ?3, t.title, t.artist, t.album, t.path, t.source
              FROM tracks t WHERE t.id = ?2
+               AND EXISTS (SELECT 1 FROM playlists WHERE id = ?1)
                AND (t.source <> 'unknown'
                     OR ?1 IN (SELECT id FROM playlists WHERE favourite = 1))",
         )?;

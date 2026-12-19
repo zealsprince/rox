@@ -44,6 +44,7 @@ use rox_panels::queue::{QueueConfig, QueuePanel};
 use rox_panels::search::{SearchConfig, SearchPanel};
 use rox_panels::shader::{ShaderConfig, ShaderPanel};
 use rox_panels::source_browser::{SourceBrowserConfig, SourceBrowserPanel};
+use rox_panels::source_tree::{SourceTreeConfig, SourceTreePanel};
 use rox_panels::spacer::{SpacerConfig, SpacerPanel};
 use rox_panels::spectrogram::{SpectrogramConfig, SpectrogramPanel};
 use rox_panels::spectrum::{SpectrumConfig, SpectrumPanel};
@@ -239,6 +240,17 @@ pub(crate) static CATALOGUE: PanelSection =
                             window,
                             cx,
                         )
+                    }))
+                },
+            },
+            PanelDef {
+                label: "panel-catalog-source-tree",
+                name: "source tree",
+                icon: icons::FOLDER,
+                placement: PanelPlacement::Center,
+                build: |state, _, window, cx| {
+                    Arc::new(cx.new(|cx| {
+                        SourceTreePanel::new(state.clone(), SourceTreeConfig::default(), window, cx)
                     }))
                 },
             },
@@ -637,11 +649,12 @@ pub(crate) static VISUALIZERS: PanelSection = PanelSection {
     ],
 };
 
+/// The catalogue without the plugin panels, External Sources and Source Tree, which close it.
 static CATALOGUE_BARE: PanelSection = PanelSection {
     group: CATALOGUE.group,
-    panels: match CATALOGUE.panels.split_last() {
-        Some((_, rest)) => rest,
-        None => &[],
+    panels: match CATALOGUE.panels {
+        [rest @ .., _, _] => rest,
+        _ => &[],
     },
 };
 
@@ -928,25 +941,31 @@ mod tests {
     }
 
     #[test]
-    fn external_sources_lists_only_while_plugins_can_run() {
+    fn plugin_panels_list_only_while_plugins_can_run() {
+        const PLUGIN_PANELS: [&str; 2] = ["source browser", "source tree"];
+
         assert!(!rox_services::plugins::allowed());
+        let last: Vec<&str> = CATALOGUE.panels[CATALOGUE.panels.len() - 2..]
+            .iter()
+            .map(|def| def.name)
+            .collect();
         assert_eq!(
-            CATALOGUE.panels.last().map(|def| def.name),
-            Some("source browser"),
-            "the bare section drops the last entry, which has to be this"
+            last, PLUGIN_PANELS,
+            "the bare section drops the last two entries, which have to be these"
         );
 
         let shown = live(&CATALOGUE);
-        assert_eq!(shown.panels.len(), CATALOGUE.panels.len() - 1);
-        assert!(shown.panels.iter().all(|def| def.name != "source browser"));
+        assert_eq!(shown.panels.len(), CATALOGUE.panels.len() - 2);
         assert!(sections().all(|section| {
             section
                 .panels
                 .iter()
-                .all(|def| def.name != "source browser")
+                .all(|def| !PLUGIN_PANELS.contains(&def.name))
         }));
 
-        assert!(def_for("source browser").is_some());
+        for name in PLUGIN_PANELS {
+            assert!(def_for(name).is_some(), "{name} still restores");
+        }
     }
 
     #[test]

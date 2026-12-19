@@ -272,6 +272,18 @@ enum FieldValue {
         options: Vec<Value>,
         picked: Value,
     },
+    /// A choice whose options the plugin lists when the form opens.
+    Asked {
+        options: Asked,
+        picked: Option<String>,
+        default: String,
+    },
+}
+
+enum Asked {
+    Waiting,
+    Listed(Vec<(String, String)>),
+    Failed(SharedString),
 }
 
 #[derive(Clone, Copy)]
@@ -298,7 +310,7 @@ impl ActionForm {
             })
             .unwrap_or_default();
 
-        let fields = action
+        let fields: Vec<FormField> = action
             .param_fields()
             .into_iter()
             .map(|(key, schema)| {
@@ -316,6 +328,12 @@ impl ActionForm {
             })
             .collect();
 
+        for (index, field) in fields.iter().enumerate() {
+            if matches!(field.value, FieldValue::Asked { .. }) {
+                Self::ask(index, &source, &action.id, &field.key, &items, cx);
+            }
+        }
+
         ActionForm {
             source,
             action,
@@ -325,6 +343,42 @@ impl ActionForm {
         }
     }
 
+    fn ask(
+        index: usize,
+        source: &str,
+        action: &str,
+        field: &str,
+        items: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let listing = plugin_actions::options(source, action, field, items.to_vec(), cx);
+        let source = source.to_string();
+
+        cx.spawn(async move |this, cx| {
+            let listed = listing.await;
+
+            this.update(cx, |this, cx| {
+                let Some(FieldValue::Asked {
+                    options,
+                    picked,
+                    default,
+                }) = this.fields.get_mut(index).map(|f| &mut f.value)
+                else {
+                    return;
+                };
+
+                if let Err(e) = &listed {
+                    log::warn!("{source}: listing an action's options: {e}");
+                }
+
+                (*options, *picked) = settle(listed, default);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn params(&self, cx: &App) -> Option<Value> {
         let mut params = Map::new();
 
@@ -332,6 +386,7 @@ impl ActionForm {
             let value = match &field.value {
                 FieldValue::Toggle(on) => Some(Value::Bool(*on)),
                 FieldValue::Choice { picked, .. } => (!picked.is_null()).then(|| picked.clone()),
+                FieldValue::Asked { picked, .. } => picked.clone().map(Value::String),
 
                 FieldValue::Text { input, number } => {
                     let text = input.read(cx).value().trim().to_string();
@@ -422,7 +477,89 @@ impl ActionForm {
                 })
                 .into_any_element()
             }
+
+            FieldValue::Asked {
+                options: Asked::Waiting,
+                ..
+            } => asked_note(rox_i18n::t!("plugin-action-options-waiting")),
+
+            FieldValue::Asked {
+                options: Asked::Failed(reason),
+                ..
+            } => asked_note(reason.clone()),
+
+            FieldValue::Asked {
+                options: Asked::Listed(options),
+                picked,
+                ..
+            } => {
+                let form = cx.entity().downgrade();
+                let options = options.clone();
+                let current = picked.clone();
+                let shown = options
+                    .iter()
+                    .find(|(value, _)| Some(value) == current.as_ref())
+                    .map(|(_, label)| label.clone())
+                    .unwrap_or_else(|| rox_i18n::t!("plugin-action-options-none").to_string());
+
+                select_field(
+                    SharedString::from(format!("action-param-{}", field.key)),
+                    shown,
+                    current.is_none(),
+                )
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (value, label) in &options {
+                        let (form, value) = (form.clone(), value.clone());
+
+                        menu = menu.item(
+                            PopupMenuItem::new(label.clone())
+                                .checked(Some(&value) == current.as_ref())
+                                .on_click(move |_, _, cx| {
+                                    form.update(cx, |this, cx| {
+                                        if let Some(FieldValue::Asked { picked, .. }) =
+                                            this.fields.get_mut(index).map(|f| &mut f.value)
+                                        {
+                                            *picked = Some(value.clone());
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }),
+                        );
+                    }
+
+                    menu
+                })
+                .into_any_element()
+            }
         }
+    }
+}
+
+fn asked_note(text: impl Into<SharedString>) -> gpui::AnyElement {
+    div()
+        .w(px(220.))
+        .text_sm()
+        .text_color(palette::text_muted())
+        .child(text.into())
+        .into_any_element()
+}
+
+/// An asked field once the plugin answers: the default picked when it's listed, else the first
+/// option, and nothing picked when the plugin listed none or failed.
+fn settle(listed: Result<Vec<(String, String)>, String>, default: &str) -> (Asked, Option<String>) {
+    match listed {
+        Ok(listed) => {
+            let picked = listed
+                .iter()
+                .find(|(value, _)| value == default)
+                .or(listed.first())
+                .map(|(value, _)| value.clone());
+
+            (Asked::Listed(listed), picked)
+        }
+
+        Err(e) => (Asked::Failed(e.into()), None),
     }
 }
 
@@ -438,6 +575,14 @@ fn field_value(schema: &Value, window: &mut Window, cx: &mut Context<ActionForm>
         return FieldValue::Choice {
             options: options.clone(),
             picked,
+        };
+    }
+
+    if schema["format"] == "options" {
+        return FieldValue::Asked {
+            options: Asked::Waiting,
+            picked: None,
+            default: plain(default),
         };
     }
 
@@ -527,5 +672,34 @@ impl Render for ActionForm {
                     .children(rows),
             )
             .child(footer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(values: &[&str]) -> Result<Vec<(String, String)>, String> {
+        Ok(values
+            .iter()
+            .map(|value| (value.to_string(), value.to_uppercase()))
+            .collect())
+    }
+
+    #[test]
+    fn an_asked_field_picks_its_default_or_the_first_option_or_nothing() {
+        let (options, picked) = settle(listed(&["a", "b"]), "b");
+        assert!(matches!(options, Asked::Listed(ref l) if l.len() == 2));
+        assert_eq!(picked.as_deref(), Some("b"));
+
+        let (_, picked) = settle(listed(&["a", "b"]), "gone");
+        assert_eq!(picked.as_deref(), Some("a"), "a default it doesn't list");
+
+        let (_, picked) = settle(listed(&[]), "a");
+        assert_eq!(picked, None);
+
+        let (options, picked) = settle(Err("the service is down".into()), "a");
+        assert!(matches!(options, Asked::Failed(ref why) if why.as_ref() == "the service is down"));
+        assert_eq!(picked, None);
     }
 }

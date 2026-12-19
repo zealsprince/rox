@@ -473,6 +473,7 @@ pub(crate) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>
 
     configured_windowed!("stations", StationsPanel);
     configured_windowed!("source browser", SourceBrowserPanel);
+    configured_windowed!("source tree", SourceTreePanel);
     configured_windowed!("queue", QueuePanel);
     configured!("queue widget", QueueWidgetPanel);
     configured!("custom controls", ControlsPanel);

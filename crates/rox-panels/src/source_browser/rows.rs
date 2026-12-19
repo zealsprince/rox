@@ -874,19 +874,7 @@ impl SourceBrowserPanel {
     }
 
     pub(super) fn unavailable_banner(&self, reason: Unavailable) -> Div {
-        let source = self.label.to_string();
-        let headline = match reason {
-            Unavailable::PluginsOff => rox_i18n::t!("source-browser-plugins-off"),
-            Unavailable::SwitchedOff => {
-                rox_i18n::t!("source-browser-switched-off", source = source)
-            }
-            Unavailable::Changed => rox_i18n::t!("source-browser-changed", source = source),
-            Unavailable::Missing => rox_i18n::t!("source-browser-missing", source = source),
-            Unavailable::Failed => rox_i18n::t!("source-browser-cant-load", source = source),
-            Unavailable::Stopped => rox_i18n::t!("source-browser-stopped", source = source),
-        };
-
-        panel::banner(Tone::Warn, headline, Vec::new()).child(open_plugins_button())
+        unavailable_banner(reason, &self.label)
     }
 
     pub(super) fn hideable(&self, notice: &Notice) -> bool {

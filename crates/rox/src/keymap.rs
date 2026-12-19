@@ -32,9 +32,9 @@ use crate::workspace::{
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
-    ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward,
-    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
-    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    ResetFontSize, RomanizeLibrary, RunPluginAction, SaveLayout, SaveWorkspace, SleepOff,
+    StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming,
+    ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
     ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
     ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
     ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini,
@@ -124,7 +124,7 @@ pub struct Command {
     pub defaults: &'static [&'static str],
     pub reach: Reach,
     action_name: &'static str,
-    build: fn(&str, Option<&'static str>) -> KeyBinding,
+    build: fn(&str, Option<&str>) -> KeyBinding,
     /// What the command's argument names. None for a command that takes none.
     pub takes: Option<Takes>,
     carry: Option<Carry>,
@@ -136,13 +136,15 @@ pub enum Takes {
     Layout,
     /// A Navigation's view, by its name.
     View,
+    /// A plugin's action, as `<plugin>/<action>`.
+    PluginAction,
 }
 
 /// Builds a command's action around its argument, for a press and for a key.
 #[derive(Clone, Copy)]
 struct Carry {
     action: fn(String) -> Box<dyn Action>,
-    bind: fn(&str, Option<&'static str>, String) -> KeyBinding,
+    bind: fn(&str, Option<&str>, String) -> KeyBinding,
 }
 
 /// Splits a command and its argument, as buttons, canvas items and the keymap file hold them:
@@ -177,6 +179,9 @@ pub fn action_label(action: &str) -> SharedString {
             rox_i18n::t!("keymap-show-view-to", name = name.to_string())
         }
 
+        (Some(Takes::PluginAction), Some(name)) => crate::plugin_buttons::label(name)
+            .unwrap_or_else(|| crate::plugin_buttons::missing(name)),
+
         _ => command.label(),
     }
 }
@@ -191,7 +196,8 @@ impl Command {
     }
 
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
-        parses(chord).then(|| (self.build)(chord, self.scope(chord)))
+        let context = bound_context(chord, self.scope(chord));
+        parses(chord).then(|| (self.build)(chord, context.as_deref()))
     }
 
     fn scope(&self, chord: &str) -> Option<&'static str> {
@@ -245,6 +251,31 @@ pub fn dispatches(action: &str) -> bool {
 
 fn narrowed(scope: Option<&'static str>) -> bool {
     scope == PLAYBACK || scope == SEEK
+}
+
+/// A chord that types a character into a text field. A field binds none of them itself, so a
+/// shortcut on one, anywhere above the field, takes the letter before the field sees it.
+fn types(chord: &str) -> bool {
+    let mut strokes = chord.split_whitespace();
+    let (Some(stroke), None) = (strokes.next(), strokes.next()) else {
+        return false;
+    };
+    let Ok(key) = Keystroke::parse(stroke) else {
+        return false;
+    };
+
+    let m = key.modifiers;
+    let plain = !(m.control || m.alt || m.platform || m.function);
+
+    plain && (key.key == "space" || key.key.chars().count() == 1)
+}
+
+/// The context a chord is bound in: its scope, kept out of every text field when it types.
+fn bound_context(chord: &str, scope: Option<&str>) -> Option<String> {
+    match scope {
+        Some(scope) if types(chord) => Some(format!("({scope}) && !Input")),
+        scope => scope.map(str::to_string),
+    }
 }
 
 fn modified(chord: &str) -> bool {
@@ -1486,6 +1517,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 bind: |keys, ctx, name| KeyBinding::new(keys, ShowView { name }, ctx),
             }),
         },
+        Command {
+            id: "run_plugin_action",
+            label_key: "keymap-run-plugin-action",
+            description_key: "keymap-run-plugin-action.description",
+            group: Group::Library,
+            context: WORKSPACE,
+            defaults: &[],
+            reach: Reach::Global,
+            action_name: Action::name(&RunPluginAction::default()),
+            build: |keys, ctx| KeyBinding::new(keys, RunPluginAction::default(), ctx),
+            takes: Some(Takes::PluginAction),
+            carry: Some(Carry {
+                action: |name| Box::new(RunPluginAction { name }),
+                bind: |keys, ctx, name| KeyBinding::new(keys, RunPluginAction { name }, ctx),
+            }),
+        },
         command!(
             "stamp_line",
             "keymap-stamp-line",
@@ -1828,7 +1875,8 @@ fn carried_bindings(overrides: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding
         };
 
         for chord in chords.iter().filter(|chord| parses(chord)) {
-            bindings.push((carry.bind)(chord, command.scope(chord), arg.to_string()));
+            let context = bound_context(chord, command.scope(chord));
+            bindings.push((carry.bind)(chord, context.as_deref(), arg.to_string()));
         }
     }
 
@@ -2149,6 +2197,70 @@ mod tests {
         });
     }
 
+    /// A dropdown's search box is a bare `Input` under the workspace, with no `SearchInput`
+    /// around it, so the typing guard has to hold on `Input` alone.
+    #[gpui::test]
+    fn every_typed_key_reaches_a_text_field_and_works_outside_one(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&BTreeMap::new(), cx);
+
+            let commands: Vec<&str> = COMMANDS.iter().map(|c| c.action_name).collect();
+            let stack = |path: &str| -> Vec<KeyContext> {
+                path.split(' ')
+                    .map(|context| KeyContext::parse(context).unwrap())
+                    .collect()
+            };
+
+            let mut typed: Vec<String> = ('a'..='z')
+                .chain('0'..='9')
+                .map(String::from)
+                .chain(["space", ",", ".", "/", "-", "=", "[", "]"].map(String::from))
+                .chain(('a'..='z').map(|c| format!("shift-{c}")))
+                .collect();
+            for command in COMMANDS.iter() {
+                let chords = command.defaults.iter().filter(|c| types(c));
+                typed.extend(chords.map(|c| c.to_string()));
+            }
+
+            let fields = [
+                "Workspace Input",
+                "Workspace Canvas CanvasSelected Select List Input",
+                "Workspace LyricsEdit Input",
+            ];
+            for field in fields {
+                for chord in &typed {
+                    let stroke = Keystroke::parse(chord).unwrap();
+                    let (bindings, _) = cx
+                        .key_bindings()
+                        .borrow()
+                        .bindings_for_input(std::slice::from_ref(&stroke), &stack(field));
+
+                    let taken = bindings
+                        .iter()
+                        .find(|binding| commands.contains(&binding.action().name()));
+                    assert!(
+                        taken.is_none(),
+                        "{field}: {chord} runs {}",
+                        taken.unwrap().action().name()
+                    );
+                }
+            }
+
+            let outside: [(&str, &dyn Action); 3] =
+                [("m", &AddBookmark), ("n", &Cue), ("l", &AbRepeat)];
+            for (chord, wants) in outside {
+                let stroke = Keystroke::parse(chord).unwrap();
+                let (bindings, _) = cx
+                    .key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &stack("Workspace"));
+                let first = bindings.first().expect("the key is bound outside a field");
+                assert!(first.action().partial_eq(wants), "{chord} outside a field");
+            }
+        });
+    }
+
     const PANEL_SCOPED: &[&str] = &[
         "type_ahead_next",
         "type_ahead_prev",
@@ -2250,6 +2362,21 @@ mod tests {
 
         assert_eq!(split("switch_layout:A:B"), ("switch_layout", Some("A:B")));
         assert_eq!(with_arg("switch_layout", "Cinema"), "switch_layout:Cinema");
+    }
+
+    #[test]
+    fn a_plugin_action_runs_only_with_its_name_and_says_when_its_gone() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert!(dispatches("run_plugin_action:tones/export"));
+        assert!(!dispatches("run_plugin_action"));
+        assert_eq!(
+            command("run_plugin_action").and_then(|c| c.takes),
+            Some(Takes::PluginAction)
+        );
+
+        let label = action_label("run_plugin_action:gone/export");
+        assert!(label.contains("gone/export"), "{label}");
     }
 
     #[test]

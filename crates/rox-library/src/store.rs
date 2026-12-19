@@ -797,6 +797,10 @@ pub fn upsert_source_rows(
     tx.commit()
 }
 
+/// An empty sort name, sample rate or bit depth keeps the row's, like a 0 rating: a plugin
+/// that leaves one out keeps what an earlier listing gave. A kept value holds only while what
+/// it describes is unchanged: a sort name its name, a sample rate and bit depth the codec, and
+/// a month and day the year.
 pub(crate) fn upsert_source_rows_in(
     conn: &Connection,
     source: &str,
@@ -820,15 +824,26 @@ pub(crate) fn upsert_source_rows_in(
                 title = excluded.title, artist = excluded.artist,
                 album_artist = excluded.album_artist,
                 album = excluded.album, genre = excluded.genre,
-                title_sort = excluded.title_sort,
-                artist_sort = excluded.artist_sort,
-                album_artist_sort = excluded.album_artist_sort,
-                album_sort = excluded.album_sort,
+                title_sort = CASE WHEN excluded.title_sort <> '' THEN excluded.title_sort
+                    WHEN excluded.title = title THEN title_sort ELSE '' END,
+                artist_sort = CASE WHEN excluded.artist_sort <> '' THEN excluded.artist_sort
+                    WHEN excluded.artist = artist THEN artist_sort ELSE '' END,
+                album_artist_sort = CASE
+                    WHEN excluded.album_artist_sort <> '' THEN excluded.album_artist_sort
+                    WHEN excluded.album_artist = album_artist THEN album_artist_sort
+                    ELSE '' END,
+                album_sort = CASE WHEN excluded.album_sort <> '' THEN excluded.album_sort
+                    WHEN excluded.album = album THEN album_sort ELSE '' END,
+                month = CASE WHEN excluded.year = year THEN month ELSE 0 END,
+                day = CASE WHEN excluded.year = year THEN day ELSE 0 END,
                 year = excluded.year, disc_no = excluded.disc_no,
                 track_no = excluded.track_no,
                 duration_ms = excluded.duration_ms, codec = excluded.codec,
                 bitrate = excluded.bitrate,
-                sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
+                sample_rate = CASE WHEN excluded.sample_rate <> 0 THEN excluded.sample_rate
+                    WHEN excluded.codec = codec THEN sample_rate ELSE 0 END,
+                bit_depth = CASE WHEN excluded.bit_depth <> 0 THEN excluded.bit_depth
+                    WHEN excluded.codec = codec THEN bit_depth ELSE 0 END,
                 rating = CASE excluded.rating WHEN 0 THEN rating ELSE excluded.rating END,
                 size = excluded.size, mtime = excluded.mtime,
                 remote_url = excluded.remote_url,
@@ -1333,11 +1348,12 @@ pub fn plays_for_ids(
     let mut out = HashMap::new();
     for &id in ids {
         let (n, last): (i64, Option<i64>) = stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if n > 0 {
-            let played = crate::listens::Played {
-                count: n as u32,
-                last: crate::listens::stamp(last.unwrap_or(0)),
-            };
+        let own = (n > 0).then(|| crate::listens::Played {
+            count: n as u32,
+            last: crate::listens::stamp(last.unwrap_or(0)),
+        });
+
+        if let Some(played) = crate::source_plays::over(conn, id, own)? {
             out.insert(id, played);
         }
     }

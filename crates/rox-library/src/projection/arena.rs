@@ -110,7 +110,10 @@ pub(super) struct Interner {
     map: HashMap<Box<str>, u32>,
     pub(super) table: Vec<String>,
     variants: Vec<HashMap<String, u32>>,
+    foreign_variants: Vec<HashMap<String, u32>>,
     pub(super) sorts: Vec<HashMap<String, u32>>,
+    foreign: Vec<HashMap<String, u32>>,
+    owned: Vec<bool>,
 }
 
 impl Interner {
@@ -122,33 +125,48 @@ impl Interner {
     }
 
     pub(super) fn intern(&mut self, s: &str, sort: &str) -> u32 {
-        self.intern_weighted(s, sort, 1)
+        self.intern_row(s, sort, true)
     }
 
-    fn intern_weighted(&mut self, s: &str, sort: &str, weight: u32) -> u32 {
-        let sym = self.intern_name(s, weight);
+    // A plugin's casing and sort name are untrusted. They only count for a name none of the
+    // user's own files or servers carry, so a plugin can't restyle or reorder the user's names.
+    pub(super) fn intern_row(&mut self, s: &str, sort: &str, owned: bool) -> u32 {
+        let sym = self.intern_name(s, 1, owned);
+        self.owned[sym as usize] |= owned;
+
         if !sort.is_empty() {
-            *self.sorts[sym as usize]
-                .entry(sort.to_string())
-                .or_default() += weight;
+            let votes = match owned {
+                true => &mut self.sorts[sym as usize],
+                false => &mut self.foreign[sym as usize],
+            };
+            *votes.entry(sort.to_string()).or_default() += 1;
         }
         sym
     }
 
-    fn intern_name(&mut self, s: &str, weight: u32) -> u32 {
+    fn intern_name(&mut self, s: &str, weight: u32, owned: bool) -> u32 {
         if self.fold {
             let key = s.to_lowercase();
-            if let Some(&sym) = self.map.get(key.as_str()) {
-                *self.variants[sym as usize]
-                    .entry(s.to_string())
-                    .or_default() += weight;
-                return sym;
+            let sym = match self.map.get(key.as_str()) {
+                Some(&sym) => sym,
+                None => {
+                    let sym = self.table.len() as u32;
+                    self.map.insert(key.into_boxed_str(), sym);
+                    self.table.push(s.to_string());
+                    self.variants.push(HashMap::new());
+                    self.foreign_variants.push(HashMap::new());
+                    self.push_votes();
+                    sym
+                }
+            };
+
+            if weight > 0 {
+                let casings = match owned {
+                    true => &mut self.variants[sym as usize],
+                    false => &mut self.foreign_variants[sym as usize],
+                };
+                *casings.entry(s.to_string()).or_default() += weight;
             }
-            let sym = self.table.len() as u32;
-            self.map.insert(key.into_boxed_str(), sym);
-            self.table.push(s.to_string());
-            self.variants.push(HashMap::from([(s.to_string(), weight)]));
-            self.sorts.push(HashMap::new());
             return sym;
         }
         if let Some(&sym) = self.map.get(s) {
@@ -157,13 +175,43 @@ impl Interner {
         let sym = self.table.len() as u32;
         self.map.insert(s.into(), sym);
         self.table.push(s.to_string());
-        self.sorts.push(HashMap::new());
+        self.push_votes();
         sym
+    }
+
+    fn push_votes(&mut self) {
+        self.sorts.push(HashMap::new());
+        self.foreign.push(HashMap::new());
+        self.owned.push(false);
+    }
+
+    /// The sort name a symbol shows, and whether only plugins gave it.
+    pub(super) fn pick_sort(&self, sym: usize) -> (String, bool) {
+        if let Some(sort) = weighted_pick(&self.sorts[sym]) {
+            return (sort.clone(), false);
+        }
+        if self.owned[sym] {
+            return (String::new(), false);
+        }
+        (
+            weighted_pick(&self.foreign[sym])
+                .cloned()
+                .unwrap_or_default(),
+            true,
+        )
+    }
+
+    pub(super) fn elsewhere(&self, sym: usize) -> bool {
+        !self.owned[sym]
     }
 
     pub(super) fn display(&self, sym: usize) -> &str {
         if self.fold {
-            weighted_pick(&self.variants[sym])
+            let casings = match self.owned[sym] {
+                true => &self.variants[sym],
+                false => &self.foreign_variants[sym],
+            };
+            weighted_pick(casings)
                 .map(String::as_str)
                 .unwrap_or(&self.table[sym])
         } else {
@@ -178,8 +226,8 @@ impl Interner {
                 .iter()
                 .enumerate()
                 .map(|(sym, s)| {
-                    let mapped = self.intern_weighted(s, "", 1);
-                    self.absorb_sorts(mapped, &other.sorts[sym]);
+                    let mapped = self.intern_name(s, 1, true);
+                    self.absorb_votes(mapped, other, sym);
                     mapped
                 })
                 .collect();
@@ -189,19 +237,28 @@ impl Interner {
             .iter()
             .enumerate()
             .map(|(sym, s)| {
-                let mut mapped = self.intern_weighted(s, "", 0);
+                let mut mapped = self.intern_name(s, 0, true);
                 for (variant, &weight) in &other.variants[sym] {
-                    mapped = self.intern_weighted(variant, "", weight);
+                    mapped = self.intern_name(variant, weight, true);
                 }
-                self.absorb_sorts(mapped, &other.sorts[sym]);
+                for (variant, &weight) in &other.foreign_variants[sym] {
+                    mapped = self.intern_name(variant, weight, false);
+                }
+                self.absorb_votes(mapped, other, sym);
                 mapped
             })
             .collect()
     }
 
-    fn absorb_sorts(&mut self, sym: u32, sorts: &HashMap<String, u32>) {
-        for (sort, &weight) in sorts {
-            *self.sorts[sym as usize].entry(sort.clone()).or_default() += weight;
+    fn absorb_votes(&mut self, sym: u32, other: &Interner, from: usize) {
+        let sym = sym as usize;
+        self.owned[sym] |= other.owned[from];
+
+        for (sort, &weight) in &other.sorts[from] {
+            *self.sorts[sym].entry(sort.clone()).or_default() += weight;
+        }
+        for (sort, &weight) in &other.foreign[from] {
+            *self.foreign[sym].entry(sort.clone()).or_default() += weight;
         }
     }
 }
@@ -218,26 +275,30 @@ pub struct SymTable {
     pub lower: Vec<String>,
     pub sort: Vec<String>,
     pub sort_lower: Vec<String>,
+    /// Marks the names only plugins carry, empty when there are none.
+    pub elsewhere: Vec<bool>,
 }
 
 impl From<Interner> for SymTable {
     fn from(mut interner: Interner) -> Self {
         let strings: Vec<String> = if interner.fold {
-            std::mem::take(&mut interner.table)
-                .into_iter()
-                .zip(&interner.variants)
-                .map(|(first, variants)| weighted_pick(variants).cloned().unwrap_or(first))
+            (0..interner.table.len())
+                .map(|sym| interner.display(sym).to_string())
                 .collect()
         } else {
             std::mem::take(&mut interner.table)
         };
         let lower = strings.par_iter().map(|s| crate::fold::fold(s)).collect();
 
-        let sort: Vec<String> = interner
-            .sorts
-            .iter()
-            .map(|sorts| weighted_pick(sorts).cloned().unwrap_or_default())
+        let sort: Vec<String> = (0..strings.len())
+            .map(|sym| interner.pick_sort(sym).0)
             .collect();
+        let elsewhere: Vec<bool> = match (0..strings.len()).any(|sym| interner.elsewhere(sym)) {
+            true => (0..strings.len())
+                .map(|sym| interner.elsewhere(sym))
+                .collect(),
+            false => Vec::new(),
+        };
         let (sort, sort_lower) = if sort.iter().all(String::is_empty) {
             (Vec::new(), Vec::new())
         } else {
@@ -249,6 +310,7 @@ impl From<Interner> for SymTable {
             lower,
             sort,
             sort_lower,
+            elsewhere,
         }
     }
 }
@@ -280,8 +342,18 @@ impl SymTable {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn push_symbol(&mut self, display: &str, sort: &str) -> u32 {
+        self.push_named(display, sort, false)
+    }
+
+    pub(super) fn push_named(&mut self, display: &str, sort: &str, elsewhere: bool) -> u32 {
         let sym = self.strings.len() as u32;
+
+        if !self.elsewhere.is_empty() || elsewhere {
+            self.elsewhere.resize(self.strings.len(), false);
+            self.elsewhere.push(elsewhere);
+        }
 
         if !self.sort.is_empty() || !sort.is_empty() {
             self.fill_sorts();
@@ -297,15 +369,73 @@ impl SymTable {
         if sort.is_empty() || !self.sort_name(sym).is_empty() {
             return false;
         }
+        self.set_sort(sym, sort);
+        true
+    }
+
+    fn set_sort(&mut self, sym: usize, sort: &str) {
         self.fill_sorts();
         self.sort[sym] = sort.to_string();
         self.sort_lower[sym] = crate::fold::fold(sort);
+    }
+
+    /// Shows a symbol under another casing of its name. Folding ignores case, so its lookup key
+    /// and folded form stay.
+    pub(super) fn recase(&mut self, sym: usize, display: &str) -> bool {
+        if self.strings[sym] == display {
+            return false;
+        }
+        self.strings[sym] = display.to_string();
+        self.lower[sym] = crate::fold::fold(display);
         true
+    }
+
+    pub(super) fn is_elsewhere(&self, sym: usize) -> bool {
+        self.elsewhere.get(sym).copied().unwrap_or(false)
+    }
+
+    /// A shard's rows for a known symbol. An owned row takes the name over from plugins, so
+    /// their sort name goes and the shard's own, or none, stands. A name only plugins carry
+    /// takes a sort name from the meta tables over a plugin's.
+    pub(super) fn settle_sort(
+        &mut self,
+        sym: usize,
+        sort: &str,
+        foreign: bool,
+        owned: bool,
+    ) -> bool {
+        if owned && self.is_elsewhere(sym) {
+            self.elsewhere[sym] = false;
+            if self.sort_name(sym) == sort {
+                return false;
+            }
+            self.set_sort(sym, sort);
+            return true;
+        }
+        if self.is_elsewhere(sym) && !foreign && !sort.is_empty() && self.sort_name(sym) != sort {
+            self.set_sort(sym, sort);
+            return true;
+        }
+        if foreign && !self.is_elsewhere(sym) {
+            return false;
+        }
+        self.adopt_sort(sym, sort)
     }
 
     pub(super) fn fill_from_meta(&mut self, meta: &HashMap<String, String>) -> usize {
         let mut filled = 0;
         for sym in 0..self.strings.len() {
+            // A name only plugins carry takes the user's or a lookup's sort name over theirs.
+            if self.is_elsewhere(sym) {
+                if let Some(sort) = meta.get(&self.strings[sym]).filter(|s| !s.is_empty())
+                    && self.sort_name(sym) != sort.as_str()
+                {
+                    let sort = sort.clone();
+                    self.set_sort(sym, &sort);
+                    filled += 1;
+                }
+                continue;
+            }
             if !self.sort_name(sym).is_empty() {
                 continue;
             }

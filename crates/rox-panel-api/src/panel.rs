@@ -920,12 +920,19 @@ pub fn playlist_item_deferred(
                 }),
         );
 
-        let playlists: Vec<_> = state
-            .library
-            .read(cx)
+        // A service's playlist is offered when its tracks can change from rox. One that only
+        // takes its own source's tracks refuses others with a status line.
+        let library = state.library.read(cx);
+        let playlists: Vec<_> = library
             .playlists()
             .into_iter()
             .filter(|playlist| playlist.kind == rox_library::playlists::PlaylistKind::Static)
+            .filter(|playlist| {
+                playlist.source.is_none()
+                    || library
+                        .mirror_edits(playlist.id)
+                        .is_some_and(|edits| edits.items)
+            })
             .collect();
         if !playlists.is_empty() {
             submenu = submenu.separator();
@@ -934,7 +941,10 @@ pub fn playlist_item_deferred(
             let add_state = state.clone();
             let add_ids = with_ids.clone();
             let id = playlist.id;
-            submenu = submenu.item(
+            let icon = playlist.source.as_deref().map(|source| {
+                rox_services::plugins::icon(source).unwrap_or_else(|| icons::PLUG.into())
+            });
+            let item =
                 PopupMenuItem::new(SharedString::from(playlist.name)).on_click(move |_, _, cx| {
                     let state = add_state.clone();
                     add_ids(
@@ -945,8 +955,11 @@ pub fn playlist_item_deferred(
                         }),
                         cx,
                     );
-                }),
-            );
+                });
+            submenu = submenu.item(match icon {
+                Some(icon) => item.icon(Icon::default().path(icon)),
+                None => item,
+            });
         }
         submenu
     });
@@ -1317,6 +1330,19 @@ pub fn popped_out(cx: &App) -> Vec<(PanelState, AppState)> {
                 (host.panel_view.dump(cx), host.state.clone())
             })
             .collect()
+    })
+}
+
+/// The id of the pop-out window showing `panel`, when one does.
+pub fn popout_window(panel: gpui::EntityId, cx: &App) -> Option<u64> {
+    POPOUTS.with_borrow(|popouts| {
+        popouts
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .find_map(|host| {
+                let host = host.read(cx);
+                (host.panel_view.view().entity_id() == panel).then_some(host.window_id)
+            })
     })
 }
 

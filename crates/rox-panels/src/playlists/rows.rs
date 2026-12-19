@@ -19,6 +19,7 @@ impl PlaylistsPanel {
                         favourite,
                         smart,
                         reversed,
+                        service,
                         ..
                     } => self.head_row(
                         ix,
@@ -28,6 +29,7 @@ impl PlaylistsPanel {
                         *favourite,
                         *smart,
                         *reversed,
+                        service.as_ref().map(|service| service.icon.clone()),
                         cx,
                     ),
                     Row::Album(g) => {
@@ -57,6 +59,7 @@ impl PlaylistsPanel {
         favourite: bool,
         smart: bool,
         reversed: bool,
+        service: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let chevron = if expanded {
@@ -126,6 +129,15 @@ impl PlaylistsPanel {
                 d.child(
                     svg()
                         .path(icons::FUNNEL)
+                        .size(px(13.))
+                        .flex_none()
+                        .text_color(palette::text_muted()),
+                )
+            })
+            .when_some(service, |d, icon| {
+                d.child(
+                    svg()
+                        .path(icon)
                         .size(px(13.))
                         .flex_none()
                         .text_color(palette::text_muted()),

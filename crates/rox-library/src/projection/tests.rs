@@ -120,6 +120,7 @@ fn query_parses_numeric_terms() {
         ("plays:>10", QueryField::Plays, NumOp::Gt, 10),
         ("added:<90d", QueryField::Added, NumOp::Lt, 90),
         ("added:>7", QueryField::Added, NumOp::Gt, 7),
+        ("lastplayed:<30d", QueryField::LastPlayed, NumOp::Lt, 30),
         (r#"rating:">= 4""#, QueryField::Rating, NumOp::Ge, 4),
     ];
     for (query, field, op, value) in cases {
@@ -205,6 +206,14 @@ fn numeric_pins_compare_the_projection_columns() {
     assert_eq!(titles("-plays:0"), ["Liked"]);
     assert_eq!(titles("-added:<90d"), ["Liked", "Plain"]);
     assert_eq!(titles("-rating:0"), ["Loved", "Liked"]);
+    assert_eq!(titles("lastplayed:<7d"), ["Liked"]);
+    assert_eq!(
+        titles("lastplayed:>=0"),
+        ["Liked"],
+        "a track never played has no day to compare"
+    );
+    assert_eq!(titles("-lastplayed:<7d"), ["Loved", "Plain"]);
+    assert_eq!(titles("-lastplayed"), ["Loved", "Plain"]);
 }
 
 #[test]
@@ -2977,6 +2986,7 @@ fn tied_sort_keys_hold_their_places_when_the_table_grows() {
             lower: Vec::new(),
             sort: Vec::new(),
             sort_lower: Vec::new(),
+            elsewhere: Vec::new(),
         };
         for i in 0..n {
             table.push_symbol(&format!("Name{i:06}"), "");
@@ -3566,4 +3576,278 @@ fn file_names_sort_folded_and_numbered_and_take_in_an_upsert() {
     live.sync(&conn, &[id], &[]);
 
     assert_eq!(by_name(&live.projection), ["One", "Two", "Three", "Ten"]);
+}
+
+const PLUGIN: &str = "plugin:sorts";
+
+fn sorted_plugin_track(
+    key: &str,
+    artist: &str,
+    album: &str,
+    sort: &str,
+) -> crate::members::PluginTrack {
+    crate::members::PluginTrack {
+        key: key.into(),
+        title: key.into(),
+        artist: artist.into(),
+        album: album.into(),
+        details: Box::new(crate::members::Details {
+            artist_sort: Some(sort.into()),
+            album_sort: Some(sort.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn plugin_ids(conn: &rusqlite::Connection) -> Vec<i64> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM tracks WHERE source = ?1 ORDER BY id")
+        .unwrap();
+    stmt.query_map([PLUGIN], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn sort_of<'a>(table: &'a SymTable, name: &str) -> &'a str {
+    let sym = table.strings.iter().position(|s| s == name).unwrap();
+    table.sort_name(sym)
+}
+
+// Every way the library builds its tables: whole, in shards, and patched in after a local load.
+fn each_build(
+    db: &std::path::Path,
+    conn: &mut rusqlite::Connection,
+    add: impl Fn(&mut rusqlite::Connection),
+) -> Vec<Projection> {
+    builds(db, conn, false, add)
+}
+
+fn builds(
+    db: &std::path::Path,
+    conn: &mut rusqlite::Connection,
+    fold: bool,
+    add: impl Fn(&mut rusqlite::Connection),
+) -> Vec<Projection> {
+    let mut live = Live::load(conn, fold);
+    add(conn);
+    live.sync(conn, &plugin_ids(conn), &[]);
+
+    vec![
+        Projection::load_serial(conn, fold).unwrap(),
+        Projection::load_parallel(db, 2, fold).unwrap(),
+        live.projection,
+    ]
+}
+
+fn shown<'a>(table: &'a SymTable, name: &str) -> &'a str {
+    let folded = name.to_lowercase();
+    let mut found = table.strings.iter().filter(|s| s.to_lowercase() == folded);
+    let first = found.next().unwrap();
+    assert!(found.next().is_none(), "{name} folds to one symbol");
+    first
+}
+
+fn cased_plugin_track(key: &str, artist: &str, genre: &str) -> crate::members::PluginTrack {
+    crate::members::PluginTrack {
+        key: key.into(),
+        title: key.into(),
+        artist: artist.into(),
+        genre: genre.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_plugin_sort_name_never_reorders_a_local_artist() {
+    let bach = track("/m/1.flac", "Air", "Bach", 1990);
+    let mut abba = track("/m/2.flac", "Waterloo", "Abba", 1974);
+    abba.artist_sort = "ABBA".into();
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(&tmp, "plugin-sorts-local-artist", &[bach, abba]);
+    crate::artist_meta::set(
+        &conn,
+        "Bach",
+        "Bach, Johann Sebastian",
+        crate::artist_meta::USER,
+    )
+    .unwrap();
+    let served = track("song-1", "Song", "Served", 2001);
+    store::upsert_source_rows(&mut conn, "subsonic:home", &[served]).unwrap();
+
+    let builds = each_build(&db, &mut conn, |conn| {
+        let mut tracks = vec![
+            sorted_plugin_track("b", "Bach", "", "000"),
+            sorted_plugin_track("s", "Served", "", "000"),
+        ];
+        tracks.extend((0..5).map(|i| sorted_plugin_track(&format!("a{i}"), "Abba", "", "zzz")));
+        crate::members::set_collection(conn, PLUGIN, "all", &tracks).unwrap();
+    });
+    for p in builds {
+        assert_eq!(sort_of(&p.artists, "Bach"), "Bach, Johann Sebastian");
+        assert_eq!(
+            sort_of(&p.artists, "Served"),
+            "",
+            "a music server's name is the user's too"
+        );
+        assert_eq!(
+            sort_of(&p.artists, "Abba"),
+            "ABBA",
+            "five plugin rows don't outvote one file"
+        );
+    }
+}
+
+#[test]
+fn a_plugin_album_sort_name_leaves_a_local_album_of_that_name() {
+    let mut hits = track("/m/1.flac", "One", "Local", 2001);
+    hits.album = "Greatest Hits".into();
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(&tmp, "plugin-sorts-local-album", &[hits]);
+
+    let builds = each_build(&db, &mut conn, |conn| {
+        let track = sorted_plugin_track("g", "Remote", "Greatest Hits", "000");
+        crate::members::set_collection(conn, PLUGIN, "all", &[track]).unwrap();
+    });
+    for p in builds {
+        assert_eq!(sort_of(&p.albums, "Greatest Hits"), "");
+    }
+}
+
+#[test]
+fn a_name_only_a_plugin_has_takes_its_sort_name_unless_the_meta_table_has_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(
+        &tmp,
+        "plugin-sorts-own-name",
+        &[track("/m/1.flac", "One", "Local", 2001)],
+    );
+    crate::artist_meta::set(&conn, "Named", "Named, The", crate::artist_meta::USER).unwrap();
+
+    let builds = each_build(&db, &mut conn, |conn| {
+        let tracks = [
+            sorted_plugin_track("p", "Plugins", "Plugged", "Plugins, The"),
+            sorted_plugin_track("n", "Named", "", "000"),
+        ];
+        crate::members::set_collection(conn, PLUGIN, "all", &tracks).unwrap();
+    });
+    for p in builds {
+        assert_eq!(sort_of(&p.artists, "Plugins"), "Plugins, The");
+        assert_eq!(sort_of(&p.albums, "Plugged"), "Plugins, The");
+        assert_eq!(sort_of(&p.artists, "Named"), "Named, The");
+    }
+}
+
+#[test]
+fn a_row_only_a_playlist_mirror_holds_votes_like_any_plugin_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(
+        &tmp,
+        "plugin-sorts-mirror",
+        &[track("/m/1.flac", "Air", "Bach", 1990)],
+    );
+
+    let builds = each_build(&db, &mut conn, |conn| {
+        let tracks = [
+            sorted_plugin_track("b", "Bach", "", "000"),
+            sorted_plugin_track("m", "Mirrored", "", "Mirrored, The"),
+        ];
+        crate::members::pick(conn, PLUGIN, &tracks).unwrap();
+    });
+    for p in builds {
+        assert_eq!(sort_of(&p.artists, "Bach"), "");
+        assert_eq!(sort_of(&p.artists, "Mirrored"), "Mirrored, The");
+    }
+}
+
+#[test]
+fn a_local_row_takes_a_name_over_from_a_plugin_in_a_patch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, mut conn) = sorted_library(
+        &tmp,
+        "plugin-sorts-taken-over",
+        &[track("/m/1.flac", "One", "Local", 2001)],
+    );
+    let listed = sorted_plugin_track("b", "Bach", "", "000");
+    crate::members::set_collection(&mut conn, PLUGIN, "all", &[listed]).unwrap();
+    let mut live = Live::load(&conn, false);
+    assert_eq!(sort_of(&live.projection.artists, "Bach"), "000");
+
+    store::insert_batch(&mut conn, &[track("/m/2.flac", "Air", "Bach", 1990)]).unwrap();
+    live.sync(&conn, &[id_of(&conn, "/m/2.flac")], &[]);
+
+    assert_eq!(sort_of(&live.projection.artists, "Bach"), "");
+    let fresh = Projection::load_serial(&conn, false).unwrap();
+    assert_eq!(sort_of(&fresh.artists, "Bach"), "");
+}
+
+#[test]
+fn plugin_rows_never_recase_a_local_name() {
+    let mut bach = track("/m/1.flac", "Air", "Bach", 1990);
+    bach.genre = "Baroque".into();
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(&tmp, "plugin-casing-local", &[bach]);
+
+    let built = builds(&db, &mut conn, true, |conn| {
+        let tracks: Vec<_> = (0..5)
+            .map(|i| cased_plugin_track(&format!("b{i}"), "BACH", "BAROQUE"))
+            .collect();
+        crate::members::set_collection(conn, PLUGIN, "all", &tracks).unwrap();
+    });
+    for p in built {
+        assert_eq!(shown(&p.artists, "bach"), "Bach");
+        assert_eq!(shown(&p.genres, "baroque"), "Baroque");
+    }
+}
+
+#[test]
+fn a_name_only_plugins_carry_takes_their_majority_casing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, mut conn) = sorted_library(
+        &tmp,
+        "plugin-casing-own",
+        &[track("/m/1.flac", "One", "Local", 2001)],
+    );
+
+    let built = builds(&db, &mut conn, true, |conn| {
+        // The first row seen is the minority, so the pick has to come from the plugins' votes.
+        let tracks = [
+            cased_plugin_track("a", "THE BAND", ""),
+            cased_plugin_track("b", "The Band", ""),
+            cased_plugin_track("c", "The Band", ""),
+        ];
+        crate::members::set_collection(conn, PLUGIN, "all", &tracks).unwrap();
+    });
+    for p in built {
+        assert_eq!(shown(&p.artists, "the band"), "The Band");
+    }
+}
+
+#[test]
+fn a_local_row_takes_a_names_casing_over_in_a_patch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, mut conn) = sorted_library(
+        &tmp,
+        "plugin-casing-taken-over",
+        &[track("/m/1.flac", "One", "Local", 2001)],
+    );
+    let tracks: Vec<_> = (0..3)
+        .map(|i| cased_plugin_track(&format!("b{i}"), "BACH", "BAROQUE"))
+        .collect();
+    crate::members::set_collection(&mut conn, PLUGIN, "all", &tracks).unwrap();
+    let mut live = Live::load(&conn, true);
+    assert_eq!(shown(&live.projection.artists, "bach"), "BACH");
+
+    let mut bach = track("/m/2.flac", "Air", "Bach", 1990);
+    bach.genre = "Baroque".into();
+    store::insert_batch(&mut conn, &[bach]).unwrap();
+    live.sync(&conn, &[id_of(&conn, "/m/2.flac")], &[]);
+
+    let fresh = Projection::load_serial(&conn, true).unwrap();
+    for p in [&live.projection, &fresh] {
+        assert_eq!(shown(&p.artists, "bach"), "Bach");
+        assert_eq!(shown(&p.genres, "baroque"), "Baroque");
+    }
+    assert_eq!(live.order, live.projection.sort_canonical());
 }

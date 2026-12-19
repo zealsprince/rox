@@ -57,7 +57,8 @@ added one at a time, without asking the plugin.
 
 Remove, the X on the Plugins page, drops the plugin's tracks, synced collections,
 settings and approval, and leaves it installed and switched off. Uninstall, the trash
-can, does the same and moves its `.roxp` or its folder to the system trash. What the
+can, does the same and moves its `.roxp` or its folder to the system trash. Both delete
+the service's [playlists](#playlists) from rox without telling the service. What the
 plugin wrote to its data folder stays either way.
 
 Remove also deletes the plugin's home folder, `<data>/plugin-home/<id>/`. Switching the
@@ -562,11 +563,11 @@ rox --check my-plugin.roxp
 rox --check my-plugin-2.roxp --since my-plugin-1.roxp
 ```
 
-`rox --check` reads a `.roxp`, `.roxr`, `.roxw` or `.roxo` the way installing it does, without
-opening a window or touching your data folder, and prints what it found as JSON: the
-kind, the id, the card's author, version and licence, the previews it would show, and
-for a plugin or a renderer its sandbox tier, what it asks for and the enable card's words
-as text. It exits 1 with rox's reason when rox would refuse the file. `--since` words the
+`rox --check` reads a packed `.roxp`, `.roxr`, `.roxw` or `.roxo`, never a folder, the way
+installing it does, without opening a window or touching your data folder, and prints
+what it found as JSON: the kind, the id, the card's author, version and licence, the
+previews it would show, and for a plugin or a renderer its sandbox tier, what it asks for
+and the enable card's words as text. It exits 1 with rox's reason when rox would refuse the file. `--since` words the
 card as someone who approved the older file sees it, with what changed at the top.
 `--previews <folder>` writes the pictures that passed into a new folder. An add-ons site's
 build runs the same command on every file it lists.
@@ -618,7 +619,7 @@ machine's PATH doesn't load there, so check on a machine that has it.
 | `api`                 | The plugin API version it targets: `1`.                                                                          |
 | `entry`               | Exactly one of `script` or `native`.                                                                             |
 | `meta`                | `author`, `description`, `website`, `license`, `version`, all optional. The card shows the author and description. |
-| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). `ratings: true` says the service holds its tracks' ratings, see [Ratings](#ratings). `plays: true` says it wants to hear what rox plays, see [Plays](#plays). |
+| `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). `ratings: true` says the service holds its tracks' ratings, see [Ratings](#ratings). `plays: true` says it wants to hear what rox plays, see [Plays](#plays). `play_counts: true` says the service counts its tracks' plays, see [Play counts](#play-counts). `playlists` says the service's playlists show in rox and which edits rox may make to them, see [Playlists](#playlists). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default. `true` says the plugin answers [`provider.lyrics`](#providerlyrics), [`provider.metadata`](#providermetadata) or [`provider.artist`](#providerartist) for any track in the library, not just its own. A plugin can declare providers and no source. |
 | `capabilities.panels` | Extra panels listed under the plugin in Add Panel. Optional. See [Panels](#panels).                              |
 | `capabilities.sandbox` | What the plugin asks for past the sandbox: `network` (a list of hosts, or `true`) and `read`. Optional: a plugin runs sandboxed either way. See [The sandbox](#the-sandbox). |
@@ -942,9 +943,16 @@ method gets an error too. The lyrics-folder example lists and opens through rox 
 | `source.action`  | `action`, `items`, `params`       | an outcome, or `{job}` for work rox polls        |
 | `source.job`     | `job`                             | the job's progress, and its outcome once it ends |
 | `source.cancel`  | `job`                             | null                                             |
+| `source.options` | `action`, `field`, `items`        | `{options}`, the choices for one of its fields   |
 | `source.flags`   | `items`                           | `{flags}`, each item's flags now                 |
 | `source.ratings` | `items`                           | `{ratings}`, each item's rating                  |
 | `source.rate`    | `items`, `rating`                 | `{ratings}` as the service keeps them, or null   |
+| `source.play_counts` | `items`                       | `{counts}`, each item's plays and last play      |
+| `source.playlists` |                                 | `{playlists}`, the service's playlists           |
+| `source.playlist_create` | `name`, `items`           | `{id}`, the playlist the service made            |
+| `source.playlist_rename` | `id`, `name`              | null                                             |
+| `source.playlist_set` | `id`, `items`                | null                                             |
+| `source.playlist_delete` | `id`                      | null                                             |
 | `provider.lyrics`   | `artist`, `title`, `album`, `duration_secs` | `{candidates}`, sheets for the track, or null |
 | `provider.metadata` | `artist`, `title`, `album`, `duration_secs` | `{candidates}`, tags for the track, or null   |
 | `provider.artist`   | `name`, `lang`                    | a sheet on the artist, or null                   |
@@ -975,7 +983,7 @@ send it, so a plugin treats a missing `locale` as unknown.
 feature refuses a result that uses it, so a plugin uses one only when it's listed, and
 treats a missing `features` as an empty list. This host lists `notice`, `notice-link`,
 `node-kind`, `node-art`, `sections`, `views`, `fields`, `tiles`, `home`,
-`open-duration`, `go-to`, `flags`, `chapters`, `ratings` and `sort`, and adds `files` for
+`open-duration`, `go-to`, `flags`, `chapters`, `ratings`, `sort`, `play-counts`, `action-options`, `playlists` and `track-details`, and adds `files` for
 a plugin whose card names folders ([Files through rox](#files-through-rox)).
 
 ### source.browse and source.search
@@ -1004,6 +1012,46 @@ and an unknown number is `0`.
 `key` is opaque to rox and non-empty. It becomes the track's path in the library, so it
 has to stay the same across sessions and plugin versions. A plugin that changes how it
 builds keys orphans every row it made.
+
+When `hello` listed `track-details`, a track can carry more of what the library shows
+for a file's tags. Each is optional:
+
+| Field               | Meaning                                                                  |
+|---------------------|--------------------------------------------------------------------------|
+| `comment`           | The comment, trimmed                                                     |
+| `composer`          | The composer, trimmed, several joined the way the plugin writes them     |
+| `month`, `day`      | The rest of the release date `year` starts. `month` is 1 to 12, `day` is 1 to 31 and needs a `month` |
+| `sample_rate_hz`    | 8000 to 768000                                                           |
+| `bit_depth`         | 8 to 64                                                                  |
+| `title_sort`, `artist_sort`, `album_artist_sort`, `album_sort` | The names to sort by, like a file's sort tags |
+| `bpm`               | 40 to 300, a decimal allowed                                             |
+| `isrc`              | 12 letters and digits. Spaces and hyphens are dropped                    |
+| `recording_id`      | A MusicBrainz recording id                                               |
+
+```
+{"track": {"key": "t1", "title": "Example Song", "year": 2019, "month": 6, "day": 12, "composer": "Example Composer", "sample_rate_hz": 96000, "bit_depth": 24, "artist_sort": "Artist, The"}}
+```
+
+A detail left out, or null, keeps what the library holds for the track, so a listing that
+knows only some of them leaves the rest alone. A kept detail lasts while what it describes
+holds: a sort name goes when its name changes, `month` and `day` when the `year` does, and
+`sample_rate_hz` and `bit_depth` when the `codec` does. An empty text clears the field, and
+a `month` without a `day` clears the day. A number can't be cleared, only replaced. A
+number outside its range, a `day` without a `month` or a text over the length cap refuses
+the answer. An `isrc` or `recording_id` without its shape is stored empty, the way a file's
+tag is. With no `album_artist_sort`, the album artist sorts by `artist_sort` when the album
+artist is the artist. rox links local files that share a recording id or ISRC, and leaves a
+plugin's tracks out of that.
+
+An artist, album artist or album sort name counts only for a name none of the user's own
+files carry. A name the files share sorts by their tags, then by a sort name the user set
+or rox looked up, and a plugin's sort name never changes it. A name only plugins carry
+takes a looked-up or user-set sort name over a plugin's. A `title_sort` belongs to its own
+track and always counts.
+
+The details show the way a file's tags do: the library's Comment, Composer, Date, kHz,
+Bits, BPM and sort name columns, sorting by them, `comment:` and `composer:` searches,
+and track info.
 
 Search answers in the same page shape, so it can return nodes as well as tracks:
 
@@ -1577,6 +1625,27 @@ per property, drawn from the same subset of JSON Schema as `config_schema`: stri
 fills its row, and the names in `required` have to be filled before Run works. Without
 `params`, picking the action runs it at once.
 
+A string property with `"format": "options"` is a choice the plugin lists when the dialog
+opens, for a list only the service knows, like its playlists or its players. rox asks
+once per such field, with the action's id, the property's name and the same `items` the
+action will get:
+
+```
+→ {"jsonrpc":"2.0","id":16,"method":"source.options","params":{"action":"add-to-playlist","field":"playlist","items":["t1"]}}
+← {"jsonrpc":"2.0","id":16,"result":{"options":[{"value":"p1","label":"Road Trip"},{"value":"p2","label":"Late"}]}}
+```
+
+Each option is a `value`, which is what `source.action` gets back in `params`, and a
+`label` to show, the value itself when left out. An answer holds up to 500, and one that
+repeats a `value` is refused. The row says
+it's asking until the answer comes, picks the property's `default` when the answer has it
+and the first option otherwise, and shows the error's message when the call fails. A
+required field with nothing picked keeps Run off. The manifest is read before `hello`, so
+a plugin can't hold the property back from a host without `action-options`. That host
+draws it as a plain text box filled with the property's `default`, so give it a `default`
+that works and check the value `source.action` gets, which may be typed text that isn't
+one of the options.
+
 A selection is one call. `items` holds the tracks' keys or the nodes' ids, and is empty
 for an action offered on `source`:
 
@@ -1625,6 +1694,20 @@ seconds after the cancel either way.
 Work runs in the plugin, with the plugin's own access. A file it saves goes under the
 `data_dir` from `hello`, or a folder the user names in its settings, and never into its
 own folder.
+
+An action offered on `source` or `track` can also sit on a custom button, on a canvas
+item or behind a key, with no change to the plugin. In a Custom Controls panel's settings
+the user adds a button, picks Run Plugin Action as its command and then the action,
+listed as the plugin's name and the action's label. A key takes an entry under `keymap` in rox's settings file, like
+`"run_plugin_action:tones/export": ["ctrl-alt-e"]`, the plugin's id and the action's id
+joined by a slash.
+A `source` action runs as it does from the source's menu, and one offered on both
+`source` and `track` runs there as a `source` action, with no items. A `track` action runs
+on the track that's playing when it's one of the plugin's, and says so in a toast when it
+isn't. `when` isn't checked there, so answer an action that doesn't apply with an error
+or a message. A `params` dialog opens the same way, and a button whose plugin isn't
+running says which action it's missing. A panel the plugin declares may name only its own
+actions this way: one naming another plugin's refuses the plugin.
 
 ### Favourites
 
@@ -1746,6 +1829,180 @@ service, the way a music server that's offline does, while rox records its own l
 all the same. The request carries no id, so a retry after a timeout could count a play
 twice on a service that did take it. A track rox can't find in the library gets
 `source.played` and no `source.playing`.
+
+### Play counts
+
+A service that counts plays of its own can show its figures on the plugin's tracks in rox.
+Declare it under `capabilities.source`:
+
+```json
+"play_counts": true
+```
+
+When `hello` listed `play-counts`, a track carries `plays`, a whole number, and
+`last_played`, a Unix time in seconds with 0 for never, in a listing, a sync page or a
+radio batch. Leave either out when the service doesn't keep it. rox reads both only from a
+plugin that declares `play_counts`. A `last_played` up to a day ahead of rox's clock reads
+as the present, and one further ahead as left out.
+
+```
+{"track": {"key": "t1", "title": "Example Song", "plays": 12, "last_played": 1765500000}}
+```
+
+A figure the service gave stands in for rox's own on that track in the library: the Plays
+and Last Played columns, sorting, smart playlists, track info and the control socket all
+read it. A figure it left out stays rox's own count of its listens. History and the stats
+window always show what was played in rox, whatever the service says.
+
+When rox counts a play of such a track it adds one to the figure it holds and moves
+`last_played` up, so the row changes at once. The service's next word replaces both. A
+play of a local copy linked to the track counts the same way, and the local copy itself
+keeps showing rox's own count for the group. A
+plugin that also declares [`plays`](#plays) has told its service about that play, so the
+two agree. `plays` only hears a play while the manifest declares `"scrobble": true` and
+the user has scrobbling on for the plugin, so a plugin can't count rox's plays itself
+without its tracks being scrobbled. One that doesn't will see the row fall back to the service's figure at the next
+ask.
+
+rox asks for the figures of every track the plugin has in the library with
+`source.play_counts`, at the same times it asks for [ratings](#ratings) and up to 500 keys
+a call. That is how a play made in the service's own app reaches rox. An item left out of
+the answer keeps its figures, and so does a figure left out of an item:
+
+```
+→ {"jsonrpc":"2.0","id":25,"method":"source.play_counts","params":{"items":["t1","t2"]}}
+← {"jsonrpc":"2.0","id":25,"result":{"counts":{"t1":{"plays":12,"last_played":1765500000},"t2":{"plays":0,"last_played":0}}}}
+```
+
+A plugin that doesn't answer the method keeps the figures its listings gave. One whose
+manifest stops declaring `play_counts` has its figures dropped at its next sync, and its
+tracks show rox's own listens again. A plugin on a shared server answers for the user it
+signs in as.
+
+### Playlists
+
+A service with playlists of its own can show them in rox's Playlists panel, beside the
+user's. Declare them under `capabilities.source`, with a switch for each edit rox may make
+there:
+
+```json
+"playlists": {"create": true, "rename": true, "delete": false, "items": true}
+```
+
+Each switch defaults to false, so `"playlists": {}` shows the service's playlists to play
+and changes nothing on it. `create` lets the user make a playlist on the service from
+rox's New Playlist window, `rename` and `delete` match the panel's menu items, and `items`
+covers adding, removing and moving tracks. An edit the manifest leaves out isn't offered,
+the way a smart playlist's tracks can't be dragged out. A switched-off plugin's playlists
+are hidden like its tracks, and a stopped plugin's are read only until it runs again. A
+host whose `hello` doesn't list `playlists` ignores the key and never calls the methods
+below.
+
+rox lists the playlists with `source.playlists`, which has no params. Each one is an `id`
+the plugin chooses and a `name`, up to 500. A playlist with no name shows its id. An answer
+listing more than 500 fails as a whole, and rox changes none of the playlists it holds:
+
+```
+→ {"jsonrpc":"2.0","id":26,"method":"source.playlists"}
+← {"jsonrpc":"2.0","id":26,"result":{"playlists":[{"id":"p1","name":"Road Trip"},{"id":"p2","name":"Late"}]}}
+```
+
+Then it reads each playlist with [`source.sync`](#sourcesync), the playlist's id as the
+`collection`. Tokens and paging work as they do for a kept collection, so a playlist
+whose first page answers `unchanged` costs one call. The tracks come back in the
+playlist's order, and the same track may come more than once. rox sends a playlist's
+whole list back after an edit, built from its last read, so a read that ends with no
+cursor and no error is taken as the whole playlist. A plugin that couldn't read all of it
+answers with an error, or the next edit in rox writes the shorter list to the service:
+
+```
+→ {"jsonrpc":"2.0","id":27,"method":"source.sync","params":{"collection":"p1","token":"p1-v3","cursor":null}}
+← {"jsonrpc":"2.0","id":27,"result":{"unchanged":true,"tracks":[],"cursor":null,"token":"p1-v3"}}
+```
+
+A playlist's tracks are rox's rows for the plugin's tracks, kept for as long as the
+playlist holds them and left out of the library's own views. A kept collection and a
+playlist are different things even when they share an id: keeping one doesn't show it in
+Playlists, and a playlist's tracks don't join the library. A playlist gone from the
+listing is deleted from rox, and so are all of them once the manifest stops declaring
+`playlists`.
+
+rox lists and reads them when the plugin starts, on Sync Now on the Plugins page, and when
+rox's window comes back to the front, with the same five-minute gap as
+[ratings](#ratings). A playlist edited in the service's own app shows in rox at the next
+of those. A playlist with an edit still on its way is left as rox has it until the edit
+is answered, and no edit goes out while a read is under way.
+
+An edit shows in rox at once and goes to the plugin, one call at a time. Its tracks change
+in rox only once rox has read the whole playlist, so one the listing just brought is read
+only until its first read lands. Each call carries the playlist's `id`. A rename sends the
+`name`. Any change to its tracks sends the whole list of keys in order: the list the service
+held at rox's last read, with the user's add, removal or move made to it.
+
+That list would write over anything added on the service since, so rox checks first. Before
+a `source.playlist_set` it reads the playlist with the token of its last read, and sends the
+set only when the answer is `unchanged` or holds the same list rox had when the user made the
+edit. Otherwise nothing is sent: rox reads the playlist again, shows what the service holds,
+and says in its status line that the edit wasn't sent. A plugin whose service has tokens pays
+one `unchanged` answer per edit, and one without pays a whole read.
+
+The set carries the `token` that check found. Between the check and the set another app can
+still write, and only the service can catch that: one with conditional writes refuses a set
+whose token it has moved past by answering with an error, and rox reads the playlist again. A
+plugin whose service can't do that ignores `token`. A rename and a delete carry none of the
+service's tracks, so they go without the check and carry no token.
+
+```
+→ {"jsonrpc":"2.0","id":28,"method":"source.playlist_rename","params":{"id":"p1","name":"Long Drive"}}
+← {"jsonrpc":"2.0","id":28,"result":null}
+→ {"jsonrpc":"2.0","id":29,"method":"source.sync","params":{"collection":"p1","token":"p1-v3","cursor":null}}
+← {"jsonrpc":"2.0","id":29,"result":{"unchanged":true,"tracks":[],"cursor":null,"token":null}}
+→ {"jsonrpc":"2.0","id":30,"method":"source.playlist_set","params":{"id":"p1","items":["t2","t1","t7"],"token":"p1-v3"}}
+← {"jsonrpc":"2.0","id":30,"result":{"token":"p1-v4"}}
+→ {"jsonrpc":"2.0","id":31,"method":"source.playlist_delete","params":{"id":"p2"}}
+← {"jsonrpc":"2.0","id":31,"result":null}
+```
+
+A set answers `null`, or `{"token": ...}` with the token a read of the playlist would answer
+with after the write, so the next edit's check is one call. A rename answers `null`. rox
+drops a token on a rename's answer, since it would stand for tracks rox hasn't read, and the
+next set's check reads the playlist instead. A set answered with no token is read back once
+to learn it, and so is a create. When that read doesn't hold the list rox sent, rox takes
+the service's list.
+
+A playlist made in rox sends its `name` and its tracks, and the answer names the id the
+service gave it, with a `token` when the service has one:
+
+```
+→ {"jsonrpc":"2.0","id":32,"method":"source.playlist_create","params":{"name":"Fresh","items":["t1"]}}
+← {"jsonrpc":"2.0","id":32,"result":{"id":"p3","token":"p3-v1"}}
+```
+
+A service's playlist holds the plugin's own tracks only. rox refuses to put another
+source's track in one, from the menus, a drag or the New Playlist window, and says so in
+its status line. Delete asks once, as it does for one of rox's own, and says the playlist
+goes from the service too. Undo and redo send what they change like any other edit, and
+can't make an edit the manifest leaves out. A playlist can't become a smart one, and
+exporting it writes an `.m3u8` as for any other.
+
+An error or a call that times out shows the playlist's name and the error's message in rox's
+status line, and rox reads the playlist from the service again in full, so it shows what the
+service holds. When another edit to it is already waiting, the read waits until nothing is
+left to send. A waiting rename still goes, and a waiting change to its tracks doesn't, since
+its list holds the change the service didn't take. Until the read lands, a change to its
+tracks is refused, says so in the status line, and the refusal tries the read again. When
+the plugin isn't running to take an edit, because it was switched off or stopped, the status
+line says so and rox reads the playlist in full the next time the plugin starts. An edit rox
+hadn't sent when it quit counts as failed: the playlist is read back the same way, with no
+line, and its tracks can't change until it is. A playlist the service refused to make goes
+from rox, and so does one whose create was never answered, at the next listing. A
+`source.playlist_set` carries at most 10,000 keys and has to fit on one 1 MiB line, so a
+longer playlist shows and plays in rox and its tracks can't change from rox. rox stops
+reading such a playlist at the page that takes it past 10,000, and reads it again from the
+start each time.
+
+Remove and Uninstall on the Plugins page delete the plugin's playlists from rox and never
+call the service.
 
 ### shutdown
 
@@ -1913,6 +2170,43 @@ from under `requires`, each as `plugin/<id>`, and applying it names any that are
 running. The panels restore either way, since they're panels rox has and the plugin
 only fills them.
 
+### The source tree
+
+A `source tree` panel lists a source's nodes as a tree, the way the Folder Tree lists the
+library's folders. Each node opens to show the nodes its own page lists, read with
+`source.browse` the first time it opens. rox follows the page's `cursor` for up to 50
+pages and lists up to 2,000 nodes under one node, and the whole tree holds at most 20,000.
+A node cut short by that shows a note under its last child. Tracks, sections and notices on
+those pages stay out of the tree. A node whose page lists no nodes loses its arrow, and a node
+of kind `album` or `playlist` never opens at all.
+
+Picking a node shows its page in an External Sources panel on the same source in the
+tree's own window, with the path through the tree as its trail. A panel popped out to a
+window of its own isn't followed. When the window has none, rox opens one to the right of
+the tree. When the tree sits where nothing can split beside it, like a slot in an
+arrangement, the new panel joins the window's largest other tab group as a tab, or the
+tree's own group when there's no other. A tree popped out on its own has no group to join,
+so its pick goes through Go to, which uses an External Sources panel on the source in any
+window or opens one in the front window. The keyboard
+stays in the tree, so the arrow keys walk the nodes while the page follows.
+
+A tree lists the roots, or with `root` the nodes under that one node, which suits a
+plugin that keeps its folders under a node of their own. When that node is one of the roots,
+the trail a pick shows starts with it. Like a `source browser`, a
+`source tree` has to name the plugin's own source:
+
+```json
+"panels": [
+  {
+    "name": "Folders",
+    "preset": {
+      "panel_name": "source tree",
+      "info": { "panel": { "source": "plugin:tones", "root": "folders" } }
+    }
+  }
+]
+```
+
 ## Process lifecycle
 
 A plugin gets one process, started by the first call that needs it. Switching a plugin
@@ -2052,8 +2346,12 @@ doesn't need that: its new version unpacks beside the running copy.
 | `source.browse`, `source.search`, later sync pages   | 15 s                           |
 | `source.radio`, `source.link`, `source.lyrics`       | 15 s                           |
 | `source.action`, `source.job`, `source.cancel`       | 15 s                           |
+| `source.options`                                     | 15 s                           |
 | `source.flags`, `source.ratings`, `source.rate`      | 15 s                           |
 | `source.playing`, `source.played`                    | 15 s                           |
+| `source.play_counts`                                 | 15 s                           |
+| `source.playlists`, `source.playlist_*`              | 15 s                           |
+| A playlist's first sync page                         | 60 s                           |
 | `provider.lyrics`, `provider.metadata`, `provider.artist` | 15 s                      |
 | A sync's first page                                  | 60 s                           |
 | `source.open`                                        | 20 s                           |
@@ -2070,6 +2368,8 @@ doesn't need that: its new version unpacks beside the running copy.
 | Flags on a track or node                             | 16                             |
 | Pages read to fill one search page with criteria     | 4                              |
 | Chapters an open names                               | 500                            |
+| Playlists in a `source.playlists` answer             | 500                            |
+| Keys in a `source.playlist_set` or `_create`         | 10,000, on one 1 MiB line      |
 | A lyrics sheet                                       | 256 KiB                        |
 | Candidates in a `provider.*` answer                  | 50                             |
 | An artist's bio                                      | 64 KiB                         |
@@ -2156,8 +2456,18 @@ confined with no network. It shows two collections, paged browsing, syncing with
 token, search by name, a null cover, a config field, an action with a job, a thread pool
 so reads never wait on searches, and exiting when stdin closes.
 
+Beside the two collections, a By Note folder files every track under its octave and
+then its root note, so it unfolds two levels. The manifest declares a `source tree`
+panel on it, with `"root": "notes"`, which Add Panel lists as Tones > Notes. Export
+WAV's Note field is `"format": "options"`: `source.options` answers with the notes in
+the tracks and nodes picked, and an export with one picked writes only that note of each
+track that has it. With `track-details` in `hello`'s features, every track carries
+`sample_rate_hz` 44100, `bit_depth` 16 and a `comment` naming its sine waves, and nothing
+a generated tone doesn't have.
+
 With `fields` and `sort` in `hello`'s features, a collection's pages carry a Hertz field,
-each track's lowest pitch, marked as one it sorts by, and offer `title` and `duration`.
+each track's lowest pitch, marked as one it sorts by, and offer `title`, `duration` and
+`track_number`.
 Tones applies the whole order it's sent and echoes it. Chords applies only the first
 level and echoes that one, so rox finishes the rest itself. A host without those
 features gets the pages it always did.
@@ -2180,8 +2490,20 @@ folder and writes nothing at all. It runs sandboxed and reads the folder through
 ([A folder the user picks](#a-folder-the-user-picks)). Its row on the Plugins page has a
 Lyrics switch and no library or synced blocks, and it adds nothing to Add Panel.
 
-`crates/rox-plugins/tests/tones.rs` and `crates/rox-plugins/tests/lyrics_folder.rs` run
-both against the real host: the folder hashes the same after a run, `hello` answers,
-browse, sync, a full read and a sort come back as described above, a tagged lyrics match
-answers with its hint and its word tags intact, and a miss answers an empty list. They
-skip when no Python interpreter resolves.
+[`examples/plugins/tone-lists`](examples/plugins/tone-lists/) is Tones cut down to six
+sine tones, with [playlists](#playlists) on a pretend service: a `playlists.json` in its
+`data_dir`, written whole and moved into place on every edit. It declares all four edits,
+answers `source.playlists` and the four edit methods, and reads a playlist through
+`source.sync` with the playlist's id as `collection`. A read it can't finish whole
+answers with an error: a key in the file it can't list, a file that won't parse, or a
+playlist that changed between pages, which it tells by a cursor that names the version
+the read began on. A file that isn't there yet lists two starting playlists.
+
+`crates/rox-plugins/tests/tones.rs`, `crates/rox-plugins/tests/tone_lists.rs` and
+`crates/rox-plugins/tests/lyrics_folder.rs` run all three against the real host: the
+folder hashes the same after a run, `hello` answers, browse, sync, a full read and a
+sort come back as described above, details arrive on a track, the folders list two
+levels, `source.options` answers, a playlist is made, renamed, filled and deleted and a
+playlist with a key the plugin can't list fails its read, a tagged lyrics match answers
+with its hint and its word tags intact, and a miss answers an empty list. They skip when
+no Python interpreter resolves.

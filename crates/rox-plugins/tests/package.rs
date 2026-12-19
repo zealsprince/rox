@@ -101,7 +101,7 @@ fn runnable(dir: &Path) -> bool {
 fn a_packed_example_hashes_like_its_folder() {
     let scratch = Scratch::new("examples");
 
-    for example in ["tones", "internet-archive", "lyrics-folder"] {
+    for example in ["tones", "tone-lists", "internet-archive", "lyrics-folder"] {
         let folder = examples().join(example);
         if !runnable(&folder) {
             continue;

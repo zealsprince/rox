@@ -650,11 +650,15 @@ mod tests {
         split(&dir);
         stamp::write(&dir).unwrap();
 
-        database(&dir, 32, 40);
+        let latest = store::latest_version() as i32;
+        database(&dir, latest, 40);
         assert_eq!(classify(&dir), Shape::Adopted);
 
-        database(&dir, 33, 40);
-        assert_eq!(classify(&dir), Shape::Newer(Newer::Database(33)));
+        database(&dir, latest + 1, 40);
+        assert_eq!(
+            classify(&dir),
+            Shape::Newer(Newer::Database(i64::from(latest + 1)))
+        );
     }
 
     #[test]

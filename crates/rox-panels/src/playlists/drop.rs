@@ -45,6 +45,16 @@ impl PlaylistsPanel {
             return;
         }
 
+        let refused = self
+            .state
+            .library
+            .read(cx)
+            .playlist_move_refused(playlist_id, &drag.members);
+        if let Some(why) = refused {
+            self.refuse(why, cx);
+            return;
+        }
+
         let mut members = drag.members.to_vec();
         if self.is_reversed(playlist_id) {
             members.reverse();
@@ -76,6 +86,16 @@ impl PlaylistsPanel {
         };
 
         if ids.is_empty() {
+            return;
+        }
+
+        let refused = self
+            .state
+            .library
+            .read(cx)
+            .playlist_refuses(playlist_id, &ids);
+        if let Some(why) = refused {
+            self.refuse(why, cx);
             return;
         }
 

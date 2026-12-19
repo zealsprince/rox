@@ -302,27 +302,7 @@ fn run(
             let id = ids.first().ok_or("jump takes one entry id")?;
             ("queue.jump".into(), json!({ "id": id }))
         }
-        "search" => {
-            let mut limit: Option<u64> = None;
-            let mut terms = Vec::new();
-            let mut rest = args.iter();
-            while let Some(arg) = rest.next() {
-                if arg == "--limit" {
-                    let n = rest.next().ok_or("--limit takes a number")?;
-                    limit = Some(n.parse().map_err(|_| format!("not a number: {n}"))?);
-                } else {
-                    terms.push(arg.as_str());
-                }
-            }
-            if terms.is_empty() {
-                return Err("search takes query terms".into());
-            }
-            let mut params = json!({ "query": terms.join(" ") });
-            if let Some(limit) = limit {
-                params["limit"] = json!(limit);
-            }
-            ("library.search".into(), params)
-        }
+        "search" => ("library.search".into(), search_params(args)?),
         "now" => ("library.now_playing".into(), json!({})),
         "track" => ("library.track".into(), track_params(args)?),
         "history" => ("library.history".into(), history_params(args)?),
@@ -1055,6 +1035,36 @@ fn print_now(track: &Value) {
     print_shift(&track["shift"], "       shift  ");
 }
 
+fn search_params(args: &[String]) -> Result<Value, String> {
+    let mut limit: Option<u64> = None;
+    let mut terms = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--limit" => {
+                let n = rest.next().ok_or("--limit takes a number")?;
+                limit = Some(n.parse().map_err(|_| format!("not a number: {n}"))?);
+            }
+
+            // What follows is all query, so a term can start with a hyphen.
+            "--" => {
+                terms.extend(rest.by_ref().map(String::as_str));
+            }
+
+            _ => terms.push(arg.as_str()),
+        }
+    }
+
+    if terms.is_empty() {
+        return Err("search takes query terms".into());
+    }
+    let mut params = json!({ "query": terms.join(" ") });
+    if let Some(limit) = limit {
+        params["limit"] = json!(limit);
+    }
+    Ok(params)
+}
+
 fn track_params(args: &[String]) -> Result<Value, String> {
     let mut include: Vec<&str> = Vec::new();
     let mut key = None;
@@ -1417,6 +1427,21 @@ mod tests {
 
         let here = std::env::current_dir().expect("a working directory");
         assert_eq!(add_arg("."), here.to_string_lossy());
+    }
+
+    #[test]
+    fn search_takes_terms_after_a_double_hyphen_as_query() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+
+        assert_eq!(
+            search_params(&args(&["--", "-lastplayed", "--limit", "-plays:0"])).unwrap(),
+            json!({ "query": "-lastplayed --limit -plays:0" })
+        );
+        assert_eq!(
+            search_params(&args(&["--limit", "5", "-year"])).unwrap(),
+            json!({ "query": "-year", "limit": 5 })
+        );
+        assert!(search_params(&args(&["--"])).is_err());
     }
 
     #[test]

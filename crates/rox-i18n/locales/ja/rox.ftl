@@ -1885,6 +1885,7 @@ settings-plugins-card-playlists-delete = 削除
 settings-plugins-card-adds-actions = rox のメニューの項目
 settings-plugins-card-adds-panels = 「パネルを追加」のパネル
 settings-plugins-card-adds-panels-note = { $panels }。rox のパネルから作られています
+settings-plugins-card-panel-runs = { $panel } が実行できるコマンド
 settings-plugins-card-adds-providers = ライブラリのどの曲にも: { $domains }
 settings-plugins-card-adds-providers-note = それぞれをオンにするまで rox は問い合わせません。
 settings-plugins-card-programs = 使うプログラム

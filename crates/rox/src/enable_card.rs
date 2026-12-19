@@ -831,6 +831,24 @@ impl EnableCard {
                     panels = names.join(", ")
                 )),
             ));
+
+            // A panel's buttons show whatever icon and tooltip the plugin picked, so the card
+            // names what each panel can run before the user switches it on.
+            for panel in &caps.panels {
+                let commands = panel_commands(&panel.preset);
+                if commands.is_empty() {
+                    continue;
+                }
+
+                rows.push(Row::new(
+                    icons::KEYBOARD,
+                    rox_i18n::t!(
+                        "settings-plugins-card-panel-runs",
+                        panel = plain(&panel.name, NAME_MAX, false)
+                    ),
+                    Some(commands.join(", ").into()),
+                ));
+            }
         }
 
         let providers = caps.providers;
@@ -1609,6 +1627,51 @@ fn sends_view(sends: SharedString) -> Div {
 }
 
 /// Which of rox's playlist edits reach the service, in the order the Playlists panel offers them.
+/// The rox commands a declared panel's preset could run, by the labels the Keymap page gives
+/// them. The walk reads every string, key or value, so it holds for any panel's config shape.
+/// The plugin's own actions are left out: the card lists those already, and the manifest check
+/// refuses another plugin's.
+fn panel_commands(preset: &serde_json::Value) -> Vec<String> {
+    fn note(text: &str, found: &mut Vec<String>) {
+        let text = text.trim();
+        let (id, _) = crate::keymap::split(text);
+        if id == rox_plugins::manifest::RUN_PLUGIN_ACTION || !crate::keymap::dispatches(text) {
+            return;
+        }
+
+        // A layout's or a view's name in the label is the plugin's text.
+        let label = plain(&crate::keymap::action_label(text), NAME_MAX, false);
+        if !found.contains(&label) {
+            found.push(label);
+        }
+    }
+
+    fn walk(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => note(text, found),
+
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    walk(item, found);
+                }
+            }
+
+            serde_json::Value::Object(map) => {
+                for (key, item) in map {
+                    note(key, found);
+                    walk(item, found);
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    let mut found = Vec::new();
+    walk(preset, &mut found);
+    found
+}
+
 fn playlists_note(playlists: rox_plugins::manifest::PlaylistsDecl) -> SharedString {
     let edits: Vec<SharedString> = [
         (playlists.create, "settings-plugins-card-playlists-create"),

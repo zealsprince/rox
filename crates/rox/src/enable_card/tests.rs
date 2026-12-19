@@ -618,6 +618,51 @@ fn why_it_asks_again_when_nothing_it_asks_for_moved() {
 }
 
 #[test]
+fn a_declared_panels_commands_are_named_on_the_card() {
+    rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+    let buttons = json!([
+        { "action": "quit", "cases": [{ "icon": "heart", "tip": "Favourite" }] },
+        { "action": "next_track" },
+        { "action": "quit" },
+        { "action": "switch_layout:Wide" },
+        { "action": "run_plugin_action:tones/export" },
+        { "action": "not a command" },
+    ]);
+    let plugin = plugin_with(json!({
+        "source": {
+            "label": "Tones",
+            "actions": [{ "id": "export", "label": "Export WAV", "on": ["track"] }],
+        },
+        "panels": [
+            { "name": "Deck", "preset": {
+                "panel_name": "custom controls",
+                "info": { "panel": { "buttons": buttons } },
+            } },
+            { "name": "Scope", "preset": { "panel_name": "library", "info": { "panel": {} } } },
+        ],
+    }));
+    let model = card(plugin, None, None).model();
+    let rows = access(&model);
+
+    // The heart is the plugin's picture of the button. The card says it quits rox.
+    let runs: Vec<&Row> = rows
+        .iter()
+        .filter(|row| row.text.as_ref() == "Commands Deck can run")
+        .collect();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        text(&runs[0].note),
+        Some("Quit, Next Track, Switch to Wide"),
+        "each command once, the plugin's own action left to the actions row"
+    );
+
+    assert!(
+        !texts(rows).contains(&"Commands Scope can run"),
+        "a panel that runs nothing gets no row"
+    );
+}
+
+#[test]
 fn a_plugins_rows_are_what_it_declares() {
     rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
     let plugin = plugin_with(json!({

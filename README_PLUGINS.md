@@ -2148,6 +2148,10 @@ has to name the plugin's own source, and it takes the External Sources entry's p
 rather than adding a second one, so a plugin can give that panel its own title or look.
 Any `source browser` after the first is dropped.
 
+A preset's buttons and canvas items can run rox's own commands, under whatever icon and
+tooltip the plugin gives them. The approval card names every command each panel can run,
+by its name on the Keymap page, so the user reads them before switching the plugin on.
+
 A `panel_name` this version of rox doesn't have is skipped, and the rest of the plugin
 works as usual, so a plugin can declare a kind a newer rox added. Entries list only
 while the plugin runs, which takes a `source` capability.

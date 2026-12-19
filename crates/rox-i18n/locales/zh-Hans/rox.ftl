@@ -1885,6 +1885,7 @@ settings-plugins-card-playlists-delete = 删除
 settings-plugins-card-adds-actions = rox 菜单里的项目
 settings-plugins-card-adds-panels = “添加面板”里的面板
 settings-plugins-card-adds-panels-note = { $panels }，由 rox 自己的面板做成
+settings-plugins-card-panel-runs = { $panel } 可运行的命令
 settings-plugins-card-adds-providers = 为你资料库中的任何曲目提供：{ $domains }
 settings-plugins-card-adds-providers-note = 你逐项打开之前 rox 不会去问。
 settings-plugins-card-programs = 它使用的程序

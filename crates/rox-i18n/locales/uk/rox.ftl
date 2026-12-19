@@ -1965,6 +1965,7 @@ settings-plugins-card-playlists-delete = видалення
 settings-plugins-card-adds-actions = Пункти в меню rox
 settings-plugins-card-adds-panels = Панелі в «Додати панель»
 settings-plugins-card-adds-panels-note = { $panels }, зібрані з панелей rox
+settings-plugins-card-panel-runs = Команди, які може виконувати { $panel }
 settings-plugins-card-adds-providers = Для будь-якого треку у вашій бібліотеці: { $domains }
 settings-plugins-card-adds-providers-note = rox питає, лише коли ви ввімкнете кожне з них.
 settings-plugins-card-programs = Програми, які він використовує

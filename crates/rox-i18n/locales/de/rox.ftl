@@ -1921,6 +1921,7 @@ settings-plugins-card-playlists-delete = Löschen
 settings-plugins-card-adds-actions = Einträge in den Menüs von rox
 settings-plugins-card-adds-panels = Panels unter „Panel hinzufügen“
 settings-plugins-card-adds-panels-note = { $panels }, gebaut aus den Panels von rox
+settings-plugins-card-panel-runs = Befehle, die { $panel } ausführen kann
 settings-plugins-card-adds-providers = Für jeden Titel deiner Bibliothek: { $domains }
 settings-plugins-card-adds-providers-note = rox fragt erst, wenn du jedes davon einschaltest.
 settings-plugins-card-programs = Programme, die es nutzt

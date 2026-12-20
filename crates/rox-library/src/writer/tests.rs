@@ -509,6 +509,7 @@ fn m4a_fields_round_trip_over_untouched_audio() {
         (Field::AlbumArtist, "米津玄師"),
         (Field::Genre, "J-Pop"),
         (Field::Year, "2018"),
+        (Field::OriginalDate, "1977-05-25"),
         (Field::TrackNo, "3"),
         (Field::DiscNo, "1"),
         (Field::Comment, "kept"),
@@ -2360,13 +2361,14 @@ fn flac_named_edits_change_only_their_own_comments() {
         b"RATING=80",
         b"ZETA_UNKNOWN=kept",
     ];
-    let cases: [(Field, &str, &[&str]); 15] = [
+    let cases: [(Field, &str, &[&str]); 16] = [
         (Field::Title, "New", &["TITLE"]),
         (Field::Artist, "New", &["ARTIST"]),
         (Field::Album, "New", &["ALBUM"]),
         (Field::AlbumArtist, "New", &["ALBUMARTIST"]),
         (Field::Genre, "Jazz; Funk", &["GENRE"]),
         (Field::Year, "2020", &["DATE"]),
+        (Field::OriginalDate, "1977-05-25", &["ORIGINALDATE"]),
         (Field::TrackNo, "5", &["TRACKNUMBER", "TRACKTOTAL"]),
         (Field::DiscNo, "2", &["DISCNUMBER", "DISCTOTAL"]),
         (Field::Comment, "New", &["COMMENT"]),
@@ -2755,13 +2757,14 @@ fn mp3_keeps_what_the_commit_didnt_touch() {
 
 #[test]
 fn mp3_named_edits_change_only_their_own_frames() {
-    let cases: [(Field, &str, &[&str]); 16] = [
+    let cases: [(Field, &str, &[&str]); 17] = [
         (Field::Title, "New", &["TIT2"]),
         (Field::Artist, "New", &["TPE1"]),
         (Field::Album, "New", &["TALB"]),
         (Field::AlbumArtist, "New", &["TPE2"]),
         (Field::Genre, "Jazz; Funk", &["TCON"]),
         (Field::Year, "1999", &["TDRC"]),
+        (Field::OriginalDate, "1977-05-25", &["TDOR"]),
         (Field::TrackNo, "5", &["TRCK"]),
         (Field::DiscNo, "2", &["TPOS"]),
         (Field::Comment, "New", &["COMM"]),
@@ -4128,4 +4131,77 @@ fn opus_carries_an_acoustic_vector() {
     assert!(embed_tag::writable(&path));
     commit_embedding(&path, "builtin-v1", &vec).unwrap();
     assert_eq!(embed_tag::read(&path, "builtin-v1", vec.len()), Some(vec));
+}
+
+#[test]
+fn an_original_date_lands_on_each_formats_own_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "original-date");
+    let original = set(Field::OriginalDate, "1977-05-25");
+
+    // Vorbis keeps the date under ORIGINALDATE, and a bare ORIGINALYEAR beside it would be a
+    // second, stale answer.
+    let flac = flac_with(
+        &dir,
+        "track.flac",
+        b"rox",
+        &[b"TITLE=Kept", b"ORIGINALYEAR=1976", b"DATE=1999"],
+    );
+    commit(&flac, std::slice::from_ref(&original)).unwrap();
+    let comments = raw_flac(&flac).1;
+    assert!(
+        comments.contains(&"ORIGINALDATE=1977-05-25".to_string()),
+        "{comments:?}"
+    );
+    assert!(
+        !comments
+            .iter()
+            .any(|c| c.to_ascii_uppercase().starts_with("ORIGINALYEAR=")),
+        "{comments:?}"
+    );
+    assert!(comments.contains(&"DATE=1999".to_string()), "{comments:?}");
+
+    let fields = read(&flac).unwrap();
+    assert_eq!(
+        value_of(&fields, &Field::OriginalDate).as_deref(),
+        Some("1977-05-25")
+    );
+    assert_eq!(value_of(&fields, &Field::Year).as_deref(), Some("1999"));
+
+    // ID3 has a frame of its own for it.
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, std::slice::from_ref(&original)).unwrap();
+    let frames = plain_frames(&mp3).1;
+    assert!(frames.iter().any(|f| f.id() == "TDOR"), "{frames:?}");
+    assert!(!frames.iter().any(|f| f.id() == "TDRC"), "{frames:?}");
+    assert_eq!(
+        value_of(&read(&mp3).unwrap(), &Field::OriginalDate).as_deref(),
+        Some("1977-05-25")
+    );
+
+    // MP4 has no atom for it, so it goes in the iTunes freeform one Picard writes. The bare
+    // name is how ilst_key spells an atom under the iTunes mean.
+    let m4a = m4a_file(&dir, "track.m4a");
+    commit(&m4a, std::slice::from_ref(&original)).unwrap();
+    assert_eq!(atoms_under(&m4a, "ORIGINALDATE"), ["1977-05-25"]);
+}
+
+#[test]
+fn the_editor_shows_the_fuller_of_two_original_dates_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "original-date-pair");
+    let flac = flac_with(
+        &dir,
+        "track.flac",
+        b"rox",
+        &[b"ORIGINALYEAR=1977", b"ORIGINALDATE=1977-05-25"],
+    );
+
+    let fields = read(&flac).unwrap();
+    let originals: Vec<&String> = fields
+        .iter()
+        .filter(|(field, _)| *field == Field::OriginalDate)
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(originals, ["1977-05-25"]);
 }

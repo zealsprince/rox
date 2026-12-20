@@ -12,6 +12,8 @@ pub enum QueryField {
     Album,
     Genre,
     Year,
+    /// The original release date's year, the tag alone.
+    OriginalYear,
     Folder,
     Codec,
     Source,
@@ -46,6 +48,7 @@ pub const QUERY_FIELDS: &[(&str, QueryField)] = &[
     ("album", QueryField::Album),
     ("genre", QueryField::Genre),
     ("year", QueryField::Year),
+    ("originalyear", QueryField::OriginalYear),
     ("folder", QueryField::Folder),
     ("codec", QueryField::Codec),
     ("source", QueryField::Source),

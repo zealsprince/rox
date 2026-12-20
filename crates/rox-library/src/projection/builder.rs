@@ -33,6 +33,8 @@ pub struct Builder {
     pub(super) source: Vec<u32>,
     pub(super) comment: Vec<u32>,
     pub(super) composer: Vec<u32>,
+    /// Packed by `pack_original`, 0 where a track has none.
+    pub(super) original: Vec<u32>,
     pub(super) artists: Interner,
     pub(super) album_artists: Interner,
     pub(super) albums: Interner,
@@ -171,6 +173,7 @@ impl Builder {
             .push(self.comments.intern_row(row.comment, "", owned));
         self.composer
             .push(self.composers.intern_row(row.composer, "", owned));
+        self.original.push(pack_original(row.original_date));
         true
     }
 

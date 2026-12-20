@@ -57,12 +57,13 @@ const PREVIEW_W: Pixels = px(280.);
 const PREVIEW_ROWS: usize = 8;
 
 /// What a list of tracks can gather under headings, the first being no headings.
-pub const GROUPS: [Option<Kind>; 6] = [
+pub const GROUPS: [Option<Kind>; 7] = [
     None,
     Some(Kind::Album),
     Some(Kind::Artist),
     Some(Kind::Genre),
     Some(Kind::Year),
+    Some(Kind::OriginalYear),
     Some(Kind::Composer),
 ];
 
@@ -1511,6 +1512,12 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
 
         SortKey::Year => rox_i18n::t!("order-key-release-date"),
 
+        SortKey::OriginalYear if kind == Kind::OriginalYear => {
+            rox_i18n::t!("head-piece-original-year")
+        }
+
+        SortKey::OriginalYear => rox_i18n::t!("tags-field-original-date"),
+
         SortKey::Added => rox_i18n::t!("order-key-added"),
 
         SortKey::LastPlayed => rox_i18n::t!("order-key-last-played"),
@@ -1574,6 +1581,8 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
         Some(Kind::Genre) => rox_i18n::t!("head-piece-genre"),
 
         Some(Kind::Year) => rox_i18n::t!("head-piece-year"),
+
+        Some(Kind::OriginalYear) => rox_i18n::t!("head-piece-original-year"),
 
         Some(Kind::Composer) => rox_i18n::t!("tags-field-composer"),
     }
@@ -2442,7 +2451,7 @@ mod tests {
         let at = |order: &Order| Picker::new(Kind::Album, order, None).cursor();
 
         assert_eq!(at(&Order::default()), 0);
-        assert_eq!(at(&by(SortKey::Added, true)), 4);
+        assert_eq!(at(&by(SortKey::Added, true)), 5);
         assert_eq!(at(&by(SortKey::Bpm, false)), 0);
     }
 
@@ -2481,11 +2490,11 @@ mod tests {
         order = order_of(picker.press(Press::Apply, &order));
         assert_eq!(order, by(SortKey::Year, true));
 
-        order = order_of(picker.pick(4, &order));
+        order = order_of(picker.pick(5, &order));
         assert_eq!(order, by(SortKey::Added, true), "newest first on a pick");
-        assert_eq!(picker.cursor(), 4);
+        assert_eq!(picker.cursor(), 5);
 
-        order = order_of(picker.pick(4, &order));
+        order = order_of(picker.pick(5, &order));
         assert_eq!(order, by(SortKey::Added, false));
 
         assert_eq!(picker.pick(99, &order), None);
@@ -2703,7 +2712,15 @@ mod tests {
 
         assert_eq!(
             names,
-            ["Off", "Album", "Album Artist", "Genre", "Year", "Composer"]
+            [
+                "Off",
+                "Album",
+                "Album Artist",
+                "Genre",
+                "Year",
+                "Original year",
+                "Composer"
+            ]
         );
     }
 
@@ -2953,7 +2970,7 @@ mod tests {
         let newest = by(SortKey::Added, true);
         let mut picker = Picker::new(Kind::Album, &newest, Some(Some(Kind::Album))).footed();
 
-        picker.point_row(6);
+        picker.point_row(7);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_foot();
@@ -2993,7 +3010,7 @@ mod tests {
             "the row in use, as it runs"
         );
 
-        picker.point_row(6);
+        picker.point_row(7);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_row(0);

@@ -1460,6 +1460,10 @@ fn apply_changes_moves_only_named_columns() {
                 field: Field::Composer,
                 value: Some("no column".into()),
             },
+            Change {
+                field: Field::OriginalDate,
+                value: Some("1977-05-25".into()),
+            },
         ],
     )
     .unwrap();
@@ -1468,6 +1472,15 @@ fn apply_changes_moves_only_named_columns() {
     let v = p.resolve(0);
     assert_eq!(v.title, "After");
     assert_eq!(v.year, 2020, "a day-first date lands as its year");
+    assert_eq!(
+        v.original_date,
+        crate::year::Date {
+            year: 1977,
+            month: 5,
+            day: 25
+        },
+        "the original date lands whole beside the year"
+    );
     assert_eq!(v.track_no, 5, "a track fraction lands as its number");
     assert_eq!(
         v.album_artist, "Someone",

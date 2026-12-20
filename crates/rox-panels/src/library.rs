@@ -1266,7 +1266,7 @@ impl TrackTable {
     ) -> Stateful<Div> {
         let expanded = self.headers == Headers::Expanded;
         let by_album = self.group_by == Kind::Album;
-        let with_art = self.group_by != Kind::Year;
+        let with_art = !matches!(self.group_by, Kind::Year | Kind::OriginalYear);
         let has_tile = expanded && with_art && self.header_art;
         let lines = self.head_lines.len().max(1);
         let first = line == 0;
@@ -1302,6 +1302,10 @@ impl TrackTable {
                             v.year.to_string()
                         }
                     }
+                    Kind::OriginalYear => match projection.original_or_own(group.first as usize) {
+                        date if date.year == 0 => String::new(),
+                        date => date.year.to_string(),
+                    },
                     Kind::Composer => {
                         match view::group_name(Kind::Composer, projection, group.key) {
                             GroupName::Name(name) => name,
@@ -1320,7 +1324,11 @@ impl TrackTable {
                             v.album_artist_sort
                         }
                     }
-                    Kind::Genre | Kind::Year | Kind::Composer | Kind::Track => "",
+                    Kind::Genre
+                    | Kind::Year
+                    | Kind::OriginalYear
+                    | Kind::Composer
+                    | Kind::Track => "",
                 };
                 group_head::GroupHead {
                     name: SharedString::from(name),
@@ -1569,6 +1577,7 @@ impl TrackTable {
             QueryField::Comment => "comment",
             QueryField::Composer => "composer",
             QueryField::Year
+            | QueryField::OriginalYear
             | QueryField::Folder
             | QueryField::Rating
             | QueryField::Plays
@@ -2125,6 +2134,14 @@ impl TableDelegate for TrackTable {
                 .child(SharedString::from(
                     crate::track_ui::track_columns::date_text(v.year, v.month, v.day),
                 )),
+            "original_date" => {
+                let date = v.original_date;
+
+                cell.text_color(palette::text_muted())
+                    .child(SharedString::from(
+                        crate::track_ui::track_columns::date_text(date.year, date.month, date.day),
+                    ))
+            }
             "codec" => cell
                 .text_color(palette::text_muted())
                 .child(SharedString::from(v.codec.to_string())),
@@ -4215,7 +4232,14 @@ impl LibraryPanel {
             let rows = rows.when(header_mode != Headers::Off, |rows| {
                 rows.keyed(
                     "library-group-by",
-                    &["album", "artist", "genre", "year", "composer"],
+                    &[
+                        "album",
+                        "artist",
+                        "genre",
+                        "year",
+                        "original year",
+                        "composer",
+                    ],
                     panel::choices_shared(
                         &GROUPS
                             .into_iter()

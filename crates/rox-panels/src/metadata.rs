@@ -101,6 +101,7 @@ pub fn builtin_presets() -> Vec<(&'static str, MetadataConfig)> {
                     "track",
                     "genre",
                     "year",
+                    "original_date",
                     "bpm",
                     "cover",
                     "lyrics",
@@ -281,6 +282,11 @@ fn fields() -> Vec<Column> {
             key: "year",
             label: rox_i18n::t!("head-piece-year"),
             default_on: true,
+        },
+        Column {
+            key: "original_date",
+            label: rox_i18n::t!("tags-field-original-date"),
+            default_on: false,
         },
         Column {
             key: "duration",
@@ -515,6 +521,7 @@ struct Details {
     genre: String,
     composer: String,
     year: u16,
+    original_date: rox_library::year::Date,
     disc_no: u16,
     track_no: u16,
     duration_ms: u32,
@@ -562,6 +569,10 @@ fn edit_fields() -> Vec<(Field, gpui::SharedString)> {
         (Field::Genre, rox_i18n::t!("head-piece-genre")),
         (Field::Composer, rox_i18n::t!("tags-field-composer")),
         (Field::Year, rox_i18n::t!("head-piece-year")),
+        (
+            Field::OriginalDate,
+            rox_i18n::t!("tags-field-original-date"),
+        ),
         (Field::Comment, rox_i18n::t!("metadata-field-comment")),
     ]
 }
@@ -848,6 +859,7 @@ impl MetadataPanel {
                     genre: v.genre.to_owned(),
                     composer: v.composer.to_owned(),
                     year: v.year,
+                    original_date: v.original_date,
                     disc_no: v.disc_no,
                     track_no: v.track_no,
                     duration_ms: v.duration_ms,
@@ -2484,6 +2496,12 @@ impl MetadataPanel {
                         "genre" => (!d.genre.is_empty()).then(|| d.genre.clone()),
                         "composer" => (!d.composer.is_empty()).then(|| d.composer.clone()),
                         "year" => (d.year > 0).then(|| d.year.to_string()),
+                        "original_date" => {
+                            let date = d.original_date;
+
+                            (date.year > 0)
+                                .then(|| track_columns::date_text(date.year, date.month, date.day))
+                        }
                         "duration" => {
                             (d.duration_ms > 0).then(|| fmt_time(d.duration_ms as f64 / 1000.0))
                         }

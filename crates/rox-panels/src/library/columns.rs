@@ -155,6 +155,14 @@ pub fn columns() -> &'static [ColumnDef] {
             sort: SortKey::Year,
         },
         ColumnDef {
+            key: "original_date",
+            label: rox_i18n::t_static("tags-field-original-date"),
+            default_width: crate::track_ui::track_columns::DATE_WIDTH,
+            right: true,
+            default_on: false,
+            sort: SortKey::OriginalYear,
+        },
+        ColumnDef {
             key: "codec",
             label: rox_i18n::t_static("columns-codec"),
             default_width: 64.,
@@ -466,7 +474,11 @@ fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
     let whole = match kind {
         Kind::Album => matches!(
             own,
-            SortKey::AlbumArtist | SortKey::Album | SortKey::Year | SortKey::Added
+            SortKey::AlbumArtist
+                | SortKey::Album
+                | SortKey::Year
+                | SortKey::OriginalYear
+                | SortKey::Added
         ),
 
         Kind::Artist => own == SortKey::AlbumArtist,
@@ -474,6 +486,8 @@ fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
         Kind::Genre => own == SortKey::Genre,
 
         Kind::Year => own == SortKey::Year,
+
+        Kind::OriginalYear => own == SortKey::OriginalYear,
 
         Kind::Composer => own == SortKey::Composer,
 

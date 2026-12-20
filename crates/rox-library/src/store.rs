@@ -710,11 +710,19 @@ pub fn apply_changes(
             Field::AlbumArtistSort => ("album_artist_sort", false),
             Field::AlbumSort => ("album_sort", false),
             Field::Year => ("year", true),
+            Field::OriginalDate => ("original_year", true),
             Field::TrackNo => ("track_no", true),
             Field::DiscNo => ("disc_no", true),
             _ => continue,
         };
-        if change.field == Field::Year {
+        if change.field == Field::OriginalDate {
+            let date = crate::year::parse_date(value);
+            conn.execute(
+                "UPDATE tracks SET original_year = ?2, original_month = ?3, original_day = ?4 \
+                 WHERE id = ?1",
+                rusqlite::params![id, date.year, date.month, date.day],
+            )?;
+        } else if change.field == Field::Year {
             let date = crate::year::parse_date(value);
             conn.execute(
                 "UPDATE tracks SET year = ?2, month = ?3, day = ?4 WHERE id = ?1",
@@ -1284,6 +1292,7 @@ pub struct ScanRow<'a> {
     pub sub: u16,
     pub comment: &'a str,
     pub composer: &'a str,
+    pub original_date: crate::year::Date,
 }
 
 pub fn scan_range(
@@ -1298,7 +1307,7 @@ pub fn scan_range(
                 genre, year, disc_no, track_no,
                 duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
                 rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
-                composer
+                composer, original_year, original_month, original_day
          FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![lo, hi])?;
@@ -1335,6 +1344,11 @@ pub fn scan_range(
             month: row.get::<_, i64>(28)? as u8,
             day: row.get::<_, i64>(29)? as u8,
             composer: row.get_ref(30)?.as_str().unwrap_or(""),
+            original_date: crate::year::Date {
+                year: row.get::<_, i64>(31)? as u16,
+                month: row.get::<_, i64>(32)? as u8,
+                day: row.get::<_, i64>(33)? as u8,
+            },
         });
     }
     Ok(())

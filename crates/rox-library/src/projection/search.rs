@@ -106,6 +106,7 @@ impl Projection {
             Comment(Vec<bool>),
             Composer(Vec<bool>),
             Year(Vec<bool>),
+            OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
             Unplayed,
         }
@@ -146,10 +147,14 @@ impl Projection {
                 },
                 QueryField::Comment => Hits::Comment(empty_syms(&self.comments)),
                 QueryField::Composer => Hits::Composer(empty_syms(&self.composers)),
-                QueryField::Year => {
+                QueryField::Year | QueryField::OriginalYear => {
                     let mut mask = vec![false; u16::MAX as usize + 1];
                     mask[0] = true;
-                    Hits::Year(mask)
+
+                    match field {
+                        QueryField::Year => Hits::Year(mask),
+                        _ => Hits::OriginalYear(mask),
+                    }
                 }
                 QueryField::LastPlayed => Hits::Unplayed,
 
@@ -217,13 +222,16 @@ impl Projection {
                             Hits::Title(memmem::Finder::new(t.needle.as_bytes()))
                         }
 
-                        Some(QueryField::Year) => {
+                        Some(field @ (QueryField::Year | QueryField::OriginalYear)) => {
                             let years = year_strings();
-                            Hits::Year(
-                                (0..=u16::MAX as usize)
-                                    .map(|y| years.get(y).contains(&t.needle))
-                                    .collect(),
-                            )
+                            let mask = (0..=u16::MAX as usize)
+                                .map(|y| years.get(y).contains(&t.needle))
+                                .collect();
+
+                            match field {
+                                QueryField::Year => Hits::Year(mask),
+                                _ => Hits::OriginalYear(mask),
+                            }
                         }
                         Some(
                             field @ (QueryField::Rating
@@ -259,6 +267,7 @@ impl Projection {
                     Hits::Comment(mask) => mask[self.comment_sym(i) as usize],
                     Hits::Composer(mask) => mask[self.composer_sym(i) as usize],
                     Hits::Year(mask) => mask[self.year[i] as usize],
+                    Hits::OriginalYear(mask) => mask[self.original_date(i).year as usize],
                     Hits::Unplayed => self.last_played[i].load(Ordering::Relaxed) == 0,
                     // A track never played has no day to compare, so no comparison holds.
                     Hits::Num(QueryField::LastPlayed, num) => {

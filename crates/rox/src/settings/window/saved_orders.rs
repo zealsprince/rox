@@ -18,12 +18,13 @@ const NAME_COL_W: Pixels = px(140.);
 const KIND_W: Pixels = px(120.);
 const NAMES_MAX_H: Pixels = px(240.);
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind::Track,
     Kind::Album,
     Kind::Artist,
     Kind::Genre,
     Kind::Year,
+    Kind::OriginalYear,
     Kind::Composer,
 ];
 
@@ -40,6 +41,8 @@ pub(super) fn kind_label(kind: Kind) -> SharedString {
         Kind::Year => rox_i18n::t!("order-kind-years"),
 
         Kind::Composer => rox_i18n::t!("order-kind-composers"),
+
+        Kind::OriginalYear => rox_i18n::t!("order-kind-original-years"),
     }
 }
 

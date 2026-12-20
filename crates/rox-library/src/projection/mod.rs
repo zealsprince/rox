@@ -65,6 +65,8 @@ pub struct Projection {
     pub source: Vec<u32>,
     comment: Option<Vec<u32>>,
     composer: Option<Vec<u32>>,
+    /// Absent while no track has an original date.
+    original: Option<Vec<u32>>,
     pub artists: SymTable,
     pub album_artists: SymTable,
     pub albums: SymTable,
@@ -196,6 +198,7 @@ pub struct RowView<'a> {
     pub sub: u16,
     pub comment: &'a str,
     pub composer: &'a str,
+    pub original_date: crate::year::Date,
 }
 
 #[derive(Clone, Copy)]
@@ -245,6 +248,8 @@ pub enum SortKey {
     Albums,
     /// The name of a track's file, folded to lower case and compared naturally.
     FileName,
+    /// The original release date, or the track's own date where it has none.
+    OriginalYear,
 }
 
 impl Projection {
@@ -457,6 +462,7 @@ impl Projection {
         out.source.reserve(total);
         out.comment.reserve(total);
         out.composer.reserve(total);
+        out.original.reserve(total);
 
         for shard in shards {
             if !out.title.fits(shard.title.bytes_len())
@@ -519,6 +525,7 @@ impl Projection {
                 .extend(shard.comment.iter().map(|&s| map_cm[s as usize]));
             out.composer
                 .extend(shard.composer.iter().map(|&s| map_cp[s as usize]));
+            out.original.extend_from_slice(&shard.original);
         }
 
         let rows = out.db_id.len();
@@ -543,6 +550,7 @@ impl Projection {
         } else {
             (Some(out.composer), composers)
         };
+        let original = out.original.iter().any(|&d| d != 0).then_some(out.original);
 
         let sources = SymTable::from(sources);
         let browsable_source: Vec<bool> = sources
@@ -591,6 +599,7 @@ impl Projection {
             source: out.source,
             comment,
             composer,
+            original,
             artists: SymTable::from(artists),
             album_artists: SymTable::from(album_artists),
             albums: SymTable::from(albums),
@@ -657,6 +666,28 @@ impl Projection {
             sub: self.sub[i],
             comment: self.comment(i),
             composer: self.composer(i),
+            original_date: self.original_date(i),
+        }
+    }
+
+    pub fn has_original_dates(&self) -> bool {
+        self.original.is_some()
+    }
+
+    pub fn original_date(&self, row: usize) -> crate::year::Date {
+        unpack_original(self.original.as_ref().map_or(0, |column| column[row]))
+    }
+
+    /// The original date where the track has one with a year, its own date otherwise. What
+    /// the Original year sort and grouping go by.
+    pub fn original_or_own(&self, row: usize) -> crate::year::Date {
+        match self.original_date(row) {
+            date if date.year != 0 => date,
+            _ => crate::year::Date {
+                year: self.year[row],
+                month: self.month[row],
+                day: self.day[row],
+            },
         }
     }
 
@@ -779,6 +810,9 @@ impl Projection {
         if self.composer.is_none() && shard.composers.table.iter().any(|c| !c.is_empty()) {
             self.composer = Some(vec![0; self.len()]);
         }
+        if self.original.is_none() && shard.original.iter().any(|&d| d != 0) {
+            self.original = Some(vec![0; self.len()]);
+        }
         let tables = [&a, &aa, &b, &g, &c, &f, &s, &cm, &cp];
         let symbols_moved = tables.iter().any(|t| t.moved);
 
@@ -836,6 +870,9 @@ impl Projection {
             }
             if let Some(column) = &mut self.composer {
                 column.push(map_cp[shard.composer[i] as usize]);
+            }
+            if let Some(column) = &mut self.original {
+                column.push(shard.original[i]);
             }
             self.dead.push(false);
             self.browsable.push(
@@ -974,7 +1011,8 @@ impl Projection {
                 + self.folder.capacity()
                 + self.source.capacity()
                 + self.comment.as_ref().map_or(0, Vec::capacity)
-                + self.composer.as_ref().map_or(0, Vec::capacity))
+                + self.composer.as_ref().map_or(0, Vec::capacity)
+                + self.original.as_ref().map_or(0, Vec::capacity))
                 * 4
             + (self.year.capacity()
                 + self.disc_no.capacity()

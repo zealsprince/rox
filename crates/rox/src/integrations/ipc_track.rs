@@ -292,6 +292,7 @@ fn field_name(field: &writer::Field) -> Option<&'static str> {
         Field::AlbumArtist => "album_artist",
         Field::Genre => "genre",
         Field::Year => "year",
+        Field::OriginalDate => "original_date",
         Field::TrackNo => "track_no",
         Field::DiscNo => "disc_no",
         Field::Comment => "comment",

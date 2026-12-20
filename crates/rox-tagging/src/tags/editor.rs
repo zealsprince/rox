@@ -51,6 +51,7 @@ const FIELDS: &[(Field, &str, bool)] = &[
     (Field::AlbumSort, "album sort", false),
     (Field::Genre, "genre", false),
     (Field::Year, "year", false),
+    (Field::OriginalDate, "original date", false),
     (Field::TrackNo, "track", true),
     (Field::DiscNo, "disc", true),
     (Field::Comment, "comment", false),
@@ -174,7 +175,7 @@ fn default_widths() -> Vec<f32> {
     std::iter::once(220.)
         .chain(FIELDS.iter().map(|(field, _, _)| match field {
             Field::Year | Field::TrackNo | Field::DiscNo => 64.,
-            Field::Rating => 96.,
+            Field::OriginalDate | Field::Rating => 96.,
             _ => 150.,
         }))
         .collect()
@@ -182,7 +183,7 @@ fn default_widths() -> Vec<f32> {
 
 /// Columns that came after the first saved layouts, newest first. A layout saved before one of
 /// them holds one width per column it had, in this order, so its length names its build.
-const ADDED_COLUMNS: &[&[&str]] = &[&["composer"], OPT_IN_COLUMNS];
+const ADDED_COLUMNS: &[&[&str]] = &[&["original date"], &["composer"], OPT_IN_COLUMNS];
 
 fn placed_widths(saved: &[f32]) -> Option<Vec<f32>> {
     let defaults = default_widths();
@@ -272,6 +273,9 @@ fn field_owning(key: &str) -> Option<&'static str> {
         ("tdrc", "year"),
         ("tyer", "year"),
         ("date", "year"),
+        ("tdor", "original date"),
+        ("originalyear", "original date"),
+        ("originalreleasedate", "original date"),
         ("trck", "track"),
         ("tracknumber", "track"),
         ("tpos", "disc"),
@@ -1401,7 +1405,7 @@ impl TableDelegate for CellGrid {
         let kind = self.kind(col_ix);
         let numeric = matches!(kind, Some(ColumnKind::Field(i)) if matches!(
             FIELDS[i].0,
-            Field::Year | Field::TrackNo | Field::DiscNo | Field::Rating
+            Field::Year | Field::OriginalDate | Field::TrackNo | Field::DiscNo | Field::Rating
         ));
         let mut keyed: Vec<(usize, String)> = self
             .order
@@ -1827,18 +1831,19 @@ mod tests {
     #[test]
     fn widths_from_before_the_sort_columns_are_placed() {
         let defaults = default_widths();
+        let added = |key: &str| sort_field(key) || key == "composer" || key == "original date";
         let old: Vec<f32> = column_keys()
-            .filter(|key| !sort_field(key) && *key != "composer")
+            .filter(|key| !added(key))
             .enumerate()
             .map(|(i, _)| 100. + i as f32)
             .collect();
-        assert!(old.len() + OPT_IN_COLUMNS.len() + 1 == defaults.len());
+        assert!(old.len() + OPT_IN_COLUMNS.len() + 2 == defaults.len());
 
         let placed = placed_widths(&old).expect("the old layout is one this build knows");
         assert!(placed.len() == defaults.len());
         let mut taken = old.iter();
         for (i, key) in column_keys().enumerate() {
-            if sort_field(key) || key == "composer" {
+            if added(key) {
                 assert!(placed[i] == defaults[i], "{key}");
             } else {
                 assert!(
@@ -1870,21 +1875,27 @@ mod tests {
     #[test]
     fn widths_from_before_the_composer_column_keep_their_slots() {
         let defaults = default_widths();
-        let old: Vec<f32> = column_keys()
-            .filter(|key| *key != "composer")
-            .enumerate()
-            .map(|(i, _)| 100. + i as f32)
-            .collect();
+        for (before, missing) in [
+            ("original date", &["original date"][..]),
+            ("composer", &["original date", "composer"][..]),
+        ] {
+            let old: Vec<f32> = column_keys()
+                .filter(|key| !missing.contains(key))
+                .enumerate()
+                .map(|(i, _)| 100. + i as f32)
+                .collect();
 
-        let placed = placed_widths(&old).expect("a layout from the build before composer");
-        let mut taken = old.iter();
-        for (i, key) in column_keys().enumerate() {
-            match key {
-                "composer" => assert!(placed[i] == defaults[i]),
-                _ => assert!(placed[i] == *taken.next().unwrap(), "{key}"),
+            let placed = placed_widths(&old)
+                .unwrap_or_else(|| panic!("a layout from the build before {before}"));
+            let mut taken = old.iter();
+            for (i, key) in column_keys().enumerate() {
+                match missing.contains(&key) {
+                    true => assert!(placed[i] == defaults[i], "{key}"),
+                    false => assert!(placed[i] == *taken.next().unwrap(), "{key}"),
+                }
             }
+            assert!(taken.next().is_none());
         }
-        assert!(taken.next().is_none());
     }
 
     #[test]

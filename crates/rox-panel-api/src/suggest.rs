@@ -412,7 +412,7 @@ impl CompletionProvider for QuerySuggestions {
                             .collect(),
                     )));
                 }
-                QueryField::Title => return none(),
+                QueryField::Title | QueryField::OriginalYear => return none(),
             };
             value_items(ranked(table, &typed), &typed, span)
         } else {

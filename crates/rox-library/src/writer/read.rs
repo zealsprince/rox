@@ -346,6 +346,12 @@ pub fn supported(path: &Path) -> bool {
 fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
     let genres = genre::join(generic.get_strings(ItemKey::Genre));
     let mut genre_taken = false;
+
+    // Vorbis ORIGINALDATE and ORIGINALYEAR land on one key. The row shows the one the scanner
+    // reads, and a save writes only ORIGINALDATE.
+    let original = crate::year::original_text(&generic).map(str::to_string);
+    let mut original_taken = false;
+
     for item in generic.items() {
         let ItemValue::Text(text) = item.value() else {
             continue;
@@ -355,6 +361,14 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
             Some(Field::Genre) => {
                 genre_taken = true;
                 out.push((Field::Genre, genres.clone()));
+            }
+            Some(Field::OriginalDate) if original_taken => {}
+            Some(Field::OriginalDate) => {
+                original_taken = true;
+                out.push((
+                    Field::OriginalDate,
+                    original.clone().unwrap_or(text.clone()),
+                ));
             }
             Some(field) => out.push((field, text.clone())),
             None => {}

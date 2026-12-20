@@ -26,6 +26,8 @@ pub enum Kind {
     Genre,
     Year,
     Composer,
+    /// Years by the original release date, or a track's own date where it has none.
+    OriginalYear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +191,7 @@ const ALBUM_CHOICES: &[Choice] = &[
     choice(&[SortKey::AlbumArtist, SortKey::Year]),
     choice(&[SortKey::Album]),
     choice(&[SortKey::Year]),
+    choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
@@ -228,6 +231,16 @@ const YEAR_CHOICES: &[Choice] = &[
     choice(&[SortKey::Duration]),
 ];
 
+const ORIGINAL_YEAR_CHOICES: &[Choice] = &[
+    choice(&[SortKey::OriginalYear]),
+    choice(&[SortKey::Added]),
+    choice(&[SortKey::LastPlayed]),
+    choice(&[SortKey::Plays]),
+    choice(&[SortKey::Albums]),
+    choice(&[SortKey::Tracks]),
+    choice(&[SortKey::Duration]),
+];
+
 const COMPOSER_CHOICES: &[Choice] = &[
     choice(&[SortKey::Composer]),
     choice(&[SortKey::Added]),
@@ -245,6 +258,7 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::Album]),
     choice(&[SortKey::TrackNo]),
     choice(&[SortKey::Year]),
+    choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
@@ -267,6 +281,8 @@ pub fn choices(kind: Kind) -> &'static [Choice] {
         Kind::Year => YEAR_CHOICES,
 
         Kind::Composer => COMPOSER_CHOICES,
+
+        Kind::OriginalYear => ORIGINAL_YEAR_CHOICES,
     }
 }
 
@@ -392,10 +408,12 @@ pub enum Cut {
     Year,
     /// One unit for each composer a tag names. A track with several is in several.
     Composer,
+    /// Tracks sharing an original year, or their own year where they have no original date.
+    OriginalYear,
 }
 
 impl Cut {
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 
     pub fn kind(self) -> Kind {
         match self {
@@ -408,6 +426,8 @@ impl Cut {
             Cut::Year => Kind::Year,
 
             Cut::Composer => Kind::Composer,
+
+            Cut::OriginalYear => Kind::OriginalYear,
         }
     }
 
@@ -425,6 +445,8 @@ impl Cut {
             Kind::Year => Some(Cut::Year),
 
             Kind::Composer => Some(Cut::Composer),
+
+            Kind::OriginalYear => Some(Cut::OriginalYear),
         }
     }
 
@@ -524,6 +546,19 @@ fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value
             day: view.day,
         })),
 
+        SortKey::OriginalYear => {
+            let date = match view.original_date {
+                date if date.year > 0 => date,
+                _ => Date {
+                    year: view.year,
+                    month: view.month,
+                    day: view.day,
+                },
+            };
+
+            (date.year > 0).then_some(Value::Date(date))
+        }
+
         SortKey::Added => (view.added > 0).then_some(Value::Time(view.added)),
 
         SortKey::LastPlayed => (last_played > 0).then_some(Value::Time(last_played as i64)),
@@ -574,6 +609,8 @@ pub struct Units {
     terms: Vec<String>,
     albums: Vec<u32>,
     date: Vec<u64>,
+    /// The earliest original-or-own date of a unit's tracks.
+    original: Vec<u64>,
     added: Vec<i64>,
     length_ms: Vec<u64>,
 }
@@ -646,6 +683,13 @@ impl Units {
                 last,
             ),
 
+            Cut::OriginalYear => gathered(
+                order,
+                |row, out| out.push(p.original_or_own(row).year as u64),
+                |year| placed((year > 0).then_some(year), last),
+                last,
+            ),
+
             Cut::Composer => {
                 let names = p.composer_names();
 
@@ -686,6 +730,7 @@ impl Units {
             terms,
             albums: Vec::new(),
             date: Vec::new(),
+            original: Vec::new(),
             added: Vec::new(),
             length_ms: Vec::new(),
         };
@@ -695,11 +740,12 @@ impl Units {
     }
 
     fn tally(&mut self, p: &Projection) {
-        let sums: Vec<(u32, u64, i64, u64)> = (0..self.len() as u32)
+        let sums: Vec<(u32, u64, i64, u64, u64)> = (0..self.len() as u32)
             .into_par_iter()
             .map(|unit| {
                 let mut albums = 0;
                 let mut date = UNKNOWN;
+                let mut original = UNKNOWN;
                 let mut added = 0;
                 let mut length_ms = 0;
                 let mut last = None;
@@ -713,11 +759,13 @@ impl Units {
                     }
 
                     date = date.min(pack_date(p.year[row], p.month[row], p.day[row]));
+                    let first = p.original_or_own(row);
+                    original = original.min(pack_date(first.year, first.month, first.day));
                     added = added.max(p.added[row]);
                     length_ms += p.duration_ms[row] as u64;
                 }
 
-                (albums, date, added, length_ms)
+                (albums, date, added, length_ms, original)
             })
             .collect();
 
@@ -725,6 +773,7 @@ impl Units {
         self.date = sums.iter().map(|sum| sum.1).collect();
         self.added = sums.iter().map(|sum| sum.2).collect();
         self.length_ms = sums.iter().map(|sum| sum.3).collect();
+        self.original = sums.iter().map(|sum| sum.4).collect();
     }
 
     pub fn cut(&self) -> Cut {
@@ -782,7 +831,7 @@ impl Units {
 
             Cut::Composer => &p.composer_names().names[key as usize],
 
-            Cut::Year => "",
+            Cut::Year | Cut::OriginalYear => "",
         }
     }
 
@@ -966,7 +1015,7 @@ impl Units {
 
             Cut::Genre => Cow::Borrowed(&p.genres.lower[key as usize]),
 
-            Cut::GenreTerm | Cut::Composer | Cut::Year => {
+            Cut::GenreTerm | Cut::Composer | Cut::Year | Cut::OriginalYear => {
                 Cow::Owned(crate::fold::fold(self.name(p, unit)))
             }
         }
@@ -1012,6 +1061,7 @@ impl Units {
                 )
                 | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
                 | (Cut::Year, SortKey::Year)
+                | (Cut::OriginalYear, SortKey::OriginalYear)
                 | (Cut::Composer, SortKey::Composer)
         )
     }
@@ -1022,7 +1072,7 @@ impl Units {
         }
 
         match self.cut {
-            Cut::Year => Some(Value::Date(Date {
+            Cut::Year | Cut::OriginalYear => Some(Value::Date(Date {
                 year: self.key(unit) as u16,
                 month: 0,
                 day: 0,
@@ -1054,6 +1104,7 @@ impl Units {
             )
             | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
             | (Cut::Year, SortKey::Year)
+            | (Cut::OriginalYear, SortKey::OriginalYear)
             | (Cut::Composer, SortKey::Composer) => self
                 .nameless
                 .iter()
@@ -1062,6 +1113,8 @@ impl Units {
                 .collect(),
 
             (_, SortKey::Year) => self.date.clone(),
+
+            (_, SortKey::OriginalYear) => self.original.clone(),
 
             (_, SortKey::Added) => self
                 .added
@@ -1135,13 +1188,15 @@ impl Units {
                 Value::Name(p.album_artists.strings[(self.key(unit) >> 32) as usize].clone())
             }
 
-            (Cut::Year, SortKey::Year) => Value::Date(Date {
-                year: self.key(unit) as u16,
-                month: 0,
-                day: 0,
-            }),
+            (Cut::Year, SortKey::Year) | (Cut::OriginalYear, SortKey::OriginalYear) => {
+                Value::Date(Date {
+                    year: self.key(unit) as u16,
+                    month: 0,
+                    day: 0,
+                })
+            }
 
-            (_, SortKey::Year) => Value::Date(unpack_date(raw)),
+            (_, SortKey::Year | SortKey::OriginalYear) => Value::Date(unpack_date(raw)),
 
             (
                 _,
@@ -2210,7 +2265,7 @@ mod tests {
                 SortKey::Duration,
             ]
         );
-        assert_eq!(keys(Kind::Album).len(), 9, "the album artist once");
+        assert_eq!(keys(Kind::Album).len(), 10, "the album artist once");
     }
 
     #[test]
@@ -2381,6 +2436,67 @@ mod tests {
             ["Ambient", "Rock", "Shoegaze", ""]
         );
         assert_eq!(base(&p, &index, Cut::Composer), ["Abel", "Bach", ""]);
+    }
+
+    #[test]
+    fn original_years_fall_back_to_a_tracks_own_year() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let first = |year: u16, original: u16, month: u8, no: u16| TrackRow {
+            original_date: Date {
+                year: original,
+                month,
+                day: 0,
+            },
+            ..tagged("", "", year, no)
+        };
+        store::insert_batch(
+            &mut conn,
+            &[
+                first(2010, 1977, 5, 1),
+                first(0, 0, 0, 2),
+                first(1985, 0, 0, 3),
+                first(1990, 1985, 3, 4),
+            ],
+        )
+        .unwrap();
+        let (p, index) = indexed_placing(&conn, false);
+
+        let years = index.units(&p, Cut::OriginalYear);
+        let keys: Vec<u64> = (0..years.len() as u32)
+            .map(|unit| years.key(unit))
+            .collect();
+        assert_eq!(keys, [0, 1977, 1985]);
+        assert_eq!(
+            years.rows(2),
+            [2, 3],
+            "an own 1985 sits with an original 1985"
+        );
+        assert_eq!(
+            index.units(&p, Cut::Year).len(),
+            4,
+            "the year cut doesn't move"
+        );
+
+        let albums = index.units(&p, Cut::Album);
+        assert_eq!(
+            albums.head(&p, &Order::by(SortKey::OriginalYear, false), 1)[0].values,
+            [Some(Value::Date(Date {
+                year: 1977,
+                month: 5,
+                day: 0
+            }))],
+            "an album's original date is its earliest track's"
+        );
+
+        assert_eq!(
+            row_values(&p, 2, [SortKey::OriginalYear]),
+            [Some(Value::Date(Date {
+                year: 1985,
+                month: 0,
+                day: 0
+            }))]
+        );
     }
 
     #[test]

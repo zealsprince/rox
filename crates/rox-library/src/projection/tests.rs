@@ -2307,7 +2307,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
              {track_gain:?}/{album_gain:?} {bpm:?} {bpm_source:?} {source:?} {folder:?} sub{sub} \
              sorts {title_sort:?}/{artist_sort:?}/{aa_sort:?}/{album_sort:?} \
              keys {title_key:?}/{artist_key:?}/{aa_key:?}/{album_key:?}/{genre_key:?} \
-             span {span:?} comment {comment:?}",
+             span {span:?} comment {comment:?} original {original:?}",
         id = p.db_id[i],
         title = v.title,
         artist = v.artist,
@@ -2343,6 +2343,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
         genre_key = p.genres.sort_key(p.genre[i] as usize),
         span = p.span(row),
         comment = v.comment,
+        original = v.original_date,
     )
 }
 
@@ -3855,4 +3856,112 @@ fn a_local_row_takes_a_names_casing_over_in_a_patch() {
         assert_eq!(shown(&p.genres, "baroque"), "Baroque");
     }
     assert_eq!(live.order, live.projection.sort_canonical());
+}
+
+fn first_released(path: &str, title: &str, year: u16, original: (u16, u8, u8)) -> TrackRow {
+    let mut row = track(path, title, "Aviary", year);
+    row.original_date = crate::year::Date {
+        year: original.0,
+        month: original.1,
+        day: original.2,
+    };
+    row
+}
+
+#[test]
+fn original_dates_take_a_column_only_when_any_row_has_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, conn) = sorted_library(
+        &tmp,
+        "original-absent",
+        &[track("/m/1.mp3", "One", "Alpha", 2000)],
+    );
+    let p = Projection::load_serial(&conn, false).unwrap();
+    assert!(!p.has_original_dates());
+    assert_eq!(
+        p.original_or_own(0).year,
+        2000,
+        "the track's own date stands in"
+    );
+    drop((db, conn));
+
+    let (db, conn) = sorted_library(
+        &tmp,
+        "original-sorted",
+        &[
+            first_released("/m/1.flac", "Reissue", 2010, (1977, 5, 25)),
+            first_released("/m/2.flac", "Undated", 0, (0, 0, 0)),
+            first_released("/m/3.flac", "Own", 1985, (0, 0, 0)),
+            first_released("/m/4.flac", "March", 1990, (1985, 3, 0)),
+        ],
+    );
+    for p in [
+        Projection::load_serial(&conn, false).unwrap(),
+        Projection::load_parallel(&db, 2, false).unwrap(),
+    ] {
+        assert!(p.has_original_dates());
+        let view: Vec<u32> = (0..p.len() as u32).collect();
+        let titles = |order: Vec<u32>| -> Vec<String> {
+            order
+                .iter()
+                .map(|&i| p.title.get(i as usize).to_string())
+                .collect()
+        };
+
+        assert_eq!(
+            titles(p.sort_view(&view, SortKey::OriginalYear, false)),
+            ["Reissue", "Own", "March", "Undated"],
+            "a track with no original date goes by its own"
+        );
+        assert_eq!(
+            titles(p.sort_view(&view, SortKey::Year, false)),
+            ["Own", "March", "Reissue", "Undated"],
+            "and the year sort doesn't change"
+        );
+
+        assert_eq!(titles_for(&p, "originalyear:1977"), ["Reissue"]);
+        assert_eq!(
+            titles_for(&p, "originalyear:1985"),
+            ["March"],
+            "a search goes by the tag alone"
+        );
+
+        let reissue = (0..p.len()).find(|&i| p.title.get(i) == "Reissue").unwrap();
+        assert_eq!(
+            p.resolve(reissue as u32).original_date,
+            crate::year::Date {
+                year: 1977,
+                month: 5,
+                day: 25
+            }
+        );
+    }
+}
+
+#[test]
+fn an_upsert_with_the_first_original_date_grows_the_column() {
+    let seed = vec![full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)];
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, mut conn) = library_for(&tmp, "original-upsert", &seed);
+    let mut live = Live::load(&conn, false);
+    assert!(!live.projection.has_original_dates());
+
+    let mut dated = full_row("/m/B/1.flac", "Beech", "Bellwether", "Second", 1, 1);
+    dated.original_date = crate::year::Date {
+        year: 1968,
+        month: 0,
+        day: 0,
+    };
+    store::insert_batch(&mut conn, &[dated]).unwrap();
+    live.sync(&conn, &[id_of(&conn, "/m/B/1.flac")], &[]);
+
+    assert!(live.projection.has_original_dates());
+    let beech = (0..live.projection.len())
+        .find(|&i| live.projection.title.get(i) == "Beech")
+        .unwrap();
+    assert_eq!(live.projection.original_date(beech).year, 1968);
+    let alder = (0..live.projection.len())
+        .find(|&i| live.projection.title.get(i) == "Alder")
+        .unwrap();
+    assert_eq!(live.projection.original_date(alder).year, 0);
 }

@@ -116,6 +116,7 @@ fn field_label(field: &Field) -> SharedString {
         Field::AlbumArtist => rox_i18n::t!("tags-field-album-artist"),
         Field::Genre => rox_i18n::t!("tags-field-genre"),
         Field::Year => rox_i18n::t!("tags-field-year"),
+        Field::OriginalDate => rox_i18n::t!("tags-field-original-date"),
         Field::TrackNo => rox_i18n::t!("tags-field-track"),
         Field::DiscNo => rox_i18n::t!("tags-field-disc"),
         Field::Comment => rox_i18n::t!("tags-field-comment"),

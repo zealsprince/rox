@@ -72,6 +72,9 @@ pub enum Field {
     AlbumArtist,
     Genre,
     Year,
+    /// The original release date. Vorbis `ORIGINALDATE`, ID3 `TDOR`, MP4's iTunes freeform
+    /// `ORIGINALDATE`.
+    OriginalDate,
     TrackNo,
     DiscNo,
     Comment,
@@ -176,6 +179,7 @@ fn item_key(field: &Field) -> Option<ItemKey> {
         Field::AlbumArtist => ItemKey::AlbumArtist,
         Field::Genre => ItemKey::Genre,
         Field::Year => ItemKey::RecordingDate,
+        Field::OriginalDate => ItemKey::OriginalReleaseDate,
         Field::TrackNo => ItemKey::TrackNumber,
         Field::DiscNo => ItemKey::DiscNumber,
         Field::Comment => ItemKey::Comment,
@@ -199,6 +203,7 @@ fn field_of(key: ItemKey) -> Option<Field> {
         ItemKey::AlbumArtist => Field::AlbumArtist,
         ItemKey::Genre => Field::Genre,
         ItemKey::RecordingDate | ItemKey::Year => Field::Year,
+        ItemKey::OriginalReleaseDate => Field::OriginalDate,
         ItemKey::TrackNumber => Field::TrackNo,
         ItemKey::DiscNumber => Field::DiscNo,
         ItemKey::Comment => Field::Comment,

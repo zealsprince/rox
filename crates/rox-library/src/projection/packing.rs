@@ -32,3 +32,19 @@ pub(super) fn pack_bpm(bpm: Option<f32>) -> u16 {
 pub fn unpack_bpm(cbpm: u16) -> Option<f32> {
     (cbpm != NO_BPM).then(|| cbpm as f32 / 100.)
 }
+
+/// A date with no year packs to 0, the same as no date.
+pub(super) fn pack_original(date: crate::year::Date) -> u32 {
+    match date.year {
+        0 => 0,
+        year => (year as u32) << 16 | (date.month as u32) << 8 | date.day as u32,
+    }
+}
+
+pub(super) fn unpack_original(packed: u32) -> crate::year::Date {
+    crate::year::Date {
+        year: (packed >> 16) as u16,
+        month: (packed >> 8) as u8,
+        day: packed as u8,
+    }
+}

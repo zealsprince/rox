@@ -71,7 +71,7 @@ pub fn group_name(kind: Kind, projection: &Projection, key: u64) -> GroupName {
 
         Kind::Genre => GroupName::Name(named(&projection.genres, key)),
 
-        Kind::Year => GroupName::Name(key.to_string()),
+        Kind::Year | Kind::OriginalYear => GroupName::Name(key.to_string()),
 
         Kind::Composer => {
             let names = &projection.composer_names().names;
@@ -208,7 +208,7 @@ impl CollapseState {
                 except.extend(found.values().flatten().map(|&sym| sym as u64));
             }
 
-            Kind::Year => {
+            Kind::Year | Kind::OriginalYear => {
                 except.extend(self.except.iter().filter_map(|name| match name {
                     GroupName::Name(year) => year.parse::<u16>().ok().map(u64::from),
                     GroupName::Album(..) => None,

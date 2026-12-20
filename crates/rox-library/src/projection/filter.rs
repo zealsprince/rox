@@ -209,9 +209,13 @@ pub trait Filterable {
 
 pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
     terms.iter().all(|t| {
-        if t.field
-            .is_some_and(|f| f.numeric() || matches!(f, QueryField::Comment | QueryField::Composer))
-        {
+        if t.field.is_some_and(|f| {
+            f.numeric()
+                || matches!(
+                    f,
+                    QueryField::Comment | QueryField::Composer | QueryField::OriginalYear
+                )
+        }) {
             return false;
         }
         if t.mode == TermMode::Absent {
@@ -248,7 +252,8 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::LastPlayed
                 | QueryField::Added
                 | QueryField::Comment
-                | QueryField::Composer,
+                | QueryField::Composer
+                | QueryField::OriginalYear,
             ) => false,
         };
         hit != t.negated()

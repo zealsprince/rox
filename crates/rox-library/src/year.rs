@@ -33,15 +33,22 @@ pub fn read(tag: &Tag) -> Date {
 /// lofty maps Vorbis `ORIGINALDATE` and `ORIGINALYEAR` to the one key, so a file can hold a full
 /// date beside a bare year. The fullest value wins, the first of equals.
 pub fn read_original(tag: &Tag) -> Date {
+    original_text(tag).map(parse_date).unwrap_or_default()
+}
+
+/// The stored value `read_original` takes its date from.
+pub fn original_text(tag: &Tag) -> Option<&str> {
     tag.get_strings(ItemKey::OriginalReleaseDate)
-        .map(parse_date)
-        .filter(|date| date.year != 0)
-        .fold(Date::default(), |best, date| {
-            match date.parts() > best.parts() {
-                true => date,
-                false => best,
-            }
-        })
+        .map(|text| (text, parse_date(text)))
+        .filter(|(_, date)| date.year != 0)
+        .fold(
+            None,
+            |best: Option<(&str, Date)>, (text, date)| match best {
+                Some((_, kept)) if date.parts() <= kept.parts() => best,
+                _ => Some((text, date)),
+            },
+        )
+        .map(|(text, _)| text)
 }
 
 pub fn parse(value: &str) -> u16 {

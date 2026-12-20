@@ -770,7 +770,8 @@ fn cue_rows(
 struct FormatReads {
     rating: Option<u8>,
     r128: Option<crate::replaygain::ReplayGain>,
-    genres: Option<Vec<String>>,
+    /// MP4 atoms holding several values, which lofty's tag cuts to the first.
+    lists: Vec<(lofty::tag::ItemKey, Vec<String>)>,
     raw: crate::text_tags::RawValues,
 }
 
@@ -839,7 +840,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
                 // lofty's generic tag keeps only the first value of `©gen`.
                 let reads = FormatReads {
                     rating: mp4.ilst().and_then(crate::rating::from_ilst),
-                    genres: mp4.ilst().and_then(crate::writer::mp4_genres),
+                    lists: mp4.ilst().map(crate::writer::mp4_lists).unwrap_or_default(),
                     raw: mp4.ilst().map(raw_ilst).unwrap_or_default(),
                     ..FormatReads::default()
                 };
@@ -898,7 +899,17 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
     row.sample_rate_hz = file.properties().sample_rate().unwrap_or(0);
 
     row.bit_depth = file.properties().bit_depth().unwrap_or(0);
-    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+    // Cloned only for an MP4 with a list atom, since a clone copies the cover art too.
+    let primary = file.primary_tag().or_else(|| file.first_tag()).map(|tag| {
+        if reads.lists.is_empty() {
+            return std::borrow::Cow::Borrowed(tag);
+        }
+
+        let mut tag = tag.clone();
+        crate::writer::restore_lists(&mut tag, &reads.lists);
+        std::borrow::Cow::Owned(tag)
+    });
+    if let Some(tag) = primary.as_deref() {
         let text =
             |v: Option<std::borrow::Cow<'_, str>>| v.map(|s| s.into_owned()).unwrap_or_default();
         if let Some(t) = tag.title().filter(|t| !t.is_empty()) {
@@ -934,10 +945,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .to_string();
 
-        row.genre = match &reads.genres {
-            Some(genres) => crate::genre::join(genres.iter().map(String::as_str)),
-            None => crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre)),
-        };
+        row.genre = crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre));
         // lofty hands every COMM frame over as a comment, iTunNORM included. Only the bare one is
         // the comment a person wrote.
         row.comment = tag
@@ -970,8 +978,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or(0) as u16;
         row.bpm = crate::tempo::read(tag);
     }
-    row.text_tags =
-        crate::text_tags::read(file.primary_tag().or_else(|| file.first_tag()), &reads.raw);
+    row.text_tags = crate::text_tags::read(primary.as_deref(), &reads.raw);
 
     // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);

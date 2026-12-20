@@ -7,7 +7,7 @@ use lofty::mp4::{Atom, AtomData, Ilst};
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
 
 use super::mp4::ilst_ident;
-use super::{Change, Field, Refusal, WriteError};
+use super::{Change, Field, Refusal, WriteError, list_values, put_text};
 use crate::text_tags::{self, TextTag, TextTags};
 
 /// Where a format keeps a shown text tag.
@@ -77,10 +77,14 @@ pub(super) fn apply_generic(generic: &mut Tag, kind: FileType, changes: &[Change
             continue;
         };
         match home(tag, kind) {
-            Some(Home::Item(key)) => drop(generic.insert_text(key, value.to_string())),
+            Some(Home::Item(key)) => put_text(generic, kind, key, &Field::Text(tag), value),
 
+            // One role pair per name in `TIPL`, the way the people list holds several.
             Some(Home::Role(key)) => {
-                generic.insert_unchecked(TagItem::new(key, ItemValue::Text(value.to_string())))
+                let names = list_values(&Field::Text(tag), value).unwrap_or_else(|| vec![value]);
+                for name in names {
+                    generic.push_unchecked(TagItem::new(key, ItemValue::Text(name.to_string())));
+                }
             }
 
             Some(Home::UserText(_) | Home::Freeform(_)) | None => {}
@@ -111,8 +115,13 @@ pub(super) fn apply_mp4(ilst: &mut Ilst, changes: &[Change]) {
 
         let ident = ilst_ident(ilst, name);
         ilst.remove(&ident).for_each(drop);
+
+        // A second insert under one ident adds a `data` child to the same atom.
         if let Some(value) = value {
-            ilst.insert(Atom::new(ident, AtomData::UTF8(value.to_string())));
+            let names = list_values(&Field::Text(tag), value).unwrap_or_else(|| vec![value]);
+            for name in names {
+                ilst.insert(Atom::new(ident.clone(), AtomData::UTF8(name.to_string())));
+            }
         }
     }
 }
@@ -153,8 +162,12 @@ pub(super) fn read_vorbis(tag: &lofty::ogg::VorbisComments, generic: &Tag) -> Te
     text_tags::read(Some(generic), &text_tags::raw_vorbis(tag))
 }
 
-/// What a reader finds after writing `value`: the scanner trims it and reads nothing as empty.
-pub(super) fn expected(value: Option<&str>) -> Option<String> {
-    let value = text_tags::join(value.into_iter());
+/// What a reader finds after writing `value`: the scanner trims it, joins a list's names and
+/// reads nothing as empty.
+pub(super) fn expected(field: &Field, value: Option<&str>) -> Option<String> {
+    let value = match value.and_then(|value| list_values(field, value)) {
+        Some(names) => text_tags::join(names.into_iter()),
+        None => text_tags::join(value.into_iter()),
+    };
     (!value.is_empty()).then_some(value)
 }

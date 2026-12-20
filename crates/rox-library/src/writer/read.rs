@@ -364,6 +364,10 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
     let genres = genre::join(generic.get_strings(ItemKey::Genre));
     let mut genre_taken = false;
 
+    // Several composers read as one row, joined the way the scanner joins them.
+    let composers = crate::text_tags::join(generic.get_strings(ItemKey::Composer));
+    let mut composer_taken = false;
+
     // Vorbis ORIGINALDATE and ORIGINALYEAR land on one key. The row shows the one the scanner
     // reads, and a save writes only ORIGINALDATE.
     let original = crate::year::original_text(&generic).map(str::to_string);
@@ -378,6 +382,11 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
             Some(Field::Genre) => {
                 genre_taken = true;
                 out.push((Field::Genre, genres.clone()));
+            }
+            Some(Field::Composer) if composer_taken => {}
+            Some(Field::Composer) => {
+                composer_taken = true;
+                out.push((Field::Composer, composers.clone()));
             }
             Some(Field::OriginalDate) if original_taken => {}
             Some(Field::OriginalDate) => {

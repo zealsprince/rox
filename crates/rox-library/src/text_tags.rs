@@ -175,6 +175,20 @@ impl TextTag {
         format!("tags-field-{}", self.column().replace('_', "-"))
     }
 
+    /// Whether a tag holds names, each written back as its own value. A work title, a grouping,
+    /// a media kind and a country code can carry a semicolon that isn't a separator.
+    pub fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::ReleaseType
+                | Self::Label
+                | Self::Conductor
+                | Self::Lyricist
+                | Self::Arranger
+                | Self::Remixer
+        )
+    }
+
     /// The tags kept in the library and never shown as columns, in the order a details list
     /// shows them. With `SHOWN` they cover every tag.
     pub const STORED: [TextTag; 12] = [
@@ -394,6 +408,21 @@ fn matching(key: &str, keys: fn(Raw) -> &'static [&'static str]) -> Vec<TextTag>
                 .any(|raw| raw.eq_ignore_ascii_case(key))
         })
         .collect()
+}
+
+/// A list tag's value, split where `join` puts its "; ". Trimmed, without empties or repeats.
+pub fn list_parts(value: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for part in value
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        if !out.contains(&part) {
+            out.push(part);
+        }
+    }
+    out
 }
 
 /// No splitting: a name can hold the commas and slashes genres split on.

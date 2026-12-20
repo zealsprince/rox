@@ -4222,7 +4222,9 @@ fn scanned(path: &Path, tag: crate::text_tags::TextTag) -> String {
     if path.extension().is_some_and(|ext| ext == "m4a") {
         let ilst = parse_mp4(path).unwrap().ilst().cloned().unwrap_or_default();
         let raw = crate::text_tags::raw_ilst(&ilst);
-        let generic: Tag = ilst.into();
+        let lists = mp4_lists(&ilst);
+        let mut generic: Tag = ilst.into();
+        restore_lists(&mut generic, &lists);
         return crate::text_tags::read(Some(&generic), &raw)
             .get(tag)
             .to_string();
@@ -4404,5 +4406,328 @@ fn a_tag_the_library_does_not_show_is_refused() {
     assert_eq!(
         err.refusal(),
         Some(&Refusal::TextTag(crate::text_tags::TextTag::Asin))
+    );
+}
+
+const TWO_NAMES: &str = "Ida Berg; Ola Lund";
+
+/// Composer, a list held at a plain key, the arranger's own home in each format, and a work
+/// title, which is no list.
+fn names_changes() -> Vec<Change> {
+    use crate::text_tags::TextTag;
+
+    vec![
+        set(Field::Composer, TWO_NAMES),
+        set(Field::Text(TextTag::Conductor), TWO_NAMES),
+        set(Field::Text(TextTag::Label), TWO_NAMES),
+        set(Field::Text(TextTag::Arranger), TWO_NAMES),
+        set(Field::Text(TextTag::Work), "Suite; Part 2"),
+    ]
+}
+
+fn composer_scanned(path: &Path) -> String {
+    if path.extension().is_some_and(|ext| ext == "m4a") {
+        let ilst = parse_mp4(path).unwrap().ilst().cloned().unwrap();
+        let lists = mp4_lists(&ilst);
+        let mut generic: Tag = ilst.into();
+        restore_lists(&mut generic, &lists);
+        return crate::text_tags::join(generic.get_strings(ItemKey::Composer));
+    }
+
+    crate::scanner::read_one(path).unwrap().composer
+}
+
+#[test]
+fn a_list_of_names_reads_back_joined_in_every_format() {
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "name-lists");
+
+    for (format, path) in each_format(&dir) {
+        commit(&path, &names_changes()).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+
+        assert_eq!(composer_scanned(&path), TWO_NAMES, "{format} composer");
+        for tag in [TextTag::Conductor, TextTag::Label, TextTag::Arranger] {
+            assert_eq!(scanned(&path, tag), TWO_NAMES, "{format} {tag:?}");
+        }
+        assert_eq!(scanned(&path, TextTag::Work), "Suite; Part 2", "{format}");
+
+        let rows = read(&path).unwrap();
+        assert_eq!(
+            value_of(&rows, &Field::Composer).as_deref(),
+            Some(TWO_NAMES),
+            "{format}: the editor shows one composer row"
+        );
+    }
+}
+
+#[test]
+fn vorbis_comments_take_one_comment_per_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "vorbis-names");
+
+    let flac = flac_file(&dir, "track.flac");
+    commit(&flac, &names_changes()).unwrap();
+    let opus = opus_file(&dir, "track.opus");
+    commit(&opus, &names_changes()).unwrap();
+
+    for (format, comments) in [("flac", raw_flac(&flac).1), ("opus", raw_comments(&opus).1)] {
+        for key in ["COMPOSER", "CONDUCTOR", "LABEL", "ARRANGER"] {
+            let values: Vec<&str> = comments
+                .iter()
+                .filter_map(|c| c.strip_prefix(key)?.strip_prefix('='))
+                .collect();
+            assert_eq!(values, ["Ida Berg", "Ola Lund"], "{format} {key}");
+        }
+
+        assert!(
+            comments.contains(&"WORK=Suite; Part 2".to_string()),
+            "{format}: {comments:?}"
+        );
+    }
+}
+
+#[test]
+fn id3_takes_a_nul_separated_frame_and_a_role_pair_per_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "id3-names");
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, &names_changes()).unwrap();
+
+    let tag = parse_mpeg(&mp3).unwrap().id3v2().cloned().unwrap();
+    let text = |id: &str| -> Vec<String> {
+        (&tag)
+            .into_iter()
+            .filter_map(|frame| match frame {
+                Frame::Text(text) if text.id().as_str() == id => Some(text.value.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    for id in ["TCOM", "TPE3", "TPUB"] {
+        assert_eq!(
+            text(id),
+            ["Ida Berg\0Ola Lund"],
+            "{id}: one frame, a value per name"
+        );
+    }
+
+    let arrangers: Vec<String> = (&tag)
+        .into_iter()
+        .filter_map(|frame| match frame {
+            Frame::KeyValue(list) => Some(list.key_value_pairs.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|(role, _)| role == "arranger")
+        .map(|(_, name)| name.into_owned())
+        .collect();
+    assert_eq!(arrangers, ["Ida Berg", "Ola Lund"]);
+
+    let work = (&tag).into_iter().find_map(|frame| match frame {
+        Frame::UserText(text) if text.description == "WORK" => Some(text.content.to_string()),
+        _ => None,
+    });
+    assert_eq!(work.as_deref(), Some("Suite; Part 2"));
+}
+
+#[test]
+fn an_id3v23_file_comes_back_as_id3v24_with_the_list_in_one_frame() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "id3v23-names");
+    let mp3 = mp3_file(&dir, "track.mp3");
+    {
+        let mut source = crate::tag_source::open(&mp3).unwrap();
+        let mut mpeg = MpegFile::read_from(&mut source, parse_opts()).unwrap();
+        let mut tag = mpeg.id3v2().cloned().unwrap_or_default();
+        tag.set_title("Old".into());
+        mpeg.set_id3v2(tag);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&mp3)
+            .unwrap();
+        mpeg.save_to(&mut file, WriteOptions::default().use_id3v23(true))
+            .unwrap();
+    }
+    assert_eq!(plain_frames(&mp3).0, 3);
+
+    commit(
+        &mp3,
+        &[set(
+            Field::Text(crate::text_tags::TextTag::Conductor),
+            TWO_NAMES,
+        )],
+    )
+    .unwrap();
+
+    let (version, frames) = plain_frames(&mp3);
+    assert_eq!(version, 4);
+    let conductor = frames.iter().find(|f| f.id() == "TPE3").unwrap();
+    assert!(
+        conductor.body.ends_with(b"Ida Berg\0Ola Lund"),
+        "{:?}",
+        conductor.body
+    );
+}
+
+#[test]
+fn m4a_takes_one_atom_with_a_data_child_per_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "m4a-names");
+    let path = m4a_file(&dir, "track.m4a");
+    commit(&path, &names_changes()).unwrap();
+
+    let composer = ilst_children_named(&path, b"\xa9wrt");
+    assert_eq!(composer.len(), 1);
+    assert_eq!(data_children(&composer[0]), 2);
+
+    // The freeform homes, found by the name inside each `----` atom.
+    let freeform = |name: &[u8]| -> Vec<Vec<u8>> {
+        ilst_children_named(&path, b"----")
+            .into_iter()
+            .filter(|raw| raw.windows(name.len()).any(|w| w == name))
+            .collect()
+    };
+    for name in [&b"CONDUCTOR"[..], b"LABEL", b"Arranger"] {
+        let atoms = freeform(name);
+        assert_eq!(atoms.len(), 1, "{}", String::from_utf8_lossy(name));
+        assert_eq!(
+            data_children(&atoms[0]),
+            2,
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+
+    let work = ilst_children_named(&path, b"\xa9wrk");
+    assert_eq!(work.len(), 1);
+    assert_eq!(data_children(&work[0]), 1, "a work title is no list");
+}
+
+#[test]
+fn one_name_writes_one_value() {
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "one-name");
+    let changes = [
+        set(Field::Composer, "Ida Berg"),
+        set(Field::Text(TextTag::Conductor), "Ida Berg"),
+    ];
+
+    let flac = flac_file(&dir, "track.flac");
+    commit(&flac, &changes).unwrap();
+    let comments = raw_flac(&flac).1;
+    for key in ["COMPOSER", "CONDUCTOR"] {
+        let values: Vec<&String> = comments
+            .iter()
+            .filter(|c| c.starts_with(&format!("{key}=")))
+            .collect();
+        assert_eq!(values, [&format!("{key}=Ida Berg")]);
+    }
+
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, &changes).unwrap();
+    let frames = plain_frames(&mp3).1;
+    for id in ["TCOM", "TPE3"] {
+        let frame = frames.iter().find(|f| f.id() == id).unwrap();
+        assert!(!frame.body[1..].contains(&0), "{id}: {:?}", frame.body);
+    }
+
+    let m4a = m4a_file(&dir, "track.m4a");
+    commit(&m4a, &changes).unwrap();
+    assert_eq!(data_children(&ilst_children_named(&m4a, b"\xa9wrt")[0]), 1);
+}
+
+#[test]
+fn several_values_a_commit_leaves_alone_stay_as_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "kept-names");
+
+    let flac = flac_with(
+        &dir,
+        "track.flac",
+        b"rox",
+        &[b"TITLE=Old", b"CONDUCTOR=Ida Berg", b"CONDUCTOR=Ola Lund"],
+    );
+    commit(&flac, &[set(Field::Title, "New")]).unwrap();
+    let comments = raw_flac(&flac).1;
+    assert!(
+        comments.contains(&"CONDUCTOR=Ida Berg".to_string()),
+        "{comments:?}"
+    );
+    assert!(
+        comments.contains(&"CONDUCTOR=Ola Lund".to_string()),
+        "{comments:?}"
+    );
+
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, &[set(Field::Composer, TWO_NAMES)]).unwrap();
+    let before = plain_frames(&mp3).1;
+    let tcom = |frames: &[PlainFrame]| {
+        frames
+            .iter()
+            .find(|f| f.id() == "TCOM")
+            .unwrap()
+            .body
+            .clone()
+    };
+    commit(&mp3, &[set(Field::Title, "New")]).unwrap();
+    assert_eq!(tcom(&plain_frames(&mp3).1), tcom(&before));
+
+    let composer = m4a_atom(
+        b"\xa9wrt",
+        &[ilst_data(1, b"Ida Berg"), ilst_data(1, b"Ola Lund")].concat(),
+    );
+    let m4a = m4a_with(
+        &dir,
+        "track.m4a",
+        &[
+            m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")),
+            composer.clone(),
+        ],
+    );
+    assert_eq!(
+        value_of(&read(&m4a).unwrap(), &Field::Composer).as_deref(),
+        Some(TWO_NAMES)
+    );
+    commit(&m4a, &[set(Field::Title, "New")]).unwrap();
+    assert_eq!(ilst_children_named(&m4a, b"\xa9wrt"), [composer]);
+}
+
+#[test]
+fn mp4_lists_keep_every_name_of_a_list_atom_and_nothing_else() {
+    use lofty::mp4::AtomIdent;
+
+    let mut ilst = Ilst::new();
+    for (fourcc, value) in [
+        (*b"\xa9wrt", "Ida Berg"),
+        (*b"\xa9wrt", "Ola Lund"),
+        (*b"\xa9nam", "One"),
+        (*b"\xa9nam", "Two"),
+    ] {
+        ilst.insert(Atom::new(
+            AtomIdent::Fourcc(fourcc),
+            AtomData::UTF8(value.into()),
+        ));
+    }
+
+    let lists = mp4_lists(&ilst);
+    assert_eq!(
+        lists,
+        [(
+            ItemKey::Composer,
+            vec!["Ida Berg".to_string(), "Ola Lund".to_string()]
+        )],
+        "a title is no list"
+    );
+
+    let mut generic: Tag = ilst.into();
+    restore_lists(&mut generic, &lists);
+    assert_eq!(
+        generic.get_strings(ItemKey::Composer).collect::<Vec<_>>(),
+        ["Ida Berg", "Ola Lund"]
     );
 }

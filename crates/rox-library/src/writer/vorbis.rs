@@ -47,7 +47,7 @@ pub(super) fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     split_joined(&mut named, tag, "DISCNUMBER", ItemKey::DiscTotal);
 
     let (remainder, mut generic) = named.split_tag();
-    apply_named(&mut generic, changes);
+    apply_named(&mut generic, lofty::file::FileType::Flac, changes);
 
     // Every Vorbis home is a plain comment, the same in FLAC and Opus.
     super::text::apply_generic(&mut generic, lofty::file::FileType::Flac, changes);

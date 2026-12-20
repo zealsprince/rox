@@ -98,19 +98,45 @@ pub(super) fn atom_text(data: &AtomData) -> Option<String> {
     }
 }
 
-pub(crate) const MP4_GENRE: AtomIdent<'static> = AtomIdent::Fourcc(*b"\xa9gen");
+/// Each list atom holding more than one value, under its key: the genres and the fields
+/// `list_field` writes a value per name. lofty's split keeps only an atom's first value.
+pub(crate) fn mp4_lists(ilst: &Ilst) -> Vec<(ItemKey, Vec<String>)> {
+    let mut out = Vec::new();
+    for atom in ilst {
+        let values: Vec<String> = atom.data().filter_map(atom_text).collect();
+        if values.len() < 2 {
+            continue;
+        }
 
-/// Every genre in `©gen`, when it holds more than one.
-pub(crate) fn mp4_genres(ilst: &Ilst) -> Option<Vec<String>> {
-    let genres: Vec<String> = ilst.get(&MP4_GENRE)?.data().filter_map(atom_text).collect();
+        let raw = match atom.ident() {
+            AtomIdent::Fourcc(fourcc) => fourcc.iter().copied().map(char::from).collect(),
+            AtomIdent::Freeform { mean, name } => format!("----:{mean}:{name}"),
+        };
+        let Some(key) = ItemKey::from_key(lofty::tag::TagType::Mp4Ilst, &raw) else {
+            continue;
+        };
 
-    (genres.len() > 1).then_some(genres)
+        if key == ItemKey::Genre || super::list_key(key) {
+            out.push((key, values));
+        }
+    }
+    out
 }
 
-/// lofty's split keeps only the first value of an atom, so a second genre or cover would read as
-/// gone, and a write that owns them would drop it.
+/// Puts back every value of each list `mp4_lists` found.
+pub(crate) fn restore_lists(generic: &mut Tag, lists: &[(ItemKey, Vec<String>)]) {
+    for (key, values) in lists {
+        generic.remove_key(*key);
+        for value in values {
+            generic.push(TagItem::new(*key, ItemValue::Text(value.clone())));
+        }
+    }
+}
+
+/// lofty's split keeps only the first value of an atom, so a second genre, composer or cover
+/// would read as gone, and a write that owns them would drop it.
 pub(super) fn split_ilst(ilst: Ilst) -> (<Ilst as lofty::tag::SplitTag>::Remainder, Tag) {
-    let genres = mp4_genres(&ilst);
+    let lists = mp4_lists(&ilst);
     let covers: Vec<Picture> = ilst
         .pictures()
         .map(|pictures| pictures.cloned().collect())
@@ -118,12 +144,7 @@ pub(super) fn split_ilst(ilst: Ilst) -> (<Ilst as lofty::tag::SplitTag>::Remaind
 
     let (remainder, mut generic) = ilst.split_tag();
 
-    if let Some(genres) = genres {
-        generic.remove_key(ItemKey::Genre);
-        for genre in genres {
-            generic.push(TagItem::new(ItemKey::Genre, ItemValue::Text(genre)));
-        }
-    }
+    restore_lists(&mut generic, &lists);
 
     if covers.len() > 1 {
         while !generic.pictures().is_empty() {

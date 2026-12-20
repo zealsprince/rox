@@ -51,11 +51,11 @@ mod numbers;
 use self::numbers::{drop_cleared_totals, keep_number_text, number_form, total_row};
 
 mod mp4;
-pub(crate) use self::mp4::mp4_genres;
 use self::mp4::{
     apply_mp4_covers, apply_unknown_mp4, atom_text, ilst_addresses, ilst_ident, keep_unowned_atoms,
     mapped_key, split_ilst,
 };
+pub(crate) use self::mp4::{mp4_lists, restore_lists};
 
 mod pictures;
 pub use self::pictures::picture_kinds;
@@ -390,7 +390,7 @@ fn write_tags(
             }
             let (remainder, mut generic) = tag.split_tag();
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Id3v2, changes);
-            apply_named(&mut generic, changes);
+            apply_named(&mut generic, FileType::Mpeg, changes);
             text::apply_generic(&mut generic, FileType::Mpeg, changes);
             drop_cleared_totals(&mut generic, changes);
             apply_rating(&mut generic, changes);
@@ -469,7 +469,7 @@ fn write_tags(
             }
             let (remainder, mut generic) = split_ilst(tag);
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Mp4Ilst, changes);
-            apply_named(&mut generic, changes);
+            apply_named(&mut generic, FileType::Mp4, changes);
             text::apply_generic(&mut generic, FileType::Mp4, changes);
             // No apply_rating on MP4: lofty maps the popularimeter to the `rate` atom, which no
             // player reads as stars.
@@ -489,7 +489,58 @@ fn write_tags(
     }
 }
 
-fn apply_named(generic: &mut Tag, changes: &[Change]) {
+/// Whether a field is a list of names, written back one value per name. Text tags answer from
+/// `TextTag::is_list`.
+fn list_field(field: &Field) -> bool {
+    match field {
+        Field::Composer => true,
+        Field::Text(tag) => tag.is_list(),
+        _ => false,
+    }
+}
+
+/// Whether a lofty key is the home of a list field in some format.
+pub(crate) fn list_key(key: ItemKey) -> bool {
+    key == ItemKey::Composer
+        || crate::text_tags::TextTag::SHOWN
+            .into_iter()
+            .any(|tag| tag.is_list() && tag.keys().contains(&key))
+}
+
+/// A list field's names, or None where the value writes as the one string it is.
+pub(super) fn list_values<'a>(field: &Field, value: &'a str) -> Option<Vec<&'a str>> {
+    if !list_field(field) {
+        return None;
+    }
+
+    let parts = crate::text_tags::list_parts(value);
+    (parts.len() > 1).then_some(parts)
+}
+
+/// Puts `value` under `key`, one item per name where the field is a list. ID3 keeps a list in
+/// one frame split on NUL, which lofty builds for only some keys, so it gets the frame's text.
+pub(super) fn put_text(
+    generic: &mut Tag,
+    kind: FileType,
+    key: ItemKey,
+    field: &Field,
+    value: &str,
+) {
+    match list_values(field, value) {
+        None => drop(generic.insert_text(key, value.to_string())),
+
+        Some(parts) if kind == FileType::Mpeg => drop(generic.insert_text(key, parts.join("\0"))),
+
+        Some(parts) => {
+            generic.remove_key(key);
+            for part in parts {
+                generic.push(TagItem::new(key, ItemValue::Text(part.to_string())));
+            }
+        }
+    }
+}
+
+fn apply_named(generic: &mut Tag, kind: FileType, changes: &[Change]) {
     for change in changes {
         // Text tags go through `text::apply_generic`, which knows the format.
         if matches!(change.field, Field::Text(_)) {
@@ -516,7 +567,7 @@ fn apply_named(generic: &mut Tag, changes: &[Change]) {
             generic.remove_key(ItemKey::Lyrics);
         }
         match &change.value {
-            Some(v) => drop(generic.insert_text(key, v.clone())),
+            Some(v) => put_text(generic, kind, key, &change.field, v),
             None => generic.remove_key(key),
         }
     }
@@ -780,11 +831,26 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
         }
         if let Field::Text(tag) = change.field {
             let read_back = Some(texts.get(tag).to_string()).filter(|v| !v.is_empty());
-            let expected = text::expected(change.value.as_deref());
+            let expected = text::expected(&change.field, change.value.as_deref());
             if read_back != expected {
                 return Err(format!(
                     "verify: {:?} read back {:?}, expected {:?}",
                     change.field, read_back, expected
+                ));
+            }
+            continue;
+        }
+
+        // Several composers come back as several values, which the scanner joins.
+        if let Some(value) = change.value.as_deref()
+            && list_values(&change.field, value).is_some()
+        {
+            let read_back = crate::text_tags::join(generic.get_strings(ItemKey::Composer));
+            let expected = text::expected(&change.field, Some(value)).unwrap_or_default();
+            if read_back != expected {
+                return Err(format!(
+                    "verify: {:?} read back {read_back:?}, expected {expected:?}",
+                    change.field
                 ));
             }
             continue;

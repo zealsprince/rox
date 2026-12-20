@@ -5,15 +5,18 @@
 //!
 //! It reads only. Playing from a row is the stats window's job.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Datelike;
 use gpui::{
-    AnyElement, App, Bounds, Div, FocusHandle, FontWeight, Global, Image, KeyBinding, ObjectFit,
-    PathBuilder, Pixels, Rgba, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
-    WindowHandle, actions, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*,
-    px, relative, size, svg,
+    AnyElement, App, AsyncWindowContext, Bounds, ClipboardItem, Div, FocusHandle, FontWeight,
+    Global, Image, ImageFormat, KeyBinding, ObjectFit, PathBuilder, Pixels, Point, Rgba,
+    ScrollHandle, SharedString, Size, Subscription, WeakEntity, Window, WindowHandle, actions,
+    canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
+    svg,
 };
 use gpui_component::Root;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -24,7 +27,8 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::listens::{NamePlays, TrackPlays};
 use rox_panel_api::library_read::LibraryRead;
-use rox_panel_api::panel::{self, AppState};
+use rox_panel_api::panel::{self, AppState, Tone};
+use rox_panel_api::toast::{self, Toast};
 use rox_panel_kit::motif;
 use rox_panel_kit::plate;
 use rox_panel_kit::ui as settings_ui;
@@ -33,18 +37,39 @@ use rox_services::history::HistoryEvent;
 use rox_services::recap::{self, Recap, RecapAsk, WEEK_HOURS};
 use rox_services::thumbs::Thumb;
 
+use crate::recap_image::{self, Plan};
 use crate::stats_window::fmt_listened;
 
-actions!(recap_window, [OlderYear, NewerYear, Close]);
+actions!(
+    recap_window,
+    [OlderYear, NewerYear, Close, CopyImage, SaveImage]
+);
 
 const CONTEXT: &str = "RecapWindow";
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("left", OlderYear, Some(CONTEXT)),
         KeyBinding::new("right", NewerYear, Some(CONTEXT)),
         KeyBinding::new("escape", Close, Some(CONTEXT)),
-    ]
+        KeyBinding::new("secondary-c", CopyImage, Some(CONTEXT)),
+        KeyBinding::new("secondary-s", SaveImage, Some(CONTEXT)),
+    ];
+
+    if !cfg!(target_os = "macos") {
+        bindings.push(KeyBinding::new("ctrl-insert", CopyImage, Some(CONTEXT)));
+    }
+
+    bindings
+}
+
+/// How long one tile may take to be drawn and read back.
+const TILE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+enum Then {
+    Copy,
+    Save,
 }
 
 const DEFAULT_SIZE: (f32, f32) = (820., 900.);
@@ -136,6 +161,11 @@ pub struct RecapWindow {
     read: LibraryRead,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// The page's size as last laid out, which the image is planned from.
+    page_size: Rc<Cell<Size<Pixels>>>,
+    /// Where the page sits under the window while the image is being drawn. None the rest of
+    /// the time.
+    shot: Option<Point<Pixels>>,
     _history_changed: Subscription,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
@@ -187,6 +217,8 @@ impl RecapWindow {
             read: LibraryRead::default(),
             focus,
             scroll: ScrollHandle::new(),
+            page_size: Rc::default(),
+            shot: None,
             _history_changed,
             _library_changed,
             _thumbs_changed,
@@ -321,6 +353,77 @@ impl RecapWindow {
             .bg(palette::bg_elevated())
             .child(plate::mono_label().child(rox_i18n::t!("recap-year-label")))
             .child(picker)
+            .child(div().flex_1())
+            .child(settings_ui::small_button(
+                rox_i18n::t!("recap-copy"),
+                icons::COPY,
+                !self.can_export(),
+                cx.listener(|this, _, window, cx| this.export(Then::Copy, window, cx)),
+            ))
+            .child(settings_ui::small_button(
+                rox_i18n::t!("recap-save"),
+                icons::DOWNLOAD,
+                !self.can_export(),
+                cx.listener(|this, _, window, cx| this.export(Then::Save, window, cx)),
+            ))
+    }
+
+    fn can_export(&self) -> bool {
+        self.shot.is_none() && self.recap.is_some() && self.read.landed()
+    }
+
+    /// Draws the whole page into one image, then copies or saves it.
+    fn export(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page_size.get();
+        if !self.can_export() || page.height <= px(0.) {
+            return;
+        }
+
+        let Some(year) = self.recap.as_ref().map(|r| r.year) else {
+            return;
+        };
+        let plan = Plan::new(
+            f32::from(page.width),
+            f32::from(page.height),
+            window.scale_factor(),
+        );
+
+        self.shot = Some(point(px(0.), px(0.)));
+        window.set_scale_boost(plan.boost);
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let drawn = draw_page(&this, plan, cx).await;
+
+            let restored = this.update_in(cx, |this, window, cx| {
+                this.shot = None;
+                window.set_scale_boost(1.0);
+                cx.notify();
+            });
+            if restored.is_err() {
+                return;
+            }
+
+            let png = match drawn {
+                Ok(image) => {
+                    cx.background_executor()
+                        .spawn(async move { recap_image::encode_png(&image) })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+
+            this.update_in(cx, |_, window, cx| match png {
+                Ok(png) => deliver(then, year, png, window, cx),
+                Err(e) => {
+                    log::warn!("recap: image: {e}");
+                    Toast::new(Tone::Bad, rox_i18n::t!("recap-image-failed", error = e))
+                        .show(window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn page(&self, recap: &Recap, cx: &mut Context<Self>) -> Div {
@@ -501,7 +604,7 @@ impl RecapWindow {
         let side = (PAGE_W - 2. * PAGE_PAD - gap * (SLEEVE_COLS - 1) as f32) / SLEEVE_COLS as f32;
 
         let mut grid = div().flex().flex_col().gap(px(18.));
-        for (lane, chunk) in albums[..albums.len().min(SLEEVES)]
+        for (lane, chunk) in albums[..sleeve_count(albums.len())]
             .chunks(SLEEVE_COLS)
             .enumerate()
         {
@@ -599,6 +702,16 @@ fn round_time(ms: u64) -> String {
 /// the whole year. Smoothed across neighbouring hours, weeks running into each other, so a
 /// listen reads as a rise rather than a step. The curve lifts quiet hours so a year with one
 /// huge night still draws the rest.
+/// As many sleeves as fill whole rows, so the grid never ends on a ragged one. A year with
+/// fewer albums than a row shows them all.
+fn sleeve_count(albums: usize) -> usize {
+    let shown = albums.min(SLEEVES);
+    match shown < SLEEVE_COLS {
+        true => shown,
+        false => shown - shown % SLEEVE_COLS,
+    }
+}
+
 fn ridge_lines(weeks: &[[u64; WEEK_HOURS]]) -> Vec<Vec<f32>> {
     // About three hours either side, then a little of the weeks either side, so neighbouring
     // lines move together in bands the way the site's do.
@@ -999,6 +1112,10 @@ fn station_list(recap: &Recap) -> AnyElement {
 
 impl Render for RecapWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let (Some(at), Some(recap)) = (self.shot, self.recap.clone()) {
+            return self.shot_frame(at, &recap, cx);
+        }
+
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         let focus = self.focus.clone();
@@ -1007,7 +1124,20 @@ impl Render for RecapWindow {
             let body: AnyElement = match &self.recap {
                 Some(recap) if self.read.landed() => {
                     let recap = Arc::clone(recap);
-                    self.page(&recap, cx).into_any_element()
+                    let measured = self.page_size.clone();
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(self.page(&recap, cx))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| measured.set(bounds.size),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .into_any_element()
                 }
 
                 _ => div()
@@ -1034,6 +1164,12 @@ impl Render for RecapWindow {
                         rox_panel_api::windows::close(window, cx)
                     }),
                 )
+                .on_action(cx.listener(|this, _: &CopyImage, window, cx| {
+                    this.export(Then::Copy, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &SaveImage, window, cx| {
+                    this.export(Then::Save, window, cx)
+                }))
                 .bg(palette::bg_root())
                 .text_color(palette::text_bright())
                 .text_sm()
@@ -1063,6 +1199,111 @@ impl Render for RecapWindow {
                 )
                 .into_any_element()
         })
+        .into_any_element()
+    }
+}
+
+impl RecapWindow {
+    /// The page alone, filling the window from its top left corner and moved up and left by
+    /// `at`, with nothing over it. The frame drawn from this is one tile of the image.
+    fn shot_frame(&self, at: Point<Pixels>, recap: &Recap, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(palette::bg_root())
+            .text_color(palette::text_bright())
+            .text_sm()
+            .child(
+                div()
+                    .absolute()
+                    .left(-at.x)
+                    .top(-at.y)
+                    .child(self.page(recap, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// Moves the page under the window tile by tile, reading each frame back into the image.
+async fn draw_page(
+    this: &WeakEntity<RecapWindow>,
+    plan: Plan,
+    cx: &mut AsyncWindowContext,
+) -> Result<image::RgbaImage, String> {
+    let view = this
+        .update_in(cx, |_, window, _| window.viewport_size())
+        .map_err(|e| e.to_string())?;
+    let tiles = plan.tiles((f32::from(view.width), f32::from(view.height)));
+    let (width, height) = plan.size();
+    let mut image = image::RgbaImage::new(width, height);
+
+    for tile in tiles {
+        let asked = this
+            .update_in(cx, |this, window, cx| {
+                this.shot = Some(point(px(tile.0), px(tile.1)));
+                cx.notify();
+                window.request_frame_capture()
+            })
+            .map_err(|e| e.to_string())?;
+        if !asked {
+            return Err("this platform can't read a window back".into());
+        }
+
+        let frame = next_frame(this, cx).await?;
+        recap_image::stitch(&mut image, &frame, plan.at(tile));
+    }
+
+    Ok(image)
+}
+
+async fn next_frame(
+    this: &WeakEntity<RecapWindow>,
+    cx: &mut AsyncWindowContext,
+) -> Result<gpui::FrameCapture, String> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < TILE_WAIT {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+
+        let taken = this
+            .update_in(cx, |_, window, _| window.take_frame_capture())
+            .map_err(|e| e.to_string())?;
+        if let Some(frame) = taken {
+            return Ok(frame);
+        }
+    }
+
+    Err("the window drew no frame to read back".into())
+}
+
+fn deliver(then: Then, year: i32, png: Vec<u8>, window: &mut Window, cx: &mut App) {
+    match then {
+        Then::Copy => {
+            let image = Image::from_bytes(ImageFormat::Png, png);
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            toast::copied().show(window, cx);
+        }
+
+        Then::Save => {
+            let folder = dirs::picture_dir()
+                .or_else(dirs::home_dir)
+                .unwrap_or_default();
+            let name = recap_image::file_name(year);
+            let rx =
+                rox_core::desktop::prompt_for_new_path(cx, "recap: save", &folder, Some(&name));
+
+            cx.spawn(async move |_| {
+                let Ok(Ok(Some(path))) = rx.await else {
+                    return;
+                };
+                if let Err(e) = std::fs::write(&path, &png) {
+                    log::warn!("recap: saving to {}: {e}", path.display());
+                }
+            })
+            .detach();
+        }
     }
 }
 
@@ -1092,6 +1333,16 @@ mod tests {
             lines[1][80] > 0.,
             "a week takes a little of the weeks beside it"
         );
+    }
+
+    #[test]
+    fn sleeves_end_on_a_full_row() {
+        assert_eq!(sleeve_count(3), 3);
+        assert_eq!(sleeve_count(5), 5);
+        assert_eq!(sleeve_count(6), 5);
+        assert_eq!(sleeve_count(9), 5);
+        assert_eq!(sleeve_count(10), 10);
+        assert_eq!(sleeve_count(14), 10);
     }
 
     #[test]

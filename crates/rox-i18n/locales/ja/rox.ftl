@@ -2644,9 +2644,11 @@ recap-card-measured = 計測と推定
 recap-card-month = いちばん聴いた月
 recap-card-new = はじめて聴いたもの
 recap-card-weekday = いちばん聴いた曜日
+recap-copy = 画像をコピー
 recap-empty = まだ何も聴いていません
 recap-estimated = 曲の長さで計算: { $time }
 recap-headline = { $year }年に聴いた時間は { $time }
+recap-image-failed = 画像を作成できませんでした: { $error }
 recap-measured = 再生中に計測: { $time }
 recap-new-artists = { $count ->
    *[other] { $count } 組の新しいアーティスト
@@ -2656,6 +2658,7 @@ recap-new-songs = { $count ->
 }
 recap-open = 年間の振り返り
 recap-ridges = 1本の線が1週間 (月曜から日曜)、聴いた時間だけ高くなります
+recap-save = 画像を保存
 recap-window-title = rox - 年間の振り返り
 recap-year-label = 年
 stats-range-calendar = 暦年

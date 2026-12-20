@@ -379,11 +379,20 @@ pub fn rollup(
     let (column, sub) = listens::rollup_columns(by);
     let clip = listens::rollup_clip(by, limit, fold);
 
+    // A station files its own name as the album, and its time has a list of its own.
+    let stations = match by {
+        Rollup::Album => format!(
+            "AND COALESCE(t.source, l.source) <> '{}'",
+            crate::stations::SOURCE
+        ),
+        _ => String::new(),
+    };
+
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, SUM(l.ms) AS spent,
                 COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(l.path)) AS art
          FROM ({SPENT}) l LEFT JOIN tracks t ON t.id = l.track_id
-         WHERE name <> ''
+         WHERE name <> '' {stations}
          GROUP BY name
          HAVING spent > 0
          ORDER BY spent DESC, name LIMIT ?5"
@@ -625,6 +634,48 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    #[test]
+    fn a_station_stays_out_of_the_albums_and_keeps_its_own_list() {
+        let conn = library();
+        let album = track(&conn, "local", "/m/a.flac", 180_000);
+        let station = track(&conn, crate::stations::SOURCE, "https://host/jazz", 0);
+        conn.execute(
+            "UPDATE tracks SET title = 'Jazz FM', album = 'Jazz FM', remote_live = 1 WHERE id = ?1",
+            [station],
+        )
+        .unwrap();
+
+        add(&conn, &spent(album, HOUR, 60_000)).unwrap();
+        add(
+            &conn,
+            &Spent {
+                album: "Jazz FM".into(),
+                path: "https://host/jazz".into(),
+                ..spent(station, HOUR + HOUR_SECS, 600_000)
+            },
+        )
+        .unwrap();
+
+        let albums = rollup(&conn, Rollup::Album, 0, i64::MAX, 10, false).unwrap();
+        assert_eq!(
+            albums
+                .iter()
+                .map(|r| (r.name.as_str(), r.plays))
+                .collect::<Vec<_>>(),
+            [("B", 60_000)]
+        );
+
+        let stations = stations(&conn, 0, i64::MAX, 10, 0).unwrap();
+        assert_eq!(stations[0].name, "Jazz FM");
+        assert_eq!(stations[0].ms, 600_000);
+
+        let artists = rollup(&conn, Rollup::Artist, 0, i64::MAX, 10, false).unwrap();
+        assert_eq!(
+            artists[0].plays, 660_000,
+            "only the albums leave the station out"
+        );
     }
 
     #[test]

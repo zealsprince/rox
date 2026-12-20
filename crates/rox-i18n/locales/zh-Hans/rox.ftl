@@ -2644,9 +2644,11 @@ recap-card-measured = 实测与估算
 recap-card-month = 听得最多的月份
 recap-card-new = 首次听到
 recap-card-weekday = 听得最多的星期
+recap-copy = 复制图片
 recap-empty = 还没有听过任何内容
 recap-estimated = 按曲目时长计算 { $time }
 recap-headline = { $year } 年你听了 { $time }
+recap-image-failed = 无法生成图片：{ $error }
 recap-measured = 播放时实测 { $time }
 recap-new-artists = { $count ->
    *[other] { $count } 位新艺人
@@ -2656,6 +2658,7 @@ recap-new-songs = { $count ->
 }
 recap-open = 年度回顾
 recap-ridges = 每条线代表一周, 从周一到周日, 随收听时长升高
+recap-save = 保存图片
 recap-window-title = rox - 年度回顾
 recap-year-label = 年份
 stats-range-calendar = 自然年

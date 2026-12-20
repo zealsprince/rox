@@ -2790,9 +2790,11 @@ recap-card-measured = Measured and Estimated
 recap-card-month = Busiest Month
 recap-card-new = Heard for the First Time
 recap-card-weekday = Busiest Weekday
+recap-copy = Copy Image
 recap-empty = Nothing has been heard yet
 recap-estimated = { $time } counted at each track's length
 recap-headline = In { $year } you listened for { $time }
+recap-image-failed = Couldn't make the image: { $error }
 recap-measured = { $time } timed as it played
 recap-new-artists = { $count ->
     [one] { $count } new artist
@@ -2804,6 +2806,7 @@ recap-new-songs = { $count ->
 }
 recap-open = Year in Review
 recap-ridges = One line per week, Monday to Sunday, rising with the hours you listened
+recap-save = Save Image
 recap-window-title = rox - Year in Review
 recap-year-label = Year
 stats-range-calendar = Calendar Year

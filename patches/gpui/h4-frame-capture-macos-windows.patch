@@ -1,0 +1,156 @@
+Frame capture on macOS and Windows: `Window::request_frame_capture`
+answers true there and the next frame drawn is read back.
+
+On macOS under macos-blade the window forwards to the blade renderer,
+which already reads a frame back the way it does on Linux.
+
+On Windows the Direct3D 11 renderer copies the finished frame, after any
+post pass, into a staging texture, maps it and hands it over as opaque
+RGBA. `Map` waits for the copy, so a captured frame is held up by that
+long. The swapchain is premultiplied or ignores alpha, so the colours go
+through as they are and alpha is set to opaque, as blade does.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/mac/window.rs
++++ b/src/platform/mac/window.rs
+@@ -1687,6 +1687,19 @@
+         self.0.lock().renderer.release_user_texture(id);
+     }
+ 
++    // rox patch: blade is the mac renderer here, and it reads frames back
++    // the way it does on Linux.
++    #[cfg(feature = "macos-blade")]
++    fn request_capture(&self) -> bool {
++        self.0.lock().renderer.request_capture();
++        true
++    }
++
++    #[cfg(feature = "macos-blade")]
++    fn take_capture(&self) -> Option<crate::FrameCapture> {
++        self.0.lock().renderer.take_capture()
++    }
++
+     // rox patch: the display link runs only while the window is visible, so
+     // a timer on the main run loop asks for the frames of one that isn't. A
+     // visible window keeps its display link's clock.
+--- a/src/platform/windows/directx_renderer.rs
++++ b/src/platform/windows/directx_renderer.rs
+@@ -61,6 +61,10 @@
+     export_on: bool,
+     export: Option<ExportTexture>,
+     export_generation: u64,
++    // rox patch: a capture asked for and not yet drawn, and the last one
++    // read, waiting to be taken.
++    capture_requested: bool,
++    captured: Option<crate::FrameCapture>,
+ }
+ 
+ // rox patch: the frame export's texture, shared by NT handle within the app.
+@@ -205,6 +209,8 @@
+             export_on: false,
+             export: None,
+             export_generation: 0,
++            capture_requested: false,
++            captured: None,
+         })
+     }
+ 
+@@ -443,10 +449,79 @@
+         if self.export_on {
+             self.export_frame();
+         }
++        if std::mem::take(&mut self.capture_requested) {
++            self.captured = self.read_back().log_err();
++        }
+ 
+         self.present()
+     }
+ 
++    /// rox patch: the next frame drawn is read back. See `read_back`.
++    pub(crate) fn request_capture(&mut self) {
++        self.capture_requested = true;
++    }
++
++    pub(crate) fn take_capture(&mut self) -> Option<crate::FrameCapture> {
++        self.captured.take()
++    }
++
++    /// rox patch: copies the finished frame into a staging texture and reads
++    /// it out as opaque RGBA. `Map` waits for the GPU to finish the copy, so
++    /// this holds the frame up by that long, once per capture.
++    fn read_back(&self) -> Result<crate::FrameCapture> {
++        let mut desc = D3D11_TEXTURE2D_DESC::default();
++        // SAFETY: `desc` is written by the call.
++        unsafe { self.resources.render_target.GetDesc(&mut desc) };
++        desc.MipLevels = 1;
++        desc.ArraySize = 1;
++        desc.SampleDesc = DXGI_SAMPLE_DESC {
++            Count: 1,
++            Quality: 0,
++        };
++        desc.Usage = D3D11_USAGE_STAGING;
++        desc.BindFlags = 0;
++        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
++        desc.MiscFlags = 0;
++
++        // SAFETY: `desc` is complete and `staging` is written by the call.
++        let staging = unsafe {
++            let mut staging = None;
++            self.devices
++                .device
++                .CreateTexture2D(&desc, None, Some(&mut staging))?;
++            staging.context("no staging texture")?
++        };
++
++        let context = &self.devices.device_context;
++        let (width, height) = (desc.Width as usize, desc.Height as usize);
++        let mut rgba = Vec::with_capacity(width * height * 4);
++
++        // SAFETY: both textures are this device's, the same size and format.
++        // The mapped rows are `RowPitch` apart and each holds at least
++        // `width` BGRA pixels, and nothing reads them after `Unmap`.
++        unsafe {
++            context.CopyResource(&staging, &*self.resources.render_target);
++            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
++            context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
++
++            for row in 0..height {
++                let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
++                let pixels = std::slice::from_raw_parts(start, width * 4);
++                for pixel in pixels.chunks_exact(4) {
++                    rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
++                }
++            }
++
++            context.Unmap(&staging, 0);
++        }
++
++        Ok(crate::FrameCapture {
++            width: desc.Width,
++            height: desc.Height,
++            rgba,
++        })
++    }
++
+     /// rox patch: whether this window's frames are exported.
+     pub(crate) fn exporting(&self) -> bool {
+         self.export_on
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -1161,6 +1161,15 @@
+         self.0.state.borrow_mut().renderer.release_user_texture(id);
+     }
+ 
++    fn request_capture(&self) -> bool {
++        self.0.state.borrow_mut().renderer.request_capture();
++        true
++    }
++
++    fn take_capture(&self) -> Option<crate::FrameCapture> {
++        self.0.state.borrow_mut().renderer.take_capture()
++    }
++
+     // rox patch: a hidden window gets no WM_PAINT, so a timer asks for its
+     // frames. A shown one keeps painting on the vsync thread's clock.
+     fn set_frame_export(&self, on: bool) -> bool {

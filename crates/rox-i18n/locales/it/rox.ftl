@@ -2730,9 +2730,11 @@ recap-card-measured = Misurato e stimato
 recap-card-month = Mese più intenso
 recap-card-new = Ascoltato per la prima volta
 recap-card-weekday = Giorno della settimana più intenso
+recap-copy = Copia immagine
 recap-empty = Non è ancora stato ascoltato nulla
 recap-estimated = { $time } contato sulla durata di ogni brano
 recap-headline = Nel { $year } hai ascoltato { $time }
+recap-image-failed = Impossibile creare l'immagine: { $error }
 recap-measured = { $time } misurato durante la riproduzione
 recap-new-artists = { $count ->
     [one] { $count } artista nuovo
@@ -2744,6 +2746,7 @@ recap-new-songs = { $count ->
 }
 recap-open = Riepilogo dell'anno
 recap-ridges = Una linea per settimana, da lunedì a domenica, che sale con le ore ascoltate
+recap-save = Salva immagine
 recap-window-title = rox - Riepilogo dell'anno
 recap-year-label = Anno
 stats-range-calendar = Anno solare

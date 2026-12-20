@@ -2757,9 +2757,11 @@ recap-card-measured = Измерено и оценено
 recap-card-month = Самый активный месяц
 recap-card-new = Впервые услышано
 recap-card-weekday = Самый активный день недели
+recap-copy = Копировать изображение
 recap-empty = Пока ничего не прослушано
 recap-estimated = { $time } посчитано по длине трека
 recap-headline = В { $year } году музыка звучала { $time }
+recap-image-failed = Не удалось создать изображение: { $error }
 recap-measured = { $time } измерено во время воспроизведения
 recap-new-artists = { $count ->
     [one] { $count } новый исполнитель
@@ -2775,6 +2777,7 @@ recap-new-songs = { $count ->
 }
 recap-open = Итоги года
 recap-ridges = Одна линия на неделю, с понедельника по воскресенье, поднимается с часами прослушивания
+recap-save = Сохранить изображение
 recap-window-title = rox - Итоги года
 recap-year-label = Год
 stats-range-calendar = Календарный год

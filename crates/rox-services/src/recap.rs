@@ -14,9 +14,6 @@ use rox_library::listen_time::{self, FirstHeard, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_library::rusqlite::{self, Connection};
 
-/// More stations than anyone keeps, so every one is read.
-const STATIONS_ALL: usize = 10_000;
-
 /// Hours in a week, Monday midnight first.
 pub const WEEK_HOURS: usize = 7 * 24;
 
@@ -209,20 +206,13 @@ pub fn recap<Tz: TimeZone>(
     recap.plays = listens::count_between(conn, since, until)?;
     recap.first = listen_time::first_heard(conn, since, until, ask.names)?;
 
-    let rollup = |by, limit| listen_time::rollup(conn, by, since, until, limit, ask.fold);
-    recap.artists = rollup(Rollup::Artist, ask.names)?;
-    recap.genres = rollup(Rollup::Genre, ask.names)?;
+    let rollup = |by| listen_time::rollup(conn, by, since, until, ask.names, ask.fold);
+    recap.artists = rollup(Rollup::Artist)?;
+    recap.albums = rollup(Rollup::Album)?;
+    recap.genres = rollup(Rollup::Genre)?;
     recap.tracks = listen_time::top_tracks(conn, since, until, ask.names)?;
     recap.playlists = listen_time::playlists(conn, since, until, ask.names)?;
-
-    // A station files its name as the album, and it has a list of its own here.
-    let stations = listen_time::stations(conn, since, until, STATIONS_ALL, ask.songs)?;
-    let mut albums = rollup(Rollup::Album, ask.names + stations.len())?;
-    albums.retain(|album| !stations.iter().any(|station| station.name == album.name));
-    albums.truncate(ask.names);
-
-    recap.albums = albums;
-    recap.stations = stations.into_iter().take(ask.names).collect();
+    recap.stations = listen_time::stations(conn, since, until, ask.names, ask.songs)?;
 
     Ok(Some(recap))
 }

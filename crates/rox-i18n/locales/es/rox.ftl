@@ -2751,6 +2751,32 @@ stats-tooltip-listens = Escuchas
 stats-unknown-row = No está en tu biblioteca; reprodúcela desde el panel Historial
 stats-window-title = rox - Estadísticas
 
+## El resumen del año: un año natural de escucha en una página
+
+recap-card-day = Día más largo
+recap-card-hour = Hora con más escucha
+recap-card-measured = Medido y estimado
+recap-card-month = Mes con más escucha
+recap-card-new = Escuchado por primera vez
+recap-card-weekday = Día de la semana con más escucha
+recap-empty = Todavía no se ha escuchado nada
+recap-estimated = { $time } contado con la duración de cada pista
+recap-headline = En { $year } escuchaste { $time }
+recap-measured = { $time } medido al reproducirse
+recap-new-artists = { $count ->
+    [one] { $count } artista nuevo
+   *[other] { $count } artistas nuevos
+}
+recap-new-songs = { $count ->
+    [one] { $count } canción nueva
+   *[other] { $count } canciones nuevas
+}
+recap-open = Resumen del año
+recap-ridges = Una línea por semana, de lunes a domingo, que sube con las horas escuchadas
+recap-window-title = rox - Resumen del año
+recap-year-label = Año
+stats-range-calendar = Año natural
+
 ## Panel de saludo y tarjetas del widget de estadísticas
 
 greeting-afternoon = Buenas tardes

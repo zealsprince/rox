@@ -247,6 +247,125 @@ pub fn earliest(conn: &Connection) -> rusqlite::Result<Option<i64>> {
     )
 }
 
+/// The latest time anything was listened, measured or not. Measured time reads as its hour's
+/// start.
+pub fn latest(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MAX(at) FROM (SELECT MAX(hour) AS at FROM listen_time_hourly
+                               UNION ALL SELECT MAX(played_at) FROM listens)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// A quarter hour. Every zone's offset from UTC is a whole number of them, so a quarter falls
+/// inside one local hour wherever it's read.
+pub const QUARTER_SECS: i64 = 900;
+
+/// Time in `[since, until)` per quarter hour, as `(start, ms)` in order, empty quarters left out.
+/// Measured time sits on its hour's first quarter and derived time on the quarter its listen
+/// began in.
+pub fn quarters(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Vec<(i64, u64)>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT l.at - ((l.at % {QUARTER_SECS}) + {QUARTER_SECS}) % {QUARTER_SECS} AS q,
+                SUM(l.ms) AS spent
+         FROM ({SPENT}) l
+         GROUP BY q
+         HAVING spent > 0
+         ORDER BY q"
+    ))?;
+
+    let rows = stmt.query_map(spent_params(since, until, began(conn)?), |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
+    })?;
+    rows.collect()
+}
+
+/// The measured part of `total_between`: time rox timed as it played, leaving out what's
+/// counted at a track's length.
+pub fn measured_between(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<u64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(ms), 0) FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2",
+        [since, until],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|ms| ms.max(0) as u64)
+}
+
+/// Songs and artists first heard inside a range.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FirstHeard {
+    pub songs: u64,
+    pub artists: u64,
+    /// The newly heard artists the range spent the most time on, as `(artist, ms)`.
+    pub top_artists: Vec<(String, u64)>,
+}
+
+/// Every sighting of a song, timed or not, with its tags as heard. A listen whose track is gone
+/// still counts: it was heard then whatever became of the file.
+const SEEN: &str = "SELECT played_at AS at, title, artist FROM listens
+     UNION ALL
+     SELECT hour, title, artist FROM listen_time_hourly";
+
+/// What in `[since, until)` was heard for the first time ever. A song is its artist and title
+/// and an artist is its name, both ignoring case, so a relinked or rescanned file isn't new
+/// again. A station's untitled stretch names nothing.
+pub fn first_heard(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    limit: usize,
+) -> rusqlite::Result<FirstHeard> {
+    let songs = conn
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM (
+                 SELECT MIN(at) AS first FROM ({SEEN})
+                  WHERE title <> ''
+                  GROUP BY lower(artist), lower(title))
+              WHERE first >= ?1 AND first < ?2"
+        ))?
+        .query_row([since, until], |row| row.get::<_, i64>(0))?;
+
+    let artists = conn
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM (
+                 SELECT MIN(at) AS first FROM ({SEEN})
+                  WHERE artist <> ''
+                  GROUP BY lower(artist))
+              WHERE first >= ?1 AND first < ?2"
+        ))?
+        .query_row([since, until], |row| row.get::<_, i64>(0))?;
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "WITH new AS (
+             SELECT lower(artist) AS who FROM ({SEEN})
+              WHERE artist <> ''
+              GROUP BY who
+             HAVING MIN(at) >= ?1 AND MIN(at) < ?2)
+         SELECT MIN(l.artist), SUM(l.ms) AS spent
+           FROM ({SPENT}) l JOIN new ON new.who = lower(l.artist)
+          GROUP BY lower(l.artist)
+         HAVING spent > 0
+          ORDER BY spent DESC, MIN(l.artist) LIMIT ?5"
+    ))?;
+
+    let mut params = spent_params(since, until, began(conn)?).to_vec();
+    params.push((limit as i64).into());
+
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?.max(0) as u64,
+        ))
+    })?;
+
+    Ok(FirstHeard {
+        songs: songs.max(0) as u64,
+        artists: artists.max(0) as u64,
+        top_artists: rows.collect::<Result<_, _>>()?,
+    })
+}
+
 /// `listens::rollup` by time: names as the plays rollup reads them, each with its milliseconds
 /// in `plays`.
 pub fn rollup(
@@ -812,6 +931,107 @@ mod tests {
             [("New", 1_000), ("Theirs", 500)],
             "a range only counts its own hours, under the latest name"
         );
+    }
+
+    #[test]
+    fn quarters_place_measured_time_on_its_hour_and_a_listen_on_its_own_quarter() {
+        let conn = library();
+        let id = track(&conn, "local", "/m/a.flac", 180_000);
+        set_began(&conn, HOUR);
+
+        listen(
+            &conn,
+            id,
+            HOUR - 2 * HOUR_SECS + 1_000,
+            listens::ORIGIN_LOCAL,
+        );
+        add(&conn, &spent(id, HOUR, 42_000)).unwrap();
+        add(&conn, &spent(id, HOUR + HOUR_SECS, 8_000)).unwrap();
+
+        // 1,000 s into the hour is its second quarter.
+        assert_eq!(
+            quarters(&conn, 0, i64::MAX).unwrap(),
+            [
+                (HOUR - 2 * HOUR_SECS + QUARTER_SECS, 180_000),
+                (HOUR, 42_000),
+                (HOUR + HOUR_SECS, 8_000),
+            ]
+        );
+        assert_eq!(
+            quarters(&conn, HOUR, HOUR + HOUR_SECS).unwrap(),
+            [(HOUR, 42_000)]
+        );
+
+        assert_eq!(measured_between(&conn, 0, i64::MAX).unwrap(), 50_000);
+        assert_eq!(measured_between(&conn, 0, HOUR + 1).unwrap(), 42_000);
+        assert_eq!(
+            total_between(&conn, 0, HOUR + 1).unwrap()
+                - measured_between(&conn, 0, HOUR + 1).unwrap(),
+            180_000,
+            "what isn't measured is counted at the track's length"
+        );
+
+        assert_eq!(latest(&conn).unwrap(), Some(HOUR + HOUR_SECS));
+        assert_eq!(latest(&library()).unwrap(), None);
+    }
+
+    #[test]
+    fn first_heard_counts_what_had_never_played_before_the_range() {
+        let conn = library();
+        let old = track(&conn, "local", "/m/a.flac", 180_000);
+        let new = track(&conn, "local", "/m/b.flac", 200_000);
+        let station = track(&conn, crate::stations::SOURCE, "https://host/jazz", 0);
+        set_began(&conn, 0);
+
+        let heard = |id, hour, title: &str, artist: &str, ms| Spent {
+            title: title.into(),
+            artist: artist.into(),
+            ..spent(id, hour, ms)
+        };
+
+        // Known before the range, heard again inside it under other casing.
+        add(
+            &conn,
+            &heard(old, HOUR - HOUR_SECS, "Song", "Old Band", 1_000),
+        )
+        .unwrap();
+        add(&conn, &heard(old, HOUR, "SONG", "old band", 5_000)).unwrap();
+
+        // New inside the range: two songs by one new artist, one by a known artist.
+        add(&conn, &heard(new, HOUR, "Fresh", "New Band", 60_000)).unwrap();
+        add(
+            &conn,
+            &heard(new, HOUR + HOUR_SECS, "Fresher", "New Band", 30_000),
+        )
+        .unwrap();
+        add(&conn, &heard(old, HOUR, "Other", "Old Band", 2_000)).unwrap();
+
+        // A station's untitled stretch names nothing.
+        add(&conn, &heard(station, HOUR, "", "", 90_000)).unwrap();
+
+        // Heard first after the range.
+        add(
+            &conn,
+            &heard(new, HOUR + 5 * HOUR_SECS, "Late", "Later Band", 1_000),
+        )
+        .unwrap();
+
+        let first = first_heard(&conn, HOUR, HOUR + 2 * HOUR_SECS, 5).unwrap();
+        assert_eq!(first.songs, 3, "Fresh, Fresher and Other");
+        assert_eq!(first.artists, 1);
+        assert_eq!(first.top_artists, [("New Band".to_string(), 90_000)]);
+
+        // An imported listen before the range makes the artist known.
+        conn.execute(
+            "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path, origin)
+             VALUES (0, ?1, 'Fresh', 'NEW BAND', '', '', '', 'lastfm')",
+            [HOUR - 10],
+        )
+        .unwrap();
+
+        let first = first_heard(&conn, HOUR, HOUR + 2 * HOUR_SECS, 5).unwrap();
+        assert_eq!((first.songs, first.artists), (2, 0));
+        assert!(first.top_artists.is_empty());
     }
 
     #[test]

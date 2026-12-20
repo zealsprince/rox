@@ -9,7 +9,7 @@ use gpui::{
     linear_color_stop, linear_gradient, prelude::*, px, relative, size, svg,
 };
 use gpui_component::Root;
-use gpui_component::menu::{ContextMenuExt, PopupMenu};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
@@ -32,6 +32,7 @@ use rox_services::catalog::{
     Library, LibraryEvent, ListenAsk, ListenStats, LocalCopy, Measure, listen_stats,
 };
 use rox_services::history::HistoryEvent;
+use rox_services::recap;
 use rox_services::thumbs::Thumb;
 use rox_services::{plugins, unknown_resolver};
 
@@ -57,6 +58,8 @@ const CARD_GROUP: &str = "stats-card";
 
 const PLAY_SLOT_W: f32 = 28.;
 
+const YEAR_PICKER_W: f32 = 132.;
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum StatsRange {
     #[default]
@@ -68,6 +71,8 @@ enum StatsRange {
         since: i64,
         until: i64,
     },
+    /// A calendar year on the local clock.
+    Calendar(i32),
 }
 
 impl StatsRange {
@@ -78,27 +83,37 @@ impl StatsRange {
             StatsRange::Month => now - 30 * DAY,
             StatsRange::Week => now - 7 * DAY,
             StatsRange::Span { since, .. } => since,
+            StatsRange::Calendar(year) => calendar(year, &chrono::Local).0,
         }
     }
 
     fn until(self) -> i64 {
         match self {
             StatsRange::Span { until, .. } => until,
+            StatsRange::Calendar(year) => calendar(year, &chrono::Local).1,
             _ => i64::MAX,
         }
     }
 
-    fn key(self) -> Option<&'static str> {
+    fn key(self) -> Option<String> {
         match self {
-            StatsRange::All => Some("all"),
-            StatsRange::Year => Some("year"),
-            StatsRange::Month => Some("month"),
-            StatsRange::Week => Some("week"),
+            StatsRange::All => Some("all".into()),
+            StatsRange::Year => Some("year".into()),
+            StatsRange::Month => Some("month".into()),
+            StatsRange::Week => Some("week".into()),
             StatsRange::Span { .. } => None,
+            StatsRange::Calendar(year) => Some(format!("{CALENDAR_KEY}{year}")),
         }
     }
 
     fn from_key(key: &str) -> StatsRange {
+        if let Some(year) = key
+            .strip_prefix(CALENDAR_KEY)
+            .and_then(|year| year.parse().ok())
+        {
+            return StatsRange::Calendar(year);
+        }
+
         match key {
             "year" => StatsRange::Year,
             "month" => StatsRange::Month,
@@ -136,6 +151,11 @@ impl StatsRange {
 
                 Chart { edges, bucket }
             }
+
+            StatsRange::Calendar(year) => {
+                let (since, until) = calendar(year, tz);
+                local_bars(since, now.min(until - 1), TimeDelta::days(7), tz)
+            }
         }
     }
 
@@ -145,7 +165,7 @@ impl StatsRange {
             StatsRange::Year => Some(rox_i18n::t_static("stats-range-year")),
             StatsRange::Month => Some(rox_i18n::t_static("stats-range-month")),
             StatsRange::Week => Some(rox_i18n::t_static("stats-range-week")),
-            StatsRange::Span { .. } => None,
+            StatsRange::Span { .. } | StatsRange::Calendar(_) => None,
         }
     }
 
@@ -175,6 +195,7 @@ impl StatsRange {
             StatsRange::Month => rox_i18n::t!("stats-chart-start-month"),
             StatsRange::Week => rox_i18n::t!("stats-chart-start-week"),
             StatsRange::Span { since, .. } => fmt_date(since).into(),
+            StatsRange::Calendar(_) => fmt_date(self.since(0)).into(),
         }
     }
 
@@ -184,9 +205,17 @@ impl StatsRange {
                 rox_i18n::t!("stats-chart-end-day")
             }
             StatsRange::Span { until, .. } if until <= now => fmt_date(until - 1).into(),
+            StatsRange::Calendar(_) if self.until() <= now => fmt_date(self.until() - 1).into(),
             _ => rox_i18n::t!("stats-now"),
         }
     }
+}
+
+const CALENDAR_KEY: &str = "calendar:";
+
+/// `[since, until)` of a local calendar year. A year the clock can't place is empty.
+fn calendar<Tz: TimeZone>(year: i32, tz: &Tz) -> (i64, i64) {
+    recap::year_bounds(year, tz).unwrap_or((0, 0))
 }
 
 fn measure_key(measure: Measure) -> &'static str {
@@ -281,6 +310,8 @@ struct StatsData {
 struct StatsWindow {
     state: AppState,
     range: StatsRange,
+    /// The local years with listening in them, newest first.
+    years: Vec<i32>,
     measure: Measure,
     data: StatsData,
     listened_read: LibraryRead,
@@ -335,6 +366,7 @@ impl StatsWindow {
         let mut this = StatsWindow {
             state,
             range,
+            years: Vec::new(),
             measure,
             data: StatsData::default(),
             listened_read: LibraryRead::default(),
@@ -389,9 +421,13 @@ impl StatsWindow {
                     fold,
                     measure,
                 };
-                Ok((chart, listen_stats(conn, &ask)?))
+                let years = recap::years(conn, &chrono::Local)?;
+                Ok((chart, listen_stats(conn, &ask)?, years))
             },
-            |this, (chart, stats), cx| this.land(chart, stats, cx),
+            |this, (chart, stats, years), cx| {
+                this.years = years;
+                this.land(chart, stats, cx)
+            },
         );
     }
 
@@ -438,7 +474,7 @@ impl StatsWindow {
                     .windows
                     .stats
                     .get_or_insert_with(StatsWindowState::default);
-                state.range = key.into();
+                state.range = key;
             });
         }
         self.refresh(cx);
@@ -598,6 +634,44 @@ impl StatsWindow {
                         ),
                 ),
         )
+    }
+
+    /// The calendar years with listening, as a range of their own.
+    fn year_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let picked = match self.range {
+            StatsRange::Calendar(year) => Some(year),
+            _ => None,
+        };
+        let label: SharedString = match picked {
+            Some(year) => year.to_string().into(),
+            None => rox_i18n::t!("stats-range-calendar"),
+        };
+        let years = self.years.clone();
+        let weak = cx.entity().downgrade();
+
+        settings_ui::select_field("stats-year", label, picked.is_none())
+            .w(px(YEAR_PICKER_W))
+            .ml(tokens::SPACE_SM)
+            .when(picked.is_some(), |d| {
+                d.bg(palette::alpha(palette::accent(), 0x33))
+            })
+            .dropdown_menu(move |mut menu, _, _| {
+                for &year in &years {
+                    let weak = weak.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(year.to_string())
+                            .checked(picked == Some(year))
+                            .on_click(move |_, _, cx| {
+                                weak.update(cx, |this, cx| {
+                                    this.set_range(StatsRange::Calendar(year), cx)
+                                })
+                                .ok();
+                            }),
+                    );
+                }
+
+                menu
+            })
     }
 
     fn pick_bar(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1325,7 +1399,7 @@ fn heap_size(bytes: usize) -> String {
 
 /// Time listened as a person says it: minutes under an hour, hours and minutes past one. The
 /// words are `fmt_span`'s, which would go on to days and weeks.
-fn fmt_listened(ms: u64) -> String {
+pub(crate) fn fmt_listened(ms: u64) -> String {
     let minutes = ms / 60_000;
     let (hours, rest) = (minutes / 60, minutes % 60);
     let unit = |key: &str, count: u64| rox_i18n::t!(key, count = count).to_string();
@@ -1759,23 +1833,52 @@ fn play_button(
 }
 
 fn clear_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
-    let mut button = settings_ui::icon_button(
+    bar_button(
+        "stats-clear-history",
         icons::BROOM,
+        rox_i18n::t!("listens-clear-button"),
         inert,
         cx.listener(|this: &mut StatsWindow, _, _, cx| {
             this.clearing = true;
             cx.notify();
         }),
     )
-    .filled()
-    .flex()
-    .items_center()
-    .justify_center()
-    .px(tokens::SPACE_SM);
+}
+
+/// Opens the year in review on the calendar year the window shows, or the latest one.
+fn recap_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
+    bar_button(
+        "stats-open-recap",
+        icons::CALENDAR,
+        rox_i18n::t!("recap-open"),
+        inert,
+        cx.listener(|this: &mut StatsWindow, _, _, cx| {
+            let year = match this.range {
+                StatsRange::Calendar(year) => Some(year),
+                _ => None,
+            };
+            crate::recap_window::open(this.state.clone(), year, cx);
+        }),
+    )
+}
+
+/// An icon button at the end of the range bar, as tall as the bar's controls.
+fn bar_button(
+    id: &'static str,
+    icon: &'static str,
+    label: SharedString,
+    inert: bool,
+    on_click: impl Fn(&settings_ui::Press, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let mut button = settings_ui::icon_button(icon, inert, on_click)
+        .filled()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(tokens::SPACE_SM);
     button.style().align_self = Some(gpui::AlignSelf::Stretch);
-    let label = rox_i18n::t!("listens-clear-button");
     let mut lane = div()
-        .id("stats-clear-history")
+        .id(id)
         .flex()
         .flex_none()
         .pl(tokens::SPACE_SM)
@@ -1849,6 +1952,8 @@ impl Render for StatsWindow {
                     .flex_1()
                     .min_w_0(),
                 )
+                .child(self.year_picker(cx))
+                .child(recap_button(self.years.is_empty(), cx))
                 .child(clear_button(self.data.total == 0, cx));
             let page = div().flex().flex_col().gap(SECTION_GAP);
             let page = if !self.listened_read.landed() {

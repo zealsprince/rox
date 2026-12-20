@@ -2700,6 +2700,32 @@ stats-tooltip-listens = Hörvorgänge
 stats-unknown-row = Nicht in deiner Bibliothek; spiele es im Verlauf-Panel ab
 stats-window-title = rox - Statistik
 
+## Der Jahresrückblick: ein Kalenderjahr Hören auf einer Seite
+
+recap-card-day = Längster Tag
+recap-card-hour = Stärkste Stunde
+recap-card-measured = Gemessen und geschätzt
+recap-card-month = Stärkster Monat
+recap-card-new = Zum ersten Mal gehört
+recap-card-weekday = Stärkster Wochentag
+recap-empty = Noch nichts gehört
+recap-estimated = { $time } mit der Länge des Titels gezählt
+recap-headline = { $year } hast du { $time } Musik gehört
+recap-measured = { $time } beim Abspielen gemessen
+recap-new-artists = { $count ->
+    [one] { $count } neuer Künstler
+   *[other] { $count } neue Künstler
+}
+recap-new-songs = { $count ->
+    [one] { $count } neuer Song
+   *[other] { $count } neue Songs
+}
+recap-open = Jahresrückblick
+recap-ridges = Eine Linie pro Woche, Montag bis Sonntag, sie steigt mit den gehörten Stunden
+recap-window-title = rox - Jahresrückblick
+recap-year-label = Jahr
+stats-range-calendar = Kalenderjahr
+
 ## Begrüßungs-Panel und die Karten des Statistik-Widgets
 
 greeting-afternoon = Guten Tag

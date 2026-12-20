@@ -32,6 +32,7 @@ mod queue_context;
 pub mod queue_undo;
 pub mod radio;
 pub mod radio_art;
+pub mod recap;
 pub mod release_facts;
 pub mod renderers;
 pub mod resume;

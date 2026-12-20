@@ -2709,6 +2709,32 @@ stats-tooltip-listens = Audições
 stats-unknown-row = Não está na sua biblioteca; toque pelo painel Histórico
 stats-window-title = rox - Estatísticas
 
+## A retrospectiva do ano: um ano civil de escuta em uma página
+
+recap-card-day = Dia mais longo
+recap-card-hour = Hora mais movimentada
+recap-card-measured = Medido e estimado
+recap-card-month = Mês mais movimentado
+recap-card-new = Ouvido pela primeira vez
+recap-card-weekday = Dia da semana mais movimentado
+recap-empty = Nada foi ouvido ainda
+recap-estimated = { $time } contado pela duração de cada faixa
+recap-headline = Em { $year } você ouviu { $time }
+recap-measured = { $time } medido durante a reprodução
+recap-new-artists = { $count ->
+    [one] { $count } artista novo
+   *[other] { $count } artistas novos
+}
+recap-new-songs = { $count ->
+    [one] { $count } música nova
+   *[other] { $count } músicas novas
+}
+recap-open = Retrospectiva do ano
+recap-ridges = Uma linha por semana, de segunda a domingo, subindo com as horas ouvidas
+recap-window-title = rox - Retrospectiva do ano
+recap-year-label = Ano
+stats-range-calendar = Ano civil
+
 ## Painel de saudação e cartões do widget de estatísticas
 
 greeting-afternoon = Boa tarde

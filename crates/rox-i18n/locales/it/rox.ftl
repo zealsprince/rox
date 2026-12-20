@@ -2720,6 +2720,32 @@ stats-tooltip-listens = Ascolti
 stats-unknown-row = Non è nella tua libreria; riproducilo dal pannello Cronologia
 stats-window-title = rox - Statistiche
 
+## Il riepilogo dell'anno: un anno solare di ascolto in una pagina
+
+recap-card-day = Giorno più lungo
+recap-card-hour = Ora più intensa
+recap-card-measured = Misurato e stimato
+recap-card-month = Mese più intenso
+recap-card-new = Ascoltato per la prima volta
+recap-card-weekday = Giorno della settimana più intenso
+recap-empty = Non è ancora stato ascoltato nulla
+recap-estimated = { $time } contato sulla durata di ogni brano
+recap-headline = Nel { $year } hai ascoltato { $time }
+recap-measured = { $time } misurato durante la riproduzione
+recap-new-artists = { $count ->
+    [one] { $count } artista nuovo
+   *[other] { $count } artisti nuovi
+}
+recap-new-songs = { $count ->
+    [one] { $count } brano nuovo
+   *[other] { $count } brani nuovi
+}
+recap-open = Riepilogo dell'anno
+recap-ridges = Una linea per settimana, da lunedì a domenica, che sale con le ore ascoltate
+recap-window-title = rox - Riepilogo dell'anno
+recap-year-label = Anno
+stats-range-calendar = Anno solare
+
 ## Pannello di benvenuto e schede del widget statistiche
 
 greeting-afternoon = Buon pomeriggio

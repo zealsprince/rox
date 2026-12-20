@@ -2780,6 +2780,32 @@ stats-tooltip-listens = Listens
 stats-unknown-row = Not in your library; play it from the History panel
 stats-window-title = rox - Stats
 
+## The year in review: a calendar year of listening on one page
+
+recap-card-day = Longest Day
+recap-card-hour = Busiest Hour
+recap-card-measured = Measured and Estimated
+recap-card-month = Busiest Month
+recap-card-new = Heard for the First Time
+recap-card-weekday = Busiest Weekday
+recap-empty = Nothing has been heard yet
+recap-estimated = { $time } counted at each track's length
+recap-headline = In { $year } you listened for { $time }
+recap-measured = { $time } timed as it played
+recap-new-artists = { $count ->
+    [one] { $count } new artist
+   *[other] { $count } new artists
+}
+recap-new-songs = { $count ->
+    [one] { $count } new song
+   *[other] { $count } new songs
+}
+recap-open = Year in Review
+recap-ridges = One line per week, Monday to Sunday, rising with the hours you listened
+recap-window-title = rox - Year in Review
+recap-year-label = Year
+stats-range-calendar = Calendar Year
+
 ## Greeting panel and the stats widget's cards
 
 greeting-afternoon = Good afternoon

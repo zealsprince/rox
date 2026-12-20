@@ -46,6 +46,7 @@ mod plugin_buttons;
 mod preset_sources;
 mod previews;
 mod quick_play;
+mod recap_window;
 mod recordings_job;
 mod replaygain_job;
 mod romanize_job;

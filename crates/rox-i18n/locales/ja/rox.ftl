@@ -2634,6 +2634,30 @@ stats-tooltip-listens = 再生数
 stats-unknown-row = ライブラリにありません。履歴パネルから再生できます
 stats-window-title = rox - 統計
 
+## 年間の振り返り: 暦年ひとつ分の再生を1ページに
+
+recap-card-day = いちばん長く聴いた日
+recap-card-hour = いちばん聴いた時間帯
+recap-card-measured = 計測と推定
+recap-card-month = いちばん聴いた月
+recap-card-new = はじめて聴いたもの
+recap-card-weekday = いちばん聴いた曜日
+recap-empty = まだ何も聴いていません
+recap-estimated = 曲の長さで計算: { $time }
+recap-headline = { $year }年に聴いた時間は { $time }
+recap-measured = 再生中に計測: { $time }
+recap-new-artists = { $count ->
+   *[other] { $count } 組の新しいアーティスト
+}
+recap-new-songs = { $count ->
+   *[other] { $count } 曲の新しい曲
+}
+recap-open = 年間の振り返り
+recap-ridges = 1本の線が1週間 (月曜から日曜)、聴いた時間だけ高くなります
+recap-window-title = rox - 年間の振り返り
+recap-year-label = 年
+stats-range-calendar = 暦年
+
 ## あいさつパネルと統計ウィジェットのカード
 
 greeting-afternoon = こんにちは

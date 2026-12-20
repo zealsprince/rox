@@ -2762,6 +2762,36 @@ stats-tooltip-listens = Прослуховування
 stats-unknown-row = Немає у вашій бібліотеці; увімкніть його з панелі «Історія»
 stats-window-title = rox - Статистика
 
+## Підсумки року: календарний рік слухання на одній сторінці
+
+recap-card-day = Найдовший день
+recap-card-hour = Найактивніша година
+recap-card-measured = Виміряно й оцінено
+recap-card-month = Найактивніший місяць
+recap-card-new = Вперше почуте
+recap-card-weekday = Найактивніший день тижня
+recap-empty = Ще нічого не прослухано
+recap-estimated = { $time } пораховано за довжиною треку
+recap-headline = У { $year } році музика звучала { $time }
+recap-measured = { $time } виміряно під час відтворення
+recap-new-artists = { $count ->
+    [one] { $count } новий виконавець
+    [few] { $count } нові виконавці
+    [many] { $count } нових виконавців
+   *[other] { $count } нового виконавця
+}
+recap-new-songs = { $count ->
+    [one] { $count } нова пісня
+    [few] { $count } нові пісні
+    [many] { $count } нових пісень
+   *[other] { $count } нової пісні
+}
+recap-open = Підсумки року
+recap-ridges = Одна лінія на тиждень, з понеділка до неділі, піднімається з годинами слухання
+recap-window-title = rox - Підсумки року
+recap-year-label = Рік
+stats-range-calendar = Календарний рік
+
 ## Панель привітання і картки віджета статистики
 
 greeting-afternoon = Доброго дня

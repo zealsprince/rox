@@ -3,9 +3,10 @@ use std::sync::{OnceLock, RwLock};
 
 use fixed_decimal::{Decimal, FloatPrecision};
 use fluent_bundle::FluentValue;
-use icu_calendar::Date;
-use icu_datetime::DateTimeFormatter;
-use icu_datetime::fieldsets::{YMD, YMDT};
+use icu_calendar::{Date, Gregorian};
+use icu_datetime::fieldsets::{E, M, T, YMD, YMDT};
+use icu_datetime::options::TimePrecision;
+use icu_datetime::{DateTimeFormatter, FixedCalendarDateTimeFormatter, NoCalendarFormatter};
 use icu_decimal::DecimalFormatter;
 use icu_locale_core::Locale;
 use icu_time::{DateTime, Time};
@@ -15,6 +16,9 @@ struct Formatters {
     number: DecimalFormatter,
     date: DateTimeFormatter<YMD>,
     datetime: DateTimeFormatter<YMDT>,
+    month: FixedCalendarDateTimeFormatter<Gregorian, M>,
+    weekday: DateTimeFormatter<E>,
+    hour: NoCalendarFormatter<T>,
 }
 
 static FORMATTERS: OnceLock<RwLock<Formatters>> = OnceLock::new();
@@ -35,6 +39,15 @@ fn build(id: &str) -> Formatters {
             .expect("date data is compiled in"),
         datetime: DateTimeFormatter::try_new((&locale).into(), YMDT::medium())
             .expect("datetime data is compiled in"),
+        month: FixedCalendarDateTimeFormatter::try_new((&locale).into(), M::long())
+            .expect("month data is compiled in"),
+        weekday: DateTimeFormatter::try_new((&locale).into(), E::long())
+            .expect("weekday data is compiled in"),
+        hour: NoCalendarFormatter::try_new(
+            (&locale).into(),
+            T::short().with_time_precision(TimePrecision::Hour),
+        )
+        .expect("time data is compiled in"),
     }
 }
 
@@ -73,6 +86,31 @@ pub fn format_date(year: i32, month: u8, day: u8) -> String {
         return format!("{year}-{month:02}-{day:02}");
     };
     with(|f| f.date.format(&date).to_string())
+}
+
+/// A month's name standing alone, `month` 1 to 12: "March".
+pub fn format_month(month: u8) -> String {
+    let Ok(date) = Date::try_new_gregorian(2001, month, 1) else {
+        return month.to_string();
+    };
+    with(|f| f.month.format(&date).to_string())
+}
+
+/// A weekday's name standing alone, `weekday` 0 for Monday to 6 for Sunday: "Thursday".
+pub fn format_weekday(weekday: u8) -> String {
+    // January 1 2001 was a Monday.
+    let Ok(date) = Date::try_new_iso(2001, 1, 1 + weekday.min(6)) else {
+        return weekday.to_string();
+    };
+    with(|f| f.weekday.format(&date).to_string())
+}
+
+/// An hour of the day on the locale's clock, `hour` 0 to 23: "9 PM" or "21".
+pub fn format_hour(hour: u8) -> String {
+    let Ok(time) = Time::try_new(hour, 0, 0, 0) else {
+        return hour.to_string();
+    };
+    with(|f| f.hour.format(&time).to_string())
 }
 
 pub fn format_datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> String {
@@ -201,5 +239,19 @@ mod tests {
         let en = format_date(2026, 8, 25);
         assert_ne!(it, en);
         assert!(en.contains("2026"));
+    }
+
+    #[test]
+    fn months_weekdays_and_hours_take_the_locales_names() {
+        crate::pin_thread_locale("en-CA");
+        assert_eq!(format_month(3), "March");
+        assert_eq!(format_weekday(0), "Monday");
+        assert_eq!(format_weekday(3), "Thursday");
+        assert!(format_hour(21).contains('9'), "{}", format_hour(21));
+
+        crate::pin_thread_locale("de");
+        assert_eq!(format_month(3), "März");
+        assert_eq!(format_weekday(6), "Sonntag");
+        assert!(format_hour(21).contains("21"), "{}", format_hour(21));
     }
 }

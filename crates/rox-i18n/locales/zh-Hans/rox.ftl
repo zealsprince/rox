@@ -2634,6 +2634,30 @@ stats-tooltip-listens = 收听
 stats-unknown-row = 不在你的资料库中；可从播放历史面板播放
 stats-window-title = rox - 统计
 
+## 年度回顾: 一个自然年的收听汇成一页
+
+recap-card-day = 听得最久的一天
+recap-card-hour = 听得最多的时段
+recap-card-measured = 实测与估算
+recap-card-month = 听得最多的月份
+recap-card-new = 首次听到
+recap-card-weekday = 听得最多的星期
+recap-empty = 还没有听过任何内容
+recap-estimated = 按曲目时长计算 { $time }
+recap-headline = { $year } 年你听了 { $time }
+recap-measured = 播放时实测 { $time }
+recap-new-artists = { $count ->
+   *[other] { $count } 位新艺人
+}
+recap-new-songs = { $count ->
+   *[other] { $count } 首新歌
+}
+recap-open = 年度回顾
+recap-ridges = 每条线代表一周, 从周一到周日, 随收听时长升高
+recap-window-title = rox - 年度回顾
+recap-year-label = 年份
+stats-range-calendar = 自然年
+
 ## 问候面板和统计小部件的卡片
 
 greeting-afternoon = 下午好

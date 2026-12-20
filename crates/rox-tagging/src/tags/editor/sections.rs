@@ -387,7 +387,9 @@ impl TagEditor {
 
     fn form_body(&self, cx: &mut Context<Self>) -> Div {
         let single = self.tracks.len() == 1;
-        let shown = form_fields(self.sort_fields);
+        let (shown, rail): (Vec<usize>, Vec<usize>) = form_fields(self.sort_fields)
+            .into_iter()
+            .partition(|&i| self.in_form(i, cx));
         let label_w = px(label_column_w(&shown));
         let rows = shown.iter().copied().map(|i| {
             let (field_def, label, per_track) = &FIELDS[i];
@@ -508,7 +510,35 @@ impl TagEditor {
                 row.into_any_element()
             }
         });
-        div().flex().flex_col().gap(px(2.)).children(rows)
+        let rows: Vec<gpui::AnyElement> = rows.collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(rows)
+            .when(!rail.is_empty(), |d| d.child(self.rail(rail, cx)))
+    }
+
+    /// One chip per shown text tag the form doesn't hold yet.
+    fn rail(&self, rail: Vec<usize>, cx: &mut Context<Self>) -> Div {
+        let chips = rail.into_iter().map(|i| {
+            settings_ui::small_button(
+                field_title(FIELDS[i].1),
+                icons::PLUS,
+                self.saving,
+                cx.listener(move |this, _, window, cx| this.add_rail_field(i, window, cx)),
+            )
+            .keyed(("tag-rail", i))
+        });
+
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(tokens::SPACE_XS)
+            .pt(tokens::SPACE_SM)
+            .children(chips)
     }
 
     fn table_body(&self) -> gpui::AnyElement {

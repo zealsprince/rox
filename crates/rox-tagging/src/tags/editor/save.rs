@@ -6,18 +6,12 @@ impl TagEditor {
             return;
         };
         let single = self.tracks.len() == 1;
-        let mut armed: Vec<(usize, String)> = Vec::new();
-        for (i, (_, _, per_track)) in FIELDS.iter().enumerate() {
-            if *per_track && !single {
-                continue;
-            }
-            let value = self.inputs[i].read(cx).value().to_string();
-
-            if value == self.filled[i].as_ref() && !self.cleared[i] {
-                continue;
-            }
-            armed.push((i, value));
-        }
+        let values: Vec<String> = self
+            .inputs
+            .iter()
+            .map(|input| input.read(cx).value().to_string())
+            .collect();
+        let armed = armed_fields(&values, &self.filled, &self.cleared, single);
         let mut edits = Vec::new();
         for (t, (track, baseline)) in self.tracks.iter().zip(baselines).enumerate() {
             let mut changes = Vec::new();

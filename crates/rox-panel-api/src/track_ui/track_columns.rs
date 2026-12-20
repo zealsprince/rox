@@ -754,18 +754,55 @@ pub fn grouped_checklist(entries: impl IntoIterator<Item = (ColumnGroup, (Div, b
             on = on as i64,
             total = lines.len() as i64
         );
-        let mut section = div().flex().flex_col().gap(tokens::SPACE_XS).child(
-            div()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(heading),
-        );
-        for (_, (line, _)) in lines {
-            section = section.child(line);
-        }
+        let lines: Vec<Div> = lines.into_iter().map(|(_, (line, _))| line).collect();
+        let section = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(heading),
+            )
+            .child(two_columns(lines));
         list = list.child(section);
     }
     list
+}
+
+/// Narrower than this, a check line's label stops fitting beside its box.
+const CHECK_COLUMN_MIN_W: f32 = 200.;
+
+/// The lines split down a first column and then a second. Where two columns of
+/// `CHECK_COLUMN_MIN_W` don't fit, the second wraps under the first, so the order reads the
+/// same in one column.
+fn two_columns(lines: Vec<Div>) -> Div {
+    let (first, second) = split_columns(lines);
+    let column = |lines: Vec<Div>| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .flex_1()
+            .min_w(px(CHECK_COLUMN_MIN_W))
+            .children(lines)
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_x(tokens::SPACE_MD)
+        .gap_y(tokens::SPACE_XS)
+        .child(column(first))
+        .when(!second.is_empty(), |d| d.child(column(second)))
+}
+
+/// The first column takes the odd one out.
+fn split_columns<T>(mut items: Vec<T>) -> (Vec<T>, Vec<T>) {
+    let second = items.split_off(items.len().div_ceil(2));
+    (items, second)
 }
 
 /// A Columns submenu that opens one submenu per group.
@@ -808,6 +845,16 @@ pub fn headings_submenu<P: HeadingHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checklist_splits_down_the_first_column_then_the_second() {
+        assert_eq!(
+            super::split_columns(vec![1, 2, 3, 4, 5]),
+            (vec![1, 2, 3], vec![4, 5])
+        );
+        assert_eq!(super::split_columns(vec![1, 2]), (vec![1], vec![2]));
+        assert_eq!(super::split_columns(vec![1]), (vec![1], vec![]));
+    }
 
     #[test]
     fn grouped_keeps_each_items_order_and_drops_empty_groups() {

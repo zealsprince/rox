@@ -111,6 +111,42 @@ fn form_fields(sort_fields: bool) -> Vec<usize> {
         .collect()
 }
 
+/// Whether a field is a shown text tag, which the form holds only once there's something in it.
+fn on_rail(i: usize) -> bool {
+    matches!(FIELDS[i].0, Field::Text(_))
+}
+
+/// A rail field is in the form when any track has a value for it, when something has filled it,
+/// or once it's been added from the rail.
+fn in_form(i: usize, filled: &[SharedString], mixed: &[bool], current: &str, added: bool) -> bool {
+    !on_rail(i)
+        || added
+        || mixed.get(i).copied().unwrap_or(false)
+        || filled.get(i).is_some_and(|value| !value.is_empty())
+        || !current.is_empty()
+}
+
+/// The fields to save: each one whose input moved off what the tracks share, or that is armed
+/// to clear. An empty field over an empty value never makes the list.
+fn armed_fields(
+    values: &[String],
+    filled: &[SharedString],
+    cleared: &[bool],
+    single: bool,
+) -> Vec<(usize, String)> {
+    FIELDS
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, per_track))| single || !per_track)
+        .filter_map(|(i, _)| {
+            let value = values.get(i)?;
+            let unchanged = value == filled.get(i).map_or("", |v| v.as_ref());
+
+            (!unchanged || cleared.get(i).copied().unwrap_or(false)).then(|| (i, value.clone()))
+        })
+        .collect()
+}
+
 fn first_form_input(sort_fields: bool, single: bool) -> usize {
     form_fields(sort_fields)
         .into_iter()
@@ -709,6 +745,8 @@ pub struct TagEditor {
     seeds: Vec<Vec<SharedString>>,
     tag_seeds: Vec<Vec<SharedString>>,
     sort_fields: bool,
+    /// Rail fields added this session, kept in the form even while empty.
+    added: HashSet<usize>,
     guess: bool,
     pattern: Entity<InputState>,
     replace: Option<ReplaceTarget>,
@@ -890,6 +928,7 @@ impl TagEditor {
             seeds: Vec::new(),
             tag_seeds: Vec::new(),
             sort_fields,
+            added: HashSet::new(),
             guess: false,
             pattern,
             replace: None,
@@ -1133,6 +1172,31 @@ impl TagEditor {
             }
         });
         cx.notify();
+    }
+
+    /// Puts a rail field in the form and the cursor in it.
+    fn add_rail_field(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || !on_rail(i) {
+            return;
+        }
+
+        self.added.insert(i);
+
+        // The chip presses on mouse down, and gpui focuses the chip itself after this returns.
+        let focus = self.inputs[i].read(cx).focus_handle(cx);
+        cx.defer_in(window, move |_, window, _| window.focus(&focus));
+        cx.notify();
+    }
+
+    fn in_form(&self, i: usize, cx: &App) -> bool {
+        let current = self.inputs[i].read(cx).value();
+        in_form(
+            i,
+            &self.filled,
+            &self.mixed,
+            &current,
+            self.added.contains(&i),
+        )
     }
 
     fn toggle_sort_fields(&mut self, cx: &mut Context<Self>) {
@@ -1723,6 +1787,7 @@ mod tests {
         shared_value, sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of,
         title_case,
     };
+    use super::{armed_fields, in_form, on_rail};
     use rox_library::writer::{Field, UnknownValue};
     use std::collections::{BTreeMap, HashSet};
 
@@ -1864,6 +1929,112 @@ mod tests {
         assert!(column_shown("tag:MOOD", &hidden, &shown));
         assert!(!column_shown("title sort", &hidden, &shown));
         assert!(!column_shown("genre", &hidden, &shown));
+    }
+
+    /// The form's fields and the rail's, for one track whose shared values are `filled`.
+    fn form_and_rail(filled: &[gpui::SharedString], added: &[usize]) -> (Vec<usize>, Vec<usize>) {
+        let mixed = vec![false; FIELDS.len()];
+        form_fields(false)
+            .into_iter()
+            .partition(|&i| in_form(i, filled, &mixed, "", added.contains(&i)))
+    }
+
+    fn text_ix(tag: rox_library::text_tags::TextTag) -> usize {
+        FIELDS
+            .iter()
+            .position(|(field, _, _)| *field == rox_library::writer::Field::Text(tag))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_track_with_none_of_the_text_tags_has_them_all_on_the_rail() {
+        use rox_library::text_tags::TextTag;
+
+        let filled = vec![gpui::SharedString::default(); FIELDS.len()];
+        let (form, rail) = form_and_rail(&filled, &[]);
+
+        let rail_tags: Vec<usize> = TextTag::SHOWN.into_iter().map(text_ix).collect();
+        assert_eq!(rail, rail_tags, "in the form's own order");
+        assert!(form.iter().all(|&i| !on_rail(i)));
+        assert!(
+            form.iter()
+                .any(|&i| FIELDS[i].0 == rox_library::writer::Field::OriginalDate),
+            "the fields from before the rail always show"
+        );
+    }
+
+    #[test]
+    fn a_track_with_some_shows_those_and_an_added_one() {
+        use rox_library::text_tags::TextTag;
+
+        let mut filled = vec![gpui::SharedString::default(); FIELDS.len()];
+        filled[text_ix(TextTag::Label)] = "Polar".into();
+        filled[text_ix(TextTag::Conductor)] = "Ola Lund".into();
+
+        let (form, rail) = form_and_rail(&filled, &[text_ix(TextTag::Work)]);
+        for tag in [TextTag::Label, TextTag::Conductor, TextTag::Work] {
+            assert!(form.contains(&text_ix(tag)), "{tag:?} is in the form");
+        }
+        assert_eq!(rail.len(), TextTag::SHOWN.len() - 3);
+    }
+
+    #[test]
+    fn a_track_with_all_of_them_has_no_rail() {
+        use rox_library::text_tags::TextTag;
+
+        let mut filled = vec![gpui::SharedString::default(); FIELDS.len()];
+        for tag in TextTag::SHOWN {
+            filled[text_ix(tag)] = "x".into();
+        }
+
+        assert!(form_and_rail(&filled, &[]).1.is_empty());
+    }
+
+    #[test]
+    fn a_mixed_or_filled_in_field_is_in_the_form() {
+        use rox_library::text_tags::TextTag;
+
+        let i = text_ix(TextTag::Media);
+        let filled = vec![gpui::SharedString::default(); FIELDS.len()];
+        let mut mixed = vec![false; FIELDS.len()];
+
+        assert!(!in_form(i, &filled, &mixed, "", false));
+        assert!(
+            in_form(i, &filled, &mixed, "CD", false),
+            "a lookup filled it"
+        );
+
+        mixed[i] = true;
+        assert!(
+            in_form(i, &filled, &mixed, "", false),
+            "one of the tracks has it"
+        );
+    }
+
+    #[test]
+    fn an_added_field_left_empty_saves_nothing_and_a_cleared_one_removes() {
+        use rox_library::text_tags::TextTag;
+
+        let mut filled = vec![gpui::SharedString::default(); FIELDS.len()];
+        let mut values = vec![String::new(); FIELDS.len()];
+        let cleared = vec![false; FIELDS.len()];
+        assert!(armed_fields(&values, &filled, &cleared, true).is_empty());
+
+        let label = text_ix(TextTag::Label);
+        filled[label] = "Polar".into();
+        assert_eq!(
+            armed_fields(&values, &filled, &cleared, true),
+            [(label, String::new())],
+            "emptying a field with a value writes the removal"
+        );
+
+        values[label] = "Polar".into();
+        let work = text_ix(TextTag::Work);
+        values[work] = "Suite".into();
+        assert_eq!(
+            armed_fields(&values, &filled, &cleared, true),
+            [(work, "Suite".to_string())]
+        );
     }
 
     #[test]

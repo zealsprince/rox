@@ -15,6 +15,7 @@ use gpui_component::{Icon, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Index, Kind, Order, Units};
 use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
+use rox_library::text_tags::{SHOWN, TextTag};
 use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::order::{Holding, OrderControl, PreviewValue};
 use serde::{Deserialize, Serialize};
@@ -50,19 +51,79 @@ pub enum ColumnKind {
     Source,
     Comment,
     Composer,
+    OriginalYear,
+    ReleaseType,
+    Label,
+    Media,
+    ReleaseCountry,
+    Work,
+    Grouping,
+    Conductor,
+    Lyricist,
+    Arranger,
+    Remixer,
+}
+
+/// The `ColumnKind`s of the shown text tags, as a pattern.
+macro_rules! text_columns {
+    () => {
+        ColumnKind::ReleaseType
+            | ColumnKind::Label
+            | ColumnKind::Media
+            | ColumnKind::ReleaseCountry
+            | ColumnKind::Work
+            | ColumnKind::Grouping
+            | ColumnKind::Conductor
+            | ColumnKind::Lyricist
+            | ColumnKind::Arranger
+            | ColumnKind::Remixer
+    };
 }
 
 impl ColumnKind {
-    pub const ALL: [ColumnKind; 8] = [
+    /// One column per tag in `TextTag::SHOWN`, in its order.
+    pub const TEXTS: [ColumnKind; SHOWN] = [
+        ColumnKind::ReleaseType,
+        ColumnKind::Label,
+        ColumnKind::Media,
+        ColumnKind::ReleaseCountry,
+        ColumnKind::Work,
+        ColumnKind::Grouping,
+        ColumnKind::Conductor,
+        ColumnKind::Lyricist,
+        ColumnKind::Arranger,
+        ColumnKind::Remixer,
+    ];
+
+    const NAMED: [ColumnKind; 9] = [
         ColumnKind::Artist,
         ColumnKind::AlbumArtist,
         ColumnKind::Album,
         ColumnKind::Genre,
         ColumnKind::Year,
+        ColumnKind::OriginalYear,
         ColumnKind::Source,
         ColumnKind::Comment,
         ColumnKind::Composer,
     ];
+
+    pub const ALL: [ColumnKind; 9 + SHOWN] = {
+        let mut all = [ColumnKind::Artist; 9 + SHOWN];
+        let mut at = 0;
+        while at < all.len() {
+            all[at] = match at < Self::NAMED.len() {
+                true => Self::NAMED[at],
+                false => Self::TEXTS[at - Self::NAMED.len()],
+            };
+            at += 1;
+        }
+        all
+    };
+
+    fn text(self) -> Option<TextTag> {
+        let at = Self::TEXTS.iter().position(|&kind| kind == self)?;
+        Some(TextTag::SHOWN[at])
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -74,6 +135,10 @@ impl ColumnKind {
             ColumnKind::Source => rox_i18n::t_static("filter-field-source"),
             ColumnKind::Comment => rox_i18n::t_static("filter-field-comment"),
             ColumnKind::Composer => rox_i18n::t_static("tags-field-composer"),
+            ColumnKind::OriginalYear => rox_i18n::t_static("head-piece-original-year"),
+            text_columns!() => self
+                .text()
+                .map_or("", |tag| rox_i18n::t_static(&tag.label_key())),
         }
     }
 
@@ -87,6 +152,11 @@ impl ColumnKind {
             ColumnKind::Source => FilterField::Source,
             ColumnKind::Comment => FilterField::Comment,
             ColumnKind::Composer => FilterField::Composer,
+            ColumnKind::OriginalYear => FilterField::OriginalYear,
+            text_columns!() => self
+                .text()
+                .and_then(FilterField::of_text)
+                .expect("each text column names a shown tag"),
         }
     }
 
@@ -100,6 +170,11 @@ impl ColumnKind {
             ColumnKind::Genre => Some((Kind::Genre, Cut::GenreTerm)),
             ColumnKind::Year => Some((Kind::Year, Cut::Year)),
             ColumnKind::Composer => Some((Kind::Composer, Cut::Composer)),
+            ColumnKind::OriginalYear => Some((Kind::OriginalYear, Cut::OriginalYear)),
+            text_columns!() => {
+                let tag = self.text()?;
+                Some((Kind::of_text(tag)?, Cut::Text(tag)))
+            }
             ColumnKind::Source | ColumnKind::Comment => None,
         }
     }
@@ -1362,7 +1437,7 @@ fn order_columns(
 
         let units = index.units(projection, cut);
         let name = |unit| match kind {
-            ColumnKind::Year => units.key(unit).to_string(),
+            ColumnKind::Year | ColumnKind::OriginalYear => units.key(unit).to_string(),
 
             _ => units.name(projection, unit).to_lowercase(),
         };
@@ -1442,8 +1517,12 @@ fn column_values(
     picks: &[String],
 ) -> (Vec<Value>, usize) {
     let out = match kind {
-        ColumnKind::Year => {
-            let counts = rows.count_with(u16::MAX as usize + 1, |i| projection.year[i] as usize);
+        ColumnKind::Year | ColumnKind::OriginalYear => {
+            let year = |i: usize| match kind {
+                ColumnKind::Year => projection.year[i] as usize,
+                _ => projection.original_or_own(i).year as usize,
+            };
+            let counts = rows.count_with(u16::MAX as usize + 1, year);
             counts
                 .into_iter()
                 .enumerate()
@@ -1487,6 +1566,21 @@ fn column_values(
             let table = &projection.composers;
             let sym_counts =
                 rows.count_with(table.strings.len(), |i| projection.composer_sym(i) as usize);
+            list_values(table, &sym_counts, picks, |s| {
+                rox_library::projection::composer_items(s)
+                    .map(str::to_string)
+                    .collect()
+            })
+        }
+
+        text_columns!() => {
+            let Some(tag) = kind.text() else {
+                return (Vec::new(), 0);
+            };
+            let table = projection.text_table(tag);
+            let sym_counts = rows.count_with(table.strings.len(), |i| {
+                projection.text_sym(tag, i) as usize
+            });
             list_values(table, &sym_counts, picks, |s| {
                 rox_library::projection::composer_items(s)
                     .map(str::to_string)
@@ -1542,7 +1636,7 @@ fn column_values(
     for pick in picks {
         if !out.iter().any(|value| &value.value == pick) {
             let label = match kind {
-                ColumnKind::Year => pick
+                ColumnKind::Year | ColumnKind::OriginalYear => pick
                     .parse::<u16>()
                     .map(year_label)
                     .unwrap_or_else(|_| SharedString::from(pick.clone())),
@@ -1643,9 +1737,11 @@ fn sym_source(projection: &Projection, kind: ColumnKind) -> (&[u32], &SymTable) 
         ColumnKind::Album => (&projection.album, &projection.albums),
         ColumnKind::Genre => (&projection.genre, &projection.genres),
         ColumnKind::Source => (&projection.source, &projection.sources),
-        ColumnKind::Year => unreachable!("years don't intern"),
+        ColumnKind::Year | ColumnKind::OriginalYear => unreachable!("years don't intern"),
         ColumnKind::Comment => unreachable!("the comment column can be absent"),
-        ColumnKind::Composer => unreachable!("the composer column can be absent"),
+        ColumnKind::Composer | text_columns!() => {
+            unreachable!("the composer and text tag columns can be absent")
+        }
     }
 }
 

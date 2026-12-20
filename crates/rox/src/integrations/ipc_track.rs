@@ -303,6 +303,7 @@ fn field_name(field: &writer::Field) -> Option<&'static str> {
         Field::AlbumSort => "album_sort",
         Field::Lyrics => "lyrics",
         Field::Rating => "rating",
+        Field::Text(tag) => tag.column(),
         Field::ReplayGain(_) | Field::Tempo | Field::Custom(_) | Field::Unknown(_) => return None,
     })
 }

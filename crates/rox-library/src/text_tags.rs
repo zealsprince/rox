@@ -36,6 +36,60 @@ pub enum TextTag {
     DiscId,
 }
 
+/// The `Kind`s of the shown text tags, as a pattern. Each enum's `TEXTS` lists the same variants in `TextTag::SHOWN`'s order.
+#[macro_export]
+macro_rules! text_kinds {
+    () => {
+        $crate::order::Kind::ReleaseType
+            | $crate::order::Kind::Label
+            | $crate::order::Kind::Media
+            | $crate::order::Kind::ReleaseCountry
+            | $crate::order::Kind::Work
+            | $crate::order::Kind::Grouping
+            | $crate::order::Kind::Conductor
+            | $crate::order::Kind::Lyricist
+            | $crate::order::Kind::Arranger
+            | $crate::order::Kind::Remixer
+    };
+}
+
+/// The `SortKey`s of the shown text tags, as a pattern. Each enum's `TEXTS` lists the same variants in `TextTag::SHOWN`'s order.
+#[macro_export]
+macro_rules! text_sort_keys {
+    () => {
+        $crate::projection::SortKey::ReleaseType
+            | $crate::projection::SortKey::Label
+            | $crate::projection::SortKey::Media
+            | $crate::projection::SortKey::ReleaseCountry
+            | $crate::projection::SortKey::Work
+            | $crate::projection::SortKey::Grouping
+            | $crate::projection::SortKey::Conductor
+            | $crate::projection::SortKey::Lyricist
+            | $crate::projection::SortKey::Arranger
+            | $crate::projection::SortKey::Remixer
+    };
+}
+
+/// The `FilterField`s of the shown text tags, as a pattern. Each enum's `TEXTS` lists the same variants in `TextTag::SHOWN`'s order.
+#[macro_export]
+macro_rules! text_filter_fields {
+    () => {
+        $crate::projection::FilterField::ReleaseType
+            | $crate::projection::FilterField::Label
+            | $crate::projection::FilterField::Media
+            | $crate::projection::FilterField::ReleaseCountry
+            | $crate::projection::FilterField::Work
+            | $crate::projection::FilterField::Grouping
+            | $crate::projection::FilterField::Conductor
+            | $crate::projection::FilterField::Lyricist
+            | $crate::projection::FilterField::Arranger
+            | $crate::projection::FilterField::Remixer
+    };
+}
+
+/// How many tags `TextTag::SHOWN` holds.
+pub const SHOWN: usize = 10;
+
 /// Keys read straight off a format's own tag, matched without regard to case.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Raw {
@@ -80,6 +134,47 @@ impl TextTag {
         Self::DiscId,
     ];
 
+    /// The tags the library shows as columns, each with a projection column of its own.
+    pub const SHOWN: [TextTag; SHOWN] = [
+        Self::ReleaseType,
+        Self::Label,
+        Self::Media,
+        Self::ReleaseCountry,
+        Self::Work,
+        Self::Grouping,
+        Self::Conductor,
+        Self::Lyricist,
+        Self::Arranger,
+        Self::Remixer,
+    ];
+
+    /// The tag's place in `SHOWN`.
+    pub fn slot(self) -> Option<usize> {
+        Self::SHOWN.iter().position(|&shown| shown == self)
+    }
+
+    /// The name a search goes by: the column name without its underscores.
+    pub fn query_name(self) -> &'static str {
+        match self {
+            Self::ReleaseType => "releasetype",
+            Self::Label => "label",
+            Self::Media => "media",
+            Self::ReleaseCountry => "releasecountry",
+            Self::Work => "work",
+            Self::Grouping => "grouping",
+            Self::Conductor => "conductor",
+            Self::Lyricist => "lyricist",
+            Self::Arranger => "arranger",
+            Self::Remixer => "remixer",
+            other => other.column(),
+        }
+    }
+
+    /// The locale key of the tag's name, shared by every place that shows it.
+    pub fn label_key(self) -> String {
+        format!("tags-field-{}", self.column().replace('_', "-"))
+    }
+
     pub fn column(self) -> &'static str {
         match self {
             Self::ReleaseType => "release_type",
@@ -108,7 +203,7 @@ impl TextTag {
     }
 
     /// The first key that holds a value wins, ahead of any raw key.
-    fn keys(self) -> &'static [ItemKey] {
+    pub(crate) fn keys(self) -> &'static [ItemKey] {
         match self {
             Self::ReleaseType => &[ItemKey::MusicBrainzReleaseType],
             Self::ReleaseStatus | Self::Asin | Self::DiscId => &[],
@@ -150,6 +245,13 @@ impl TextTag {
                 id3: &["ASIN"],
                 vorbis: &["ASIN"],
                 mp4: &["ASIN"],
+            },
+
+            // beets' atom. lofty maps no MP4 key to Arranger, and Picard writes none.
+            Self::Arranger => Raw {
+                id3: &[],
+                vorbis: &[],
+                mp4: &["Arranger"],
             },
 
             // ID3 `TSOC` and MP4 `soco` are mapped. The Vorbis key is not.
@@ -328,6 +430,39 @@ mod tests {
         columns.sort();
         columns.dedup();
         assert_eq!(columns.len(), TextTag::COUNT);
+    }
+
+    #[test]
+    fn each_enums_text_variants_match_the_shown_tags_and_their_pattern() {
+        use crate::order::Kind;
+        use crate::projection::{FilterField, SortKey};
+
+        for (at, tag) in TextTag::SHOWN.into_iter().enumerate() {
+            assert_eq!(tag.slot(), Some(at));
+
+            assert_eq!(SortKey::TEXTS[at].text(), Some(tag));
+            assert_eq!(SortKey::of_text(tag), Some(SortKey::TEXTS[at]));
+            assert!(matches!(SortKey::TEXTS[at], crate::text_sort_keys!()));
+
+            assert_eq!(Kind::TEXTS[at].text(), Some(tag));
+            assert_eq!(Kind::of_text(tag), Some(Kind::TEXTS[at]));
+            assert!(matches!(Kind::TEXTS[at], crate::text_kinds!()));
+
+            assert_eq!(FilterField::TEXTS[at].text(), Some(tag));
+            assert_eq!(FilterField::of_text(tag), Some(FilterField::TEXTS[at]));
+            assert!(matches!(
+                FilterField::TEXTS[at],
+                crate::text_filter_fields!()
+            ));
+        }
+
+        assert!(!matches!(SortKey::Composer, crate::text_sort_keys!()));
+        assert!(!matches!(Kind::Composer, crate::text_kinds!()));
+        assert!(!matches!(
+            FilterField::Composer,
+            crate::text_filter_fields!()
+        ));
+        assert_eq!(TextTag::Asin.slot(), None);
     }
 
     #[test]

@@ -78,10 +78,18 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
     match kind {
         FileType::Mpeg => {
             let tag = parse_mpeg(path)?.id3v2().cloned().unwrap_or_default();
-            named_fields(tag.clone().split_tag().1, &mut out);
+            let generic = tag.clone().split_tag().1;
+            text_fields(super::text::read_id3(&tag, &generic), &mut out);
+            named_fields(generic, &mut out);
             for frame in &tag {
                 if let Frame::UserText(f) = frame {
                     if f.description.eq_ignore_ascii_case(rating::FMPS_KEY) {
+                        continue;
+                    }
+
+                    // A text tag's TXXX is on its own row already.
+                    let mapped = ItemKey::from_key(lofty::tag::TagType::Id3v2, &f.description);
+                    if matches!(mapped.and_then(field_of), Some(Field::Text(_))) {
                         continue;
                     }
 
@@ -97,7 +105,9 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
         }
         FileType::Flac | FileType::Opus => {
             let tag = vorbis_comments(path, kind)?;
-            named_fields(tag.clone().split_tag().1, &mut out);
+            let generic = tag.clone().split_tag().1;
+            text_fields(super::text::read_vorbis(&tag, &generic), &mut out);
+            named_fields(generic, &mut out);
             for (key, value) in tag.items() {
                 if key.eq_ignore_ascii_case(rating::FMPS_KEY)
                     || key
@@ -115,13 +125,20 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
             }
         }
         FileType::Mp4 => {
-            let (remainder, generic) =
-                split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default());
+            let ilst = parse_mp4(path)?.ilst().cloned().unwrap_or_default();
+            let raw_texts = crate::text_tags::raw_ilst(&ilst);
+            let (remainder, generic) = split_ilst(ilst);
+            text_fields(crate::text_tags::read(Some(&generic), &raw_texts), &mut out);
             named_fields(generic, &mut out);
             for atom in &*remainder {
                 let key = ilst_key(atom.ident());
 
                 if is_fmps_atom(atom.ident()) || embed_tag::is_key(&key) {
+                    continue;
+                }
+
+                // A text tag's freeform atom is on its own row already.
+                if super::text::is_freeform_home(atom.ident()) {
                     continue;
                 }
                 for text in atom.data().filter_map(atom_text) {
@@ -370,8 +387,20 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
                     original.clone().unwrap_or(text.clone()),
                 ));
             }
+            // Read whole by `text_fields`, which joins a list and takes the scanner's key.
+            Some(Field::Text(_)) => {}
             Some(field) => out.push((field, text.clone())),
             None => {}
+        }
+    }
+}
+
+/// The shown text tags as the library reads them, one row each.
+fn text_fields(texts: crate::text_tags::TextTags, out: &mut Vec<(Field, String)>) {
+    for tag in crate::text_tags::TextTag::SHOWN {
+        let value = texts.get(tag);
+        if !value.is_empty() {
+            out.push((Field::Text(tag), value.to_string()));
         }
     }
 }

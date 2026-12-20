@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
@@ -16,6 +16,7 @@ use rox_panel_api::spin::Spinner;
 
 use rox_library::cue::{TrackKey, local};
 use rox_library::rating;
+use rox_library::text_tags::TextTag;
 use rox_library::writer::{self, Change, Edit, Field, UnknownValue};
 
 use crate::matching::open_or_focus;
@@ -40,7 +41,25 @@ mod save;
 mod sections;
 mod table;
 
-const FIELDS: &[(Field, &str, bool)] = &[
+/// The fields every file has a row for, then the shown text tags, which are opt-in columns.
+static FIELDS: LazyLock<Vec<(Field, &'static str, bool)>> = LazyLock::new(|| {
+    let texts = TextTag::SHOWN
+        .into_iter()
+        .zip(TEXT_LABELS.iter())
+        .map(|(tag, label)| (Field::Text(tag), *label, false));
+
+    NAMED_FIELDS.iter().cloned().chain(texts).collect()
+});
+
+/// Each shown text tag's column name with spaces, the way the other labels are spelled.
+static TEXT_LABELS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    TextTag::SHOWN
+        .iter()
+        .map(|tag| &*Box::leak(tag.column().replace('_', " ").into_boxed_str()))
+        .collect()
+});
+
+const NAMED_FIELDS: &[(Field, &str, bool)] = &[
     (Field::Title, "title", true),
     (Field::TitleSort, "title sort", true),
     (Field::Artist, "artist", false),
@@ -76,7 +95,7 @@ const OPT_IN_COLUMNS: &[&str] = &[
 ];
 
 fn opt_in_column(key: &str) -> bool {
-    key.starts_with(TAG_PREFIX) || OPT_IN_COLUMNS.contains(&key)
+    key.starts_with(TAG_PREFIX) || OPT_IN_COLUMNS.contains(&key) || TEXT_LABELS.contains(&key)
 }
 
 fn sort_field(label: &str) -> bool {
@@ -183,17 +202,21 @@ fn default_widths() -> Vec<f32> {
 
 /// Columns that came after the first saved layouts, newest first. A layout saved before one of
 /// them holds one width per column it had, in this order, so its length names its build.
-const ADDED_COLUMNS: &[&[&str]] = &[&["original date"], &["composer"], OPT_IN_COLUMNS];
+fn added_columns() -> [&'static [&'static str]; 4] {
+    [
+        &TEXT_LABELS,
+        &["original date"],
+        &["composer"],
+        OPT_IN_COLUMNS,
+    ]
+}
 
 fn placed_widths(saved: &[f32]) -> Option<Vec<f32>> {
     let defaults = default_widths();
+    let added = added_columns();
 
-    (0..=ADDED_COLUMNS.len()).find_map(|before| {
-        let missing = |key: &str| {
-            ADDED_COLUMNS[..before]
-                .iter()
-                .any(|added| added.contains(&key))
-        };
+    (0..=added.len()).find_map(|before| {
+        let missing = |key: &str| added[..before].iter().any(|added| added.contains(&key));
         if column_keys().filter(|key| !missing(key)).count() != saved.len() {
             return None;
         }
@@ -283,6 +306,20 @@ fn field_owning(key: &str) -> Option<&'static str> {
         ("partofset", "disc"),
         ("comm", "comment"),
         ("popm", "rating"),
+        ("musicbrainzalbumtype", "release type"),
+        ("tpub", "label"),
+        ("publisher", "label"),
+        ("organization", "label"),
+        ("tmed", "media"),
+        ("originalmediatype", "media"),
+        ("musicbrainzalbumreleasecountry", "release country"),
+        ("tit1", "grouping"),
+        ("grp1", "grouping"),
+        ("contentgroup", "grouping"),
+        ("tpe3", "conductor"),
+        ("text", "lyricist"),
+        ("tpe4", "remixer"),
+        ("mixartist", "remixer"),
     ];
     let letters = |s: &str| -> String {
         s.chars()
@@ -1681,9 +1718,10 @@ mod tests {
     use super::{
         ColumnKind, FIELDS, LABEL_MIN_W, LEAD, OPT_IN_COLUMNS, TagColumn, TagIntent,
         baseline_value, change_for, column_keys, column_kind, column_rank, column_shown,
-        default_widths, file_tag_key, fills_sort_field, first_form_input, fold_cell,
-        fold_tag_intents, form_fields, grid_columns, label_column_w, placed_widths, shared_value,
-        sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
+        default_widths, field_owning, file_tag_key, fills_sort_field, first_form_input, fold_cell,
+        fold_tag_intents, form_fields, grid_columns, label_column_w, opt_in_column, placed_widths,
+        shared_value, sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of,
+        title_case,
     };
     use rox_library::writer::{Field, UnknownValue};
     use std::collections::{BTreeMap, HashSet};
@@ -1813,8 +1851,8 @@ mod tests {
     #[test]
     fn sort_and_tag_columns_start_off() {
         let (hidden, shown) = (set(&[]), set(&[]));
-        for (_, label, _) in FIELDS {
-            let asked = OPT_IN_COLUMNS.contains(label);
+        for (_, label, _) in FIELDS.iter() {
+            let asked = OPT_IN_COLUMNS.contains(label) || super::TEXT_LABELS.contains(label);
             assert!(column_shown(label, &hidden, &shown) != asked, "{label}");
         }
         assert!(column_shown("file", &hidden, &shown));
@@ -1829,15 +1867,59 @@ mod tests {
     }
 
     #[test]
+    fn each_shown_text_tag_is_an_opt_in_editor_column_with_its_keys() {
+        use rox_library::text_tags::TextTag;
+
+        for tag in TextTag::SHOWN {
+            let (_, label, per_track) = FIELDS
+                .iter()
+                .find(|(field, _, _)| *field == Field::Text(tag))
+                .unwrap_or_else(|| panic!("{tag:?} has a row"));
+            assert!(!per_track);
+            assert!(opt_in_column(label), "{tag:?} shows only when asked for");
+            assert!(field_owning(label) == Some(*label));
+            assert!(tag_key_of(label).is_none(), "{label} isn't a custom tag");
+        }
+
+        assert!(field_owning("TPUB") == Some("label"));
+        assert!(field_owning("GRP1") == Some("grouping"));
+        assert!(field_owning("MusicBrainz Album Type") == Some("release type"));
+    }
+
+    #[test]
+    fn widths_from_before_the_text_tags_keep_their_slots() {
+        let defaults = default_widths();
+        let old: Vec<f32> = column_keys()
+            .filter(|key| !super::TEXT_LABELS.contains(key))
+            .enumerate()
+            .map(|(i, _)| 100. + i as f32)
+            .collect();
+
+        let placed = placed_widths(&old).expect("a layout from before the text tags");
+        let mut taken = old.iter();
+        for (i, key) in column_keys().enumerate() {
+            match super::TEXT_LABELS.contains(&key) {
+                true => assert!(placed[i] == defaults[i], "{key}"),
+                false => assert!(placed[i] == *taken.next().unwrap(), "{key}"),
+            }
+        }
+    }
+
+    #[test]
     fn widths_from_before_the_sort_columns_are_placed() {
         let defaults = default_widths();
-        let added = |key: &str| sort_field(key) || key == "composer" || key == "original date";
+        let added = |key: &str| {
+            sort_field(key)
+                || key == "composer"
+                || key == "original date"
+                || super::TEXT_LABELS.contains(&key)
+        };
         let old: Vec<f32> = column_keys()
             .filter(|key| !added(key))
             .enumerate()
             .map(|(i, _)| 100. + i as f32)
             .collect();
-        assert!(old.len() + OPT_IN_COLUMNS.len() + 2 == defaults.len());
+        assert!(old.len() + OPT_IN_COLUMNS.len() + 2 + super::TEXT_LABELS.len() == defaults.len());
 
         let placed = placed_widths(&old).expect("the old layout is one this build knows");
         assert!(placed.len() == defaults.len());
@@ -1879,8 +1961,10 @@ mod tests {
             ("original date", &["original date"][..]),
             ("composer", &["original date", "composer"][..]),
         ] {
+            // The text tags came after both, so neither build had them.
+            let missing = |key: &str| missing.contains(&key) || super::TEXT_LABELS.contains(&key);
             let old: Vec<f32> = column_keys()
-                .filter(|key| !missing.contains(key))
+                .filter(|key| !missing(key))
                 .enumerate()
                 .map(|(i, _)| 100. + i as f32)
                 .collect();
@@ -1889,7 +1973,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("a layout from the build before {before}"));
             let mut taken = old.iter();
             for (i, key) in column_keys().enumerate() {
-                match missing.contains(&key) {
+                match missing(key) {
                     true => assert!(placed[i] == defaults[i], "{key}"),
                     false => assert!(placed[i] == *taken.next().unwrap(), "{key}"),
                 }
@@ -2098,7 +2182,7 @@ mod tests {
 
     #[test]
     fn every_field_label_reads_as_a_label() {
-        for (_, label, _) in FIELDS {
+        for (_, label, _) in FIELDS.iter() {
             let cased = title_case(label);
             assert!(!cased.contains("  "), "{cased}");
             assert!(

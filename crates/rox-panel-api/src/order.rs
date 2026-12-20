@@ -17,6 +17,7 @@ use rox_library::order::{
     Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows,
 };
 use rox_library::projection::{Projection, SortKey};
+use rox_library::text_tags::TextTag;
 use rox_panel_kit::ui::{Query, Rows, Section, menu_button, small_button};
 use rox_services::catalog::Library;
 
@@ -56,16 +57,26 @@ const PREVIEW_W: Pixels = px(280.);
 /// The fewest of the library's things the preview shows.
 const PREVIEW_ROWS: usize = 8;
 
-/// What a list of tracks can gather under headings, the first being no headings.
-pub const GROUPS: [Option<Kind>; 7] = [
-    None,
-    Some(Kind::Album),
-    Some(Kind::Artist),
-    Some(Kind::Genre),
-    Some(Kind::Year),
-    Some(Kind::OriginalYear),
-    Some(Kind::Composer),
-];
+/// What a list of tracks can gather under headings, the first being no headings. The shown
+/// text tags follow composers, in `TextTag::SHOWN`'s order.
+pub static GROUPS: std::sync::LazyLock<Vec<Option<Kind>>> = std::sync::LazyLock::new(|| {
+    let named = [
+        None,
+        Some(Kind::Album),
+        Some(Kind::Artist),
+        Some(Kind::Genre),
+        Some(Kind::Year),
+        Some(Kind::OriginalYear),
+        Some(Kind::Composer),
+    ];
+
+    named.into_iter().chain(Kind::TEXTS.map(Some)).collect()
+});
+
+/// What a shown text tag is called on a column, a row or a heading.
+pub fn text_label(tag: TextTag) -> SharedString {
+    rox_i18n::translate(&tag.label_key(), None)
+}
 
 /// Where a control's list is drawn: in the panel, or on the panel's customize page. One
 /// control serves both, and its list opens in the one that asked. A list of a panel that
@@ -1548,6 +1559,8 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
 
         SortKey::Composer => rox_i18n::t!("tags-field-composer"),
 
+        rox_library::text_sort_keys!() => key.text().map(text_label).unwrap_or_default(),
+
         SortKey::TrackNo => rox_i18n::t!("order-key-track-number"),
 
         SortKey::Codec => rox_i18n::t!("columns-codec"),
@@ -1585,6 +1598,8 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
         Some(Kind::OriginalYear) => rox_i18n::t!("head-piece-original-year"),
 
         Some(Kind::Composer) => rox_i18n::t!("tags-field-composer"),
+
+        Some(kind @ rox_library::text_kinds!()) => kind.text().map(text_label).unwrap_or_default(),
     }
 }
 
@@ -2567,7 +2582,7 @@ mod tests {
         assert_eq!(picker.press(Press::Right, &order), None);
         assert_eq!(
             picker.press(Press::Apply, &order),
-            Some(Picked::Group(Some(Kind::Composer)))
+            Some(Picked::Group(Some(Kind::Remixer)))
         );
 
         assert_eq!(picker.press(Press::Next, &order), None);
@@ -2600,7 +2615,7 @@ mod tests {
         picker.relist(Kind::Year, Vec::new(), &by(SortKey::Plays, true));
         assert_eq!(picker.cursor(), 3, "the row of the new kind's order");
         assert_eq!(picker.block(), Block::Groups);
-        assert_eq!(picker.pick_group(9), None);
+        assert_eq!(picker.pick_group(GROUPS.len()), None);
     }
 
     #[test]
@@ -2719,7 +2734,17 @@ mod tests {
                 "Genre",
                 "Year",
                 "Original year",
-                "Composer"
+                "Composer",
+                "Release type",
+                "Label",
+                "Media",
+                "Release country",
+                "Work",
+                "Grouping",
+                "Conductor",
+                "Lyricist",
+                "Arranger",
+                "Remixer"
             ]
         );
     }

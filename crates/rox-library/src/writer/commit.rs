@@ -52,6 +52,8 @@ pub enum Refusal {
     Mp4CoverKind,
     /// A cue sheet edit that can't go in as asked, with every reason found.
     Cue(Vec<super::cue::CueRefusal>),
+    /// A text tag the format has no place for that a reader would look in.
+    TextTag(crate::text_tags::TextTag),
 }
 
 /// A commit that stopped for a reason other than the file's layout, by the step it stopped at.
@@ -495,6 +497,7 @@ fn commit_inner(
     }
 
     let changes = resolve_tempo(kind, expand_rating(changes))?;
+    super::text::refuse_homeless(kind, &changes)?;
     let numbers_before = numbers(path)?;
     let changes = changes.as_slice();
     if kind == FileType::Opus

@@ -1219,7 +1219,7 @@ mod tests {
         let conn = seed();
         let id = create_smart(&conn, "Newer", &SmartDef::default(), 100).unwrap();
         for newer in [
-            r#"{"query":"","filter":{"fields":[["Lyricist",["Kim"]]],"ids":null}}"#,
+            r#"{"query":"","filter":{"fields":[["Mood",["Calm"]]],"ids":null}}"#,
             r#"{"query":"","sort":["Mood",true]}"#,
         ] {
             conn.execute(
@@ -1282,7 +1282,7 @@ mod tests {
     fn a_rename_leaves_an_unreadable_definition_byte_for_byte() {
         let conn = seed();
         let id = create_smart(&conn, "Newer", &SmartDef::default(), 100).unwrap();
-        let newer = r#"{"query":"","filter":{"fields":[["Lyricist",["Kim"]]],"ids":null}}"#;
+        let newer = r#"{"query":"","filter":{"fields":[["Mood",["Calm"]]],"ids":null}}"#;
         conn.execute(
             "UPDATE playlists SET definition = ?2 WHERE id = ?1",
             rusqlite::params![id, newer],

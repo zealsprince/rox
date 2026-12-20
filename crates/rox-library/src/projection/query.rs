@@ -23,9 +23,18 @@ pub enum QueryField {
     Plays,
     LastPlayed,
     Added,
+    /// One of `TextTag::SHOWN`.
+    Text(crate::text_tags::TextTag),
 }
 
 impl QueryField {
+    pub fn text(self) -> Option<crate::text_tags::TextTag> {
+        match self {
+            QueryField::Text(tag) => Some(tag),
+            _ => None,
+        }
+    }
+
     pub fn numeric(self) -> bool {
         matches!(
             self,
@@ -41,7 +50,7 @@ impl QueryField {
     }
 }
 
-pub const QUERY_FIELDS: &[(&str, QueryField)] = &[
+const NAMED_FIELDS: &[(&str, QueryField)] = &[
     ("title", QueryField::Title),
     ("artist", QueryField::Artist),
     ("albumartist", QueryField::AlbumArtist),
@@ -59,6 +68,15 @@ pub const QUERY_FIELDS: &[(&str, QueryField)] = &[
     ("lastplayed", QueryField::LastPlayed),
     ("added", QueryField::Added),
 ];
+
+/// Every field a search names, the shown text tags after the rest.
+pub static QUERY_FIELDS: std::sync::LazyLock<Vec<(&'static str, QueryField)>> =
+    std::sync::LazyLock::new(|| {
+        let texts =
+            crate::text_tags::TextTag::SHOWN.map(|tag| (tag.query_name(), QueryField::Text(tag)));
+
+        NAMED_FIELDS.iter().copied().chain(texts).collect()
+    });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumOp {

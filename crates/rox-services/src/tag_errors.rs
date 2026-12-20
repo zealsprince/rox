@@ -43,6 +43,11 @@ pub fn describe(error: &WriteError) -> SharedString {
         Refusal::Mp4CoverKind => rox_i18n::t!("tag-write-refused-mp4-cover-kind"),
 
         Refusal::Cue(list) => cue_lines(list),
+
+        Refusal::TextTag(tag) => rox_i18n::t!(
+            "tag-write-refused-text-tag",
+            field = rox_i18n::translate(&tag.label_key(), None).to_string()
+        ),
     }
 }
 
@@ -129,6 +134,7 @@ fn field_label(field: &Field) -> SharedString {
         Field::Rating => rox_i18n::t!("tags-field-rating"),
         Field::ReplayGain(_) => rox_i18n::t!("tags-field-replay-gain"),
         Field::Tempo => rox_i18n::t!("tags-field-tempo"),
+        Field::Text(tag) => rox_i18n::translate(&tag.label_key(), None),
         Field::Custom(key) | Field::Unknown(key) => key.clone().into(),
     }
 }

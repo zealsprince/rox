@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::store;
+use crate::text_tags::{SHOWN, TextTag};
 
 mod arena;
 mod browse;
@@ -67,6 +68,8 @@ pub struct Projection {
     composer: Option<Vec<u32>>,
     /// Absent while no track has an original date.
     original: Option<Vec<u32>>,
+    /// Per tag in `TextTag::SHOWN`, absent while no track has a value for it.
+    text: [Option<Vec<u32>>; SHOWN],
     pub artists: SymTable,
     pub album_artists: SymTable,
     pub albums: SymTable,
@@ -76,6 +79,7 @@ pub struct Projection {
     pub sources: SymTable,
     pub comments: SymTable,
     pub composers: SymTable,
+    texts: [SymTable; SHOWN],
     artist_ranks: OnceLock<Vec<u32>>,
     album_artist_ranks: OnceLock<Vec<u32>>,
     album_ranks: OnceLock<Vec<u32>>,
@@ -84,6 +88,8 @@ pub struct Projection {
     comment_ranks: OnceLock<Vec<u32>>,
     composer_ranks: OnceLock<Vec<u32>>,
     composer_names: OnceLock<Box<ComposerNames>>,
+    text_ranks: [OnceLock<Vec<u32>>; SHOWN],
+    text_names: [OnceLock<Box<ComposerNames>>; SHOWN],
     sort_ranks: OnceLock<Box<SortRanks>>,
     file_name_ranks: OnceLock<Vec<u32>>,
     distinct_artists: OnceLock<Vec<ArtistHit>>,
@@ -116,6 +122,7 @@ struct SymIndex {
     sources: Option<HashMap<Box<str>, u32>>,
     comments: Option<HashMap<Box<str>, u32>>,
     composers: Option<HashMap<Box<str>, u32>>,
+    texts: [Option<HashMap<Box<str>, u32>>; SHOWN],
 }
 
 impl SymIndex {
@@ -132,6 +139,7 @@ impl SymIndex {
             &self.composers,
         ]
         .into_iter()
+        .chain(&self.texts)
         .flatten()
         .map(|map| map.keys().map(|k| k.len() + 32).sum::<usize>())
         .sum()
@@ -199,6 +207,8 @@ pub struct RowView<'a> {
     pub comment: &'a str,
     pub composer: &'a str,
     pub original_date: crate::year::Date,
+    /// In `TextTag::SHOWN`'s order.
+    pub texts: [&'a str; SHOWN],
 }
 
 #[derive(Clone, Copy)]
@@ -250,6 +260,41 @@ pub enum SortKey {
     FileName,
     /// The original release date, or the track's own date where it has none.
     OriginalYear,
+    ReleaseType,
+    Label,
+    Media,
+    ReleaseCountry,
+    Work,
+    Grouping,
+    Conductor,
+    Lyricist,
+    Arranger,
+    Remixer,
+}
+
+impl SortKey {
+    /// One key per tag in `TextTag::SHOWN`, in its order.
+    pub const TEXTS: [SortKey; SHOWN] = [
+        Self::ReleaseType,
+        Self::Label,
+        Self::Media,
+        Self::ReleaseCountry,
+        Self::Work,
+        Self::Grouping,
+        Self::Conductor,
+        Self::Lyricist,
+        Self::Arranger,
+        Self::Remixer,
+    ];
+
+    pub fn text(self) -> Option<TextTag> {
+        let at = Self::TEXTS.iter().position(|&key| key == self)?;
+        Some(TextTag::SHOWN[at])
+    }
+
+    pub fn of_text(tag: TextTag) -> Option<Self> {
+        tag.slot().map(|at| Self::TEXTS[at])
+    }
 }
 
 impl Projection {
@@ -433,6 +478,8 @@ impl Projection {
         let mut sources = Interner::default();
         let mut comments = Interner::folded(fold);
         let mut composers = Interner::folded(fold);
+        let mut texts = builder::text_interners(fold);
+        let mut text: [Option<Vec<u32>>; SHOWN] = Default::default();
         let total: usize = shards.iter().map(|s| s.db_id.len()).sum();
 
         let mut out = Builder::default();
@@ -485,6 +532,29 @@ impl Projection {
             let map_s = sources.absorb(&shard.sources);
             let map_cm = comments.absorb(&shard.comments);
             let map_cp = composers.absorb(&shard.composers);
+
+            // A shard with no value for a tag adds empty rows only once some shard had one.
+            let before = out.db_id.len();
+            for at in 0..SHOWN {
+                let map = texts[at].absorb(&shard.texts[at]);
+
+                match (&mut text[at], &shard.text[at]) {
+                    (Some(column), Some(from)) => {
+                        column.extend(from.iter().map(|&s| map[s as usize]))
+                    }
+
+                    (Some(column), None) => column.resize(before + shard.db_id.len(), 0),
+
+                    (None, Some(from)) => {
+                        let mut column = vec![0; before];
+                        column.extend(from.iter().map(|&s| map[s as usize]));
+                        text[at] = Some(column);
+                    }
+
+                    (None, None) => {}
+                }
+            }
+
             out.db_id.extend_from_slice(&shard.db_id);
             out.title.append(&shard.title);
             out.title_lower.append(&shard.title_lower);
@@ -552,6 +622,14 @@ impl Projection {
         };
         let original = out.original.iter().any(|&d| d != 0).then_some(out.original);
 
+        let mut text_tables = texts.map(SymTable::from);
+        for at in 0..SHOWN {
+            if text_tables[at].strings.iter().all(String::is_empty) {
+                text[at] = None;
+                text_tables[at] = blank_comments();
+            }
+        }
+
         let sources = SymTable::from(sources);
         let browsable_source: Vec<bool> = sources
             .strings
@@ -600,6 +678,7 @@ impl Projection {
             comment,
             composer,
             original,
+            text,
             artists: SymTable::from(artists),
             album_artists: SymTable::from(album_artists),
             albums: SymTable::from(albums),
@@ -609,6 +688,7 @@ impl Projection {
             sources,
             comments,
             composers,
+            texts: text_tables,
             artist_ranks: OnceLock::new(),
             album_artist_ranks: OnceLock::new(),
             album_ranks: OnceLock::new(),
@@ -617,6 +697,8 @@ impl Projection {
             comment_ranks: OnceLock::new(),
             composer_ranks: OnceLock::new(),
             composer_names: OnceLock::new(),
+            text_ranks: Default::default(),
+            text_names: Default::default(),
             sort_ranks: OnceLock::new(),
             file_name_ranks: OnceLock::new(),
             distinct_artists: OnceLock::new(),
@@ -667,6 +749,7 @@ impl Projection {
             comment: self.comment(i),
             composer: self.composer(i),
             original_date: self.original_date(i),
+            texts: TextTag::SHOWN.map(|tag| self.text(tag, i)),
         }
     }
 
@@ -705,6 +788,43 @@ impl Projection {
 
     pub fn composer(&self, row: usize) -> &str {
         &self.composers.strings[self.composer_sym(row) as usize]
+    }
+
+    /// Whether any track has a value for `tag`.
+    pub fn has_text(&self, tag: TextTag) -> bool {
+        tag.slot().is_some_and(|at| self.text[at].is_some())
+    }
+
+    pub fn text_sym(&self, tag: TextTag, row: usize) -> u32 {
+        tag.slot()
+            .and_then(|at| self.text[at].as_ref())
+            .map_or(0, |column| column[row])
+    }
+
+    pub fn text(&self, tag: TextTag, row: usize) -> &str {
+        &self.text_table(tag).strings[self.text_sym(tag, row) as usize]
+    }
+
+    /// Every value of `tag`, whole. A tag outside `TextTag::SHOWN` has only the empty one.
+    pub fn text_table(&self, tag: TextTag) -> &SymTable {
+        static BLANK: OnceLock<SymTable> = OnceLock::new();
+
+        match tag.slot() {
+            Some(at) => &self.texts[at],
+            None => BLANK.get_or_init(blank_comments),
+        }
+    }
+
+    /// The single values inside every value of `tag`, split the way composers are.
+    pub fn text_names(&self, tag: TextTag) -> &ComposerNames {
+        static NONE: OnceLock<ComposerNames> = OnceLock::new();
+
+        match tag.slot() {
+            Some(at) => self.text_names[at]
+                .get_or_init(|| Box::new(ComposerNames::new(&self.texts[at], self.fold))),
+
+            None => NONE.get_or_init(|| ComposerNames::new(&blank_comments(), false)),
+        }
     }
 
     /// The single names inside every composer string, for placing a track under each of them.
@@ -802,6 +922,16 @@ impl Projection {
             fold,
             &shard.composers,
         );
+        let text: Vec<builder::Absorbed> = (0..SHOWN)
+            .map(|at| {
+                absorb_shard(
+                    &mut self.texts[at],
+                    &mut sym.texts[at],
+                    fold,
+                    &shard.texts[at],
+                )
+            })
+            .collect();
         self.sym_index = Some(sym);
 
         if self.comment.is_none() && shard.comments.table.iter().any(|c| !c.is_empty()) {
@@ -813,10 +943,15 @@ impl Projection {
         if self.original.is_none() && shard.original.iter().any(|&d| d != 0) {
             self.original = Some(vec![0; self.len()]);
         }
+        for at in 0..SHOWN {
+            if self.text[at].is_none() && shard.text[at].is_some() {
+                self.text[at] = Some(vec![0; self.len()]);
+            }
+        }
         let tables = [&a, &aa, &b, &g, &c, &f, &s, &cm, &cp];
-        let symbols_moved = tables.iter().any(|t| t.moved);
+        let symbols_moved = tables.iter().copied().chain(&text).any(|t| t.moved);
 
-        let reordered = tables.iter().any(|t| t.reordered);
+        let reordered = tables.iter().copied().chain(&text).any(|t| t.reordered);
         let (map_a, map_aa, map_b, map_g, map_c, map_f, map_s, map_cm, map_cp) = (
             a.map, aa.map, b.map, g.map, c.map, f.map, s.map, cm.map, cp.map,
         );
@@ -873,6 +1008,12 @@ impl Projection {
             }
             if let Some(column) = &mut self.original {
                 column.push(shard.original[i]);
+            }
+            for (at, absorbed) in text.iter().enumerate() {
+                if let Some(column) = &mut self.text[at] {
+                    let from = shard.text[at].as_ref().map_or(0, |from| from[i]);
+                    column.push(absorbed.map[from as usize]);
+                }
             }
             self.dead.push(false);
             self.browsable.push(
@@ -989,6 +1130,8 @@ impl Projection {
             self.comment_ranks = OnceLock::new();
             self.composer_ranks = OnceLock::new();
             self.composer_names = OnceLock::new();
+            self.text_ranks = Default::default();
+            self.text_names = Default::default();
             self.sort_ranks = OnceLock::new();
         }
     }
@@ -1012,7 +1155,8 @@ impl Projection {
                 + self.source.capacity()
                 + self.comment.as_ref().map_or(0, Vec::capacity)
                 + self.composer.as_ref().map_or(0, Vec::capacity)
-                + self.original.as_ref().map_or(0, Vec::capacity))
+                + self.original.as_ref().map_or(0, Vec::capacity)
+                + self.text.iter().flatten().map(Vec::capacity).sum::<usize>())
                 * 4
             + (self.year.capacity()
                 + self.disc_no.capacity()
@@ -1034,6 +1178,7 @@ impl Projection {
             + self.sources.heap_bytes()
             + self.comments.heap_bytes()
             + self.composers.heap_bytes()
+            + self.texts.iter().map(SymTable::heap_bytes).sum::<usize>()
             + self.dead.capacity()
             + self.browsable.capacity()
             + self.hidden.capacity()
@@ -1046,6 +1191,7 @@ impl Projection {
 #[cfg(test)]
 mod tests;
 
+/// The single values inside a table of joined ones: composers, or a shown text tag's values.
 pub struct ComposerNames {
     /// Each name once, in group order. An empty name, for tracks with no composer, sorts first.
     pub names: Vec<String>,

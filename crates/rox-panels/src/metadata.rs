@@ -16,6 +16,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::listens::TrackSummary;
 use rox_library::projection::FilterField;
+use rox_library::text_tags::{SHOWN, TextTag};
 use rox_library::writer::{self, Change, Field};
 use rox_net::providers::TrackQuery;
 use rox_net::providers::lastfm::TrackStats;
@@ -226,7 +227,23 @@ struct Facts {
     similar: Vec<(String, String)>,
 }
 
+/// The shown text tags follow the original date.
 fn fields() -> Vec<Column> {
+    let mut columns = named_columns();
+    let at = columns
+        .iter()
+        .position(|col| col.key == "original_date")
+        .map_or(columns.len(), |at| at + 1);
+    let texts = TextTag::SHOWN.map(|tag| Column {
+        key: tag.column(),
+        label: rox_i18n::translate(&tag.label_key(), None),
+        default_on: false,
+    });
+    columns.splice(at..at, texts);
+    columns
+}
+
+fn named_columns() -> Vec<Column> {
     vec![
         Column {
             key: "title_sort",
@@ -495,7 +512,10 @@ fn query_field(key: &str) -> Option<Search> {
         "genre" => Some(Search::Pick(FilterField::Genre)),
         "composer" => Some(Search::Term("composer")),
         "year" => Some(Search::Pick(FilterField::Year)),
-        _ => None,
+        key => TextTag::SHOWN
+            .into_iter()
+            .find(|tag| tag.column() == key)
+            .map(|tag| Search::Term(tag.query_name())),
     }
 }
 
@@ -522,6 +542,8 @@ struct Details {
     composer: String,
     year: u16,
     original_date: rox_library::year::Date,
+    /// In `TextTag::SHOWN`'s order.
+    texts: [String; SHOWN],
     disc_no: u16,
     track_no: u16,
     duration_ms: u32,
@@ -860,6 +882,7 @@ impl MetadataPanel {
                     composer: v.composer.to_owned(),
                     year: v.year,
                     original_date: v.original_date,
+                    texts: v.texts.map(str::to_owned),
                     disc_no: v.disc_no,
                     track_no: v.track_no,
                     duration_ms: v.duration_ms,
@@ -2495,6 +2518,12 @@ impl MetadataPanel {
                         }),
                         "genre" => (!d.genre.is_empty()).then(|| d.genre.clone()),
                         "composer" => (!d.composer.is_empty()).then(|| d.composer.clone()),
+                        key if let Some(tag) =
+                            TextTag::SHOWN.into_iter().find(|tag| tag.column() == key) =>
+                        {
+                            let value = tag.slot().map_or("", |at| d.texts[at].as_str());
+                            (!value.is_empty()).then(|| value.to_string())
+                        }
                         "year" => (d.year > 0).then(|| d.year.to_string()),
                         "original_date" => {
                             let date = d.original_date;
@@ -2972,6 +3001,31 @@ mod tests {
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::ArtistSort);
         assert!(changes[0].value.is_none());
+    }
+
+    #[test]
+    fn each_shown_text_tag_has_an_opt_in_row_that_searches_by_its_name() {
+        use rox_library::text_tags::TextTag;
+
+        let keys: Vec<&str> = fields().iter().map(|col| col.key).collect();
+        let after = keys.iter().position(|&key| key == "original_date").unwrap();
+        let texts: Vec<&str> = TextTag::SHOWN.iter().map(|tag| tag.column()).collect();
+        assert_eq!(keys[after + 1..after + 1 + texts.len()], texts[..]);
+
+        for tag in TextTag::SHOWN {
+            let column = fields()
+                .into_iter()
+                .find(|col| col.key == tag.column())
+                .unwrap();
+            assert!(
+                !column.default_on,
+                "{tag:?}: a saved or stock layout gains no row"
+            );
+            assert!(matches!(
+                super::query_field(tag.column()),
+                Some(super::Search::Term(name)) if name == tag.query_name()
+            ));
+        }
     }
 
     #[test]

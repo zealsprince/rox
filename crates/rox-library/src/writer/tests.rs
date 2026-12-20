@@ -4205,3 +4205,204 @@ fn the_editor_shows_the_fuller_of_two_original_dates_once() {
         .collect();
     assert_eq!(originals, ["1977-05-25"]);
 }
+
+/// One file of each format the writer takes, by name.
+fn each_format(dir: &Path) -> [(&'static str, PathBuf); 4] {
+    [
+        ("mp3", mp3_file(dir, "track.mp3")),
+        ("flac", flac_file(dir, "track.flac")),
+        ("opus", opus_file(dir, "track.opus")),
+        ("m4a", m4a_file(dir, "track.m4a")),
+    ]
+}
+
+/// The scanner's reading. Its probe passes over the bare MP4 fixture, so that one reads its
+/// `ilst` through the same table.
+fn scanned(path: &Path, tag: crate::text_tags::TextTag) -> String {
+    if path.extension().is_some_and(|ext| ext == "m4a") {
+        let ilst = parse_mp4(path).unwrap().ilst().cloned().unwrap_or_default();
+        let raw = crate::text_tags::raw_ilst(&ilst);
+        let generic: Tag = ilst.into();
+        return crate::text_tags::read(Some(&generic), &raw)
+            .get(tag)
+            .to_string();
+    }
+
+    crate::scanner::read_one(path)
+        .unwrap()
+        .text_tags
+        .get(tag)
+        .to_string()
+}
+
+#[test]
+fn every_shown_text_tag_writes_and_reads_back_in_every_format() {
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "text-tags");
+
+    for (format, path) in each_format(&dir) {
+        for tag in TextTag::SHOWN {
+            let value = format!("{} one; {} two", tag.column(), tag.column());
+            commit(&path, &[set(Field::Text(tag), &value)])
+                .unwrap_or_else(|e| panic!("{format} {tag:?}: {e:?}"));
+
+            assert_eq!(scanned(&path, tag), value, "{format} {tag:?} scans back");
+            assert_eq!(
+                value_of(&read(&path).unwrap(), &Field::Text(tag)).as_deref(),
+                Some(value.as_str()),
+                "{format} {tag:?} shows on one editor row"
+            );
+        }
+
+        // Each tag kept its own value through the others' writes.
+        for tag in TextTag::SHOWN {
+            assert!(
+                scanned(&path, tag).starts_with(tag.column()),
+                "{format} {tag:?}"
+            );
+        }
+
+        for tag in TextTag::SHOWN {
+            commit(&path, &[clear(Field::Text(tag))])
+                .unwrap_or_else(|e| panic!("{format} {tag:?} clear: {e:?}"));
+            assert_eq!(scanned(&path, tag), "", "{format} {tag:?} clears");
+        }
+
+        let rows = read(&path).unwrap();
+        assert!(
+            !rows
+                .iter()
+                .any(|(field, _)| matches!(field, Field::Text(_))),
+            "{format}: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_text_tag_write_replaces_every_key_the_scanner_reads_it_from() {
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "text-tag-keys");
+
+    // The scanner reads PUBLISHER as the label where LABEL is missing, so a clear takes both.
+    let flac = flac_with(
+        &dir,
+        "track.flac",
+        b"rox",
+        &[b"TITLE=Kept", b"PUBLISHER=Old House"],
+    );
+    assert_eq!(scanned(&flac, TextTag::Label), "Old House");
+
+    commit(&flac, &[set(Field::Text(TextTag::Label), "New House")]).unwrap();
+    let comments = raw_flac(&flac).1;
+    assert!(
+        comments.contains(&"LABEL=New House".to_string()),
+        "{comments:?}"
+    );
+    assert!(
+        !comments.iter().any(|c| c.starts_with("PUBLISHER=")),
+        "{comments:?}"
+    );
+    assert!(comments.contains(&"TITLE=Kept".to_string()), "{comments:?}");
+
+    // GRP1 is read first, so a grouping write to TIT1 takes it away.
+    let mp3 = mp3_file(&dir, "track.mp3");
+    {
+        let mut source = crate::tag_source::open(&mp3).unwrap();
+        let mut mpeg = MpegFile::read_from(&mut source, parse_opts()).unwrap();
+        let mut tag = mpeg.id3v2().cloned().unwrap_or_default();
+        tag.insert(Frame::Text(lofty::id3::v2::TextInformationFrame::new(
+            lofty::id3::v2::FrameId::Valid(Cow::Borrowed("GRP1")),
+            lofty::TextEncoding::UTF8,
+            String::from("Old group"),
+        )));
+        mpeg.set_id3v2(tag);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&mp3)
+            .unwrap();
+        mpeg.save_to(&mut file, WriteOptions::default()).unwrap();
+    }
+    assert_eq!(scanned(&mp3, TextTag::Grouping), "Old group");
+
+    commit(&mp3, &[set(Field::Text(TextTag::Grouping), "New group")]).unwrap();
+    let frames = plain_frames(&mp3).1;
+    assert!(frames.iter().any(|f| f.id() == "TIT1"), "{frames:?}");
+    assert!(!frames.iter().any(|f| f.id() == "GRP1"), "{frames:?}");
+    assert_eq!(scanned(&mp3, TextTag::Grouping), "New group");
+}
+
+#[test]
+fn an_arranger_write_keeps_the_other_roles_in_tipl() {
+    use crate::text_tags::TextTag;
+    use lofty::TextEncoding;
+    use lofty::id3::v2::{FrameId, KeyValueFrame};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "tipl");
+    let mp3 = mp3_file(&dir, "track.mp3");
+    {
+        let mut source = crate::tag_source::open(&mp3).unwrap();
+        let mut mpeg = MpegFile::read_from(&mut source, parse_opts()).unwrap();
+        let mut tag = mpeg.id3v2().cloned().unwrap_or_default();
+        tag.insert(Frame::KeyValue(KeyValueFrame::new(
+            FrameId::Valid(Cow::Borrowed("TIPL")),
+            TextEncoding::UTF8,
+            vec![
+                (Cow::Borrowed("producer"), Cow::Borrowed("Pat Producer")),
+                (Cow::Borrowed("arranger"), Cow::Borrowed("Old Arranger")),
+            ],
+        )));
+        mpeg.set_id3v2(tag);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&mp3)
+            .unwrap();
+        mpeg.save_to(&mut file, WriteOptions::default()).unwrap();
+    }
+    assert_eq!(scanned(&mp3, TextTag::Arranger), "Old Arranger");
+
+    commit(&mp3, &[set(Field::Text(TextTag::Arranger), "New Arranger")]).unwrap();
+    assert_eq!(scanned(&mp3, TextTag::Arranger), "New Arranger");
+
+    let tag = parse_mpeg(&mp3).unwrap().id3v2().cloned().unwrap();
+    let roles: Vec<(String, String)> = (&tag)
+        .into_iter()
+        .filter_map(|frame| match frame {
+            Frame::KeyValue(list) => Some(list.key_value_pairs.clone()),
+            _ => None,
+        })
+        .flatten()
+        .map(|(role, name)| (role.into_owned(), name.into_owned()))
+        .collect();
+    assert!(
+        roles.contains(&("producer".into(), "Pat Producer".into())),
+        "{roles:?}"
+    );
+    assert!(
+        !roles.iter().any(|(_, name)| name == "Old Arranger"),
+        "{roles:?}"
+    );
+}
+
+#[test]
+fn a_tag_the_library_does_not_show_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "text-refused");
+    let flac = flac_file(&dir, "track.flac");
+
+    let err = commit(
+        &flac,
+        &[set(Field::Text(crate::text_tags::TextTag::Asin), "B000")],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.refusal(),
+        Some(&Refusal::TextTag(crate::text_tags::TextTag::Asin))
+    );
+}

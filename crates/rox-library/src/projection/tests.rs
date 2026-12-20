@@ -3965,3 +3965,129 @@ fn an_upsert_with_the_first_original_date_grows_the_column() {
         .unwrap();
     assert_eq!(live.projection.original_date(alder).year, 0);
 }
+
+fn labelled(path: &str, title: &str, label: &str, remixer: &str) -> TrackRow {
+    let mut row = track(path, title, "Aviary", 2000);
+    row.text_tags.set(crate::text_tags::TextTag::Label, label);
+    row.text_tags
+        .set(crate::text_tags::TextTag::Remixer, remixer);
+    row
+}
+
+#[test]
+fn a_text_tag_takes_a_column_only_when_any_row_has_a_value() {
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (db, conn) = sorted_library(
+        &tmp,
+        "text-absent",
+        &[track("/m/1.mp3", "One", "Alpha", 2000)],
+    );
+    let p = Projection::load_serial(&conn, false).unwrap();
+    for tag in TextTag::SHOWN {
+        assert!(!p.has_text(tag), "{tag:?}");
+        assert_eq!(p.text(tag, 0), "");
+    }
+    drop((db, conn));
+
+    // Two shards, and only the second has values: the first's rows fill in empty.
+    let (db, conn) = sorted_library(
+        &tmp,
+        "text-sorted",
+        &[
+            labelled("/m/1.flac", "Plain", "", ""),
+            labelled("/m/2.flac", "Bare", "", ""),
+            labelled("/m/3.flac", "Warp", "Warp", ""),
+            labelled("/m/4.flac", "Both", "Ninja Tune; Warp", "Kim"),
+        ],
+    );
+    for p in [
+        Projection::load_serial(&conn, false).unwrap(),
+        Projection::load_parallel(&db, 2, false).unwrap(),
+    ] {
+        assert!(p.has_text(TextTag::Label));
+        assert!(p.has_text(TextTag::Remixer));
+        assert!(!p.has_text(TextTag::Work), "an untagged tag stays absent");
+
+        let titles = |rows: Vec<u32>| -> Vec<String> {
+            rows.iter()
+                .map(|&i| p.title.get(i as usize).to_string())
+                .collect()
+        };
+        let view: Vec<u32> = (0..p.len() as u32).collect();
+        assert_eq!(
+            titles(p.sort_view(&view, SortKey::Label, false)),
+            ["Both", "Warp", "Plain", "Bare"],
+            "whole values in order, the unlabelled last"
+        );
+
+        let mut found = titles(p.search("label:warp"));
+        found.sort();
+        assert_eq!(found, ["Both", "Warp"]);
+        assert_eq!(titles(p.search("remixer:kim")), ["Both"]);
+
+        let both = (0..p.len() as u32)
+            .find(|&row| p.title.get(row as usize) == "Both")
+            .unwrap();
+        let view = p.resolve(both);
+        assert_eq!(
+            view.texts[TextTag::Label.slot().unwrap()],
+            "Ninja Tune; Warp"
+        );
+
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Label, "Warp");
+        let mask = p.filter_mask(&filter).unwrap();
+        let mut picked: Vec<String> = (0..p.len())
+            .filter(|&i| mask[i])
+            .map(|i| p.title.get(i).to_string())
+            .collect();
+        picked.sort();
+        assert_eq!(
+            picked,
+            ["Both", "Warp"],
+            "a filter value matches inside a list"
+        );
+    }
+}
+
+#[test]
+fn a_library_with_none_of_the_text_tags_pays_a_fixed_few_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rows: Vec<TrackRow> = (0..1000)
+        .map(|i| track(&format!("/m/{i}.flac"), "Song", "Alpha", 2000))
+        .collect();
+    let (_db, conn) = sorted_library(&tmp, "text-bytes", &rows);
+    let p = Projection::load_serial(&conn, false).unwrap();
+
+    let columns: usize = p.text.iter().flatten().map(Vec::capacity).sum();
+    let tables: usize = p.texts.iter().map(SymTable::heap_bytes).sum();
+    assert_eq!(columns, 0, "no column for a tag no track has");
+    assert_eq!(
+        tables, 480,
+        "an empty name each, whatever the library's size"
+    );
+}
+
+#[test]
+fn an_upsert_with_the_first_label_grows_the_column() {
+    use crate::text_tags::TextTag;
+
+    let seed = vec![full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)];
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, mut conn) = library_for(&tmp, "text-upsert", &seed);
+    let mut live = Live::load(&conn, false);
+    assert!(!live.projection.has_text(TextTag::Label));
+
+    let mut labelled = full_row("/m/B/1.flac", "Beech", "Bellwether", "Second", 1, 1);
+    labelled.text_tags.set(TextTag::Label, "Warp");
+    store::insert_batch(&mut conn, &[labelled]).unwrap();
+    live.sync(&conn, &[id_of(&conn, "/m/B/1.flac")], &[]);
+
+    let p = &live.projection;
+    assert!(p.has_text(TextTag::Label));
+    let at = |title: &str| (0..p.len()).find(|&i| p.title.get(i) == title).unwrap();
+    assert_eq!(p.text(TextTag::Label, at("Beech")), "Warp");
+    assert_eq!(p.text(TextTag::Label, at("Alder")), "");
+}

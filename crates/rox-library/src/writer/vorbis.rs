@@ -48,6 +48,9 @@ pub(super) fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
 
     let (remainder, mut generic) = named.split_tag();
     apply_named(&mut generic, changes);
+
+    // Every Vorbis home is a plain comment, the same in FLAC and Opus.
+    super::text::apply_generic(&mut generic, lofty::file::FileType::Flac, changes);
     apply_rating(&mut generic, changes);
     let written: Vec<(String, String)> = remainder
         .merge_tag(generic)

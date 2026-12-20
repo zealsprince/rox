@@ -61,6 +61,8 @@ mod pictures;
 pub use self::pictures::picture_kinds;
 use self::pictures::{apply_pictures, set_front_picture};
 
+mod text;
+
 mod opus;
 use self::opus::{apply_pictures_ogg, parse_opus, parse_opus_with};
 
@@ -87,6 +89,8 @@ pub enum Field {
     Rating,
     ReplayGain(GainKind),
     Tempo,
+    /// One of `TextTag::SHOWN`. Each format's home for it is in `text::home`.
+    Text(crate::text_tags::TextTag),
     Custom(String),
     Unknown(String),
 }
@@ -191,6 +195,7 @@ fn item_key(field: &Field) -> Option<ItemKey> {
         // lofty refuses ItemKey::Lyrics on ID3v2, so always the unsynchronised key.
         Field::Lyrics => ItemKey::UnsyncLyrics,
         Field::ReplayGain(kind) => kind.item_key(),
+        Field::Text(tag) => return tag.keys().first().copied(),
         Field::Rating | Field::Tempo | Field::Custom(_) | Field::Unknown(_) => return None,
     })
 }
@@ -213,7 +218,10 @@ fn field_of(key: ItemKey) -> Option<Field> {
         ItemKey::AlbumArtistSortOrder => Field::AlbumArtistSort,
         ItemKey::AlbumTitleSortOrder => Field::AlbumSort,
         ItemKey::UnsyncLyrics | ItemKey::Lyrics => Field::Lyrics,
-        _ => return None,
+        key => crate::text_tags::TextTag::SHOWN
+            .into_iter()
+            .find(|tag| tag.keys().contains(&key))
+            .map(Field::Text)?,
     })
 }
 
@@ -383,6 +391,7 @@ fn write_tags(
             let (remainder, mut generic) = tag.split_tag();
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Id3v2, changes);
             apply_named(&mut generic, changes);
+            text::apply_generic(&mut generic, FileType::Mpeg, changes);
             drop_cleared_totals(&mut generic, changes);
             apply_rating(&mut generic, changes);
             if let Some((data, mime)) = rescue {
@@ -391,6 +400,7 @@ fn write_tags(
 
             apply_pictures(&mut generic, pictures);
             let mut tag = remainder.merge_tag(generic);
+            text::apply_id3(&mut tag, changes);
             keep_number_text(&mut tag, &stored, changes);
 
             // lofty keeps the read tag's unsync header flag but writes raw frames, so the next read
@@ -460,10 +470,12 @@ fn write_tags(
             let (remainder, mut generic) = split_ilst(tag);
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Mp4Ilst, changes);
             apply_named(&mut generic, changes);
+            text::apply_generic(&mut generic, FileType::Mp4, changes);
             // No apply_rating on MP4: lofty maps the popularimeter to the `rate` atom, which no
             // player reads as stars.
             apply_mp4_covers(&mut generic, pictures);
             let mut ilst = remainder.merge_tag(generic);
+            text::apply_mp4(&mut ilst, changes);
             if let Some(before) = &before {
                 let touched = Touched::new(changes);
                 ilst = keep_unowned_atoms(ilst, before, tmp, &touched, !pictures.is_empty())?;
@@ -479,6 +491,10 @@ fn write_tags(
 
 fn apply_named(generic: &mut Tag, changes: &[Change]) {
     for change in changes {
+        // Text tags go through `text::apply_generic`, which knows the format.
+        if matches!(change.field, Field::Text(_)) {
+            continue;
+        }
         let Some(key) = item_key(&change.field) else {
             continue;
         };
@@ -568,6 +584,8 @@ struct Touched {
     keys: Vec<String>,
     items: Vec<ItemKey>,
     rating: bool,
+    /// ID3's `TIPL` list, which lofty rewrites whole.
+    roles: bool,
 }
 
 impl Touched {
@@ -576,7 +594,11 @@ impl Touched {
             keys: Vec::new(),
             items: Vec::new(),
             rating: false,
+            roles: text::touches_roles(changes),
         };
+        touched
+            .keys
+            .extend(text::freeform_keys(changes).map(str::to_string));
         for change in changes {
             match &change.field {
                 Field::Custom(key) | Field::Unknown(key) => {
@@ -612,6 +634,8 @@ impl Touched {
                     .items
                     .extend([ItemKey::DiscNumber, ItemKey::DiscTotal]),
 
+                Field::Text(tag) => touched.items.extend(tag.keys()),
+
                 field => touched.items.extend(item_key(field)),
             }
         }
@@ -635,6 +659,9 @@ impl Touched {
     fn owns_frame(&self, id: &str, key: &str, pictures: bool) -> bool {
         if id == "APIC" {
             return pictures;
+        }
+        if id == "TIPL" && self.roles {
+            return true;
         }
         self.keys.iter().any(|k| k.eq_ignore_ascii_case(key))
             || [id, key, &key.to_ascii_uppercase()]
@@ -664,7 +691,8 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
         Field::Custom(key) => Some(key.clone()),
         _ => None,
     });
-    let (generic, customs): (Tag, Vec<(String, Option<String>)>) = match kind {
+    // The text tags read back the way the scanner reads them, raw keys and all.
+    let (generic, customs, texts): (Tag, Vec<(String, Option<String>)>, _) = match kind {
         FileType::Mpeg => {
             let tag = parse_mpeg(tmp)?.id3v2().cloned().unwrap_or_default();
             let customs = custom_keys
@@ -673,7 +701,9 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                     (key, value)
                 })
                 .collect();
-            (tag.split_tag().1, customs)
+            let generic = tag.clone().split_tag().1;
+            let texts = text::read_id3(&tag, &generic);
+            (generic, customs, texts)
         }
         FileType::Flac | FileType::Opus => {
             let tag = vorbis_comments(tmp, kind)?;
@@ -683,7 +713,9 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                     (key, value)
                 })
                 .collect();
-            (tag.split_tag().1, customs)
+            let generic = tag.clone().split_tag().1;
+            let texts = text::read_vorbis(&tag, &generic);
+            (generic, customs, texts)
         }
         FileType::Mp4 => {
             let tag = parse_mp4(tmp)?.ilst().cloned().unwrap_or_default();
@@ -695,7 +727,9 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                     (key, value)
                 })
                 .collect();
-            (split_ilst(tag).1, customs)
+            let generic = split_ilst(tag.clone()).1;
+            let texts = text::read_ilst(&tag, &generic);
+            (generic, customs, texts)
         }
         _ => unreachable!("file_type only passes writable formats"),
     };
@@ -744,6 +778,18 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             }
             continue;
         }
+        if let Field::Text(tag) = change.field {
+            let read_back = Some(texts.get(tag).to_string()).filter(|v| !v.is_empty());
+            let expected = text::expected(change.value.as_deref());
+            if read_back != expected {
+                return Err(format!(
+                    "verify: {:?} read back {:?}, expected {:?}",
+                    change.field, read_back, expected
+                ));
+            }
+            continue;
+        }
+
         let read_back = match &change.field {
             Field::Custom(key) => customs
                 .iter()

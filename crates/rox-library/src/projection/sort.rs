@@ -120,6 +120,13 @@ impl Projection {
             .get_or_init(|| Self::ranks(&self.composers))
     }
 
+    pub(crate) fn text_ranks(&self, tag: TextTag) -> &[u32] {
+        match tag.slot() {
+            Some(at) => self.text_ranks[at].get_or_init(|| Self::ranks(&self.texts[at])),
+            None => &[NO_RANK],
+        }
+    }
+
     fn source_ranks(&self) -> Vec<u32> {
         let names: Vec<String> = self
             .sources
@@ -341,6 +348,15 @@ impl Projection {
                 let rank = self.composer_ranks();
                 Level::number(move |i| ranked(rank[self.composer_sym(i) as usize]))
             }
+
+            crate::text_sort_keys!() => match key.text() {
+                Some(tag) => {
+                    let rank = self.text_ranks(tag);
+                    Level::number(move |i| ranked(rank[self.text_sym(tag, i) as usize]))
+                }
+
+                None => Level::number(|_| UNKNOWN),
+            },
 
             SortKey::Year => Level::number(|i| pack_date(self.year[i], self.month[i], self.day[i])),
 

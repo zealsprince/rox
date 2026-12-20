@@ -105,6 +105,7 @@ impl Projection {
             TitleEmpty,
             Comment(Vec<bool>),
             Composer(Vec<bool>),
+            Text(TextTag, Vec<bool>),
             Year(Vec<bool>),
             OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
@@ -147,6 +148,7 @@ impl Projection {
                 },
                 QueryField::Comment => Hits::Comment(empty_syms(&self.comments)),
                 QueryField::Composer => Hits::Composer(empty_syms(&self.composers)),
+                QueryField::Text(tag) => Hits::Text(tag, empty_syms(self.text_table(tag))),
                 QueryField::Year | QueryField::OriginalYear => {
                     let mut mask = vec![false; u16::MAX as usize + 1];
                     mask[0] = true;
@@ -218,6 +220,9 @@ impl Projection {
                         Some(QueryField::Composer) => {
                             Hits::Composer(hit(&self.composers, &t.needle))
                         }
+                        Some(QueryField::Text(tag)) => {
+                            Hits::Text(tag, hit(self.text_table(tag), &t.needle))
+                        }
                         Some(QueryField::Title) => {
                             Hits::Title(memmem::Finder::new(t.needle.as_bytes()))
                         }
@@ -266,6 +271,7 @@ impl Projection {
                     Hits::TitleEmpty => self.title_lower.get(i).is_empty(),
                     Hits::Comment(mask) => mask[self.comment_sym(i) as usize],
                     Hits::Composer(mask) => mask[self.composer_sym(i) as usize],
+                    Hits::Text(tag, mask) => mask[self.text_sym(*tag, i) as usize],
                     Hits::Year(mask) => mask[self.year[i] as usize],
                     Hits::OriginalYear(mask) => mask[self.original_date(i).year as usize],
                     Hits::Unplayed => self.last_played[i].load(Ordering::Relaxed) == 0,

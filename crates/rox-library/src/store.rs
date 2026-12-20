@@ -690,6 +690,14 @@ pub fn apply_changes(
             continue;
         }
 
+        if let Field::Text(tag) = change.field {
+            conn.execute(
+                &format!("UPDATE tracks SET {} = ?2 WHERE id = ?1", tag.column()),
+                rusqlite::params![id, crate::text_tags::join(std::iter::once(value))],
+            )?;
+            continue;
+        }
+
         if change.field == Field::Rating {
             let rating = crate::rating::parse_display(value).unwrap_or(0);
             conn.execute(
@@ -1293,6 +1301,8 @@ pub struct ScanRow<'a> {
     pub comment: &'a str,
     pub composer: &'a str,
     pub original_date: crate::year::Date,
+    /// In `TextTag::SHOWN`'s order.
+    pub texts: [&'a str; crate::text_tags::SHOWN],
 }
 
 pub fn scan_range(
@@ -1301,15 +1311,22 @@ pub fn scan_range(
     hi: i64,
     mut sink: impl FnMut(ScanRow<'_>),
 ) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, source, path, title, artist, album_artist, album,
-                title_sort, artist_sort, album_artist_sort, album_sort,
-                genre, year, disc_no, track_no,
-                duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
-                rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
-                composer, original_year, original_month, original_day
-         FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
-    )?;
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        let texts = crate::text_tags::TextTag::SHOWN.map(crate::text_tags::TextTag::column);
+
+        format!(
+            "SELECT id, source, path, title, artist, album_artist, album,
+                    title_sort, artist_sort, album_artist_sort, album_sort,
+                    genre, year, disc_no, track_no,
+                    duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
+                    rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
+                    composer, original_year, original_month, original_day, {}
+             FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
+            texts.join(", ")
+        )
+    });
+    let mut stmt = conn.prepare_cached(sql)?;
     let mut rows = stmt.query(rusqlite::params![lo, hi])?;
     while let Some(row) = rows.next()? {
         sink(ScanRow {
@@ -1349,6 +1366,12 @@ pub fn scan_range(
                 month: row.get::<_, i64>(32)? as u8,
                 day: row.get::<_, i64>(33)? as u8,
             },
+            texts: std::array::from_fn(|at| {
+                row.get_ref(34 + at)
+                    .ok()
+                    .and_then(|value| value.as_str().ok())
+                    .unwrap_or("")
+            }),
         });
     }
     Ok(())

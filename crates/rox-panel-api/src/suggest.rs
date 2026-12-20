@@ -211,16 +211,18 @@ impl CompletionProvider for FieldSuggestions {
 }
 
 pub fn query_provider(library: &Entity<Library>, cx: &App) -> Option<Rc<dyn CompletionProvider>> {
-    let years = library.read(cx).projection()?.distinct_years();
+    let projection = library.read(cx).projection()?;
     Some(Rc::new(QuerySuggestions {
         library: library.clone(),
-        years,
+        years: projection.distinct_years(),
+        original_years: projection.distinct_original_years(),
     }))
 }
 
 struct QuerySuggestions {
     library: Entity<Library>,
     years: Vec<u16>,
+    original_years: Vec<u16>,
 }
 
 /// Tokens split on whitespace outside double quotes, same as the projection's parser.
@@ -357,6 +359,7 @@ impl CompletionProvider for QuerySuggestions {
                 QueryField::Codec => &projection.codecs,
                 QueryField::Comment => &projection.comments,
                 QueryField::Composer => &projection.composers,
+                QueryField::Text(tag) => projection.text_table(tag),
                 QueryField::Source => {
                     let names: Vec<String> = projection
                         .browse_sources()
@@ -371,9 +374,14 @@ impl CompletionProvider for QuerySuggestions {
                     ))));
                 }
 
-                QueryField::Year => {
+                QueryField::Year | QueryField::OriginalYear => {
+                    let years = match field {
+                        QueryField::Year => &self.years,
+                        _ => &self.original_years,
+                    };
+
                     return Task::ready(Ok(CompletionResponse::Array(
-                        ranked_years(&self.years, &typed)
+                        ranked_years(years, &typed)
                             .into_iter()
                             .map(|value| CompletionItem {
                                 label: value.clone(),
@@ -412,7 +420,7 @@ impl CompletionProvider for QuerySuggestions {
                             .collect(),
                     )));
                 }
-                QueryField::Title | QueryField::OriginalYear => return none(),
+                QueryField::Title => return none(),
             };
             value_items(ranked(table, &typed), &typed, span)
         } else {

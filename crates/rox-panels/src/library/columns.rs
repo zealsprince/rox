@@ -4,6 +4,7 @@ use gpui::{SharedString, px};
 use gpui_component::table::{Column, ColumnSort};
 use rox_library::order::{Kind, Order, offers};
 use rox_library::projection::SortKey;
+use rox_library::text_tags::TextTag;
 use rox_library::view::CollapseState;
 use rox_panel_kit::config::{default_true, is_true};
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,8 @@ pub struct ColumnDef {
     pub sort: SortKey,
 }
 
-/// Adding one is an entry here plus its arm in `TrackTable::render_td`.
+/// Adding one is an entry here plus its arm in `TrackTable::render_td`. The shown text tags'
+/// columns come from their table.
 pub fn columns() -> &'static [ColumnDef] {
     static CACHE: std::sync::Mutex<Option<(&'static str, &'static [ColumnDef])>> =
         std::sync::Mutex::new(None);
@@ -33,7 +35,7 @@ pub fn columns() -> &'static [ColumnDef] {
     {
         return cached_columns;
     }
-    let built: Vec<ColumnDef> = vec![
+    let mut built: Vec<ColumnDef> = vec![
         ColumnDef {
             key: "cover",
             label: rox_i18n::t_static("columns-cover"),
@@ -277,9 +279,28 @@ pub fn columns() -> &'static [ColumnDef] {
             sort: SortKey::Title,
         },
     ];
+
+    // The shown text tags follow the original date.
+    let at = built
+        .iter()
+        .position(|def| def.key == "original_date")
+        .map_or(built.len(), |at| at + 1);
+    built.splice(at..at, TextTag::SHOWN.map(text_column));
+
     let leaked: &'static [ColumnDef] = Box::leak(built.into_boxed_slice());
     *cache = Some((locale, leaked));
     leaked
+}
+
+fn text_column(tag: TextTag) -> ColumnDef {
+    ColumnDef {
+        key: tag.column(),
+        label: rox_i18n::t_static(&tag.label_key()),
+        default_width: 140.,
+        right: false,
+        default_on: false,
+        sort: SortKey::of_text(tag).unwrap_or(SortKey::Title),
+    }
 }
 
 pub fn offered() -> impl Iterator<Item = &'static ColumnDef> {
@@ -490,6 +511,8 @@ fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
         Kind::OriginalYear => own == SortKey::OriginalYear,
 
         Kind::Composer => own == SortKey::Composer,
+
+        rox_library::text_kinds!() => kind.text().and_then(SortKey::of_text) == Some(own),
 
         Kind::Track => false,
     };

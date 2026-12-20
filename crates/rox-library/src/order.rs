@@ -9,14 +9,15 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::projection::{Projection, RowView, SortKey, SymTable};
 use crate::sort::natural_cmp;
+use crate::text_tags::{SHOWN, TextTag};
 use crate::year::Date;
 
 mod marks;
 
 pub use marks::Mark;
 
-/// What a list holds: tracks, or tracks gathered into albums, artists, genres, years or
-/// composers.
+/// What a list holds: tracks, or tracks gathered into albums, artists, genres, years,
+/// composers or the values of a shown text tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -28,6 +29,41 @@ pub enum Kind {
     Composer,
     /// Years by the original release date, or a track's own date where it has none.
     OriginalYear,
+    ReleaseType,
+    Label,
+    Media,
+    ReleaseCountry,
+    Work,
+    Grouping,
+    Conductor,
+    Lyricist,
+    Arranger,
+    Remixer,
+}
+
+impl Kind {
+    /// One kind per tag in `TextTag::SHOWN`, in its order.
+    pub const TEXTS: [Kind; SHOWN] = [
+        Self::ReleaseType,
+        Self::Label,
+        Self::Media,
+        Self::ReleaseCountry,
+        Self::Work,
+        Self::Grouping,
+        Self::Conductor,
+        Self::Lyricist,
+        Self::Arranger,
+        Self::Remixer,
+    ];
+
+    pub fn text(self) -> Option<TextTag> {
+        let at = Self::TEXTS.iter().position(|&kind| kind == self)?;
+        Some(TextTag::SHOWN[at])
+    }
+
+    pub fn of_text(tag: TextTag) -> Option<Self> {
+        tag.slot().map(|at| Self::TEXTS[at])
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +303,18 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::FileName]),
 ];
 
+static TEXT_LEADS: [SortKey; SHOWN] = SortKey::TEXTS;
+
+/// A text tag's values order as composers do, led by the tag itself.
+static TEXT_CHOICES: std::sync::LazyLock<[Vec<Choice>; SHOWN]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|at| {
+        let lead = choice(std::slice::from_ref(&TEXT_LEADS[at]));
+        std::iter::once(lead)
+            .chain(COMPOSER_CHOICES[1..].iter().map(|other| choice(other.keys)))
+            .collect()
+    })
+});
+
 /// The orders a list of `kind` offers, the first being its base order.
 pub fn choices(kind: Kind) -> &'static [Choice] {
     match kind {
@@ -283,6 +331,11 @@ pub fn choices(kind: Kind) -> &'static [Choice] {
         Kind::Composer => COMPOSER_CHOICES,
 
         Kind::OriginalYear => ORIGINAL_YEAR_CHOICES,
+
+        crate::text_kinds!() => match kind.text().and_then(TextTag::slot) {
+            Some(at) => &TEXT_CHOICES[at],
+            None => &[],
+        },
     }
 }
 
@@ -410,10 +463,28 @@ pub enum Cut {
     Composer,
     /// Tracks sharing an original year, or their own year where they have no original date.
     OriginalYear,
+    /// One unit for each value a shown text tag holds, split as composers are.
+    Text(TextTag),
 }
 
 impl Cut {
-    const COUNT: usize = 9;
+    const COUNT: usize = 9 + SHOWN;
+
+    /// The cut's place among an index's cuts.
+    fn index(self) -> usize {
+        match self {
+            Cut::Album => 0,
+            Cut::Artist => 1,
+            Cut::ArtistHeading => 2,
+            Cut::TrackArtist => 3,
+            Cut::Genre => 4,
+            Cut::GenreTerm => 5,
+            Cut::Year => 6,
+            Cut::Composer => 7,
+            Cut::OriginalYear => 8,
+            Cut::Text(tag) => 9 + tag.slot().unwrap_or(0),
+        }
+    }
 
     pub fn kind(self) -> Kind {
         match self {
@@ -428,6 +499,8 @@ impl Cut {
             Cut::Composer => Kind::Composer,
 
             Cut::OriginalYear => Kind::OriginalYear,
+
+            Cut::Text(tag) => Kind::of_text(tag).unwrap_or(Kind::Track),
         }
     }
 
@@ -447,12 +520,14 @@ impl Cut {
             Kind::Composer => Some(Cut::Composer),
 
             Kind::OriginalYear => Some(Cut::OriginalYear),
+
+            crate::text_kinds!() => kind.text().map(Cut::Text),
         }
     }
 
     /// Whether a track can be in more than one unit.
     pub fn repeats(self) -> bool {
-        matches!(self, Cut::GenreTerm | Cut::Composer)
+        matches!(self, Cut::GenreTerm | Cut::Composer | Cut::Text(_))
     }
 }
 
@@ -704,6 +779,20 @@ impl Units {
                 )
             }
 
+            Cut::Text(tag) => {
+                let names = p.text_names(tag);
+
+                gathered(
+                    order,
+                    |row, out| {
+                        let held = &names.of[p.text_sym(tag, row) as usize];
+                        out.extend(held.iter().map(|&at| at as u64));
+                    },
+                    |at| placed((!names.names[at as usize].is_empty()).then_some(at), last),
+                    last,
+                )
+            }
+
             Cut::GenreTerm => {
                 let held = GenreTerms::of(p, order);
                 let gathered = gathered(
@@ -830,6 +919,8 @@ impl Units {
             Cut::GenreTerm => &self.terms[key as usize],
 
             Cut::Composer => &p.composer_names().names[key as usize],
+
+            Cut::Text(tag) => &p.text_names(tag).names[key as usize],
 
             Cut::Year | Cut::OriginalYear => "",
         }
@@ -1015,7 +1106,7 @@ impl Units {
 
             Cut::Genre => Cow::Borrowed(&p.genres.lower[key as usize]),
 
-            Cut::GenreTerm | Cut::Composer | Cut::Year | Cut::OriginalYear => {
+            Cut::GenreTerm | Cut::Composer | Cut::Text(_) | Cut::Year | Cut::OriginalYear => {
                 Cow::Owned(crate::fold::fold(self.name(p, unit)))
             }
         }
@@ -1052,18 +1143,24 @@ impl Units {
 
     /// Whether a unit's value under `key` is its own name.
     fn names_by(&self, key: SortKey) -> bool {
-        matches!(
-            (self.cut, key),
-            (Cut::Album, SortKey::Album)
-                | (
-                    Cut::Artist | Cut::ArtistHeading | Cut::TrackArtist,
-                    SortKey::AlbumArtist | SortKey::Artist
-                )
-                | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
-                | (Cut::Year, SortKey::Year)
-                | (Cut::OriginalYear, SortKey::OriginalYear)
-                | (Cut::Composer, SortKey::Composer)
-        )
+        self.names_by_text(key)
+            || matches!(
+                (self.cut, key),
+                (Cut::Album, SortKey::Album)
+                    | (
+                        Cut::Artist | Cut::ArtistHeading | Cut::TrackArtist,
+                        SortKey::AlbumArtist | SortKey::Artist
+                    )
+                    | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
+                    | (Cut::Year, SortKey::Year)
+                    | (Cut::OriginalYear, SortKey::OriginalYear)
+                    | (Cut::Composer, SortKey::Composer)
+            )
+    }
+
+    /// Whether this is a text tag's cut and `key` sorts by that tag.
+    fn names_by_text(&self, key: SortKey) -> bool {
+        matches!((self.cut, key.text()), (Cut::Text(own), Some(tag)) if own == tag)
     }
 
     fn shown_name(&self, p: &Projection, unit: u32) -> Option<Value> {
@@ -1092,6 +1189,8 @@ impl Units {
     /// of its rated tracks.
     pub fn column(&self, p: &Projection, key: SortKey) -> Option<Vec<u64>> {
         let column = match (self.cut, key) {
+            (Cut::Text(_), key) if self.names_by_text(key) => self.place_column(),
+
             (Cut::Album, SortKey::AlbumArtist) => {
                 self.ranked(p.album_artist_ranks(), |key| (key >> 32) as usize)
             }
@@ -1105,12 +1204,7 @@ impl Units {
             | (Cut::Genre | Cut::GenreTerm, SortKey::Genre)
             | (Cut::Year, SortKey::Year)
             | (Cut::OriginalYear, SortKey::OriginalYear)
-            | (Cut::Composer, SortKey::Composer) => self
-                .nameless
-                .iter()
-                .enumerate()
-                .map(|(unit, &nameless)| if nameless { UNKNOWN } else { unit as u64 })
-                .collect(),
+            | (Cut::Composer, SortKey::Composer) => self.place_column(),
 
             (_, SortKey::Year) => self.date.clone(),
 
@@ -1164,6 +1258,15 @@ impl Units {
         Some(column)
     }
 
+    /// Units numbered in base order, the nameless ones last: a cut ranked by its own name.
+    fn place_column(&self) -> Vec<u64> {
+        self.nameless
+            .iter()
+            .enumerate()
+            .map(|(unit, &nameless)| if nameless { UNKNOWN } else { unit as u64 })
+            .collect()
+    }
+
     fn ranked(&self, rank: &[u32], symbol: impl Fn(u64) -> usize) -> Vec<u64> {
         self.key
             .iter()
@@ -1184,6 +1287,10 @@ impl Units {
 
     fn value(&self, p: &Projection, key: SortKey, unit: u32, raw: u64) -> Value {
         match (self.cut, key) {
+            (Cut::Text(_), key) if self.names_by_text(key) => {
+                Value::Name(self.name(p, unit).to_string())
+            }
+
             (Cut::Album, SortKey::AlbumArtist) => {
                 Value::Name(p.album_artists.strings[(self.key(unit) >> 32) as usize].clone())
             }
@@ -1426,7 +1533,7 @@ impl Index {
     }
 
     pub fn units(&self, p: &Projection, cut: Cut) -> &Arc<Units> {
-        self.cuts[cut as usize].get_or_init(|| Arc::new(Units::build(p, &self.order, cut)))
+        self.cuts[cut.index()].get_or_init(|| Arc::new(Units::build(p, &self.order, cut)))
     }
 
     pub fn heap_bytes(&self) -> usize {

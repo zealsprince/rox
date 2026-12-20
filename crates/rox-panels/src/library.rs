@@ -29,6 +29,7 @@ use rox_core::{QUEUE_CAP, SHUFFLE_SEED};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::order::{Cut, Kind, Order, Units};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
+use rox_library::text_tags::TextTag;
 use rox_library::view::{self, CollapseState, Group, GroupName, Grouping, Row, View, ViewSpec};
 use rox_services::backdrop::WindowBackdrop;
 
@@ -1306,8 +1307,8 @@ impl TrackTable {
                         date if date.year == 0 => String::new(),
                         date => date.year.to_string(),
                     },
-                    Kind::Composer => {
-                        match view::group_name(Kind::Composer, projection, group.key) {
+                    Kind::Composer | rox_library::text_kinds!() => {
+                        match view::group_name(self.group_by, projection, group.key) {
                             GroupName::Name(name) => name,
 
                             GroupName::Album(..) => String::new(),
@@ -1328,6 +1329,7 @@ impl TrackTable {
                     | Kind::Year
                     | Kind::OriginalYear
                     | Kind::Composer
+                    | rox_library::text_kinds!()
                     | Kind::Track => "",
                 };
                 group_head::GroupHead {
@@ -1576,6 +1578,7 @@ impl TrackTable {
             QueryField::Source => "source",
             QueryField::Comment => "comment",
             QueryField::Composer => "composer",
+            QueryField::Text(tag) => tag.column(),
             QueryField::Year
             | QueryField::OriginalYear
             | QueryField::Folder
@@ -1627,6 +1630,7 @@ impl TrackTable {
                         "genre" => v.genre,
                         "comment" => v.comment,
                         "composer" => v.composer,
+                        key if let Some(at) = text_slot(key) => v.texts[at],
                         "source" => {
                             source = rox_library::cue::source_label(v.source);
                             source.as_str()
@@ -2126,6 +2130,9 @@ impl TableDelegate for TrackTable {
             "composer" => cell
                 .text_color(palette::text_secondary())
                 .child(SharedString::from(v.composer.to_string())),
+            key if let Some(at) = text_slot(key) => cell
+                .text_color(palette::text_secondary())
+                .child(SharedString::from(v.texts[at].to_string())),
             "year" => cell
                 .text_color(palette::text_muted())
                 .child(fmt_num(v.year)),
@@ -4230,20 +4237,28 @@ impl LibraryPanel {
             );
 
             let rows = rows.when(header_mode != Headers::Off, |rows| {
+                let named = [
+                    "album",
+                    "artist",
+                    "genre",
+                    "year",
+                    "original year",
+                    "composer",
+                ];
+                let texts = TextTag::SHOWN.map(|tag| tag.column().replace('_', " "));
+                let keywords: Vec<&str> = named
+                    .into_iter()
+                    .chain(texts.iter().map(String::as_str))
+                    .collect();
+
                 rows.keyed(
                     "library-group-by",
-                    &[
-                        "album",
-                        "artist",
-                        "genre",
-                        "year",
-                        "original year",
-                        "composer",
-                    ],
+                    &keywords,
                     panel::choices_shared(
                         &GROUPS
-                            .into_iter()
+                            .iter()
                             .flatten()
+                            .copied()
                             .map(|kind| (group_label(Some(kind)), kind))
                             .collect::<Vec<_>>(),
                         self.group_by,
@@ -4549,7 +4564,7 @@ impl Panel for LibraryPanel {
             let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
                 panel::follow_panel(&panel, cx);
                 let mut submenu = submenu.check_side(Side::Right);
-                for group_by in GROUPS.into_iter().flatten() {
+                for group_by in GROUPS.iter().flatten().copied() {
                     submenu = submenu.item(panel::check_row(
                         group_label(Some(group_by)),
                         None,
@@ -5051,6 +5066,11 @@ impl Render for ColumnRenameWindow {
                     )),
             )
     }
+}
+
+/// The place in `TextTag::SHOWN` of the tag a column key names.
+fn text_slot(key: &str) -> Option<usize> {
+    TextTag::SHOWN.iter().position(|tag| tag.column() == key)
 }
 
 #[cfg(test)]

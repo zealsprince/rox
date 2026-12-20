@@ -79,12 +79,19 @@ fn field_label(field: FilterField) -> gpui::SharedString {
         FilterField::Source => rox_i18n::t!("filter-field-source"),
         FilterField::Comment => rox_i18n::t!("filter-field-comment"),
         FilterField::Composer => rox_i18n::t!("tags-field-composer"),
+        FilterField::OriginalYear => rox_i18n::t!("head-piece-original-year"),
+        rox_library::text_filter_fields!() => field
+            .text()
+            .map(crate::order::text_label)
+            .unwrap_or_default(),
     }
 }
 
 fn value_label(field: FilterField, value: &str) -> String {
     match field {
-        FilterField::Year if value == "0" => rox_i18n::t!("filter-unknown").to_string(),
+        FilterField::Year | FilterField::OriginalYear if value == "0" => {
+            rox_i18n::t!("filter-unknown").to_string()
+        }
         FilterField::Source => rox_library::cue::source_label(value),
         _ if value.is_empty() => rox_i18n::t!("filter-unknown").to_string(),
         _ => value.to_string(),

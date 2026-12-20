@@ -7,7 +7,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::order::{Cut, Kind, Order, Run, Units};
-use crate::projection::{FilterField, FilterSet, Projection, QueryField, SymTable, TermMode};
+use crate::projection::{
+    ComposerNames, FilterField, FilterSet, Projection, QueryField, SymTable, TermMode,
+};
 
 const PAR_CHUNK: usize = 64 * 1024;
 
@@ -73,8 +75,8 @@ pub fn group_name(kind: Kind, projection: &Projection, key: u64) -> GroupName {
 
         Kind::Year | Kind::OriginalYear => GroupName::Name(key.to_string()),
 
-        Kind::Composer => {
-            let names = &projection.composer_names().names;
+        Kind::Composer | crate::text_kinds!() => {
+            let names = split_names(projection, kind).map_or(&[][..], |names| &names.names);
 
             GroupName::Name(names.get(key as usize).cloned().unwrap_or_default())
         }
@@ -83,18 +85,43 @@ pub fn group_name(kind: Kind, projection: &Projection, key: u64) -> GroupName {
     }
 }
 
-/// Which composers a search or a filter singles out, as a test on a composer's place among
-/// the names. `None` when neither names one.
-fn composer_picks(projection: &Projection, query: &str, filter: &FilterSet) -> Option<Vec<bool>> {
+/// The single values a kind's joined ones split into: composers, or a shown text tag's.
+fn split_names(projection: &Projection, kind: Kind) -> Option<&ComposerNames> {
+    match kind {
+        Kind::Composer => Some(projection.composer_names()),
+        kind => kind.text().map(|tag| projection.text_names(tag)),
+    }
+}
+
+/// What a row holds under a kind that splits its values, as a symbol of that kind's table.
+fn split_sym(projection: &Projection, kind: Kind, row: usize) -> u32 {
+    match kind.text() {
+        Some(tag) => projection.text_sym(tag, row),
+        None => projection.composer_sym(row),
+    }
+}
+
+/// Which single values of `kind` a search or a filter singles out, as a test on a value's
+/// place among the names. `None` when neither names one.
+fn split_picks(
+    projection: &Projection,
+    kind: Kind,
+    query: &str,
+    filter: &FilterSet,
+) -> Option<Vec<bool>> {
+    let (query_field, filter_field) = match kind.text() {
+        Some(tag) => (QueryField::Text(tag), FilterField::of_text(tag)?),
+        None => (QueryField::Composer, FilterField::Composer),
+    };
     let pins: Vec<String> = crate::projection::parse_query(query)
         .into_iter()
-        .filter(|term| term.field == Some(QueryField::Composer) && term.mode == TermMode::Match)
+        .filter(|term| term.field == Some(query_field) && term.mode == TermMode::Match)
         .map(|term| term.needle)
         .collect();
     let picks: Vec<&String> = filter
         .fields
         .iter()
-        .filter(|(field, _)| *field == FilterField::Composer)
+        .filter(|(field, _)| *field == filter_field)
         .flat_map(|(_, values)| values.iter())
         .collect();
     if pins.is_empty() && picks.is_empty() {
@@ -115,8 +142,7 @@ fn composer_picks(projection: &Projection, query: &str, filter: &FilterSet) -> O
     };
 
     Some(
-        projection
-            .composer_names()
+        split_names(projection, kind)?
             .names
             .iter()
             .map(wanted)
@@ -215,7 +241,7 @@ impl CollapseState {
                 }));
             }
 
-            Kind::Composer => {
+            Kind::Composer | crate::text_kinds!() => {
                 let saved: HashSet<String> = self
                     .except
                     .iter()
@@ -224,7 +250,7 @@ impl CollapseState {
                         GroupName::Album(..) => None,
                     })
                     .collect();
-                let names = &projection.composer_names().names;
+                let names = split_names(projection, kind).map_or(&[][..], |names| &names.names);
                 except.extend(
                     names
                         .iter()
@@ -394,17 +420,19 @@ fn grouped(
     };
     let taken = |row: u32| hit.as_ref().is_none_or(|hit| hit[row as usize]);
 
-    // Under a search or a filter that singles composers out, a track shows under those
-    // alone. A pin can match across the "; " joining two names, and then no single name
-    // holds it: that track matched all the same, so it keeps every place.
-    let picks = (units.cut() == Cut::Composer)
-        .then(|| composer_picks(projection, spec.query, spec.filter))
-        .flatten();
+    // Under a search or a filter that singles composers or a tag's values out, a track shows
+    // under those alone. A pin can match across the "; " joining two names, and then no
+    // single name holds it: that track matched all the same, so it keeps every place.
+    let split = matches!(units.cut(), Cut::Composer | Cut::Text(_)).then(|| units.kind());
+    let picks = split.and_then(|kind| {
+        let picks = split_picks(projection, kind, spec.query, spec.filter)?;
+        Some((kind, split_names(projection, kind)?, picks))
+    });
 
     let (rows, mut runs) = match &picks {
-        Some(picks) => {
-            let names = projection.composer_names();
-            let held = |row: u32| &names.of[projection.composer_sym(row as usize) as usize];
+        Some((kind, names, picks)) => {
+            let kind = *kind;
+            let held = |row: u32| &names.of[split_sym(projection, kind, row as usize) as usize];
 
             units.cut_where(|unit, row| {
                 taken(row)
@@ -1077,6 +1105,67 @@ mod tests {
 
         let albums = shelf.albums(1);
         assert!(!albums.repeats);
+    }
+
+    /// `mixed` with each composer moved to the conductor tag.
+    fn conducted() -> Projection {
+        let rows: Vec<TrackRow> = [
+            ("/m/1.flac", "Hymn", "Alpha; Beta"),
+            ("/m/2.flac", "Aria", "Beta"),
+            ("/m/3.flac", "Song", ""),
+            ("/m/4.flac", "Etude", "Gamma; Alpha"),
+            ("/m/5.flac", "Ode", "Alpha"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (path, title, conductor))| {
+            let mut row = shaped(path, "Ann", "One", title, "", 1990, "", at as u16 + 1);
+            row.text_tags
+                .set(crate::text_tags::TextTag::Conductor, conductor);
+            row
+        })
+        .collect();
+
+        projection(&rows)
+    }
+
+    #[test]
+    fn a_text_tag_splits_into_its_values_for_grouping_search_and_filter() {
+        let shelf = Shelf::of(conducted());
+        let view = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Conductor, 1))));
+
+        assert!(view.repeats);
+        assert_eq!(
+            named(&shelf.laid(Kind::Conductor, &view)),
+            [
+                ("", vec!["Song"]),
+                ("Alpha", vec!["Hymn", "Etude", "Ode"]),
+                ("Beta", vec!["Hymn", "Aria"]),
+                ("Gamma", vec!["Etude"]),
+            ],
+            "a track with two conductors is under both, as composers are"
+        );
+
+        let pinned = shelf.view(&ViewSpec {
+            query: "conductor:alpha",
+            ..shelf.spec(Some(shelf.grouping(Kind::Conductor, 1)))
+        });
+        assert_eq!(
+            named(&shelf.laid(Kind::Conductor, &pinned)),
+            [("Alpha", vec!["Hymn", "Etude", "Ode"])],
+        );
+
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Conductor, "Beta");
+        let picked = shelf.view(&ViewSpec {
+            filter: &filter,
+            ..shelf.spec(Some(shelf.grouping(Kind::Conductor, 1)))
+        });
+        assert_eq!(
+            named(&shelf.laid(Kind::Conductor, &picked)),
+            [("Beta", vec!["Hymn", "Aria"])],
+            "a filter on one value takes the tracks holding it, under that value alone"
+        );
     }
 
     #[test]

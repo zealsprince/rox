@@ -98,6 +98,24 @@ impl Projection {
         years
     }
 
+    /// The years original dates name, newest first: what an `originalyear:` search can match.
+    pub fn distinct_original_years(&self) -> Vec<u16> {
+        let Some(column) = &self.original else {
+            return Vec::new();
+        };
+
+        let mut years: Vec<u16> = column
+            .iter()
+            .enumerate()
+            .map(|(row, &packed)| (row, unpack_original(packed).year))
+            .filter(|&(row, y)| y != 0 && self.is_browsable(row as u32))
+            .map(|(_, y)| y)
+            .collect();
+        years.sort_unstable_by(|a, b| b.cmp(a));
+        years.dedup();
+        years
+    }
+
     pub fn filter_mask(&self, filter: &FilterSet) -> Option<Vec<bool>> {
         if filter.is_empty() {
             return None;
@@ -107,7 +125,9 @@ impl Projection {
             Sym { column: &'a [u32], ok: Vec<bool> },
             Comment(Vec<bool>),
             Composer(Vec<bool>),
+            Text(TextTag, Vec<bool>),
             Year(Vec<bool>),
+            OriginalYear(Vec<bool>),
         }
 
         let fold = self.fold;
@@ -176,14 +196,31 @@ impl Projection {
                         .map(|s| values.iter().any(|v| composer_has(s, v, fold)))
                         .collect(),
                 ),
-                FilterField::Year => {
+                FilterField::Year | FilterField::OriginalYear => {
                     let mut ok = vec![false; usize::from(u16::MAX) + 1];
                     for v in values {
                         if let Ok(y) = v.parse::<u16>() {
                             ok[y as usize] = true;
                         }
                     }
-                    Check::Year(ok)
+
+                    match field {
+                        FilterField::Year => Check::Year(ok),
+                        _ => Check::OriginalYear(ok),
+                    }
+                }
+
+                crate::text_filter_fields!() => {
+                    let tag = field.text().expect("each text field names a shown tag");
+
+                    Check::Text(
+                        tag,
+                        self.text_table(tag)
+                            .strings
+                            .iter()
+                            .map(|s| values.iter().any(|v| composer_has(s, v, fold)))
+                            .collect(),
+                    )
                 }
             })
             .collect();
@@ -206,7 +243,9 @@ impl Projection {
                         Check::Sym { column, ok } => ok[column[i] as usize],
                         Check::Comment(ok) => ok[self.comment_sym(i) as usize],
                         Check::Composer(ok) => ok[self.composer_sym(i) as usize],
+                        Check::Text(tag, ok) => ok[self.text_sym(*tag, i) as usize],
                         Check::Year(ok) => ok[self.year[i] as usize],
+                        Check::OriginalYear(ok) => ok[self.original_or_own(i).year as usize],
                     })
                 })
                 .collect(),

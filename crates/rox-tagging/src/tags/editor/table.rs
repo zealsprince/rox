@@ -113,7 +113,7 @@ impl TagEditor {
             let mut cells = Vec::with_capacity(self.tracks.len());
             for _ in &self.tracks {
                 let mut row = Vec::with_capacity(FIELDS.len());
-                for (field, _, _) in FIELDS {
+                for (field, _, _) in FIELDS.iter() {
                     let input = cx.new(|cx| {
                         let mut input =
                             InputState::new(window, cx).placeholder(field_placeholder(field));

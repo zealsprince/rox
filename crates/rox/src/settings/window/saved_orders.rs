@@ -18,15 +18,20 @@ const NAME_COL_W: Pixels = px(140.);
 const KIND_W: Pixels = px(120.);
 const NAMES_MAX_H: Pixels = px(240.);
 
-const KINDS: [Kind; 7] = [
-    Kind::Track,
-    Kind::Album,
-    Kind::Artist,
-    Kind::Genre,
-    Kind::Year,
-    Kind::OriginalYear,
-    Kind::Composer,
-];
+/// The shown text tags follow composers.
+static KINDS: std::sync::LazyLock<Vec<Kind>> = std::sync::LazyLock::new(|| {
+    let named = [
+        Kind::Track,
+        Kind::Album,
+        Kind::Artist,
+        Kind::Genre,
+        Kind::Year,
+        Kind::OriginalYear,
+        Kind::Composer,
+    ];
+
+    named.into_iter().chain(Kind::TEXTS).collect()
+});
 
 pub(super) fn kind_label(kind: Kind) -> SharedString {
     match kind {
@@ -43,6 +48,15 @@ pub(super) fn kind_label(kind: Kind) -> SharedString {
         Kind::Composer => rox_i18n::t!("order-kind-composers"),
 
         Kind::OriginalYear => rox_i18n::t!("order-kind-original-years"),
+
+        rox_library::text_kinds!() => match kind.text() {
+            Some(tag) => rox_i18n::translate(
+                &format!("order-kind-{}", tag.column().replace('_', "-")),
+                None,
+            ),
+
+            None => SharedString::default(),
+        },
     }
 }
 
@@ -660,7 +674,7 @@ impl SettingsWindow {
             .dropdown_menu({
                 let this = this.clone();
                 move |mut menu, _, _| {
-                    for listed in KINDS {
+                    for listed in KINDS.iter().copied() {
                         let this = this.clone();
                         menu = menu.item(
                             PopupMenuItem::new(kind_label(listed))
@@ -1121,7 +1135,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_name_and_keys_to_build_from() {
-        for kind in KINDS {
+        for kind in KINDS.iter().copied() {
             let entries = order_ui::sort_entries(kind, keys(kind));
 
             assert_eq!(entries.len(), keys(kind).len(), "{kind:?}");

@@ -11,6 +11,43 @@ pub enum FilterField {
     Source,
     Comment,
     Composer,
+    /// By the original year where a track has one, its own year otherwise.
+    OriginalYear,
+    ReleaseType,
+    Label,
+    Media,
+    ReleaseCountry,
+    Work,
+    Grouping,
+    Conductor,
+    Lyricist,
+    Arranger,
+    Remixer,
+}
+
+impl FilterField {
+    /// One field per tag in `TextTag::SHOWN`, in its order.
+    pub const TEXTS: [FilterField; SHOWN] = [
+        Self::ReleaseType,
+        Self::Label,
+        Self::Media,
+        Self::ReleaseCountry,
+        Self::Work,
+        Self::Grouping,
+        Self::Conductor,
+        Self::Lyricist,
+        Self::Arranger,
+        Self::Remixer,
+    ];
+
+    pub fn text(self) -> Option<TextTag> {
+        let at = Self::TEXTS.iter().position(|&field| field == self)?;
+        Some(TextTag::SHOWN[at])
+    }
+
+    pub fn of_text(tag: TextTag) -> Option<Self> {
+        tag.slot().map(|at| Self::TEXTS[at])
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -96,7 +133,8 @@ impl FilterSet {
                 }
                 FilterField::Year => values.contains(&fields.year.to_string()),
                 FilterField::Source => values.iter().any(|v| v == fields.source),
-                FilterField::Comment | FilterField::Composer => false,
+                // Fields only the projection holds.
+                _ => false,
             }
         })
     }
@@ -213,7 +251,10 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
             f.numeric()
                 || matches!(
                     f,
-                    QueryField::Comment | QueryField::Composer | QueryField::OriginalYear
+                    QueryField::Comment
+                        | QueryField::Composer
+                        | QueryField::OriginalYear
+                        | QueryField::Text(_)
                 )
         }) {
             return false;
@@ -253,7 +294,8 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::Added
                 | QueryField::Comment
                 | QueryField::Composer
-                | QueryField::OriginalYear,
+                | QueryField::OriginalYear
+                | QueryField::Text(_),
             ) => false,
         };
         hit != t.negated()

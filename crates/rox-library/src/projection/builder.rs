@@ -44,6 +44,9 @@ pub struct Builder {
     pub(super) sources: Interner,
     pub(super) comments: Interner,
     pub(super) composers: Interner,
+    /// Per shown text tag, absent until a row has a value. Symbol 0 is the empty value.
+    pub(super) text: [Option<Vec<u32>>; SHOWN],
+    pub(super) texts: [Interner; SHOWN],
     pub(super) overflowed: bool,
 }
 
@@ -56,6 +59,7 @@ impl Builder {
             genres: Interner::folded(fold),
             comments: Interner::folded(fold),
             composers: Interner::folded(fold),
+            texts: text_interners(fold),
             ..Default::default()
         }
     }
@@ -174,6 +178,23 @@ impl Builder {
         self.composer
             .push(self.composers.intern_row(row.composer, "", owned));
         self.original.push(pack_original(row.original_date));
+
+        let rows = self.db_id.len();
+        for (at, value) in row.texts.into_iter().enumerate() {
+            let sym = self.texts[at].intern_row(value, "", owned);
+
+            match &mut self.text[at] {
+                Some(column) => column.push(sym),
+
+                None if sym != 0 => {
+                    let mut column = vec![0; rows - 1];
+                    column.push(sym);
+                    self.text[at] = Some(column);
+                }
+
+                None => {}
+            }
+        }
         true
     }
 
@@ -188,6 +209,16 @@ impl Builder {
     pub fn ids(&self) -> &[i64] {
         &self.db_id
     }
+}
+
+/// One interner per shown text tag, each holding the empty value as symbol 0 so a column made
+/// late can be filled with zeros for the rows before it.
+pub(super) fn text_interners(fold: bool) -> [Interner; SHOWN] {
+    std::array::from_fn(|_| {
+        let mut interner = Interner::folded(fold);
+        interner.intern("", "");
+        interner
+    })
 }
 
 fn lay_over(interner: &mut Interner, meta: &HashMap<String, String>) {

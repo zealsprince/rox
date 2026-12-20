@@ -32,6 +32,7 @@ mod keymap;
 mod lastfm;
 mod lyrics;
 mod milkdrop_picker;
+mod milkdrop_shipped;
 mod needs;
 mod objects;
 mod package_card;
@@ -64,6 +65,7 @@ mod workspace;
 mod workspace_fonts;
 mod workspace_icons;
 mod workspaces;
+mod workspaces_window;
 
 use gpui::{
     App, AppContext, Application, Bounds, SharedString, TitlebarOptions, WindowBounds,
@@ -398,6 +400,11 @@ fn main() {
         std::process::exit(code);
     }
 
+    // A socket client only: no window, audio, instance claim, log or data folder of its own.
+    if std::env::args().nth(1).as_deref() == Some("ctl") {
+        std::process::exit(rox_cli::ctl(std::env::args().skip(2).collect()));
+    }
+
     // First: mallopt decides arena policy as threads first contend.
     tune_allocator();
     install_gpu_lost_restart();
@@ -481,6 +488,8 @@ fn main() {
 
         // Before any window opens, or a shipped look's first frame paints bare.
         workspaces::trust_shipped_shaders();
+        // Before any window opens, so the first preset scan lists them.
+        milkdrop_shipped::seed();
         workspace::install_backdrop_shade();
         // Or the backdrop's thread keeps issuing GL calls while glibc runs Mesa's exit handlers.
         cx.on_app_quit(|_| {

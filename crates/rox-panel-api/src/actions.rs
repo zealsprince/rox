@@ -15,7 +15,7 @@ actions!(
     ]
 );
 
-// Named under canvas: `roxctl action` and scripts call them by that name.
+// Named under canvas: `rox ctl action` and scripts call them by that name.
 actions!(canvas, [Undo, Redo]);
 
 pub const QUEUE_UNDO_CONTEXT: &str = "QueueUndo";

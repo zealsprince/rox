@@ -75,7 +75,7 @@ Two flags cover the non-default socket, and a third opens the drive tools:
 | `plugin_action`  | `source`, `action`, optional `items`, `params`                | runs an action the plugin declares, or starts it as a job             |
 
 The socket does everything the tools do and more. Queue edits, seeking, volume, and
-artwork stay socket-only, reachable through `roxctl` or any JSON-RPC client. `--dev`
+artwork stay socket-only, reachable through `rox ctl` or any JSON-RPC client. `--dev`
 lifts part of the debug scope into MCP as the `ui_` tools, which proxy `debug.windows`,
 `debug.panels`, `debug.actions`, `debug.action` (debug builds only), and the synthetic
 input methods (debug builds only); the

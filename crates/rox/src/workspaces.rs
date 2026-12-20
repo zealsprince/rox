@@ -611,6 +611,64 @@ fn store_in(dir: &Path, bundle: &WorkspaceBundle, assets_from: Option<&Path>) ->
     }
 }
 
+/// Saves the running look as `name` and takes a picture of the front window for its tile. The
+/// archive is written first, so the workspace is saved whether or not a picture can be taken.
+pub(crate) fn save_live(name: &str, cx: &mut App) -> bool {
+    let stored = store(&snapshot(name, &Settings::load()));
+    if stored && crate::previews::can_capture() {
+        picture_saved(name.to_string(), cx);
+    }
+
+    stored
+}
+
+fn picture_saved(name: String, cx: &mut App) {
+    let taking = crate::previews::capture_look(false, cx);
+
+    cx.spawn(async move |cx| {
+        let pictures = match taking.await {
+            Ok(pictures) => pictures,
+            Err(e) => {
+                log::info!("workspace {name:?}: saved without a picture: {e}");
+                return;
+            }
+        };
+
+        let dir = settings::workspaces_dir();
+        let packing = cx.background_executor().spawn({
+            let name = name.clone();
+            async move { picture_in(&dir, &name, pictures) }
+        });
+        if let Err(e) = packing.await {
+            log::warn!("workspace {name:?}: keeping its picture: {e}");
+        }
+    })
+    .detach();
+}
+
+/// Replaces the pictures a saved workspace carries: the ones it had show the look before the
+/// save.
+fn picture_in(dir: &Path, name: &str, pictures: Vec<(Preview, Vec<u8>)>) -> Result<(), String> {
+    if pictures.is_empty() {
+        return Ok(());
+    }
+
+    let archive = file_of_in(dir, name);
+    let mut bundle =
+        read_file(&archive).ok_or_else(|| format!("{} can't be read", archive.display()))?;
+    bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
+
+    pack_in(
+        &archive,
+        &bundle,
+        Files {
+            archives: vec![archive.clone()],
+            previews: pictures,
+            ..Files::default()
+        },
+    )
+}
+
 #[derive(Default)]
 struct Files<'a> {
     drained: Drained,
@@ -1822,6 +1880,7 @@ pub(crate) fn watch(cx: &mut App) {
             let reloaded = cx.update(|cx| {
                 if !touched.archives.is_empty() {
                     reload_if_active(&touched.archives, cx);
+                    crate::workspaces_window::changed(cx);
                 }
                 if touched.look {
                     reload_live(&file, &mut seen, cx);

@@ -404,6 +404,7 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-application-section-control-socket"),
                 None,
                 |rows| {
+                    let rows = rows.toggle(&declared::CTL_ENABLED, cx);
                     rows.custom(&["socket", "ipc", "control", "roxctl", "mcp"], || {
                         let path = crate::integrations::ipc::listening_at();
                         let text = path.display().to_string();

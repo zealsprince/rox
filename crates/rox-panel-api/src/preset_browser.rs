@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Asset as _, Context, Div, Entity, EventEmitter, ImageAssetLoader, ImageCache,
-    ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
+    AnyElement, App, Asset as _, Context, Div, Entity, EntityId, EventEmitter, ImageAssetLoader,
+    ImageCache, ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
     RenderImage, Resource, ScrollStrategy, SharedString, Stateful, Subscription,
     UniformListScrollHandle, WeakEntity, Window, canvas, div, hash, image_cache, img, prelude::*,
     px, svg, uniform_list,
@@ -21,6 +21,7 @@ use rox_core::settings as core_settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::folders::{Node, build_roots, sum_counts};
+use rox_library::sort::natural_cmp;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui as settings_ui;
 
@@ -79,12 +80,15 @@ const NOTE_DETAIL_CHARS: usize = 240;
 
 const THUMB_POLL: Duration = Duration::from_millis(300);
 
+const SHIPPED_LOGO: Pixels = px(36.);
+
 /// A window's own image cache keeps everything it loaded: a 100k-preset pack runs it out of texture
 /// memory.
 const THUMB_CACHE: usize = 240;
 
 struct ThumbCache {
     me: WeakEntity<ThumbCache>,
+    room: usize,
     loaded: HashMap<u64, Arc<RenderImage>>,
     used: HashMap<u64, u64>,
     tick: u64,
@@ -95,6 +99,7 @@ impl ThumbCache {
     fn new(cx: &mut Context<Self>) -> Self {
         ThumbCache {
             me: cx.entity().downgrade(),
+            room: THUMB_CACHE,
             loaded: HashMap::new(),
             used: HashMap::new(),
             tick: 0,
@@ -102,8 +107,15 @@ impl ThumbCache {
         }
     }
 
+    /// A cache smaller than one screen of cells evicts thumbnails it is still drawing. Each one
+    /// reloads and evicts the next, and the window never stops repainting. A 2586x1456 window
+    /// shows 18 columns by 13 rows, which is past the floor.
+    fn fit(&mut self, shown: usize) {
+        self.room = THUMB_CACHE.max(shown * 2);
+    }
+
     fn evict(&mut self, cx: &mut App) {
-        while self.loaded.len() > THUMB_CACHE {
+        while self.loaded.len() > self.room {
             let Some(oldest) = self
                 .used
                 .iter()
@@ -666,6 +678,13 @@ pub trait PresetHost: 'static {
     fn pick(&self, path: PathBuf, cx: &mut App);
     fn random(&self, cx: &mut App);
 
+    /// The entity this host reads from, when there is one. gpui redraws a window for every
+    /// change in an entity its frame read, so a window drawing from a host forgets the read and
+    /// redraws from `watch`.
+    fn entity(&self) -> Option<EntityId> {
+        None
+    }
+
     fn watch(
         &self,
         wake: Rc<dyn Fn(&mut App)>,
@@ -688,6 +707,10 @@ pub struct PresetTree {
     pub entries: Vec<PresetEntry>,
     pub roots: Vec<Node>,
     by_folder: HashMap<String, Vec<usize>>,
+    /// The user's own presets folder, when what it holds is the top level.
+    opened: Option<String>,
+    /// The folder of presets rox ships, when it is at the top level.
+    shipped: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -715,6 +738,13 @@ pub struct PresetRows {
 
 impl PresetTree {
     pub fn build(presets: &[PathBuf]) -> PresetTree {
+        Self::build_in(presets, &[], None)
+    }
+
+    /// `roots` are the folders the scan read, the user's own first. Each gets its own branch, so
+    /// two of them under one home folder don't meet in a `home` folder at the top. The user's own
+    /// folder is opened: what it holds is the top level, the folder rox ships first.
+    pub fn build_in(presets: &[PathBuf], roots: &[PathBuf], shipped: Option<&Path>) -> PresetTree {
         let mut entries = Vec::with_capacity(presets.len());
         let mut by_folder: HashMap<String, Vec<usize>> = HashMap::new();
         let mut folders: Vec<String> = Vec::new();
@@ -736,11 +766,73 @@ impl PresetTree {
                 label: SharedString::from(label),
             });
         }
+
+        // Each folder goes to the deepest root that holds it.
+        let mut under: Vec<Vec<String>> = vec![Vec::new(); roots.len()];
+        let mut outside: Vec<String> = Vec::new();
+        for folder in folders {
+            let held = roots
+                .iter()
+                .enumerate()
+                .filter(|(_, root)| Path::new(&folder).starts_with(root))
+                .max_by_key(|(_, root)| root.as_os_str().len())
+                .map(|(index, _)| index);
+            match held {
+                Some(index) => under[index].push(folder),
+                None => outside.push(folder),
+            }
+        }
+
+        let mut opened = None;
+        let mut tops: Vec<Node> = Vec::new();
+        for (index, folders) in under.iter().enumerate() {
+            let mut branch = build_roots(folders);
+            let own = roots[index].to_string_lossy();
+            if index == 0 && branch.len() == 1 && branch[0].path == own {
+                opened = Some(own.into_owned());
+                tops.append(&mut branch[0].children);
+            } else {
+                tops.append(&mut branch);
+            }
+        }
+        tops.append(&mut build_roots(&outside));
+
+        let shipped = shipped
+            .map(|path| path.to_string_lossy().into_owned())
+            .filter(|path| tops.iter().any(|node| node.path == *path));
+        tops.sort_by(|a, b| {
+            let first = |node: &Node| shipped.as_deref() != Some(node.path.as_str());
+            first(a)
+                .cmp(&first(b))
+                .then_with(|| natural_cmp(&a.label.to_lowercase(), &b.label.to_lowercase()))
+                .then_with(|| a.label.cmp(&b.label))
+        });
+
+        // Two branches can end in folders of one name. Their paths tell them apart.
+        let lower: Vec<String> = tops.iter().map(|node| node.label.to_lowercase()).collect();
+        for index in 0..tops.len() {
+            let clash = (0..tops.len()).any(|other| other != index && lower[other] == lower[index]);
+            if clash {
+                tops[index].label = tops[index].path.clone();
+            }
+        }
+
         PresetTree {
-            roots: build_roots(&folders),
+            roots: tops,
             entries,
             by_folder,
+            opened,
+            shipped,
         }
+    }
+
+    pub fn is_shipped(&self, folder: &str) -> bool {
+        self.shipped.as_deref() == Some(folder)
+    }
+
+    /// The presets loose at the top level, which only the opened folder can have.
+    fn loose(&self) -> Option<&str> {
+        self.opened.as_deref()
     }
 
     pub fn rows(
@@ -808,6 +900,16 @@ impl PresetTree {
         for root in roots.iter() {
             walk.folder(root, 0);
         }
+
+        let loose = self.opened.as_deref().and_then(|path| hits.get(path));
+        for &entry in loose.into_iter().flatten() {
+            if walk.shown >= walk.cap {
+                break;
+            }
+            walk.shown += 1;
+            walk.rows.push(PresetRow::Preset { entry, depth: 0 });
+        }
+
         PresetRows {
             rows: walk.rows,
             matched: matched_total,
@@ -846,6 +948,7 @@ impl PresetTree {
             entries,
             roots,
             by_folder,
+            ..
         } = self;
         let mut matched_total = 0usize;
         let mut counts: HashMap<&str, (u32, u32)> = HashMap::with_capacity(by_folder.len());
@@ -886,7 +989,13 @@ impl PresetTree {
 
     fn contents(&self, folder: Option<&str>) -> (Vec<&Node>, Vec<usize>) {
         match folder {
-            None => (self.roots.iter().collect(), Vec::new()),
+            None => (
+                self.roots.iter().collect(),
+                self.loose()
+                    .and_then(|path| self.by_folder.get(path))
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
             Some(path) => match self.node(path) {
                 Some(node) => (
                     node.children.iter().collect(),
@@ -1061,12 +1170,20 @@ impl PresetBrowser {
         let first = self.presets.is_empty();
         self.presets = presets.to_vec();
         self.presets_gen += 1;
-        self.tree = PresetTree::build(presets);
+        self.tree = PresetTree::build_in(
+            presets,
+            &core_settings::milkdrop_scan_roots(),
+            Some(&core_settings::milkdrop_shipped_dir()),
+        );
         if !self.seeded && !self.tree.roots.is_empty() {
             self.seeded = true;
-            self.expanded
-                .extend(self.tree.roots.iter().map(|root| root.path.clone()));
-            self.expanded_gen += 1;
+
+            // An opened folder already shows what one open root would.
+            if self.tree.loose().is_none() {
+                self.expanded
+                    .extend(self.tree.roots.iter().map(|root| root.path.clone()));
+                self.expanded_gen += 1;
+            }
         }
         if self
             .folder
@@ -1273,6 +1390,8 @@ impl PresetBrowser {
             View::Grid => {
                 if self.tree.node(&folder).is_some() {
                     self.folder = Some(folder);
+                } else if self.tree.loose() == Some(folder.as_str()) {
+                    self.folder = None;
                 }
             }
         }
@@ -1352,6 +1471,7 @@ impl PresetBrowser {
                     let own: Vec<usize> = self
                         .folder
                         .as_deref()
+                        .or(self.tree.loose())
                         .and_then(|path| hits.get(path).cloned())
                         .unwrap_or_default();
                     self.cells = folders
@@ -1498,7 +1618,15 @@ impl PresetBrowser {
                         .xsmall()
                         .text_color(palette::text_muted()),
                 )
-                .child(div().min_w_0().child(label.clone()))
+                .when(self.tree.is_shipped(path), |row| {
+                    row.child(
+                        Icon::default()
+                            .path(icons::LOGO)
+                            .xsmall()
+                            .text_color(palette::accent()),
+                    )
+                })
+                .child(div().min_w_0().child(self.folder_label(path, label)))
                 .child(
                     div()
                         .text_color(palette::text_muted())
@@ -1624,11 +1752,19 @@ impl PresetBrowser {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
+                        .child(if self.tree.is_shipped(path) {
+                            svg()
+                                .path(icons::LOGO)
+                                .flex_none()
+                                .size(SHIPPED_LOGO)
+                                .text_color(palette::accent())
+                                .into_any_element()
+                        } else {
                             Icon::default()
                                 .path(icons::FOLDER)
-                                .text_color(palette::text_muted()),
-                        ),
+                                .text_color(palette::text_muted())
+                                .into_any_element()
+                        }),
                 )
                 .child(
                     div()
@@ -1636,7 +1772,13 @@ impl PresetBrowser {
                         .flex_row()
                         .items_center()
                         .gap(tokens::SPACE_XS)
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.folder_label(path, label)),
+                        )
                         .child(
                             div()
                                 .flex_none()
@@ -1717,6 +1859,15 @@ impl PresetBrowser {
         line
     }
 
+    /// The folder rox ships its presets in is named as rox's, whatever it is called on disk.
+    fn folder_label(&self, path: &str, label: &SharedString) -> SharedString {
+        if self.tree.is_shipped(path) {
+            rox_i18n::t!("milkdrop-built-in")
+        } else {
+            label.clone()
+        }
+    }
+
     fn want_thumbs(&self, range: std::ops::Range<usize>) {
         let Some(thumbs) = self.thumbs.as_ref() else {
             return;
@@ -1742,6 +1893,7 @@ impl PresetBrowser {
             ancestors.sort_by_key(String::len);
             chain.extend(ancestors.into_iter().filter_map(|path| {
                 let label = SharedString::from(self.tree.node(&path)?.label.clone());
+                let label = self.folder_label(&path, &label);
                 Some((Some(path), label))
             }));
         }
@@ -1915,6 +2067,8 @@ impl Render for PresetBrowser {
                 move |this, range: std::ops::Range<usize>, _, cx| match view {
                     View::Tree => range.map(|index| this.row(index, cx)).collect(),
                     View::Grid => {
+                        let shown = range.len() * this.cell.columns.max(1);
+                        this.cache.update(cx, |cache, _| cache.fit(shown));
                         this.want_thumbs(range.clone());
                         range.map(|row| this.grid_row(row, cx)).collect()
                     }
@@ -2269,6 +2423,95 @@ mod tests {
 
         let (folders, presets) = tree.contents(Some(&native("/packs/nowhere")));
         assert!(folders.is_empty() && presets.is_empty());
+    }
+
+    fn top_labels(tree: &PresetTree) -> Vec<&str> {
+        let (folders, _) = tree.contents(None);
+        folders.iter().map(|node| node.label.as_str()).collect()
+    }
+
+    #[test]
+    fn the_users_own_folder_opens_into_the_top_level() {
+        let own = PathBuf::from(native("/data/rox/milkdrop/presets"));
+        let added = PathBuf::from(native("/data/packs/cream"));
+        let tree = PresetTree::build_in(
+            &preset_paths(&[
+                "/data/rox/milkdrop/presets/Zeal/One.milk",
+                "/data/rox/milkdrop/presets/rox/rox - Tidewater.milk",
+                "/data/rox/milkdrop/presets/Loose.milk",
+                "/data/packs/cream/Fractal/Geiss.milk",
+                "/data/packs/cream/Waveform/Rovastar.milk",
+            ]),
+            &[own.clone(), added],
+            Some(&own.join("rox")),
+        );
+
+        // The shipped folder leads, and the added folder stays a folder of its own.
+        assert_eq!(top_labels(&tree), vec!["rox", "cream", "Zeal"]);
+        assert!(tree.is_shipped(&native("/data/rox/milkdrop/presets/rox")));
+        assert!(tree.node(&native("/data/rox/milkdrop/presets")).is_none());
+
+        let (_, loose) = tree.contents(None);
+        assert_eq!(
+            loose
+                .iter()
+                .map(|&entry| tree.entries[entry].label.to_string())
+                .collect::<Vec<_>>(),
+            vec!["Loose"]
+        );
+    }
+
+    #[test]
+    fn loose_presets_in_the_opened_folder_are_rows_at_the_top() {
+        let own = PathBuf::from(native("/data/presets"));
+        let mut tree = PresetTree::build_in(
+            &preset_paths(&[
+                "/data/presets/Zeal/One.milk",
+                "/data/presets/Zeal/Two.milk",
+                "/data/presets/Loose.milk",
+            ]),
+            &[own],
+            None,
+        );
+
+        let listed = tree.rows("", &HashSet::new(), None, usize::MAX);
+        assert_eq!(listed.matched, 3);
+        assert_eq!(
+            listed.rows.last(),
+            Some(&PresetRow::Preset { entry: 2, depth: 0 })
+        );
+        assert_eq!(folder_rows(&listed.rows).len(), 1);
+    }
+
+    #[test]
+    fn a_folder_holding_only_what_rox_ships_is_the_top_level() {
+        let shipped = PathBuf::from(native("/data/presets/rox"));
+        let tree = PresetTree::build_in(
+            &preset_paths(&["/data/presets/rox/rox - Tidewater.milk"]),
+            &[PathBuf::from(native("/data/presets"))],
+            Some(&shipped),
+        );
+
+        assert_eq!(top_labels(&tree), vec!["rox"]);
+        assert!(tree.is_shipped(&native("/data/presets/rox")));
+    }
+
+    #[test]
+    fn two_scanned_folders_under_one_parent_stay_apart() {
+        let own = PathBuf::from(native("/home/me/.local/share/rox/milkdrop/presets"));
+        let added = PathBuf::from(native("/home/me/Packs"));
+        let tree = PresetTree::build_in(
+            &preset_paths(&[
+                "/home/me/.local/share/rox/milkdrop/presets/Zeal/One.milk",
+                "/home/me/.local/share/rox/milkdrop/presets/Mine/Two.milk",
+                "/home/me/Packs/Fractal/Geiss.milk",
+                "/home/me/Packs/Waveform/Rovastar.milk",
+            ]),
+            &[own, added],
+            None,
+        );
+
+        assert_eq!(top_labels(&tree), vec!["Mine", "Packs", "Zeal"]);
     }
 
     #[test]

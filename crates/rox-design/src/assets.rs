@@ -137,6 +137,7 @@ pub mod icons {
     pub const ALERT: &str = "icons/triangle-alert.svg";
     pub const BUG: &str = "icons/bug.svg";
     pub const MESSAGES: &str = "icons/messages-square.svg";
+    pub const DISCORD: &str = "icons/discord.svg";
 
     pub const GAMEPAD: &str = "icons/gamepad-2.svg";
     pub const HASH: &str = "icons/hash.svg";
@@ -196,6 +197,13 @@ pub mod icons {
     pub const ARROW_RIGHT: &str = "icons/arrow-right.svg";
 
     pub const LOGO: &str = "app/rox-music.svg";
+
+    /// rox.music's header wordmark, drawn by scripts/build-wordmark.py.
+    pub const WORDMARK: &str = "app/rox-wordmark.svg";
+
+    /// The wordmark's width for each unit of its height. An svg element is given both and
+    /// reads neither from the file.
+    pub const WORDMARK_ASPECT: f32 = 2.6435;
 
     pub const CATALOG: &[&str] = &[
         PLAY,
@@ -293,6 +301,7 @@ pub mod icons {
         ALERT,
         BUG,
         MESSAGES,
+        DISCORD,
         GAMEPAD,
         HASH,
         LAYOUT_GRID,
@@ -356,15 +365,28 @@ pub mod icons {
 #[folder = "$CARGO_MANIFEST_DIR/../rox/assets"]
 #[include = "icons/**/*.svg"]
 #[include = "app/rox-music.svg"]
+#[include = "app/rox-wordmark.svg"]
 #[include = "workspaces/**/*.json"]
 #[include = "workspaces/**/*.png"]
 #[include = "workspaces/**/assets/*"]
+#[include = "milkdrop/*.milk"]
 #[include = "disc/*.png"]
 #[include = "fonts/*.ttf"]
 pub struct Assets;
 
 pub fn shipped_workspaces() -> Vec<(String, Cow<'static, [u8]>)> {
     shipped_json("workspaces/")
+}
+
+/// The Milkdrop presets rox ships, by file name.
+pub fn shipped_milkdrop() -> Vec<(String, Cow<'static, [u8]>)> {
+    Assets::iter()
+        .filter_map(|path| {
+            let name = path.strip_prefix("milkdrop/")?;
+            let file = Assets::get(path.as_ref())?;
+            Some((name.to_string(), file.data))
+        })
+        .collect()
 }
 
 pub fn shipped_workspace_asset(stem: &str, file: &str) -> Option<Cow<'static, [u8]>> {
@@ -729,6 +751,18 @@ mod tests {
         assert!(Assets.load("plugin-icons/other-0.svg").unwrap().is_none());
     }
 
+    #[test]
+    fn the_wordmark_is_as_wide_as_its_picture() {
+        let file = Assets::get(icons::WORDMARK).expect("the wordmark ships");
+        let text = std::str::from_utf8(&file.data).unwrap();
+
+        let view = text.split("viewBox=\"").nth(1).unwrap();
+        let view = view.split('"').next().unwrap();
+        let sides: Vec<f32> = view.split(' ').map(|side| side.parse().unwrap()).collect();
+
+        assert!((sides[2] / sides[3] - icons::WORDMARK_ASPECT).abs() < 0.001);
+    }
+
     fn replacement(name: &str, bytes: &[u8]) -> IconReplacement {
         IconReplacement {
             name: name.to_string(),
@@ -787,6 +821,7 @@ mod tests {
         assert_eq!(resolved(icons::PAUSE), None);
         assert_eq!(resolved(icons::ALERT), None);
         assert_eq!(resolved(icons::LOGO), None);
+        assert_eq!(resolved(icons::WORDMARK), None);
         assert_eq!(resolved(&plugin), None);
         assert_eq!(resolved("workspaces/Critters_Dark.png"), None);
 

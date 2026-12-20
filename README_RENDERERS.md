@@ -210,8 +210,8 @@ session keeps the code it started with. Switching the renderer off and on starts
 code.
 
 Pack, beside Developer mode, writes the folder to a `.roxr` to share.
-`roxctl renderer pack <id> <file>` and `renderers.pack` on the control socket do the same
-from a script ([README_IPC.md](README_IPC.md)), and `roxctl renderer install <file>`
+`rox ctl renderer pack <id> <file>` and `renderers.pack` on the control socket do the same
+from a script ([README_IPC.md](README_IPC.md)), and `rox ctl renderer install <file>`
 installs one. What the renderer prints to stderr, and rox's own lines about it, are in
 [Debugging](#debugging).
 

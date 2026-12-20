@@ -96,7 +96,7 @@ pub fn clean_title(title: &str) -> String {
 }
 
 /// On Wayland only a post-open set reaches the compositor. The cleaned title is the one kept,
-/// so the fallback strip and `roxctl windows` show what the compositor got.
+/// so the fallback strip and `rox ctl windows` show what the compositor got.
 pub fn set_window_title(window: &mut Window, title: &str) {
     let id = window.window_handle().window_id().as_u64();
     let tag = TITLE_TAGS.read().unwrap().get(&id).cloned();

@@ -33,6 +33,7 @@ pub mod radio;
 pub mod radio_art;
 pub mod release_facts;
 pub mod renderers;
+pub mod resume;
 pub mod selection;
 pub mod session_restore;
 pub mod sources;

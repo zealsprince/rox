@@ -90,7 +90,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        crate::workspaces::store(&crate::workspaces::snapshot(&name, &Settings::load()));
+        crate::workspaces::save_live(&name, cx);
         self.close_layout_dialog(window, cx);
     }
 
@@ -102,7 +102,7 @@ impl Workspace {
 
         self.persist(window, cx);
 
-        crate::workspaces::store(&crate::workspaces::snapshot(&name, &Settings::load()));
+        crate::workspaces::save_live(&name, cx);
         self.close_layout_dialog(window, cx);
     }
 

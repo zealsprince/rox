@@ -205,6 +205,34 @@ fn stats_roll_up_tracks_albums_and_bytes() {
 }
 
 #[test]
+fn a_cue_images_bytes_count_once_however_many_tracks_it_holds() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+
+    let image = native("/m/live/set.flac");
+    let slice = |sub: u16| TrackRow {
+        sub,
+        ..row(&image, "X", "Live", 9_000)
+    };
+    insert_batch(
+        &mut conn,
+        &[
+            slice(1),
+            slice(2),
+            slice(3),
+            row(&native("/m/a/1.mp3"), "Y", "Album", 100),
+        ],
+    )
+    .unwrap();
+
+    let whole = stats(&conn).unwrap();
+    assert_eq!((whole.tracks, whole.bytes), (4, 9_100));
+
+    let under = stats_under(&conn, Path::new(&native("/m/live"))).unwrap();
+    assert_eq!((under.tracks, under.bytes), (3, 9_000));
+}
+
+#[test]
 fn ratings_survive_a_rescan() {
     let mut conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
@@ -1950,14 +1978,49 @@ fn schema_34() -> serde_json::Value {
     schema
 }
 
+/// The schema at 35: 34 plus the table of where long tracks were left.
+fn schema_35() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_34();
+    schema["user_version"] = 35.into();
+
+    let sql = "CREATE TABLE resume_points (
+            track_id    INTEGER PRIMARY KEY,
+            position_ms INTEGER NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            updated     INTEGER NOT NULL
+        )";
+    let master = schema["master"].as_array_mut().unwrap();
+    master.push(json!(["table", "resume_points", "resume_points", sql]));
+
+    schema["tables"]["resume_points"] = json!([
+        [0, "track_id", "INTEGER", 0, null, 1, 0],
+        [1, "position_ms", "INTEGER", 1, null, 0, 0],
+        [2, "duration_ms", "INTEGER", 1, null, 0, 0],
+        [3, "updated", "INTEGER", 1, null, 0, 0],
+    ]);
+    schema["foreign_keys"]["resume_points"] = json!([]);
+    schema
+}
+
 #[test]
-fn a_fresh_library_ends_at_34_with_every_step_run() {
+fn a_fresh_library_ends_at_35_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 34);
+    assert_eq!(latest_version(), 35);
     assert_eq!(LAST_V1_VERSION, 31);
+    assert_eq!(schema_of(&conn), schema_35());
+}
+
+#[test]
+fn the_steps_through_playlists_leave_the_schema_at_34() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..4]).unwrap();
+
     assert_eq!(schema_of(&conn), schema_34());
 }
 
@@ -2020,7 +2083,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_34());
+    assert_eq!(schema_of(&conn), schema_35());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2078,7 +2141,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_34());
+    assert_eq!(schema_of(&conn), schema_35());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2115,7 +2178,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_34());
+    assert_eq!(schema_of(&conn), schema_35());
 }
 
 #[test]

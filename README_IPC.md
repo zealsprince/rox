@@ -83,7 +83,8 @@ did without a second round trip.
 | `renderers.pack`                                           | `{"id": "..", "path": ".."}`                  | `{"path", "previews"}`, an installed renderer folder written as a `.roxr`, as `plugins.pack` answers |
 | `objects.install`                                          | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under, placed nowhere          |
 | `objects.export`                                           | `{"item": "..", "path": "..", "name"?, "author"?, "description"?, "license"?, "window"?}` | `{"path", "name"}`, a canvas item written as a `.roxo` |
-| `ai.status`                                                |                                               | `{"enabled": bool, "mcp": bool}`, the toggles rox-mcp checks            |
+| `ai.status`                                                |                                               | `{"enabled": bool, "mcp": bool, "plugins": bool}`, the toggles rox-mcp checks |
+| `ctl.status`                                               |                                               | `{"enabled": bool}`, the switch `rox ctl` checks before every command   |
 | `subscribe`                                                |                                               | the pushed frames start: `{"subscribed": true}`                          |
 | `debug.settings`                                           |                                               | the settings as saved, credentials redacted                            |
 | `debug.panels`                                             |                                               | the frontmost workspace's panel tree, as the layout persist writes it   |
@@ -179,7 +180,8 @@ invalid-params error.
 Accounts, tokens and passwords,
 the folders rox reads and the programs it runs, the audio device and exclusive mode,
 and the update channel stay with the Settings window. So does every approval gate: the
-AI and MCP switches, the plugin switch and a plugin's enable, and a shader's approval.
+AI and MCP switches, the `rox ctl` switch, the plugin switch and a plugin's enable, and a
+shader's approval.
 
 Search uses the panels' query language: free terms match title, artist, album artist,
 album, and genre, while a pin like `artist:name` or `year:1990` narrows one field. The
@@ -344,15 +346,23 @@ apply and the `-32000` range for rox's own:
 | -32003 | no answer from the app in 30 seconds; retry rather than assume     |
 | -32004 | client-side only: the connection itself failed                     |
 
-## roxctl
+## rox ctl
 
-The reference client, for developing against the socket and testing it. It
-doesn't ship with releases; build it from the repo with
-`cargo build --release --package rox-cli`. One call per invocation; `--json`
-prints raw results for scripts, the default output is lines for people.
+An internal developer tool for working against the socket and testing it, not a
+feature rox offers. It runs from the rox binary as `rox ctl`, starts nothing of the
+app, and is off by default: it answers only while the running rox has "Enable rox
+ctl" on, under Control Socket in Settings > Application. A debug build starts with
+the switch on. While the switch is off, every command exits 1 with this on stderr:
 
 ```
-roxctl [options] <command> [args]
+rox ctl is off in this rox. Turn on "Enable rox ctl" under Control Socket in Settings > Application.
+```
+
+`--help` prints the usage either way. One call per invocation; `--json` prints raw
+results for scripts, the default output is lines for people.
+
+```
+rox ctl [options] <command> [args]
 
 options:
   --socket <path>    talk to this socket instead of deriving it
@@ -364,12 +374,19 @@ commands:
   status                     what's playing and where its clock sits
   toggle | play | pause      the deck
   next | prev | stop
-  seek <secs|+secs|-secs>    absolute, or relative when signed
+  seek <secs|+secs|-secs>    absolute, or relative when signed. On a
+                             station the number is seconds behind the live
+                             edge, since a broadcast has no position
+  seek live [secs]           a station only: jump to the live edge, or that
+                             many seconds behind it
   volume <0..1>               up to 2 with Volume Boost on
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids
-  add [--next|--now] <paths> queue files (default: end of the queue)
+  add [--next|--now] <what>  queue tracks (default: end of the queue): file
+                             or folder paths, a stream URL of a station in
+                             the library, or a source|path key off `search
+                             --json`
   remove <id...>             drop queued entries by id
   jump <id>                  play a queued entry now
   search [--limit N] <terms> search the library
@@ -423,19 +440,25 @@ drive commands (the debug scope: work the UI without OS input tools):
   key <keystrokes...>        send keystrokes, e.g. ctrl-comma escape
   type <text...>             type into the focused element
   click <x> <y>              click at window-local logical pixels
-                             (--right, --middle, --double)
+                             (--right, --middle, --back, --forward,
+                             --double)
   hover <x> <y>              move the mouse to a point
   scroll <x> <y> <dy> [dx]   scroll at a point, wheel lines, signed
   panels                     the frontmost workspace's dock tree
-  frames [ms]                time a workspace window's frames over a span
-                             (default 2000 ms): count, mean and worst cost
+  frames [ms] [--redraw]     time a window's frames over a span (default
+                             2000 ms): count, mean and worst cost. A
+                             workspace window unless --window names another;
+                             --redraw keeps an idle window drawing
+  milkdrop [op] [arg]        the Milkdrop panel by verb: status (default),
+                             load <file>, lock on|off, rescan, next, prev,
+                             frame <out.png> (the engine's own frame)
 ```
 
 No rox listening exits 2 with a sentence on stderr; a refused method exits 1 with
 the server's error. `raw` covers anything the verbs don't:
 
 ```
-roxctl raw queue.move '{"id": 3, "after": 7}'
+rox ctl raw queue.move '{"id": 3, "after": 7}'
 ```
 
 ## Automated runs

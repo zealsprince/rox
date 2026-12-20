@@ -653,6 +653,9 @@ pub struct MetadataPanel {
     menu_field: Option<(SharedString, String)>,
     details: Option<(TrackKey, Option<Details>)>,
     totals: Option<LibraryTotals>,
+    library_bytes: Option<u64>,
+    library_bytes_pending: bool,
+    library_bytes_generation: u64,
     stats: Option<(TrackKey, Option<TrackStats>)>,
     stats_pending: Option<TrackKey>,
     stats_generation: u64,
@@ -712,6 +715,8 @@ impl MetadataPanel {
                 this.resolved.invalidate();
                 this.details = None;
                 this.totals = None;
+                this.library_bytes = None;
+                this.library_bytes_generation += 1;
                 this.mark_lookups_stale();
                 this.art.refresh();
                 cx.notify();
@@ -725,6 +730,9 @@ impl MetadataPanel {
             menu_field: None,
             details: None,
             totals: None,
+            library_bytes: None,
+            library_bytes_pending: false,
+            library_bytes_generation: 0,
             stats: None,
             stats_pending: None,
             stats_generation: 0,
@@ -900,6 +908,35 @@ impl MetadataPanel {
             });
         }
         self.totals.as_ref()
+    }
+
+    /// The files' sizes are in the database and not in the projection, so the sum is a query
+    /// off the UI thread. It's kept across plays and ratings, which don't change it.
+    fn ensure_library_bytes(&mut self, cx: &mut Context<Self>) {
+        if self.library_bytes.is_some() || self.library_bytes_pending {
+            return;
+        }
+
+        self.library_bytes_pending = true;
+        let generation = self.library_bytes_generation;
+        cx.spawn(async move |this, cx| {
+            let bytes = cx
+                .background_executor()
+                .spawn(async move { read_library_bytes() })
+                .await;
+            this.update(cx, |this, cx| {
+                this.library_bytes_pending = false;
+
+                // A scan that landed during the read leaves this sum stale, and the next
+                // draw asks again.
+                if this.library_bytes_generation == generation {
+                    this.library_bytes = Some(bytes);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn ensure_stats(&mut self, key: &TrackKey, d: &Details, cx: &mut Context<Self>) {
@@ -1662,6 +1699,14 @@ impl Panel for MetadataPanel {
             window,
         )
     }
+}
+
+fn read_library_bytes() -> u64 {
+    let db = rox_core::settings::data_dir().join("library.db");
+    rox_library::store::open(&db)
+        .and_then(|conn| rox_library::store::stats(&conn))
+        .map(|stats| stats.bytes)
+        .unwrap_or(0)
 }
 
 fn read_facts(path: &Path, track_id: i64, model: Option<&str>) -> Facts {
@@ -2658,6 +2703,8 @@ impl MetadataPanel {
         let display = self.config.display;
         let stripes = self.config.stripes;
         let borders = self.config.row_borders;
+        self.ensure_library_bytes(cx);
+        let bytes = self.library_bytes.filter(|&bytes| bytes > 0);
         let Some(totals) = self.library_totals(cx) else {
             return root.child(
                 justify(div().w_full().flex_none().flex(), align)
@@ -2669,7 +2716,7 @@ impl MetadataPanel {
                     ),
             );
         };
-        let fields: Vec<(gpui::SharedString, String)> = vec![
+        let mut fields: Vec<(gpui::SharedString, String)> = vec![
             (
                 rox_i18n::t!("head-piece-tracks"),
                 rox_i18n::format::format_int(totals.tracks as i64),
@@ -2699,6 +2746,18 @@ impl MetadataPanel {
                 rox_i18n::format::format_int(totals.plays as i64),
             ),
         ];
+
+        // Between the running time and the plays, once the sum is in.
+        if let Some(bytes) = bytes {
+            let at = fields.len() - 1;
+            fields.insert(
+                at,
+                (
+                    rox_i18n::t!("metadata-field-size"),
+                    rox_core::fmt::fmt_bytes(bytes),
+                ),
+            );
+        }
         let mut hit_id = 0usize;
         if display == MetadataDisplay::Table {
             let rows: Vec<Div> = fields

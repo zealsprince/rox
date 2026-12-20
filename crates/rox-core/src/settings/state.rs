@@ -229,6 +229,13 @@ pub fn milkdrop_roots() -> Vec<PathBuf> {
     MILKDROP_ROOTS.read().unwrap().clone()
 }
 
+/// The folder under the user's own presets folder that the presets rox ships are copied into.
+pub const MILKDROP_SHIPPED: &str = "rox";
+
+pub fn milkdrop_shipped_dir() -> PathBuf {
+    milkdrop_dir().join("presets").join(MILKDROP_SHIPPED)
+}
+
 pub fn milkdrop_scan_roots() -> Vec<PathBuf> {
     let mut roots = vec![milkdrop_dir().join("presets")];
     roots.extend(milkdrop_roots());

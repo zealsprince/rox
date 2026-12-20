@@ -278,12 +278,13 @@ permissions: the Unix socket is created user-only (0600), and the Windows
 pipe uses the platform's default per-session access control. Remote
 access means proxying the socket yourself.
 
-roxctl, the reference client, doesn't ship with releases; build it from
-the repository with cargo build --release --package rox-cli. It has a
-verb for each method above, watch follows the event stream, and its raw
-command covers the rest:
+rox ctl, the reference client, is an internal developer tool, not a
+feature rox offers. It runs from the rox binary and answers only while
+"Enable rox ctl" is on, under Control Socket in Settings > Application.
+That switch is off by default. It has a verb for each method above,
+watch follows the event stream, and its raw command covers the rest:
 
-    roxctl raw queue.move '{"id": 3, "after": 7}'
+    rox ctl raw queue.move '{"id": 3, "after": 7}'
 
 
 MCP

@@ -13,7 +13,7 @@ use gpui::{
 use rox_core::QUEUE_CAP;
 use rox_core::settings::{
     ConvolverSettings, GainModeSetting, ReadAheadSetting, ReplayGainSave, ReplayGainSettings,
-    Settings, ShuffleMode, clamp_live_buffer_secs,
+    Settings, ShuffleMode, clamp_live_buffer_secs, declared,
 };
 use rox_library::cue::{Origin, Span, TrackKey};
 use rox_library::embeddings;
@@ -44,6 +44,7 @@ use rox_viz::AudioFeed;
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
+use crate::resume::{self, Resume};
 use crate::session_restore::{self, Answer, Landing, PendingRestore, Press, Restored};
 use crate::sources_registry;
 use crate::undo::History;
@@ -909,6 +910,7 @@ pub struct Player {
     clock: Entity<Clock>,
     queue_undo: RefCell<History<QueueStep>>,
     queue_session: u64,
+    resume: Resume,
 }
 
 impl Player {
@@ -970,6 +972,7 @@ impl Player {
             clock: cx.new(|_| Clock),
             queue_undo: RefCell::default(),
             queue_session: 0,
+            resume: Resume::default(),
         }
     }
 
@@ -1991,6 +1994,9 @@ impl Player {
     }
 
     fn end_session(&mut self) {
+        // The pump stops with the session, so this is the last word on where its track was left.
+        self.resume.leave();
+
         let Some(mut session) = self.session.take() else {
             return;
         };
@@ -2330,6 +2336,8 @@ impl Player {
 
     /// Quit waits for the stream to close, up to `QUIT_RELEASE`.
     fn close_for_quit(&mut self) {
+        self.resume.leave();
+
         let Some(hold) = self.session.as_mut().and_then(|s| s.hold.take()) else {
             return;
         };
@@ -2393,6 +2401,7 @@ impl Player {
 
                     this.reseed_on_boundary(cx);
                     this.track_song_start();
+                    this.track_resume();
                     this.take_refusal(cx);
                     this.take_failure(cx);
                     this.swap_moved_audible(cx);
@@ -2414,6 +2423,42 @@ impl Player {
                 }
             }
         }));
+    }
+
+    /// Keeps a long track's point while it plays, and moves one that just started to the point
+    /// it was left at.
+    fn track_resume(&mut self) {
+        let min_minutes = declared::RESUME_LONG_TRACKS
+            .now()
+            .then(|| declared::RESUME_MIN_MINUTES.now());
+        let Some(session) = self.session.as_ref() else {
+            self.resume.leave();
+            return;
+        };
+
+        let position = session.shared.position(session.device_rate);
+        let at = position.map(|(idx, secs)| resume::At {
+            session: self.queue_session,
+            idx,
+            secs,
+        });
+        let pool_ids = &self.pool_ids;
+        let facts = || {
+            let idx = position.map_or(0, |(idx, _)| idx);
+            let tracks = session.shared.tracks.lock().unwrap();
+            resume::Facts {
+                track_id: pool_ids.get(idx).copied().flatten(),
+                duration_secs: tracks
+                    .get(idx)
+                    .and_then(|track| track.as_ref())
+                    .and_then(|track| track.duration_secs),
+                live: session.live.get(idx).copied().unwrap_or(false),
+            }
+        };
+
+        if let Some(secs) = self.resume.tick(at, min_minutes, facts) {
+            self.seek_to(secs);
+        }
     }
 
     fn track_song_start(&mut self) {

@@ -24,11 +24,11 @@ use crate::panels::navigation::steer::{
 
 use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
-    BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue, CueClear, CueNext,
-    CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
-    FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace, IncreaseFontSize, MeasureReplayGain,
-    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenAddons, OpenChat,
-    OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
+    BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
+    CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
+    EditTags, FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace, IncreaseFontSize,
+    MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenAddons,
+    OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth,
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
@@ -1052,6 +1052,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-open-addons.description"
         ),
         command!(
+            "browse_workspaces",
+            "keymap-browse-workspaces",
+            Group::Windows,
+            WORKSPACE,
+            &[],
+            BrowseWorkspaces,
+            "keymap-browse-workspaces.description"
+        ),
+        command!(
             "open_equalizer",
             "keymap-open-equalizer",
             Group::Windows,
@@ -1106,15 +1115,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-report-issue.description"
         ),
         command!(
-            "open_discussions",
-            "keymap-open-discussions",
-            Group::Windows,
-            WORKSPACE,
-            &[],
-            OpenDiscussions,
-            "keymap-open-discussions.description"
-        ),
-        command!(
             "open_chat",
             "keymap-open-chat",
             Group::Windows,
@@ -1122,6 +1122,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             OpenChat,
             "keymap-open-chat.description"
+        ),
+        command!(
+            "open_discord",
+            "keymap-open-discord",
+            Group::Windows,
+            WORKSPACE,
+            &[],
+            OpenDiscord,
+            "keymap-open-discord.description"
         ),
         command!(
             "open_settings",

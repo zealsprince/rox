@@ -227,6 +227,9 @@ pub struct Settings {
     pub program_folders: String,
     pub mcp_enabled: bool,
     pub mcp_plugins: bool,
+    pub ctl_enabled: bool,
+    pub resume_long_tracks: bool,
+    pub resume_min_minutes: u32,
     pub acoustic_analysis: bool,
     pub acoustic_auto: bool,
     pub tempo_analysis: bool,
@@ -494,6 +497,11 @@ pub const STEP_PREVIEW_MS_MAX: f32 = STEP_MS_MAX;
 
 /// Fifteen minutes, about 36 MB at 320 kbps.
 pub const DEFAULT_LIVE_BUFFER_SECS: u32 = 900;
+
+/// How long a track has to be before Resume Long Tracks keeps its place.
+pub const RESUME_MINUTES: u32 = 30;
+pub const RESUME_MINUTES_MIN: u32 = 10;
+pub const RESUME_MINUTES_MAX: u32 = 240;
 
 pub const LIVE_BUFFER_SECS_MIN: u32 = 30;
 pub const LIVE_BUFFER_SECS_MAX: u32 = 43200;
@@ -1741,6 +1749,10 @@ impl Default for Settings {
             program_folders: String::new(),
             mcp_enabled: false,
             mcp_plugins: false,
+            // A debug build is a developer's own, and it's what a test run drives.
+            ctl_enabled: cfg!(debug_assertions),
+            resume_long_tracks: true,
+            resume_min_minutes: RESUME_MINUTES,
             acoustic_analysis: false,
             acoustic_auto: false,
             tempo_analysis: false,

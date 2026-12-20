@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -757,27 +757,84 @@ pub type CopyResolver = Rc<dyn Fn(&App) -> Vec<CopyText>>;
 
 type CopyPick = fn(&CopyText) -> String;
 
-fn copy_picks() -> Vec<(SharedString, &'static str, CopyPick)> {
+#[derive(Clone, Copy, PartialEq)]
+enum Lines {
+    PerRow,
+    /// An album's tracks all say the same artist and album, so a line is written once.
+    Once,
+}
+
+type Pick = (SharedString, &'static str, CopyPick, Lines);
+
+/// What a pick puts on the clipboard for the rows it's given.
+fn copy_lines(pick: CopyPick, lines: Lines, texts: &[CopyText]) -> Vec<String> {
+    let mut out: Vec<String> = texts
+        .iter()
+        .map(pick)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    if lines == Lines::Once {
+        let mut seen = HashSet::new();
+        out.retain(|line| seen.insert(line.clone()));
+    }
+
+    out
+}
+
+fn copy_picks() -> Vec<Pick> {
     vec![
-        (rox_i18n::t!("panel-copy-title"), icons::FILE_TEXT, |t| {
-            t.title.clone()
-        }),
-        (rox_i18n::t!("panel-copy-artist"), icons::MIC, |t| {
-            t.artist.clone()
-        }),
-        (rox_i18n::t!("panel-copy-album"), icons::DISC, |t| {
-            t.album.clone()
-        }),
-        (rox_i18n::t!("panel-copy-filename"), icons::FILE_TEXT, |t| {
-            t.path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        }),
-        (rox_i18n::t!("panel-copy-path"), icons::FOLDER, |t| {
-            t.path.to_string_lossy().into_owned()
-        }),
+        (
+            rox_i18n::t!("panel-copy-title"),
+            icons::FILE_TEXT,
+            |t| t.title.clone(),
+            Lines::PerRow,
+        ),
+        (
+            rox_i18n::t!("panel-copy-artist"),
+            icons::MIC,
+            |t| t.artist.clone(),
+            Lines::PerRow,
+        ),
+        (
+            rox_i18n::t!("panel-copy-album"),
+            icons::DISC,
+            |t| t.album.clone(),
+            Lines::PerRow,
+        ),
+        (
+            rox_i18n::t!("panel-copy-artist-album"),
+            icons::DISC,
+            artist_and_album,
+            Lines::Once,
+        ),
+        (
+            rox_i18n::t!("panel-copy-filename"),
+            icons::FILE_TEXT,
+            |t| {
+                t.path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            },
+            Lines::PerRow,
+        ),
+        (
+            rox_i18n::t!("panel-copy-path"),
+            icons::FOLDER,
+            |t| t.path.to_string_lossy().into_owned(),
+            Lines::PerRow,
+        ),
     ]
+}
+
+/// Whichever half is there stands alone, so no line starts or ends on the hyphen.
+fn artist_and_album(text: &CopyText) -> String {
+    [text.artist.as_str(), text.album.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" - ")
 }
 
 pub fn copy_submenu(
@@ -799,7 +856,7 @@ pub fn copy_texts_submenu(
 ) -> PopupMenu {
     let picks: Vec<_> = copy_picks()
         .into_iter()
-        .filter(|(_, _, pick)| texts.iter().any(|text| !pick(text).is_empty()))
+        .filter(|(_, _, pick, _)| texts.iter().any(|text| !pick(text).is_empty()))
         .collect();
 
     if picks.is_empty() {
@@ -814,20 +871,16 @@ fn picks_submenu(
     window: &mut Window,
     cx: &mut App,
     resolve: CopyResolver,
-    picks: Vec<(SharedString, &'static str, CopyPick)>,
+    picks: Vec<Pick>,
 ) -> PopupMenu {
     let submenu = PopupMenu::build(window, cx, move |mut submenu, _, _| {
-        for (label, icon, pick) in picks.iter().cloned() {
+        for (label, icon, pick, lines) in picks.iter().cloned() {
             let resolve = resolve.clone();
             submenu = submenu.item(
                 PopupMenuItem::new(label)
                     .icon(Icon::default().path(icon))
                     .on_click(move |_, window, cx| {
-                        let lines: Vec<String> = resolve(cx)
-                            .iter()
-                            .map(pick)
-                            .filter(|line| !line.is_empty())
-                            .collect();
+                        let lines = copy_lines(pick, lines, &resolve(cx));
                         if !lines.is_empty() {
                             toast::copy(lines.join("\n"), window, cx);
                         }
@@ -2321,8 +2374,46 @@ mod naming_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{PillSide, pill_side};
+    use super::{CopyText, Lines, PillSide, artist_and_album, copy_lines, pill_side};
     use gpui::{Bounds, point, px, size};
+    use std::path::PathBuf;
+
+    #[test]
+    fn artist_and_album_copy_as_one_line_and_a_lone_half_stands_alone() {
+        let text = |artist: &str, album: &str| CopyText {
+            path: PathBuf::new(),
+            title: "Teardrop".into(),
+            artist: artist.into(),
+            album: album.into(),
+        };
+
+        assert_eq!(
+            artist_and_album(&text("Massive Attack", "Mezzanine")),
+            "Massive Attack - Mezzanine"
+        );
+        assert_eq!(artist_and_album(&text("", "Mezzanine")), "Mezzanine");
+        assert_eq!(
+            artist_and_album(&text("Massive Attack", "")),
+            "Massive Attack"
+        );
+        assert_eq!(artist_and_album(&text("", "")), "");
+
+        // Three rows of one album and one of another, as a selection across both gives.
+        let rows = [
+            text("Massive Attack", "Mezzanine"),
+            text("Massive Attack", "Mezzanine"),
+            text("Portishead", "Dummy"),
+            text("Massive Attack", "Mezzanine"),
+        ];
+        assert_eq!(
+            copy_lines(artist_and_album, Lines::Once, &rows),
+            ["Massive Attack - Mezzanine", "Portishead - Dummy"]
+        );
+        assert_eq!(
+            copy_lines(|t| t.album.clone(), Lines::PerRow, &rows),
+            ["Mezzanine", "Mezzanine", "Dummy", "Mezzanine"]
+        );
+    }
 
     fn strip(top: f32, height: f32) -> Option<Bounds<gpui::Pixels>> {
         Some(Bounds::new(

@@ -32,7 +32,7 @@ pub fn socket_in(data_dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The runtime folder first, then beside the data dir. A runtime folder that can't be written
-/// still leaves a second place a launch, roxctl and the MCP server all try.
+/// still leaves a second place a launch, `rox ctl` and the MCP server all try.
 pub fn sockets_in(data_dir: &Path, name: &str) -> Vec<PathBuf> {
     socket_candidates(dirs::runtime_dir(), data_dir, dirs::cache_dir(), name)
 }

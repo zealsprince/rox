@@ -1610,7 +1610,7 @@ mod tests {
         assert!(!nests_at(MAX_NESTING));
     }
 
-    /// The drawer the current build writes, captured from `roxctl panels --json` after making
+    /// The drawer the current build writes, captured from `rox ctl panels --json` after making
     /// one in a running rox: Track Info in the main slot, Volume in the drawer.
     fn drawer_as_written() -> Value {
         json!({

@@ -35,6 +35,7 @@ pub mod pls;
 pub mod projection;
 pub mod rating;
 pub mod replaygain;
+pub mod resume;
 pub mod scanner;
 pub mod song;
 pub mod sort;

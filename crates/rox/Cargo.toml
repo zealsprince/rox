@@ -34,6 +34,8 @@ gpui = { workspace = true }
 gpui-component = { workspace = true }
 # crate::embeddings holds the app's bookkeeping around a running pass.
 rox-acoustic = { path = "../rox-acoustic" }
+# `rox ctl`, the control socket's developer client, runs from this binary.
+rox-cli = { path = "../rox-cli" }
 rox-core = { path = "../rox-core" }
 rox-design = { path = "../rox-design" }
 rox-dock = { path = "../rox-dock" }

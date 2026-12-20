@@ -327,6 +327,9 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
                 "plugins": settings.mcp_plugins,
             }))
         }
+        "ctl.status" => Ok(json!({
+            "enabled": rox_core::settings::Settings::load().ctl_enabled,
+        })),
         "debug.settings" => {
             let mut dump = serde_json::to_value(rox_core::settings::Settings::load())
                 .map_err(RpcError::app)?;

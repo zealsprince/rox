@@ -5,9 +5,10 @@
 
 use gpui::{
     AnyElement, BorderStyle, Bounds, Div, FontStyle, FontWeight, HighlightStyle, PathBuilder,
-    Pixels, Rgba, SharedString, StyledText, canvas, div, point, prelude::*, px, quad, relative,
-    size, transparent_black,
+    Pixels, Rgba, SharedString, StyledText, Svg, canvas, div, point, prelude::*, px, quad,
+    relative, size, svg, transparent_black,
 };
+use rox_design::assets::icons;
 use rox_design::{fonts, palette};
 
 /// How far the rail sits in from its edge.
@@ -34,6 +35,17 @@ pub fn flood() -> Div {
         .text_color(palette::text_on_accent())
 }
 
+/// rox.music's header wordmark at a width, in a flood's ink. It's a picture: the header's
+/// weight isn't one rox bundles.
+pub fn wordmark(width: Pixels) -> Svg {
+    svg()
+        .path(icons::WORDMARK)
+        .flex_none()
+        .w(width)
+        .h(width / icons::WORDMARK_ASPECT)
+        .text_color(palette::text_on_accent())
+}
+
 /// Martian Grotesk at the one weight rox bundles. Size it with `text_size`.
 pub fn display() -> Div {
     div()
@@ -46,7 +58,15 @@ pub fn display() -> Div {
 /// from a translated string, so the phrase is found rather than split out of it: a translation
 /// that doesn't carry the phrase draws plain.
 pub fn heading(text: impl Into<SharedString>, emphasis: Option<&str>) -> Div {
-    let text = text.into();
+    accented(text.into(), emphasis, true)
+}
+
+/// `heading` with the phrase in the accent and upright. The name rox is set this way.
+pub fn heading_upright(text: impl Into<SharedString>, emphasis: Option<&str>) -> Div {
+    accented(text.into(), emphasis, false)
+}
+
+fn accented(text: SharedString, emphasis: Option<&str>, slant: bool) -> Div {
     let found = emphasis
         .filter(|phrase| !phrase.is_empty())
         .and_then(|phrase| text.find(phrase).map(|at| (at..at + phrase.len(), phrase)));
@@ -57,7 +77,7 @@ pub fn heading(text: impl Into<SharedString>, emphasis: Option<&str>) -> Div {
             HighlightStyle {
                 // cosmic-text falls back only to faces of the same style, and no CJK face is
                 // italic, so a phrase the Martian faces can't draw would come out blank.
-                font_style: slants(phrase).then_some(FontStyle::Italic),
+                font_style: (slant && slants(phrase)).then_some(FontStyle::Italic),
                 color: Some(palette::accent().into()),
                 ..Default::default()
             },
@@ -166,43 +186,20 @@ pub fn marker() -> Div {
     div().flex_none().w(px(24.)).h(px(3.)).bg(palette::accent())
 }
 
-/// A horizontal hairline with a comb hanging from it, a tick every 12px and a long one every
-/// 96px counted from the left, and the accent marker over its start. Full width, 9px tall.
-pub fn seam() -> AnyElement {
-    let line = palette::alpha(palette::text_muted(), 0x94);
-    let strong = palette::text_muted();
-    let accent = palette::accent();
-
+/// A horizontal hairline in the rail's line colour, full width.
+pub fn hairline() -> Div {
     div()
         .w_full()
-        .h(px(TICK_LONG))
+        .h(px(1.))
         .flex_none()
+        .bg(palette::alpha(palette::text_muted(), 0x94))
+}
+
+/// A hairline with the accent marker over its start.
+pub fn rule() -> Div {
+    hairline()
         .relative()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, _, window, _| {
-                    let left = f32::from(bounds.origin.x);
-                    let top = f32::from(bounds.origin.y);
-                    let width = f32::from(bounds.size.width);
-
-                    fill(left, top, width, 1., line, window);
-
-                    let combs = (width / TICK_STEP) as usize;
-                    for i in 1..combs {
-                        let long = i % TICK_LONG_EVERY == 0;
-                        let len = if long { TICK_LONG } else { TICK_SHORT };
-                        let color = if long { strong } else { line };
-                        fill(left + i as f32 * TICK_STEP, top, 1., len, color, window);
-                    }
-
-                    fill(left, top, 24_f32.min(width), 3., accent, window);
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .into_any_element()
+        .child(marker().absolute().top_0().left_0())
 }
 
 fn fill(x: f32, y: f32, w: f32, h: f32, color: Rgba, window: &mut gpui::Window) {

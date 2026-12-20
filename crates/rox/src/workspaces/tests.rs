@@ -622,9 +622,15 @@ fn a_workspace_saved_with_the_old_milkdrop_color_loads_to_the_same_look() {
         milkdrop_configs(&layout.dump, &mut panels);
     }
     assert!(!panels.is_empty());
+
+    // Default went to the cover's colours after the split, over the same ground.
+    let cover = MilkdropTone {
+        colors: MilkdropColors::Cover,
+        ground: MilkdropGround::Theme,
+    };
     assert!(
-        panels.iter().all(|config| config.tone == theme),
-        "the shipped Default looks as it did"
+        panels.iter().all(|config| config.tone == cover),
+        "the shipped Default paints in the cover's colours"
     );
 
     let look: LookState = serde_json::from_str(include_str!(
@@ -3278,6 +3284,45 @@ fn an_exported_workspace_leaves_the_places_browsed_behind() {
 
     let (still, _) = resolve_in(&dir, "Browsing").unwrap();
     assert!(holds_places(&still), "the saved file keeps them");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_picture_taken_at_a_save_replaces_the_ones_the_archive_had() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "save-picture");
+    assert!(store_in(&dir, &named_bundle("Pictured"), None));
+    let saved = dir.join(file_name("Pictured"));
+
+    let picture = |file: &str| Preview {
+        file: file.into(),
+        ..Preview::default()
+    };
+    picture_in(&dir, "Pictured", vec![(picture("previews/old.png"), png())]).expect("it packs");
+    picture_in(
+        &dir,
+        "Pictured",
+        vec![(picture("previews/dark.png"), png())],
+    )
+    .expect("it packs");
+
+    let out = roxw::read_bundle(&saved).unwrap();
+    let files: Vec<&str> = out
+        .meta
+        .previews
+        .iter()
+        .map(|held| held.file.as_str())
+        .collect();
+    assert_eq!(files, ["previews/dark.png"]);
+
+    let set = crate::previews::Set::of_workspace(&dir, "Pictured").expect("it carries a picture");
+    assert_eq!(set.read(set.first()).unwrap(), png());
+
+    // No capture leaves the archive alone.
+    let before = std::fs::read(&saved).unwrap();
+    picture_in(&dir, "Pictured", Vec::new()).expect("nothing to do");
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

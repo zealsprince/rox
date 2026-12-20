@@ -6952,6 +6952,7 @@ dependencies = [
  "raw-window-handle",
  "rox-acoustic",
  "rox-canvas",
+ "rox-cli",
  "rox-core",
  "rox-design",
  "rox-dock",
@@ -7027,6 +7028,7 @@ dependencies = [
  "dirs 5.0.1",
  "rox-ipc",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -543,7 +543,7 @@ holds. A `.roxp` that holds a renderer is refused. Two ways to make one:
 
 - On the Plugins page, turn on Developer mode for your switched-on plugin folder. The
   Pack button beside it writes the folder to a `.roxp` you name. It packs only a folder
-  that loads, and the package hashes the same as the folder. `roxctl plugin pack <id>
+  that loads, and the package hashes the same as the folder. `rox ctl plugin pack <id>
   <file>` does the same from a script. Pack refuses a file name without `.roxp` and a
   path inside the folder being packed, and it hashes the finished package against the
   folder, deleting it on a mismatch.
@@ -740,7 +740,7 @@ photo-like picture small; PNG suits flat UI.
 Pack checks every picture and says which one it refused and why: more than six, a name
 outside `previews/`, a file over 2 MiB or past the pixel cap, content that doesn't match
 its extension, or a caption past 120 characters. It reports each picture's size, in the
-Pack toast and from `roxctl plugin pack`. rox reads leniently where Pack doesn't, since a
+Pack toast and from `rox ctl plugin pack`. rox reads leniently where Pack doesn't, since a
 package from elsewhere can skip the packer: an entry in `previews` that doesn't parse
 costs only itself, and a picture that fails a rule when rox reads it is skipped with a
 line in the log while the rest show. rox reads a picture from the folder or the copy it

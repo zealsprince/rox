@@ -28,8 +28,8 @@ pub(crate) enum NavRow {
 }
 
 const ISSUES_URL: &str = rox_core::repo_url!("/issues/new/choose");
-const DISCUSSIONS_URL: &str = rox_core::repo_url!("/discussions");
 const CHAT_URL: &str = "https://hivecom.net/chat?channel=rox";
+const DISCORD_URL: &str = "https://discord.gg/QAynRTUHG5";
 
 const MENU_MARGIN: Pixels = px(8.);
 
@@ -91,6 +91,9 @@ impl Workspace {
             MenuAction::OpenConsole => crate::console_window::open(cx),
             MenuAction::OpenTasks => crate::tasks_window::open(cx),
             MenuAction::OpenAddons => crate::addons_window::open(cx),
+            MenuAction::BrowseWorkspaces => {
+                crate::workspaces_window::open(self.state.clone(), cx);
+            }
             MenuAction::OpenEqualizer => crate::eq_window::open(cx),
             MenuAction::RescanLibrary => self.rescan_library(cx),
             MenuAction::MeasureReplayGain => {
@@ -129,10 +132,10 @@ impl Workspace {
             MenuAction::ReportIssue => {
                 rox_core::desktop::open_url(cx, "menubar: report issue", ISSUES_URL)
             }
-            MenuAction::OpenDiscussions => {
-                rox_core::desktop::open_url(cx, "menubar: open discussions", DISCUSSIONS_URL)
-            }
             MenuAction::OpenChat => rox_core::desktop::open_url(cx, "menubar: open chat", CHAT_URL),
+            MenuAction::OpenDiscord => {
+                rox_core::desktop::open_url(cx, "menubar: open discord", DISCORD_URL)
+            }
             MenuAction::ToggleMenubar => {
                 declared::HIDE_MENUBAR.set(!settings::hide_menubar(), cx);
             }
@@ -2641,13 +2644,15 @@ mod nav_tests {
     }
 
     #[test]
-    fn the_panels_menu_ends_the_bar_only_in_design_mode() {
+    fn help_ends_the_bar_and_panels_sits_before_it_only_in_design_mode() {
         assert_eq!(MENUS[PANELS_MENU].label, "menu-panels");
-        assert_eq!(PANELS_MENU, MENUS.len() - 1);
+        assert_eq!(MENUS.last().map(|menu| menu.label), Some("menu-help"));
+        assert_eq!(PANELS_MENU, MENUS.len() - 2);
 
         let order = bar_menus();
+        assert_eq!(order.last(), Some(&(MENUS.len() - 1)));
+
         if settings::design_mode() {
-            assert_eq!(order.last(), Some(&PANELS_MENU));
             assert_eq!(order.len(), MENUS.len());
         } else {
             assert!(!order.contains(&PANELS_MENU));
@@ -2655,7 +2660,8 @@ mod nav_tests {
         }
 
         let rest: Vec<usize> = order.into_iter().filter(|&i| i != PANELS_MENU).collect();
-        assert_eq!(rest, (0..PANELS_MENU).collect::<Vec<_>>());
+        let all: Vec<usize> = (0..MENUS.len()).filter(|&i| i != PANELS_MENU).collect();
+        assert_eq!(rest, all);
     }
 
     #[test]

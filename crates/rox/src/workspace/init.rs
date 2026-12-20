@@ -6,6 +6,7 @@ actions!(
     [
         OpenSettings,
         OpenAddons,
+        BrowseWorkspaces,
         OpenStats,
         OpenHealth,
         OpenPowerSearch,
@@ -102,8 +103,8 @@ actions!(
         SaveLayout,
         SaveWorkspace,
         ReportIssue,
-        OpenDiscussions,
-        OpenChat
+        OpenChat,
+        OpenDiscord
     ]
 );
 
@@ -267,6 +268,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenConsole, cx| crate::console_window::open(cx));
     cx.on_action(|_: &OpenTasks, cx| crate::tasks_window::open(cx));
     cx.on_action(|_: &OpenAddons, cx| crate::addons_window::open(cx));
+    cx.on_action(|_: &BrowseWorkspaces, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            crate::workspaces_window::open(ws.state.clone(), cx);
+        });
+    });
     cx.on_action(|_: &OpenEqualizer, cx| crate::eq_window::open(cx));
     cx.on_action(|_: &OpenPresetPicker, cx| {
         crate::milkdrop_picker::open(Box::new(crate::backdrop_visual::BackdropHost), cx)
@@ -714,8 +720,8 @@ pub fn init(cx: &mut App) {
     });
 
     cx.on_action(|_: &ReportIssue, cx| run_menu_action(MenuAction::ReportIssue, cx));
-    cx.on_action(|_: &OpenDiscussions, cx| run_menu_action(MenuAction::OpenDiscussions, cx));
     cx.on_action(|_: &OpenChat, cx| run_menu_action(MenuAction::OpenChat, cx));
+    cx.on_action(|_: &OpenDiscord, cx| run_menu_action(MenuAction::OpenDiscord, cx));
 
     cx.on_action(|_: &ClosePanelAction, cx| {
         with_front_workspace(cx, |_, window, cx| {

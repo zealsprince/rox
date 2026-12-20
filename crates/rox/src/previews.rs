@@ -158,6 +158,12 @@ impl SetData {
         self.list.len()
     }
 
+    /// Names the set and the state of its source, so a cache keyed on it reads a changed
+    /// archive again.
+    pub(crate) fn key(&self) -> &SharedString {
+        &self.key
+    }
+
     pub(crate) fn list(&self) -> &[Preview] {
         &self.list
     }

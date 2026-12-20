@@ -102,31 +102,6 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::FILE_TEXT,
                 action: MenuAction::OpenConsole,
             }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-report-issue",
-                icon: icons::BUG,
-                action: MenuAction::ReportIssue,
-            }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-discussions",
-                icon: icons::MESSAGES,
-                action: MenuAction::OpenDiscussions,
-            }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-chat",
-                icon: icons::HASH,
-                action: MenuAction::OpenChat,
-            }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-welcome",
-                icon: icons::INFO,
-                action: MenuAction::OpenWelcome,
-            }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-about",
-                icon: icons::LOGO,
-                action: MenuAction::OpenAbout,
-            }),
             MenuEntry::Section("menu-section-session"),
             MenuEntry::Item(MenuItem {
                 label: "menu-exit",
@@ -329,6 +304,11 @@ pub(crate) const MENUS: &[Menu] = &[
     Menu {
         label: "menu-workspace",
         entries: &[
+            MenuEntry::Item(MenuItem {
+                label: "menu-browse-workspaces",
+                icon: icons::APP_WINDOW,
+                action: MenuAction::BrowseWorkspaces,
+            }),
             MenuEntry::WorkspacesSubmenu {
                 label: "menu-apply-workspace",
                 icon: icons::GALLERY,
@@ -403,6 +383,37 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::COPY,
                 target: PanelTarget::Open,
             },
+        ],
+    },
+    Menu {
+        label: "menu-help",
+        entries: &[
+            MenuEntry::Item(MenuItem {
+                label: "menu-welcome",
+                icon: icons::INFO,
+                action: MenuAction::OpenWelcome,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-about",
+                icon: icons::LOGO,
+                action: MenuAction::OpenAbout,
+            }),
+            MenuEntry::Section("menu-section-support"),
+            MenuEntry::Item(MenuItem {
+                label: "menu-report-issue",
+                icon: icons::BUG,
+                action: MenuAction::ReportIssue,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-chat",
+                icon: icons::HASH,
+                action: MenuAction::OpenChat,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-discord",
+                icon: icons::DISCORD,
+                action: MenuAction::OpenDiscord,
+            }),
         ],
     },
 ];
@@ -621,6 +632,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::OpenQuickPlay => "open_quick_play",
         MenuAction::OpenTasks => "open_tasks",
         MenuAction::OpenAddons => "open_addons",
+        MenuAction::BrowseWorkspaces => "browse_workspaces",
         MenuAction::OpenEqualizer => "open_equalizer",
         MenuAction::RescanLibrary => "rescan_library",
         MenuAction::MeasureReplayGain => "measure_replaygain",
@@ -638,8 +650,8 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::TogglePostShader => "toggle_post_shader",
         MenuAction::Sleep(SleepPick::Off) => "sleep_off",
         MenuAction::ReportIssue => "report_issue",
-        MenuAction::OpenDiscussions => "open_discussions",
         MenuAction::OpenChat => "open_chat",
+        MenuAction::OpenDiscord => "open_discord",
         _ => return None,
     })
 }

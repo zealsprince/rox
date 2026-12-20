@@ -8,9 +8,15 @@ pub struct Stats {
     pub dirs: u64,
 }
 
+/// A cue sheet's tracks are rows of one image and each stores the image's size, so only the
+/// first of them counts toward the bytes. A plain file is `sub` 0 and never asks.
 const STATS_COLUMNS: &str = "COUNT(*),
      COUNT(DISTINCT CASE WHEN album <> '' THEN album_artist || char(31) || album END),
-     COALESCE(SUM(size), 0),
+     COALESCE(SUM(CASE
+         WHEN sub = 0 THEN size
+         WHEN sub = (SELECT MIN(f.sub) FROM tracks f
+                     WHERE f.source = tracks.source AND f.path = tracks.path) THEN size
+         ELSE 0 END), 0),
      COUNT(DISTINCT CASE WHEN source = 'local'
          THEN rtrim(path, replace(replace(path, '/', ''), '\\', '')) END)";
 

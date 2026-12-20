@@ -74,34 +74,51 @@ impl Workspace {
         )
     }
 
-    pub(super) fn empty_hint(&mut self, cx: &mut Context<Self>) -> Div {
-        div()
-            .absolute()
-            .inset_0()
-            .bg(palette::bg_elevated())
+    pub(super) fn empty_hint(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let stacked = window.viewport_size().width < STACK_BELOW;
+        let (header, body) = self.launcher_parts(stacked, cx);
+
+        // The header keeps its place and the sections scroll under it. With room to spare the
+        // two sit centred as one block.
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            // Clears the info button pinned over the top right corner.
+            .pt(INFO_ROOM)
+            .pb(plate::SEAM_ROOM)
+            .child(band(header.pb(tokens::SPACE_MD)).flex_none())
+            .child(band(plate::rule()).flex_none())
             .child(
                 div()
-                    .id("empty-launcher")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.launcher_scroll)
+                    .relative()
+                    .w_full()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .child(
                         div()
-                            .flex_grow()
-                            .flex_shrink_0()
-                            // Clears the info button pinned over the top right corner.
-                            .pt(INFO_ROOM)
-                            .pb(plate::RAIL_ROOM + tokens::SPACE_SM)
-                            .px(plate::RAIL_ROOM)
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .child(self.launcher_column(cx)),
+                            .id("empty-launcher")
+                            .w_full()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.launcher_scroll)
+                            .child(band(body.pb(SECTION_GAP))),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(Scrollbar::vertical(&self.launcher_scroll)),
                     ),
-            )
+            );
+
+        div()
+            .absolute()
+            .inset_0()
+            .bg(palette::bg_elevated())
+            .child(page)
             .child(plate::rail())
             .child(
                 div()
@@ -121,15 +138,10 @@ impl Workspace {
                         cx,
                     )),
             )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(Scrollbar::vertical(&self.launcher_scroll)),
-            )
     }
 
-    fn launcher_column(&mut self, cx: &mut Context<Self>) -> Div {
+    /// The launcher's header and its sections, each as wide as the column.
+    fn launcher_parts(&mut self, stacked: bool, cx: &mut Context<Self>) -> (Div, Div) {
         let title = rox_i18n::t!("workspace-launcher-title");
         let emphasis = plate::last_word(&title).to_string();
 
@@ -258,56 +270,54 @@ impl Workspace {
             sections.push((rox_i18n::t!(catalog::RENDERERS_LABEL), tiles));
         }
 
-        let total = sections.len();
-        let need_help = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .pb(px(2.))
-            .border_b_1()
-            .border_color(palette::text_muted())
-            .text_xs()
-            .text_color(palette::text_muted())
-            .cursor_pointer()
-            .hover(|d| {
-                d.text_color(palette::text())
-                    .border_color(palette::accent())
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    crate::startup::welcome_window::open(this.state.clone(), cx);
-                }),
-            )
-            .child(rox_i18n::t!("workspace-launcher-need-help"))
-            .child(
-                svg()
-                    .path(icons::ARROW_RIGHT)
-                    .size_3()
-                    .text_color(palette::text_muted()),
-            );
+        let need_help = foot_link(
+            rox_i18n::t!("workspace-launcher-need-help"),
+            cx.listener(|this, _, _, cx| {
+                crate::startup::welcome_window::open(this.state.clone(), cx);
+            }),
+        );
+        let browse = foot_link(
+            rox_i18n::t!("workspaces-window-title"),
+            cx.listener(|this, _, _, cx| {
+                crate::workspaces_window::open(this.state.clone(), cx);
+            }),
+        );
 
-        div()
-            .w_full()
-            .max_w(px(760.))
+        let body = div()
             .flex()
             .flex_col()
-            .gap(SECTION_GAP)
-            .child(header)
             .children(
                 sections
                     .into_iter()
                     .enumerate()
-                    .map(|(i, (header, tiles))| launcher_section(i, total, header, tiles)),
+                    .map(|(i, (title, tiles))| launcher_section(i, title, tiles, stacked)),
             )
-            .child(div().flex().flex_row().child(need_help))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(SECTION_GAP)
+                    .pt(SECTION_GAP)
+                    .child(browse)
+                    .child(need_help),
+            );
+
+        (header, body)
     }
 }
 
 const INFO_ROOM: Pixels = px(40.);
 
-const SECTION_TITLE_SIZE: f32 = 1.125;
+const COLUMN_WIDTH: Pixels = px(820.);
+
+/// How wide a section's number and name run beside its tiles.
+const NAME_WIDTH: Pixels = px(184.);
+
+/// A window narrower than this sets each section's name over its tiles.
+const STACK_BELOW: Pixels = px(620.);
+
+const SECTION_TITLE_SIZE: f32 = 1.;
 
 const SECTION_TITLE: Baseline = Baseline::new(
     1.375,
@@ -316,6 +326,24 @@ const SECTION_TITLE: Baseline = Baseline::new(
         (Face::Grotesk, SECTION_TITLE_SIZE),
     ],
 );
+
+/// A full-width band with `content` centred in it at the column's width.
+fn band(content: Div) -> Div {
+    div()
+        .w_full()
+        .px(plate::RAIL_ROOM)
+        .flex()
+        .flex_row()
+        .justify_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(COLUMN_WIDTH)
+                .flex()
+                .flex_col()
+                .child(content),
+        )
+}
 
 fn tile_row() -> Div {
     div()
@@ -326,42 +354,87 @@ fn tile_row() -> Div {
         .gap(px(6.))
 }
 
+/// One row of the index: the section's number and name, and its tiles beside them.
 fn launcher_section(
     index: usize,
-    total: usize,
-    header: impl Into<SharedString>,
+    title: impl Into<SharedString>,
     tiles: impl IntoIterator<Item = Div>,
+    stacked: bool,
 ) -> Div {
+    let name = SECTION_TITLE
+        .row()
+        .gap(tokens::SPACE_SM)
+        .child(SECTION_TITLE.set(
+            plate::mono_label().flex_none().child(plate::number(index)),
+            Face::Mono,
+            plate::MONO_SIZE,
+        ))
+        .child(
+            SECTION_TITLE.set(
+                plate::display()
+                    .min_w_0()
+                    .text_color(palette::text_bright())
+                    .child(title.into()),
+                Face::Grotesk,
+                SECTION_TITLE_SIZE,
+            ),
+        );
+
+    let tiles = tile_row().children(tiles);
+
+    let row = if stacked {
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(name)
+            .child(tiles)
+    } else {
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(tokens::SPACE_MD)
+            // The name sits level with the first row of tiles.
+            .child(name.flex_none().w(NAME_WIDTH).pt(px(3.)))
+            .child(tiles.flex_1().min_w_0())
+    };
+
     div()
         .flex()
         .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(plate::seam())
+        .when(index > 0, |d| d.child(plate::hairline()))
+        .child(row.py(tokens::SPACE_MD))
+}
+
+/// An underlined link with an arrow, under the sections.
+fn foot_link(
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .pb(px(2.))
+        .border_b_1()
+        .border_color(palette::text_muted())
+        .text_xs()
+        .text_color(palette::text_muted())
+        .cursor_pointer()
+        .hover(|d| {
+            d.text_color(palette::text())
+                .border_color(palette::accent())
+        })
+        .on_mouse_down(MouseButton::Left, on_click)
+        .child(label.into())
         .child(
-            SECTION_TITLE
-                .row()
-                .gap(tokens::SPACE_SM)
-                .child(
-                    SECTION_TITLE.set(
-                        plate::mono_label()
-                            .flex_none()
-                            .child(plate::count(index, total)),
-                        Face::Mono,
-                        plate::MONO_SIZE,
-                    ),
-                )
-                .child(
-                    SECTION_TITLE.set(
-                        plate::display()
-                            .min_w_0()
-                            .text_color(palette::text_bright())
-                            .child(header.into()),
-                        Face::Grotesk,
-                        SECTION_TITLE_SIZE,
-                    ),
-                ),
+            svg()
+                .path(icons::ARROW_RIGHT)
+                .size_3()
+                .text_color(palette::text_muted()),
         )
-        .child(tile_row().children(tiles))
 }
 
 fn launcher_tile(

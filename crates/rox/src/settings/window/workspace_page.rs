@@ -1241,7 +1241,7 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
-        crate::workspaces::store(&crate::workspaces::snapshot(&name, &Settings::load()));
+        crate::workspaces::save_live(&name, cx);
         self.workspace_name
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.workspace_authors = crate::workspaces::saved_authors();
@@ -1251,7 +1251,7 @@ impl SettingsWindow {
     fn overwrite_workspace(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_workspace_layout(cx);
 
-        crate::workspaces::store(&crate::workspaces::snapshot(&name, &Settings::load()));
+        crate::workspaces::save_live(&name, cx);
         self.workspace_name
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.workspace_authors = crate::workspaces::saved_authors();

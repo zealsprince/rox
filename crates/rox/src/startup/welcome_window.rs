@@ -1,10 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, FocusHandle, Global,
-    KeyDownEvent, MouseButton, ObjectFit, Pixels, ScrollHandle, SharedString, Subscription, Window,
-    WindowHandle, canvas, div, img, point, prelude::*, px, relative, rems, size, svg,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, Global, ImageSource, KeyDownEvent,
+    MouseButton, Pixels, ScrollHandle, SharedString, Subscription, Window, WindowHandle, canvas,
+    div, point, prelude::*, px, relative, rems, size, svg,
 };
 use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
@@ -17,6 +16,8 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::plate::{self, Baseline, Face};
 use rox_panel_kit::ui::{SECTION_GAP, Seg, chord, kbd_line, small_button};
 use rox_services::backdrop::WindowBackdrop;
+
+use crate::workspaces_window::tile;
 
 struct OpenWelcome(WindowHandle<Root>);
 
@@ -104,7 +105,7 @@ impl WelcomeWindow {
         window.focus(&focus);
 
         fn sized(path: SharedString) -> (SharedString, f32) {
-            let aspect = rox_design::assets::png_aspect(&path).unwrap_or(FRAME_ASPECT);
+            let aspect = rox_design::assets::png_aspect(&path).unwrap_or(tile::FRAME_ASPECT);
             (path, aspect)
         }
         let workspaces = crate::workspaces::shipped()
@@ -229,12 +230,6 @@ fn line(text: impl Into<SharedString>) -> Div {
 
 const CARD_BASIS: f32 = 300.0;
 
-const MIN_TILE_W: f32 = 300.0;
-
-const MAX_TILE_COLUMNS: f32 = 3.0;
-
-const MAX_TILE_W: f32 = 900.0;
-
 const FLOOD_WIDTH: f32 = 200.;
 
 const CARD_TITLE_SIZE: f32 = 1.125;
@@ -341,139 +336,14 @@ struct TilePreviews {
 }
 
 impl TilePreviews {
-    fn pick(&self, mode: palette::Mode) -> Option<(SharedString, f32)> {
-        match mode {
+    fn pick(&self, mode: palette::Mode) -> Option<(ImageSource, f32)> {
+        let (path, aspect) = match mode {
             palette::Mode::Dark => self.dark.clone(),
             palette::Mode::Light => self.light.clone(),
-        }
+        }?;
+
+        Some((path.into(), aspect))
     }
-}
-
-const FRAME_ASPECT: f32 = 16. / 9.;
-
-/// The body text size the window sets with `text_sm`, in rems.
-const CAPTION_SIZE: f32 = 0.875;
-
-const CAPTION: Baseline = Baseline::new(
-    1.25,
-    &[(Face::Mono, plate::MONO_SIZE), (Face::Body, CAPTION_SIZE)],
-);
-
-fn workspace_tile(
-    index: usize,
-    name: SharedString,
-    author: Option<SharedString>,
-    preview: Option<(SharedString, f32)>,
-    hovered: bool,
-    width: f32,
-    on_click: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let frame_height = (width / FRAME_ASPECT).round();
-    let picture = div()
-        .w_full()
-        .h(px(frame_height))
-        .flex_none()
-        .relative()
-        .overflow_hidden()
-        .bg(palette::bg_control())
-        .map(|d| match preview {
-            Some((path, aspect)) if width / aspect > frame_height => {
-                let height = (width / aspect).round();
-                let pan = height - frame_height;
-                // Exact aspect, whole pixels: Cover's ratio check jitters while panning.
-                let frame = move |offset: f32| {
-                    img(path.clone())
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(-offset))
-                        .w_full()
-                        .h(px(height))
-                        .object_fit(ObjectFit::Fill)
-                        .grayscale(!hovered)
-                };
-                if hovered && !rox_core::settings::reduce_motion() {
-                    let duration = Duration::from_secs_f32((pan / 12.).clamp(4., 16.));
-                    d.child(
-                        frame(0.).with_animation(
-                            "pan",
-                            Animation::new(duration)
-                                .repeat()
-                                .with_easing(|t| 0.5 - 0.5 * (t * std::f32::consts::TAU).cos()),
-                            move |el, delta| el.top(px(-(delta * pan).round())),
-                        ),
-                    )
-                } else {
-                    d.child(frame(0.))
-                }
-            }
-            Some((path, _)) => d.child(
-                img(path)
-                    .size_full()
-                    .overflow_hidden()
-                    .object_fit(ObjectFit::Cover)
-                    .grayscale(!hovered),
-            ),
-            None => d.flex().items_center().justify_center().child(
-                svg()
-                    .path(icons::APP_WINDOW)
-                    .size(px(20.))
-                    .text_color(palette::text_faint()),
-            ),
-        });
-    div()
-        .w(px(width))
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(tokens::SPACE_XS)
-        .cursor_pointer()
-        .hover(|d| d.opacity(0.85))
-        .on_mouse_down(MouseButton::Left, on_click)
-        .child(picture)
-        .child(
-            CAPTION
-                .row()
-                .gap(tokens::SPACE_SM)
-                .child(
-                    CAPTION.set(
-                        plate::mono_label()
-                            .flex_none()
-                            .when(hovered, |d| d.text_color(palette::accent()))
-                            .child(plate::number(index)),
-                        Face::Mono,
-                        plate::MONO_SIZE,
-                    ),
-                )
-                .child(
-                    CAPTION.set(
-                        div()
-                            .min_w_0()
-                            .text_color(if hovered {
-                                palette::text_bright()
-                            } else {
-                                palette::text_muted()
-                            })
-                            .child(name),
-                        Face::Body,
-                        CAPTION_SIZE,
-                    ),
-                )
-                .when_some(author, |d, author| {
-                    d.child(
-                        CAPTION.set(
-                            plate::mono_label()
-                                .min_w_0()
-                                .text_color(palette::text_faint())
-                                .child(rox_i18n::t!(
-                                    "welcome-tile-by",
-                                    author = author.to_string()
-                                )),
-                            Face::Mono,
-                            plate::MONO_SIZE,
-                        ),
-                    )
-                }),
-        )
 }
 
 impl WelcomeWindow {
@@ -631,10 +501,7 @@ impl WelcomeWindow {
         .inset_0();
 
         let gap = f32::from(tokens::SPACE_SM);
-        let columns = (tiles_width / MIN_TILE_W)
-            .floor()
-            .clamp(1., MAX_TILE_COLUMNS);
-        let tile_width = (((tiles_width - gap * (columns - 1.)) / columns).min(MAX_TILE_W)).floor();
+        let (columns, tile_width) = tile::columns(tiles_width, gap);
 
         let grid_width = tile_width * columns + gap * (columns - 1.);
 
@@ -658,13 +525,14 @@ impl WelcomeWindow {
                             .gap(tokens::SPACE_SM)
                             .children(self.workspaces.iter().enumerate().map(|(i, tile)| {
                                 let apply = tile.name.clone();
-                                workspace_tile(
-                                    i,
-                                    tile.title.clone(),
-                                    tile.author.clone(),
-                                    tile.previews.pick(palette::mode()),
-                                    self.hovered_tile == Some(i),
-                                    tile_width,
+                                let look = tile::Tile {
+                                    author: tile.author.clone(),
+                                    picture: tile.previews.pick(palette::mode()),
+                                    hovered: self.hovered_tile == Some(i),
+                                    ..tile::Tile::new(i, tile.title.clone(), tile_width)
+                                };
+                                tile::workspace_tile(
+                                    look,
                                     cx.listener(move |_, _, window, cx| {
                                         crate::workspace::apply_workspace_to_front(&apply, cx);
                                         window.remove_window();
@@ -738,9 +606,9 @@ impl Render for WelcomeWindow {
 
         panel::window_body(player, || {
             let title = stage.title();
-            let emphasis = match stage {
-                Stage::Welcome => "rox",
-                Stage::Workspaces => plate::last_word(&title),
+            let display = match stage {
+                Stage::Welcome => plate::heading_upright(title.clone(), Some("rox")),
+                Stage::Workspaces => plate::heading(title.clone(), Some(plate::last_word(&title))),
             };
 
             let controls = div()
@@ -788,7 +656,7 @@ impl Render for WelcomeWindow {
                         .child(plate::mono_label().child(plate::count(index, STAGES.len())))
                         .when(first, |d| d.child(controls)),
                 )
-                .child(plate::heading(title.clone(), Some(emphasis)).text_size(rems(2.25)))
+                .child(display.text_size(rems(2.25)))
                 .child(line(stage.lead()));
 
             let body = div()
@@ -872,7 +740,7 @@ impl Render for WelcomeWindow {
                         )
                         .child(self.stage_nav(cx)),
                 )
-                .child(plate::display().text_size(rems(3.)).child("rox"));
+                .child(plate::wordmark(px(LOGO_SIZE * scale)));
 
             div()
                 .size_full()

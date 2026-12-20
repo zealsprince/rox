@@ -13,7 +13,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::plate;
-use rox_panel_kit::ui::{SECTION_GAP, SmallButton, small_button};
+use rox_panel_kit::ui::{SmallButton, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
 const SITE: &str = "https://zealsprince.com";
@@ -21,12 +21,17 @@ const PROFILE: &str = "https://github.com/zealsprince";
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/";
 
 const WINDOW_WIDTH: f32 = 960.;
-const WINDOW_HEIGHT: f32 = 240.;
+const WINDOW_HEIGHT: f32 = 196.;
 
 const MAJOR_NOTE_ROOM: f32 = 58.;
 
 const FLOOD_WIDTH: f32 = 208.;
-const LOGO_SIZE: f32 = 104.;
+
+/// Room around the page's text, and between its blocks.
+const PAGE_PAD: Pixels = px(24.);
+const PAGE_GAP: Pixels = px(16.);
+const LOGO_SIZE: f32 = 72.;
+const WORDMARK_WIDTH: f32 = 96.;
 
 fn window_size(major: bool) -> Size<Pixels> {
     let scale = palette::font_scale();
@@ -466,32 +471,16 @@ impl Render for AboutWindow {
             let identity = div()
                 .flex()
                 .flex_col()
-                .flex_1()
+                .flex_none()
                 .min_w_0()
-                .gap(tokens::SPACE_MD)
+                .gap(PAGE_GAP)
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(tokens::SPACE_XS)
-                        .child(
-                            plate::mono_label().child(
-                                prose()
-                                    .child(rox_i18n::t!("about-copyright"))
-                                    .child(link("Andrew Lake", SITE))
-                                    .child(link("(@zealsprince)", PROFILE)),
-                            ),
-                        )
-                        .child(
-                            plate::heading(
-                                rox_i18n::t!(
-                                    "about-version",
-                                    version = updates::CURRENT.to_string()
-                                ),
-                                Some(updates::CURRENT),
-                            )
-                            .text_size(rems(2.5)),
-                        ),
+                    plate::mono_label().child(
+                        prose()
+                            .child(rox_i18n::t!("about-copyright"))
+                            .child(link("Andrew Lake", SITE))
+                            .child(link("(@zealsprince)", PROFILE)),
+                    ),
                 )
                 .child(
                     prose()
@@ -522,7 +511,18 @@ impl Render for AboutWindow {
                         .flex_none()
                         .text_color(palette::text_on_accent()),
                 )
-                .child(plate::display().text_size(rems(3.)).child("rox"));
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tokens::SPACE_SM)
+                        .child(plate::wordmark(px(WORDMARK_WIDTH * scale)))
+                        .child(
+                            plate::mono_label()
+                                .text_color(palette::text_on_accent())
+                                .child(updates::CURRENT),
+                        ),
+                );
 
             div()
                 .size_full()
@@ -553,12 +553,19 @@ impl Render for AboutWindow {
                                         .size_full()
                                         .overflow_y_scroll()
                                         .track_scroll(&self.scroll)
-                                        .py(tokens::SPACE_MD)
-                                        .pl(SECTION_GAP)
-                                        .pr(plate::RAIL_ROOM)
-                                        .child(step.unwrap_or(identity)),
+                                        .p(PAGE_PAD)
+                                        // Centred while it fits. Text that runs past the
+                                        // window starts at the top, where a scroll reaches.
+                                        .child(
+                                            div()
+                                                .min_h_full()
+                                                .flex()
+                                                .flex_col()
+                                                .child(div().flex_1())
+                                                .child(step.unwrap_or(identity))
+                                                .child(div().flex_1()),
+                                        ),
                                 )
-                                .child(plate::rail())
                                 .child(
                                     div().absolute().inset_0().child(
                                         Scrollbar::vertical(&self.scroll)

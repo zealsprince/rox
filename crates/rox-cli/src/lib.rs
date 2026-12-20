@@ -1,12 +1,15 @@
-//! Exit codes: 2 when no rox is listening, 1 when a method is refused.
+//! `rox ctl`: a developer's client for the control socket, run by the rox binary before anything
+//! else of the app starts. It answers only while the running rox has "Enable rox ctl" on.
+//!
+//! Exit codes: 2 when no rox is listening, 1 when a method is refused or the switch is off.
 
 use std::path::PathBuf;
-use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
 use rox_ipc::client::Client;
 
+mod console;
 mod shown;
 
 macro_rules! out {
@@ -48,14 +51,14 @@ fn write_raw(text: &str) {
     if err.kind() == std::io::ErrorKind::BrokenPipe {
         std::process::exit(0);
     }
-    eprintln!("roxctl: writing output: {err}");
+    eprintln!("rox ctl: writing output: {err}");
     std::process::exit(1);
 }
 
 const USAGE: &str = "\
-roxctl - control a running rox
+rox ctl - control a running rox
 
-usage: roxctl [options] <command> [args]
+usage: rox ctl [options] <command> [args]
 
 options:
   --socket <path>    talk to this socket instead of deriving it
@@ -147,8 +150,14 @@ drive commands (the debug scope: work the UI without OS input tools):
                              frame <out.png> (the engine's own frame)
 ";
 
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+/// The refusal while the running rox has the switch off.
+const SWITCHED_OFF: &str = "rox ctl is off in this rox. Turn on \"Enable rox ctl\" under \
+                            Control Socket in Settings > Application.";
+
+/// `rox ctl <args>`, the arguments after `ctl`. Gives the process's exit code.
+pub fn ctl(mut args: Vec<String>) -> i32 {
+    console::attach();
+
     let mut socket: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
     let mut window: Option<u64> = None;
@@ -159,7 +168,7 @@ fn main() -> ExitCode {
         match args[i].as_str() {
             "--socket" | "--data-dir" | "--window" if i + 1 >= args.len() => {
                 eprintln!("{} takes a value", args[i]);
-                return ExitCode::from(1);
+                return 1;
             }
             "--socket" => {
                 socket = Some(PathBuf::from(args.remove(i + 1)));
@@ -173,7 +182,7 @@ fn main() -> ExitCode {
                 let id = args.remove(i + 1);
                 let Ok(id) = id.parse() else {
                     eprintln!("not a window id: {id}");
-                    return ExitCode::from(1);
+                    return 1;
                 };
                 window = Some(id);
                 args.remove(i);
@@ -184,14 +193,14 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" | "help" => {
                 out!("{USAGE}");
-                return ExitCode::SUCCESS;
+                return 0;
             }
             _ => i += 1,
         }
     }
     let Some(command) = args.first().cloned() else {
         eprint!("{USAGE}");
-        return ExitCode::from(1);
+        return 1;
     };
     let args = &args[1..];
 
@@ -207,17 +216,36 @@ fn main() -> ExitCode {
         Ok(client) => client,
         Err(err) => {
             eprintln!("{}", shown::terminal_safe(&err.to_string()));
-            return ExitCode::from(2);
+            return 2;
         }
     };
 
-    match run(&mut client, &command, args, window, as_json) {
-        Ok(()) => ExitCode::SUCCESS,
+    // Checked on every run, so the switch applies from the next command on.
+    match switched_on(&mut client) {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!("{SWITCHED_OFF}");
+            return 1;
+        }
+
         Err(err) => {
-            eprintln!("{}", shown::terminal_safe(&err));
-            ExitCode::from(1)
+            eprintln!("{}", shown::terminal_safe(&err.to_string()));
+            return if err.is_transport() { 2 } else { 1 };
         }
     }
+
+    match run(&mut client, &command, args, window, as_json) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("{}", shown::terminal_safe(&err));
+            1
+        }
+    }
+}
+
+fn switched_on(client: &mut Client) -> Result<bool, rox_ipc::RpcError> {
+    let status = client.call("ctl.status", json!({}))?;
+    Ok(status.get("enabled").and_then(Value::as_bool) == Some(true))
 }
 
 fn run(
@@ -347,7 +375,7 @@ fn run(
         "action" => {
             let name = args
                 .first()
-                .ok_or("action takes a name (see `roxctl actions`)")?;
+                .ok_or("action takes a name (see `rox ctl actions`)")?;
             let mut params = json!({ "name": name });
             if let Some(raw) = args.get(1) {
                 params["data"] =
@@ -694,7 +722,7 @@ fn point_args(args: &[&str], command: &str) -> Result<(f64, f64), String> {
 
 fn ids(args: &[String]) -> Result<Vec<u64>, String> {
     if args.is_empty() {
-        return Err("takes entry ids (see `roxctl queue`)".into());
+        return Err("takes entry ids (see `rox ctl queue`)".into());
     }
     args.iter()
         .map(|arg| arg.parse().map_err(|_| format!("not an entry id: {arg}")))

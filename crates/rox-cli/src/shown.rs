@@ -1,13 +1,13 @@
-//! Tags, stream titles, plugin names and file names reach roxctl's text output from outside, and
+//! Tags, stream titles, plugin names and file names reach rox ctl's text output from outside, and
 //! a terminal acts on what it's sent: an escape sequence in a tag could retitle the window,
 //! recolour the screen or rewrite earlier lines. `--json` output is left alone: it promises the
 //! answer as sent, and JSON escapes every C0 control.
 
 use serde_json::Value;
 
-/// What a line of text output may hold: no control character but the line break roxctl's own
+/// What a line of text output may hold: no control character but the line break rox ctl's own
 /// format puts there, and none of the invisible marks that reorder or hide text. The same set as
-/// `rox_package::text::misleads`, kept here so roxctl doesn't pull in zip and image.
+/// `rox_package::text::misleads`, kept here so rox-cli doesn't pull in zip and image.
 pub fn terminal_safe(text: &str) -> String {
     text.chars()
         .filter_map(|c| match c {

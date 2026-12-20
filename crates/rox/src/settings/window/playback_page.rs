@@ -316,6 +316,7 @@ impl SettingsWindow {
     }
 
     fn playback_behavior_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
+        let resume = declared::RESUME_LONG_TRACKS.now();
         let analyzed = rox_services::player::similar_ready();
         let shuffle_mode = self.playback.read(cx).shuffle_mode();
         let continuation = self.playback.read(cx).continuation_mode();
@@ -386,6 +387,33 @@ impl SettingsWindow {
                         .into_any_element()
                     },
                 )
+                .toggle(&declared::RESUME_LONG_TRACKS, cx)
+                .when(resume, |rows| {
+                    rows.keyed(
+                        declared::RESUME_MIN_MINUTES.label,
+                        declared::RESUME_MIN_MINUTES.search,
+                        settings_ui::scalar(
+                            &self.resume_scrub,
+                            &self.value_edit,
+                            declared::RESUME_MIN_MINUTES.now() as f32,
+                            settings_ui::span(
+                                settings::RESUME_MINUTES_MIN as f32,
+                                settings::RESUME_MINUTES_MAX as f32,
+                                " min",
+                            )
+                            .hard(),
+                            |_: &mut Self, minutes, cx| {
+                                let minutes = (minutes.round() as u32).clamp(
+                                    settings::RESUME_MINUTES_MIN,
+                                    settings::RESUME_MINUTES_MAX,
+                                );
+                                declared::RESUME_MIN_MINUTES.set(minutes, cx);
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                })
             },
         )
     }

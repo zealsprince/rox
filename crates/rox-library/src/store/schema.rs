@@ -29,6 +29,11 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::source_playlists::SCHEMA),
         rescan: false,
     },
+    crate::migrate::Migration {
+        name: "resume-points",
+        up: |conn| conn.execute_batch(crate::resume::SCHEMA),
+        rescan: false,
+    },
 ];
 
 /// The version this build's ladder ends at. A file past it was written by a newer rox.

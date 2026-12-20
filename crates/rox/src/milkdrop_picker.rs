@@ -6,6 +6,7 @@ use gpui::{
     App, Bounds, Context, Entity, EntityId, Global, Subscription, WeakEntity, Window, WindowHandle,
     div, prelude::*, size,
 };
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Root, Sizable as _};
 
 use rox_core::settings::{self as core_settings, MilkdropPickerWindowState, Settings};
@@ -90,6 +91,8 @@ struct PickerWindow {
     player: Option<EntityId>,
     seen: Option<(u64, u64)>,
     scan: Scan,
+    current: Option<PathBuf>,
+    title: gpui::SharedString,
     roots: Vec<PathBuf>,
     stale: bool,
     orphaned: bool,
@@ -160,6 +163,8 @@ impl PickerWindow {
             player,
             seen: None,
             scan: Scan::default(),
+            current: None,
+            title: gpui::SharedString::default(),
             roots: core_settings::milkdrop_scan_roots(),
             stale: true,
             orphaned: false,
@@ -174,7 +179,12 @@ impl PickerWindow {
         let gone = cx.entity().downgrade();
         host.watch(
             Rc::new(move |cx: &mut App| {
-                wake.update(cx, |_, cx| cx.notify()).ok();
+                wake.update(cx, |this, cx| {
+                    if this.behind(cx) {
+                        cx.notify();
+                    }
+                })
+                .ok();
             }),
             Rc::new(move |cx: &mut App| {
                 gone.update(cx, |this, cx| {
@@ -185,6 +195,20 @@ impl PickerWindow {
             }),
             cx,
         )
+    }
+
+    /// A Milkdrop panel notifies on every clock tick while a track plays. Redrawing a screen of
+    /// thumbnails for each tick takes the main thread from the window the music is drawn in, so
+    /// the window only redraws when something it shows has moved.
+    fn behind(&self, cx: &App) -> bool {
+        let scan = self.host.scan(cx);
+
+        self.stale
+            || self.seen != Some((core_settings::milkdrop_gen(), scan.generation))
+            || self.scan != scan
+            || self.current != self.host.current(cx)
+            || self.title != self.host.title(cx)
+            || self.roots != core_settings::milkdrop_scan_roots()
     }
 
     fn retarget(&mut self, host: Box<dyn PresetHost>, cx: &mut Context<Self>) {
@@ -215,13 +239,15 @@ impl PickerWindow {
             self.browser
                 .update(cx, |browser, cx| browser.set_presets(&presets, cx));
         }
-        let current = self.host.current(cx);
+        self.current = self.host.current(cx);
+        self.title = self.host.title(cx);
+        let current = self.current.clone();
         self.browser
             .update(cx, |browser, cx| browser.set_current(current, cx));
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let current = self.host.current(cx);
+        let current = self.current.clone();
         let has_current = current.is_some();
         let nothing_listed = self.browser.read(cx).total() == 0;
         let showing = current
@@ -285,7 +311,7 @@ impl PickerWindow {
                     .text_color(palette::text_muted())
                     .child(rox_i18n::t!(
                         "milkdrop-picker-host",
-                        host = self.host.title(cx).to_string()
+                        host = self.title.to_string()
                     )),
             )
             .child(
@@ -392,6 +418,28 @@ impl PickerWindow {
             ))
     }
 
+    /// The packs the empty window names, for a window that already lists presets.
+    fn more_presets(&self) -> impl IntoElement + use<> {
+        settings_ui::menu_button(
+            "milkdrop-get-more",
+            rox_i18n::t!("milkdrop-get-more"),
+            icons::DOWNLOAD,
+        )
+        // The footer is the window's last row, so the menu opens upward off the button.
+        .dropdown_menu_with_anchor(gpui::Corner::BottomLeft, |mut menu, _, _| {
+            menu = menu.label(rox_i18n::t!("milkdrop-get-more-where"));
+
+            for (name, url) in rox_panels::milkdrop::PACKS {
+                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                    rox_core::desktop::open_url(cx, "milkdrop picker: open presets link", url)
+                }));
+            }
+
+            menu.separator()
+                .label(rox_i18n::t!("milkdrop-get-more-unpack"))
+        })
+    }
+
     fn empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let body = div()
             .size_full()
@@ -444,7 +492,10 @@ impl PickerWindow {
                 div()
                     .flex()
                     .flex_row()
-                    .justify_end()
+                    .items_start()
+                    .justify_between()
+                    .gap(tokens::SPACE_SM)
+                    .child(self.more_presets())
                     .child(self.folder_buttons(cx)),
             )
     }
@@ -457,6 +508,13 @@ impl Render for PickerWindow {
             return div().into_any_element();
         }
         self.follow_host(cx);
+
+        // A playing Milkdrop panel changes on every clock tick. `watch` redraws this window when
+        // something it shows has moved.
+        if let Some(host) = self.host.entity() {
+            cx.forget_read(host);
+        }
+
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);
         let empty = self.browser.read(cx).total() == 0;

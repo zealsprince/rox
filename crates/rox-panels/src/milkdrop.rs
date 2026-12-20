@@ -78,7 +78,7 @@ const FPS_MAX: u32 = 240;
 const SCALE_MIN: f32 = 0.25;
 const SCALE_MAX: f32 = 1.0;
 
-const PACKS: [(&str, &str); 3] = [
+pub const PACKS: [(&str, &str); 3] = [
     (
         "presets-cream-of-the-crop",
         "https://github.com/projectM-visualizer/presets-cream-of-the-crop",
@@ -1329,6 +1329,10 @@ impl PresetHost for PanelHost {
                 panel.step(Command::NextPreset { smooth: false }, cx)
             })
             .ok();
+    }
+
+    fn entity(&self) -> Option<gpui::EntityId> {
+        Some(self.0.entity_id())
     }
 
     fn watch(

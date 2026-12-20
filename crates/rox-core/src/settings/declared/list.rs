@@ -6,9 +6,9 @@ use rox_design::palette::{self, ArtTint};
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
-    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RatingStyle, ReduceMotion,
-    Settings, Theme, menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme,
-    visuals,
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RESUME_MINUTES,
+    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, Settings, Theme,
+    menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme, visuals,
 };
 
 fn nothing(_: &mut App) {}
@@ -373,6 +373,27 @@ pub static REFRESH_SHIPPED_WORKSPACES: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+/// Off the socket: the switch `rox ctl` asks about is for a person to flip.
+pub static CTL_ENABLED: Toggle<Settings> = Toggle {
+    name: "ctl_enabled",
+    label: "settings-application-enable-ctl",
+    search: &[
+        "ctl",
+        "roxctl",
+        "command line",
+        "terminal",
+        "cli",
+        "developer",
+    ],
+    shape: (),
+    get: |s| s.ctl_enabled,
+    put: |s, on| s.ctl_enabled = on,
+    live: Live::Own(AtomicBool::new(cfg!(debug_assertions))),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 pub static TRACK_NOTIFICATIONS: Toggle<Settings> = Toggle {
     name: "track_notifications",
     label: "settings-application-track-notifications",
@@ -387,6 +408,45 @@ pub static TRACK_NOTIFICATIONS: Toggle<Settings> = Toggle {
     get: |s| s.track_notifications,
     put: |s, on| s.track_notifications = on,
     live: Live::Own(AtomicBool::new(false)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static RESUME_LONG_TRACKS: Toggle<Settings> = Toggle {
+    name: "resume_long_tracks",
+    label: "settings-playback-resume-long",
+    search: &[
+        "resume",
+        "position",
+        "remember",
+        "mix",
+        "podcast",
+        "audiobook",
+        "long",
+    ],
+    shape: (),
+    get: |s| s.resume_long_tracks,
+    put: |s, on| s.resume_long_tracks = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static RESUME_MIN_MINUTES: Count<Settings> = Count {
+    name: "resume_min_minutes",
+    label: "settings-playback-resume-minutes",
+    search: &[
+        "resume", "position", "remember", "long", "minutes", "length",
+    ],
+    shape: Bounds {
+        min: RESUME_MINUTES_MIN as f32,
+        max: RESUME_MINUTES_MAX as f32,
+    },
+    get: |s| s.resume_min_minutes,
+    put: |s, minutes| s.resume_min_minutes = minutes,
+    live: Live::Own(AtomicU32::new(RESUME_MINUTES)),
     after: nothing,
     socket: true,
     app: OnceLock::new(),
@@ -568,7 +628,10 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &BREAK_HARD_LINKS,
     &QUIT_TO_TRAY,
     &REFRESH_SHIPPED_WORKSPACES,
+    &CTL_ENABLED,
     &TRACK_NOTIFICATIONS,
+    &RESUME_LONG_TRACKS,
+    &RESUME_MIN_MINUTES,
     &VOLUME_BOOST,
     &DESIGN_MODE,
     &RESIZE_LOCK,

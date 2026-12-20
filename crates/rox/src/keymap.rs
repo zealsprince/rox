@@ -1787,6 +1787,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::console_window::bindings(),
         rox_panel_api::panel_settings::bindings(),
         rox_panel_api::order::bindings(),
+        rox_panels::cover::inspector::bindings(),
         clipboard_keys(),
     ]
     .into_iter()

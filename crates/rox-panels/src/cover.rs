@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Image,
-    ImageFormat, ObjectFit, RenderImage, SharedString, Subscription, Transformation, WeakEntity,
-    Window, canvas, div, img, prelude::*, px, radians, relative, svg,
+    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, RenderImage, SharedString, Subscription,
+    Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px, radians, relative, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use image::Frame;
@@ -25,6 +25,8 @@ use crate::panel::{
 use crate::panel_settings;
 use crate::selection::SelectionEvent;
 use crate::source::{self, ResolvedTrack, TrackSource};
+
+pub mod inspector;
 
 const SPIN_RPM_MIN: f32 = 1.0;
 const SPIN_RPM_MAX: f32 = 60.0;
@@ -449,6 +451,25 @@ impl CoverArtPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// A stand-in slide holds no image, so it opens nothing.
+    fn inspect(&mut self, cx: &mut Context<Self>) {
+        let image = match &self.to {
+            Slide::Art(image, ..) | Slide::Live(image, _) => image.clone(),
+            Slide::Blank | Slide::Empty | Slide::Disc | Slide::Radio => return,
+        };
+
+        let track = match (&self.to, &self.art) {
+            (Slide::Art(..), Some((path, _))) => self
+                .resolved
+                .get(self.config.source, &self.state, cx)
+                .filter(|key| key.is_local() && key.path == *path)
+                .map(|key| key.path),
+            _ => None,
+        };
+        let player = self.state.player.entity_id();
+        cx.defer(move |cx| inspector::open(player, image, track, cx));
     }
 
     fn retarget(&mut self, slide: Slide, cx: &mut App) {
@@ -1127,6 +1148,14 @@ impl CoverArtPanel {
             .size_full()
             .bg(palette::bg_root())
             .relative()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count > 1 {
+                        this.inspect(cx);
+                    }
+                }),
+            )
             .child(inner)
     }
 }

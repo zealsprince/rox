@@ -11,6 +11,7 @@ use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
 use rox_library::links;
+use rox_library::listen_time;
 use rox_library::listens;
 use rox_library::locator::Locator;
 use rox_library::order::{Cut, Index, Units};
@@ -173,7 +174,8 @@ pub fn count_coverage(
 }
 
 /// What the Stats window shows from the listen history: about 50 ms of queries on 100,000
-/// listens, rerun on every play while the window is open.
+/// listens, rerun on every play while the window is open. Under `Measure::Time` every count
+/// is milliseconds, the `plays` of each row included.
 #[derive(Clone, Default)]
 pub struct ListenStats {
     pub week: u64,
@@ -188,6 +190,17 @@ pub struct ListenStats {
     pub genres: Vec<listens::NamePlays>,
     pub top_tracks: Vec<listens::TrackPlays>,
     pub recents: Vec<listens::TrackPlays>,
+    /// Only measured by time.
+    pub playlists: Vec<listens::NamePlays>,
+    pub stations: Vec<listen_time::StationTime>,
+}
+
+/// What the Stats window counts: listens, or the time spent listening.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Measure {
+    #[default]
+    Plays,
+    Time,
 }
 
 /// The window's own query shapes: `since`/`until` for the range, `chart` as the
@@ -200,12 +213,40 @@ pub struct ListenAsk {
     pub names: usize,
     pub genres: usize,
     pub recents: usize,
+    pub songs: usize,
     pub fold: bool,
+    pub measure: Measure,
 }
 
 pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<ListenStats> {
     const DAY: i64 = 86_400;
     let (since, until) = (ask.since, ask.until);
+
+    let imported = listens::tally(conn)?.imported;
+    let recents = listens::recent(conn, since, until, ask.recents)?;
+
+    if ask.measure == Measure::Time {
+        let total = |since| listen_time::total_between(conn, since, i64::MAX);
+        let rollup = |by, limit| listen_time::rollup(conn, by, since, until, limit, ask.fold);
+
+        return Ok(ListenStats {
+            week: total(ask.now - 7 * DAY)?,
+            month: total(ask.now - 30 * DAY)?,
+            year: total(ask.now - 365 * DAY)?,
+            total: total(0)?,
+            range_total: listen_time::total_between(conn, since, until)?,
+            imported,
+            bars: listen_time::histogram(conn, &ask.chart, until)?,
+            artists: rollup(listens::Rollup::Artist, ask.names)?,
+            albums: rollup(listens::Rollup::Album, ask.names)?,
+            genres: rollup(listens::Rollup::Genre, ask.genres)?,
+            top_tracks: listen_time::top_tracks(conn, since, until, ask.names)?,
+            recents,
+            playlists: listen_time::playlists(conn, since, until, ask.names)?,
+            stations: listen_time::stations(conn, since, until, ask.names, ask.songs)?,
+        });
+    }
+
     let rollup = |by, limit| listens::rollup(conn, by, since, until, limit, ask.fold);
 
     Ok(ListenStats {
@@ -214,13 +255,15 @@ pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<List
         year: listens::count_between(conn, ask.now - 365 * DAY, i64::MAX)?,
         total: listens::count_between(conn, 0, i64::MAX)?,
         range_total: listens::count_between(conn, since, until)?,
-        imported: listens::tally(conn)?.imported,
+        imported,
         bars: listens::histogram(conn, &ask.chart, until)?,
         artists: rollup(listens::Rollup::Artist, ask.names)?,
         albums: rollup(listens::Rollup::Album, ask.names)?,
         genres: rollup(listens::Rollup::Genre, ask.genres)?,
         top_tracks: listens::top_tracks(conn, since, until, ask.names)?,
-        recents: listens::recent(conn, since, until, ask.recents)?,
+        recents,
+        playlists: Vec::new(),
+        stations: Vec::new(),
     })
 }
 
@@ -4181,8 +4224,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Failed, First, LAUNCH_WAIT, Library, ListenAsk, Phase, Touched, briefly, count_coverage,
-        keys_from, listen_stats, read_failed, reason, resolve_m3u_entry, watch_sync,
+        Failed, First, LAUNCH_WAIT, Library, ListenAsk, Measure, Phase, Touched, briefly,
+        count_coverage, keys_from, listen_stats, read_failed, reason, resolve_m3u_entry,
+        watch_sync,
     };
     use rox_library::exclude::Exclusions;
     use rox_library::order::Cut;
@@ -4293,10 +4337,16 @@ mod tests {
             names: 10,
             genres: 8,
             recents: 50,
+            songs: 5,
             fold: true,
+            measure: Measure::Plays,
         };
         let stats = listen_stats(&conn, &ask).unwrap();
         assert_eq!(stats.total, 400);
+        assert!(
+            stats.playlists.is_empty() && stats.stations.is_empty(),
+            "plays have no playlist or station rollup"
+        );
         assert!(stats.range_total > 0 && !stats.recents.is_empty());
 
         let names = |rows: &[NamePlays]| -> Vec<(String, u64)> {

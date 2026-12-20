@@ -1567,6 +1567,8 @@ pub struct StatsWindowState {
     pub width: f32,
     pub height: f32,
     pub range: String,
+    /// "time" counts time listened; anything else counts plays.
+    pub measure: String,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, Default)]

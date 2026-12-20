@@ -415,7 +415,7 @@ pub struct TrackPlays {
     pub source: String,
 }
 
-fn track_plays_row(row: &rusqlite::Row) -> rusqlite::Result<TrackPlays> {
+pub(crate) fn track_plays_row(row: &rusqlite::Row) -> rusqlite::Result<TrackPlays> {
     Ok(TrackPlays {
         track_id: row.get(0)?,
         plays: row.get::<_, i64>(1)? as u64,
@@ -438,7 +438,7 @@ fn track_plays_row(row: &rusqlite::Row) -> rusqlite::Result<TrackPlays> {
     })
 }
 
-const SNAPSHOT_COLUMNS: &str = "CASE WHEN t.remote_live THEN l.title
+pub(crate) const SNAPSHOT_COLUMNS: &str = "CASE WHEN t.remote_live THEN l.title
          ELSE COALESCE(t.title, l.title) END,
      CASE WHEN t.remote_live THEN l.artist
          ELSE COALESCE(t.artist, l.artist) END,
@@ -576,7 +576,7 @@ pub fn recent_page(
     Ok((page, last))
 }
 
-const SONG_GROUP: &str = "l.track_id,
+pub(crate) const SONG_GROUP: &str = "l.track_id,
          CASE WHEN t.remote_live THEN l.artist END,
          CASE WHEN t.remote_live THEN l.title END";
 
@@ -776,6 +776,26 @@ pub fn rollup(
     limit: usize,
     fold: bool,
 ) -> rusqlite::Result<Vec<NamePlays>> {
+    let (column, sub) = rollup_columns(by);
+    let clip = rollup_clip(by, limit, fold);
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, COUNT(*) AS plays,
+                COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(l.path)) AS art
+         FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
+         WHERE l.played_at >= ?1 AND l.played_at < ?2 AND name <> ''
+         GROUP BY name
+         ORDER BY plays DESC, name LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map([since, until, clip], name_plays_row)?;
+    let groups: Vec<NamePlays> = rows.collect::<Result<_, _>>()?;
+
+    Ok(merge_rollup(by, groups, limit, fold))
+}
+
+/// The column a rollup groups by and the line under each name, for a query that reads the
+/// listen side as `l` and the track as `t`.
+pub(crate) fn rollup_columns(by: Rollup) -> (&'static str, &'static str) {
     let column = match by {
         Rollup::Artist => "artist",
         Rollup::Album => "album",
@@ -787,29 +807,39 @@ pub fn rollup(
         _ => "''",
     };
 
-    let merges = fold || matches!(by, Rollup::Genre);
-    let clip = if merges { i64::MAX } else { limit as i64 };
+    (column, sub)
+}
 
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, COUNT(*) AS plays,
-                COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(l.path)) AS art
-         FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
-         WHERE l.played_at >= ?1 AND l.played_at < ?2 AND name <> ''
-         GROUP BY name
-         ORDER BY plays DESC, name LIMIT ?3"
-    ))?;
-    let rows = stmt.query_map([since, until, clip], |row| {
-        Ok(NamePlays {
-            name: row.get(0)?,
-            sub: row.get(1)?,
-            plays: row.get::<_, i64>(2)? as u64,
-            art: row.get(3)?,
-        })
-    })?;
-    if !merges {
-        return rows.collect();
+/// How many groups the query keeps. Folded names and split genres merge afterwards, so those
+/// need every group.
+pub(crate) fn rollup_clip(by: Rollup, limit: usize, fold: bool) -> i64 {
+    if fold || matches!(by, Rollup::Genre) {
+        i64::MAX
+    } else {
+        limit as i64
     }
-    let groups: Vec<NamePlays> = rows.collect::<Result<_, _>>()?;
+}
+
+pub(crate) fn name_plays_row(row: &rusqlite::Row) -> rusqlite::Result<NamePlays> {
+    Ok(NamePlays {
+        name: row.get(0)?,
+        sub: row.get(1)?,
+        plays: row.get::<_, i64>(2)?.max(0) as u64,
+        art: row.get(3)?,
+    })
+}
+
+/// Folds names that differ only by case, when `fold`, and splits a genre list into its genres,
+/// then keeps the `limit` biggest. Each group's `plays` can be any amount that adds up.
+pub(crate) fn merge_rollup(
+    by: Rollup,
+    groups: Vec<NamePlays>,
+    limit: usize,
+    fold: bool,
+) -> Vec<NamePlays> {
+    if !(fold || matches!(by, Rollup::Genre)) {
+        return groups;
+    }
 
     struct Merged {
         name: String,
@@ -871,7 +901,7 @@ pub fn rollup(
         .collect();
     out.sort_unstable_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
     out.truncate(limit);
-    Ok(out)
+    out
 }
 
 /// A track's listens: how many, and the unix seconds of the latest.

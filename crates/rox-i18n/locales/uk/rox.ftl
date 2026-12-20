@@ -2700,6 +2700,7 @@ stats-bucket-listens = { $count ->
     [many] { $count } прослуховувань, { $ago } ({ $date })
    *[other] { $count } прослуховування, { $ago } ({ $date })
 }
+stats-bucket-time = { $time }, { $ago } ({ $date })
 stats-chart-end-day = Північ
 stats-chart-start-all = Перше прослуховування
 stats-chart-start-month = 30 днів тому
@@ -2713,6 +2714,8 @@ stats-empty-all = Ще немає прослуховувань
 stats-empty-range = У цьому проміжку немає прослуховувань
 stats-empty-repeats = У цьому проміжку жоден трек не прослухано більше одного разу
 stats-library-held = { $tracks } треків, { $size } у пам'яті
+stats-measure-plays = Прослуховування
+stats-measure-time = Час
 stats-now = Зараз
 stats-open = Відкрити статистику
 stats-open-on-click = Відкривати статистику кліком
@@ -2741,14 +2744,19 @@ stats-readout-section = Показник
 stats-section-listens = Прослуховування
 stats-section-listens-over-time = Прослуховування з часом
 stats-section-recent-listens = Недавні прослуховування
+stats-section-time = Час прослуховування
+stats-section-time-over-time = Час прослуховування за періодами
 stats-section-top-albums = Топ альбомів
 stats-section-top-artists = Топ виконавців
 stats-section-top-genres = Топ жанрів
+stats-section-top-playlists = Найкращі плейлисти
+stats-section-top-stations = Найкращі станції
 stats-section-top-tracks = Топ треків
 stats-show-change = Показувати зміну
     .description = Додати позначку про те, як проміжок виглядає проти попереднього, вгору чи вниз; за весь час позаду нічого немає
 stats-show-number = Показувати число
     .description = Малювати число поруч зі значком; вимкнено лишає голий значок, а числа показує при наведенні
+stats-station-no-songs = За цей період назв пісень не прозвучало
 stats-title = Віджет статистики
 stats-tooltip-listens = Прослуховування
 stats-unknown-row = Немає у вашій бібліотеці; увімкніть його з панелі «Історія»

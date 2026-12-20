@@ -2691,6 +2691,7 @@ stats-bucket-listens = { $count ->
     [one] { $count } escucha, { $ago } ({ $date })
    *[other] { $count } escuchas, { $ago } ({ $date })
 }
+stats-bucket-time = { $time }, { $ago } ({ $date })
 stats-chart-end-day = Medianoche
 stats-chart-start-all = Primera escucha
 stats-chart-start-month = Hace 30 días
@@ -2704,6 +2705,8 @@ stats-empty-all = Todavía no hay escuchas
 stats-empty-range = No hay escuchas en este rango
 stats-empty-repeats = Ninguna canción se escuchó más de una vez en este rango
 stats-library-held = { $tracks } pistas, { $size } en memoria
+stats-measure-plays = Reproducciones
+stats-measure-time = Tiempo
 stats-now = Ahora
 stats-open = Abrir estadísticas
 stats-open-on-click = Abrir las estadísticas al hacer clic
@@ -2730,14 +2733,19 @@ stats-readout-section = Lectura
 stats-section-listens = Escuchas
 stats-section-listens-over-time = Escuchas a lo largo del tiempo
 stats-section-recent-listens = Escuchas recientes
+stats-section-time = Tiempo escuchado
+stats-section-time-over-time = Escucha en el tiempo
 stats-section-top-albums = Álbumes más escuchados
 stats-section-top-artists = Artistas más escuchados
 stats-section-top-genres = Géneros más escuchados
+stats-section-top-playlists = Listas más escuchadas
+stats-section-top-stations = Emisoras más escuchadas
 stats-section-top-tracks = Pistas más escuchadas
 stats-show-change = Mostrar el cambio
     .description = Añade una ficha con cómo se compara el periodo con el anterior, arriba o abajo; Desde siempre no tiene nada detrás
 stats-show-number = Mostrar el número
     .description = Dibuja la cantidad junto al icono; desactivado deja un icono a secas con las cantidades al pasar el cursor
+stats-station-no-songs = No se oyó ningún título en este periodo
 stats-title = Widget de estadísticas
 stats-tooltip-listens = Escuchas
 stats-unknown-row = No está en tu biblioteca; reprodúcela desde el panel Historial

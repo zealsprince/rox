@@ -2685,6 +2685,7 @@ stats-bucket-listens = { $count ->
     [many] { $count } прослушиваний, { $ago } ({ $date })
    *[other] { $count } прослушивания, { $ago } ({ $date })
 }
+stats-bucket-time = { $time }, { $ago } ({ $date })
 stats-chart-end-day = Полночь
 stats-chart-start-all = Первое прослушивание
 stats-chart-start-month = 30 дней назад
@@ -2698,6 +2699,8 @@ stats-empty-all = Пока нет прослушиваний
 stats-empty-range = В этом диапазоне нет прослушиваний
 stats-empty-repeats = В этом диапазоне ни один трек не прослушан больше одного раза
 stats-library-held = { $tracks } треков, { $size } в памяти
+stats-measure-plays = Прослушивания
+stats-measure-time = Время
 stats-now = Сейчас
 stats-open = Открыть статистику
 stats-open-on-click = Открывать статистику по клику
@@ -2726,14 +2729,19 @@ stats-readout-section = Показания
 stats-section-listens = Прослушивания
 stats-section-listens-over-time = Прослушивания по времени
 stats-section-recent-listens = Недавние прослушивания
+stats-section-time = Время прослушивания
+stats-section-time-over-time = Время прослушивания по периодам
 stats-section-top-albums = Топ альбомов
 stats-section-top-artists = Топ исполнителей
 stats-section-top-genres = Топ жанров
+stats-section-top-playlists = Лучшие плейлисты
+stats-section-top-stations = Лучшие станции
 stats-section-top-tracks = Топ треков
 stats-show-change = Показывать изменение
     .description = Добавить плашку с тем, как окно смотрится против предыдущего, вверх или вниз; у «За всё время» позади ничего нет
 stats-show-number = Показывать число
     .description = Рисовать счётчик рядом со значком; если выключить, останется голый значок, а числа появятся при наведении
+stats-station-no-songs = За этот период названий песен не прозвучало
 stats-title = Виджет статистики
 stats-tooltip-listens = Прослушивания
 stats-unknown-row = Нет в вашей библиотеке; включите его из панели «История»

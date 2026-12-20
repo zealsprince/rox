@@ -2640,6 +2640,7 @@ stats-bucket-listens = { $count ->
     [one] { $count } Hörvorgang, { $ago } ({ $date })
    *[other] { $count } Hörvorgänge, { $ago } ({ $date })
 }
+stats-bucket-time = { $time }, { $ago } ({ $date })
 stats-chart-end-day = Mitternacht
 stats-chart-start-all = Erstes Hören
 stats-chart-start-month = Vor 30 Tagen
@@ -2653,6 +2654,8 @@ stats-empty-all = Noch nichts gehört
 stats-empty-range = In diesem Zeitraum nichts gehört
 stats-empty-repeats = Kein Titel wurde in diesem Zeitraum mehr als einmal gehört
 stats-library-held = { $tracks } Titel, { $size } im Speicher
+stats-measure-plays = Wiedergaben
+stats-measure-time = Zeit
 stats-now = Jetzt
 stats-open = Statistik öffnen
 stats-open-on-click = Bei Klick Statistik öffnen
@@ -2679,14 +2682,19 @@ stats-readout-section = Anzeige
 stats-section-listens = Hörvorgänge
 stats-section-listens-over-time = Hörvorgänge über die Zeit
 stats-section-recent-listens = Zuletzt gehört
+stats-section-time = Hörzeit
+stats-section-time-over-time = Hörzeit im Verlauf
 stats-section-top-albums = Top-Alben
 stats-section-top-artists = Top-Interpreten
 stats-section-top-genres = Top-Genres
+stats-section-top-playlists = Top-Playlists
+stats-section-top-stations = Top-Sender
 stats-section-top-tracks = Top-Titel
 stats-show-change = Veränderung anzeigen
     .description = Ein Chip dafür, wie der Zeitraum gegen den davor steht, hoch oder runter; vor Gesamtzeit liegt nichts
 stats-show-number = Zahl anzeigen
     .description = Die Anzahl neben das Symbol zeichnen; ausgeschaltet bleibt ein nacktes Symbol, die Zahlen kommen beim Überfahren
+stats-station-no-songs = In diesem Zeitraum keine Songtitel gehört
 stats-title = Statistik-Widget
 stats-tooltip-listens = Hörvorgänge
 stats-unknown-row = Nicht in deiner Bibliothek; spiele es im Verlauf-Panel ab

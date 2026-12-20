@@ -15,6 +15,7 @@ use gpui_component::tooltip::Tooltip;
 
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::{fmt_ago, fmt_date};
+use rox_library::listen_time::{self, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_panel_kit::motif;
 use rox_playback::engine::shuffle_slice;
@@ -28,7 +29,7 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, dialog_button, section};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::{
-    Library, LibraryEvent, ListenAsk, ListenStats, LocalCopy, listen_stats,
+    Library, LibraryEvent, ListenAsk, ListenStats, LocalCopy, Measure, listen_stats,
 };
 use rox_services::history::HistoryEvent;
 use rox_services::thumbs::Thumb;
@@ -37,6 +38,7 @@ use rox_services::{plugins, unknown_resolver};
 const TOP_NAMES: usize = 10;
 const TOP_GENRES: usize = 9;
 const RECENT_ROWS: usize = 15;
+const STATION_SONGS: usize = 5;
 
 const GENRE_COLS: usize = 3;
 const GENRE_CARD_H: f32 = 76.;
@@ -47,6 +49,7 @@ const ROW_ART: f32 = 28.;
 const CHART_H: f32 = 96.;
 
 const DAY: i64 = 86400;
+const HOUR: i64 = 3600;
 
 const ROW_GROUP: &str = "stats-row";
 
@@ -105,7 +108,7 @@ impl StatsRange {
     }
 
     /// The histogram's bars. All spans from the first listen.
-    fn chart<Tz: TimeZone>(self, now: i64, first: Option<i64>, tz: &Tz) -> Chart {
+    fn chart<Tz: TimeZone>(self, now: i64, first: Option<i64>, measure: Measure, tz: &Tz) -> Chart {
         match self {
             StatsRange::Week => local_bars(now - 7 * DAY, now, TimeDelta::hours(6), tz),
 
@@ -118,11 +121,16 @@ impl StatsRange {
                     let days = ((now - first) as u64 / DAY as u64).div_ceil(48).max(1);
                     local_bars(first, now, TimeDelta::days(days as i64), tz)
                 }
-                _ => StatsRange::Month.chart(now, None, tz),
+                _ => StatsRange::Month.chart(now, None, measure, tz),
             },
 
             StatsRange::Span { since, until } => {
-                let bucket = ((until - since) / 24).max(60);
+                // Time is filed by the hour, so a shorter bar would draw it in lumps.
+                let floor = match measure {
+                    Measure::Plays => 60,
+                    Measure::Time => HOUR,
+                };
+                let bucket = ((until - since) / 24).max(floor);
                 let mut edges: Vec<i64> = (since..until).step_by(bucket as usize).collect();
                 edges.push(until);
 
@@ -178,6 +186,20 @@ impl StatsRange {
             StatsRange::Span { until, .. } if until <= now => fmt_date(until - 1).into(),
             _ => rox_i18n::t!("stats-now"),
         }
+    }
+}
+
+fn measure_key(measure: Measure) -> &'static str {
+    match measure {
+        Measure::Plays => "plays",
+        Measure::Time => "time",
+    }
+}
+
+fn measure_from_key(key: &str) -> Measure {
+    match key {
+        "time" => Measure::Time,
+        _ => Measure::Plays,
     }
 }
 
@@ -252,17 +274,22 @@ struct StatsData {
     top_files: Vec<Option<LocalCopy>>,
     recents: Vec<TrackPlays>,
     recent_files: Vec<Option<LocalCopy>>,
+    playlists: Vec<NamePlays>,
+    stations: Vec<StationTime>,
 }
 
 struct StatsWindow {
     state: AppState,
     range: StatsRange,
+    measure: Measure,
     data: StatsData,
     listened_read: LibraryRead,
     bar_hover: charts::BarHover,
     clearing: bool,
     /// The track row a right press last landed on, for the menu it opens.
     menu_row: Option<(TrackList, usize)>,
+    /// The station whose songs are showing.
+    open_station: Option<i64>,
     dialog_focus: FocusHandle,
     scroll: ScrollHandle,
     backdrop: WindowBackdrop,
@@ -300,19 +327,21 @@ impl StatsWindow {
             });
             true
         });
-        let range = Settings::load()
+        let (range, measure) = Settings::load()
             .windows
             .stats
-            .map(|s| StatsRange::from_key(&s.range))
+            .map(|s| (StatsRange::from_key(&s.range), measure_from_key(&s.measure)))
             .unwrap_or_default();
         let mut this = StatsWindow {
             state,
             range,
+            measure,
             data: StatsData::default(),
             listened_read: LibraryRead::default(),
             bar_hover: charts::BarHover::default(),
             clearing: false,
             menu_row: None,
+            open_station: None,
             dialog_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             backdrop: WindowBackdrop::default(),
@@ -333,6 +362,7 @@ impl StatsWindow {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let range = self.range;
+        let measure = self.measure;
         let fold = rox_core::settings::fold_case();
         let library = self.state.library.clone();
 
@@ -342,7 +372,11 @@ impl StatsWindow {
             cx,
             |this| &mut this.listened_read,
             move |conn| {
-                let chart = range.chart(now, listens::earliest(conn)?, &chrono::Local);
+                let first = match measure {
+                    Measure::Plays => listens::earliest(conn)?,
+                    Measure::Time => listen_time::earliest(conn)?,
+                };
+                let chart = range.chart(now, first, measure, &chrono::Local);
                 let ask = ListenAsk {
                     now,
                     since: range.since(now),
@@ -351,7 +385,9 @@ impl StatsWindow {
                     names: TOP_NAMES,
                     genres: TOP_GENRES,
                     recents: RECENT_ROWS,
+                    songs: STATION_SONGS,
                     fold,
+                    measure,
                 };
                 Ok((chart, listen_stats(conn, &ask)?))
             },
@@ -380,6 +416,8 @@ impl StatsWindow {
             top_files,
             recents: stats.recents,
             recent_files,
+            playlists: stats.playlists,
+            stations: stats.stations,
             tracks: library.projection().map_or(0, |p| p.browse_len()),
             heap_bytes: library.projection().map_or(0, |p| p.heap_bytes()),
         };
@@ -404,6 +442,48 @@ impl StatsWindow {
             });
         }
         self.refresh(cx);
+    }
+
+    fn set_measure(&mut self, measure: Measure, cx: &mut Context<Self>) {
+        if self.measure == measure {
+            return;
+        }
+        self.measure = measure;
+
+        self.bar_hover.clear();
+        let key = measure_key(measure);
+        Settings::update(move |s| {
+            let state = s
+                .windows
+                .stats
+                .get_or_insert_with(StatsWindowState::default);
+            state.measure = key.into();
+        });
+        self.refresh(cx);
+    }
+
+    /// A count as this window reads it: plays as a number, time as a person says it.
+    fn amount(&self, n: u64) -> String {
+        match self.measure {
+            Measure::Plays => rox_i18n::format::format_int(n as i64),
+            Measure::Time => fmt_listened(n),
+        }
+    }
+
+    /// A row's count at the right edge. Time reads wider, and one width for every row keeps
+    /// the share bars the same length.
+    fn readout(&self, n: u64) -> Div {
+        let width = match self.measure {
+            Measure::Plays => px(30.),
+            Measure::Time => px(150.),
+        };
+
+        div()
+            .flex_none()
+            .min_w(width)
+            .text_right()
+            .text_color(palette::text_muted())
+            .child(SharedString::from(self.amount(n)))
     }
 
     fn clear_listens(&mut self, what: listens::Clear, cx: &mut Context<Self>) {
@@ -753,27 +833,32 @@ impl StatsWindow {
                 ))
                 .into_any_element()
         });
+        let title = match self.measure {
+            Measure::Plays => rox_i18n::t!("stats-section-listens"),
+            Measure::Time => rox_i18n::t!("stats-section-time"),
+        };
         section(
-            rox_i18n::t!("stats-section-listens"),
+            title,
             held,
             div().flex().flex_row().gap(tokens::SPACE_SM).children(
                 cards
                     .into_iter()
                     .enumerate()
                     .map(|(i, (label, count, range))| {
-                        stat_card(i, label, count, range, Some(label) == scoped, cx)
+                        let value = self.amount(count);
+                        stat_card(i, label, value, range, Some(label) == scoped, cx)
                     }),
             ),
         )
     }
 
     fn chart_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let title = match self.measure {
+            Measure::Plays => rox_i18n::t!("stats-section-listens-over-time"),
+            Measure::Time => rox_i18n::t!("stats-section-time-over-time"),
+        };
         if self.data.range_total == 0 {
-            return section(
-                rox_i18n::t!("stats-section-listens-over-time"),
-                None,
-                empty_note(self.range),
-            );
+            return section(title, None, empty_note(self.range));
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -792,15 +877,21 @@ impl StatsWindow {
             } else {
                 fmt_date(began)
             };
-            Some(
-                rox_i18n::t!(
+            let line = match self.measure {
+                Measure::Plays => rox_i18n::t!(
                     "stats-bucket-listens",
                     count = count,
                     ago = ago,
                     date = date
-                )
-                .to_string(),
-            )
+                ),
+                Measure::Time => rox_i18n::t!(
+                    "stats-bucket-time",
+                    time = fmt_listened(count),
+                    ago = ago,
+                    date = date
+                ),
+            };
+            Some(line.to_string())
         });
         let chart = charts::bars(
             self.data.bars.clone(),
@@ -836,7 +927,7 @@ impl StatsWindow {
                     .child(end),
             );
         section(
-            rox_i18n::t!("stats-section-listens-over-time"),
+            title,
             Some(bars_note(self.data.chart.bucket, pickable)),
             body,
         )
@@ -877,7 +968,7 @@ impl StatsWindow {
                     move |this, cx| this.play_name(by, &name, cx),
                     cx,
                 ),
-                row.plays,
+                self.readout(row.plays),
             ));
         }
         section(label, None, body)
@@ -887,7 +978,8 @@ impl StatsWindow {
         let rows = &self.data.top_tracks;
         let mut body = div().flex().flex_col().gap(px(2.));
 
-        if rows.is_empty() && !self.data.recents.is_empty() {
+        // Time ranks a song heard once, so only plays can come up empty on repeats alone.
+        if rows.is_empty() && !self.data.recents.is_empty() && self.measure == Measure::Plays {
             body = body.child(
                 div()
                     .py(tokens::SPACE_XS)
@@ -911,7 +1003,7 @@ impl StatsWindow {
                     track_sub(row),
                     row.plays as f32 / lead as f32,
                     track_play_button(row, TrackList::Top, ("top-track", ix), ix, cx),
-                    row.plays,
+                    self.readout(row.plays),
                 )
                 .id(("top-track-row", ix))
                 .on_mouse_down(
@@ -988,12 +1080,12 @@ impl StatsWindow {
                             .text_color(ink)
                             .child(SharedString::from(name)),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette::alpha(ink, 0xb0))
-                            .child(SharedString::from(plays_label(row.plays))),
-                    ),
+                    .child(div().text_xs().text_color(palette::alpha(ink, 0xb0)).child(
+                        SharedString::from(match self.measure {
+                            Measure::Plays => plays_label(row.plays),
+                            Measure::Time => fmt_listened(row.plays),
+                        }),
+                    )),
             )
             .child(
                 div()
@@ -1017,6 +1109,135 @@ impl StatsWindow {
                 this.play_name(Rollup::Genre, &played, cx);
             }))
             .into_any_element()
+    }
+
+    fn playlist_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let rows = &self.data.playlists;
+        let mut body = div().flex().flex_col().gap(px(2.));
+        if rows.is_empty() {
+            body = body.child(empty_note(self.range));
+        }
+
+        let lead = rows.first().map_or(1, |row| row.plays).max(1);
+        for (i, row) in rows.iter().enumerate() {
+            let art = self.cover(&row.art, cx);
+            body = body.child(ranked_row(
+                i,
+                art_frame(art, ArtShape::Square, &row.name, px(ART)),
+                div().truncate().child(SharedString::from(row.name.clone())),
+                String::new(),
+                row.plays as f32 / lead as f32,
+                play_slot(),
+                self.readout(row.plays),
+            ));
+        }
+        section(rox_i18n::t!("stats-section-top-playlists"), None, body)
+    }
+
+    fn station_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let rows = &self.data.stations;
+        let mut body = div().flex().flex_col().gap(px(2.));
+        if rows.is_empty() {
+            body = body.child(empty_note(self.range));
+        }
+
+        let lead = rows.first().map_or(1, |row| row.ms).max(1);
+        for (i, row) in rows.iter().enumerate() {
+            let open = self.open_station == Some(row.track_id);
+            let station = row.track_id;
+
+            let chevron = svg()
+                .path(if open {
+                    icons::CHEVRON_DOWN
+                } else {
+                    icons::CHEVRON_RIGHT
+                })
+                .size(px(12.))
+                .flex_none()
+                .text_color(palette::text_muted());
+            let title = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .overflow_hidden()
+                .child(chevron)
+                .child(div().truncate().child(SharedString::from(row.name.clone())));
+
+            body = body.child(
+                ranked_row(
+                    i,
+                    station_art(),
+                    title,
+                    String::new(),
+                    row.ms as f32 / lead as f32,
+                    play_slot(),
+                    self.readout(row.ms),
+                )
+                .id(("station-row", i))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_station = (this.open_station != Some(station)).then_some(station);
+                    cx.notify();
+                })),
+            );
+
+            if open {
+                body = body.child(self.station_songs(row));
+            }
+        }
+        section(rox_i18n::t!("stats-section-top-stations"), None, body)
+    }
+
+    fn station_songs(&self, row: &StationTime) -> Div {
+        let mut songs = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .pl(px(16.) + px(ART) + tokens::SPACE_SM * 2.)
+            .pb(tokens::SPACE_XS);
+
+        if row.songs.is_empty() {
+            return songs.child(
+                div()
+                    .py(tokens::SPACE_XS)
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("stats-station-no-songs")),
+            );
+        }
+
+        for (title, artist, ms) in &row.songs {
+            let line = if artist.is_empty() {
+                title.clone()
+            } else {
+                format!("{title} - {artist}")
+            };
+            songs = songs.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .px(tokens::SPACE_XS)
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(palette::text_secondary())
+                            .child(SharedString::from(line)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(palette::text_muted())
+                            .child(SharedString::from(self.amount(*ms))),
+                    ),
+            );
+        }
+        songs
     }
 
     fn recents_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1100,6 +1321,28 @@ fn heap_size(bytes: usize) -> String {
     } else {
         rox_i18n::format::format_unit(mb / 1000., 1, "GB")
     }
+}
+
+/// Time listened as a person says it: minutes under an hour, hours and minutes past one. The
+/// words are `fmt_span`'s, which would go on to days and weeks.
+fn fmt_listened(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    let unit = |key: &str, count: u64| rox_i18n::t!(key, count = count).to_string();
+
+    if hours == 0 {
+        return unit("span-minutes", minutes);
+    }
+    if rest == 0 {
+        return unit("span-hours", hours);
+    }
+
+    rox_i18n::t!(
+        "span-pair",
+        first = unit("span-hours", hours),
+        second = unit("span-minutes", rest)
+    )
+    .to_string()
 }
 
 fn fmt_stamp(unix: i64) -> String {
@@ -1187,7 +1430,7 @@ fn local_instant<Tz: TimeZone>(at: NaiveDateTime, tz: &Tz) -> Option<i64> {
 fn stat_card(
     ix: usize,
     label: &'static str,
-    count: u64,
+    value: String,
     range: StatsRange,
     scoped: bool,
     cx: &mut Context<StatsWindow>,
@@ -1218,9 +1461,7 @@ fn stat_card(
                 .text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette::text_bright())
-                .child(SharedString::from(rox_i18n::format::format_int(
-                    count as i64,
-                ))),
+                .child(SharedString::from(value)),
         )
         .child(
             div()
@@ -1252,7 +1493,7 @@ fn ranked_row(
     sub: String,
     share: f32,
     play: AnyElement,
-    plays: u64,
+    readout: Div,
 ) -> Div {
     div()
         .group(ROW_GROUP)
@@ -1286,7 +1527,7 @@ fn ranked_row(
                 .child(share_bar(share)),
         )
         .child(play)
-        .child(plays_readout(plays))
+        .child(readout)
 }
 
 fn local_files(library: &Library, rows: &[TrackPlays]) -> Vec<Option<LocalCopy>> {
@@ -1397,7 +1638,7 @@ fn track_play_button(
     cx: &mut Context<StatsWindow>,
 ) -> gpui::AnyElement {
     if is_unknown(row) {
-        return div().flex_none().w(px(PLAY_SLOT_W)).into_any_element();
+        return play_slot();
     }
 
     play_button(
@@ -1469,19 +1710,31 @@ fn share_bar(fraction: f32) -> Div {
         )
 }
 
-fn plays_readout(plays: u64) -> Div {
-    div()
-        .flex_none()
-        .min_w(px(30.))
-        .text_right()
-        .text_color(palette::text_muted())
-        .child(SharedString::from(rox_i18n::format::format_int(
-            plays as i64,
-        )))
-}
-
 fn plays_label(plays: u64) -> String {
     rox_i18n::t!("stats-plays-count", count = plays).to_string()
+}
+
+/// The space a play button takes, for a row with nothing to play.
+fn play_slot() -> AnyElement {
+    div().flex_none().w(px(PLAY_SLOT_W)).into_any_element()
+}
+
+fn station_art() -> Div {
+    div().flex_none().child(
+        div()
+            .size(px(ART))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(tokens::RADIUS)
+            .bg(palette::bg_control())
+            .child(
+                svg()
+                    .path(icons::RADIO)
+                    .size(px(ART) * 0.4)
+                    .text_color(palette::text_faint()),
+            ),
+    )
 }
 
 fn play_button(
@@ -1556,6 +1809,10 @@ impl Render for StatsWindow {
             if let Some(label) = self.range.label() {
                 options.push((label, self.range));
             }
+            let measures = [
+                (rox_i18n::t!("stats-measure-plays"), Measure::Plays),
+                (rox_i18n::t!("stats-measure-time"), Measure::Time),
+            ];
             let range = div()
                 .flex()
                 .flex_row()
@@ -1566,6 +1823,18 @@ impl Render for StatsWindow {
                 .py(tokens::SPACE_SM)
                 .border_b_1()
                 .border_color(palette::border())
+                .child(
+                    div()
+                        .id("stats-measure")
+                        .flex_none()
+                        .mr(tokens::SPACE_MD)
+                        .child(panel::choices_shared(
+                            &measures,
+                            self.measure,
+                            |this: &mut Self, measure, cx| this.set_measure(measure, cx),
+                            cx,
+                        )),
+                )
                 .child(
                     panel::setting_row(
                         rox_i18n::t!("stats-range-label"),
@@ -1606,6 +1875,10 @@ impl Render for StatsWindow {
                         cx,
                     ))
                     .child(self.track_section(cx))
+                    .when(self.measure == Measure::Time, |page| {
+                        page.child(self.playlist_section(cx))
+                            .child(self.station_section(cx))
+                    })
                     .child(self.genre_section(&self.data.genres, cx))
                     .child(self.recents_section(cx))
             };
@@ -1709,7 +1982,7 @@ mod tests {
         }
         let conn = listens_at(&times);
 
-        let chart = StatsRange::Month.chart(now, None, &tz);
+        let chart = StatsRange::Month.chart(now, None, Measure::Plays, &tz);
         let bars = listens::histogram(&conn, &chart.edges, i64::MAX).unwrap();
         let own: Vec<u64> = chart
             .edges
@@ -1742,7 +2015,7 @@ mod tests {
                 since: began,
                 until: ended,
             }
-            .chart(now, None, &tz);
+            .chart(now, None, Measure::Plays, &tz);
             let hourly = listens::histogram(&conn, &hours.edges, ended).unwrap();
             assert_eq!(hourly.len(), 24);
             assert_eq!(hourly.iter().sum::<u64>(), count, "bar {ix}'s hours");
@@ -1765,7 +2038,7 @@ mod tests {
             StatsRange::Year,
             StatsRange::All,
         ] {
-            let chart = range.chart(now, Some(first), &tz);
+            let chart = range.chart(now, Some(first), Measure::Plays, &tz);
             let edges = &chart.edges;
 
             assert!(edges.windows(2).all(|bar| bar[0] < bar[1]));
@@ -1795,11 +2068,40 @@ mod tests {
             }
         }
 
-        let fresh = StatsRange::All.chart(now, Some(now - 3600), &tz);
+        let fresh = StatsRange::All.chart(now, Some(now - 3600), Measure::Plays, &tz);
         assert_eq!(
             fresh.edges.len(),
             2,
             "a first listen this morning makes one day bar"
+        );
+    }
+
+    #[test]
+    fn a_short_span_draws_time_in_hour_bars_and_plays_finer() {
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let since = 1_765_000_800;
+        let span = StatsRange::Span {
+            since,
+            until: since + 6 * HOUR,
+        };
+
+        assert_eq!(span.chart(since, None, Measure::Plays, &tz).bucket, 15 * 60);
+
+        let time = span.chart(since, None, Measure::Time, &tz);
+        assert_eq!(time.bucket, HOUR);
+        assert_eq!(time.edges.len(), 7, "six hour bars");
+    }
+
+    #[test]
+    fn time_listened_reads_in_minutes_then_hours_and_minutes() {
+        rox_i18n::pin_thread_locale("en-CA");
+
+        assert_eq!(fmt_listened(59_999), "0 minutes");
+        assert_eq!(fmt_listened(45 * 60_000), "45 minutes");
+        assert_eq!(fmt_listened(60 * 60_000), "1 hour");
+        assert_eq!(
+            fmt_listened((152 * 60 + 30) * 60_000),
+            "152 hours, 30 minutes"
         );
     }
 

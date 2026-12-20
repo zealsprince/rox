@@ -7,6 +7,8 @@
 
 use rusqlite::Connection;
 
+use crate::listens::{self, NamePlays, Rollup, TrackPlays};
+
 pub(crate) const TABLE: &str = "listen_time_hourly";
 
 /// No foreign key and a snapshot of the tags, like `listens`, so time outlives its track. No
@@ -186,29 +188,218 @@ pub fn began(conn: &Connection) -> rusqlite::Result<i64> {
     .map(|began| began.unwrap_or(i64::MAX))
 }
 
-/// Milliseconds a listen with no measured time stands for: its track's length while the track
-/// is still there, zero once it's gone.
-const DERIVED: &str = "SELECT COALESCE(SUM(t.duration_ms), 0) FROM listens l
-       JOIN tracks t ON t.id = l.track_id
+/// Every stretch of time in `[?1, ?2)`, one row each, read as `l` by the queries over it:
+/// measured rows from the table, and derived rows for listens with no measured time. A derived
+/// row stands for its track's length while the track is still there and is gone with it. `?3`
+/// is the local origin and `?4` when measuring began.
+const SPENT: &str = "SELECT hour AS at, track_id, title, artist, album, genre, path, source, ms
+       FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2
+     UNION ALL
+     SELECT l.played_at, l.track_id, l.title, l.artist, l.album, l.genre, l.path, l.source,
+            t.duration_ms
+       FROM listens l JOIN tracks t ON t.id = l.track_id
       WHERE l.played_at >= ?1 AND l.played_at < ?2
         AND (l.origin <> ?3 OR l.played_at < ?4)";
+
+/// `SPENT`'s parameters for `[since, until)`.
+fn spent_params(since: i64, until: i64, began: i64) -> [rusqlite::types::Value; 4] {
+    [
+        since.into(),
+        until.into(),
+        crate::listens::ORIGIN_LOCAL.to_string().into(),
+        began.into(),
+    ]
+}
 
 /// Everything listened in `[since, until)`, measured and derived, in milliseconds. Measured
 /// time goes by the hour it was filed under.
 pub fn total_between(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<u64> {
-    let measured: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(ms), 0) FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2",
-        [since, until],
+    sum_between(conn, since, until, began(conn)?)
+}
+
+fn sum_between(conn: &Connection, since: i64, until: i64, began: i64) -> rusqlite::Result<u64> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT COALESCE(SUM(ms), 0) FROM ({SPENT})"))?;
+
+    stmt.query_row(spent_params(since, until, began), |row| {
+        row.get::<_, i64>(0)
+    })
+    .map(|ms| ms.max(0) as u64)
+}
+
+/// Milliseconds per bar, bar `i` holding `[edges[i], edges[i + 1])` and nothing at or past
+/// `until`, as `listens::histogram` counts plays.
+pub fn histogram(conn: &Connection, edges: &[i64], until: i64) -> rusqlite::Result<Vec<u64>> {
+    let began = began(conn)?;
+
+    edges
+        .windows(2)
+        .map(|bar| sum_between(conn, bar[0], bar[1].min(until), began))
+        .collect()
+}
+
+/// The earliest time anything was listened, measured or not.
+pub fn earliest(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MIN(at) FROM (SELECT MIN(hour) AS at FROM listen_time_hourly
+                               UNION ALL SELECT MIN(played_at) FROM listens)",
+        [],
         |row| row.get(0),
+    )
+}
+
+/// `listens::rollup` by time: names as the plays rollup reads them, each with its milliseconds
+/// in `plays`.
+pub fn rollup(
+    conn: &Connection,
+    by: Rollup,
+    since: i64,
+    until: i64,
+    limit: usize,
+    fold: bool,
+) -> rusqlite::Result<Vec<NamePlays>> {
+    let (column, sub) = listens::rollup_columns(by);
+    let clip = listens::rollup_clip(by, limit, fold);
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, SUM(l.ms) AS spent,
+                COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(l.path)) AS art
+         FROM ({SPENT}) l LEFT JOIN tracks t ON t.id = l.track_id
+         WHERE name <> ''
+         GROUP BY name
+         HAVING spent > 0
+         ORDER BY spent DESC, name LIMIT ?5"
+    ))?;
+
+    let mut params = spent_params(since, until, began(conn)?).to_vec();
+    params.push(clip.into());
+
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), listens::name_plays_row)?;
+    let groups: Vec<NamePlays> = rows.collect::<Result<_, _>>()?;
+
+    Ok(listens::merge_rollup(by, groups, limit, fold))
+}
+
+/// `listens::top_tracks` by time, with each track's milliseconds in `plays`. A station's songs
+/// rank one by one, and its untitled time stays with the station.
+pub fn top_tracks(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    limit: usize,
+) -> rusqlite::Result<Vec<TrackPlays>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT l.track_id, SUM(l.ms) AS spent, MAX(l.at), {}
+         FROM ({SPENT}) l LEFT JOIN tracks t ON t.id = l.track_id
+         WHERE NOT (COALESCE(t.remote_live, 0) AND l.title = '')
+         GROUP BY {}
+         HAVING spent > 0
+         ORDER BY spent DESC, MAX(l.at) DESC LIMIT ?5",
+        listens::SNAPSHOT_COLUMNS,
+        listens::SONG_GROUP,
+    ))?;
+
+    let mut params = spent_params(since, until, began(conn)?).to_vec();
+    params.push((limit as i64).into());
+
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), listens::track_plays_row)?;
+    rows.collect()
+}
+
+/// Measured time per playlist in `[since, until)`, `plays` holding the milliseconds. Each goes
+/// by the name it was last heard under, so a playlist deleted since keeps its name.
+pub fn playlists(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    limit: usize,
+) -> rusqlite::Result<Vec<NamePlays>> {
+    // A bare column beside MAX() comes from the row holding the max, in SQLite.
+    let mut stmt = conn.prepare_cached(
+        "WITH named AS (
+             SELECT context, context_id, context_name, MAX(hour) FROM listen_time_hourly
+              WHERE context <> '' GROUP BY context, context_id)
+         SELECT named.context_name, '', SUM(h.ms) AS spent,
+                COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(h.path))
+           FROM listen_time_hourly h
+           JOIN named ON named.context = h.context AND named.context_id = h.context_id
+           LEFT JOIN tracks t ON t.id = h.track_id
+          WHERE h.hour >= ?1 AND h.hour < ?2
+          GROUP BY h.context, h.context_id
+         HAVING spent > 0
+          ORDER BY spent DESC, named.context_name LIMIT ?3",
     )?;
 
-    let derived: i64 = conn.query_row(
-        DERIVED,
-        rusqlite::params![since, until, crate::listens::ORIGIN_LOCAL, began(conn)?],
-        |row| row.get(0),
-    )?;
+    let rows = stmt.query_map([since, until, limit as i64], listens::name_plays_row)?;
+    rows.collect()
+}
 
-    Ok(measured.max(0) as u64 + derived.max(0) as u64)
+/// A station and the time spent on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationTime {
+    pub track_id: i64,
+    pub name: String,
+    pub ms: u64,
+    /// Its most listened titled songs, as `(title, artist, ms)`.
+    pub songs: Vec<(String, String, u64)>,
+}
+
+/// Time per station in `[since, until)`, titled or not, each with its top `songs`.
+pub fn stations(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    limit: usize,
+    songs: usize,
+) -> rusqlite::Result<Vec<StationTime>> {
+    let began = began(conn)?;
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT l.track_id, COALESCE(t.title, MAX(l.album)), SUM(l.ms) AS spent
+         FROM ({SPENT}) l LEFT JOIN tracks t ON t.id = l.track_id
+         WHERE COALESCE(t.source, l.source) = '{}'
+         GROUP BY l.track_id
+         HAVING spent > 0
+         ORDER BY spent DESC LIMIT ?5",
+        crate::stations::SOURCE,
+    ))?;
+
+    let mut params = spent_params(since, until, began).to_vec();
+    params.push((limit as i64).into());
+
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+        Ok(StationTime {
+            track_id: row.get(0)?,
+            name: row.get(1)?,
+            ms: row.get::<_, i64>(2)?.max(0) as u64,
+            songs: Vec::new(),
+        })
+    })?;
+    let mut out: Vec<StationTime> = rows.collect::<Result<_, _>>()?;
+
+    let mut songs_of = conn.prepare_cached(&format!(
+        "SELECT l.title, l.artist, SUM(l.ms) AS spent FROM ({SPENT}) l
+          WHERE l.track_id = ?5 AND l.title <> ''
+          GROUP BY l.title, l.artist
+         HAVING spent > 0
+          ORDER BY spent DESC, l.title LIMIT ?6"
+    ))?;
+
+    for station in &mut out {
+        let mut params = spent_params(since, until, began).to_vec();
+        params.push(station.track_id.into());
+        params.push((songs as i64).into());
+
+        let rows = songs_of.query_map(rusqlite::params_from_iter(params), |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)?.max(0) as u64,
+            ))
+        })?;
+        station.songs = rows.collect::<Result<_, _>>()?;
+    }
+
+    Ok(out)
 }
 
 /// Milliseconds measured in `[since, until)` for entries queued from one playlist. Unmeasured
@@ -522,5 +713,151 @@ mod tests {
 
         assert_eq!(Context::from_columns("later-kind", "x", "y"), Context::None);
         assert_eq!(Context::from_columns("playlist", "x", "y"), Context::None);
+    }
+
+    #[test]
+    fn rollups_by_time_add_measured_and_derived_and_bars_split_them() {
+        let conn = library();
+        let id = track(&conn, "local", "/m/a.flac", 180_000);
+        set_began(&conn, HOUR);
+
+        // One derived listen before measuring began, then measured time two hours on.
+        listen(&conn, id, HOUR - 60, listens::ORIGIN_LOCAL);
+        add(&conn, &spent(id, HOUR + 2 * HOUR_SECS, 42_000)).unwrap();
+
+        let artists = rollup(&conn, Rollup::Artist, 0, i64::MAX, 10, false).unwrap();
+        assert_eq!(
+            artists
+                .iter()
+                .map(|r| (r.name.as_str(), r.plays))
+                .collect::<Vec<_>>(),
+            [("A", 222_000)]
+        );
+
+        let genres = rollup(&conn, Rollup::Genre, 0, i64::MAX, 10, true).unwrap();
+        assert_eq!(genres[0].plays, 222_000, "the merged rollups sum time too");
+
+        let top = top_tracks(&conn, 0, i64::MAX, 10).unwrap();
+        assert_eq!(
+            top.iter()
+                .map(|r| (r.track_id, r.plays))
+                .collect::<Vec<_>>(),
+            [(id, 222_000)],
+            "one play is enough to rank by time"
+        );
+
+        let edges = [
+            HOUR - HOUR_SECS,
+            HOUR,
+            HOUR + HOUR_SECS,
+            HOUR + 3 * HOUR_SECS,
+        ];
+        assert_eq!(
+            histogram(&conn, &edges, i64::MAX).unwrap(),
+            [180_000, 0, 42_000]
+        );
+        assert_eq!(
+            histogram(&conn, &edges, HOUR + 2 * HOUR_SECS).unwrap(),
+            [180_000, 0, 0],
+            "nothing at or past until"
+        );
+        assert_eq!(earliest(&conn).unwrap(), Some(HOUR - 60));
+    }
+
+    #[test]
+    fn a_playlist_keeps_the_name_it_was_last_heard_under() {
+        let conn = library();
+        let id = track(&conn, "local", "/m/a.flac", 180_000);
+        let named = |name: &str| Context::Playlist {
+            id: 7,
+            name: name.into(),
+        };
+        let from = |context: Context, hour, ms| Spent {
+            context,
+            ..spent(id, hour, ms)
+        };
+
+        add(&conn, &from(named("Old"), HOUR, 1_000)).unwrap();
+        add(&conn, &from(named("New"), HOUR + HOUR_SECS, 2_000)).unwrap();
+        add(&conn, &from(Context::None, HOUR, 50_000)).unwrap();
+        add(
+            &conn,
+            &from(
+                Context::SourcePlaylist {
+                    source: "plugin".into(),
+                    remote: "7".into(),
+                    name: "Theirs".into(),
+                },
+                HOUR,
+                500,
+            ),
+        )
+        .unwrap();
+
+        let rows = playlists(&conn, 0, i64::MAX, 10).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.plays))
+                .collect::<Vec<_>>(),
+            [("New", 3_000), ("Theirs", 500)],
+            "one row per playlist by kind and id, and time with no playlist isn't one"
+        );
+
+        let early = playlists(&conn, 0, HOUR + HOUR_SECS, 10).unwrap();
+        assert_eq!(
+            early
+                .iter()
+                .map(|r| (r.name.as_str(), r.plays))
+                .collect::<Vec<_>>(),
+            [("New", 1_000), ("Theirs", 500)],
+            "a range only counts its own hours, under the latest name"
+        );
+    }
+
+    #[test]
+    fn a_station_totals_its_time_and_ranks_its_titled_songs() {
+        let conn = library();
+        let station = track(&conn, crate::stations::SOURCE, "https://host/jazz", 0);
+        conn.execute("UPDATE tracks SET remote_live = 1 WHERE id = ?1", [station])
+            .unwrap();
+        let file = track(&conn, "local", "/m/a.flac", 180_000);
+        let on_air = |title: &str, artist: &str, ms| Spent {
+            track_id: station,
+            hour: HOUR,
+            ms,
+            title: title.into(),
+            artist: artist.into(),
+            album: "Jazz Forever".into(),
+            genre: "Jazz".into(),
+            path: "https://host/jazz".into(),
+            context: Context::None,
+        };
+
+        add(&conn, &on_air("", "", 20_000)).unwrap();
+        add(&conn, &on_air("So What", "Miles Davis", 60_000)).unwrap();
+        add(&conn, &on_air("Blue in Green", "Miles Davis", 30_000)).unwrap();
+        add(&conn, &spent(file, HOUR, 90_000)).unwrap();
+
+        let rows = stations(&conn, 0, i64::MAX, 10, 1).unwrap();
+        assert_eq!(rows.len(), 1, "a file is no station");
+        assert_eq!(rows[0].track_id, station);
+        assert_eq!(rows[0].ms, 110_000, "untitled time is the station's too");
+        assert_eq!(
+            rows[0].songs,
+            [("So What".to_string(), "Miles Davis".to_string(), 60_000)]
+        );
+
+        let top = top_tracks(&conn, 0, i64::MAX, 10).unwrap();
+        assert_eq!(
+            top.iter()
+                .map(|r| (r.title.as_str(), r.plays))
+                .collect::<Vec<_>>(),
+            [
+                ("T", 90_000),
+                ("So What", 60_000),
+                ("Blue in Green", 30_000)
+            ],
+            "station songs rank one by one, without the untitled stretch"
+        );
     }
 }

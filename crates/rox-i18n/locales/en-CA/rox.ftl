@@ -2720,6 +2720,7 @@ stats-bucket-listens = { $count ->
     [one] { $count } listen, { $ago } ({ $date })
    *[other] { $count } listens, { $ago } ({ $date })
 }
+stats-bucket-time = { $time }, { $ago } ({ $date })
 stats-chart-end-day = Midnight
 stats-chart-start-all = First listen
 stats-chart-start-month = 30 days ago
@@ -2733,6 +2734,8 @@ stats-empty-all = No listens yet
 stats-empty-range = No listens in this range
 stats-empty-repeats = No song played more than once in this range
 stats-library-held = { $tracks } tracks, { $size } in memory
+stats-measure-plays = Plays
+stats-measure-time = Time
 stats-now = Now
 stats-open = Open Stats
 stats-open-on-click = Open Stats on Click
@@ -2759,14 +2762,19 @@ stats-readout-section = Readout
 stats-section-listens = Listens
 stats-section-listens-over-time = Listens Over Time
 stats-section-recent-listens = Recent Listens
+stats-section-time = Time Listened
+stats-section-time-over-time = Listening Over Time
 stats-section-top-albums = Top Albums
 stats-section-top-artists = Top Artists
 stats-section-top-genres = Top Genres
+stats-section-top-playlists = Top Playlists
+stats-section-top-stations = Top Stations
 stats-section-top-tracks = Top Tracks
 stats-show-change = Show the Change
     .description = Add a chip for how the window compares with the one before it, up or down; All Time has nothing behind it
 stats-show-number = Show the Number
     .description = Draw the count beside the icon; off leaves a bare icon with the counts on hover
+stats-station-no-songs = No song titles heard in this range
 stats-title = Stats Widget
 stats-tooltip-listens = Listens
 stats-unknown-row = Not in your library; play it from the History panel

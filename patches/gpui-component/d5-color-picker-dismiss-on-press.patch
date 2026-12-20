@@ -1,0 +1,30 @@
+--- a/src/color_picker.rs	2026-12-19 14:08:45.058560781 -0600
++++ b/src/color_picker.rs	2026-12-19 14:11:51.605436781 -0600
+@@ -1,6 +1,6 @@
+ use gpui::{
+     App, AppContext, Bounds, ClickEvent, Context, Corner, Div, ElementId, Entity, EventEmitter,
+-    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
++    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
+     ParentElement, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString, Stateful,
+     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, anchored,
+     canvas, deferred, div, prelude::FluentBuilder as _, px, relative,
+@@ -524,12 +524,13 @@
+                                             .child(self.render_colors(window, cx)),
+                                     )
+                                     .vertical_scrollbar(&scroll_handle)
+-                                    .on_mouse_up_out(
+-                                        MouseButton::Left,
+-                                        window.listener_for(&self.state, |state, _, window, cx| {
+-                                            state.on_escape(&Cancel, window, cx)
+-                                        }),
+-                                    ),
++                                    // rox patch: a press outside closes the palette.
++                                    // Upstream closed it on a release outside, which
++                                    // a drag selecting the hex field's text ends with.
++                                    .on_mouse_down_out(window.listener_for(
++                                        &self.state,
++                                        |state, _, window, cx| state.on_escape(&Cancel, window, cx),
++                                    )),
+                             ),
+                     )
+                     .with_priority(1),

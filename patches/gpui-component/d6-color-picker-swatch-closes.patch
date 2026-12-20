@@ -1,0 +1,45 @@
+--- a/src/color_picker.rs	2026-12-19 14:32:50.458286879 -0600
++++ b/src/color_picker.rs	2026-12-19 14:34:24.670570199 -0600
+@@ -1,6 +1,6 @@
+ use gpui::{
+     App, AppContext, Bounds, ClickEvent, Context, Corner, Div, ElementId, Entity, EventEmitter,
+-    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
++    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding, MouseDownEvent,
+     ParentElement, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString, Stateful,
+     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, anchored,
+     canvas, deferred, div, prelude::FluentBuilder as _, px, relative,
+@@ -157,8 +157,14 @@
+         cx.notify();
+     }
+ 
+-    fn toggle_picker(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+-        self.open = !self.open;
++    fn toggle_picker(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
++        // rox patch: a click on the swatch closes an open palette the way
++        // Escape does, so a color only hovered doesn't stay in the hex field.
++        if self.open {
++            return self.on_escape(&Cancel, window, cx);
++        }
++
++        self.open = true;
+         cx.notify();
+     }
+ 
+@@ -529,7 +535,16 @@
+                                     // a drag selecting the hex field's text ends with.
+                                     .on_mouse_down_out(window.listener_for(
+                                         &self.state,
+-                                        |state, _, window, cx| state.on_escape(&Cancel, window, cx),
++                                        |state, event: &MouseDownEvent, window, cx| {
++                                            // rox patch: a press on the swatch is left
++                                            // to its click. Closing here as well had
++                                            // that click open the palette again.
++                                            if state.bounds.contains(&event.position) {
++                                                return;
++                                            }
++
++                                            state.on_escape(&Cancel, window, cx)
++                                        },
+                                     )),
+                             ),
+                     )

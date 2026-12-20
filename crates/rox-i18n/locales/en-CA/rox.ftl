@@ -1920,9 +1920,9 @@ package-card-from-author = From the author
 settings-plugins-card-not-sandboxed = Not sandboxed: it runs with your permissions and can read and change your files, use the network, and reach your desktop and other programs.
 settings-plugins-card-sandboxed = Sandboxed: it can't read your files or use the network.
 settings-plugins-card-sandboxed-network = Sandboxed: it can't read your files. It can reach any computer on the network.
-settings-plugins-card-sandboxed-hosts = Sandboxed: it can't read your files and reaches only the computers listed below.
+settings-plugins-card-sandboxed-hosts = Sandboxed: it can't read your files and reaches only the addresses listed below.
 settings-plugins-card-sandboxed-folders = Sandboxed: it can't use the network and reads only the folders listed below.
-settings-plugins-card-sandboxed-folders-hosts = Sandboxed: it reads only the folders and reaches only the computers listed below.
+settings-plugins-card-sandboxed-folders-hosts = Sandboxed: it reads only the folders and reaches only the addresses listed below.
 settings-plugins-card-sandboxed-folders-network = Sandboxed: it reads only the folders listed below. It can reach any computer on the network.
 settings-plugins-card-sandboxed-uses = It can use the graphics card and a cache folder of its own.
 settings-plugins-card-sandboxed-uses-plugin = It can keep files in a data folder of its own.
@@ -2057,18 +2057,18 @@ settings-plugins-tier-network = the network
 settings-plugins-tier-library = your library
 settings-plugins-standing-sandbox-changed = Off: the sandbox changed
 settings-plugins-card-ask-hosts = { $count ->
-    [one] Only this computer on the network
-   *[other] Only these { $count } computers on the network
+    [one] Network access to this address only
+   *[other] Network access to these addresses only
 }
 settings-plugins-card-hosts-count = { $count ->
-    [one] { $count } computer
-   *[other] { $count } computers
+    [one] { $count } address
+   *[other] { $count } addresses
 }
 settings-plugins-card-host-line = { $host }: { $about }
-settings-plugins-card-host-wildcard = any one name directly under { $parent }
+settings-plugins-card-host-wildcard = any address like name.{ $parent }
 settings-plugins-card-host-private = a computer on your own network
 settings-plugins-card-host-plain = plain HTTP, unencrypted
-settings-plugins-card-gap-hosts = Reaching computers it doesn't list: this system can't give it a network of its own
+settings-plugins-card-gap-hosts = Reaching addresses it doesn't list: this system can't give it a network of its own
 settings-plugins-card-gaps-windows = Windows can't stop it
 settings-plugins-card-gap-registry-windows = Reading the registry, where Windows and your programs keep their settings
 settings-plugins-card-gap-drives-windows = Reading and changing anything on a drive formatted FAT or exFAT, as many USB sticks and memory cards are
@@ -2077,12 +2077,12 @@ settings-plugins-card-no-sandbox-permissions-windows = rox can't sandbox it on t
 settings-plugins-card-no-sandbox-network-drive-windows = rox can't sandbox it on this system: rox's data folder is on a network drive.
 settings-plugins-card-ask-picked = A folder you choose in its settings
 settings-plugins-card-ask-picked-note = { $fields }. Read only: it can't change the folder. Choosing another one on the Plugins page restarts it with that one.
-settings-plugins-card-grant-hosts = Computers it reaches
+settings-plugins-card-grant-hosts = Addresses it reaches
 settings-plugins-card-grant-picked = A folder you choose
 settings-plugins-card-now-sandboxed = Runs in the sandbox now. You switched it on when plugins ran with your permissions.
 settings-plugins-tier-hosts = { $count ->
-    [one] one computer
-   *[other] { $count } computers
+    [one] one address
+   *[other] { $count } addresses
 }
 settings-plugins-tier-picked = a folder you choose
 settings-plugins-card-sends-listed = What it could send there: { $what }.
@@ -2109,7 +2109,7 @@ settings-plugins-card-sends-playing-tags = the playing track's tags
 settings-plugins-card-sends-palette = your theme's colours
 settings-plugins-card-sends-pointer = your pointer over its picture
 settings-plugins-card-sends-paths = the paths of its own folders, which can show your user name
-settings-plugins-refused-title = It tried to reach computers it isn't allowed to
+settings-plugins-refused-title = It tried to reach addresses it isn't allowed to
 settings-plugins-refused-undeclared = { $target }: its manifest doesn't list it
 settings-plugins-refused-not-plain = { $target }: listed for HTTPS, asked for over plain HTTP
 settings-plugins-refused-private = { $target }: it leads to a computer on your own network
@@ -2281,6 +2281,8 @@ settings-workspace-card-created-updated = Created { $created }, updated { $updat
 settings-workspace-card-description = Description
 settings-workspace-card-description-placeholder = What the look is going for
 settings-workspace-card-empty = This workspace has no card
+settings-workspace-card-forked = Forked from { $name }
+settings-workspace-card-forked-by = Forked from { $name } by { $author }
 settings-workspace-card-hint = The card is stored in the file, so whoever you share this look with sees it
 settings-workspace-card-license = License
 settings-workspace-card-license-placeholder = The terms you share it under
@@ -2366,6 +2368,7 @@ settings-common-program-folders = Program Folders
 settings-common-remove = Remove
 settings-common-rescan = Rescan
 settings-common-reveal = Reveal
+settings-common-show-card = Show its card
 settings-common-stop = Stop
 settings-common-stopping = Stopping...
 settings-common-tags = Tags

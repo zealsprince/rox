@@ -1875,9 +1875,9 @@ package-card-from-author = Dall'autore
 settings-plugins-card-not-sandboxed = Senza sandbox: gira con i tuoi permessi e può leggere e modificare i tuoi file, usare la rete e raggiungere il tuo desktop e gli altri tuoi programmi.
 settings-plugins-card-sandboxed = In una sandbox: non può leggere i tuoi file né usare la rete.
 settings-plugins-card-sandboxed-network = In una sandbox: non può leggere i tuoi file. Può raggiungere qualsiasi computer in rete.
-settings-plugins-card-sandboxed-hosts = In una sandbox: non può leggere i tuoi file e raggiunge solo i computer elencati qui sotto.
+settings-plugins-card-sandboxed-hosts = In una sandbox: non può leggere i tuoi file e raggiunge solo gli indirizzi elencati qui sotto.
 settings-plugins-card-sandboxed-folders = In una sandbox: non può usare la rete e legge solo le cartelle elencate qui sotto.
-settings-plugins-card-sandboxed-folders-hosts = In una sandbox: legge solo le cartelle e raggiunge solo i computer elencati qui sotto.
+settings-plugins-card-sandboxed-folders-hosts = In una sandbox: legge solo le cartelle e raggiunge solo gli indirizzi elencati qui sotto.
 settings-plugins-card-sandboxed-folders-network = In una sandbox: legge solo le cartelle elencate qui sotto. Può raggiungere qualsiasi computer in rete.
 settings-plugins-card-sandboxed-uses = Può usare la scheda grafica e una cartella di cache tutta sua.
 settings-plugins-card-sandboxed-uses-plugin = Può tenere file in una cartella di dati tutta sua.
@@ -2012,18 +2012,18 @@ settings-plugins-tier-network = la rete
 settings-plugins-tier-library = la tua libreria
 settings-plugins-standing-sandbox-changed = Spento: la sandbox è cambiata
 settings-plugins-card-ask-hosts = { $count ->
-    [one] Solo questo computer in rete
-   *[other] Solo questi { $count } computer in rete
+    [one] Accesso alla rete solo per questo indirizzo
+   *[other] Accesso alla rete solo per questi indirizzi
 }
 settings-plugins-card-hosts-count = { $count ->
-    [one] { $count } computer
-   *[other] { $count } computer
+    [one] { $count } indirizzo
+   *[other] { $count } indirizzi
 }
 settings-plugins-card-host-line = { $host }: { $about }
-settings-plugins-card-host-wildcard = qualsiasi nome subito sotto { $parent }
+settings-plugins-card-host-wildcard = qualsiasi indirizzo come nome.{ $parent }
 settings-plugins-card-host-private = un computer della tua rete
 settings-plugins-card-host-plain = HTTP semplice, non cifrato
-settings-plugins-card-gap-hosts = Raggiungere computer che non nomina: questo sistema non può dargli una rete tutta sua
+settings-plugins-card-gap-hosts = Raggiungere indirizzi che non nomina: questo sistema non può dargli una rete tutta sua
 settings-plugins-card-gaps-windows = Windows non può impedirgli di
 settings-plugins-card-gap-registry-windows = Leggere il registro, dove Windows e i tuoi programmi tengono le loro impostazioni
 settings-plugins-card-gap-drives-windows = Leggere e modificare qualsiasi cosa su un'unità formattata FAT o exFAT, come molte chiavette USB e schede di memoria
@@ -2032,12 +2032,12 @@ settings-plugins-card-no-sandbox-permissions-windows = rox non può metterlo in 
 settings-plugins-card-no-sandbox-network-drive-windows = rox non può metterlo in una sandbox su questo sistema: la cartella dei dati di rox si trova su un'unità di rete.
 settings-plugins-card-ask-picked = Una cartella che scegli nelle sue impostazioni
 settings-plugins-card-ask-picked-note = { $fields }. Sola lettura: non può modificare la cartella. Sceglierne un'altra nella pagina Plugin lo riavvia con quella.
-settings-plugins-card-grant-hosts = Computer che raggiunge
+settings-plugins-card-grant-hosts = Indirizzi che raggiunge
 settings-plugins-card-grant-picked = Una cartella a tua scelta
 settings-plugins-card-now-sandboxed = Ora gira nella sandbox. L'hai attivato quando i plugin giravano con i tuoi permessi.
 settings-plugins-tier-hosts = { $count ->
-    [one] un computer
-   *[other] { $count } computer
+    [one] un indirizzo
+   *[other] { $count } indirizzi
 }
 settings-plugins-tier-picked = una cartella a tua scelta
 settings-plugins-card-sends-listed = Cosa potrebbe inviare lì: { $what }.
@@ -2064,7 +2064,7 @@ settings-plugins-card-sends-playing-tags = i tag del brano in riproduzione
 settings-plugins-card-sends-palette = i colori del tuo tema
 settings-plugins-card-sends-pointer = il tuo puntatore sopra la sua immagine
 settings-plugins-card-sends-paths = i percorsi delle sue cartelle, che possono mostrare il tuo nome utente
-settings-plugins-refused-title = Ha provato a raggiungere computer che non gli sono permessi
+settings-plugins-refused-title = Ha provato a raggiungere indirizzi che non gli sono permessi
 settings-plugins-refused-undeclared = { $target }: il suo manifest non lo nomina
 settings-plugins-refused-not-plain = { $target }: dichiarato per HTTPS, chiesto in HTTP semplice
 settings-plugins-refused-private = { $target }: porta a un computer della tua rete
@@ -2229,6 +2229,8 @@ settings-workspace-card-created-updated = Creato il { $created }, aggiornato il 
 settings-workspace-card-description = Descrizione
 settings-workspace-card-description-placeholder = Cosa vuole essere il look
 settings-workspace-card-empty = Questo spazio di lavoro non ha una scheda
+settings-workspace-card-forked = Basato su { $name }
+settings-workspace-card-forked-by = Basato su { $name } di { $author }
 settings-workspace-card-hint = La scheda è salvata nel file, così chi riceve questo look la vede
 settings-workspace-card-license = Licenza
 settings-workspace-card-license-placeholder = I termini con cui lo condividi
@@ -2313,6 +2315,7 @@ settings-common-program-folders = Cartelle dei programmi
 settings-common-remove = Rimuovi
 settings-common-rescan = Riscansiona
 settings-common-reveal = Mostra
+settings-common-show-card = Mostra la scheda
 settings-common-stop = Ferma
 settings-common-stopping = In arresto...
 settings-common-tags = Tag

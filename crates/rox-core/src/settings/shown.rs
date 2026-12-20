@@ -68,6 +68,11 @@ fn meta(meta: &mut WorkspaceMeta) {
     for preview in &mut meta.previews {
         preview.caption = plain(&preview.caption, CAPTION_MAX, false);
     }
+
+    if let Some(source) = &mut meta.forked_from {
+        title(&mut source.name);
+        label(&mut source.author);
+    }
 }
 
 fn signals(pool: &mut [Signal]) {

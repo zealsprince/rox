@@ -254,6 +254,23 @@ pub struct WorkspaceMeta {
         deserialize_with = "rox_package::preview::lenient"
     )]
     pub previews: Vec<rox_package::preview::Preview>,
+    /// The workspace this one was saved from under a new name.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::option"
+    )]
+    pub forked_from: Option<ForkedFrom>,
+}
+
+/// Where a workspace started, as its source read on the day of the save.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct ForkedFrom {
+    /// The source workspace's name.
+    pub name: String,
+    /// Who made the source, when its card said.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
 }
 
 impl WorkspaceMeta {
@@ -266,6 +283,19 @@ impl WorkspaceMeta {
             && self.created.is_empty()
             && self.updated.is_empty()
             && self.previews.is_empty()
+            && self.forked_from.is_none()
+    }
+
+    /// The card a look saved under a new name starts with. The source's text, dates and
+    /// pictures describe the source, so none of them come along.
+    pub fn forked(&self, source: &str) -> WorkspaceMeta {
+        WorkspaceMeta {
+            forked_from: Some(ForkedFrom {
+                name: source.to_string(),
+                author: self.author.clone(),
+            }),
+            ..WorkspaceMeta::default()
+        }
     }
 
     pub fn stamp(&mut self, today: &str) {
@@ -289,6 +319,9 @@ impl WorkspaceMeta {
         }
         if !prior.created.is_empty() {
             self.created.clone_from(&prior.created);
+        }
+        if self.forked_from.is_none() {
+            self.forked_from.clone_from(&prior.forked_from);
         }
     }
 }
@@ -680,7 +713,12 @@ impl WorkspaceBundle {
     pub fn from_settings(name: String, s: &Settings) -> WorkspaceBundle {
         let mut bundle = s.look.bundle.clone();
         bundle.version = WORKSPACE_VERSION;
+
+        if !bundle.name.is_empty() && bundle.name != name {
+            bundle.meta = bundle.meta.forked(&bundle.name);
+        }
         bundle.name = name;
+
         if let Some(dump) = s.look.layout.clone() {
             let active = s
                 .look

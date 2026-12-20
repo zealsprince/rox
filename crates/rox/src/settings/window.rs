@@ -233,6 +233,10 @@ enum Pending {
     ClearListens,
     RemoveSubsonic(u64),
     EnablePlugin(Box<plugins_page::EnableCard>),
+    /// The enable card read again, with nothing to agree to.
+    ShowPlugin(Box<plugins_page::EnableCard>),
+    /// The apply card read again, with nothing to apply.
+    ShowWorkspace(crate::workspaces::ApplyCard),
     AddSignals {
         id: String,
         name: String,
@@ -307,6 +311,8 @@ impl Pending {
             Pending::EnablePlugin(card) => card.cautious(),
 
             Pending::ApplyWorkspace { .. }
+            | Pending::ShowPlugin(_)
+            | Pending::ShowWorkspace(_)
             | Pending::AddSignals { .. }
             | Pending::ExportWorkspace { .. } => false,
         }

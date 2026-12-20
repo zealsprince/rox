@@ -14,7 +14,7 @@ use super::*;
 
 pub(crate) use crate::enable_card::EnableCard;
 
-const PLUGIN_ACTION_W: Pixels = px(150.);
+const PLUGIN_ACTION_W: Pixels = px(180.);
 
 /// gpui sizes a tooltip to its text on one line, so a sentence runs off the window without a cap.
 const TIP_MAX_W: Pixels = px(360.);
@@ -800,6 +800,23 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// Opens the enable card to read. Nothing on it writes an approval.
+    fn show_plugin_card(&mut self, kind: Kind, id: &str, cx: &mut Context<Self>) {
+        let folder = self
+            .plugin_page
+            .folders
+            .iter()
+            .find(|folder| folder.is(kind, id) && folder.runs())
+            .cloned();
+        let Some(card) = folder.and_then(|folder| EnableCard::of(folder, self.record(kind, id)))
+        else {
+            return;
+        };
+
+        self.pending = Some(Pending::ShowPlugin(Box::new(card)));
+        cx.notify();
+    }
+
     /// Writes an approval: only the enable card's Switch On may call this.
     pub(super) fn confirm_enable_plugin(&mut self, card: Box<EnableCard>, cx: &mut Context<Self>) {
         let (kind, id) = (card.folder().kind, card.folder().id.clone());
@@ -1338,6 +1355,27 @@ impl SettingsWindow {
                 })
         });
 
+        let details = folder
+            .filter(|folder| refused.is_none() && folder.runs())
+            .map(|_| {
+                let plugin = id.to_string();
+                div()
+                    .id(SharedString::from(format!("plugin-card-{id}")))
+                    .child(
+                        icon_button(
+                            icons::INFO,
+                            false,
+                            cx.listener(move |this, _, _, cx| {
+                                this.show_plugin_card(kind, &plugin, cx)
+                            }),
+                        )
+                        .keyed(SharedString::from(format!("plugin-card-button-{id}"))),
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new(rox_i18n::t!("settings-common-show-card")).build(window, cx)
+                    })
+            });
+
         let is_folder = folder.is_some_and(|f| f.origin == Origin::Folder);
         let developing = host::developing(kind, id);
 
@@ -1425,6 +1463,7 @@ impl SettingsWindow {
                     .items_center()
                     .justify_end()
                     .gap(tokens::SPACE_XS)
+                    .children(details)
                     .children(pack)
                     .children(developer)
                     .children(remove)
@@ -2148,7 +2187,7 @@ mod tests {
         };
         assert_eq!(
             plugin_tier_mark(&listed),
-            "Sandboxed, asks for 2 computers, a folder you choose"
+            "Sandboxed, asks for 2 addresses, a folder you choose"
         );
     }
 

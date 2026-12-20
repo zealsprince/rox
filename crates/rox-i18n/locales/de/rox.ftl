@@ -1862,9 +1862,9 @@ package-card-from-author = Vom Autor
 settings-plugins-card-not-sandboxed = Nicht in einer Sandbox: Es läuft mit deinen Rechten und kann deine Dateien lesen und ändern, das Netzwerk nutzen und deinen Desktop und deine anderen Programme erreichen.
 settings-plugins-card-sandboxed = In einer Sandbox: Es kann weder deine Dateien lesen noch das Netzwerk nutzen.
 settings-plugins-card-sandboxed-network = In einer Sandbox: Es kann deine Dateien nicht lesen. Es kann jeden Computer im Netzwerk erreichen.
-settings-plugins-card-sandboxed-hosts = In einer Sandbox: Es kann deine Dateien nicht lesen und erreicht nur die unten aufgeführten Computer.
+settings-plugins-card-sandboxed-hosts = In einer Sandbox: Es kann deine Dateien nicht lesen und erreicht nur die unten aufgeführten Adressen.
 settings-plugins-card-sandboxed-folders = In einer Sandbox: Es kann das Netzwerk nicht nutzen und liest nur die unten aufgeführten Ordner.
-settings-plugins-card-sandboxed-folders-hosts = In einer Sandbox: Es liest nur die Ordner und erreicht nur die Computer, die unten aufgeführt sind.
+settings-plugins-card-sandboxed-folders-hosts = In einer Sandbox: Es liest nur die Ordner und erreicht nur die Adressen, die unten aufgeführt sind.
 settings-plugins-card-sandboxed-folders-network = In einer Sandbox: Es liest nur die unten aufgeführten Ordner. Es kann jeden Computer im Netzwerk erreichen.
 settings-plugins-card-sandboxed-uses = Es kann die Grafikkarte und einen eigenen Cache-Ordner nutzen.
 settings-plugins-card-sandboxed-uses-plugin = Es kann Dateien in einem eigenen Datenordner ablegen.
@@ -1999,18 +1999,18 @@ settings-plugins-tier-network = das Netzwerk
 settings-plugins-tier-library = deine Bibliothek
 settings-plugins-standing-sandbox-changed = Aus: Die Sandbox hat sich geändert
 settings-plugins-card-ask-hosts = { $count ->
-    [one] Nur diesen Computer im Netzwerk
-   *[other] Nur diese { $count } Computer im Netzwerk
+    [one] Netzwerkzugriff nur auf diese Adresse
+   *[other] Netzwerkzugriff nur auf diese Adressen
 }
 settings-plugins-card-hosts-count = { $count ->
-    [one] { $count } Computer
-   *[other] { $count } Computer
+    [one] { $count } Adresse
+   *[other] { $count } Adressen
 }
 settings-plugins-card-host-line = { $host }: { $about }
-settings-plugins-card-host-wildcard = jeder einzelne Name direkt unter { $parent }
+settings-plugins-card-host-wildcard = jede Adresse wie name.{ $parent }
 settings-plugins-card-host-private = ein Computer in deinem eigenen Netzwerk
 settings-plugins-card-host-plain = einfaches HTTP, unverschlüsselt
-settings-plugins-card-gap-hosts = Computer erreichen, die es nicht nennt: Dieses System kann ihm kein eigenes Netzwerk geben
+settings-plugins-card-gap-hosts = Adressen erreichen, die es nicht nennt: Dieses System kann ihm kein eigenes Netzwerk geben
 settings-plugins-card-gaps-windows = Das kann Windows nicht verhindern
 settings-plugins-card-gap-registry-windows = Die Registry lesen, in der Windows und deine Programme ihre Einstellungen ablegen
 settings-plugins-card-gap-drives-windows = Alles auf Laufwerken mit FAT oder exFAT lesen und ändern, wie es viele USB-Sticks und Speicherkarten haben
@@ -2019,12 +2019,12 @@ settings-plugins-card-no-sandbox-permissions-windows = rox kann es auf diesem Sy
 settings-plugins-card-no-sandbox-network-drive-windows = rox kann es auf diesem System nicht in eine Sandbox stecken: Der Datenordner von rox liegt auf einem Netzlaufwerk.
 settings-plugins-card-ask-picked = Einen Ordner, den du in seinen Einstellungen wählst
 settings-plugins-card-ask-picked-note = { $fields }. Nur lesen: Ändern kann es den Ordner nicht. Wählst du auf der Plugins-Seite einen anderen, startet es mit diesem neu.
-settings-plugins-card-grant-hosts = Computer, die es erreicht
+settings-plugins-card-grant-hosts = Adressen, die es erreicht
 settings-plugins-card-grant-picked = Ein Ordner deiner Wahl
 settings-plugins-card-now-sandboxed = Läuft jetzt in der Sandbox. Du hast es eingeschaltet, als Plugins mit deinen Rechten liefen.
 settings-plugins-tier-hosts = { $count ->
-    [one] ein Computer
-   *[other] { $count } Computer
+    [one] eine Adresse
+   *[other] { $count } Adressen
 }
 settings-plugins-tier-picked = ein Ordner deiner Wahl
 settings-plugins-card-sends-listed = Was es dorthin senden könnte: { $what }.
@@ -2051,7 +2051,7 @@ settings-plugins-card-sends-playing-tags = die Tags des laufenden Titels
 settings-plugins-card-sends-palette = die Farben deines Farbschemas
 settings-plugins-card-sends-pointer = deinen Mauszeiger über seinem Bild
 settings-plugins-card-sends-paths = die Pfade seiner eigenen Ordner, an denen dein Benutzername zu sehen sein kann
-settings-plugins-refused-title = Es wollte Computer erreichen, die es nicht darf
+settings-plugins-refused-title = Es wollte Adressen erreichen, die es nicht darf
 settings-plugins-refused-undeclared = { $target }: Sein Manifest nennt ihn nicht
 settings-plugins-refused-not-plain = { $target }: für HTTPS genannt, über einfaches HTTP angefragt
 settings-plugins-refused-private = { $target }: führt zu einem Computer in deinem eigenen Netzwerk
@@ -2216,6 +2216,8 @@ settings-workspace-card-created-updated = Erstellt { $created }, aktualisiert { 
 settings-workspace-card-description = Beschreibung
 settings-workspace-card-description-placeholder = Worauf das Erscheinungsbild hinauswill
 settings-workspace-card-empty = Diese Arbeitsfläche hat keine Karte
+settings-workspace-card-forked = Basiert auf { $name }
+settings-workspace-card-forked-by = Basiert auf { $name } von { $author }
 settings-workspace-card-hint = Die Karte steckt in der Datei, also sieht sie jeder, mit dem du dieses Erscheinungsbild teilst
 settings-workspace-card-license = Lizenz
 settings-workspace-card-license-placeholder = Die Bedingungen, unter denen du es teilst
@@ -2300,6 +2302,7 @@ settings-common-program-folders = Programmordner
 settings-common-remove = Entfernen
 settings-common-rescan = Neu einlesen
 settings-common-reveal = Zeigen
+settings-common-show-card = Karte anzeigen
 settings-common-stop = Stopp
 settings-common-stopping = Stoppe...
 settings-common-tags = Tags

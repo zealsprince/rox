@@ -1903,9 +1903,9 @@ package-card-from-author = De l'auteur
 settings-plugins-card-not-sandboxed = Pas de bac à sable : il s'exécute avec vos droits et peut lire et modifier vos fichiers, utiliser le réseau, et atteindre votre bureau et vos autres programmes.
 settings-plugins-card-sandboxed = Dans un bac à sable : il ne peut ni lire vos fichiers ni utiliser le réseau.
 settings-plugins-card-sandboxed-network = Dans un bac à sable : il ne peut pas lire vos fichiers. Il peut joindre n'importe quel ordinateur du réseau.
-settings-plugins-card-sandboxed-hosts = Dans un bac à sable : il ne peut pas lire vos fichiers et ne joint que les ordinateurs listés ci-dessous.
+settings-plugins-card-sandboxed-hosts = Dans un bac à sable : il ne peut pas lire vos fichiers et ne joint que les adresses listées ci-dessous.
 settings-plugins-card-sandboxed-folders = Dans un bac à sable : il ne peut pas utiliser le réseau et ne lit que les dossiers listés ci-dessous.
-settings-plugins-card-sandboxed-folders-hosts = Dans un bac à sable : il ne lit que les dossiers et ne joint que les ordinateurs listés ci-dessous.
+settings-plugins-card-sandboxed-folders-hosts = Dans un bac à sable : il ne lit que les dossiers et ne joint que les adresses listées ci-dessous.
 settings-plugins-card-sandboxed-folders-network = Dans un bac à sable : il ne lit que les dossiers listés ci-dessous. Il peut joindre n'importe quel ordinateur du réseau.
 settings-plugins-card-sandboxed-uses = Il peut utiliser la carte graphique et un dossier de cache à lui.
 settings-plugins-card-sandboxed-uses-plugin = Il peut garder des fichiers dans un dossier de données à lui.
@@ -2040,18 +2040,18 @@ settings-plugins-tier-network = le réseau
 settings-plugins-tier-library = votre bibliothèque
 settings-plugins-standing-sandbox-changed = Désactivé : l'isolation a changé
 settings-plugins-card-ask-hosts = { $count ->
-    [one] Seulement cet ordinateur du réseau
-   *[other] Seulement ces { $count } ordinateurs du réseau
+    [one] Accès au réseau pour cette adresse seulement
+   *[other] Accès au réseau pour ces adresses seulement
 }
 settings-plugins-card-hosts-count = { $count ->
-    [one] { $count } ordinateur
-   *[other] { $count } ordinateurs
+    [one] { $count } adresse
+   *[other] { $count } adresses
 }
 settings-plugins-card-host-line = { $host } : { $about }
-settings-plugins-card-host-wildcard = n'importe quel nom placé directement sous { $parent }
+settings-plugins-card-host-wildcard = toute adresse du type nom.{ $parent }
 settings-plugins-card-host-private = un ordinateur de votre propre réseau
 settings-plugins-card-host-plain = HTTP simple, non chiffré
-settings-plugins-card-gap-hosts = Joindre des ordinateurs qu'il ne nomme pas : ce système ne peut pas lui donner un réseau à lui
+settings-plugins-card-gap-hosts = Joindre des adresses qu'il ne nomme pas : ce système ne peut pas lui donner un réseau à lui
 settings-plugins-card-gaps-windows = Windows ne peut pas l'empêcher de
 settings-plugins-card-gap-registry-windows = Lire le registre, où Windows et vos programmes gardent leurs réglages
 settings-plugins-card-gap-drives-windows = Lire et modifier tout ce qui se trouve sur un lecteur formaté en FAT ou exFAT, comme beaucoup de clés USB et de cartes mémoire
@@ -2060,12 +2060,12 @@ settings-plugins-card-no-sandbox-permissions-windows = rox ne peut pas l'isoler 
 settings-plugins-card-no-sandbox-network-drive-windows = rox ne peut pas l'isoler sur ce système : le dossier de données de rox se trouve sur un lecteur réseau.
 settings-plugins-card-ask-picked = Un dossier que vous choisissez dans ses réglages
 settings-plugins-card-ask-picked-note = { $fields }. En lecture seule : il ne peut pas modifier le dossier. En choisir un autre sur la page Plugins le redémarre avec celui-là.
-settings-plugins-card-grant-hosts = Ordinateurs qu'il joint
+settings-plugins-card-grant-hosts = Adresses qu'il joint
 settings-plugins-card-grant-picked = Un dossier de votre choix
 settings-plugins-card-now-sandboxed = Tourne désormais dans le bac à sable. Vous l'avez activé quand les plugins tournaient avec vos droits.
 settings-plugins-tier-hosts = { $count ->
-    [one] un ordinateur
-   *[other] { $count } ordinateurs
+    [one] une adresse
+   *[other] { $count } adresses
 }
 settings-plugins-tier-picked = un dossier de votre choix
 settings-plugins-card-sends-listed = Ce qu'il pourrait y envoyer : { $what }.
@@ -2092,7 +2092,7 @@ settings-plugins-card-sends-playing-tags = les tags du morceau en cours
 settings-plugins-card-sends-palette = les couleurs de votre thème
 settings-plugins-card-sends-pointer = votre pointeur sur son image
 settings-plugins-card-sends-paths = les chemins de ses propres dossiers, qui peuvent montrer votre nom d'utilisateur
-settings-plugins-refused-title = Il a tenté de joindre des ordinateurs qui lui sont interdits
+settings-plugins-refused-title = Il a tenté de joindre des adresses qui lui sont interdites
 settings-plugins-refused-undeclared = { $target } : son manifeste ne le nomme pas
 settings-plugins-refused-not-plain = { $target } : déclaré pour HTTPS, demandé en HTTP simple
 settings-plugins-refused-private = { $target } : mène à un ordinateur de votre propre réseau
@@ -2257,6 +2257,8 @@ settings-workspace-card-created-updated = Créé le { $created }, mis à jour le
 settings-workspace-card-description = Description
 settings-workspace-card-description-placeholder = Ce que vise l'habillage
 settings-workspace-card-empty = Cet espace de travail n'a pas de fiche
+settings-workspace-card-forked = Basé sur { $name }
+settings-workspace-card-forked-by = Basé sur { $name } par { $author }
 settings-workspace-card-hint = La fiche est stockée dans le fichier, donc ceux avec qui tu partages cet habillage la voient
 settings-workspace-card-license = Licence
 settings-workspace-card-license-placeholder = Les conditions de partage
@@ -2341,6 +2343,7 @@ settings-common-program-folders = Dossiers de programmes
 settings-common-remove = Retirer
 settings-common-rescan = Réanalyser
 settings-common-reveal = Afficher
+settings-common-show-card = Voir sa fiche
 settings-common-stop = Arrêter
 settings-common-stopping = Arrêt en cours...
 settings-common-tags = Tags

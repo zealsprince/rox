@@ -1904,9 +1904,9 @@ package-card-from-author = Від автора
 settings-plugins-card-not-sandboxed = Без пісочниці: він працює з вашими правами й може читати та змінювати ваші файли, користуватися мережею та дістатися вашої стільниці й інших програм.
 settings-plugins-card-sandboxed = У пісочниці: він не може читати ваші файли й виходити в мережу.
 settings-plugins-card-sandboxed-network = У пісочниці: він не може читати ваші файли. Він може звертатися до будь-якого комп'ютера в мережі.
-settings-plugins-card-sandboxed-hosts = У пісочниці: він не може читати ваші файли й звертається лише до комп'ютерів, перелічених нижче.
+settings-plugins-card-sandboxed-hosts = У пісочниці: він не може читати ваші файли й звертається лише до адрес, перелічених нижче.
 settings-plugins-card-sandboxed-folders = У пісочниці: він не може виходити в мережу й читає лише теки, перелічені нижче.
-settings-plugins-card-sandboxed-folders-hosts = У пісочниці: він читає лише теки й звертається лише до комп'ютерів, перелічених нижче.
+settings-plugins-card-sandboxed-folders-hosts = У пісочниці: він читає лише теки й звертається лише до адрес, перелічених нижче.
 settings-plugins-card-sandboxed-folders-network = У пісочниці: він читає лише теки, перелічені нижче. Він може звертатися до будь-якого комп'ютера в мережі.
 settings-plugins-card-sandboxed-uses = Він може користуватися відеокартою та власною папкою кешу.
 settings-plugins-card-sandboxed-uses-plugin = Він може зберігати файли у власній папці даних.
@@ -2043,22 +2043,20 @@ settings-plugins-tier-network = мережа
 settings-plugins-tier-library = медіатека
 settings-plugins-standing-sandbox-changed = Вимкнено: пісочниця змінилася
 settings-plugins-card-ask-hosts = { $count ->
-    [one] Лише цей { $count } комп'ютер у мережі
-    [few] Лише ці { $count } комп'ютери в мережі
-    [many] Лише ці { $count } комп'ютерів у мережі
-   *[other] Лише ці { $count } комп'ютери в мережі
+    [1] Доступ до мережі лише за цією адресою
+   *[other] Доступ до мережі лише за цими адресами
 }
 settings-plugins-card-hosts-count = { $count ->
-    [one] { $count } комп'ютер
-    [few] { $count } комп'ютери
-    [many] { $count } комп'ютерів
-   *[other] { $count } комп'ютери
+    [one] { $count } адреса
+    [few] { $count } адреси
+    [many] { $count } адрес
+   *[other] { $count } адреси
 }
 settings-plugins-card-host-line = { $host }: { $about }
-settings-plugins-card-host-wildcard = будь-яке одне ім'я безпосередньо під { $parent }
+settings-plugins-card-host-wildcard = будь-яка адреса виду назва.{ $parent }
 settings-plugins-card-host-private = комп'ютер у вашій власній мережі
 settings-plugins-card-host-plain = звичайний HTTP, без шифрування
-settings-plugins-card-gap-hosts = Звертатися до комп'ютерів, яких немає в його списку: ця система не може дати йому власну мережу
+settings-plugins-card-gap-hosts = Звертатися до адрес, яких немає в його списку: ця система не може дати йому власну мережу
 settings-plugins-card-gaps-windows = Windows не може йому завадити
 settings-plugins-card-gap-registry-windows = Читати реєстр, де Windows і ваші програми зберігають свої налаштування
 settings-plugins-card-gap-drives-windows = Читати й змінювати все на дисках із файловою системою FAT або exFAT, як у багатьох флешок і карт пам'яті
@@ -2067,14 +2065,14 @@ settings-plugins-card-no-sandbox-permissions-windows = rox не може пом�
 settings-plugins-card-no-sandbox-network-drive-windows = rox не може помістити його в пісочницю в цій системі: тека даних rox лежить на мережевому диску.
 settings-plugins-card-ask-picked = Теку, яку ви вибираєте в його налаштуваннях
 settings-plugins-card-ask-picked-note = { $fields }. Лише читання: змінювати теку він не може. Якщо вибрати іншу на сторінці плагінів, він перезапуститься з нею.
-settings-plugins-card-grant-hosts = Комп'ютери, до яких він звертається
+settings-plugins-card-grant-hosts = Адреси, до яких він звертається
 settings-plugins-card-grant-picked = Тека на ваш вибір
 settings-plugins-card-now-sandboxed = Тепер працює в пісочниці. Ви ввімкнули його, коли плагіни працювали з вашими правами.
 settings-plugins-tier-hosts = { $count ->
-    [one] { $count } комп'ютер
-    [few] { $count } комп'ютери
-    [many] { $count } комп'ютерів
-   *[other] { $count } комп'ютери
+    [one] { $count } адреса
+    [few] { $count } адреси
+    [many] { $count } адрес
+   *[other] { $count } адреси
 }
 settings-plugins-tier-picked = теку на ваш вибір
 settings-plugins-card-sends-listed = Що він може надіслати туди: { $what }.
@@ -2103,7 +2101,7 @@ settings-plugins-card-sends-playing-tags = теги поточного трек�
 settings-plugins-card-sends-palette = кольори вашої теми
 settings-plugins-card-sends-pointer = ваш вказівник над його зображенням
 settings-plugins-card-sends-paths = шляхи до його власних папок, з яких може бути видно ваше ім'я користувача
-settings-plugins-refused-title = Він намагався звернутися до комп'ютерів, до яких йому не можна
+settings-plugins-refused-title = Він намагався звернутися до адрес, до яких йому не можна
 settings-plugins-refused-undeclared = { $target }: цього немає в його маніфесті
 settings-plugins-refused-not-plain = { $target }: указаний для HTTPS, запитаний через звичайний HTTP
 settings-plugins-refused-private = { $target }: веде до комп'ютера у вашій власній мережі
@@ -2268,6 +2266,8 @@ settings-workspace-card-created-updated = Створено { $created }, оно�
 settings-workspace-card-description = Опис
 settings-workspace-card-description-placeholder = До чого прагне цей вигляд
 settings-workspace-card-empty = У цього робочого простору немає картки
+settings-workspace-card-forked = На основі { $name }
+settings-workspace-card-forked-by = На основі { $name } від { $author }
 settings-workspace-card-hint = Картка зберігається у файлі, тож її побачить кожен, з ким ви поділитеся цим виглядом
 settings-workspace-card-license = Ліцензія
 settings-workspace-card-license-placeholder = Умови, на яких ви цим ділитеся
@@ -2352,6 +2352,7 @@ settings-common-program-folders = Теки програм
 settings-common-remove = Вилучити
 settings-common-rescan = Пересканувати
 settings-common-reveal = Показати
+settings-common-show-card = Показати картку
 settings-common-stop = Спинити
 settings-common-stopping = Спиняємо...
 settings-common-tags = Теги

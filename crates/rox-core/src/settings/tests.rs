@@ -799,6 +799,7 @@ fn workspace_meta_and_post_shader_ride_the_bundle() {
             created: "2026-01-02".to_string(),
             updated: "2026-08-07".to_string(),
             previews: Vec::new(),
+            forked_from: None,
         },
         post_shader: Some(PostShaderConfig {
             enabled: true,
@@ -861,6 +862,7 @@ fn carry_forward_keeps_a_card_through_an_overwrite() {
         created: "2026-01-02".into(),
         updated: "2026-03-04".into(),
         previews: Vec::new(),
+        forked_from: None,
     };
 
     let mut fresh = WorkspaceMeta::default();
@@ -890,6 +892,100 @@ fn carry_forward_keeps_a_card_through_an_overwrite() {
     alone.carry_forward(&WorkspaceMeta::default());
     assert_eq!(alone.created, "2026-08-07");
     assert!(alone.author.is_empty());
+}
+
+#[test]
+fn a_save_under_a_new_name_starts_a_card_that_names_its_source() {
+    let mut worn = Settings::default();
+    worn.look.bundle.name = "Default".into();
+    worn.look.bundle.meta = WorkspaceMeta {
+        author: "Nova".into(),
+        description: "What rox looks like out of the box.".into(),
+        version: "3".into(),
+        created: "2026-01-02".into(),
+        updated: "2026-03-04".into(),
+        previews: vec![rox_package::preview::Preview {
+            file: "previews/dark.png".into(),
+            caption: String::new(),
+            theme: None,
+        }],
+        ..WorkspaceMeta::default()
+    };
+
+    let fork = WorkspaceBundle::from_settings("Mine".into(), &worn).meta;
+    let source = fork
+        .forked_from
+        .as_ref()
+        .expect("the fork names its source");
+    assert_eq!(
+        (source.name.as_str(), source.author.as_str()),
+        ("Default", "Nova")
+    );
+    assert!(fork.author.is_empty() && fork.description.is_empty() && fork.version.is_empty());
+    assert!(
+        fork.previews.is_empty(),
+        "the source's pictures show the source"
+    );
+    assert_eq!(
+        fork.created, fork.updated,
+        "a fork is made the day it's saved"
+    );
+    assert_ne!(fork.created, "2026-01-02");
+
+    let same = WorkspaceBundle::from_settings("Default".into(), &worn).meta;
+    assert_eq!(same.forked_from, None);
+    assert_eq!(same.author, "Nova");
+    assert_eq!(same.created, "2026-01-02");
+
+    let mut unnamed = Settings::default();
+    unnamed.look.bundle.meta.author = "Juniper".into();
+    let first = WorkspaceBundle::from_settings("Mine".into(), &unnamed).meta;
+    assert_eq!(
+        first.forked_from, None,
+        "a look with no name is nobody's source"
+    );
+    assert_eq!(first.author, "Juniper");
+}
+
+#[test]
+fn carry_forward_keeps_where_a_workspace_came_from() {
+    let source = |name: &str| {
+        Some(ForkedFrom {
+            name: name.into(),
+            author: String::new(),
+        })
+    };
+    let prior = WorkspaceMeta {
+        author: "Nova".into(),
+        forked_from: source("Default"),
+        ..WorkspaceMeta::default()
+    };
+
+    let mut resaved = WorkspaceMeta::default();
+    resaved.carry_forward(&prior);
+    assert_eq!(resaved.forked_from, source("Default"));
+
+    let mut over = WorkspaceMeta::default().forked("Nightfall");
+    over.carry_forward(&prior);
+    assert_eq!(
+        over.forked_from,
+        source("Nightfall"),
+        "the look saved over it is its source"
+    );
+    assert_eq!(over.author, "Nova", "the card that was there stays");
+}
+
+#[test]
+fn a_card_reads_past_a_forked_from_it_cant_parse() {
+    let meta: WorkspaceMeta =
+        serde_json::from_str(r#"{ "author": "Nova", "forked_from": 7 }"#).unwrap();
+    assert_eq!(meta.author, "Nova");
+    assert_eq!(meta.forked_from, None);
+
+    let meta: WorkspaceMeta =
+        serde_json::from_str(r#"{ "forked_from": { "name": "Default" } }"#).unwrap();
+    assert_eq!(meta.forked_from.unwrap().name, "Default");
+    assert!(!WorkspaceMeta::default().forked("Default").is_empty());
 }
 
 #[test]

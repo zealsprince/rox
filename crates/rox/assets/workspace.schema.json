@@ -556,6 +556,17 @@
           "items": {
             "$ref": "#/$defs/Preview"
           }
+        },
+        "forked_from": {
+          "description": "The workspace this one was saved from under a new name.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -593,6 +604,21 @@
         "light",
         "dark"
       ]
+    },
+    "ForkedFrom": {
+      "description": "Where a workspace started, as its source read on the day of the save.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The source workspace's name.",
+          "type": "string",
+          "default": ""
+        },
+        "author": {
+          "description": "Who made the source, when its card said.",
+          "type": "string"
+        }
+      }
     },
     "PostShaderConfig": {
       "description": "The whole-window post-process shader.",

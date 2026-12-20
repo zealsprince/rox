@@ -350,12 +350,12 @@ fn a_host_list_is_one_ask_naming_each_host_as_written() {
 
     assert_eq!(grants_of(asks(&model)), [Grant::Hosts]);
     let row = &asks(&model)[0];
-    assert_eq!(row.text, "Only these 4 computers on the network");
+    assert_eq!(row.text, "Network access to these addresses only");
     assert_eq!(
         text(&row.note),
         Some(
             "api.example.org\n\
-                 *.cdn.example.org: any one name directly under cdn.example.org\n\
+                 *.cdn.example.org: any address like name.cdn.example.org\n\
                  http://radio.example.net:8000: plain HTTP, unencrypted\n\
                  192.168.1.20:8000: a computer on your own network"
         )
@@ -377,10 +377,10 @@ fn a_long_host_list_folds_behind_its_count() {
     let model = card(loaded, None, Some(hosts_tier(&refs, false))).model();
 
     let row = &asks(&model)[0];
-    assert_eq!(row.text, "Only these 9 computers on the network");
+    assert_eq!(row.text, "Network access to these addresses only");
     assert!(row.note.is_none());
     let detail = row.detail.as_ref().unwrap();
-    assert_eq!(detail.summary, "9 computers", "the count never hides");
+    assert_eq!(detail.summary, "9 addresses", "the count never hides");
     assert_eq!(detail.lines.len(), 9);
 }
 
@@ -395,7 +395,7 @@ fn a_list_this_system_cant_hold_is_a_gap_on_the_card() {
 
     assert_eq!(
         texts(gaps(&model)),
-        ["Reaching computers it doesn't list: this system can't give it a network of its own"]
+        ["Reaching addresses it doesn't list: this system can't give it a network of its own"]
     );
 }
 
@@ -1388,7 +1388,7 @@ fn a_plugin_with_a_host_list_reaches_only_those() {
     let hosts = ["api.example.org"];
     assert_eq!(
         plugin_headline(json!({ "network": hosts }), hosts_tier(&hosts, false)),
-        "Sandboxed: it can't read your files and reaches only the computers listed below."
+        "Sandboxed: it can't read your files and reaches only the addresses listed below."
     );
 }
 
@@ -1411,7 +1411,7 @@ fn a_plugin_with_folders_and_a_host_list_names_both_limits() {
             json!({ "read": ["music"], "network": hosts }),
             folders_and_hosts(&hosts, false)
         ),
-        "Sandboxed: it reads only the folders and reaches only the computers listed below."
+        "Sandboxed: it reads only the folders and reaches only the addresses listed below."
     );
 }
 

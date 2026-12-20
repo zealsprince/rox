@@ -2,6 +2,7 @@ use super::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui_component::tooltip::Tooltip;
 use rox_core::settings::assets;
 use rox_core::settings::{Asset, AssetKind};
 use rox_panel_kit::PlaceholderKey as _;
@@ -45,6 +46,10 @@ const CARD_FIELDS: [CardField; 5] = [
         |meta| &mut meta.license,
     ),
 ];
+
+const CARD_LABEL_WIDTH: Pixels = px(96.);
+// Past this the fields run wider than anything typed into them.
+const CARD_FORM_WIDTH: Pixels = px(640.);
 
 const EXPORT_SIZE_WARN: u64 = 4 * 1024 * 1024;
 
@@ -109,6 +114,7 @@ enum Enter {
 fn enter_on(pending: &Pending, splits: bool) -> Enter {
     match pending {
         Pending::EnablePlugin(_) => Enter::Swallow,
+        Pending::ShowPlugin(_) | Pending::ShowWorkspace(_) => Enter::Cancel,
         _ if pending.destructive() => Enter::Cancel,
         _ if splits => Enter::Pass,
         _ => Enter::Confirm,
@@ -299,6 +305,22 @@ impl SettingsWindow {
                         })
                 },
             )
+            .child(
+                div()
+                    .id("workspace-show-card")
+                    .child(icon_button(icons::INFO, false, {
+                        let name = name.clone();
+                        cx.listener(move |this, _, _, cx| {
+                            this.pending = Some(Pending::ShowWorkspace(
+                                crate::workspaces::ApplyCard::for_name(&name),
+                            ));
+                            cx.notify();
+                        })
+                    }))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(rox_i18n::t!("settings-common-show-card")).build(window, cx)
+                    }),
+            )
             .child(small_button(
                 rox_i18n::t!("workspace-dialog-apply"),
                 icons::CHECK,
@@ -415,22 +437,58 @@ impl SettingsWindow {
             .gap(tokens::SPACE_SM)
             .pb(tokens::SPACE_SM)
             .pl(px(14.) + tokens::SPACE_XS * 2. + tokens::SPACE_SM);
+        let source = card.meta.forked_from.as_ref().map(|source| {
+            let name = crate::workspaces::display_title(&source.name);
+            match source.author.trim() {
+                "" => rox_i18n::t!("settings-workspace-card-forked", name = name),
+                author => rox_i18n::t!(
+                    "settings-workspace-card-forked-by",
+                    name = name,
+                    author = author.to_string()
+                ),
+            }
+        });
+        let dates = card_dates(&card.meta);
+
         match card.fields.as_ref() {
             Some(fields) => {
-                body = body.child(muted(rox_i18n::t!("settings-workspace-card-hint")));
+                let mut form = div()
+                    .flex()
+                    .flex_col()
+                    .gap(tokens::SPACE_SM)
+                    .max_w(CARD_FORM_WIDTH)
+                    .child(muted(rox_i18n::t!("settings-workspace-card-hint")));
                 for ((label, _, _), input) in CARD_FIELDS.iter().zip(fields) {
-                    body = body.child(panel::setting_row(
-                        rox_i18n::t!(*label),
-                        None,
-                        Input::new(input).small().w(px(240.)),
-                    ));
+                    form = form.child(card_field_row(rox_i18n::t!(*label), input));
                 }
-                body = body.child(div().flex().flex_row().justify_end().child(small_button(
-                    rox_i18n::t!("settings-workspace-card-save"),
-                    icons::CHECK,
-                    false,
-                    cx.listener(|this, _, _, cx| this.save_workspace_card(cx)),
-                )));
+
+                // The save sits under the fields it writes, with what the card says on its own
+                // beside it.
+                let said = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(source.map(muted))
+                    .children(dates.map(muted));
+                form = form.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_MD)
+                        .pl(CARD_LABEL_WIDTH + tokens::SPACE_MD)
+                        .child(said)
+                        .child(small_button(
+                            rox_i18n::t!("settings-workspace-card-save"),
+                            icons::CHECK,
+                            false,
+                            cx.listener(|this, _, _, cx| this.save_workspace_card(cx)),
+                        )),
+                );
+
+                return body.child(form).into_any_element();
             }
 
             None if card.meta.is_empty() => {
@@ -452,23 +510,9 @@ impl SettingsWindow {
             }
         }
 
-        let dates = match (card.meta.created.trim(), card.meta.updated.trim()) {
-            ("", "") => None,
-            ("", updated) => Some(rox_i18n::t!(
-                "settings-workspace-card-updated",
-                date = rox_i18n::format::format_iso_date(updated)
-            )),
-            (created, "") => Some(rox_i18n::t!(
-                "settings-workspace-card-created",
-                date = rox_i18n::format::format_iso_date(created)
-            )),
-            (created, updated) => Some(rox_i18n::t!(
-                "settings-workspace-card-created-updated",
-                created = rox_i18n::format::format_iso_date(created),
-                updated = rox_i18n::format::format_iso_date(updated)
-            )),
-        };
-        body.children(dates.map(muted)).into_any_element()
+        body.children(source.map(muted))
+            .children(dates.map(muted))
+            .into_any_element()
     }
 
     fn toggle_workspace_card(
@@ -795,15 +839,19 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let card = match self.pending.as_ref()? {
-            Pending::ApplyWorkspace { card, .. } => Some(card),
+            Pending::ApplyWorkspace { card, .. } | Pending::ShowWorkspace(card) => Some(card),
             _ => None,
         };
         let shaders = card.and_then(|card| card.shader_line());
 
         let plugin = match self.pending.as_ref()? {
-            Pending::EnablePlugin(card) => Some(card),
+            Pending::EnablePlugin(card) | Pending::ShowPlugin(card) => Some(card),
             _ => None,
         };
+        let shown = matches!(
+            self.pending.as_ref()?,
+            Pending::ShowPlugin(_) | Pending::ShowWorkspace(_)
+        );
 
         let lines: Vec<SharedString> = match self.pending.as_ref()? {
             Pending::AddSignals { words, .. } => {
@@ -867,6 +915,18 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-confirm-apply-body"),
                 apply_yes(split),
                 apply_second_yes(split, shaders.is_some()),
+            ),
+            Pending::ShowWorkspace(_) => (
+                SharedString::default(),
+                rox_i18n::t!("settings-confirm-apply-body"),
+                SharedString::default(),
+                None,
+            ),
+            Pending::ShowPlugin(card) => (
+                card.title(),
+                SharedString::default(),
+                SharedString::default(),
+                None,
             ),
             Pending::ClearEmbeddings(model) => (
                 rox_i18n::t!(
@@ -1113,17 +1173,18 @@ impl SettingsWindow {
                             .justify_end()
                             .gap(tokens::SPACE_SM)
                             .child(dialog_button(
-                                match offer {
-                                    true => rox_i18n::t!("canvas-target-signals-not-now"),
-                                    false => rox_i18n::t!("workspace-dialog-cancel"),
+                                match (shown, offer) {
+                                    (true, _) => rox_i18n::t!("workspace-dialog-close"),
+                                    (false, true) => rox_i18n::t!("canvas-target-signals-not-now"),
+                                    (false, false) => rox_i18n::t!("workspace-dialog-cancel"),
                                 },
-                                destructive,
+                                shown || destructive,
                                 cx.listener(|this, _, _, cx| {
                                     this.pending = None;
                                     cx.notify();
                                 }),
                             ))
-                            .child({
+                            .children((!shown).then(|| {
                                 let yes = cx.listener(|this, _, window, cx| {
                                     this.confirm_pending(Yes::First, window, cx)
                                 });
@@ -1133,7 +1194,7 @@ impl SettingsWindow {
                                     }
                                     None => dialog_button(confirm, !split && !destructive, yes),
                                 }
-                            })
+                            }))
                             .children(second.map(|label| {
                                 dialog_button(
                                     label,
@@ -1217,7 +1278,7 @@ impl SettingsWindow {
                     cx,
                 );
             }
-            None => {}
+            Some(Pending::ShowPlugin(_) | Pending::ShowWorkspace(_)) | None => {}
         }
     }
 
@@ -1576,6 +1637,47 @@ fn asset_failed(file: &str, why: SharedString, window: &mut Window, cx: &mut App
         .show(window, cx);
 }
 
+fn card_dates(meta: &WorkspaceMeta) -> Option<SharedString> {
+    match (meta.created.trim(), meta.updated.trim()) {
+        ("", "") => None,
+        ("", updated) => Some(rox_i18n::t!(
+            "settings-workspace-card-updated",
+            date = rox_i18n::format::format_iso_date(updated)
+        )),
+        (created, "") => Some(rox_i18n::t!(
+            "settings-workspace-card-created",
+            date = rox_i18n::format::format_iso_date(created)
+        )),
+        (created, updated) => Some(rox_i18n::t!(
+            "settings-workspace-card-created-updated",
+            created = rox_i18n::format::format_iso_date(created),
+            updated = rox_i18n::format::format_iso_date(updated)
+        )),
+    }
+}
+
+/// The label is as tall as a one-line field and the row aligns to its top, so it sits beside the
+/// first line of a field that grows.
+fn card_field_row(label: SharedString, input: &Entity<InputState>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(tokens::SPACE_MD)
+        .child(
+            div()
+                .w(CARD_LABEL_WIDTH)
+                .h_6()
+                .flex_none()
+                .flex()
+                .items_center()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(Input::new(input).small()))
+}
+
 fn card_readout_line(label: impl Into<SharedString>, value: String) -> Div {
     div()
         .flex()
@@ -1637,6 +1739,13 @@ mod tests {
         };
         assert_eq!(enter_on(&signals(), false), Enter::Confirm);
         assert_eq!(enter_on(&signals(), true), Enter::Pass);
+    }
+
+    #[test]
+    fn a_card_opened_to_read_closes_on_enter_and_writes_nothing() {
+        let shown = Pending::ShowPlugin(Box::new(crate::enable_card::tests::plugin_card()));
+        assert_eq!(enter_on(&shown, false), Enter::Cancel);
+        assert!(!shown.destructive());
     }
 
     fn taken(theme: Option<Theme>) -> (Preview, Vec<u8>) {

@@ -17,6 +17,7 @@ use rox_core::settings::{
 };
 use rox_library::cue::{Origin, Span, TrackKey};
 use rox_library::embeddings;
+use rox_library::listen_time::Context as ListenContext;
 use rox_library::locator::Locator;
 use rox_library::song;
 use rox_library::store;
@@ -43,6 +44,7 @@ use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
+use crate::queue_context::QueueContext;
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::resume::{self, Resume};
 use crate::session_restore::{self, Answer, Landing, PendingRestore, Press, Restored};
@@ -856,7 +858,8 @@ impl OutputStatus {
     }
 }
 
-pub type QueueStatePersist = (Vec<(TrackKey, bool)>, usize, f64);
+/// Each entry's key, whether it was queued by hand, and what it was queued from.
+pub type QueueStatePersist = (Vec<(TrackKey, bool, ListenContext)>, usize, f64);
 
 /// A local track that wouldn't play, for the UI to toast.
 pub struct PlayFailed(pub Failure);
@@ -896,6 +899,7 @@ pub struct Player {
     refused_rates: Vec<u32>,
     scope: continuation::Scope,
     pool_ids: Vec<Option<i64>>,
+    pool_context: QueueContext,
     heard: VecDeque<i64>,
     /// The pump ticks every 16 ms and a provider takes tens of ms, so without
     /// this one dry-out fires dozens.
@@ -961,6 +965,7 @@ impl Player {
             refused_rates: Vec::new(),
             scope: continuation::Scope::default(),
             pool_ids: Vec::new(),
+            pool_context: QueueContext::default(),
             heard: VecDeque::new(),
             continuing: false,
             continued_rev: None,
@@ -1196,7 +1201,8 @@ impl Player {
     }
 
     fn start_restored(&mut self, restored: Restored, cx: &mut Context<Self>) {
-        let (queue, cursor, position_secs, explicit, station, prefetched) = match restored {
+        let (queue, cursor, position_secs, explicit, station, prefetched, contexts) = match restored
+        {
             Restored::Queue {
                 keys,
                 explicit,
@@ -1204,7 +1210,16 @@ impl Player {
                 position_secs,
                 station,
                 prefetched,
-            } => (keys, cursor, position_secs, explicit, station, prefetched),
+                contexts,
+            } => (
+                keys,
+                cursor,
+                position_secs,
+                explicit,
+                station,
+                prefetched,
+                contexts,
+            ),
 
             Restored::Track {
                 key,
@@ -1217,6 +1232,7 @@ impl Player {
                 Vec::new(),
                 String::new(),
                 prefetched,
+                Vec::new(),
             ),
 
             Restored::Gone | Restored::Unavailable => return,
@@ -1231,6 +1247,7 @@ impl Player {
             Some(prefetched),
             cx,
         );
+        self.tag_head(contexts);
         self.queue_undo.borrow_mut().clear();
 
         if !station.is_empty() {
@@ -1400,7 +1417,7 @@ impl Player {
         let entries = snap
             .entries
             .iter()
-            .map(|e| (self.key_for(e), e.explicit))
+            .map(|e| (self.key_for(e), e.explicit, self.entry_context(e.idx)))
             .collect();
         Some((entries, cursor, position_secs))
     }
@@ -1603,6 +1620,7 @@ impl Player {
             None => meta.groups,
         };
         self.pool_ids.extend(meta.ids);
+        self.pool_context.grow(self.pool_ids.len());
         let locators = self.locators_for(&keys);
         let Some(session) = self.session.as_mut() else {
             return Vec::new();
@@ -1966,6 +1984,7 @@ impl Player {
 
         remember_held(&mut self.heard, self.pool_ids.iter().flatten().copied());
         self.pool_ids = Vec::new();
+        self.pool_context = QueueContext::default();
         self.scope = continuation::Scope::default();
         self.unknown_source = None;
         self.placeholders.reset();
@@ -2237,6 +2256,7 @@ impl Player {
             then,
             added,
             prefetched,
+            contexts,
             ..
         } = pending;
 
@@ -2255,6 +2275,7 @@ impl Player {
             (locators[start].clone(), offset + secs.max(0.0))
         });
         self.pool_ids = meta.ids;
+        self.pool_context.open(queue.len(), contexts);
 
         let shuffle = match (preserve_order, self.settings.session.shuffle) {
             (true, _) => None,
@@ -2707,6 +2728,36 @@ impl Player {
         self.unknown_source = source;
     }
 
+    /// Files the entries the latest play opened with under `context`. Called after the play,
+    /// never before, the way `set_scope` is: starting a session clears every entry's context.
+    pub fn set_context(&mut self, context: ListenContext) {
+        let opened = match (&self.session, &self.pending) {
+            (None, Some(pending)) => pending.queue.len(),
+
+            _ => self.pool_context.head(),
+        };
+
+        self.tag_head(vec![context; opened]);
+    }
+
+    /// Tags the entries the session opened with, one context each by pool index, whether the
+    /// open has landed or is still on its way.
+    fn tag_head(&mut self, contexts: Vec<ListenContext>) {
+        if self.session.is_none() {
+            if let Some(pending) = self.pending.as_mut() {
+                pending.contexts = contexts;
+            }
+            return;
+        }
+
+        self.pool_context.tag_head(contexts);
+    }
+
+    /// What the entry at pool index `idx` was queued from.
+    pub fn entry_context(&self, idx: usize) -> ListenContext {
+        self.pool_context.of(idx)
+    }
+
     pub fn station(&self) -> Option<String> {
         match &self.scope {
             continuation::Scope::Provided(provided) => provided.saved(),
@@ -2819,7 +2870,14 @@ impl Player {
         let Some((entries, cursor, position_secs)) = self.queue_state() else {
             return false;
         };
-        let (keys, explicit): (Vec<TrackKey>, Vec<bool>) = entries.into_iter().unzip();
+        let mut keys = Vec::with_capacity(entries.len());
+        let mut explicit = Vec::with_capacity(entries.len());
+        let mut contexts = Vec::with_capacity(entries.len());
+        for (key, by_hand, context) in entries {
+            keys.push(key);
+            explicit.push(by_hand);
+            contexts.push(context);
+        }
         let renumbered: Vec<EntryRef> = session
             .shared
             .queue_snapshot()
@@ -2835,6 +2893,7 @@ impl Player {
         self.scope = scope;
         self.unknown_source = unknown_source;
         self.placeholders.adopting = adopting;
+        self.tag_head(contexts);
 
         let remap = renumbered
             .into_iter()

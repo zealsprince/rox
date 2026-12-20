@@ -654,15 +654,22 @@ impl Workspace {
             |(entries, cursor, position_secs)| {
                 let mut tracks = Vec::with_capacity(entries.len());
                 let mut new_cursor = 0;
-                for (i, (key, explicit)) in entries.iter().enumerate() {
+                for (i, (key, explicit, heard)) in entries.iter().enumerate() {
                     if let Some(id) = library.id_for_key(key) {
                         if i <= cursor {
                             new_cursor = tracks.len();
                         }
+                        let (kind, from_id, name) = heard.columns();
+                        let from = (!kind.is_empty()).then(|| QueuedFrom {
+                            kind: kind.to_string(),
+                            id: from_id,
+                            name: name.to_string(),
+                        });
                         tracks.push(QueuedTrack {
                             id,
                             sub: key.sub,
                             explicit: *explicit,
+                            from,
                         });
                     }
                 }

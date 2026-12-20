@@ -18,6 +18,7 @@ use rox_core::fmt::fmt_track_no;
 use rox_core::settings::SyncedCollection;
 use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use rox_library::cue::{TrackKey, source_id};
+use rox_library::listen_time::Context as ListenContext;
 use rox_library::members::{self, PluginTrack};
 use rox_library::order::Kind;
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
@@ -408,6 +409,20 @@ struct Place {
     query: Option<String>,
     view: Option<String>,
     library: bool,
+}
+
+/// A playlist's listing played as a whole or from one of its tracks files under the playlist.
+/// A search inside it, or any other node, files under nothing.
+fn heard_from(source: &str, place: &Place) -> ListenContext {
+    match place.node() {
+        Some(crumb) if crumb.kind == Some(NodeKind::Playlist) => ListenContext::SourcePlaylist {
+            source: source.to_string(),
+            remote: crumb.id.clone(),
+            name: crumb.title.clone(),
+        },
+
+        _ => ListenContext::None,
+    }
 }
 
 impl Place {
@@ -1850,6 +1865,7 @@ impl SourceBrowserPanel {
 
         let player = self.state.player.clone();
         let source = self.source().to_string();
+        let heard = heard_from(&source, &self.played_from.as_ref().expect("just set").place);
         let busy = tracks.get(start).map(|track| track.key.clone());
         self.with_picked(
             tracks,
@@ -1858,10 +1874,11 @@ impl SourceBrowserPanel {
                 let follow = plugins::follow_on(&source, cx);
                 player.update(cx, |player, cx| {
                     player.play_at(keys, start, cx);
-                    // After the play: starting a session clears the scope.
+                    // After the play: starting a session clears the scope and the context.
                     if let Some(scope) = follow {
                         player.set_scope(scope);
                     }
+                    player.set_context(heard);
                 })
             },
             cx,

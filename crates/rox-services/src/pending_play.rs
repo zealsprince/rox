@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Task;
 use rox_library::cue::TrackKey;
+use rox_library::listen_time::Context as ListenContext;
 
 use crate::player::Prefetched;
 use crate::queue_undo::Op;
@@ -45,6 +46,9 @@ pub(crate) struct PendingPlay {
     pub(crate) asked: Instant,
     /// What a restore read ahead for the queue, so the open doesn't read it on the UI thread.
     pub(crate) prefetched: Option<Prefetched>,
+    /// What each entry of `queue` was queued from. Shorter than the queue leaves the rest
+    /// untagged, `added` included.
+    pub(crate) contexts: Vec<ListenContext>,
 }
 
 /// How long after its ask a parked play may still start when its open finally answers. Past it,
@@ -98,6 +102,7 @@ impl PendingPlay {
             limit: None,
             asked: Instant::now(),
             prefetched: None,
+            contexts: Vec::new(),
         }
     }
 
@@ -164,13 +169,18 @@ impl PendingPlay {
     }
 
     /// What persistence saves for it: the queue with the adds, its cursor and position.
-    pub(crate) fn persisted(&self) -> (Vec<(TrackKey, bool)>, usize, f64) {
-        let queued = self
-            .queue
+    pub(crate) fn persisted(&self) -> crate::player::QueueStatePersist {
+        let queued = self.queue.iter().enumerate().map(|(i, key)| {
+            (
+                key.clone(),
+                self.explicit.get(i).copied().unwrap_or(false),
+                self.contexts.get(i).cloned().unwrap_or_default(),
+            )
+        });
+        let added = self
+            .added
             .iter()
-            .enumerate()
-            .map(|(i, key)| (key.clone(), self.explicit.get(i).copied().unwrap_or(false)));
-        let added = self.added.iter().map(|key| (key.clone(), true));
+            .map(|key| (key.clone(), true, ListenContext::None));
         let entries = queued.chain(added).collect();
 
         (entries, self.start, self.paused_at.get().unwrap_or(0.0))
@@ -306,7 +316,7 @@ mod tests {
 
         let (entries, cursor, at) = pending.persisted();
         assert_eq!(entries.len(), 4);
-        assert_eq!(entries[3], (key("d"), true));
+        assert_eq!(entries[3], (key("d"), true, ListenContext::None));
         assert_eq!((cursor, at), (1, 0.0));
 
         pending.fold_added();
@@ -314,5 +324,30 @@ mod tests {
         assert_eq!(pending.queue.len(), 4);
         assert_eq!(pending.explicit, vec![false, false, false, true]);
         assert_eq!(pending.persisted().0, entries);
+    }
+
+    #[test]
+    fn a_pending_play_tags_only_the_queue_it_opened_with() {
+        let mix = ListenContext::Playlist {
+            id: 7,
+            name: "Mix".into(),
+        };
+        let mut pending = play(None);
+        pending.contexts = vec![mix.clone(); pending.queue.len()];
+        pending.added.push(key("d"));
+
+        let tags = |pending: &PendingPlay| -> Vec<ListenContext> {
+            pending
+                .persisted()
+                .0
+                .into_iter()
+                .map(|(_, _, context)| context)
+                .collect()
+        };
+        let opened_with = [mix.clone(), mix.clone(), mix.clone(), ListenContext::None];
+        assert_eq!(tags(&pending), opened_with);
+
+        pending.fold_added();
+        assert_eq!(tags(&pending), opened_with, "a fold keeps the add untagged");
     }
 }

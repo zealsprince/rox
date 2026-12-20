@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{Context, Entity, EventEmitter, SharedString, Subscription};
 
 use rox_library::cue::{Origin, PLUGIN_PREFIX, TrackKey};
+use rox_library::listen_time::Context as ListenContext;
 use rox_library::store::TrackMeta;
 use rox_playback::IcyTitle;
 
@@ -175,6 +176,19 @@ pub struct Listened {
     pub duration_secs: Option<f64>,
 }
 
+/// Time played of one watch inside one hour, filed when the hour ends and when the watch does.
+pub struct TimeSpent {
+    pub key: TrackKey,
+    pub track_id: Option<i64>,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genre: String,
+    pub hour: i64,
+    pub ms: u64,
+    pub context: ListenContext,
+}
+
 pub struct Crossed {
     pub key: TrackKey,
     pub title: String,
@@ -218,6 +232,56 @@ fn listened_event(watch: &Watch) -> Listened {
         started: watch.started,
         duration_secs: watch.duration,
     }
+}
+
+/// A station's time is its own whether or not a song is on, so an untitled stretch files the
+/// station's name as the album and no song, the way a titled one does.
+fn spent_event(watch: &Watch, ms: u64) -> TimeSpent {
+    let untitled = watch.key.origin() == Origin::Radio && watch.live_title.is_none();
+    let (title, artist, album) = if untitled {
+        (String::new(), String::new(), watch.tag(|m| &m.title))
+    } else {
+        (
+            watch.tag(|m| &m.title),
+            watch.tag(|m| &m.artist),
+            watch.tag(|m| &m.album),
+        )
+    };
+
+    TimeSpent {
+        key: watch.key.clone(),
+        track_id: watch.id,
+        title,
+        artist,
+        album,
+        genre: watch.tag(|m| &m.genre),
+        hour: watch.hour,
+        ms,
+        context: watch.context.clone(),
+    }
+}
+
+/// What the watch holds for its hour, emptied so it's filed once.
+fn take_spent(watch: &mut Watch) -> Option<TimeSpent> {
+    let ms = (watch.unfiled * 1000.0).round() as u64;
+    watch.unfiled = 0.0;
+
+    (ms > 0).then(|| spent_event(watch, ms))
+}
+
+/// Counts `delta` toward the hour `now` falls in. When that's a later hour than the watch's,
+/// what it held for the hour that ended comes back to be filed.
+fn accrue(watch: &mut Watch, delta: f64, now: i64) -> Option<TimeSpent> {
+    let hour = rox_library::listen_time::hour_of(now);
+    let ended = if hour == watch.hour {
+        None
+    } else {
+        take_spent(watch)
+    };
+
+    watch.hour = hour;
+    watch.unfiled += delta;
+    ended
 }
 
 fn crossed_event(watch: &Watch) -> Crossed {
@@ -294,6 +358,11 @@ struct Watch {
     duration: Option<f64>,
     started: u64,
     played: f64,
+    /// Played seconds not yet filed as time, all inside `hour`.
+    unfiled: f64,
+    hour: i64,
+    /// What the playing entry was queued from, fixed when the watch begins.
+    context: ListenContext,
     last_pos: f64,
     now_playing_sent: bool,
     may_scrobble: bool,
@@ -405,6 +474,7 @@ pub fn pro_refused_note() -> Option<SharedString> {
 impl EventEmitter<Listened> for Scrobbler {}
 impl EventEmitter<Started> for Scrobbler {}
 impl EventEmitter<Crossed> for Scrobbler {}
+impl EventEmitter<TimeSpent> for Scrobbler {}
 
 impl Scrobbler {
     pub fn new(
@@ -803,10 +873,12 @@ impl Scrobbler {
     fn tick(&mut self, player: &Entity<Player>, cx: &mut Context<Self>) {
         let player = player.read(cx);
         let Some(now) = player.now_playing() else {
+            self.end_watch(cx);
             self.watch = None;
             return;
         };
         let playing = player.is_playing();
+        let context = player.entry_context(now.audible_idx);
 
         let changed = self
             .watch
@@ -819,6 +891,7 @@ impl Scrobbler {
                 now.duration_secs,
                 now.position_secs,
                 None,
+                context.clone(),
                 cx,
             );
         } else {
@@ -829,12 +902,17 @@ impl Scrobbler {
             let delta = now.position_secs - watch.last_pos;
             if counts_as_listening(playing, delta) {
                 watch.played += delta;
+
+                if let Some(spent) = accrue(watch, delta, unix_now() as i64) {
+                    cx.emit(spent);
+                }
             } else if watch.listened && back_to_the_top(delta, now.position_secs, watch.duration) {
                 self.begin_watch(
                     now.key.clone(),
                     now.duration_secs,
                     now.position_secs,
                     None,
+                    context.clone(),
                     cx,
                 );
                 return;
@@ -924,8 +1002,11 @@ impl Scrobbler {
         duration: Option<f64>,
         position: f64,
         live: Option<&IcyTitle>,
+        context: ListenContext,
         cx: &mut Context<Self>,
     ) {
+        self.end_watch(cx);
+
         let refiled = live.is_some_and(|title| already_filed(&self.filed, &key, title));
         let resolved = self.library.read(cx).resolve_key(&key);
         let (id, meta) = match resolved {
@@ -953,6 +1034,9 @@ impl Scrobbler {
             duration,
             started: 0,
             played: 0.0,
+            unfiled: 0.0,
+            hour: 0,
+            context,
             last_pos: position,
             now_playing_sent: false,
             may_scrobble,
@@ -964,6 +1048,18 @@ impl Scrobbler {
         });
     }
 
+    fn end_watch(&mut self, cx: &mut Context<Self>) {
+        if let Some(spent) = self.watch.as_mut().and_then(take_spent) {
+            cx.emit(spent);
+        }
+    }
+
+    /// The open watch's unfiled time, for a quit to write itself: an event emitted this late
+    /// lands after the app has stopped running the writes it would start.
+    pub fn take_unfiled(&mut self) -> Option<TimeSpent> {
+        self.watch.as_mut().and_then(take_spent)
+    }
+
     fn on_turnover(&mut self, key: &TrackKey, title: &IcyTitle, cx: &mut Context<Self>) {
         let Some(watch) = self.watch.as_ref() else {
             return;
@@ -972,9 +1068,10 @@ impl Scrobbler {
             return;
         }
 
-        let position = watch.last_pos;
+        // The same entry plays on, so the song keeps the entry's context.
+        let (position, context) = (watch.last_pos, watch.context.clone());
         self.close_stream_watch(cx);
-        self.begin_watch(key.clone(), None, position, Some(title), cx);
+        self.begin_watch(key.clone(), None, position, Some(title), context, cx);
     }
 
     fn close_stream_watch(&mut self, cx: &mut Context<Self>) {
@@ -1173,6 +1270,9 @@ mod tests {
             duration: Some(duration),
             started: 0,
             played,
+            unfiled: 0.0,
+            hour: 0,
+            context: ListenContext::None,
             last_pos: pos,
             now_playing_sent: false,
             may_scrobble: true,
@@ -1453,5 +1553,76 @@ mod tests {
         let crossed = crossed_event(&watch);
         assert_eq!(crossed.title, "So What");
         assert_eq!(crossed.artist, "Miles Davis");
+    }
+
+    const HOUR: i64 = 1_765_000_800;
+
+    #[test]
+    fn a_watch_across_an_hour_files_the_hour_that_ended_and_carries_on() {
+        let mut watch = watch(600.0, 0.0, 0.0);
+
+        assert!(accrue(&mut watch, 0.5, HOUR + 3_598).is_none());
+        assert!(accrue(&mut watch, 1.0, HOUR + 3_599).is_none());
+
+        let ended = accrue(&mut watch, 1.0, HOUR + 3_600).expect("the hour ended");
+        assert_eq!((ended.hour, ended.ms), (HOUR, 1_500));
+
+        assert!(accrue(&mut watch, 0.25, HOUR + 3_601).is_none());
+        let rest = take_spent(&mut watch).expect("the watch still holds time");
+        assert_eq!((rest.hour, rest.ms), (HOUR + 3_600, 1_250));
+        assert!(take_spent(&mut watch).is_none(), "filed once");
+    }
+
+    #[test]
+    fn a_play_short_of_a_listen_still_files_its_time() {
+        let mut watch = watch(300.0, 0.0, 0.0);
+        for second in 0..20 {
+            watch.played += 1.0;
+            assert!(accrue(&mut watch, 1.0, HOUR + second).is_none());
+        }
+
+        assert!(!Scrobbler::qualifies_listen(&watch));
+        let spent = take_spent(&mut watch).expect("time without a listen");
+        assert_eq!((spent.hour, spent.ms), (HOUR, 20_000));
+    }
+
+    #[test]
+    fn a_station_files_its_time_with_or_without_a_song() {
+        let station = TrackKey {
+            source: rox_library::cue::source_id(rox_library::stations::SOURCE),
+            path: "https://host/jazz".into(),
+            sub: 0,
+        };
+        let mut untitled = stream_watch(0.0);
+        untitled.key = station.clone();
+        untitled.id = Some(42);
+        untitled.meta = Some(station_row("Jazz Forever"));
+        accrue(&mut untitled, 1.0, HOUR);
+
+        let spent = take_spent(&mut untitled).expect("no titles, still time");
+        assert_eq!(spent.track_id, Some(42));
+        assert_eq!(
+            spent.album, "Jazz Forever",
+            "the station stands as the album"
+        );
+        assert_eq!((spent.title.as_str(), spent.artist.as_str()), ("", ""));
+        assert_eq!(spent.ms, 1_000);
+
+        let song = IcyTitle {
+            artist: "Miles Davis".into(),
+            title: "So What".into(),
+        };
+        let mut titled = stream_watch(0.0);
+        titled.key = station;
+        titled.id = Some(42);
+        titled.meta = Some(live_tags(Some(station_row("Jazz Forever")), &song));
+        titled.live_title = Some(song);
+        accrue(&mut titled, 1.0, HOUR);
+
+        let spent = take_spent(&mut titled).expect("a song's time");
+        assert_eq!(spent.track_id, Some(42), "still the station's row");
+        assert_eq!(spent.album, "Jazz Forever");
+        assert_eq!(spent.title, "So What");
+        assert_eq!(spent.artist, "Miles Davis");
     }
 }

@@ -28,6 +28,7 @@ pub mod plugin_plays;
 pub mod plugin_ratings;
 pub mod plugins;
 pub mod portraits;
+mod queue_context;
 pub mod queue_undo;
 pub mod radio;
 pub mod radio_art;

@@ -30,25 +30,40 @@ pub const ORIGIN_ESTIMATE: &str = "estimate";
 
 const KEY: &str = "CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END";
 
-const DANGLING: &str = "NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = listens.track_id)";
+fn dangling(table: &str) -> String {
+    format!("NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = {table}.track_id)")
+}
 
+/// Relinks listens, and the time listened beside them, onto the tracks they were taken on.
+/// Returns what the listens relinked, None when none dangled.
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
+    let relinked = relink(conn, "listens")?;
+    crate::listen_time::reattach(conn)?;
+
+    Ok(relinked)
+}
+
+/// For any table holding a listen's `track_id`, `source`, `path` and tag snapshot.
+pub(crate) fn relink(conn: &Connection, table: &str) -> rusqlite::Result<Option<usize>> {
     use crate::store::update_if_any;
+
+    let joined = format!("{table}, tracks t");
+    let dangling = dangling(table);
 
     update_if_any(
         conn,
-        "listens, tracks t",
-        &format!("UPDATE listens SET source = t.source, path = {KEY} FROM tracks t"),
+        &joined,
+        &format!("UPDATE {table} SET source = t.source, path = {KEY} FROM tracks t"),
         &format!(
-            "t.id = listens.track_id
-               AND (listens.source <> t.source OR listens.path <> {KEY})"
+            "t.id = {table}.track_id
+               AND ({table}.source <> t.source OR {table}.path <> {KEY})"
         ),
     )?;
 
-    if !has_dangling(conn)? {
+    if !has_dangling(conn, table)? {
         return Ok(None);
     }
-    let relink = "UPDATE listens SET track_id = t.id FROM tracks t";
+    let relink = format!("UPDATE {table} SET track_id = t.id FROM tracks t");
 
     // A plugin key can read like a path on disk, so a listen only relinks within its own source.
     // The key is an expression on tracks, so matching on it alone scans every local track for
@@ -56,52 +71,57 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     // equality the (source, path, sub) index can take, a bare path or the path before "#sub",
     // and between them they cover every match.
     let by_key = format!(
-        "listens.path <> '' AND listens.source = 'local'
-           AND t.source = 'local' AND {KEY} = listens.path AND {DANGLING}"
+        "{table}.path <> '' AND {table}.source = 'local'
+           AND t.source = 'local' AND {KEY} = {table}.path AND {dangling}"
     );
-    let stem = "rtrim(listens.path, '0123456789')";
+    let stem = format!("rtrim({table}.path, '0123456789')");
     let by_path = update_if_any(
         conn,
-        "listens, tracks t",
-        relink,
-        &format!("{by_key} AND t.path = listens.path"),
+        &joined,
+        &relink,
+        &format!("{by_key} AND t.path = {table}.path"),
     )? + update_if_any(
         conn,
-        "listens, tracks t",
-        relink,
+        &joined,
+        &relink,
         &format!("{by_key} AND t.path = substr({stem}, 1, length({stem}) - 1)"),
     )?;
     let by_source = update_if_any(
         conn,
-        "listens, tracks t",
-        relink,
+        &joined,
+        &relink,
         &format!(
-            "listens.path <> '' AND listens.source <> 'local'
-               AND t.source = listens.source AND t.path = listens.path AND {DANGLING}"
+            "{table}.path <> '' AND {table}.source <> 'local'
+               AND t.source = {table}.source AND t.path = {table}.path AND {dangling}"
         ),
     )?;
 
     let by_tags = update_if_any(
         conn,
-        "listens",
-        "UPDATE listens SET (track_id, path, source) = (
-             SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
-               AND t.title = listens.title AND t.artist = listens.artist
-               AND t.album = listens.album)",
+        table,
         &format!(
-            "{DANGLING}
-               AND NOT (listens.title = '' AND listens.artist = '' AND listens.album = '')
+            "UPDATE {table} SET (track_id, path, source) = (
+             SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
+               AND t.title = {table}.title AND t.artist = {table}.artist
+               AND t.album = {table}.album)"
+        ),
+        &format!(
+            "{dangling}
+               AND NOT ({table}.title = '' AND {table}.artist = '' AND {table}.album = '')
                AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
-                    AND c.title = listens.title AND c.artist = listens.artist
-                    AND c.album = listens.album) = 1"
+                    AND c.title = {table}.title AND c.artist = {table}.artist
+                    AND c.album = {table}.album) = 1"
         ),
     )?;
     Ok(Some(by_path + by_source + by_tags))
 }
 
-fn has_dangling(conn: &Connection) -> rusqlite::Result<bool> {
+fn has_dangling(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        &format!("SELECT EXISTS (SELECT 1 FROM listens WHERE {DANGLING})"),
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} WHERE {})",
+            dangling(table)
+        ),
         [],
         |row| row.get::<_, i64>(0),
     )
@@ -967,19 +987,28 @@ pub enum Clear {
 pub struct Tally {
     pub total: u64,
     pub imported: u64,
+    /// Milliseconds of measured time, which can be held with no listen at all.
+    pub measured_ms: u64,
+}
+
+impl Tally {
+    pub fn is_empty(&self) -> bool {
+        self.total == 0 && self.measured_ms == 0
+    }
 }
 
 pub fn tally(conn: &Connection) -> rusqlite::Result<Tally> {
-    conn.query_row(
+    let (total, imported) = conn.query_row(
         "SELECT COUNT(*), COUNT(*) FILTER (WHERE origin <> ?1) FROM listens",
         [ORIGIN_LOCAL],
-        |row| {
-            Ok(Tally {
-                total: row.get::<_, i64>(0)? as u64,
-                imported: row.get::<_, i64>(1)? as u64,
-            })
-        },
-    )
+        |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+    )?;
+
+    Ok(Tally {
+        total,
+        imported,
+        measured_ms: crate::listen_time::measured(conn)?,
+    })
 }
 
 pub fn clear(conn: &Connection, what: Clear) -> rusqlite::Result<usize> {
@@ -987,7 +1016,10 @@ pub fn clear(conn: &Connection, what: Clear) -> rusqlite::Result<usize> {
         Clear::Imported => {
             conn.execute("DELETE FROM listens WHERE origin <> ?1", [ORIGIN_LOCAL])?
         }
-        Clear::Everything => conn.execute("DELETE FROM listens", [])?,
+        Clear::Everything => {
+            crate::listen_time::clear(conn)?;
+            conn.execute("DELETE FROM listens", [])?
+        }
     };
     crate::unknown::prune(conn)?;
 

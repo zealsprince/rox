@@ -2004,15 +2004,126 @@ fn schema_35() -> serde_json::Value {
     schema
 }
 
+/// The schema at 36: 35 plus the time listened by the hour, and the stamp of when it began.
+fn schema_36() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_35();
+    schema["user_version"] = 36.into();
+
+    let hourly = "CREATE TABLE listen_time_hourly (
+            id           INTEGER PRIMARY KEY,
+            hour         INTEGER NOT NULL,
+            track_id     INTEGER NOT NULL,
+            source       TEXT NOT NULL,
+            path         TEXT NOT NULL,
+            title        TEXT NOT NULL,
+            artist       TEXT NOT NULL,
+            album        TEXT NOT NULL,
+            genre        TEXT NOT NULL,
+            context      TEXT NOT NULL DEFAULT '',
+            context_id   TEXT NOT NULL DEFAULT '',
+            context_name TEXT NOT NULL DEFAULT '',
+            ms           INTEGER NOT NULL
+        )";
+    let by_hour = "CREATE INDEX listen_time_hourly_hour ON listen_time_hourly (hour, track_id)";
+    let since = "CREATE TABLE listen_time_since (began INTEGER NOT NULL)";
+    let master = schema["master"].as_array_mut().unwrap();
+    master.push(json!([
+        "table",
+        "listen_time_hourly",
+        "listen_time_hourly",
+        hourly
+    ]));
+    master.push(json!([
+        "index",
+        "listen_time_hourly_hour",
+        "listen_time_hourly",
+        by_hour
+    ]));
+    master.push(json!([
+        "table",
+        "listen_time_since",
+        "listen_time_since",
+        since
+    ]));
+
+    schema["tables"]["listen_time_hourly"] = json!([
+        [0, "id", "INTEGER", 0, null, 1, 0],
+        [1, "hour", "INTEGER", 1, null, 0, 0],
+        [2, "track_id", "INTEGER", 1, null, 0, 0],
+        [3, "source", "TEXT", 1, null, 0, 0],
+        [4, "path", "TEXT", 1, null, 0, 0],
+        [5, "title", "TEXT", 1, null, 0, 0],
+        [6, "artist", "TEXT", 1, null, 0, 0],
+        [7, "album", "TEXT", 1, null, 0, 0],
+        [8, "genre", "TEXT", 1, null, 0, 0],
+        [9, "context", "TEXT", 1, "''", 0, 0],
+        [10, "context_id", "TEXT", 1, "''", 0, 0],
+        [11, "context_name", "TEXT", 1, "''", 0, 0],
+        [12, "ms", "INTEGER", 1, null, 0, 0],
+    ]);
+    schema["tables"]["listen_time_since"] = json!([[0, "began", "INTEGER", 1, null, 0, 0]]);
+    schema["foreign_keys"]["listen_time_hourly"] = json!([]);
+    schema["foreign_keys"]["listen_time_since"] = json!([]);
+
+    schema["indexes"]["listen_time_hourly_hour"] = json!([
+        [0, 1, "hour", 0, "BINARY", 1],
+        [1, 2, "track_id", 0, "BINARY", 1],
+        [2, -1, null, 0, "BINARY", 0],
+    ]);
+    schema
+}
+
 #[test]
-fn a_fresh_library_ends_at_35_with_every_step_run() {
+fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..5]).unwrap();
+    conn.execute(
+        "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path, origin)
+         VALUES (1, 100, 'A', 'B', 'C', '', '/m/a.flac', ''),
+                (2, 200, 'D', 'E', 'F', '', '', 'lastfm')",
+        [],
+    )
+    .unwrap();
+
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let before = now();
+    init_schema(&conn).unwrap();
+    let after = now();
+
+    assert_eq!(schema_of(&conn), schema_36());
+    let began = crate::listen_time::began(&conn).unwrap();
+    assert!(
+        (before..=after).contains(&began),
+        "{began} not in {before}..={after}"
+    );
+
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM listen_time_hourly", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "unmeasured history is derived, never copied in");
+    let listens: i64 = conn
+        .query_row("SELECT COUNT(*) FROM listens", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(listens, 2);
+}
+
+#[test]
+fn a_fresh_library_ends_at_36_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 35);
+    assert_eq!(latest_version(), 36);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_35());
+    assert_eq!(schema_of(&conn), schema_36());
 }
 
 #[test]
@@ -2083,7 +2194,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_35());
+    assert_eq!(schema_of(&conn), schema_36());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2141,7 +2252,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_35());
+    assert_eq!(schema_of(&conn), schema_36());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2178,7 +2289,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_35());
+    assert_eq!(schema_of(&conn), schema_36());
 }
 
 #[test]

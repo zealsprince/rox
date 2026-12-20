@@ -2464,6 +2464,54 @@ fn a_broken_queue_costs_only_the_queue() {
 }
 
 #[test]
+fn a_saved_entry_keeps_what_it_was_queued_from_and_an_old_file_reads_without_it() {
+    let from = QueuedFrom {
+        kind: "playlist".into(),
+        id: "7".into(),
+        name: "Mix".into(),
+    };
+    let queue = QueueState {
+        entries: vec![
+            QueuedTrack {
+                id: 1,
+                sub: 0,
+                explicit: false,
+                from: Some(from.clone()),
+            },
+            QueuedTrack {
+                id: 2,
+                sub: 0,
+                explicit: true,
+                from: None,
+            },
+        ],
+        ..QueueState::default()
+    };
+
+    let text = serde_json::to_value(&queue).unwrap();
+    assert!(
+        text["entries"][1].get("from").is_none(),
+        "an untagged entry writes what an older rox wrote"
+    );
+    let back: QueueState = serde_json::from_value(text).unwrap();
+    assert_eq!(back.entries[0].from, Some(from));
+    assert_eq!(back.entries[1].from, None);
+
+    let old = serde_json::json!({ "entries": [{ "id": 3, "explicit": false }] });
+    let old: QueueState = serde_json::from_value(old).unwrap();
+    assert_eq!(old.entries[0].from, None);
+
+    let damaged = serde_json::json!({ "entries": [{ "id": 4, "explicit": false, "from": 5 }] });
+    let damaged: QueueState = serde_json::from_value(damaged).unwrap();
+    assert_eq!(
+        damaged.entries.len(),
+        1,
+        "a damaged context drops, the entry stays"
+    );
+    assert_eq!(damaged.entries[0].from, None);
+}
+
+#[test]
 fn a_saved_queue_round_trips_its_subs() {
     let state = SessionState {
         last_track: Some(LastTrack {
@@ -2477,16 +2525,19 @@ fn a_saved_queue_round_trips_its_subs() {
                     id: 7,
                     sub: 3,
                     explicit: false,
+                    from: None,
                 },
                 QueuedTrack {
                     id: 8,
                     sub: 4,
                     explicit: true,
+                    from: None,
                 },
                 QueuedTrack {
                     id: 9,
                     sub: 0,
                     explicit: false,
+                    from: None,
                 },
             ],
             cursor: 1,

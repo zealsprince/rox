@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rox_core::settings::{LastTrack, QueueState, SessionState};
 use rox_library::cue::TrackKey;
+use rox_library::listen_time::Context as ListenContext;
 use rox_library::{store, unknown};
 
 use crate::player::Prefetched;
@@ -38,6 +39,8 @@ pub enum Restored {
         position_secs: f64,
         station: String,
         prefetched: Prefetched,
+        /// What each entry was queued from, by the entry.
+        contexts: Vec<ListenContext>,
     },
     Track {
         key: TrackKey,
@@ -97,6 +100,7 @@ fn read(db_path: &Path, saved: &Saved) -> rox_library::rusqlite::Result<Restored
     if let Some(queue) = &saved.queue {
         let mut keys = Vec::with_capacity(queue.entries.len());
         let mut explicit = Vec::with_capacity(queue.entries.len());
+        let mut contexts = Vec::with_capacity(queue.entries.len());
         let mut cursor = 0;
         for (i, entry) in queue.entries.iter().enumerate() {
             let Some(key) = key(entry.id, entry.sub) else {
@@ -107,6 +111,9 @@ fn read(db_path: &Path, saved: &Saved) -> rox_library::rusqlite::Result<Restored
             }
             keys.push(key);
             explicit.push(entry.explicit);
+            contexts.push(entry.from.as_ref().map_or(ListenContext::None, |from| {
+                ListenContext::from_columns(&from.kind, &from.id, &from.name)
+            }));
         }
 
         if !keys.is_empty() {
@@ -118,6 +125,7 @@ fn read(db_path: &Path, saved: &Saved) -> rox_library::rusqlite::Result<Restored
                 position_secs: queue.position_secs,
                 station: queue.station.clone(),
                 prefetched,
+                contexts,
             });
         }
     }
@@ -365,6 +373,7 @@ mod tests {
             id,
             sub: 0,
             explicit: id % 2 == 0,
+            from: None,
         }
     }
 
@@ -403,6 +412,41 @@ mod tests {
         assert_eq!(explicit, vec![a % 2 == 0, b % 2 == 0, a % 2 == 0]);
         assert_eq!(cursor, 2);
         assert_eq!(position_secs, 12.5);
+    }
+
+    #[test]
+    fn a_restored_queue_brings_back_what_each_entry_was_queued_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, ids) = library(tmp.path());
+        let (a, b) = (ids[0], ids[1]);
+
+        let mut saved = queue(&[a, 999, b], 0).unwrap();
+        let mix = ListenContext::Playlist {
+            id: 7,
+            name: "Mix".into(),
+        };
+        let (kind, id, name) = mix.columns();
+        let from = rox_core::settings::QueuedFrom {
+            kind: kind.into(),
+            id,
+            name: name.into(),
+        };
+        saved.entries[0].from = Some(from.clone());
+        saved.entries[1].from = Some(from);
+
+        let saved = Saved {
+            queue: Some(saved),
+            track: None,
+        };
+        let Restored::Queue { contexts, .. } = resolve(&db, &saved) else {
+            panic!("the queue should come back");
+        };
+
+        assert_eq!(
+            contexts,
+            vec![mix, ListenContext::None],
+            "the gone entry takes its tag"
+        );
     }
 
     #[test]

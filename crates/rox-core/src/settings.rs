@@ -1499,12 +1499,29 @@ pub struct QueueState {
     pub station: String,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct QueuedTrack {
     pub id: i64,
     #[serde(default)]
     pub sub: u16,
     pub explicit: bool,
+    /// The playlist the entry was queued from, absent for anything else. Absent in a file an
+    /// older rox wrote, and skipped by an older rox reading a newer file.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::option"
+    )]
+    pub from: Option<QueuedFrom>,
+}
+
+/// The listen-time context columns, as `rox_library::listen_time::Context::columns` spells them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QueuedFrom {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]

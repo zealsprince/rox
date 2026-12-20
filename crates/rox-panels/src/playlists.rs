@@ -1159,7 +1159,7 @@ impl PlaylistsPanel {
 
     fn play(&self, playlist_id: i64, start_track: Option<i64>, cx: &mut Context<Self>) {
         let ids = self.ordered_ids(playlist_id, cx);
-        let (keys, start, ids) = {
+        let (keys, start, ids, heard) = {
             let library = self.state.library.read(cx);
 
             let (ids, keys): (Vec<i64>, Vec<_>) = ids
@@ -1169,7 +1169,7 @@ impl PlaylistsPanel {
             let start = start_track
                 .and_then(|t| ids.iter().position(|&x| x == t))
                 .unwrap_or(0);
-            (keys, start, ids)
+            (keys, start, ids, library.playlist_context(playlist_id))
         };
         if keys.is_empty() {
             return;
@@ -1181,6 +1181,7 @@ impl PlaylistsPanel {
             // After the play, never before: starting a session clears the scope and the pick.
             player.set_scope(continuation::Scope::View(ids.into()));
             player.set_unknown_source(source);
+            player.set_context(heard);
         });
     }
 
@@ -1210,6 +1211,7 @@ impl PlaylistsPanel {
             ids,
             at,
             view: None,
+            heard: self.state.library.read(cx).playlist_context(t.playlist_id),
         };
 
         let (source, label) = match (unknown_play::lookup(picked), window) {

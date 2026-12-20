@@ -42,6 +42,29 @@ impl Library {
         self.mirror_state(id).map_or(0, |state| state.len)
     }
 
+    /// What a play of the playlist files its time under. A mirror goes by its service's id for
+    /// it, the id the source's browser plays it by. One the service hasn't answered for yet has
+    /// no such id and files as rox's own.
+    pub fn playlist_context(&self, id: i64) -> rox_library::listen_time::Context {
+        use rox_library::listen_time::Context;
+
+        let name = self.playlist_name(id);
+        let remote = self
+            .conn
+            .as_ref()
+            .and_then(|conn| source_playlists::remote(conn, id).ok().flatten());
+
+        match (self.playlist_source(id), remote) {
+            (Some(source), Some(remote)) => Context::SourcePlaylist {
+                source,
+                remote,
+                name,
+            },
+
+            _ => Context::Playlist { id, name },
+        }
+    }
+
     fn playlist_name(&self, id: i64) -> String {
         self.conn
             .as_ref()

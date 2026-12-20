@@ -270,7 +270,7 @@ impl SettingsWindow {
                             .child(small_button(
                                 rox_i18n::t!("settings-common-clear"),
                                 icons::TRASH,
-                                listens.total == 0,
+                                listens.is_empty(),
                                 cx.listener(|this, _, _, cx| {
                                     this.pending = Some(Pending::ClearListens);
                                     cx.notify();

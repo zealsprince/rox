@@ -7,6 +7,7 @@ use rox_design::palette::deferred;
 
 use rox_core::settings::{self, Settings};
 use rox_library::cue::TrackKey;
+use rox_library::listen_time::Context as ListenContext;
 use rox_services::{plugins, unknown, unknown_resolver};
 
 use crate::continuation::Scope;
@@ -77,6 +78,8 @@ pub(crate) struct Spot {
     pub ids: Vec<i64>,
     pub at: usize,
     pub view: Option<Vec<i64>>,
+    /// What the play files its time under, the playlist when it comes from one.
+    pub heard: ListenContext,
 }
 
 pub(crate) fn around(
@@ -150,6 +153,10 @@ pub(crate) fn found(
                 Some(source),
                 cx,
             );
+            // After the play, which clears every entry's context.
+            state
+                .player
+                .update(cx, |player, _| player.set_context(spot.heard));
 
             let adopted = unknown::adopt(state.library.clone(), unknown_id, key, cx);
             cx.spawn(async move |_| {

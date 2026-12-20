@@ -15,6 +15,7 @@ use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ago;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
+use rox_library::listen_time::Context as ListenContext;
 use rox_library::listens::{Cursor, TrackPlays};
 use rox_library::order::{Kind, Order};
 use rox_library::projection::{FilterSet, SortKey, parse_query};
@@ -1133,6 +1134,7 @@ impl HistoryPanel {
             ids: visible[window.clone()].to_vec(),
             at: pos - window.start,
             view: Some(follow_order(&visible)),
+            heard: ListenContext::None,
         })
     }
 

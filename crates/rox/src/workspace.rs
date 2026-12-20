@@ -45,8 +45,8 @@ use crate::quick_play::QuickPlay;
 use rox_core::settings::panel_presets::SaveScope;
 use rox_core::settings::{
     self, GainModeSetting, LastTrack, LayoutEdit, LayoutPlacement, LayoutSize, NamedLayout,
-    PanelPreset, PostShaderConfig, QueueState, QueuedTrack, Settings, ShuffleMode, WindowOrigin,
-    WindowState, layouts,
+    PanelPreset, PostShaderConfig, QueueState, QueuedFrom, QueuedTrack, Settings, ShuffleMode,
+    WindowOrigin, WindowState, layouts,
 };
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};

@@ -17,6 +17,7 @@ pub mod genre_suggest;
 pub mod hash;
 pub mod health;
 pub mod links;
+pub mod listen_time;
 pub mod listens;
 pub mod locator;
 pub mod lyrics;

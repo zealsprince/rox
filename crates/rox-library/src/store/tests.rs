@@ -139,6 +139,7 @@ fn row(path: &str, album_artist: &str, album: &str, size: u64) -> TrackRow {
         bpm: None,
         size,
         mtime: 0,
+        ..Default::default()
     }
 }
 
@@ -2075,6 +2076,179 @@ fn schema_36() -> serde_json::Value {
     schema
 }
 
+/// The columns step 37 adds to `tracks`, as SQLite records them: name, type, NOT NULL, default.
+const MORE_TAGS_COLUMNS: &[(&str, &str, i64, Option<&str>)] = &[
+    ("original_year", "INTEGER", 1, Some("0")),
+    ("original_month", "INTEGER", 1, Some("0")),
+    ("original_day", "INTEGER", 1, Some("0")),
+    ("compilation", "INTEGER", 0, None),
+    ("movement_no", "INTEGER", 1, Some("0")),
+    ("release_type", "TEXT", 1, Some("''")),
+    ("release_status", "TEXT", 1, Some("''")),
+    ("label", "TEXT", 1, Some("''")),
+    ("media", "TEXT", 1, Some("''")),
+    ("release_country", "TEXT", 1, Some("''")),
+    ("catalog_number", "TEXT", 1, Some("''")),
+    ("barcode", "TEXT", 1, Some("''")),
+    ("asin", "TEXT", 1, Some("''")),
+    ("disc_subtitle", "TEXT", 1, Some("''")),
+    ("work", "TEXT", 1, Some("''")),
+    ("movement", "TEXT", 1, Some("''")),
+    ("grouping", "TEXT", 1, Some("''")),
+    ("conductor", "TEXT", 1, Some("''")),
+    ("lyricist", "TEXT", 1, Some("''")),
+    ("arranger", "TEXT", 1, Some("''")),
+    ("remixer", "TEXT", 1, Some("''")),
+    ("composer_sort", "TEXT", 1, Some("''")),
+    ("mb_release_id", "TEXT", 1, Some("''")),
+    ("mb_release_group_id", "TEXT", 1, Some("''")),
+    ("mb_artist_id", "TEXT", 1, Some("''")),
+    ("mb_album_artist_id", "TEXT", 1, Some("''")),
+    ("mb_disc_id", "TEXT", 1, Some("''")),
+];
+
+/// The schema at 37: 36 plus the original date, the compilation flag, the movement number and
+/// the text tags, spelled out so an edit to the step fails here.
+fn schema_37() -> serde_json::Value {
+    let mut schema = schema_36();
+    schema["user_version"] = 37.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    let last = "composer TEXT NOT NULL DEFAULT ''";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+
+    let added: Vec<String> = MORE_TAGS_COLUMNS
+        .iter()
+        .map(
+            |(name, kind, not_null, default)| match (not_null, default) {
+                (1, Some(default)) => format!("{name} {kind} NOT NULL DEFAULT {default}"),
+                _ => format!("{name} {kind}"),
+            },
+        )
+        .collect();
+    tracks[3] = sql
+        .replace(last, &format!("{last}, {}", added.join(", ")))
+        .into();
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    for (name, kind, not_null, default) in MORE_TAGS_COLUMNS {
+        let next = columns.len();
+        columns.push(serde_json::json!([
+            next, name, kind, not_null, default, 0, 0
+        ]));
+    }
+    schema
+}
+
+#[test]
+fn every_text_tag_has_a_column_the_ladder_made() {
+    let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
+    for tag in crate::text_tags::TextTag::ALL {
+        assert!(names.contains(&tag.column()), "{tag:?} has no column");
+    }
+}
+
+#[test]
+fn the_more_tags_step_owes_local_files_a_reread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..6]).unwrap();
+    assert_eq!(schema_of(&conn), schema_36());
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500),
+                ('plugin:demo', 'p', 'P', 'A', 'A', 'B', '', 0, 0, 0, 0, 600)",
+        [],
+    )
+    .unwrap();
+
+    init_schema(&conn).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_37());
+    let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
+        .prepare(
+            "SELECT source, mtime, original_year, compilation, label
+               FROM tracks ORDER BY source",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("local".into(), 0, 0, None, String::new()),
+            ("plugin:demo".into(), 600, 0, None, String::new()),
+        ],
+        "the local file is owed a re-read for its tags"
+    );
+}
+
+#[test]
+fn the_further_tags_land_on_insert_and_follow_a_rescan() {
+    use crate::text_tags::TextTag;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let stored = |conn: &Connection| -> (i64, i64, i64, Option<bool>, i64, String, String) {
+        conn.query_row(
+            "SELECT original_year, original_month, original_day, compilation, movement_no,
+                    label, mb_disc_id
+               FROM tracks",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+
+    let mut scanned = row("/m/a.flac", "A", "B", 10);
+    scanned.original_date = crate::year::Date {
+        year: 1995,
+        month: 10,
+        day: 1,
+    };
+    scanned.compilation = Some(true);
+    scanned.movement_no = 3;
+    scanned.text_tags.set(TextTag::Label, "First");
+    scanned.text_tags.set(TextTag::DiscId, "disc-id");
+    insert_batch(&mut conn, std::slice::from_ref(&scanned)).unwrap();
+    assert_eq!(
+        stored(&conn),
+        (1995, 10, 1, Some(true), 3, "First".into(), "disc-id".into())
+    );
+
+    scanned.original_date = Default::default();
+    scanned.compilation = None;
+    scanned.movement_no = 0;
+    scanned.text_tags.set(TextTag::Label, "Second");
+    scanned.text_tags.set(TextTag::DiscId, "");
+    insert_batch(&mut conn, &[scanned]).unwrap();
+    assert_eq!(
+        stored(&conn),
+        (0, 0, 0, None, 0, "Second".into(), String::new()),
+        "a rescan replaces every one, a gone tag included"
+    );
+}
+
 #[test]
 fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2098,7 +2272,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_36());
+    assert_eq!(schema_of(&conn), schema_37());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2116,14 +2290,14 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
 }
 
 #[test]
-fn a_fresh_library_ends_at_36_with_every_step_run() {
+fn a_fresh_library_ends_at_37_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 36);
+    assert_eq!(latest_version(), 37);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_36());
+    assert_eq!(schema_of(&conn), schema_37());
 }
 
 #[test]
@@ -2194,7 +2368,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_36());
+    assert_eq!(schema_of(&conn), schema_37());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2252,7 +2426,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_36());
+    assert_eq!(schema_of(&conn), schema_37());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2289,7 +2463,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_36());
+    assert_eq!(schema_of(&conn), schema_37());
 }
 
 #[test]

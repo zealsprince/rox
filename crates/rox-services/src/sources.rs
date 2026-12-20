@@ -1397,6 +1397,7 @@ fn row_for(track: &SourceTrack, now: i64) -> TrackRow {
         bpm: None,
         size: track.size.max(0) as u64,
         mtime: now,
+        ..Default::default()
     }
 }
 

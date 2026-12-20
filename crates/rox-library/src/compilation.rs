@@ -10,6 +10,8 @@ struct Member {
     artist: String,
     album_artist: String,
     settled: bool,
+    /// The file's own compilation tag, None when it has none.
+    flag: Option<bool>,
 }
 
 impl Member {
@@ -20,6 +22,16 @@ impl Member {
 
 fn is_compilation(album: &str, members: &[Member]) -> bool {
     if album.is_empty() || !members.iter().all(Member::borrowed) {
+        return false;
+    }
+
+    // A tag beats the guess both ways. Yes wins over no, since forcing an album together is
+    // what the tag asks and no guess is involved.
+    if members.iter().any(|m| m.flag == Some(true)) {
+        return true;
+    }
+
+    if members.iter().any(|m| m.flag == Some(false)) {
         return false;
     }
 
@@ -83,7 +95,8 @@ fn settle(conn: &Connection, rows: Vec<(String, String, Member)>) -> rusqlite::R
     Ok(changed)
 }
 
-const SELECT: &str = "SELECT id, path, album, artist, album_artist, album_artist_settled
+const SELECT: &str = "SELECT id, path, album, artist, album_artist, album_artist_settled,
+                               compilation
                         FROM tracks WHERE source = 'local'";
 
 fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
@@ -96,6 +109,7 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
             artist: row.get(3)?,
             album_artist: row.get(4)?,
             settled: row.get(5)?,
+            flag: row.get(6)?,
         },
     ))
 }
@@ -171,6 +185,7 @@ mod tests {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
 
@@ -448,5 +463,68 @@ mod tests {
             0
         );
         assert_eq!(settle_all(&conn).unwrap(), 2);
+    }
+
+    fn flagged(path: &str, artist: &str, album: &str, flag: bool) -> TrackRow {
+        TrackRow {
+            compilation: Some(flag),
+            ..borrowed(path, artist, album)
+        }
+    }
+
+    #[test]
+    fn a_file_flagged_as_a_compilation_joins_its_album_without_a_guess() {
+        // One artist throughout, which the guess alone never joins.
+        let mut conn = library(&[
+            flagged("/m/best/01.flac", "Queen", "Greatest Hits", true),
+            borrowed("/m/best/02.flac", "Queen", "Greatest Hits"),
+        ]);
+
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/best").as_path()]).unwrap(),
+            2
+        );
+        for (_, album_artist, _) in album_artists(&conn) {
+            assert_eq!(album_artist, VARIOUS_ARTISTS);
+        }
+    }
+
+    #[test]
+    fn a_file_flagged_as_no_compilation_is_never_guessed_into_one() {
+        let mut rows = soundtrack();
+        rows[3].compilation = Some(false);
+        let mut conn = library(&rows);
+
+        let dir = Path::new(&rows[0].path).parent().unwrap();
+        assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 0);
+        assert_eq!(distinct_albums(&conn), 7);
+    }
+
+    #[test]
+    fn a_yes_flag_beats_a_no_flag_in_the_same_album() {
+        let mut rows = soundtrack();
+        rows[0].compilation = Some(true);
+        rows[1].compilation = Some(false);
+        let mut conn = library(&rows);
+
+        let dir = Path::new(&rows[0].path).parent().unwrap();
+        assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), rows.len());
+        assert_eq!(distinct_albums(&conn), 1);
+    }
+
+    #[test]
+    fn a_flag_never_overrides_a_tagged_album_artist() {
+        let mut conn = library(&[
+            TrackRow {
+                compilation: Some(true),
+                ..track("/m/ost/01.flac", "Hannah Montana", "Disney", "The Movie")
+            },
+            flagged("/m/ost/02.flac", "Miley Cyrus", "The Movie", true),
+        ]);
+
+        assert_eq!(
+            settle_folders(&mut conn, [dir_at("/m/ost").as_path()]).unwrap(),
+            0
+        );
     }
 }

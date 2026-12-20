@@ -46,6 +46,7 @@ pub mod stations;
 pub mod store;
 pub mod tag_source;
 pub mod tempo;
+pub mod text_tags;
 pub mod thumbs;
 pub mod track_meta;
 pub mod track_row;
@@ -86,6 +87,7 @@ pub struct CueSlice {
     pub span: cue::Span,
 }
 
+#[derive(Default)]
 pub struct TrackRow {
     pub path: String,
     pub sub: u16,
@@ -120,6 +122,11 @@ pub struct TrackRow {
     pub rating: u8,
     pub replay_gain: replaygain::ReplayGain,
     pub bpm: Option<f32>,
+    pub original_date: year::Date,
+    /// None when the file carries no flag, so the compilation guess still runs.
+    pub compilation: Option<bool>,
+    pub movement_no: u16,
+    pub text_tags: text_tags::TextTags,
     pub size: u64,
     pub mtime: i64,
 }

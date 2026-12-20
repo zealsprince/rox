@@ -314,6 +314,7 @@ mod tests {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
 

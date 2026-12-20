@@ -39,7 +39,44 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::listen_time::SCHEMA),
         rescan: false,
     },
+    crate::migrate::Migration {
+        name: "more-tags",
+        up: |conn| conn.execute_batch(MORE_TAGS),
+        rescan: true,
+    },
 ];
+
+/// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the
+/// table later needs a step of its own. `compilation` is NULL where a file carries no flag.
+const MORE_TAGS: &str = "
+     ALTER TABLE tracks ADD COLUMN original_year INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN original_month INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN original_day INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN compilation INTEGER;
+     ALTER TABLE tracks ADD COLUMN movement_no INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN release_type TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN release_status TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN label TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN media TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN release_country TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN catalog_number TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN barcode TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN asin TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN disc_subtitle TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN work TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN movement TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN grouping TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN conductor TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN lyricist TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN arranger TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN remixer TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN composer_sort TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN mb_release_id TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN mb_release_group_id TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN mb_artist_id TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN mb_album_artist_id TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tracks ADD COLUMN mb_disc_id TEXT NOT NULL DEFAULT '';
+";
 
 /// The version this build's ladder ends at. A file past it was written by a newer rox.
 pub fn latest_version() -> i64 {

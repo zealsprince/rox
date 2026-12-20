@@ -6,8 +6,10 @@ use std::time::UNIX_EPOCH;
 
 use lofty::file::TaggedFile;
 use lofty::flac::FlacFile;
+use lofty::iff::aiff::AiffFile;
+use lofty::iff::wav::WavFile;
 use lofty::mpeg::MpegFile;
-use lofty::ogg::OpusFile;
+use lofty::ogg::{OpusFile, VorbisFile};
 use lofty::prelude::*;
 use rayon::prelude::*;
 use rusqlite::Connection;
@@ -748,6 +750,10 @@ fn cue_rows(
                     true => image_tags.bpm,
                     false => None,
                 },
+                original_date: image_tags.original_date,
+                compilation: image_tags.compilation,
+                movement_no: image_tags.movement_no,
+                text_tags: image_tags.text_tags.clone(),
                 cue: Some(crate::CueSlice {
                     cue_path: cue_path.clone(),
                     span: track.span,
@@ -759,10 +765,21 @@ fn cue_rows(
         .collect()
 }
 
+/// What the format-specific types give that lofty's generic tag loses.
+#[derive(Default)]
+struct FormatReads {
+    rating: Option<u8>,
+    r128: Option<crate::replaygain::ReplayGain>,
+    genres: Option<Vec<String>>,
+    raw: crate::text_tags::RawValues,
+}
+
 /// Isolated per file: a parser error or panic costs that file its tags, never the scan.
 pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
+    use crate::text_tags::{raw_id3v2, raw_ilst, raw_vorbis};
+
     let source = crate::tag_source::open(path).ok()?;
-    let (file, rating, r128, genres) = catch_unwind(AssertUnwindSafe(move || {
+    let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
         let probe = lofty::probe::Probe::new(source)
             .guess_file_type()
             .ok()?
@@ -773,33 +790,83 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             Some(lofty::file::FileType::Mpeg) => {
                 let mut reader = probe.into_inner();
                 let mpeg = MpegFile::read_from(&mut reader, opts).ok()?;
-                let rating = mpeg.id3v2().and_then(crate::rating::from_id3v2);
-                Some((TaggedFile::from(mpeg), rating, None, None))
+                let reads = FormatReads {
+                    rating: mpeg.id3v2().and_then(crate::rating::from_id3v2),
+                    raw: mpeg.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(mpeg), reads))
             }
+
             Some(lofty::file::FileType::Flac) => {
                 let mut reader = probe.into_inner();
                 let flac = FlacFile::read_from(&mut reader, opts).ok()?;
-                let rating = flac.vorbis_comments().and_then(crate::rating::from_vorbis);
-                Some((TaggedFile::from(flac), rating, None, None))
+                let reads = FormatReads {
+                    rating: flac.vorbis_comments().and_then(crate::rating::from_vorbis),
+                    raw: flac.vorbis_comments().map(raw_vorbis).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(flac), reads))
             }
+
             Some(lofty::file::FileType::Opus) => {
                 let mut reader = probe.into_inner();
                 let opus = OpusFile::read_from(&mut reader, opts).ok()?;
                 let comments = opus.vorbis_comments();
-                let rating = crate::rating::from_vorbis(comments);
-                let r128 = crate::replaygain::read_r128(comments);
-                Some((TaggedFile::from(opus), rating, r128, None))
+                let reads = FormatReads {
+                    rating: crate::rating::from_vorbis(comments),
+                    r128: crate::replaygain::read_r128(comments),
+                    raw: raw_vorbis(comments),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(opus), reads))
             }
+
+            Some(lofty::file::FileType::Vorbis) => {
+                let mut reader = probe.into_inner();
+                let vorbis = VorbisFile::read_from(&mut reader, opts).ok()?;
+                let reads = FormatReads {
+                    raw: raw_vorbis(vorbis.vorbis_comments()),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(vorbis), reads))
+            }
+
             Some(lofty::file::FileType::Mp4) => {
                 let mut reader = probe.into_inner();
                 let mp4 = lofty::mp4::Mp4File::read_from(&mut reader, opts).ok()?;
-                let rating = mp4.ilst().and_then(crate::rating::from_ilst);
 
                 // lofty's generic tag keeps only the first value of `©gen`.
-                let genres = mp4.ilst().and_then(crate::writer::mp4_genres);
-                Some((TaggedFile::from(mp4), rating, None, genres))
+                let reads = FormatReads {
+                    rating: mp4.ilst().and_then(crate::rating::from_ilst),
+                    genres: mp4.ilst().and_then(crate::writer::mp4_genres),
+                    raw: mp4.ilst().map(raw_ilst).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(mp4), reads))
             }
-            _ => probe.read().ok().map(|f| (f, None, None, None)),
+
+            Some(lofty::file::FileType::Wav) => {
+                let mut reader = probe.into_inner();
+                let wav = WavFile::read_from(&mut reader, opts).ok()?;
+                let reads = FormatReads {
+                    raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(wav), reads))
+            }
+
+            Some(lofty::file::FileType::Aiff) => {
+                let mut reader = probe.into_inner();
+                let aiff = AiffFile::read_from(&mut reader, opts).ok()?;
+                let reads = FormatReads {
+                    raw: aiff.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((TaggedFile::from(aiff), reads))
+            }
+
+            _ => probe.read().ok().map(|file| (file, FormatReads::default())),
         }
     }))
     .ok()??;
@@ -867,7 +934,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .to_string();
 
-        row.genre = match &genres {
+        row.genre = match &reads.genres {
             Some(genres) => crate::genre::join(genres.iter().map(String::as_str)),
             None => crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre)),
         };
@@ -880,7 +947,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .trim()
             .to_string();
-        row.composer = composers(tag.get_strings(lofty::tag::ItemKey::Composer));
+        row.composer = crate::text_tags::join(tag.get_strings(lofty::tag::ItemKey::Composer));
         row.recording_id = tag
             .get_string(lofty::tag::ItemKey::MusicBrainzRecordingId)
             .map(crate::links::recording_id)
@@ -893,6 +960,9 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
         row.year = date.year;
         row.month = date.month;
         row.day = date.day;
+        row.original_date = crate::year::read_original(tag);
+        row.compilation = crate::text_tags::compilation(tag);
+        row.movement_no = crate::text_tags::movement_number(tag);
         row.disc_no = tag.disk().unwrap_or(0) as u16;
         row.track_no = tag
             .track()
@@ -900,27 +970,19 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or(0) as u16;
         row.bpm = crate::tempo::read(tag);
     }
+    row.text_tags =
+        crate::text_tags::read(file.primary_tag().or_else(|| file.first_tag()), &reads.raw);
+
     // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);
 
-    if let Some(r128) = r128
+    if let Some(r128) = reads.r128
         && !row.replay_gain.any()
     {
         row.replay_gain = r128;
     }
-    row.rating = rating.unwrap_or(0);
+    row.rating = reads.rating.unwrap_or(0);
     Some(row)
-}
-
-/// No splitting: a composer's own name can hold the commas and slashes genres split on.
-fn composers<'a>(values: impl Iterator<Item = &'a str>) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    for value in values.map(str::trim).filter(|value| !value.is_empty()) {
-        if !out.contains(&value) {
-            out.push(value);
-        }
-    }
-    out.join("; ")
 }
 
 /// RIFF INFO has no track total, so taggers write "1/13", which lofty's accessor won't parse.
@@ -989,6 +1051,7 @@ fn fallback_row(path: &Path) -> TrackRow {
         bpm: None,
         size: 0,
         mtime: 0,
+        ..TrackRow::default()
     }
 }
 
@@ -1739,7 +1802,7 @@ mod tests {
             lofty::mp4::AtomData::UTF8("W. A. Mozart".into()),
         ));
         let tag: lofty::tag::Tag = ilst.into();
-        let mapped = composers(tag.get_strings(lofty::tag::ItemKey::Composer));
+        let mapped = crate::text_tags::join(tag.get_strings(lofty::tag::ItemKey::Composer));
         assert_eq!(mapped, "W. A. Mozart");
     }
 
@@ -2629,5 +2692,272 @@ FILE "disc.wav" WAVE
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(row.year, 2007);
         assert_eq!((row.month, row.day), (6, 12));
+    }
+
+    /// Every tag the table carries, as each test file writes it.
+    fn every_text_tag() -> Vec<(crate::text_tags::TextTag, &'static str)> {
+        use crate::text_tags::TextTag as T;
+
+        let want = vec![
+            (T::ReleaseType, "album; live"),
+            (T::ReleaseStatus, "official"),
+            (T::Label, "Label"),
+            (T::Media, "CD"),
+            (T::ReleaseCountry, "GB"),
+            (T::CatalogNumber, "CAT 1"),
+            (T::Barcode, "0123456789012"),
+            (T::Asin, "B000002UB2"),
+            (T::DiscSubtitle, "Disc Subtitle"),
+            (T::Work, "Work"),
+            (T::Movement, "Allegro"),
+            (T::Grouping, "Grouping"),
+            (T::Conductor, "Conductor"),
+            (T::Lyricist, "Lyricist"),
+            (T::Arranger, "Arranger"),
+            (T::Remixer, "Remixer"),
+            (T::ComposerSort, "Bach, Johann Sebastian"),
+            (T::ReleaseId, "release-id"),
+            (T::ReleaseGroupId, "release-group-id"),
+            (T::ArtistId, "artist-id-1; artist-id-2"),
+            (T::AlbumArtistId, "album-artist-id"),
+            (T::DiscId, "disc-id"),
+        ];
+        assert_eq!(want.len(), crate::text_tags::TextTag::COUNT);
+        want
+    }
+
+    fn assert_every_text_tag(row: &TrackRow) {
+        for (tag, value) in every_text_tag() {
+            assert_eq!(row.text_tags.get(tag), value, "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn a_flac_reads_every_stored_tag_and_both_original_keys() {
+        use lofty::config::WriteOptions;
+        use lofty::prelude::TagExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let flac = writer::flac_file(tmp.path(), "a.flac");
+        let mut comments = lofty::ogg::VorbisComments::default();
+        for (key, value) in [
+            ("ORIGINALYEAR", "1995"),
+            ("ORIGINALDATE", "1995-10-01"),
+            ("COMPILATION", "1"),
+            ("MOVEMENT", "2"),
+            ("RELEASETYPE", "album"),
+            ("RELEASETYPE", "live"),
+            ("RELEASESTATUS", "official"),
+            ("LABEL", "Label"),
+            ("MEDIA", "CD"),
+            ("RELEASECOUNTRY", "GB"),
+            ("CATALOGNUMBER", "CAT 1"),
+            ("BARCODE", "0123456789012"),
+            ("ASIN", "B000002UB2"),
+            ("DISCSUBTITLE", "Disc Subtitle"),
+            ("WORK", "Work"),
+            ("MOVEMENTNAME", "Allegro"),
+            ("GROUPING", "Grouping"),
+            ("CONDUCTOR", "Conductor"),
+            ("LYRICIST", "Lyricist"),
+            ("ARRANGER", "Arranger"),
+            ("REMIXER", "Remixer"),
+            ("COMPOSERSORT", "Bach, Johann Sebastian"),
+            ("MUSICBRAINZ_ALBUMID", "release-id"),
+            ("MUSICBRAINZ_RELEASEGROUPID", "release-group-id"),
+            ("MUSICBRAINZ_ARTISTID", "artist-id-1"),
+            ("MUSICBRAINZ_ARTISTID", "artist-id-2"),
+            ("MUSICBRAINZ_ALBUMARTISTID", "album-artist-id"),
+            ("MUSICBRAINZ_DISCID", "disc-id"),
+        ] {
+            comments.push(key.to_string(), value.to_string());
+        }
+        comments
+            .save_to_path(&flac, WriteOptions::default())
+            .unwrap();
+
+        let row = read_one(&flac).unwrap();
+        assert_eq!(
+            row.original_date,
+            crate::year::Date {
+                year: 1995,
+                month: 10,
+                day: 1
+            },
+            "the full date wins over the year listed first"
+        );
+
+        assert_eq!(row.compilation, Some(true));
+        assert_eq!(row.movement_no, 2);
+        assert_every_text_tag(&row);
+    }
+
+    #[test]
+    fn an_mp3_reads_every_stored_tag_out_of_its_frames() {
+        use lofty::config::WriteOptions;
+        use lofty::id3::v2::{Frame, FrameId, Id3v2Tag, KeyValueFrame, TextInformationFrame};
+        use lofty::prelude::TagExt;
+        use lofty::tag::{ItemKey, Tag, TagType};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mp3 = writer::mp3_file(tmp.path(), "a.mp3");
+
+        let mut generic = Tag::new(TagType::Id3v2);
+        for (key, value) in [
+            (ItemKey::OriginalReleaseDate, "1995-10-01"),
+            (ItemKey::FlagCompilation, "0"),
+            (ItemKey::Publisher, "Label"),
+            (ItemKey::OriginalMediaType, "CD"),
+            (ItemKey::SetSubtitle, "Disc Subtitle"),
+            (ItemKey::Movement, "Allegro"),
+            (ItemKey::ContentGroup, "Grouping"),
+            (ItemKey::Conductor, "Conductor"),
+            (ItemKey::Lyricist, "Lyricist"),
+            (ItemKey::Remixer, "Remixer"),
+            (ItemKey::ComposerSortOrder, "Bach, Johann Sebastian"),
+        ] {
+            assert!(generic.insert_text(key, value.into()), "{key:?}");
+        }
+
+        let mut id3: Id3v2Tag = generic.into();
+        id3.insert(Frame::Text(TextInformationFrame::new(
+            FrameId::Valid("MVIN".into()),
+            lofty::TextEncoding::UTF8,
+            "2/4",
+        )));
+        id3.insert(Frame::KeyValue(KeyValueFrame::new(
+            FrameId::Valid("TIPL".into()),
+            lofty::TextEncoding::UTF8,
+            vec![("arranger".into(), "Arranger".into())],
+        )));
+        // What Picard writes as TXXX frames, by its descriptions.
+        for (description, value) in [
+            ("MusicBrainz Album Type", "album\0live"),
+            ("MusicBrainz Album Release Country", "GB"),
+            ("CATALOGNUMBER", "CAT 1"),
+            ("BARCODE", "0123456789012"),
+            ("WORK", "Work"),
+            ("MusicBrainz Album Id", "release-id"),
+            ("MusicBrainz Release Group Id", "release-group-id"),
+            ("MusicBrainz Album Artist Id", "album-artist-id"),
+            ("MusicBrainz Album Status", "official"),
+            ("ASIN", "B000002UB2"),
+            ("MusicBrainz Artist Id", "artist-id-1\0artist-id-2"),
+            ("MusicBrainz Disc Id", "disc-id"),
+        ] {
+            id3.insert_user_text(description.into(), value.into());
+        }
+        id3.save_to_path(&mp3, WriteOptions::default()).unwrap();
+
+        let row = read_one(&mp3).unwrap();
+        assert_eq!(
+            row.original_date,
+            crate::year::Date {
+                year: 1995,
+                month: 10,
+                day: 1
+            }
+        );
+
+        assert_eq!(row.compilation, Some(false));
+        assert_eq!(row.movement_no, 2);
+        assert_every_text_tag(&row);
+    }
+
+    #[test]
+    fn an_ogg_vorbis_file_gets_the_raw_reads_too() {
+        use crate::text_tags::TextTag;
+        use lofty::config::{ParseOptions, WriteOptions};
+        use lofty::file::AudioFile;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("silence.ogg");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/silence.ogg");
+        std::fs::copy(fixture, &path).unwrap();
+
+        let mut file = std::fs::File::open(&path).unwrap();
+        let mut vorbis = VorbisFile::read_from(&mut file, ParseOptions::new()).unwrap();
+        for (key, value) in [
+            ("MUSICBRAINZ_ALBUMSTATUS", "official"),
+            ("COMPOSERSORT", "Bach, Johann Sebastian"),
+            ("ORIGINALDATE", "1995-10"),
+        ] {
+            vorbis
+                .vorbis_comments_mut()
+                .push(key.to_string(), value.to_string());
+        }
+        vorbis.save_to_path(&path, WriteOptions::default()).unwrap();
+
+        let row = read_one(&path).unwrap();
+        assert_eq!(row.codec, "vorbis");
+        assert_eq!(row.text_tags.get(TextTag::ReleaseStatus), "official");
+        assert_eq!(
+            row.text_tags.get(TextTag::ComposerSort),
+            "Bach, Johann Sebastian"
+        );
+        assert_eq!(
+            (row.original_date.year, row.original_date.month),
+            (1995, 10)
+        );
+        assert_eq!(row.compilation, None);
+    }
+
+    #[test]
+    fn a_wav_reads_the_raw_frames_of_its_id3_chunk() {
+        use crate::text_tags::TextTag;
+        use lofty::config::WriteOptions;
+        use lofty::id3::v2::Id3v2Tag;
+        use lofty::prelude::TagExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("one.wav");
+        std::fs::write(&path, pcm_wav(8000, 16, 1, 1)).unwrap();
+
+        let mut id3 = Id3v2Tag::new();
+        id3.insert_user_text("ASIN".into(), "B000002UB2".into());
+        id3.insert_user_text("MusicBrainz Disc Id".into(), "disc-id".into());
+        id3.save_to_path(&path, WriteOptions::default()).unwrap();
+
+        let row = read_one(&path).unwrap();
+        assert_eq!(row.text_tags.get(TextTag::Asin), "B000002UB2");
+        assert_eq!(row.text_tags.get(TextTag::DiscId), "disc-id");
+    }
+
+    #[test]
+    fn cue_tracks_carry_the_images_further_tags() {
+        use crate::text_tags::TextTag;
+
+        let mut image_tags = fallback_row(Path::new("/music/disc.flac"));
+        image_tags.original_date = crate::year::Date {
+            year: 1971,
+            month: 0,
+            day: 0,
+        };
+        image_tags.compilation = Some(false);
+        image_tags.text_tags.set(TextTag::Label, "Label");
+
+        let claim = Claim {
+            cue_path: PathBuf::from("/music/disc.cue"),
+            cue_mtime: 0,
+            album: String::new(),
+            album_artist: String::new(),
+            genre: String::new(),
+            year: 0,
+            tracks: vec![crate::cue::CueTrack {
+                number: 1,
+                title: "One".into(),
+                performer: String::new(),
+                songwriter: String::new(),
+                span: crate::cue::Span {
+                    start_ms: 0,
+                    end_ms: None,
+                },
+            }],
+        };
+
+        let rows = cue_rows(Path::new("/music/disc.flac"), &claim, &image_tags, 0, 0);
+        assert_eq!(rows[0].original_date.year, 1971);
+        assert_eq!(rows[0].compilation, Some(false));
+        assert_eq!(rows[0].text_tags.get(TextTag::Label), "Label");
     }
 }

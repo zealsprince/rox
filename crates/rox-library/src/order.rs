@@ -1456,6 +1456,7 @@ mod tests {
                 bpm: None,
                 size: 0,
                 mtime: 0,
+                ..Default::default()
             })
             .collect();
         store::insert_batch(&mut conn, &rows).unwrap();
@@ -2299,6 +2300,7 @@ mod tests {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
 

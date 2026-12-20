@@ -128,6 +128,7 @@ pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
         bpm: details.bpm,
         size: 0,
         mtime: now,
+        ..Default::default()
     }
 }
 

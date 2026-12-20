@@ -37,6 +37,7 @@ fn track(path: &str, album_artist: &str, album: &str, track_no: u16) -> TrackRow
         bpm: None,
         size: 0,
         mtime: 0,
+        ..Default::default()
     }
 }
 

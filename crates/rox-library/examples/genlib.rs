@@ -403,6 +403,7 @@ fn main() {
             bpm,
             size,
             mtime: 1_700_000_000 + rng.below(50_000_000) as i64,
+            ..Default::default()
         });
         in_album += 1;
 

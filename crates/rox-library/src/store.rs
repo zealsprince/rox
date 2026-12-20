@@ -221,6 +221,36 @@ const KEEPS_MEASURED_GAIN: &str = "rg_source = 1
 /// tempo::Source's Measured and Refused codes, pinned by `measured_code_matches_the_sql`.
 const KEEPS_MEASURED_BPM: &str = "bpm_source IN (1, 2) AND excluded.bpm IS NULL";
 
+/// The columns past insert_batch's numbered ones, in the order `tag_values` gives them.
+fn tag_columns() -> Vec<&'static str> {
+    let mut columns = vec![
+        "original_year",
+        "original_month",
+        "original_day",
+        "compilation",
+        "movement_no",
+    ];
+    columns.extend(crate::text_tags::TextTag::ALL.map(crate::text_tags::TextTag::column));
+    columns
+}
+
+fn tag_values(r: &TrackRow) -> Vec<&dyn rusqlite::ToSql> {
+    let mut values: Vec<&dyn rusqlite::ToSql> = vec![
+        &r.original_date.year,
+        &r.original_date.month,
+        &r.original_date.day,
+        &r.compilation,
+        &r.movement_no,
+    ];
+    values.extend(
+        r.text_tags
+            .values()
+            .iter()
+            .map(|v| v as &dyn rusqlite::ToSql),
+    );
+    values
+}
+
 pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -238,6 +268,19 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
         [crate::replaygain::Source::Measured.code()],
         |r| r.get::<_, i64>(0),
     )? == 1;
+    // The tag columns follow the 34 numbered parameters, each overwritten on a rescan.
+    let columns = tag_columns();
+    let tag_names = columns.join(", ");
+    let tag_params = (35..35 + columns.len())
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tag_updates = columns
+        .iter()
+        .map(|column| format!("{column} = excluded.{column},"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let tx = write_transaction(conn)?;
     {
         let mut stmt = tx.prepare_cached(&format!(
@@ -247,11 +290,12 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
               rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
               bpm, bpm_source,
               title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day,
-              recording_id, isrc, composer)
+              recording_id, isrc, composer, {tag_names})
              VALUES (?1, ?23, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
-                     ?32, ?33, ?34)
+                     ?32, ?33, ?34, {tag_params})
              ON CONFLICT (source, path, sub) DO UPDATE SET
+                {tag_updates}
                 title = excluded.title, artist = excluded.artist,
                 album_artist = excluded.album_artist, album_artist_settled = 0,
                 album = excluded.album, genre = excluded.genre,
@@ -320,7 +364,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
             {
                 grown.push((r.album_artist.clone(), r.album.clone()));
             }
-            stmt.execute(rusqlite::params![
+            let numbered = rusqlite::params![
                 r.path,
                 r.title,
                 r.artist,
@@ -355,7 +399,10 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 r.recording_id,
                 r.isrc,
                 r.composer,
-            ])?;
+            ];
+            stmt.execute(rusqlite::params_from_iter(
+                numbered.iter().copied().chain(tag_values(r)),
+            ))?;
             if !spans_in_play {
                 continue;
             }

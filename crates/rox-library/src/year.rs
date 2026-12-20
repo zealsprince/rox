@@ -15,6 +15,10 @@ impl Date {
             (y, m, d) => Some(format!("{y:04}-{m:02}-{d:02}")),
         }
     }
+
+    fn parts(self) -> u8 {
+        u8::from(self.year != 0) + u8::from(self.month != 0) + u8::from(self.day != 0)
+    }
 }
 
 pub fn read(tag: &Tag) -> Date {
@@ -24,6 +28,20 @@ pub fn read(tag: &Tag) -> Date {
         .map(parse_date)
         .find(|date| date.year != 0)
         .unwrap_or_default()
+}
+
+/// lofty maps Vorbis `ORIGINALDATE` and `ORIGINALYEAR` to the one key, so a file can hold a full
+/// date beside a bare year. The fullest value wins, the first of equals.
+pub fn read_original(tag: &Tag) -> Date {
+    tag.get_strings(ItemKey::OriginalReleaseDate)
+        .map(parse_date)
+        .filter(|date| date.year != 0)
+        .fold(Date::default(), |best, date| {
+            match date.parts() > best.parts() {
+                true => date,
+                false => best,
+            }
+        })
 }
 
 pub fn parse(value: &str) -> u16 {
@@ -129,7 +147,7 @@ fn with_parts(year: u16, month: Option<&str>, day: Option<&str>) -> Date {
 
 #[cfg(test)]
 mod tests {
-    use super::{Date, parse, parse_date};
+    use super::{Date, parse, parse_date, read_original};
 
     fn date(year: u16, month: u8, day: u8) -> Date {
         Date { year, month, day }
@@ -234,5 +252,41 @@ mod tests {
         assert_eq!(parse_date("12.06, released 2008"), date(2008, 0, 0));
         assert_eq!(parse_date("disc 2, 06.2007"), date(2007, 6, 0));
         assert_eq!(parse_date("12. 06. 2007"), date(2007, 6, 12));
+    }
+
+    #[test]
+    fn a_date_and_its_year_in_one_value_keep_the_date() {
+        assert_eq!(parse_date("1995-10-01; 1995"), date(1995, 10, 1));
+    }
+
+    #[test]
+    fn the_fullest_original_date_wins_over_a_bare_year() {
+        use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
+
+        let mut tag = Tag::new(TagType::VorbisComments);
+        for value in ["1995", "1995-10-01", "1995-10", "junk"] {
+            tag.push(TagItem::new(
+                ItemKey::OriginalReleaseDate,
+                ItemValue::Text(value.into()),
+            ));
+        }
+        assert_eq!(read_original(&tag), date(1995, 10, 1));
+
+        let mut equals = Tag::new(TagType::VorbisComments);
+        for value in ["1995", "1996"] {
+            equals.push(TagItem::new(
+                ItemKey::OriginalReleaseDate,
+                ItemValue::Text(value.into()),
+            ));
+        }
+        assert_eq!(
+            read_original(&equals),
+            date(1995, 0, 0),
+            "the first of equals"
+        );
+        assert_eq!(
+            read_original(&Tag::new(TagType::VorbisComments)),
+            Date::default()
+        );
     }
 }

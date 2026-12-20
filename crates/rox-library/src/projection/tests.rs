@@ -36,6 +36,7 @@ fn row(path: &str, album: &str, disc_no: u16, track_no: u16) -> TrackRow {
         bpm: None,
         size: 0,
         mtime: 0,
+        ..Default::default()
     }
 }
 
@@ -74,6 +75,7 @@ fn track(path: &str, title: &str, artist: &str, year: u16) -> TrackRow {
         bpm: None,
         size: 0,
         mtime: 0,
+        ..Default::default()
     }
 }
 
@@ -1721,6 +1723,7 @@ fn search_surfaces_albums_and_artists() {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -2035,6 +2038,7 @@ fn search_grouped_matches_reference() {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -2135,6 +2139,7 @@ fn search_cache_is_stable_across_calls() {
             bpm: None,
             size: 0,
             mtime: 0,
+            ..Default::default()
         }
     }
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();

@@ -273,6 +273,7 @@ fn row_for(station: &Station) -> TrackRow {
         bpm: None,
         size: 0,
         mtime: 0,
+        ..Default::default()
     }
 }
 

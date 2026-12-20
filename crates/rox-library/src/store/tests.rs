@@ -2982,3 +2982,59 @@ fn paths_by_id_matches_a_lookup_per_id_past_the_parameter_limit() {
     assert!(paths_by_id(&conn, &[]).unwrap().is_empty());
     assert!(paths_by_id(&conn, &[-5]).unwrap().is_empty());
 }
+
+#[test]
+fn a_tracks_stored_tags_come_back_in_one_read_with_the_empty_ones_left_out() {
+    use crate::text_tags::TextTag;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+
+    let mut tagged = row("/m/a.flac", "A", "B", 10);
+    tagged.compilation = Some(false);
+    tagged.movement_no = 2;
+    tagged.text_tags.set(TextTag::Movement, "Adagio");
+    tagged.text_tags.set(TextTag::CatalogNumber, "CAT-1");
+    tagged.text_tags.set(TextTag::ReleaseId, "rel-id");
+    tagged.text_tags.set(TextTag::Label, "shown, so not here");
+    let bare = row("/m/b.flac", "A", "B", 10);
+    insert_batch(&mut conn, &[tagged, bare]).unwrap();
+
+    let id = |path: &str| -> i64 {
+        conn.query_row("SELECT id FROM tracks WHERE path = ?1", [path], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+
+    let read = stored_tags(&conn, id("/m/a.flac")).unwrap().unwrap();
+    assert_eq!(
+        read.texts,
+        [
+            (TextTag::Movement, "Adagio".to_string()),
+            (TextTag::CatalogNumber, "CAT-1".to_string()),
+            (TextTag::ReleaseId, "rel-id".to_string()),
+        ],
+        "in the details order, the shown label left to its column"
+    );
+    assert_eq!(read.movement_no, 2);
+    assert_eq!(
+        read.compilation,
+        Some(false),
+        "a flag the file carries, even off"
+    );
+
+    let none = stored_tags(&conn, id("/m/b.flac")).unwrap().unwrap();
+    assert!(none.is_empty());
+    assert_eq!(stored_tags(&conn, 9999).unwrap(), None);
+}
+
+#[test]
+fn the_shown_and_stored_tags_cover_every_tag_once() {
+    use crate::text_tags::TextTag;
+
+    for tag in TextTag::ALL {
+        let places = TextTag::SHOWN.contains(&tag) as u8 + TextTag::STORED.contains(&tag) as u8;
+        assert_eq!(places, 1, "{tag:?}");
+    }
+}

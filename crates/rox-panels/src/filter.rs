@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
@@ -26,6 +27,7 @@ use crate::design::{palette, tokens};
 use crate::panel::{self, AppState, PanelChrome, PanelSettings};
 use crate::panel_settings;
 use crate::query::shared_query::SharedQueryEvent;
+use crate::track_ui::track_columns::{self, Choice, ColumnGroup};
 
 const ROW_H: f32 = 26.;
 
@@ -139,6 +141,27 @@ impl ColumnKind {
             text_columns!() => self
                 .text()
                 .map_or("", |tag| rox_i18n::t_static(&tag.label_key())),
+        }
+    }
+
+    fn group(self) -> ColumnGroup {
+        match self {
+            ColumnKind::Artist
+            | ColumnKind::AlbumArtist
+            | ColumnKind::Album
+            | ColumnKind::Genre
+            | ColumnKind::Year
+            | ColumnKind::Comment => ColumnGroup::Basics,
+
+            ColumnKind::OriginalYear => ColumnGroup::Release,
+
+            ColumnKind::Composer => ColumnGroup::Classical,
+
+            ColumnKind::Source => ColumnGroup::File,
+
+            text_columns!() => self
+                .text()
+                .map_or(ColumnGroup::Basics, ColumnGroup::of_text),
         }
     }
 
@@ -833,17 +856,13 @@ impl FilterPanel {
                     .flex_1()
                     .justify_start()
                     .px(tokens::SPACE_SM)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for pick in ColumnKind::ALL {
-                            let weak = weak.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(pick.label())
-                                    .checked(pick == kind)
-                                    .on_click(move |_, _, cx| {
-                                        let Some(this) = weak.upgrade() else { return };
-                                        this.update(cx, |this, cx| this.set_kind(col, pick, cx));
-                                    }),
+                    .dropdown_menu(move |mut menu, window, cx| {
+                        if let Some(panel) = weak.upgrade() {
+                            let choices = kind_choices(
+                                move |this, pick| this.config.columns.get(col) == Some(&pick),
+                                move |this, pick, cx| this.set_kind(col, pick, cx),
                             );
+                            menu = track_columns::group_submenus(menu, choices, &panel, window, cx);
                         }
                         let clear = weak.clone();
                         let remove = weak.clone();
@@ -898,15 +917,17 @@ impl FilterPanel {
                 .ghost()
                 .tooltip(rox_i18n::t!("filter-add-column-tooltip"))
         };
-        button.dropdown_menu(move |mut menu, _, _| {
-            for kind in ColumnKind::ALL {
-                let weak = weak.clone();
-                menu = menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
-                    let Some(this) = weak.upgrade() else { return };
-                    this.update(cx, |this, cx| this.add_column(kind, cx));
-                }));
-            }
-            menu
+        button.dropdown_menu(move |menu, window, cx| {
+            let Some(panel) = weak.upgrade() else {
+                return menu;
+            };
+
+            // Adding keeps the menu open, so a column already in shows its check.
+            let choices = kind_choices(
+                |this, kind| this.config.columns.contains(&kind),
+                |this, kind, cx| this.add_column(kind, cx),
+            );
+            track_columns::group_submenus(menu, choices, &panel, window, cx)
         })
     }
 
@@ -1049,22 +1070,50 @@ impl FilterPanel {
 
     /// Flat rows, never a flyout: a submenu built from a panel's `dropdown_menu` can't wire
     /// the parent link, so the menu hangs open with its checks frozen.
-    fn columns_menu(&self, mut menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
-        let shown = self.config.columns.clone();
-        menu = menu.label(rox_i18n::t!("library-columns"));
-        for kind in ColumnKind::ALL {
-            let weak = cx.entity().downgrade();
-            menu = menu.item(
-                PopupMenuItem::new(kind.label())
-                    .checked(shown.contains(&kind))
-                    .on_click(move |_, _, cx| {
-                        let Some(this) = weak.upgrade() else { return };
-                        this.update(cx, |this, cx| this.toggle_kind(kind, cx));
-                    }),
-            );
-        }
-        menu
+    fn columns_menu(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let panel = cx.entity();
+        let choices = kind_choices(
+            |this, kind| this.config.columns.contains(&kind),
+            |this, kind, cx| this.toggle_kind(kind, cx),
+        );
+        let submenu = PopupMenu::build(window, cx, move |submenu, window, cx| {
+            track_columns::group_submenus(submenu, choices, &panel, window, cx)
+        });
+        menu.item(PopupMenuItem::submenu(
+            rox_i18n::t!("library-columns"),
+            submenu,
+        ))
     }
+}
+
+/// Every column kind as a grouped menu check, with what's on and what a click does.
+fn kind_choices(
+    is_on: impl Fn(&FilterPanel, ColumnKind) -> bool + 'static,
+    pick: impl Fn(&mut FilterPanel, ColumnKind, &mut Context<FilterPanel>) + 'static,
+) -> Vec<Choice<FilterPanel>> {
+    let (is_on, pick) = (Rc::new(is_on), Rc::new(pick));
+
+    ColumnKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let (is_on, pick) = (is_on.clone(), pick.clone());
+            Choice {
+                label: kind.label().into(),
+                group: kind.group(),
+                is_on: Rc::new(move |this: &FilterPanel| is_on(this, kind)),
+                toggle: Rc::new(
+                    move |this: &mut FilterPanel, cx: &mut Context<FilterPanel>| {
+                        pick(this, kind, cx)
+                    },
+                ),
+            }
+        })
+        .collect()
 }
 
 impl PanelSettings for FilterPanel {
@@ -1159,7 +1208,7 @@ impl Panel for FilterPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let menu = self.columns_menu(menu, cx);
+        let menu = self.columns_menu(menu, window, cx);
         let filtering = !self.state.query.read(cx).filter().is_empty();
         let weak = cx.entity().downgrade();
         let menu = menu.item(
@@ -1781,6 +1830,31 @@ fn move_slot<T>(slots: &mut Vec<T>, from: usize, dest: usize) {
 mod tests {
     use super::*;
     use rox_library::order::Value as LibraryValue;
+
+    #[test]
+    fn every_column_kind_is_offered_once_under_its_group() {
+        let choices = kind_choices(|_, _| false, |_, _, _| {});
+        assert_eq!(choices.len(), ColumnKind::ALL.len());
+
+        let lines = track_columns::grouped(ColumnKind::ALL, |kind| kind.group());
+        let flat: Vec<ColumnKind> = lines.into_iter().flat_map(|(_, kinds)| kinds).collect();
+        assert_eq!(flat.len(), ColumnKind::ALL.len());
+        for kind in ColumnKind::ALL {
+            assert_eq!(
+                flat.iter().filter(|&&k| k == kind).count(),
+                1,
+                "{}",
+                kind.label()
+            );
+        }
+
+        assert_eq!(ColumnKind::OriginalYear.group(), ColumnGroup::Release);
+        assert_eq!(ColumnKind::Composer.group(), ColumnGroup::Classical);
+        for tag in TextTag::SHOWN {
+            let kind = ColumnKind::TEXTS[tag.slot().unwrap()];
+            assert_eq!(kind.group(), ColumnGroup::of_text(tag));
+        }
+    }
     use rox_library::{TrackRow, store};
 
     fn track(path: &str, artist: &str, year: u16) -> TrackRow {

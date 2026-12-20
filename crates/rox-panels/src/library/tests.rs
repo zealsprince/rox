@@ -609,3 +609,40 @@ fn a_folded_composer_is_saved_and_found_by_name() {
         GroupName::Name("Beta".into())
     );
 }
+
+#[test]
+fn the_column_menus_offer_every_column_once_under_its_group() {
+    let offered: Vec<&str> = columns::offered().map(|def| def.key).collect();
+    let choices = column_choices();
+    assert_eq!(choices.len(), offered.len());
+
+    let lines = track_columns::grouped(choices, |choice| choice.group);
+    let mut listed: Vec<String> = lines
+        .iter()
+        .flat_map(|(_, choices)| choices.iter().map(|choice| choice.label.to_string()))
+        .collect();
+    let mut labels: Vec<String> = columns::offered()
+        .map(|def| def.label.to_string())
+        .collect();
+    listed.sort();
+    labels.sort();
+    assert_eq!(listed, labels, "each column in exactly one group's submenu");
+
+    let group_of = |key: &str| columns::column_def(key).map(|def| def.group);
+    assert_eq!(group_of("title"), Some(track_columns::ColumnGroup::Basics));
+    assert_eq!(
+        group_of("album_sort"),
+        Some(track_columns::ColumnGroup::SortNames)
+    );
+    assert_eq!(group_of("label"), Some(track_columns::ColumnGroup::Release));
+    assert_eq!(
+        group_of("conductor"),
+        Some(track_columns::ColumnGroup::Classical)
+    );
+    assert_eq!(
+        group_of("remixer"),
+        Some(track_columns::ColumnGroup::Credits)
+    );
+    assert_eq!(group_of("codec"), Some(track_columns::ColumnGroup::File));
+    assert_eq!(group_of("plays"), Some(track_columns::ColumnGroup::Stats));
+}

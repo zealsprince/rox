@@ -20,7 +20,9 @@ use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, LibraryWait};
-use rox_panel_api::order::{GROUPS, OrderControl, Ordered, by_listens, group_label};
+use rox_panel_api::order::{
+    GROUPS, OrderControl, Ordered, by_listens, group_label, group_lines, kind_group,
+};
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 
@@ -54,7 +56,7 @@ use crate::settings::ui as settings_ui;
 use crate::settings::{GainModeSetting, ShuffleMode};
 use crate::thumbs::Thumb;
 use crate::track_ui::track_cells;
-use crate::track_ui::track_columns::SourceMark;
+use crate::track_ui::track_columns::{self, Choice, SourceMark};
 use crate::track_ui::track_drag::{PlayDrag, PlayDragPreview};
 
 const ART_ROUNDING_MAX: f32 = 24.;
@@ -1778,7 +1780,6 @@ impl TableDelegate for TrackTable {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         self.reword_columns();
-        let shown: HashSet<String> = self.columns.iter().map(|c| c.key.to_string()).collect();
         let panel = self.panel.clone();
         let key = self.columns[col_ix].key.to_string();
         let renamed = self.labels.contains_key(&key);
@@ -1822,7 +1823,7 @@ impl TableDelegate for TrackTable {
                     },
                 ))
             })
-            .context_menu(move |mut menu, _, _| {
+            .context_menu(move |mut menu, window, cx| {
                 let renaming = panel.clone();
                 let key_for_rename = key.clone();
                 menu = menu.item(
@@ -1864,17 +1865,20 @@ impl TableDelegate for TrackTable {
                         }),
                 );
                 menu = menu.separator();
-                for def in columns::offered() {
-                    let key = def.key;
-                    let panel = panel.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(def.label)
-                            .checked(shown.contains(key))
-                            .on_click(move |_, _, cx| {
-                                if let Some(panel) = panel.upgrade() {
-                                    panel.update(cx, |panel, cx| panel.toggle_column(key, cx));
-                                }
-                            }),
+                if let Some(panel) = panel.upgrade() {
+                    menu = menu.submenu(
+                        rox_i18n::t!("library-columns"),
+                        window,
+                        cx,
+                        move |submenu, window, cx| {
+                            track_columns::group_submenus(
+                                submenu,
+                                column_choices(),
+                                &panel,
+                                window,
+                                cx,
+                            )
+                        },
                     );
                 }
                 menu
@@ -3745,35 +3749,18 @@ impl LibraryPanel {
 
     fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_columns(cx);
-        let mut list = div().flex().flex_col().gap(tokens::SPACE_XS);
-        for def in columns::offered() {
+        let entries = columns::offered().map(|def| {
             let key = def.key;
             let on = shown.contains(key);
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .py(px(1.))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| this.toggle_column(key, cx)),
-                    )
-                    .child(settings_ui::checkbox(on))
-                    .child(
-                        div()
-                            .text_color(if on {
-                                palette::text()
-                            } else {
-                                palette::text_muted()
-                            })
-                            .child(def.label),
-                    ),
-            );
-        }
-        list
+            let toggle = cx
+                .listener(move |this, _: &gpui::MouseDownEvent, _, cx| this.toggle_column(key, cx));
+            (
+                def.group,
+                (track_columns::check_line(def.label.into(), on, toggle), on),
+            )
+        });
+
+        track_columns::grouped_checklist(entries)
     }
 
     fn reset_columns(&mut self, cx: &mut Context<Self>) {
@@ -4251,20 +4238,43 @@ impl LibraryPanel {
                     .chain(texts.iter().map(String::as_str))
                     .collect();
 
+                // A line of choices per column group, since one row of them all overflows.
+                let lines = group_lines().into_iter().map(|(column_group, entries)| {
+                    let options: Vec<_> = entries
+                        .into_iter()
+                        .filter_map(|(_, kind)| kind)
+                        .map(|kind| (group_label(Some(kind)), kind))
+                        .collect();
+
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .child(
+                            div()
+                                .w(px(84.))
+                                .flex_none()
+                                .text_xs()
+                                .text_color(palette::text_muted())
+                                .child(column_group.label()),
+                        )
+                        .child(panel::choices_shared(
+                            &options,
+                            self.group_by,
+                            |this: &mut Self, group_by, cx| this.set_group_by(group_by, cx),
+                            cx,
+                        ))
+                });
+
                 rows.keyed(
                     "library-group-by",
                     &keywords,
-                    panel::choices_shared(
-                        &GROUPS
-                            .iter()
-                            .flatten()
-                            .copied()
-                            .map(|kind| (group_label(Some(kind)), kind))
-                            .collect::<Vec<_>>(),
-                        self.group_by,
-                        |this: &mut Self, group_by, cx| this.set_group_by(group_by, cx),
-                        cx,
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tokens::SPACE_XS)
+                        .children(lines),
                 )
             });
 
@@ -4502,19 +4512,8 @@ impl Panel for LibraryPanel {
         let menu = menu.separator().label(rox_i18n::t!("library-menu-display"));
 
         let panel = cx.entity();
-        let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-            panel::follow_panel(&panel, cx);
-            for def in columns::offered() {
-                let key = def.key;
-                submenu = submenu.item(panel::check_row(
-                    def.label,
-                    None,
-                    move |this: &Self| this.columns_shown.contains(key),
-                    move |this, cx| this.toggle_column(key, cx),
-                    &panel,
-                ));
-            }
-            submenu
+        let submenu = PopupMenu::build(window, cx, move |submenu, window, cx| {
+            track_columns::group_submenus(submenu, column_choices(), &panel, window, cx)
         });
         let menu = menu.item(PopupMenuItem::submenu(
             rox_i18n::t!("library-columns"),
@@ -4561,19 +4560,21 @@ impl Panel for LibraryPanel {
 
         if self.headers != Headers::Off {
             let panel = cx.entity();
-            let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
-                panel::follow_panel(&panel, cx);
-                let mut submenu = submenu.check_side(Side::Right);
-                for group_by in GROUPS.iter().flatten().copied() {
-                    submenu = submenu.item(panel::check_row(
-                        group_label(Some(group_by)),
-                        None,
-                        move |this: &Self| this.group_by == group_by,
-                        move |this, cx| this.set_group_by(group_by, cx),
-                        &panel,
-                    ));
-                }
-                submenu
+            let submenu = PopupMenu::build(window, cx, move |submenu, window, cx| {
+                let choices = GROUPS
+                    .iter()
+                    .flatten()
+                    .map(|&group_by| Choice {
+                        label: group_label(Some(group_by)),
+                        group: kind_group(Some(group_by)),
+                        is_on: Rc::new(move |this: &Self| this.group_by == group_by),
+                        toggle: Rc::new(move |this: &mut Self, cx: &mut Context<Self>| {
+                            this.set_group_by(group_by, cx)
+                        }),
+                    })
+                    .collect();
+
+                track_columns::group_submenus(submenu, choices, &panel, window, cx)
             });
             menu = menu.item(PopupMenuItem::submenu(
                 rox_i18n::t!("library-group-by"),
@@ -5069,6 +5070,25 @@ impl Render for ColumnRenameWindow {
 }
 
 /// The place in `TextTag::SHOWN` of the tag a column key names.
+/// The library's columns as grouped menu checks, read off the panel's own copy of what's shown.
+fn column_choices() -> Vec<Choice<LibraryPanel>> {
+    columns::offered()
+        .map(|def| {
+            let key = def.key;
+            Choice {
+                label: def.label.into(),
+                group: def.group,
+                is_on: Rc::new(move |this: &LibraryPanel| this.columns_shown.contains(key)),
+                toggle: Rc::new(
+                    move |this: &mut LibraryPanel, cx: &mut Context<LibraryPanel>| {
+                        this.toggle_column(key, cx)
+                    },
+                ),
+            }
+        })
+        .collect()
+}
+
 fn text_slot(key: &str) -> Option<usize> {
     TextTag::SHOWN.iter().position(|tag| tag.column() == key)
 }

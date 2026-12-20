@@ -1091,6 +1091,57 @@ pub fn queue_meta_for_key(
     }
 }
 
+/// What a track's row holds of the tags the library keeps but never shows as columns.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StoredTags {
+    /// Only the tags with a value, in `TextTag::STORED`'s order.
+    pub texts: Vec<(crate::text_tags::TextTag, String)>,
+    /// 0 where the file names none.
+    pub movement_no: u16,
+    /// None where the file carries no flag.
+    pub compilation: Option<bool>,
+}
+
+impl StoredTags {
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.movement_no == 0 && self.compilation.is_none()
+    }
+}
+
+/// One query for one track's stored tags. None when no row has the id.
+pub fn stored_tags(conn: &Connection, id: i64) -> rusqlite::Result<Option<StoredTags>> {
+    use crate::text_tags::TextTag;
+
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        let texts: Vec<&str> = TextTag::STORED.iter().map(|tag| tag.column()).collect();
+        format!(
+            "SELECT movement_no, compilation, {} FROM tracks WHERE id = ?1",
+            texts.join(", ")
+        )
+    });
+
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+
+    let mut texts = Vec::new();
+    for (at, tag) in TextTag::STORED.into_iter().enumerate() {
+        let value: String = row.get(2 + at)?;
+        if !value.trim().is_empty() {
+            texts.push((tag, value));
+        }
+    }
+
+    Ok(Some(StoredTags {
+        texts,
+        movement_no: row.get(0)?,
+        compilation: row.get::<_, Option<i64>>(1)?.map(|flag| flag != 0),
+    }))
+}
+
 pub fn key_for_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<crate::cue::TrackKey>> {
     let mut stmt = conn.prepare_cached("SELECT source, path, sub FROM tracks WHERE id = ?1")?;
     let mut rows = stmt.query([id])?;

@@ -1,12 +1,14 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, Div, Entity, MouseButton, ObjectFit, Pixels, SharedString, Stateful,
     Window, div, img, prelude::*, px, svg,
 };
 use gpui_component::Side;
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_core::fmt::fmt_ms;
+use rox_library::text_tags::TextTag;
 
 use crate::group_head::{self, HeadPiece, Headers};
 use crate::panel::{self, AppState};
@@ -63,6 +65,161 @@ pub struct Column {
     pub key: &'static str,
     pub label: SharedString,
     pub default_on: bool,
+    pub group: ColumnGroup,
+}
+
+/// Where a column sits in the grouped column choosers. Every list a person picks columns from
+/// shows these in this order, each holding its columns in the list's own order.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ColumnGroup {
+    Basics,
+    SortNames,
+    Release,
+    Classical,
+    Credits,
+    File,
+    Stats,
+    Online,
+}
+
+impl ColumnGroup {
+    pub const ALL: [Self; 8] = [
+        Self::Basics,
+        Self::SortNames,
+        Self::Release,
+        Self::Classical,
+        Self::Credits,
+        Self::File,
+        Self::Stats,
+        Self::Online,
+    ];
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Basics => rox_i18n::t!("column-group-basics"),
+
+            Self::SortNames => rox_i18n::t!("column-group-sort-names"),
+
+            Self::Release => rox_i18n::t!("column-group-release"),
+
+            Self::Classical => rox_i18n::t!("column-group-classical"),
+
+            Self::Credits => rox_i18n::t!("column-group-credits"),
+
+            Self::File => rox_i18n::t!("column-group-file"),
+
+            Self::Stats => rox_i18n::t!("column-group-stats"),
+
+            Self::Online => rox_i18n::t!("column-group-online"),
+        }
+    }
+
+    /// The group of a text tag's column, wherever it's offered. Exhaustive, so a tag that
+    /// becomes shown already has its place.
+    pub fn of_text(tag: TextTag) -> Self {
+        match tag {
+            TextTag::ReleaseType
+            | TextTag::ReleaseStatus
+            | TextTag::Label
+            | TextTag::Media
+            | TextTag::ReleaseCountry
+            | TextTag::CatalogNumber
+            | TextTag::Barcode
+            | TextTag::Asin
+            | TextTag::DiscSubtitle
+            | TextTag::Grouping => Self::Release,
+
+            TextTag::Work | TextTag::Movement | TextTag::Conductor => Self::Classical,
+
+            TextTag::Lyricist | TextTag::Arranger | TextTag::Remixer => Self::Credits,
+
+            TextTag::ComposerSort => Self::SortNames,
+
+            TextTag::ReleaseId
+            | TextTag::ReleaseGroupId
+            | TextTag::ArtistId
+            | TextTag::AlbumArtistId
+            | TextTag::DiscId => Self::Online,
+        }
+    }
+}
+
+/// `items` split by group, in `ColumnGroup::ALL`'s order, each keeping the items' own order.
+/// A group with nothing in it is left out.
+pub fn grouped<T>(
+    items: impl IntoIterator<Item = T>,
+    group: impl Fn(&T) -> ColumnGroup,
+) -> Vec<(ColumnGroup, Vec<T>)> {
+    let mut sorted: Vec<(ColumnGroup, Vec<T>)> =
+        ColumnGroup::ALL.iter().map(|&g| (g, Vec::new())).collect();
+    for item in items {
+        let at = group(&item);
+        if let Some((_, list)) = sorted.iter_mut().find(|(g, _)| *g == at) {
+            list.push(item);
+        }
+    }
+
+    sorted.retain(|(_, list)| !list.is_empty());
+    sorted
+}
+
+pub type Toggle<P> = Rc<dyn Fn(&mut P, &mut Context<P>)>;
+
+/// One column a grouped menu offers: its name, whether it's on, and what flipping it does.
+pub struct Choice<P> {
+    pub label: SharedString,
+    pub group: ColumnGroup,
+    pub is_on: Rc<dyn Fn(&P) -> bool>,
+    pub toggle: Toggle<P>,
+}
+
+/// Adds one submenu per group to `menu`, each holding its columns as live check rows.
+pub fn group_submenus<P: 'static>(
+    mut menu: PopupMenu,
+    choices: Vec<Choice<P>>,
+    panel: &Entity<P>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> PopupMenu {
+    for (group, choices) in grouped(choices, |choice| choice.group) {
+        let panel = panel.clone();
+        let choices = Rc::new(choices);
+        let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
+            panel::follow_panel(&panel, cx);
+            for choice in choices.iter() {
+                let (is_on, toggle) = (choice.is_on.clone(), choice.toggle.clone());
+                submenu = submenu.item(panel::check_row(
+                    choice.label.clone(),
+                    None,
+                    move |this: &P| is_on(this),
+                    move |this, cx| toggle(this, cx),
+                    &panel,
+                ));
+            }
+            submenu
+        });
+        menu = menu.item(PopupMenuItem::submenu(group.label(), submenu));
+    }
+    menu
+}
+
+/// The checks `columns` offer as group submenus, for a panel that hosts its columns by key.
+pub fn column_choices<P: ColumnHost>(columns: &[Column]) -> Vec<Choice<P>> {
+    columns
+        .iter()
+        .map(|col| {
+            let key = col.key;
+            Choice {
+                label: col.label.clone(),
+                group: col.group,
+                is_on: Rc::new(move |this: &P| this.column_shown(key)),
+                toggle: Rc::new(move |this: &mut P, cx: &mut Context<P>| {
+                    let on = this.column_shown(key);
+                    this.set_column(key, !on, cx);
+                }),
+            }
+        })
+        .collect()
 }
 
 pub fn default_columns(columns: &[Column]) -> Vec<String> {
@@ -547,62 +704,79 @@ pub trait HeadingHost: 'static + Sized {
 }
 
 pub fn checklist<P: ColumnHost>(columns: &[Column], panel: &P, cx: &mut Context<P>) -> Div {
-    let mut list = div().flex().flex_col().gap(tokens::SPACE_XS);
-    for col in columns {
+    let entries = columns.iter().map(|col| {
         let key = col.key;
         let on = panel.column_shown(key);
-        list = list.child(
+        let toggle = cx.listener(move |this: &mut P, _: &gpui::MouseDownEvent, _, cx| {
+            let on = this.column_shown(key);
+            this.set_column(key, !on, cx);
+        });
+        (col.group, (check_line(col.label.clone(), on, toggle), on))
+    });
+
+    grouped_checklist(entries)
+}
+
+/// One settings check line: a box and its label, muted while off.
+pub fn check_line(
+    label: SharedString,
+    on: bool,
+    toggle: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .py(px(1.))
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, toggle)
+        .child(settings_ui::checkbox(on))
+        .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(tokens::SPACE_SM)
-                .py(px(1.))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this: &mut P, _, _, cx| {
-                        let on = this.column_shown(key);
-                        this.set_column(key, !on, cx);
-                    }),
-                )
-                .child(settings_ui::checkbox(on))
-                .child(
-                    div()
-                        .text_color(if on {
-                            palette::text()
-                        } else {
-                            palette::text_muted()
-                        })
-                        .child(col.label.clone()),
-                ),
+                .text_color(if on {
+                    palette::text()
+                } else {
+                    palette::text_muted()
+                })
+                .child(label),
+        )
+}
+
+/// Check lines under a heading per group, the heading counting the group's lines that are on.
+pub fn grouped_checklist(entries: impl IntoIterator<Item = (ColumnGroup, (Div, bool))>) -> Div {
+    let mut list = div().flex().flex_col().gap(tokens::SPACE_SM);
+    for (group, lines) in grouped(entries, |(group, _)| *group) {
+        let on = lines.iter().filter(|(_, (_, on))| *on).count();
+        let heading = rox_i18n::t!(
+            "column-group-count",
+            group = group.label().to_string(),
+            on = on as i64,
+            total = lines.len() as i64
         );
+        let mut section = div().flex().flex_col().gap(tokens::SPACE_XS).child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(heading),
+        );
+        for (_, (line, _)) in lines {
+            section = section.child(line);
+        }
+        list = list.child(section);
     }
     list
 }
 
+/// A Columns submenu that opens one submenu per group.
 pub fn columns_submenu<P: ColumnHost>(
     columns: Vec<Column>,
     window: &mut Window,
     cx: &mut Context<P>,
 ) -> Entity<PopupMenu> {
     let panel = cx.entity();
-    PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-        panel::follow_panel(&panel, cx);
-        for col in &columns {
-            let key = col.key;
-            submenu = submenu.item(panel::check_row(
-                col.label.clone(),
-                None,
-                move |this: &P| this.column_shown(key),
-                move |this, cx| {
-                    let on = this.column_shown(key);
-                    this.set_column(key, !on, cx);
-                },
-                &panel,
-            ));
-        }
-        submenu
+    PopupMenu::build(window, cx, move |submenu, window, cx| {
+        group_submenus(submenu, column_choices(&columns), &panel, window, cx)
     })
 }
 
@@ -634,6 +808,49 @@ pub fn headings_submenu<P: HeadingHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_keeps_each_items_order_and_drops_empty_groups() {
+        let items = [
+            ("plays", ColumnGroup::Stats),
+            ("title", ColumnGroup::Basics),
+            ("codec", ColumnGroup::File),
+            ("artist", ColumnGroup::Basics),
+        ];
+        let lines: Vec<(ColumnGroup, Vec<&str>)> = grouped(items, |(_, group)| *group)
+            .into_iter()
+            .map(|(group, items)| (group, items.into_iter().map(|(key, _)| key).collect()))
+            .collect();
+
+        assert_eq!(
+            lines,
+            [
+                (ColumnGroup::Basics, vec!["title", "artist"]),
+                (ColumnGroup::File, vec!["codec"]),
+                (ColumnGroup::Stats, vec!["plays"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_shown_text_tags_split_across_release_classical_and_credits() {
+        let groups: Vec<ColumnGroup> = TextTag::SHOWN.map(ColumnGroup::of_text).to_vec();
+        assert_eq!(
+            groups,
+            [
+                ColumnGroup::Release,
+                ColumnGroup::Release,
+                ColumnGroup::Release,
+                ColumnGroup::Release,
+                ColumnGroup::Classical,
+                ColumnGroup::Release,
+                ColumnGroup::Classical,
+                ColumnGroup::Credits,
+                ColumnGroup::Credits,
+                ColumnGroup::Credits,
+            ]
+        );
+    }
 
     fn track(album: &'static str, track_id: i64) -> GroupTrack<'static> {
         GroupTrack {

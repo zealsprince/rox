@@ -51,6 +51,114 @@ impl LibraryRead {
     }
 }
 
+/// One read in flight at a time, for the newest key asked for. Keys asked for while a read runs
+/// replace each other, so a fast run of asks costs the running read and one more, never a read
+/// per key.
+#[derive(Debug)]
+pub struct Latest<K> {
+    running: Option<K>,
+    next: Option<K>,
+}
+
+impl<K> Default for Latest<K> {
+    fn default() -> Self {
+        Latest {
+            running: None,
+            next: None,
+        }
+    }
+}
+
+impl<K: Clone + PartialEq> Latest<K> {
+    /// The key to start a read for now, or None while one runs: `key` then waits as the next.
+    pub fn ask(&mut self, key: K) -> Option<K> {
+        if self.running.as_ref() == Some(&key) {
+            self.next = None;
+            return None;
+        }
+
+        if self.running.is_some() {
+            self.next = Some(key);
+            return None;
+        }
+
+        self.running = Some(key.clone());
+        Some(key)
+    }
+
+    /// The running read finished. Whether what it read is still the newest ask, and the key to
+    /// read next if it isn't.
+    pub fn finish(&mut self) -> (bool, Option<K>) {
+        let ran = self.running.take();
+
+        match self.next.take() {
+            Some(next) if Some(&next) != ran.as_ref() => {
+                self.running = Some(next.clone());
+                (false, Some(next))
+            }
+
+            _ => (true, None),
+        }
+    }
+
+    /// Forgets the waiting ask: a read already running still lands through `finish`.
+    pub fn drop_next(&mut self) {
+        self.next = None;
+    }
+
+    pub fn running(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
+#[cfg(test)]
+mod latest_tests {
+    use super::Latest;
+
+    #[test]
+    fn a_fast_run_of_asks_reads_the_first_and_the_last() {
+        let mut latest = Latest::default();
+        let mut started = Vec::new();
+
+        started.extend(latest.ask(1));
+        for key in 2..=9 {
+            started.extend(latest.ask(key));
+        }
+        assert_eq!(started, [1], "nothing else starts while the first reads");
+
+        let (current, next) = latest.finish();
+        assert!(!current, "what the first read is stale");
+        assert_eq!(next, Some(9), "only the last ask waited");
+        started.extend(next);
+
+        assert_eq!(latest.finish(), (true, None));
+        assert_eq!(started, [1, 9]);
+        assert!(!latest.running());
+    }
+
+    #[test]
+    fn asking_again_for_the_running_key_waits_for_nothing() {
+        let mut latest = Latest::default();
+        assert_eq!(latest.ask("a"), Some("a"));
+        assert_eq!(latest.ask("b"), None);
+        assert_eq!(
+            latest.ask("a"),
+            None,
+            "back to the running key drops the wait"
+        );
+        assert_eq!(latest.finish(), (true, None));
+    }
+
+    #[test]
+    fn a_dropped_wait_lets_the_running_read_land() {
+        let mut latest = Latest::default();
+        latest.ask(1);
+        latest.ask(2);
+        latest.drop_next();
+        assert_eq!(latest.finish(), (true, None));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

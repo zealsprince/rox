@@ -13,6 +13,7 @@ use crate::group_head::{self, ArtSide, HeadPiece, Headers, TileFace};
 use crate::panel::{PanelChrome, dedup};
 use crate::query::shared_query::QuerySource;
 use crate::settings::GainModeSetting;
+use crate::track_ui::track_columns::ColumnGroup;
 
 pub struct ColumnDef {
     pub key: &'static str,
@@ -21,6 +22,7 @@ pub struct ColumnDef {
     pub right: bool,
     pub default_on: bool,
     pub sort: SortKey,
+    pub group: ColumnGroup,
 }
 
 /// Adding one is an entry here plus its arm in `TrackTable::render_td`. The shown text tags'
@@ -43,6 +45,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::TrackNo,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "track",
@@ -51,6 +54,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: true,
             sort: SortKey::TrackNo,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "title",
@@ -59,6 +63,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: true,
             sort: SortKey::Title,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "title_sort",
@@ -67,6 +72,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::TitleSort,
+            group: ColumnGroup::SortNames,
         },
         ColumnDef {
             key: "artist",
@@ -75,6 +81,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: true,
             sort: SortKey::Artist,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "artist_sort",
@@ -83,6 +90,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::ArtistSort,
+            group: ColumnGroup::SortNames,
         },
         ColumnDef {
             key: "album_artist",
@@ -91,6 +99,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::AlbumArtist,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "album_artist_sort",
@@ -99,6 +108,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::AlbumArtistSort,
+            group: ColumnGroup::SortNames,
         },
         ColumnDef {
             key: "album",
@@ -107,6 +117,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: true,
             sort: SortKey::Album,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "album_sort",
@@ -115,6 +126,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::AlbumSort,
+            group: ColumnGroup::SortNames,
         },
         ColumnDef {
             key: "genre",
@@ -123,6 +135,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Genre,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "comment",
@@ -131,6 +144,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Comment,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "composer",
@@ -139,6 +153,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Composer,
+            group: ColumnGroup::Classical,
         },
         ColumnDef {
             key: "year",
@@ -147,6 +162,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Year,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "date",
@@ -155,6 +171,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Year,
+            group: ColumnGroup::Release,
         },
         ColumnDef {
             key: "original_date",
@@ -163,6 +180,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::OriginalYear,
+            group: ColumnGroup::Release,
         },
         ColumnDef {
             key: "codec",
@@ -171,6 +189,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Codec,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "source",
@@ -179,6 +198,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Source,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "bitrate",
@@ -187,6 +207,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: true,
             sort: SortKey::Bitrate,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "sample_rate",
@@ -195,6 +216,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::SampleRate,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "bit_depth",
@@ -203,6 +225,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::BitDepth,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "gain",
@@ -211,6 +234,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::TrackGain,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "duration",
@@ -219,6 +243,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: true,
             sort: SortKey::Duration,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "bpm",
@@ -227,6 +252,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Bpm,
+            group: ColumnGroup::Stats,
         },
         ColumnDef {
             key: "rating",
@@ -235,6 +261,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: true,
             sort: SortKey::Rating,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "favourite",
@@ -243,6 +270,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: false,
             default_on: false,
             sort: SortKey::Rating,
+            group: ColumnGroup::Basics,
         },
         ColumnDef {
             key: "plays",
@@ -251,6 +279,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Plays,
+            group: ColumnGroup::Stats,
         },
         ColumnDef {
             key: "last_played",
@@ -261,6 +290,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::LastPlayed,
+            group: ColumnGroup::Stats,
         },
         ColumnDef {
             key: "added",
@@ -269,6 +299,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Added,
+            group: ColumnGroup::File,
         },
         ColumnDef {
             key: "similar",
@@ -277,6 +308,7 @@ pub fn columns() -> &'static [ColumnDef] {
             right: true,
             default_on: false,
             sort: SortKey::Title,
+            group: ColumnGroup::Stats,
         },
     ];
 
@@ -300,6 +332,7 @@ fn text_column(tag: TextTag) -> ColumnDef {
         right: false,
         default_on: false,
         sort: SortKey::of_text(tag).unwrap_or(SortKey::Title),
+        group: ColumnGroup::of_text(tag),
     }
 }
 

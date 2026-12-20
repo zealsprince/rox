@@ -38,9 +38,9 @@ use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::track_ui::track_cells;
 use crate::track_ui::track_columns::{
-    self, ART_MARGIN_MAX, Column, ColumnHost, GroupTrack, HEAD_GAP_MAX, HEAD_HEIGHT_MAX,
-    HEAD_TEXT_MAX, HEAD_TEXT_MIN, HEAD_TEXT_STOCK, HeadSlot, HeadingHost, ROW_HEIGHT_MAX,
-    ROW_HEIGHT_MIN, ROW_HEIGHT_STOCK, ROW_SPACING_MAX, SourceMark,
+    self, ART_MARGIN_MAX, Column, ColumnGroup, ColumnHost, GroupTrack, HEAD_GAP_MAX,
+    HEAD_HEIGHT_MAX, HEAD_TEXT_MAX, HEAD_TEXT_MIN, HEAD_TEXT_STOCK, HeadSlot, HeadingHost,
+    ROW_HEIGHT_MAX, ROW_HEIGHT_MIN, ROW_HEIGHT_STOCK, ROW_SPACING_MAX, SourceMark,
 };
 use crate::track_ui::track_drag::PlayDrag;
 use crate::unknown_play::{self, Lookup, Picker};
@@ -69,61 +69,73 @@ fn columns() -> Vec<Column> {
             key: "cover",
             label: rox_i18n::t!("columns-cover"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "number",
             label: rox_i18n::t!("columns-number"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "name",
             label: rox_i18n::t!("columns-name"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "artist",
             label: rox_i18n::t!("head-piece-artist"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "album",
             label: rox_i18n::t!("head-piece-album"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "year",
             label: rox_i18n::t!("head-piece-year"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "genre",
             label: rox_i18n::t!("head-piece-genre"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "duration",
             label: rox_i18n::t!("info-item-duration"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "source",
             label: rox_i18n::t!("columns-source"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "plays",
             label: rox_i18n::t!("status-item-plays"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "rating",
             label: rox_i18n::t!("info-item-rating"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "favourite",
             label: rox_i18n::t!("info-item-favourite"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
     ]
 }

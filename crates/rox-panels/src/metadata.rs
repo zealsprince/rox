@@ -16,11 +16,13 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::listens::TrackSummary;
 use rox_library::projection::FilterField;
+use rox_library::store::StoredTags;
 use rox_library::text_tags::{SHOWN, TextTag};
 use rox_library::writer::{self, Change, Field};
 use rox_net::providers::TrackQuery;
 use rox_net::providers::lastfm::TrackStats;
 use rox_net::providers::musicbrainz::ReleaseFacts;
+use rox_panel_api::library_read::Latest;
 use rox_panel_api::spin::Spinner;
 use rox_romanize::{Japanese, Reading};
 use serde::{Deserialize, Serialize};
@@ -39,7 +41,7 @@ use crate::query::shared_query::{self, SharedQuery};
 use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::source::{ResolvedTrack, TrackSource};
-use crate::track_ui::track_columns::{self, Column};
+use crate::track_ui::track_columns::{self, Column, ColumnGroup};
 
 mod settings_pages;
 
@@ -58,6 +60,9 @@ pub struct MetadataConfig {
     pub stripes: bool,
     pub row_borders: bool,
     pub fields: Vec<String>,
+    /// The section of stored tags under the rows. Closed, it reads nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub details_open: bool,
 }
 
 impl Default for MetadataConfig {
@@ -74,6 +79,7 @@ impl Default for MetadataConfig {
             stripes: true,
             row_borders: false,
             fields: track_columns::default_columns(&fields()),
+            details_open: false,
         }
     }
 }
@@ -238,6 +244,7 @@ fn fields() -> Vec<Column> {
         key: tag.column(),
         label: rox_i18n::translate(&tag.label_key(), None),
         default_on: false,
+        group: ColumnGroup::of_text(tag),
     });
     columns.splice(at..at, texts);
     columns
@@ -249,236 +256,283 @@ fn named_columns() -> Vec<Column> {
             key: "title_sort",
             label: rox_i18n::t!("metadata-field-title-sort"),
             default_on: true,
+            group: ColumnGroup::SortNames,
         },
         Column {
             key: "artist_sort",
             label: rox_i18n::t!("metadata-field-artist-sort"),
             default_on: true,
+            group: ColumnGroup::SortNames,
         },
         Column {
             key: "album",
             label: rox_i18n::t!("head-piece-album"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "album_sort",
             label: rox_i18n::t!("metadata-field-album-sort"),
             default_on: true,
+            group: ColumnGroup::SortNames,
         },
         Column {
             key: "album_artist",
             label: rox_i18n::t!("filter-field-album-artist"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "album_artist_sort",
             label: rox_i18n::t!("metadata-field-album-artist-sort"),
             default_on: true,
+            group: ColumnGroup::SortNames,
         },
         Column {
             key: "disc",
             label: rox_i18n::t!("metadata-field-disc"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "track",
             label: rox_i18n::t!("metadata-field-track"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "genre",
             label: rox_i18n::t!("head-piece-genre"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "composer",
             label: rox_i18n::t!("tags-field-composer"),
             default_on: false,
+            group: ColumnGroup::Classical,
         },
         Column {
             key: "year",
             label: rox_i18n::t!("head-piece-year"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "original_date",
             label: rox_i18n::t!("tags-field-original-date"),
             default_on: false,
+            group: ColumnGroup::Release,
         },
         Column {
             key: "duration",
             label: rox_i18n::t!("info-item-duration"),
             default_on: true,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "bpm",
             label: rox_i18n::t!("columns-bpm"),
             default_on: true,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "codec",
             label: rox_i18n::t!("metadata-field-codec"),
             default_on: true,
+            group: ColumnGroup::File,
         },
         Column {
             key: "bitrate",
             label: rox_i18n::t!("metadata-field-bitrate"),
             default_on: true,
+            group: ColumnGroup::File,
         },
         Column {
             key: "sample_rate",
             label: rox_i18n::t!("metadata-field-sample-rate"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "bit_depth",
             label: rox_i18n::t!("metadata-field-bit-depth"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "gain_track",
             label: rox_i18n::t!("metadata-field-gain-track"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "gain_album",
             label: rox_i18n::t!("metadata-field-gain-album"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "file",
             label: rox_i18n::t!("metadata-field-file"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "plays",
             label: rox_i18n::t!("status-item-plays"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "rating",
             label: rox_i18n::t!("info-item-rating"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "last_played",
             label: rox_i18n::t!("metadata-field-last-played"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "first_played",
             label: rox_i18n::t!("metadata-field-first-played"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "recent_plays",
             label: rox_i18n::t!("metadata-field-recent-plays"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "rank",
             label: rox_i18n::t!("metadata-field-rank"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "bookmarks",
             label: rox_i18n::t!("metadata-field-bookmarks"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "size",
             label: rox_i18n::t!("metadata-field-size"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "folder",
             label: rox_i18n::t!("metadata-field-folder"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "cover",
             label: rox_i18n::t!("metadata-field-cover"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "lyrics",
             label: rox_i18n::t!("metadata-field-lyrics"),
             default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "copies",
             label: rox_i18n::t!("metadata-field-copies"),
             default_on: false,
+            group: ColumnGroup::Release,
         },
         Column {
             key: "linked",
             label: rox_i18n::t!("metadata-field-linked"),
             default_on: true,
+            group: ColumnGroup::Release,
         },
         Column {
             key: "similar",
             label: rox_i18n::t!("metadata-field-similar"),
             default_on: false,
+            group: ColumnGroup::Stats,
         },
         Column {
             key: "missing",
             label: rox_i18n::t!("metadata-field-missing"),
             default_on: false,
+            group: ColumnGroup::File,
         },
         Column {
             key: "mb_label",
             label: rox_i18n::t!("metadata-field-mb-label"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "mb_country",
             label: rox_i18n::t!("metadata-field-mb-country"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "mb_date",
             label: rox_i18n::t!("metadata-field-mb-date"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "mb_first_release",
             label: rox_i18n::t!("metadata-field-mb-first-release"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "mb_isrc",
             label: rox_i18n::t!("metadata-field-mb-isrc"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "lastfm_listeners",
             label: rox_i18n::t!("metadata-field-lastfm-listeners"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "lastfm_plays",
             label: rox_i18n::t!("metadata-field-lastfm-plays"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "lastfm_user_plays",
             label: rox_i18n::t!("metadata-field-lastfm-user-plays"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "lastfm_loved",
             label: rox_i18n::t!("metadata-field-lastfm-loved"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "lastfm_tags",
             label: rox_i18n::t!("metadata-field-lastfm-tags"),
             default_on: false,
+            group: ColumnGroup::Online,
         },
         Column {
             key: "added",
             label: rox_i18n::t!("columns-scanned"),
             default_on: false,
+            group: ColumnGroup::File,
         },
     ]
 }
@@ -489,6 +543,39 @@ fn offered() -> Vec<Column> {
         .into_iter()
         .filter(|col| tempo || col.key != "bpm")
         .collect()
+}
+
+/// The stored tags a track has, as labelled rows in the details order.
+fn stored_rows(tags: &StoredTags) -> Vec<(SharedString, String)> {
+    let mut rows = Vec::new();
+    for (tag, value) in &tags.texts {
+        rows.push((rox_i18n::translate(&tag.label_key(), None), value.clone()));
+
+        if *tag == TextTag::Movement && tags.movement_no > 0 {
+            rows.push((
+                rox_i18n::t!("tags-field-movement-number"),
+                tags.movement_no.to_string(),
+            ));
+        }
+    }
+
+    let named_movement = tags.texts.iter().any(|(tag, _)| *tag == TextTag::Movement);
+    if !named_movement && tags.movement_no > 0 {
+        rows.push((
+            rox_i18n::t!("tags-field-movement-number"),
+            tags.movement_no.to_string(),
+        ));
+    }
+
+    if let Some(compilation) = tags.compilation {
+        let value = match compilation {
+            true => rox_i18n::t!("metadata-details-yes"),
+            false => rox_i18n::t!("metadata-details-no"),
+        };
+        rows.push((rox_i18n::t!("tags-field-compilation"), value.to_string()));
+    }
+
+    rows
 }
 
 fn fmt_gain(db: f32) -> String {
@@ -701,6 +788,8 @@ pub struct MetadataPanel {
     release_pending: Option<TrackKey>,
     release_generation: u64,
     release_stale: bool,
+    stored: Option<(i64, Option<StoredTags>)>,
+    stored_reads: Latest<i64>,
     art: panel::TrackedImage,
     resolved: ResolvedTrack,
     source_label: Option<(String, SharedString)>,
@@ -747,6 +836,7 @@ impl MetadataPanel {
                 }
                 this.resolved.invalidate();
                 this.details = None;
+                this.stored = None;
                 this.totals = None;
                 this.library_bytes = None;
                 this.library_bytes_generation += 1;
@@ -778,6 +868,8 @@ impl MetadataPanel {
             release_pending: None,
             release_generation: 0,
             release_stale: false,
+            stored: None,
+            stored_reads: Latest::default(),
             art: panel::TrackedImage::default(),
             resolved: ResolvedTrack::default(),
             source_label: None,
@@ -790,6 +882,140 @@ impl MetadataPanel {
             _library_changed,
             _retire_on_drop,
         }
+    }
+
+    /// Reads the stored tags of `track_id` unless they're in hand. While a read runs, a newer
+    /// ask only waits, so a run of selections reads the first and the last.
+    fn ensure_stored(&mut self, track_id: i64, cx: &mut Context<Self>) {
+        if self.stored.as_ref().is_some_and(|(id, _)| *id == track_id) {
+            self.stored_reads.drop_next();
+            return;
+        }
+
+        if let Some(id) = self.stored_reads.ask(track_id) {
+            self.read_stored(id, cx);
+        }
+    }
+
+    fn read_stored(&mut self, track_id: i64, cx: &mut Context<Self>) {
+        let read = rox_services::library_io::read(&self.state.library, cx, move |conn| {
+            rox_library::store::stored_tags(conn, track_id)
+        });
+
+        // Still opening: let go, and the Updated its landing brings asks again.
+        let Some(read) = read else {
+            self.stored_reads.finish();
+            return;
+        };
+
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| {
+                match read {
+                    Ok(tags) => this.stored = Some((track_id, tags)),
+                    Err(e) => log::warn!("metadata: reading stored tags failed: {e}"),
+                }
+
+                let (_, next) = this.stored_reads.finish();
+                if let Some(next) = next {
+                    this.read_stored(next, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        self.config.details_open = !self.config.details_open;
+        if !self.config.details_open {
+            self.stored_reads.drop_next();
+        }
+        cx.notify();
+    }
+
+    /// The stored tags under the rows: a heading that opens and closes it, then one row per tag
+    /// with a value. Each row copies like any other.
+    fn stored_section(
+        &mut self,
+        track_id: Option<i64>,
+        table: bool,
+        weak: &WeakEntity<Self>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.config.details_open;
+        let heading = div()
+            .id("metadata-details-head")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .when(table, |d| d.px(tokens::SPACE_MD))
+            .py(px(3.))
+            .cursor_pointer()
+            .text_color(palette::text_muted())
+            .hover(|d| d.text_color(palette::text()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx)))
+            .child(
+                svg()
+                    .path(if open {
+                        icons::CHEVRON_DOWN
+                    } else {
+                        icons::CHEVRON_RIGHT
+                    })
+                    .size(px(12.))
+                    .text_color(palette::text_muted()),
+            )
+            .child(rox_i18n::t!("metadata-details"));
+
+        let section = div().flex().flex_col().mt(tokens::SPACE_SM).child(heading);
+        if !open {
+            return section;
+        }
+
+        let note = |text: SharedString| {
+            div()
+                .when(table, |d| d.px(tokens::SPACE_MD))
+                .py(px(3.))
+                .text_color(palette::text_faint())
+                .child(text)
+        };
+
+        let Some(track_id) = track_id else {
+            return section.child(note(rox_i18n::t!("metadata-details-none")));
+        };
+
+        self.ensure_stored(track_id, cx);
+        let tags = match &self.stored {
+            Some((id, Some(tags))) if *id == track_id => tags.clone(),
+
+            Some((id, None)) if *id == track_id => StoredTags::default(),
+
+            _ => {
+                return section.child(
+                    div()
+                        .when(table, |d| d.px(tokens::SPACE_MD))
+                        .py(px(3.))
+                        .child(Spinner::new().with_size(Size::Small)),
+                );
+            }
+        };
+
+        let rows = stored_rows(&tags);
+        if rows.is_empty() {
+            return section.child(note(rox_i18n::t!("metadata-details-none")));
+        }
+
+        let (stripes, borders) = (self.config.stripes, self.config.row_borders);
+        section.children(rows.into_iter().enumerate().map(|(ix, (label, value))| {
+            let cell = div().min_w_0().truncate().child(value.clone());
+            let row = match table {
+                true => table_row(ix, label.clone(), cell, stripes, borders),
+                false => field(label.clone(), cell),
+            };
+            copy_target(row, label, value, weak)
+        }))
     }
 
     fn mark_lookups_stale(&mut self) {
@@ -2637,6 +2863,7 @@ impl MetadataPanel {
             .map(|d| d.artist_sort.clone())
             .unwrap_or_default();
         let title_field = details.as_ref().and_then(|_| query_field("title"));
+        let track_id = details.as_ref().map(|d| d.track_id);
 
         if self.config.display == MetadataDisplay::Table {
             let mut rows: Vec<FieldRow> = Vec::new();
@@ -2667,6 +2894,7 @@ impl MetadataPanel {
                     copy_target(element, row.label, value, &weak)
                 })
                 .collect();
+            let stored = self.stored_section(track_id, true, &weak, cx);
             return root.child(
                 div()
                     .id("metadata-table")
@@ -2680,7 +2908,8 @@ impl MetadataPanel {
                             .flex()
                             .flex_col()
                             .py(tokens::SPACE_XS)
-                            .children(rows),
+                            .children(rows)
+                            .child(stored),
                     ),
             );
         }
@@ -2722,6 +2951,7 @@ impl MetadataPanel {
                 copy_target(element, row.label, value, &weak)
             })
             .collect();
+        let stored = self.stored_section(track_id, false, &weak, cx);
         let sheet = div()
             .max_w_full()
             .min_w_0()
@@ -2740,7 +2970,8 @@ impl MetadataPanel {
                         .gap(px(2.))
                         .children(rows),
                 )
-            });
+            })
+            .child(stored);
 
         root.child(scroll_frame("metadata-sheet", align, sheet))
     }
@@ -3001,6 +3232,63 @@ mod tests {
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::ArtistSort);
         assert!(changes[0].value.is_none());
+    }
+
+    #[test]
+    fn stored_rows_leave_out_the_empty_and_name_each_value() {
+        use rox_library::store::StoredTags;
+        use rox_library::text_tags::TextTag;
+
+        assert!(super::stored_rows(&StoredTags::default()).is_empty());
+
+        let tags = StoredTags {
+            texts: vec![
+                (TextTag::Movement, "Adagio".into()),
+                (TextTag::ReleaseId, "rel-id".into()),
+            ],
+            movement_no: 2,
+            compilation: Some(true),
+        };
+        let rows: Vec<(String, String)> = super::stored_rows(&tags)
+            .into_iter()
+            .map(|(label, value)| (label.to_string(), value))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Movement".to_string(), "Adagio".to_string()),
+                ("Movement number".to_string(), "2".to_string()),
+                ("MusicBrainz release".to_string(), "rel-id".to_string()),
+                ("Compilation".to_string(), "Yes".to_string()),
+            ]
+        );
+
+        let numbered = StoredTags {
+            movement_no: 4,
+            ..StoredTags::default()
+        };
+        assert_eq!(
+            super::stored_rows(&numbered).len(),
+            1,
+            "a number with no name still shows"
+        );
+    }
+
+    #[test]
+    fn the_fields_menu_groups_every_row_once() {
+        use crate::track_ui::track_columns::{ColumnGroup, grouped};
+
+        let all = fields();
+        let lines = grouped(fields(), |col| col.group);
+        let listed: usize = lines.iter().map(|(_, cols)| cols.len()).sum();
+        assert_eq!(listed, all.len());
+
+        for (group, cols) in &lines {
+            for col in cols {
+                let online = col.key.starts_with("mb_") || col.key.starts_with("lastfm_");
+                assert_eq!(*group == ColumnGroup::Online, online, "{}", col.key);
+            }
+        }
     }
 
     #[test]

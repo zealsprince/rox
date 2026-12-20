@@ -175,6 +175,23 @@ impl TextTag {
         format!("tags-field-{}", self.column().replace('_', "-"))
     }
 
+    /// The tags kept in the library and never shown as columns, in the order a details list
+    /// shows them. With `SHOWN` they cover every tag.
+    pub const STORED: [TextTag; 12] = [
+        Self::DiscSubtitle,
+        Self::Movement,
+        Self::CatalogNumber,
+        Self::Barcode,
+        Self::ReleaseStatus,
+        Self::Asin,
+        Self::ComposerSort,
+        Self::ReleaseId,
+        Self::ReleaseGroupId,
+        Self::ArtistId,
+        Self::AlbumArtistId,
+        Self::DiscId,
+    ];
+
     pub fn column(self) -> &'static str {
         match self {
             Self::ReleaseType => "release_type",

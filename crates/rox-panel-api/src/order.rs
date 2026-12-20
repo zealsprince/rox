@@ -23,6 +23,7 @@ use rox_services::catalog::Library;
 
 use crate::panel::{self, ArrangeEntry, PanelSettings};
 use crate::panel_settings;
+use crate::track_ui::track_columns::{ColumnGroup, grouped};
 
 actions!(order_list, [NextBlock, PreviousBlock]);
 
@@ -54,11 +55,14 @@ pub const BY_HAND_ICON: &str = icons::MOVE;
 const LIST_MIN_W: Pixels = px(220.);
 const PREVIEW_W: Pixels = px(280.);
 
+/// The name leading each line of groupings.
+const GROUP_LEAD_W: Pixels = px(84.);
+
 /// The fewest of the library's things the preview shows.
 const PREVIEW_ROWS: usize = 8;
 
-/// What a list of tracks can gather under headings, the first being no headings. The shown
-/// text tags follow composers, in `TextTag::SHOWN`'s order.
+/// What a list of tracks can gather under headings, the first being no headings. They run in
+/// their column groups' order, so a row of them laid out a line per group reads in this order.
 pub static GROUPS: std::sync::LazyLock<Vec<Option<Kind>>> = std::sync::LazyLock::new(|| {
     let named = [
         None,
@@ -69,9 +73,42 @@ pub static GROUPS: std::sync::LazyLock<Vec<Option<Kind>>> = std::sync::LazyLock:
         Some(Kind::OriginalYear),
         Some(Kind::Composer),
     ];
+    let all = named.into_iter().chain(Kind::TEXTS.map(Some));
 
-    named.into_iter().chain(Kind::TEXTS.map(Some)).collect()
+    grouped(all, |&kind| kind_group(kind))
+        .into_iter()
+        .flat_map(|(_, kinds)| kinds)
+        .collect()
 });
+
+/// The column group a grouping sits in, matching where its column sits.
+pub fn kind_group(kind: Option<Kind>) -> ColumnGroup {
+    let Some(kind) = kind else {
+        return ColumnGroup::Basics;
+    };
+
+    match kind {
+        Kind::Track | Kind::Album | Kind::Artist | Kind::Genre | Kind::Year => ColumnGroup::Basics,
+
+        Kind::OriginalYear => ColumnGroup::Release,
+
+        Kind::Composer => ColumnGroup::Classical,
+
+        rox_library::text_kinds!() => kind
+            .text()
+            .map_or(ColumnGroup::Basics, ColumnGroup::of_text),
+    }
+}
+
+/// A grouping with its place in `GROUPS`.
+pub type Placed = (usize, Option<Kind>);
+
+/// `GROUPS` split a line per column group, each entry with its place in `GROUPS`.
+pub fn group_lines() -> Vec<(ColumnGroup, Vec<Placed>)> {
+    grouped(GROUPS.iter().copied().enumerate(), |&(_, kind)| {
+        kind_group(kind)
+    })
+}
 
 /// What a shown text tag is called on a column, a row or a heading.
 pub fn text_label(tag: TextTag) -> SharedString {
@@ -2022,21 +2059,46 @@ fn list_of<P: PanelSettings>(
                 .filter(|rows| fits && !rows.is_empty())
                 .map(preview_pane);
 
+            // One line per column group, each led by the group's name, so the row never
+            // outgrows the popover however many groupings there are.
             let groups = group.map(|current| {
-                let segments = GROUPS.iter().enumerate().map(|(at, &choice)| {
-                    let control = control.clone();
-                    let apply = apply.clone();
+                let lines = group_lines().into_iter().map(|(column_group, entries)| {
+                    let segments = entries.into_iter().map(|(at, choice)| {
+                        let control = control.clone();
+                        let apply = apply.clone();
 
-                    segment(
-                        group_label(choice),
-                        choice == current,
-                        group_cursor == Some(at),
-                    )
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        let picked = control.update(cx, |control, _| control.picker.pick_group(at));
-                        apply(picked, cx);
-                    })
+                        segment(
+                            group_label(choice),
+                            choice == current,
+                            group_cursor == Some(at),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |_, window, cx| {
+                                window.prevent_default();
+                                let picked =
+                                    control.update(cx, |control, _| control.picker.pick_group(at));
+                                apply(picked, cx);
+                            },
+                        )
+                    });
+
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .w(GROUP_LEAD_W)
+                                .flex_none()
+                                .px(tokens::SPACE_SM)
+                                .text_xs()
+                                .truncate()
+                                .text_color(palette::text_faint())
+                                .child(column_group.label()),
+                        )
+                        .children(segments)
                 });
 
                 div()
@@ -2047,7 +2109,7 @@ fn list_of<P: PanelSettings>(
                     .border_b_1()
                     .border_color(palette::border_light())
                     .child(block_label(rox_i18n::t!("library-group-by")))
-                    .child(div().flex().flex_row().gap(px(2.)).children(segments))
+                    .children(lines)
             });
 
             let on_row = |row: usize, el: gpui::Div| {
@@ -2722,6 +2784,34 @@ mod tests {
     }
 
     #[test]
+    fn the_groupings_run_a_line_per_column_group_in_their_own_order() {
+        let lines = group_lines();
+        let flat: Vec<usize> = lines
+            .iter()
+            .flat_map(|(_, entries)| entries.iter().map(|&(at, _)| at))
+            .collect();
+        assert_eq!(
+            flat,
+            (0..GROUPS.len()).collect::<Vec<_>>(),
+            "Left and Right read the lines"
+        );
+
+        let order: Vec<ColumnGroup> = lines.iter().map(|&(group, _)| group).collect();
+        assert_eq!(
+            order,
+            [
+                ColumnGroup::Basics,
+                ColumnGroup::Release,
+                ColumnGroup::Classical,
+                ColumnGroup::Credits
+            ]
+        );
+        for (group, entries) in &lines {
+            assert!(entries.iter().all(|&(_, kind)| kind_group(kind) == *group));
+        }
+    }
+
+    #[test]
     fn every_grouping_has_a_name() {
         let names: Vec<SharedString> = GROUPS.iter().map(|&group| group_label(group)).collect();
 
@@ -2734,13 +2824,13 @@ mod tests {
                 "Genre",
                 "Year",
                 "Original year",
-                "Composer",
                 "Release type",
                 "Label",
                 "Media",
                 "Release country",
-                "Work",
                 "Grouping",
+                "Composer",
+                "Work",
                 "Conductor",
                 "Lyricist",
                 "Arranger",

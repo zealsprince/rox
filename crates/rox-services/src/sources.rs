@@ -102,11 +102,19 @@ pub fn syncing_source() -> Option<String> {
 }
 
 fn accounts() -> Vec<SubsonicAccount> {
-    Settings::load().accounts.subsonic_servers
+    accounts_state().subsonic_servers
 }
 
+#[cfg(not(test))]
 fn accounts_state() -> AccountsState {
     Settings::load().accounts
+}
+
+/// A test has no accounts. Loading settings here would read the ones on the machine running the
+/// suite, and a first load makes the data folder, which CI fails a test for leaving behind.
+#[cfg(test)]
+fn accounts_state() -> AccountsState {
+    AccountsState::default()
 }
 
 /// A renderer's record shares the list and may share an id, but it's never a library source.

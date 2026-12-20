@@ -251,7 +251,7 @@ fn open() -> Option<Connection> {
 
 #[cfg(not(test))]
 fn open() -> Option<Connection> {
-    let db = rox_core::settings::data_dir().join("library.db");
+    let db = rox_core::settings::data_dir_unmade().join("library.db");
 
     // Opening would make an empty database where the user's one should be.
     if !db.exists() {

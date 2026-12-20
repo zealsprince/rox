@@ -310,6 +310,8 @@ pub struct WindowsState {
     pub composition: Option<LayoutSize>,
     #[serde(alias = "panel_settings_window", deserialize_with = "lenient::option")]
     pub panel_settings: Option<LayoutSize>,
+    #[serde(deserialize_with = "lenient::option")]
+    pub cover_inspector: Option<LayoutSize>,
     pub queue_view: Option<serde_json::Value>,
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",

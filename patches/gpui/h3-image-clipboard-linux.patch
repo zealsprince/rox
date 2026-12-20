@@ -1,0 +1,164 @@
+An image goes on the clipboard on Linux.
+
+Under Wayland the clipboard and the primary selection were offered as
+text whatever the item held, so an image item landed in other programs
+as an empty string. An item with no text is now offered under its
+image's own mime type and the image's bytes are sent for it. An item
+with text is offered as text, as before.
+
+Under X11 `write_to_clipboard` wrote only the item's text. An item with
+no text now goes through `set_image`, which also stops announcing every
+image as image/png and uses the image's own format.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/linux/wayland/clipboard.rs
++++ b/src/platform/linux/wayland/clipboard.rs
+@@ -23,6 +23,29 @@
+ /// Text mime types that we'll accept from other programs.
+ pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
+ 
++fn image_of(item: &ClipboardItem) -> Option<&Image> {
++    item.entries().iter().find_map(|entry| match entry {
++        ClipboardEntry::Image(image) => Some(image),
++        ClipboardEntry::String(_) => None,
++    })
++}
++
++/// The mime types an item is offered under: text when it holds any, else its image's own type.
++pub(crate) fn offered_mime_types(item: &ClipboardItem) -> Vec<&'static str> {
++    match (item.text(), image_of(item)) {
++        (None, Some(image)) => vec![image.format.mime_type()],
++        _ => TEXT_MIME_TYPES.to_vec(),
++    }
++}
++
++fn offered_bytes(item: &ClipboardItem, mime_type: &str) -> Option<Vec<u8>> {
++    match (item.text(), image_of(item)) {
++        (None, Some(image)) if image.format.mime_type() == mime_type => Some(image.bytes.clone()),
++        (None, _) => None,
++        (Some(text), _) => Some(text.into_bytes()),
++    }
++}
++
+ pub(crate) struct Clipboard {
+     connection: Connection,
+     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
+@@ -179,19 +202,23 @@
+         self.self_mime.clone()
+     }
+ 
+-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
+-            self.send_internal(fd, text.as_bytes().to_owned());
++    pub fn send(&self, mime_type: String, fd: OwnedFd) {
++        if let Some(bytes) = self
++            .contents
++            .as_ref()
++            .and_then(|contents| offered_bytes(contents, &mime_type))
++        {
++            self.send_internal(fd, bytes);
+         }
+     }
+ 
+-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
+-        if let Some(text) = self
++    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
++        if let Some(bytes) = self
+             .primary_contents
+             .as_ref()
+-            .and_then(|contents| contents.text())
++            .and_then(|contents| offered_bytes(contents, &mime_type))
+         {
+-            self.send_internal(fd, text.as_bytes().to_owned());
++            self.send_internal(fd, bytes);
+         }
+     }
+ 
+--- a/src/platform/linux/wayland/client.rs
++++ b/src/platform/linux/wayland/client.rs
+@@ -85,7 +85,7 @@
+         LinuxClient, get_xkb_compose_state, is_within_click_distance, open_uri_internal, read_fd,
+         reveal_path_internal,
+         wayland::{
+-            clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
++            clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, offered_mime_types},
+             cursor::Cursor,
+             serial::{SerialKind, SerialTracker},
+             window::WaylandWindow,
+@@ -812,10 +812,11 @@
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
++            let mime_types = offered_mime_types(&item);
+             state.clipboard.set_primary(item);
+             let serial = state.serial_tracker.get(SerialKind::KeyPress);
+             let data_source = primary_selection_manager.create_source(&state.globals.qh, ());
+-            for mime_type in TEXT_MIME_TYPES {
++            for mime_type in mime_types {
+                 data_source.offer(mime_type.to_string());
+             }
+             data_source.offer(state.clipboard.self_mime());
+@@ -832,10 +833,11 @@
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
++            let mime_types = offered_mime_types(&item);
+             state.clipboard.set(item);
+             let serial = state.serial_tracker.get(SerialKind::KeyPress);
+             let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
+-            for mime_type in TEXT_MIME_TYPES {
++            for mime_type in mime_types {
+                 data_source.offer(mime_type.to_string());
+             }
+             data_source.offer(state.clipboard.self_mime());
+--- a/src/platform/linux/x11/clipboard.rs
++++ b/src/platform/linux/x11/clipboard.rs
+@@ -988,7 +988,6 @@
+         self.inner.write(data, selection, wait)
+     }
+ 
+-    #[allow(unused)]
+     pub(crate) fn set_image(
+         &self,
+         image: Image,
+@@ -1006,7 +1005,7 @@
+         };
+         let data = vec![ClipboardData {
+             bytes: image.bytes,
+-            format: self.inner.atoms.PNG__MIME,
++            format,
+         }];
+         self.inner.write(data, selection, wait)
+     }
+--- a/src/platform/linux/x11/client.rs
++++ b/src/platform/linux/x11/client.rs
+@@ -1556,13 +1556,23 @@
+ 
+     fn write_to_clipboard(&self, item: crate::ClipboardItem) {
+         let mut state = self.0.borrow_mut();
+-        state
+-            .clipboard
+-            .set_text(
+-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
++        let image = item.entries().iter().find_map(|entry| match entry {
++            crate::ClipboardEntry::Image(image) => Some(image.clone()),
++            crate::ClipboardEntry::String(_) => None,
++        });
++        let written = match (item.text(), image) {
++            (None, Some(image)) => state.clipboard.set_image(
++                image,
+                 clipboard::ClipboardKind::Clipboard,
+                 clipboard::WaitConfig::None,
+-            )
++            ),
++            (text, _) => state.clipboard.set_text(
++                std::borrow::Cow::Owned(text.unwrap_or_default()),
++                clipboard::ClipboardKind::Clipboard,
++                clipboard::WaitConfig::None,
++            ),
++        };
++        written
+             .context("X11: Failed to write to clipboard (clipboard)")
+             .log_with_level(log::Level::Debug);
+         state.clipboard_item.replace(item);

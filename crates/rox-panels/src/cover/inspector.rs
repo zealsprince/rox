@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use image::Frame;
+use rox_core::settings::{LayoutSize, Settings};
 use rox_panel_kit::ui as settings_ui;
 
 use super::ArtPick;
@@ -30,10 +31,6 @@ actions!(
 
 const CONTEXT: &str = "CoverInspector";
 
-/// gpui's Linux backends offer only text to other programs, so an image item would land there as
-/// an empty string.
-const COPIES_IMAGES: bool = cfg!(any(target_os = "macos", target_os = "windows"));
-
 pub fn bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
         KeyBinding::new("=", ZoomIn, Some(CONTEXT)),
@@ -45,12 +42,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("right", Next, Some(CONTEXT)),
         KeyBinding::new("secondary-s", Save, Some(CONTEXT)),
         KeyBinding::new("escape", Close, Some(CONTEXT)),
+        KeyBinding::new("secondary-c", Copy, Some(CONTEXT)),
     ];
 
-    if COPIES_IMAGES {
-        bindings.push(KeyBinding::new("secondary-c", Copy, Some(CONTEXT)));
-    }
-    if COPIES_IMAGES && !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") {
         bindings.push(KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)));
     }
 
@@ -89,7 +84,14 @@ pub fn open(player: EntityId, image: Arc<Image>, track: Option<PathBuf>, cx: &mu
         }
     }
 
-    let bounds = Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx);
+    let min = settings_ui::MIN_SIZE;
+    let (width, height) = Settings::load()
+        .windows
+        .cover_inspector
+        .filter(|s| s.width >= f32::from(min.width) && s.height >= f32::from(min.height))
+        .map(|s| (s.width, s.height))
+        .unwrap_or(DEFAULT_SIZE);
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     let made = std::rc::Rc::new(std::cell::RefCell::new(None));
     let handle = panel::open_child_window(
         cx,
@@ -100,7 +102,7 @@ pub fn open(player: EntityId, image: Arc<Image>, track: Option<PathBuf>, cx: &mu
             let made = made.clone();
             move |window, cx| {
                 let inspector = cx.new(|cx| {
-                    let mut this = CoverInspector::new(player, cx);
+                    let mut this = CoverInspector::new(player, window, cx);
                     this.show(player, image, track, window, cx);
                     this
                 });
@@ -167,7 +169,18 @@ pub struct CoverInspector {
 }
 
 impl CoverInspector {
-    fn new(player: EntityId, cx: &mut Context<Self>) -> Self {
+    fn new(player: EntityId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        rox_panel_api::windows::on_close(window, cx, |window, _| {
+            let frame = window.window_bounds().get_bounds();
+            Settings::update(move |s| {
+                s.windows.cover_inspector = Some(LayoutSize {
+                    width: frame.size.width.into(),
+                    height: frame.size.height.into(),
+                });
+            });
+            true
+        });
+
         let _release = cx.on_release(|this, cx| {
             for picture in this.pictures.drain(..) {
                 if let Decoded::Ready(decoded, _) = picture.decoded {
@@ -393,9 +406,6 @@ impl CoverInspector {
     }
 
     fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !COPIES_IMAGES {
-            return;
-        }
         let Some(picture) = self.current() else {
             return;
         };
@@ -683,10 +693,10 @@ impl CoverInspector {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
                     .flex()
                     .flex_row()
-                    .gap(tokens::SPACE_MD)
+                    .flex_wrap()
+                    .gap_x(tokens::SPACE_MD)
                     .text_xs()
                     .text_color(palette::text_muted())
                     .children(
@@ -730,14 +740,12 @@ impl CoverInspector {
                 !ready,
                 cx.listener(|this, _, window, cx| this.actual_size(window, cx)),
             ))
-            .when(COPIES_IMAGES, |d| {
-                d.child(settings_ui::small_button(
-                    rox_i18n::t!("cover-inspector-copy"),
-                    icons::COPY,
-                    false,
-                    cx.listener(|this, _, window, cx| this.copy(window, cx)),
-                ))
-            })
+            .child(settings_ui::small_button(
+                rox_i18n::t!("cover-inspector-copy"),
+                icons::COPY,
+                false,
+                cx.listener(|this, _, window, cx| this.copy(window, cx)),
+            ))
             .child(settings_ui::small_button(
                 rox_i18n::t!("cover-inspector-save"),
                 icons::DOWNLOAD,

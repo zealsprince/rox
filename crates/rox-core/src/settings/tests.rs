@@ -2723,6 +2723,7 @@ fn a_broken_window_shape_costs_only_that_window() {
     });
     let windows: WindowsState = serde_json::from_value(json).unwrap();
     assert!(windows.stats.is_none());
+    assert!(windows.cover_inspector.is_none());
     assert_eq!(windows.main.map(|w| w.width), Some(800.0));
     assert_eq!(windows.console.map(|s| s.width), Some(700.0));
 }

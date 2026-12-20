@@ -7,6 +7,7 @@ use crate::integrations::notifications::{self, Announcer, Notice};
 use rox_library::cue::TrackKey;
 use rox_library::hash::fnv1a;
 use rox_panel_api::panel::AppState;
+use rox_playback::IcyTitle;
 use rox_playback::engine::LoopMode;
 use rox_services::player::NowPlaying;
 
@@ -164,12 +165,16 @@ impl MediaKeys {
     }
 }
 
+/// What a notice announces. A station keeps one key for as long as it plays, so the song its
+/// stream names is part of it.
+type Heard = (TrackKey, Option<IcyTitle>);
+
 pub struct MediaSession {
     keys: MediaKeys,
     state: AppState,
     track: Option<TrackKey>,
     live_rev: Option<u64>,
-    announcer: Announcer<TrackKey>,
+    announcer: Announcer<Heard>,
     notice_cover: Option<Option<String>>,
     notice_waiting: Option<(TrackKey, Notice)>,
     _player: Subscription,
@@ -179,7 +184,10 @@ pub struct MediaSession {
 impl MediaSession {
     pub fn new(state: AppState, window: &Window, cx: &mut App) -> Option<Entity<MediaSession>> {
         let keys = MediaKeys::new(window, cx)?;
-        let current = state.player.read(cx).now_playing().map(|now| now.key);
+        let player = state.player.read(cx);
+        let current = player
+            .now_playing()
+            .map(|now| (now.key, player.live_title()));
         Some(cx.new(|cx| {
             let events = keys.events();
             let mut session = MediaSession {
@@ -289,9 +297,11 @@ impl MediaSession {
             }
         }
 
+        let song = self.state.player.read(cx).live_title();
+        let heard = key.clone().map(|key| (key, song));
         if self
             .announcer
-            .due(key.as_ref(), live_rev.is_none(), playing)
+            .due(heard.as_ref(), live_rev.is_none(), playing)
         {
             self.announce(now.as_ref(), cx);
         }

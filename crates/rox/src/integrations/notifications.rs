@@ -707,6 +707,17 @@ mod tests {
     }
 
     #[test]
+    fn a_stations_next_song_notifies_and_the_same_song_does_not() {
+        let mut gate = Announcer::new(None);
+        let station = |song: Option<&'static str>| (1, song);
+
+        assert!(gate.due(Some(&station(None)), false, true));
+        assert!(gate.due(Some(&station(Some("Xtal"))), false, true));
+        assert!(!gate.due(Some(&station(Some("Xtal"))), false, true));
+        assert!(gate.due(Some(&station(Some("Rae"))), false, true));
+    }
+
+    #[test]
     fn a_toast_escapes_its_text_and_keeps_three_lines() {
         let xml = toast_xml(
             "Rock & <Roll>",

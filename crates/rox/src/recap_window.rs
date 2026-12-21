@@ -10,12 +10,13 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{Datelike, NaiveDate};
 use gpui::{
     AnyElement, App, AsyncWindowContext, Bounds, ClipboardItem, Corners, Div, FocusHandle,
     FontWeight, Global, Image, ImageFormat, KeyBinding, MouseMoveEvent, ObjectFit, PathBuilder,
-    Pixels, Point, Rgba, ScrollHandle, SharedString, Size, Subscription, WeakEntity, Window,
+    Pixels, Point, Rgba, ScrollHandle, SharedString, Size, Subscription, Task, WeakEntity, Window,
     WindowHandle, actions, canvas, div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*, px, size, svg,
 };
@@ -29,6 +30,7 @@ use rox_design::{palette, tokens};
 use rox_library::listens::{NamePlays, TrackPlays};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState, Tone};
+use rox_panel_api::spin::{self, HOLD_BACK, Spinner};
 use rox_panel_api::toast::{self, Toast};
 use rox_panel_kit::motif;
 use rox_panel_kit::plate;
@@ -263,6 +265,10 @@ pub struct RecapWindow {
     /// The ridge tooltip's height as last laid out, and the week it showed.
     tip_height: Rc<Cell<(usize, f32)>>,
     read: LibraryRead,
+    /// When a read the user asked for began: the window's first, or another year's. A refresh
+    /// of the year already showing lands without a wait.
+    asked: Option<Instant>,
+    _wait_wake: Option<Task<()>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Where the page sits under the window while the image is being drawn. None the rest of
@@ -325,6 +331,8 @@ impl RecapWindow {
             view_bounds: Rc::default(),
             tip_height: Rc::default(),
             read: LibraryRead::default(),
+            asked: None,
+            _wait_wake: None,
             focus,
             scroll: ScrollHandle::new(),
             shot: None,
@@ -335,7 +343,7 @@ impl RecapWindow {
             _thumbs_changed,
             _portraits_changed,
         };
-        this.refresh(cx);
+        this.ask(cx);
         this
     }
 
@@ -346,7 +354,27 @@ impl RecapWindow {
 
         self.year = Some(year);
         self.scroll.set_offset(point(px(0.), px(0.)));
+        self.ridge_hover = None;
+        self.ask(cx);
+    }
+
+    /// Reads for something the user asked for, with the wait shown if it runs long.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        self.asked = Some(Instant::now());
         self.refresh(cx);
+
+        self._wait_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_BACK).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+
+    /// Whether to draw the wait. A read that fails lands nothing, so the wait goes by the read
+    /// and not by what it brought.
+    fn waiting(&self) -> bool {
+        let pending = self.read.reading() || !self.read.landed();
+
+        wait_shows(self.asked.map(|since| since.elapsed()), pending)
     }
 
     /// Steps to the year before or after the one showing, in the order the years run.
@@ -401,6 +429,7 @@ impl RecapWindow {
                     .unwrap_or_default();
                 this.ridges = Arc::new(RidgeField::new(&lines));
                 this.ridge_hover = None;
+                this.asked = None;
                 this.years = years;
                 this.recap = recap.map(Arc::new);
             },
@@ -834,6 +863,12 @@ impl RecapWindow {
 
         list_block(rox_i18n::t_static("stats-section-top-tracks"), body).into_any_element()
     }
+}
+
+/// Whether a wait that began `waited` ago is drawn: while its read is still out, and past the
+/// hold-back a quick read never reaches.
+fn wait_shows(waited: Option<Duration>, pending: bool) -> bool {
+    waited.is_some_and(|waited| pending && waited >= HOLD_BACK)
 }
 
 /// The headline with its phrase on a line of its own, larger and in the accent, as the site sets
@@ -1690,16 +1725,18 @@ impl Render for RecapWindow {
                     self.page(&recap, layout, true, cx).into_any_element()
                 }
 
-                _ => div()
+                _ if self.read.landed() => div()
                     .p(px(layout.pad))
                     .text_color(palette::text_muted())
-                    .child(if self.read.landed() {
-                        rox_i18n::t!("recap-empty")
-                    } else {
-                        rox_i18n::t!("library-wait-loading")
-                    })
+                    .child(rox_i18n::t!("recap-empty"))
                     .into_any_element(),
+
+                // The first read: nothing to dim yet, and the wait's own face comes below.
+                _ => div().into_any_element(),
             };
+
+            let waiting = self.waiting();
+            let first = self.recap.is_none();
 
             div()
                 .size_full()
@@ -1751,6 +1788,29 @@ impl Render for RecapWindow {
                                         .inset_0(),
                                 )
                                 .child(Scrollbar::vertical(&self.scroll))
+                        })
+                        .when(waiting && first, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .child(spin::wait_face(rox_i18n::t!("library-wait-loading"))),
+                            )
+                        })
+                        // Another year is on its way: the one showing dims under the mark and
+                        // takes no clicks.
+                        .when(waiting && !first, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .occlude()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(gpui::rgba(0x00000066))
+                                    .child(Spinner::new()),
+                            )
                         }),
                 )
                 .into_any_element()
@@ -1945,6 +2005,16 @@ mod tests {
             lines[1][80] > 0.,
             "a week takes a little of the weeks beside it"
         );
+    }
+
+    #[test]
+    fn the_wait_shows_only_for_a_read_still_out_past_the_hold_back() {
+        let long = HOLD_BACK + Duration::from_millis(1);
+
+        assert!(wait_shows(Some(long), true));
+        assert!(!wait_shows(Some(HOLD_BACK / 2), true), "a quick read");
+        assert!(!wait_shows(Some(long), false), "the read is back");
+        assert!(!wait_shows(None, true), "a refresh nobody asked for");
     }
 
     #[test]

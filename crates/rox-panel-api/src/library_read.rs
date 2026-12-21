@@ -16,6 +16,11 @@ impl LibraryRead {
         self.landed
     }
 
+    /// Whether a read is running now.
+    pub fn reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
     /// Reads again, unless the library is still opening: call this on `LibraryEvent::Updated`
     /// too, which its landing brings. `find` reaches this inside the view, and `land` takes the
     /// rows. A failed read is logged and lands nothing, so the view keeps what it had.

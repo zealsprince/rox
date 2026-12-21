@@ -3791,6 +3791,7 @@ cover-inspector-save = 保存
 cover-inspector-position = { $index } / { $count }
 cover-inspector-pixels = { $width } x { $height }
 cover-inspector-zoom = { $percent }%
+cover-inspect = フルサイズで表示
 shader-read-error = { $path } の読み込み: { $error }
 plugin-sync-still-paging = { $collection } は { $pages } ページを過ぎてもまだ続いています
 cover-editor-will-remove = 削除されます

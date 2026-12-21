@@ -3790,6 +3790,7 @@ cover-inspector-save = 保存
 cover-inspector-position = { $index } / { $count }
 cover-inspector-pixels = { $width } x { $height }
 cover-inspector-zoom = { $percent }%
+cover-inspect = 查看大图
 shader-read-error = 读取 { $path }：{ $error }
 plugin-sync-still-paging = { $collection } 翻了 { $pages } 页还没结束
 cover-editor-will-remove = 将移除

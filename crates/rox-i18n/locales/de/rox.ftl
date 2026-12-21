@@ -3919,6 +3919,7 @@ cover-inspector-save = Speichern
 cover-inspector-position = { $index } von { $count }
 cover-inspector-pixels = { $width } x { $height }
 cover-inspector-zoom = { $percent } %
+cover-inspect = In voller Größe ansehen
 shader-read-error = Lesen von { $path }: { $error }
 plugin-sync-still-paging = { $collection } liefert nach { $pages } Seiten immer noch weitere
 cover-editor-will-remove = Wird entfernt

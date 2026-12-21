@@ -3979,6 +3979,7 @@ cover-inspector-save = Зберегти
 cover-inspector-position = { $index } з { $count }
 cover-inspector-pixels = { $width } x { $height }
 cover-inspector-zoom = { $percent }%
+cover-inspect = Відкрити в повному розмірі
 shader-read-error = читання { $path }: { $error }
 plugin-sync-still-paging = { $collection } досі віддає сторінки після { $pages }
 cover-editor-will-remove = Буде прибрано

@@ -1,14 +1,18 @@
+use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Image,
-    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, RenderImage, SharedString, Subscription,
-    Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px, radians, relative, svg,
+    AnyElement, App, ClickEvent, Context, Corners, Div, EventEmitter, FocusHandle, Focusable,
+    Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, SharedString,
+    Size, Subscription, Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px,
+    radians, relative, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use image::Frame;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, SourceId, TrackKey};
@@ -38,6 +42,18 @@ const SPIN_RPM_TYPED_MAX: f32 = 1800.0;
 
 const SPIN_RAMP_MAX: f32 = 10.0;
 const SPIN_RAMP_DEFAULT: f32 = 2.0;
+
+const COVER_GROUP: &str = "cover-art";
+
+const INSPECT_BUTTON: f32 = 26.;
+
+/// Below this on its shorter side the art keeps its corner: the button would cover a good part
+/// of it, and a double-click still opens the inspector.
+const INSPECT_MIN_SIDE: f32 = 96.;
+
+fn inspect_fits(art: Size<Pixels>) -> bool {
+    art.width.min(art.height) >= px(INSPECT_MIN_SIDE)
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -235,6 +251,10 @@ impl Slide {
         }
     }
 
+    fn inspectable(&self) -> bool {
+        matches!(self, Slide::Art(..) | Slide::Live(..))
+    }
+
     fn disc_base(&self) -> Option<&Arc<RenderImage>> {
         match self {
             Slide::Art(_, _, Some(base)) => Some(base),
@@ -274,6 +294,8 @@ pub struct CoverArtPanel {
     angle: f32,
     velocity: f32,
     spin_tick: Instant,
+    /// The art's box as last laid out, which decides whether it has room for the inspect button.
+    art_size: Rc<Cell<Option<Size<Pixels>>>>,
     rpm_scrub: ScrubState,
     ramp_scrub: ScrubState,
     value_edit: ValueEdit,
@@ -337,6 +359,7 @@ impl CoverArtPanel {
             angle: 0.0,
             velocity: 0.0,
             spin_tick: Instant::now(),
+            art_size: Rc::default(),
             rpm_scrub: ScrubState::default(),
             ramp_scrub: ScrubState::default(),
             value_edit: ValueEdit::default(),
@@ -930,6 +953,7 @@ fn stand_in(icon: &'static str, rounding: Option<f32>) -> Div {
 }
 
 /// gpui content masks stay rectangular, so the art applies the theme's rounding itself.
+/// `overlay` lands over the art's own box, not the panel's.
 fn layer(
     slide: &Slide,
     angle: f32,
@@ -937,6 +961,7 @@ fn layer(
     align: Align,
     rounding: Option<f32>,
     fit: CoverFit,
+    overlay: Option<AnyElement>,
 ) -> AnyElement {
     let base = justify(
         div()
@@ -973,65 +998,75 @@ fn layer(
 
         Slide::Disc => base.child(stand_in(crate::assets::icons::DISC, rounding)),
         Slide::Radio => base.child(stand_in(crate::assets::icons::RADIO, rounding)),
-        Slide::Live(image, _) if fit != CoverFit::Letterbox => base.child(
-            img(image.clone())
-                .object_fit(fit.object_fit())
-                .size_full()
-                .when_some(rounding, |d, radius| d.rounded(px(radius))),
-        ),
+        Slide::Live(image, _) if fit != CoverFit::Letterbox => base
+            .child(
+                img(image.clone())
+                    .object_fit(fit.object_fit())
+                    .size_full()
+                    .when_some(rounding, |d, radius| d.rounded(px(radius))),
+            )
+            .children(overlay),
         Slide::Live(image, ratio) => {
-            let mut frame = div().w_full().max_h_full();
+            let mut frame = div().w_full().max_h_full().relative();
             frame.style().aspect_ratio = Some(*ratio);
             base.child(
-                frame.child(
-                    img(image.clone())
-                        .object_fit(ObjectFit::Contain)
-                        .size_full()
-                        .when_some(rounding, |d, radius| d.rounded(px(radius))),
-                ),
+                frame
+                    .child(
+                        img(image.clone())
+                            .object_fit(ObjectFit::Contain)
+                            .size_full()
+                            .when_some(rounding, |d, radius| d.rounded(px(radius))),
+                    )
+                    .children(overlay),
             )
         }
 
         Slide::Art(_, _, Some(disc)) => {
             let disc = disc.clone();
-            let mut frame = div().w_full().max_h_full();
+            let mut frame = div().w_full().max_h_full().relative();
             frame.style().aspect_ratio = Some(1.0);
             base.child(
-                frame.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let _ = window.paint_image_transformed(
-                                bounds,
-                                Corners::default(),
-                                disc,
-                                0,
-                                false,
-                                Transformation::rotate(radians(angle)),
-                            );
-                        },
+                frame
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let _ = window.paint_image_transformed(
+                                    bounds,
+                                    Corners::default(),
+                                    disc,
+                                    0,
+                                    false,
+                                    Transformation::rotate(radians(angle)),
+                                );
+                            },
+                        )
+                        .size_full(),
                     )
-                    .size_full(),
-                ),
+                    .children(overlay),
             )
         }
 
-        Slide::Art(image, _, None) if fit != CoverFit::Letterbox => base.child(
-            img(image.clone())
-                .object_fit(fit.object_fit())
-                .size_full()
-                .when_some(rounding, |d, radius| d.rounded(px(radius))),
-        ),
+        Slide::Art(image, _, None) if fit != CoverFit::Letterbox => base
+            .child(
+                img(image.clone())
+                    .object_fit(fit.object_fit())
+                    .size_full()
+                    .when_some(rounding, |d, radius| d.rounded(px(radius))),
+            )
+            .children(overlay),
         Slide::Art(image, ratio, None) => {
-            let mut frame = div().w_full().max_h_full();
+            let mut frame = div().w_full().max_h_full().relative();
             frame.style().aspect_ratio = Some(*ratio);
             base.child(
-                frame.child(
-                    img(image.clone())
-                        .object_fit(ObjectFit::Contain)
-                        .size_full()
-                        .when_some(rounding, |d, radius| d.rounded(px(radius))),
-                ),
+                frame
+                    .child(
+                        img(image.clone())
+                            .object_fit(ObjectFit::Contain)
+                            .size_full()
+                            .when_some(rounding, |d, radius| d.rounded(px(radius))),
+                    )
+                    .children(overlay),
             )
         }
     }
@@ -1131,9 +1166,10 @@ impl CoverArtPanel {
         let fit = self.config.fit;
         // Absolute insets resolve against the container minus its border only, so the theme's
         // padding on the root would never apply to them.
+        let overlay = self.to.inspectable().then(|| self.inspect_button(cx));
         let inner = div().size_full().relative();
         let inner = if u >= 1.0 {
-            inner.child(layer(&self.to, angle, 1.0, align, rounding, fit))
+            inner.child(layer(&self.to, angle, 1.0, align, rounding, fit, overlay))
         } else {
             let floor = if matches!(self.to, Slide::Art(_, _, None)) {
                 1.0
@@ -1141,13 +1177,14 @@ impl CoverArtPanel {
                 1.0 - u
             };
             inner
-                .child(layer(&self.from, angle, floor, align, rounding, fit))
-                .child(layer(&self.to, angle, u, align, rounding, fit))
+                .child(layer(&self.from, angle, floor, align, rounding, fit, None))
+                .child(layer(&self.to, angle, u, align, rounding, fit, overlay))
         };
         div()
             .size_full()
             .bg(palette::bg_root())
             .relative()
+            .group(COVER_GROUP)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1157,6 +1194,64 @@ impl CoverArtPanel {
                 }),
             )
             .child(inner)
+    }
+
+    /// Covers the art's box: it measures that box for the next frame, and holds the button in its
+    /// bottom right corner while the box has room for one.
+    fn inspect_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let roomy = self.art_size.get().is_some_and(inspect_fits);
+
+        let art_size = self.art_size.clone();
+        let panel = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                art_size.set(Some(bounds.size));
+
+                if inspect_fits(bounds.size) != roomy {
+                    panel.update(cx, |_, cx| cx.notify()).ok();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        let base = palette::bg_root_opaque();
+        let button = roomy.then(|| {
+            div()
+                .id("cover-inspect")
+                .absolute()
+                .right(tokens::SPACE_SM)
+                .bottom(tokens::SPACE_SM)
+                .size(px(INSPECT_BUTTON))
+                .rounded_full()
+                .bg(palette::alpha(base, 0xCC))
+                .border_1()
+                .border_color(palette::alpha(palette::text_bright(), 0x33))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .opacity(0.)
+                .group_hover(COVER_GROUP, |d| d.opacity(1.))
+                .hover(|d| d.bg(palette::alpha(base, 0xF0)))
+                .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("cover-inspect")).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.inspect(cx)))
+                .child(
+                    svg()
+                        .path(icons::SEARCH)
+                        .size(px(14.))
+                        .text_color(palette::text_bright()),
+                )
+        });
+
+        div()
+            .absolute()
+            .inset_0()
+            .child(measure)
+            .children(button)
+            .into_any_element()
     }
 }
 
@@ -1212,6 +1307,26 @@ mod tests {
             load(serde_json::to_value(&crop).unwrap()).fit,
             CoverFit::Crop
         );
+    }
+
+    #[test]
+    fn only_art_with_room_gets_the_inspect_button() {
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()));
+
+        assert!(Slide::Art(image.clone(), 1.0, None).inspectable());
+        assert!(Slide::Live(image, 1.0).inspectable());
+        for stand_in in [Slide::Blank, Slide::Empty, Slide::Disc, Slide::Radio] {
+            assert!(!stand_in.inspectable());
+        }
+
+        let side = |w: f32, h: f32| gpui::size(px(w), px(h));
+        assert!(inspect_fits(side(INSPECT_MIN_SIDE, INSPECT_MIN_SIDE)));
+        assert!(inspect_fits(side(400., 300.)));
+        assert!(
+            !inspect_fits(side(400., INSPECT_MIN_SIDE - 1.)),
+            "a wide strip is as short as its height"
+        );
+        assert!(!inspect_fits(side(40., 40.)));
     }
 
     #[test]

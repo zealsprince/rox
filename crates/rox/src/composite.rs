@@ -604,6 +604,22 @@ pub fn close_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool 
     remove_hosted(child, Leaving::Closed, window, cx)
 }
 
+/// [`close_hosted`] for a host closing its own child from inside its own update: the close reads
+/// and updates the host, so it runs once that update has ended. `unhosted` runs instead when
+/// nothing hosts `child` by then.
+pub fn close_hosted_later(
+    child: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+    unhosted: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    window.defer(cx, move |window, cx| {
+        if !close_hosted(child, window, cx) {
+            unhosted(window, cx);
+        }
+    });
+}
+
 pub fn release_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool {
     remove_hosted(child, Leaving::Moved, window, cx)
 }
@@ -1932,6 +1948,40 @@ mod tests {
             assert_eq!(id(&slides[1]), id(&library));
             assert_eq!(active, 1, "the slide that comes back is the one shown");
         });
+    }
+
+    #[gpui::test]
+    fn a_host_closes_its_own_child_from_inside_its_update(cx: &mut TestAppContext) {
+        let cx = window(cx);
+
+        let (holder, volume, unhosted) = cx.update(|window, cx| {
+            let kids = [leaf("queue", cx), leaf("volume", cx)];
+            let holder = holder("navigation", &kids, cx);
+            let volume = kids[1].view().entity_id();
+            let unhosted = Rc::new(Cell::new(false));
+
+            let fell_back = unhosted.clone();
+            holder.update(cx, |_, cx| {
+                close_hosted_later(volume, window, cx, move |_, _| fell_back.set(true));
+            });
+            (holder, volume, unhosted)
+        });
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            assert!(!hosts(volume, cx));
+            assert_eq!(held(&holder, cx), [Some("queue")]);
+            assert!(!unhosted.get(), "a hosted child never takes the fallback");
+        });
+
+        let ran = cx.update(|window, cx| {
+            let ran = Rc::new(Cell::new(false));
+            let set = ran.clone();
+            close_hosted_later(volume, window, cx, move |_, _| set.set(true));
+            ran
+        });
+        cx.run_until_parked();
+        assert!(ran.get(), "a child nothing hosts goes through the fallback");
     }
 
     #[gpui::test]

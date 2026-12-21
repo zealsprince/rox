@@ -960,11 +960,6 @@ impl Deck {
         self.settle();
         true
     }
-
-    pub fn remove_view(&mut self, ix: usize) -> Option<Arc<dyn PanelView>> {
-        let id = self.views.get(ix)?.view().entity_id();
-        self.take(id).map(|(_, child)| child)
-    }
 }
 
 fn past() -> Instant {
@@ -1269,12 +1264,17 @@ impl NavigationPanel {
             return;
         };
         let id = child.view().entity_id();
-        if !composite::close_hosted(id, window, cx)
-            && let Some(child) = self.deck.remove_view(ix)
-        {
-            child.on_removed(window, cx);
-            self.children_changed(cx);
-        }
+
+        let this = cx.entity().downgrade();
+        composite::close_hosted_later(id, window, cx, move |window, cx| {
+            this.update(cx, |this, cx| {
+                if let Some((_, child)) = this.deck.take(id) {
+                    child.on_removed(window, cx);
+                    this.children_changed(cx);
+                }
+            })
+            .ok();
+        });
     }
 
     fn counts_shown(&self) -> bool {

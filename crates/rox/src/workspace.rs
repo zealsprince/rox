@@ -1697,7 +1697,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 13, "the menu grew or shrank without this test");
+        assert_eq!(rows, 11, "the menu grew or shrank without this test");
     }
 
     #[test]

@@ -80,6 +80,17 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::GALLERY,
                 action: MenuAction::OpenAddons,
             }),
+            MenuEntry::Section("menu-section-listening"),
+            MenuEntry::Item(MenuItem {
+                label: "menu-stats",
+                icon: icons::CHART_PIE,
+                action: MenuAction::OpenStats,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-recap",
+                icon: icons::HISTORY,
+                action: MenuAction::OpenRecap,
+            }),
             MenuEntry::Section("menu-section-tuning"),
             MenuEntry::Item(MenuItem {
                 label: "menu-equalizer",
@@ -113,17 +124,6 @@ pub(crate) const MENUS: &[Menu] = &[
     Menu {
         label: "menu-library",
         entries: &[
-            MenuEntry::Item(MenuItem {
-                label: "menu-stats",
-                icon: icons::CHART_PIE,
-                action: MenuAction::OpenStats,
-            }),
-            MenuEntry::Item(MenuItem {
-                label: "menu-recap",
-                icon: icons::HISTORY,
-                action: MenuAction::OpenRecap,
-            }),
-            MenuEntry::Section("menu-section-collection"),
             MenuEntry::Item(MenuItem {
                 label: "menu-health",
                 icon: icons::ACTIVITY,
@@ -739,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn the_library_menu_opens_on_listening_and_playback_holds_none() {
+    fn listening_sits_in_the_application_menu_ahead_of_tuning() {
         let entries = |label: &str| {
             MENUS
                 .iter()
@@ -747,32 +747,23 @@ mod tests {
                 .expect("the menu is there")
                 .entries
         };
-        let library = entries("menu-library");
+        let at = |label: &str| {
+            entries("menu-application")
+                .iter()
+                .position(|entry| match entry {
+                    MenuEntry::Section(section) => *section == label,
+                    MenuEntry::Item(item) => item.label == label,
+                    _ => false,
+                })
+                .unwrap_or_else(|| panic!("{label} isn't in the Application menu"))
+        };
 
-        assert!(matches!(
-            library[0],
-            MenuEntry::Item(MenuItem {
-                action: MenuAction::OpenStats,
-                ..
-            })
-        ));
-        assert!(matches!(
-            library[1],
-            MenuEntry::Item(MenuItem {
-                action: MenuAction::OpenRecap,
-                ..
-            })
-        ));
-        assert!(matches!(library[2], MenuEntry::Section(_)));
-        assert!(matches!(
-            library[3],
-            MenuEntry::Item(MenuItem {
-                action: MenuAction::OpenHealth,
-                ..
-            })
-        ));
+        let listening = at("menu-section-listening");
+        assert_eq!(at("menu-stats"), listening + 1);
+        assert_eq!(at("menu-recap"), listening + 2);
+        assert_eq!(at("menu-section-tuning"), listening + 3);
 
-        let listening = |entry: &MenuEntry| {
+        let opens_listening = |entry: &MenuEntry| {
             matches!(
                 entry,
                 MenuEntry::Item(MenuItem {
@@ -785,11 +776,10 @@ mod tests {
             MENUS
                 .iter()
                 .flat_map(|menu| menu.entries)
-                .filter(|entry| listening(entry))
+                .filter(|entry| opens_listening(entry))
                 .count(),
             2,
             "Statistics and Timelines are listed once each"
         );
-        assert!(!entries("menu-playback").iter().any(listening));
     }
 }

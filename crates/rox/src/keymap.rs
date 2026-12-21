@@ -1154,7 +1154,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         command!(
             "open_stats",
             "keymap-open-stats",
-            Group::Library,
+            Group::Windows,
             WORKSPACE,
             defaults::STATS,
             OpenStats,
@@ -1163,7 +1163,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         command!(
             "open_recap",
             "keymap-open-recap",
-            Group::Library,
+            Group::Windows,
             WORKSPACE,
             &[],
             OpenRecap,

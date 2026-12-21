@@ -1203,7 +1203,7 @@ settings-appearance-design-mode = 设计模式
 settings-appearance-font = 字体
     .description = 全应用的字体；面板可以在自己的设置里覆盖
 settings-appearance-display-font = 标题字体
-    .description = 大标题和数字的字体, 例如年度回顾
+    .description = 大标题和数字的字体, 例如时间线
     .keywords = 字体 字型 文字 ziti wenzi font
 settings-appearance-font-size = 字号
     .description = 每个面板文字缩放的基准大小；控件和图标保持原尺寸
@@ -2383,7 +2383,7 @@ menu-settings = 设置
 menu-signals = 信号
 menu-song-theming = 歌曲配色
 menu-stats = 统计
-menu-recap = 年度回顾
+menu-recap = 时间线
 menu-tasks = 任务
 menu-update-available = 有可用更新
 menu-welcome = 欢迎
@@ -2657,7 +2657,7 @@ stats-tooltip-listens = 收听
 stats-unknown-row = 不在你的资料库中；可从播放历史面板播放
 stats-window-title = rox - 统计
 
-## 年度回顾: 一个自然年的收听汇成一页
+## 时间线: 一个自然年的收听汇成一页
 
 recap-card-day = 听得最久的一天
 recap-card-hour = 听得最多的时段
@@ -2677,11 +2677,11 @@ recap-new-artists = { $count ->
 recap-new-songs = { $count ->
    *[other] { $count } 首新歌
 }
-recap-open = 年度回顾
+recap-open = 时间线
 recap-ridges = 每条线代表一周, 一月在后, 十二月在前, 从左到右是周一到周日, 随收听时长升高
 recap-ridges-hint = 指向一条线即可查看那一周
 recap-save = 保存图片
-recap-window-title = rox - 年度回顾
+recap-window-title = rox - 时间线
 recap-week = { $from }至{ $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = 没有收听
@@ -3112,8 +3112,8 @@ keymap-open-power-search = 高级搜索
     .description = 打开一个使用独立查询的搜索窗口，在这里搜索不会影响工作区
 keymap-open-stats = 打开统计
     .description = 打开收听统计窗口
-keymap-open-recap = 打开年度回顾
-    .description = 打开统计窗口所显示年份的年度回顾，否则打开最近有收听记录的年份
+keymap-open-recap = 打开时间线
+    .description = 打开统计窗口所显示年份的时间线，否则打开最近有收听记录的年份
 keymap-export-listens = 导出收听记录
     .description = 将统计窗口时间范围内的每次收听保存为 CSV 或 JSON
 keymap-open-tasks = 任务

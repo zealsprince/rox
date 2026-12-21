@@ -788,7 +788,7 @@ mod tests {
                 .filter(|entry| listening(entry))
                 .count(),
             2,
-            "Statistics and Year in Review are listed once each"
+            "Statistics and Timelines are listed once each"
         );
         assert!(!entries("menu-playback").iter().any(listening));
     }

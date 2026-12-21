@@ -880,7 +880,7 @@ impl SettingsWindow {
                             "family",
                             "headline",
                             "numbers",
-                            "year in review",
+                            "timelines",
                         ],
                         panel::font_picker(
                             "display-font",

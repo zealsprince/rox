@@ -1224,7 +1224,7 @@ settings-appearance-design-mode = Entwurfsmodus
 settings-appearance-font = Schrift
     .description = Die appweite Schriftart; Panels können sie in ihren eigenen Einstellungen überschreiben
 settings-appearance-display-font = Anzeigeschrift
-    .description = Die Schrift für große Überschriften und Zahlen, etwa im Jahresrückblick
+    .description = Die Schrift für große Überschriften und Zahlen, etwa in den Zeitleisten
     .keywords = schrift schriftart schriftbild
 settings-appearance-font-size = Schriftgröße
     .description = Die Basisgröße, von der aus der Text jedes Panels skaliert; Steuerelemente und Symbole behalten ihre Größe
@@ -2427,7 +2427,7 @@ menu-settings = Einstellungen
 menu-signals = Signale
 menu-song-theming = Songfarben
 menu-stats = Statistiken
-menu-recap = Jahresrückblick
+menu-recap = Zeitleisten
 menu-tasks = Aufgaben
 menu-update-available = Update verfügbar
 menu-welcome = Willkommen
@@ -2723,7 +2723,7 @@ stats-tooltip-listens = Hörvorgänge
 stats-unknown-row = Nicht in deiner Bibliothek; spiele es im Verlauf-Panel ab
 stats-window-title = rox - Statistik
 
-## Der Jahresrückblick: ein Kalenderjahr Hören auf einer Seite
+## Die Zeitleisten: ein Kalenderjahr Hören auf einer Seite
 
 recap-card-day = Längster Tag
 recap-card-hour = Stärkste Stunde
@@ -2745,11 +2745,11 @@ recap-new-songs = { $count ->
     [one] { $count } neuer Song
    *[other] { $count } neue Songs
 }
-recap-open = Jahresrückblick
+recap-open = Zeitleisten
 recap-ridges = Eine Linie pro Woche, Januar hinten und Dezember vorn, Montag bis Sonntag von links nach rechts, sie steigt mit den gehörten Stunden
 recap-ridges-hint = Zeig auf eine Linie, um ihre Woche zu lesen
 recap-save = Bild speichern
-recap-window-title = rox - Jahresrückblick
+recap-window-title = rox - Zeitleisten
 recap-week = { $from } bis { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Nichts gehört
@@ -3186,8 +3186,8 @@ keymap-open-power-search = Erweiterte Suche
     .description = Öffnet ein Suchfenster mit eigener Abfrage, sodass eine Suche hier den Arbeitsbereich unberührt lässt
 keymap-open-stats = Statistik öffnen
     .description = Das Fenster mit der Hörstatistik öffnen
-keymap-open-recap = Jahresrückblick öffnen
-    .description = Den Jahresrückblick für das Jahr öffnen, das die Statistik zeigt, sonst für das letzte Jahr mit Hörzeit
+keymap-open-recap = Zeitleisten öffnen
+    .description = Die Zeitleisten für das Jahr öffnen, das die Statistik zeigt, sonst für das letzte Jahr mit Hörzeit
 keymap-export-listens = Hörverlauf exportieren
     .description = Alle Wiedergaben im Zeitraum der Statistik als CSV oder JSON speichern
 keymap-open-tasks = Aufgaben

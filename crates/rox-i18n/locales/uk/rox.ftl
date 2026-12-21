@@ -1264,7 +1264,7 @@ settings-appearance-design-mode = Режим дизайну
 settings-appearance-font = Шрифт
     .description = Гарнітура для всього застосунку; панелі можуть перекрити її у власних налаштуваннях
 settings-appearance-display-font = Шрифт заголовків
-    .description = Гарнітура для великих заголовків і чисел, як у Підсумках року
+    .description = Гарнітура для великих заголовків і чисел, як у Хронології
     .keywords = гарнітура шрифт текст
 settings-appearance-font-size = Розмір шрифту
     .description = Базовий розмір тексту, від якого масштабується текст кожної панелі; елементи й значки тримають свій розмір
@@ -2482,7 +2482,7 @@ menu-settings = Налаштування
 menu-signals = Сигнали
 menu-song-theming = Тема пісні
 menu-stats = Статистика
-menu-recap = Підсумки року
+menu-recap = Хронологія
 menu-tasks = Завдання
 menu-update-available = Доступне оновлення
 menu-welcome = Вітання
@@ -2785,7 +2785,7 @@ stats-tooltip-listens = Прослуховування
 stats-unknown-row = Немає у вашій бібліотеці; увімкніть його з панелі «Історія»
 stats-window-title = rox - Статистика
 
-## Підсумки року: календарний рік слухання на одній сторінці
+## Хронологія: календарний рік слухання на одній сторінці
 
 recap-card-day = Найдовший день
 recap-card-hour = Найактивніша година
@@ -2811,11 +2811,11 @@ recap-new-songs = { $count ->
     [many] { $count } нових пісень
    *[other] { $count } нової пісні
 }
-recap-open = Підсумки року
+recap-open = Хронологія
 recap-ridges = Одна лінія на тиждень, січень позаду і грудень попереду, з понеділка до неділі зліва направо, піднімається з годинами слухання
 recap-ridges-hint = Наведіть на лінію, щоб побачити її тиждень
 recap-save = Зберегти зображення
-recap-window-title = rox - Підсумки року
+recap-window-title = rox - Хронологія
 recap-week = { $from } до { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Нічого не слухали
@@ -3262,8 +3262,8 @@ keymap-open-power-search = Розширений пошук
     .description = Відкрити вікно пошуку з власним запитом, щоб пошук тут не змінював робочий простір
 keymap-open-stats = Відкрити статистику
     .description = Відкрити вікно статистики прослуханого
-keymap-open-recap = Відкрити підсумки року
-    .description = Відкрити підсумки року, показаного в статистиці, або останнього року з прослуховуваннями
+keymap-open-recap = Відкрити хронологію
+    .description = Відкрити хронологію року, показаного в статистиці, або останнього року з прослуховуваннями
 keymap-export-listens = Експортувати прослуховування
     .description = Зберегти всі прослуховування за період статистики у CSV або JSON
 keymap-open-tasks = Завдання

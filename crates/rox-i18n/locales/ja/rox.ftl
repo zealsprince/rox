@@ -1203,7 +1203,7 @@ settings-appearance-design-mode = デザインモード
 settings-appearance-font = フォント
     .description = アプリ全体の書体。パネル側の設定で個別に上書きできる
 settings-appearance-display-font = 見出し用フォント
-    .description = 大きな見出しや数字の書体。年間の振り返りなどで使います
+    .description = 大きな見出しや数字の書体。タイムラインなどで使います
     .keywords = 書体 フォント 文字 font typeface
 settings-appearance-font-size = フォントサイズ
     .description = すべてのパネルの文字が基準にするサイズ。コントロールとアイコンの大きさは変わらない
@@ -2383,7 +2383,7 @@ menu-settings = 設定
 menu-signals = シグナル
 menu-song-theming = 曲テーマ
 menu-stats = 統計
-menu-recap = 年間の振り返り
+menu-recap = タイムライン
 menu-tasks = タスク
 menu-update-available = 更新があります
 menu-welcome = ようこそ
@@ -2657,7 +2657,7 @@ stats-tooltip-listens = 再生数
 stats-unknown-row = ライブラリにありません。履歴パネルから再生できます
 stats-window-title = rox - 統計
 
-## 年間の振り返り: 暦年ひとつ分の再生を1ページに
+## タイムライン: 暦年ひとつ分の再生を1ページに
 
 recap-card-day = いちばん長く聴いた日
 recap-card-hour = いちばん聴いた時間帯
@@ -2677,11 +2677,11 @@ recap-new-artists = { $count ->
 recap-new-songs = { $count ->
    *[other] { $count } 曲の新しい曲
 }
-recap-open = 年間の振り返り
+recap-open = タイムライン
 recap-ridges = 1本の線が1週間で、1月が奥、12月が手前。左から右へ月曜から日曜、聴いた時間だけ高くなります
 recap-ridges-hint = 線を指すとその週が読めます
 recap-save = 画像を保存
-recap-window-title = rox - 年間の振り返り
+recap-window-title = rox - タイムライン
 recap-week = { $from }から{ $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = 聴いていません
@@ -3113,8 +3113,8 @@ keymap-open-power-search = パワーサーチ
     .description = 独自のクエリで検索ウィンドウを開く。ここでの検索はワークスペースに影響しない
 keymap-open-stats = 統計を開く
     .description = 再生統計のウィンドウを開く
-keymap-open-recap = 年間の振り返りを開く
-    .description = 統計ウィンドウで表示中の年、なければ再生のある最新の年の振り返りを開く
+keymap-open-recap = タイムラインを開く
+    .description = 統計ウィンドウで表示中の年、なければ再生のある最新の年のタイムラインを開く
 keymap-export-listens = 再生履歴をエクスポート
     .description = 統計ウィンドウの期間の再生をすべて CSV または JSON で保存
 keymap-open-tasks = タスク

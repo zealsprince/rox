@@ -1230,7 +1230,7 @@ settings-appearance-design-mode = Modo de design
 settings-appearance-font = Fonte
     .description = A tipografia de todo o aplicativo; os painéis podem sobrescrevê-la nas configurações deles
 settings-appearance-display-font = Fonte de destaque
-    .description = A tipografia dos títulos grandes e dos números, como na Retrospectiva do ano
+    .description = A tipografia dos títulos grandes e dos números, como nas Linhas do tempo
     .keywords = fonte tipografia tipo texto
 settings-appearance-font-size = Tamanho da fonte
     .description = O tamanho base a partir do qual o texto de cada painel escala; controles e ícones mantêm o tamanho
@@ -2437,7 +2437,7 @@ menu-settings = Configurações
 menu-signals = Sinais
 menu-song-theming = Tema da música
 menu-stats = Estatísticas
-menu-recap = Retrospectiva do ano
+menu-recap = Linhas do tempo
 menu-tasks = Tarefas
 menu-update-available = Atualização disponível
 menu-welcome = Boas-vindas
@@ -2732,7 +2732,7 @@ stats-tooltip-listens = Audições
 stats-unknown-row = Não está na sua biblioteca; toque pelo painel Histórico
 stats-window-title = rox - Estatísticas
 
-## A retrospectiva do ano: um ano civil de escuta em uma página
+## As linhas do tempo: um ano civil de escuta em uma página
 
 recap-card-day = Dia mais longo
 recap-card-hour = Hora mais movimentada
@@ -2754,11 +2754,11 @@ recap-new-songs = { $count ->
     [one] { $count } música nova
    *[other] { $count } músicas novas
 }
-recap-open = Retrospectiva do ano
+recap-open = Linhas do tempo
 recap-ridges = Uma linha por semana, janeiro ao fundo e dezembro à frente, de segunda a domingo da esquerda para a direita, subindo com as horas ouvidas
 recap-ridges-hint = Aponte para uma linha para ver a semana dela
 recap-save = Salvar imagem
-recap-window-title = rox - Retrospectiva do ano
+recap-window-title = rox - Linhas do tempo
 recap-week = { $from } a { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Nada ouvido
@@ -3195,8 +3195,8 @@ keymap-open-power-search = Busca avançada
     .description = Abre uma janela de busca com a própria consulta, para que buscar aqui não mexa no espaço de trabalho
 keymap-open-stats = Abrir estatísticas
     .description = Abrir a janela de estatísticas de audição
-keymap-open-recap = Abrir a retrospectiva do ano
-    .description = Abre a retrospectiva do ano mostrado nas estatísticas, ou do último ano com audições
+keymap-open-recap = Abrir as linhas do tempo
+    .description = Abre as linhas do tempo do ano mostrado nas estatísticas, ou do último ano com audições
 keymap-export-listens = Exportar audições
     .description = Salva cada audição do período das estatísticas como CSV ou JSON
 keymap-open-tasks = Tarefas

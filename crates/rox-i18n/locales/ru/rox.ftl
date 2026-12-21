@@ -1259,7 +1259,7 @@ settings-appearance-design-mode = Режим дизайна
 settings-appearance-font = Шрифт
     .description = Гарнитура для всего приложения; панель может переопределить её в своих настройках
 settings-appearance-display-font = Шрифт заголовков
-    .description = Гарнитура для крупных заголовков и чисел, как в Итогах года
+    .description = Гарнитура для крупных заголовков и чисел, как в Хронологии
     .keywords = гарнитура шрифт текст
 settings-appearance-font-size = Размер шрифта
     .description = Базовый размер текста, от которого масштабируется текст каждой панели; элементы и значки держат свой размер
@@ -2472,7 +2472,7 @@ menu-settings = Настройки
 menu-signals = Сигналы
 menu-song-theming = Окраска по треку
 menu-stats = Статистика
-menu-recap = Итоги года
+menu-recap = Хронология
 menu-tasks = Задачи
 menu-update-available = Доступно обновление
 menu-welcome = Приветствие
@@ -2770,7 +2770,7 @@ stats-tooltip-listens = Прослушивания
 stats-unknown-row = Нет в вашей библиотеке; включите его из панели «История»
 stats-window-title = rox - Статистика
 
-## Итоги года: календарный год прослушивания на одной странице
+## Хронология: календарный год прослушивания на одной странице
 
 recap-card-day = Самый долгий день
 recap-card-hour = Самый активный час
@@ -2796,11 +2796,11 @@ recap-new-songs = { $count ->
     [many] { $count } новых песен
    *[other] { $count } новой песни
 }
-recap-open = Итоги года
+recap-open = Хронология
 recap-ridges = Одна линия на неделю, январь сзади и декабрь спереди, с понедельника по воскресенье слева направо, поднимается с часами прослушивания
 recap-ridges-hint = Наведите на линию, чтобы увидеть её неделю
 recap-save = Сохранить изображение
-recap-window-title = rox - Итоги года
+recap-window-title = rox - Хронология
 recap-week = { $from } по { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Ничего не слушали
@@ -3247,8 +3247,8 @@ keymap-open-power-search = Расширенный поиск
     .description = Открыть окно поиска с собственным запросом, чтобы поиск здесь не менял рабочее пространство
 keymap-open-stats = Открыть статистику
     .description = Открыть окно статистики прослушиваний
-keymap-open-recap = Открыть итоги года
-    .description = Открыть итоги года, показанного в статистике, или последнего года с прослушиваниями
+keymap-open-recap = Открыть хронологию
+    .description = Открыть хронологию года, показанного в статистике, или последнего года с прослушиваниями
 keymap-export-listens = Экспортировать прослушивания
     .description = Сохранить все прослушивания за период статистики в CSV или JSON
 keymap-open-tasks = Задачи

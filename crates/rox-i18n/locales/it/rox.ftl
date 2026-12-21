@@ -1231,7 +1231,7 @@ settings-appearance-design-mode = Modalità progettazione
 settings-appearance-font = Carattere
     .description = Il carattere di tutta l'app; i pannelli possono sovrascriverlo nelle proprie impostazioni
 settings-appearance-display-font = Carattere dei titoli
-    .description = Il carattere dei titoli grandi e dei numeri, come nel Riepilogo dell'anno
+    .description = Il carattere dei titoli grandi e dei numeri, come nelle Cronologie
     .keywords = carattere tipografia font
 settings-appearance-font-size = Dimensione carattere
     .description = La dimensione base del testo da cui scala il testo di ogni pannello; controlli e icone tengono la loro
@@ -2443,7 +2443,7 @@ menu-settings = Impostazioni
 menu-signals = Segnali
 menu-song-theming = Colori del brano
 menu-stats = Statistiche
-menu-recap = Riepilogo dell'anno
+menu-recap = Cronologie
 menu-tasks = Attività
 menu-update-available = Aggiornamento disponibile
 menu-welcome = Benvenuto
@@ -2743,7 +2743,7 @@ stats-tooltip-listens = Ascolti
 stats-unknown-row = Non è nella tua libreria; riproducilo dal pannello Cronologia
 stats-window-title = rox - Statistiche
 
-## Il riepilogo dell'anno: un anno solare di ascolto in una pagina
+## Le cronologie: un anno solare di ascolto in una pagina
 
 recap-card-day = Giorno più lungo
 recap-card-hour = Ora più intensa
@@ -2765,11 +2765,11 @@ recap-new-songs = { $count ->
     [one] { $count } brano nuovo
    *[other] { $count } brani nuovi
 }
-recap-open = Riepilogo dell'anno
+recap-open = Cronologie
 recap-ridges = Una linea per settimana, gennaio dietro e dicembre davanti, da lunedì a domenica da sinistra a destra, che sale con le ore ascoltate
 recap-ridges-hint = Punta una linea per leggerne la settimana
 recap-save = Salva immagine
-recap-window-title = rox - Riepilogo dell'anno
+recap-window-title = rox - Cronologie
 recap-week = dal { $from } al { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Niente ascoltato
@@ -3206,8 +3206,8 @@ keymap-open-power-search = Ricerca avanzata
     .description = Apre una finestra di ricerca con una query propria, così una ricerca qui lascia intatto lo spazio di lavoro
 keymap-open-stats = Apri le statistiche
     .description = Apre la finestra delle statistiche di ascolto
-keymap-open-recap = Apri il riepilogo dell'anno
-    .description = Apre il riepilogo dell'anno mostrato dalle statistiche, o dell'ultimo anno con ascolti
+keymap-open-recap = Apri le cronologie
+    .description = Apre le cronologie dell'anno mostrato dalle statistiche, o dell'ultimo anno con ascolti
 keymap-export-listens = Esporta gli ascolti
     .description = Salva ogni ascolto del periodo delle statistiche come CSV o JSON
 keymap-open-tasks = Attività

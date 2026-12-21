@@ -1238,7 +1238,7 @@ settings-appearance-design-mode = Modo de diseño
 settings-appearance-font = Fuente
     .description = La tipografía de toda la aplicación; los paneles pueden sustituirla en sus propios ajustes
 settings-appearance-display-font = Fuente de titulares
-    .description = La tipografía de los titulares grandes y las cifras, como en el Resumen del año
+    .description = La tipografía de los titulares grandes y las cifras, como en Líneas de tiempo
     .keywords = tipografía familia texto
 settings-appearance-font-size = Tamaño de fuente
     .description = El tamaño base desde el que escala el texto de cada panel; los controles y los iconos mantienen su tamaño
@@ -2459,7 +2459,7 @@ menu-settings = Ajustes
 menu-signals = Señales
 menu-song-theming = Color de la canción
 menu-stats = Estadísticas
-menu-recap = Resumen del año
+menu-recap = Líneas de tiempo
 menu-tasks = Tareas
 menu-update-available = Actualización disponible
 menu-welcome = Bienvenida
@@ -2774,7 +2774,7 @@ stats-tooltip-listens = Escuchas
 stats-unknown-row = No está en tu biblioteca; reprodúcela desde el panel Historial
 stats-window-title = rox - Estadísticas
 
-## El resumen del año: un año natural de escucha en una página
+## Las líneas de tiempo: un año natural de escucha en una página
 
 recap-card-day = Día más largo
 recap-card-hour = Hora con más escucha
@@ -2796,11 +2796,11 @@ recap-new-songs = { $count ->
     [one] { $count } canción nueva
    *[other] { $count } canciones nuevas
 }
-recap-open = Resumen del año
+recap-open = Líneas de tiempo
 recap-ridges = Una línea por semana, enero al fondo y diciembre delante, de lunes a domingo de izquierda a derecha, que sube con las horas escuchadas
 recap-ridges-hint = Señala una línea para ver su semana
 recap-save = Guardar imagen
-recap-window-title = rox - Resumen del año
+recap-window-title = rox - Líneas de tiempo
 recap-week = { $from } a { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Nada escuchado
@@ -3237,8 +3237,8 @@ keymap-open-power-search = Búsqueda avanzada
     .description = Abre una ventana de búsqueda con su propia consulta, para que buscar aquí no altere el espacio de trabajo
 keymap-open-stats = Abrir las estadísticas
     .description = Abre la ventana de estadísticas de escucha
-keymap-open-recap = Abrir el resumen del año
-    .description = Abre el resumen del año que muestran las estadísticas, o del último año con escuchas
+keymap-open-recap = Abrir las líneas de tiempo
+    .description = Abre las líneas de tiempo del año que muestran las estadísticas, o del último año con escuchas
 keymap-export-listens = Exportar escuchas
     .description = Guarda cada escucha del periodo de las estadísticas como CSV o JSON
 keymap-open-tasks = Tareas

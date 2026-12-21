@@ -1258,7 +1258,7 @@ settings-appearance-design-mode = Design Mode
 settings-appearance-font = Font
     .description = The app-wide typeface; panels can override it in their own settings
 settings-appearance-display-font = Display Font
-    .description = The typeface for large headings and numbers, as in the Year in Review
+    .description = The typeface for large headings and numbers, as in Timelines
     .keywords = typeface family text
 settings-appearance-font-size = Font Size
     .description = The base text size every panel's text scales from; controls and icons hold their size
@@ -2497,7 +2497,7 @@ menu-settings = Settings
 menu-signals = Signals
 menu-song-theming = Song Theming
 menu-stats = Stats
-menu-recap = Year in Review
+menu-recap = Timelines
 menu-tasks = Tasks
 menu-update-available = Update Available
 menu-welcome = Welcome
@@ -2803,7 +2803,7 @@ stats-tooltip-listens = Listens
 stats-unknown-row = Not in your library; play it from the History panel
 stats-window-title = rox - Stats
 
-## The year in review: a calendar year of listening on one page
+## Timelines: a calendar year of listening on one page
 
 recap-card-day = Longest Day
 recap-card-hour = Busiest Hour
@@ -2825,11 +2825,11 @@ recap-new-songs = { $count ->
     [one] { $count } new song
    *[other] { $count } new songs
 }
-recap-open = Year in Review
+recap-open = Timelines
 recap-ridges = One line per week, January at the back and December in front, Monday to Sunday from left to right, rising with the hours you listened
 recap-ridges-hint = Point at a line to read its week
 recap-save = Save Image
-recap-window-title = rox - Year in Review
+recap-window-title = rox - Timelines
 recap-week = { $from } to { $to }
 recap-week-day = { $day }: { $time }
 recap-week-quiet = Nothing heard
@@ -3272,8 +3272,8 @@ keymap-open-power-search = Power Search
     .description = Open a search window over its own query, so a search here leaves the workspace alone
 keymap-open-stats = Open Statistics
     .description = Open the listening statistics window
-keymap-open-recap = Open Year in Review
-    .description = Open the year in review on the year the stats window shows, or the latest year with listening
+keymap-open-recap = Open Timelines
+    .description = Open Timelines on the year the stats window shows, or the latest year with listening
 keymap-export-listens = Export Listening
     .description = Save every listen in the stats window's range as CSV or JSON
 keymap-open-tasks = Tasks

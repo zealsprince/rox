@@ -1531,6 +1531,100 @@ impl RenderOnce for IconButton {
     }
 }
 
+/// A row's name that opens the row's card. The info glyph beside it shows while the row's
+/// `group` is hovered or the name holds focus.
+pub fn card_name(
+    id: impl Into<ElementId>,
+    group: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    tip: impl Into<SharedString>,
+    on_click: impl Fn(&Press, &mut Window, &mut App) + 'static,
+) -> CardName {
+    CardName {
+        id: id.into(),
+        group: group.into(),
+        name: name.into(),
+        tip: tip.into(),
+        on_click: Rc::new(on_click),
+    }
+}
+
+#[derive(IntoElement)]
+pub struct CardName {
+    id: ElementId,
+    group: SharedString,
+    name: SharedString,
+    tip: SharedString,
+    on_click: OnPress,
+}
+
+impl RenderOnce for CardName {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = control_focus(self.id.clone(), window, cx);
+        let focused = focus.is_focused(window);
+        let tip = self.tip;
+
+        // Text takes its colour when it's laid out, before gpui knows what's hovered, so the
+        // hover is kept as state and drawn on the next frame.
+        let hover = window.use_keyed_state(
+            ElementId::NamedChild(Box::new(self.id.clone()), "hover".into()),
+            cx,
+            |_, _| false,
+        );
+        let hovered = *hover.read(cx);
+
+        let glyph = svg()
+            .path(icons::INFO)
+            .size(px(12.))
+            .flex_none()
+            .text_color(match hovered {
+                true => palette::accent(),
+                false => palette::text_muted(),
+            });
+
+        let name = pressable(
+            div()
+                .id(self.id)
+                .relative()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .rounded(tokens::RADIUS)
+                .key_context(CONTROL_CONTEXT)
+                .track_focus(&focus.tab_index(0).tab_stop(true))
+                .cursor_pointer()
+                .when(hovered, |d| d.text_color(palette::accent()))
+                .on_hover(move |now, _, cx| {
+                    hover.update(cx, |hovered, cx| {
+                        if *hovered != *now {
+                            *hovered = *now;
+                            cx.notify();
+                        }
+                    });
+                })
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }),
+            self.on_click,
+        )
+        .child(div().min_w_0().truncate().child(self.name))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .opacity(if focused { 1. } else { 0. })
+                .group_hover(self.group, |s| s.opacity(1.))
+                .child(glyph),
+        )
+        .children(focus_ring(focused, tokens::RADIUS, cx));
+
+        // The row keeps its full width, and the name takes only what its text needs.
+        div().min_w_0().flex().flex_row().child(name)
+    }
+}
+
 pub const OVER: f32 = 4.0;
 
 /// The tightest case, 30 s on the 30 s to 12 h buffer, needs a ratio of 7 to 6: a fortieth.

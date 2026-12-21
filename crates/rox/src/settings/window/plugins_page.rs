@@ -14,7 +14,9 @@ use super::*;
 
 pub(crate) use crate::enable_card::EnableCard;
 
-const PLUGIN_ACTION_W: Pixels = px(180.);
+const PLUGIN_ACTION_W: Pixels = px(150.);
+
+const PLUGIN_ROW: &str = "plugin-row";
 
 /// gpui sizes a tooltip to its text on one line, so a sentence runs off the window without a cap.
 const TIP_MAX_W: Pixels = px(360.);
@@ -513,6 +515,11 @@ pub(super) fn wrapped_tip(text: SharedString, window: &mut Window, cx: &mut App)
 
     // Capped on its own block: a cap on the tooltip's text row clips instead of wrapping.
     Tooltip::element(move |_, _| div().max_w(width).child(text.clone())).build(window, cx)
+}
+
+/// Only a folder that runs has a card, and a refused copy is never the one that would run.
+fn shows_card(folder: Option<&Loaded>, refused: bool) -> bool {
+    !refused && folder.is_some_and(Loaded::runs)
 }
 
 pub(super) fn is_renderer(folder: &Loaded) -> bool {
@@ -1252,15 +1259,31 @@ impl SettingsWindow {
             .chain(standing.text())
             .collect();
 
+        let label: SharedString = match refused {
+            Some((folder, _)) => crate::documents::file_name(&folder.dir).into(),
+            None => self.plugin_name(kind, id).into(),
+        };
+        let label = match shows_card(folder, refused.is_some()) {
+            true => {
+                let plugin = id.to_string();
+                settings_ui::card_name(
+                    SharedString::from(format!("plugin-card-{id}")),
+                    PLUGIN_ROW,
+                    label,
+                    rox_i18n::t!("settings-common-show-card"),
+                    cx.listener(move |this, _, _, cx| this.show_plugin_card(kind, &plugin, cx)),
+                )
+                .into_any_element()
+            }
+            false => div().truncate().child(label).into_any_element(),
+        };
+
         let title = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .child(div().truncate().child(match refused {
-                Some((folder, _)) => crate::documents::file_name(&folder.dir),
-                None => self.plugin_name(kind, id),
-            }))
+            .child(label)
             .when(!subtitle.is_empty(), |d| {
                 d.child(
                     div()
@@ -1355,27 +1378,6 @@ impl SettingsWindow {
                 })
         });
 
-        let details = folder
-            .filter(|folder| refused.is_none() && folder.runs())
-            .map(|_| {
-                let plugin = id.to_string();
-                div()
-                    .id(SharedString::from(format!("plugin-card-{id}")))
-                    .child(
-                        icon_button(
-                            icons::INFO,
-                            false,
-                            cx.listener(move |this, _, _, cx| {
-                                this.show_plugin_card(kind, &plugin, cx)
-                            }),
-                        )
-                        .keyed(SharedString::from(format!("plugin-card-button-{id}"))),
-                    )
-                    .tooltip(|window, cx| {
-                        Tooltip::new(rox_i18n::t!("settings-common-show-card")).build(window, cx)
-                    })
-            });
-
         let is_folder = folder.is_some_and(|f| f.origin == Origin::Folder);
         let developing = host::developing(kind, id);
 
@@ -1445,6 +1447,7 @@ impl SettingsWindow {
         };
 
         let line = div()
+            .group(PLUGIN_ROW)
             .flex()
             .flex_row()
             .items_center()
@@ -1463,7 +1466,6 @@ impl SettingsWindow {
                     .items_center()
                     .justify_end()
                     .gap(tokens::SPACE_XS)
-                    .children(details)
                     .children(pack)
                     .children(developer)
                     .children(remove)
@@ -2142,6 +2144,19 @@ mod tests {
         assert_eq!(
             standing(Some(&ok), Some(&record(false, "")), false, None),
             Standing::Off
+        );
+    }
+
+    #[test]
+    fn only_a_row_that_runs_opens_a_card_from_its_name() {
+        let ok = folder(None, &[]);
+        assert!(shows_card(Some(&ok), false));
+
+        assert!(!shows_card(Some(&ok), true), "a refused copy");
+        assert!(!shows_card(None, false), "a record with no folder");
+        assert!(
+            !shows_card(Some(&folder(Some(LoadError::FolderSymlink), &[])), false),
+            "a folder that failed to load"
         );
     }
 

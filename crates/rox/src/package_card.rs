@@ -501,6 +501,7 @@ fn lead(text: SharedString) -> AnyElement {
     said(
         icons::INFO,
         div()
+            .debug_selector(|| "package-card-lead".into())
             .text_sm()
             .text_color(palette::text_bright())
             .child(text),
@@ -525,7 +526,9 @@ fn aside(text: SharedString) -> Div {
 // ── The apply and place cards ──
 
 pub(crate) struct ApplyText {
-    pub(crate) lead: SharedString,
+    /// What applying does. None when the card is opened to read, which then says nothing about
+    /// applying.
+    pub(crate) lead: Option<SharedString>,
     pub(crate) version: Option<SharedString>,
     pub(crate) notes: Option<SharedString>,
     /// The main window offers each need's button; the Settings window names them.
@@ -551,8 +554,9 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
     let split = card.splits_apply();
     let mut rows: Vec<AnyElement> = Vec::new();
 
+    let applying = text.lead.is_some();
     rows.extend(text.version.map(|version| line(icons::REFRESH_CW, version)));
-    rows.push(lead(text.lead));
+    rows.extend(text.lead.map(lead));
 
     match text.acts {
         true => rows.extend(
@@ -605,7 +609,7 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
         )
     }));
 
-    let approval = split.then(|| match shaders.is_some() {
+    let approval = (applying && split).then(|| match shaders.is_some() {
         true => rox_i18n::t!("workspace-apply-shaders-approve-body"),
         false => rox_i18n::t!("workspace-apply-shaders-plain-body"),
     });
@@ -617,9 +621,14 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
                 .flex_col()
                 .gap(tokens::SPACE_XS)
                 .child(words(shaders))
-                .children(approval.map(aside)),
+                .children(approval.map(|approval| aside(approval).debug_selector(approval_mark))),
         )),
-        None => rows.extend(approval.map(|approval| line(icons::WAND_SPARKLES, approval))),
+        None => rows.extend(approval.map(|approval| {
+            said(
+                icons::WAND_SPARKLES,
+                words(approval).debug_selector(approval_mark),
+            )
+        })),
     }
 
     body(
@@ -628,6 +637,10 @@ pub(crate) fn apply_body(card: &ApplyCard, text: ApplyText) -> Div {
         format!("apply-{}", card.name),
         rows,
     )
+}
+
+fn approval_mark() -> String {
+    "package-card-approval".into()
 }
 
 pub(crate) fn icons_line(count: usize) -> SharedString {
@@ -936,7 +949,7 @@ mod tests {
             apply_body(
                 &look(&spoof),
                 ApplyText {
-                    lead: rox_i18n::t!("workspace-apply-body"),
+                    lead: Some(rox_i18n::t!("workspace-apply-body")),
                     version: None,
                     notes: Some("Fixed the sun.".into()),
                     acts: true,
@@ -955,7 +968,7 @@ mod tests {
             apply_body(
                 &look("Glass over green hills."),
                 ApplyText {
-                    lead: rox_i18n::t!("settings-confirm-apply-body"),
+                    lead: Some(rox_i18n::t!("settings-confirm-apply-body")),
                     version: None,
                     notes: None,
                     acts: false,
@@ -991,6 +1004,52 @@ mod tests {
             .into_any_element()
         });
 
+        marked(cx, "package-card-description");
+    }
+
+    fn wearing_shaders() -> ApplyCard {
+        ApplyCard {
+            wears_shaders: true,
+            ..look("Glass over green hills.")
+        }
+    }
+
+    #[gpui::test]
+    fn the_apply_card_says_what_applying_does(cx: &mut gpui::TestAppContext) {
+        let cx = drawn(cx, || {
+            apply_body(
+                &wearing_shaders(),
+                ApplyText {
+                    lead: Some(rox_i18n::t!("settings-confirm-apply-body")),
+                    version: None,
+                    notes: None,
+                    acts: false,
+                },
+            )
+            .into_any_element()
+        });
+
+        assert!(cx.debug_bounds("package-card-lead").is_some());
+        assert!(cx.debug_bounds("package-card-approval").is_some());
+    }
+
+    #[gpui::test]
+    fn a_card_opened_to_read_says_nothing_about_applying(cx: &mut gpui::TestAppContext) {
+        let cx = drawn(cx, || {
+            apply_body(
+                &wearing_shaders(),
+                ApplyText {
+                    lead: None,
+                    version: None,
+                    notes: None,
+                    acts: false,
+                },
+            )
+            .into_any_element()
+        });
+
+        assert!(cx.debug_bounds("package-card-lead").is_none());
+        assert!(cx.debug_bounds("package-card-approval").is_none());
         marked(cx, "package-card-description");
     }
 

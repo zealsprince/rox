@@ -2,7 +2,6 @@ use super::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_component::tooltip::Tooltip;
 use rox_core::settings::assets;
 use rox_core::settings::{Asset, AssetKind};
 use rox_panel_kit::PlaceholderKey as _;
@@ -46,6 +45,8 @@ const CARD_FIELDS: [CardField; 5] = [
         |meta| &mut meta.license,
     ),
 ];
+
+const WORKSPACE_ROW: &str = "workspace-row";
 
 const CARD_LABEL_WIDTH: Pixels = px(96.);
 // Past this the fields run wider than anything typed into them.
@@ -248,8 +249,19 @@ impl SettingsWindow {
             .workspace_card
             .as_ref()
             .is_some_and(|card| card.name == name);
+        let show_card = {
+            let name = name.clone();
+            cx.listener(move |this, _, _, cx| {
+                this.pending = Some(Pending::ShowWorkspace(
+                    crate::workspaces::ApplyCard::for_name(&name),
+                ));
+                cx.notify();
+            })
+        };
+
         div()
             .id(ElementId::Name(format!("workspace-row:{name}").into()))
+            .group(WORKSPACE_ROW)
             .flex()
             .flex_row()
             .items_center()
@@ -276,7 +288,13 @@ impl SettingsWindow {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().truncate().child(title.clone()))
+                    .child(settings_ui::card_name(
+                        ElementId::Name(format!("workspace-card-name:{name}").into()),
+                        WORKSPACE_ROW,
+                        title.clone(),
+                        rox_i18n::t!("settings-common-show-card"),
+                        show_card,
+                    ))
                     .when_some(author, |d, author| {
                         d.child(
                             div()
@@ -304,22 +322,6 @@ impl SettingsWindow {
                             ))
                         })
                 },
-            )
-            .child(
-                div()
-                    .id("workspace-show-card")
-                    .child(icon_button(icons::INFO, false, {
-                        let name = name.clone();
-                        cx.listener(move |this, _, _, cx| {
-                            this.pending = Some(Pending::ShowWorkspace(
-                                crate::workspaces::ApplyCard::for_name(&name),
-                            ));
-                            cx.notify();
-                        })
-                    }))
-                    .tooltip(|window, cx| {
-                        Tooltip::new(rox_i18n::t!("settings-common-show-card")).build(window, cx)
-                    }),
             )
             .child(small_button(
                 rox_i18n::t!("workspace-dialog-apply"),
@@ -918,7 +920,7 @@ impl SettingsWindow {
             ),
             Pending::ShowWorkspace(_) => (
                 SharedString::default(),
-                rox_i18n::t!("settings-confirm-apply-body"),
+                SharedString::default(),
                 SharedString::default(),
                 None,
             ),
@@ -1151,7 +1153,7 @@ impl SettingsWindow {
                             (None, Some(card)) => crate::package_card::apply_body(
                                 card,
                                 crate::package_card::ApplyText {
-                                    lead: body,
+                                    lead: (!shown).then_some(body),
                                     version: None,
                                     notes: None,
                                     acts: false,

@@ -868,10 +868,10 @@ impl WorkspacesWindow {
         let body = crate::package_card::apply_body(
             card,
             crate::package_card::ApplyText {
-                lead: match imported {
+                lead: Some(match imported {
                     true => rox_i18n::t!("workspace-apply-imported-body"),
                     false => rox_i18n::t!("workspace-apply-body"),
-                },
+                }),
                 version: None,
                 notes: None,
                 acts: false,

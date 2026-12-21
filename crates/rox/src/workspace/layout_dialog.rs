@@ -686,11 +686,11 @@ impl Workspace {
                 let body = crate::package_card::apply_body(
                     bundle_card,
                     crate::package_card::ApplyText {
-                        lead: match (update, *imported) {
+                        lead: Some(match (update, *imported) {
                             (Some(_), _) => rox_i18n::t!("workspace-apply-updated-body"),
                             (None, true) => rox_i18n::t!("workspace-apply-imported-body"),
                             (None, false) => rox_i18n::t!("workspace-apply-body"),
-                        },
+                        }),
                         version: update.as_ref().map(|update| match update.from.is_empty() {
                             true => rox_i18n::t!(
                                 "workspace-apply-updated-version",

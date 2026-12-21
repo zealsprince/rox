@@ -2679,12 +2679,15 @@ recap-new-songs = { $count ->
 }
 recap-open = 时间线
 recap-ridges = 每条线代表一周, 一月在后, 十二月在前, 从左到右是周一到周日, 随收听时长升高
-recap-ridges-hint = 指向一条线即可查看那一周
+recap-ridges-hint = 指向一条线即可查看那一周听了什么
 recap-save = 保存图片
 recap-window-title = rox - 时间线
 recap-week = { $from }至{ $to }
 recap-week-day = { $day }: { $time }
+recap-week-day-artist = { $day }: { $time }，主要是{ $artist }
+recap-week-most = 本周最常听
 recap-week-quiet = 没有收听
+recap-week-song = { $artist }的{ $title }
 recap-year-label = 年份
 stats-range-calendar = 自然年
 stats-export = 导出收听记录

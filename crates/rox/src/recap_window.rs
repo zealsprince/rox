@@ -125,10 +125,11 @@ const MINI_BARS_H: f32 = 26.;
 
 const ROW_ART: f32 = 32.;
 
-const TIP_W: f32 = 236.;
+const TIP_W: f32 = 260.;
 
-/// About the tooltip's height, for placing it above the pointer.
-const TIP_H: f32 = 72.;
+/// The tooltip's gap from the pointer, below it and above it.
+const TIP_BELOW: f32 = 18.;
+const TIP_ABOVE: f32 = 10.;
 
 struct OpenRecap(WindowHandle<Root>, WeakEntity<RecapWindow>);
 
@@ -257,6 +258,10 @@ pub struct RecapWindow {
     ridge_hover: Option<RidgeHover>,
     /// Where the ridge field was last laid out, in window coordinates.
     ridge_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The scrolling part of the window, in window coordinates.
+    view_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The ridge tooltip's height as last laid out, and the week it showed.
+    tip_height: Rc<Cell<(usize, f32)>>,
     read: LibraryRead,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -317,6 +322,8 @@ impl RecapWindow {
             ridges: Arc::default(),
             ridge_hover: None,
             ridge_bounds: Rc::default(),
+            view_bounds: Rc::default(),
+            tip_height: Rc::default(),
             read: LibraryRead::default(),
             focus,
             scroll: ScrollHandle::new(),
@@ -649,9 +656,7 @@ impl RecapWindow {
                             cx.notify();
                         }
                     }))
-                    .when_some(hover, |d, hover| {
-                        d.child(ridge_tip(recap, hover, self.ridge_bounds.get().size))
-                    })
+                    .when_some(hover, |d, hover| d.child(self.ridge_tip(recap, hover, cx)))
                     .into_any_element()
             }
         };
@@ -1108,72 +1113,210 @@ fn week_day(year: i32, week: usize, day: usize) -> Option<NaiveDate> {
     (date.year() == year).then_some(date)
 }
 
-/// What's under the pointer on the ridge field: the week's dates and time, and the day's.
-fn ridge_tip(recap: &Recap, hover: RidgeHover, field: Size<Pixels>) -> AnyElement {
-    let Some(hours) = recap.weeks.get(hover.week) else {
-        return div().into_any_element();
-    };
-    let short = |date: NaiveDate| {
-        rox_i18n::format::format_month_day(date.year(), date.month() as u8, date.day() as u8)
-    };
-    let spent = |ms: u64| match ms {
-        0 => rox_i18n::t!("recap-week-quiet").to_string(),
-        ms => fmt_listened(ms),
+/// Where the ridge tooltip goes, as its left and top inside the field. It keeps to the field
+/// when it fits there and to the visible part of the page when it doesn't. `view` is the
+/// visible span of the page in the field's coordinates, top and bottom.
+fn tip_place(at: (f32, f32), tip: (f32, f32), field: (f32, f32), view: (f32, f32)) -> (f32, f32) {
+    let ((x, y), (tip_w, tip_h), (width, height)) = (at, tip, field);
+
+    let right = x + 14.;
+    let left = match right + tip_w <= width {
+        true => right,
+        false => (x - 14. - tip_w).max(0.).min((width - tip_w).max(0.)),
     };
 
-    let dates = week_span(recap.year, hover.week)
-        .map(|(from, to)| rox_i18n::t!("recap-week", from = short(from), to = short(to)));
-    let week_ms: u64 = hours.iter().sum();
-    let day_ms: u64 = hours[hover.day * 24..(hover.day + 1) * 24].iter().sum();
-    let day = week_day(recap.year, hover.week, hover.day).map(|date| {
-        let name = rox_i18n::format::format_weekday_month_day(
-            date.year(),
-            date.month() as u8,
-            date.day() as u8,
+    let (mut lo, mut hi) = (view.0.max(0.), view.1.min(height));
+    if hi - lo < tip_h {
+        (lo, hi) = view;
+    }
+
+    let below = y + TIP_BELOW;
+    let above = y - TIP_ABOVE - tip_h;
+    let fits_below = below + tip_h <= hi;
+    let fits_above = above >= lo;
+    let top = match (y > height / 2., fits_below, fits_above) {
+        (true, _, true) | (false, false, true) => above,
+        (_, true, _) => below,
+        _ => below.min(hi - tip_h).max(lo),
+    };
+
+    (left, top)
+}
+
+/// The tooltip's height before it has been laid out once: the fixed lines, plus the list.
+fn tip_guess(artists: usize, song: bool) -> f32 {
+    let list = match artists {
+        0 => 0.,
+        n => 20. + 18. * n as f32 + if song { 18. } else { 0. },
+    };
+    16. + 2. + 16. + 24. + 34. + list
+}
+
+impl RecapWindow {
+    /// What's under the pointer on the ridge field: the week's dates and time, the day's with
+    /// its top artist, and what the week was spent on.
+    fn ridge_tip(&self, recap: &Recap, hover: RidgeHover, cx: &mut Context<Self>) -> AnyElement {
+        let Some(hours) = recap.weeks.get(hover.week) else {
+            return div().into_any_element();
+        };
+        let short = |date: NaiveDate| {
+            rox_i18n::format::format_month_day(date.year(), date.month() as u8, date.day() as u8)
+        };
+        let spent = |ms: u64| match ms {
+            0 => rox_i18n::t!("recap-week-quiet").to_string(),
+            ms => fmt_listened(ms),
+        };
+
+        let dates = week_span(recap.year, hover.week)
+            .map(|(from, to)| rox_i18n::t!("recap-week", from = short(from), to = short(to)));
+        let week_ms: u64 = hours.iter().sum();
+        let day_ms: u64 = hours[hover.day * 24..(hover.day + 1) * 24].iter().sum();
+
+        let date = week_day(recap.year, hover.week, hover.day);
+        let day_artist = date
+            .filter(|_| day_ms > 0)
+            .and_then(|date| recap.day_artists.get(date.ordinal0() as usize))
+            .and_then(|top| top.as_ref());
+        let day = date.map(|date| {
+            let name = rox_i18n::format::format_weekday_month_day(
+                date.year(),
+                date.month() as u8,
+                date.day() as u8,
+            );
+            match day_artist {
+                Some(top) => rox_i18n::t!(
+                    "recap-week-day-artist",
+                    day = name,
+                    time = spent(day_ms),
+                    artist = top.name.clone()
+                ),
+                None => rox_i18n::t!("recap-week-day", day = name, time = spent(day_ms)),
+            }
+        });
+
+        // A quiet week shows no list, whatever the year read for it.
+        let top = recap.week_tops.get(hover.week).filter(|_| week_ms > 0);
+        let artists = top.map(|top| top.artists.as_slice()).unwrap_or_default();
+        let song = top.and_then(|top| top.song.as_ref());
+
+        // Placement reads the height this week's tooltip laid out at, and guesses until then.
+        let (seen_week, seen_h) = self.tip_height.get();
+        let tip_h = match seen_week == hover.week && seen_h > 0. {
+            true => seen_h,
+            false => tip_guess(artists.len(), song.is_some()),
+        };
+        let field = self.ridge_bounds.get();
+        let view = self.view_bounds.get();
+        let view_top = f32::from(view.origin.y - field.origin.y);
+        let (left, top) = tip_place(
+            (f32::from(hover.at.x), f32::from(hover.at.y)),
+            (TIP_W, tip_h),
+            (f32::from(field.size.width), f32::from(field.size.height)),
+            (view_top, view_top + f32::from(view.size.height)),
         );
-        rox_i18n::t!("recap-week-day", day = name, time = spent(day_ms))
-    });
 
-    let (width, height) = (f32::from(field.width), f32::from(field.height));
-    let (x, y) = (f32::from(hover.at.x), f32::from(hover.at.y));
-    let left = (x + 14.).min(width - TIP_W).max(0.);
-    let top = match y > height / 2. {
-        true => (y - TIP_H - 10.).max(0.),
-        false => y + 18.,
-    };
+        let measured = self.tip_height.clone();
+        let (week, me) = (hover.week, cx.entity_id());
 
-    div()
-        .absolute()
-        .left(px(left))
-        .top(px(top))
-        .w(px(TIP_W))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .p(tokens::SPACE_SM)
-        .rounded(tokens::RADIUS)
-        .bg(palette::bg_menu_opaque())
-        .border_1()
-        .border_color(palette::border_light())
-        .when_some(dates, |d, dates| {
-            d.child(plate::mono_label().truncate().child(dates))
-        })
-        .child(
-            plate::display()
-                .text_size(px(16.))
-                .text_color(palette::text_bright())
-                .child(SharedString::from(spent(week_ms))),
-        )
-        .when_some(day, |d, day| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_secondary())
-                    .truncate()
-                    .child(day),
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(TIP_W))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(tokens::SPACE_SM)
+            .rounded(tokens::RADIUS)
+            .bg(palette::bg_menu_opaque())
+            .border_1()
+            .border_color(palette::border_light())
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        let height = f32::from(b.size.height);
+                        let (was_week, was) = measured.get();
+
+                        // A notify while drawing doesn't draw again, so place it on the next frame.
+                        if was_week != week || (was - height).abs() > 0.5 {
+                            measured.set((week, height));
+                            window.on_next_frame(move |_, cx| cx.notify(me));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
-        })
-        .into_any_element()
+            .when_some(dates, |d, dates| {
+                d.child(plate::mono_label().truncate().child(dates))
+            })
+            .child(
+                plate::display()
+                    .text_size(px(16.))
+                    .text_color(palette::text_bright())
+                    .child(SharedString::from(spent(week_ms))),
+            )
+            .when_some(day, |d, day| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_secondary())
+                        .child(day),
+                )
+            })
+            .when(!artists.is_empty(), |d| {
+                d.child(
+                    plate::mono_label()
+                        .pt(tokens::SPACE_XS)
+                        .truncate()
+                        .child(rox_i18n::t!("recap-week-most")),
+                )
+                .children(artists.iter().map(tip_artist))
+            })
+            .when_some(song.filter(|_| !artists.is_empty()), |d, song| {
+                let line = match song.artist.is_empty() {
+                    true => song.title.clone(),
+                    false => rox_i18n::t!(
+                        "recap-week-song",
+                        title = song.title.clone(),
+                        artist = song.artist.clone()
+                    )
+                    .to_string(),
+                };
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_secondary())
+                        .truncate()
+                        .child(SharedString::from(line)),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// One of a week's top artists in the ridge tooltip: the name, cut short, and its time.
+fn tip_artist(row: &NamePlays) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(palette::text_bright())
+                .truncate()
+                .child(SharedString::from(row.name.clone())),
+        )
+        .child(
+            plate::mono_label()
+                .flex_none()
+                .child(SharedString::from(round_time(row.plays))),
+        )
 }
 
 /// The days of the year summed by week, for the longest day's bars.
@@ -1597,12 +1740,18 @@ impl Render for RecapWindow {
                                 .items_center()
                                 .child(body),
                         )
-                        .child(
+                        .child({
+                            let view = self.view_bounds.clone();
                             div()
                                 .absolute()
                                 .inset_0()
-                                .child(Scrollbar::vertical(&self.scroll)),
-                        ),
+                                .child(
+                                    canvas(move |b, _, _| view.set(b), |_, _, _, _| {})
+                                        .absolute()
+                                        .inset_0(),
+                                )
+                                .child(Scrollbar::vertical(&self.scroll))
+                        }),
                 )
                 .into_any_element()
         })
@@ -1972,5 +2121,62 @@ mod tests {
         assert_eq!(bars.len(), 53);
         assert!(bars.iter().all(|bar| bar.x1 - bar.x0 >= 1.));
         assert!(bar_rects(&[], 100., 20., 1.).is_empty());
+    }
+
+    /// A 696 by 280 field shown whole, with a 160 tall tooltip.
+    const FIELD: (f32, f32) = (696., 280.);
+    const TIP: (f32, f32) = (TIP_W, 160.);
+    const WHOLE: (f32, f32) = (-200., 800.);
+
+    fn inside(top: f32, tip_h: f32, lo: f32, hi: f32) -> bool {
+        top >= lo && top + tip_h <= hi
+    }
+
+    #[test]
+    fn the_tooltip_hangs_below_a_pointer_near_the_top_and_above_one_near_the_bottom() {
+        let (_, top) = tip_place((100., 10.), TIP, FIELD, WHOLE);
+        assert_eq!(top, 10. + TIP_BELOW);
+
+        let (_, top) = tip_place((100., 270.), TIP, FIELD, WHOLE);
+        assert_eq!(top, 270. - TIP_ABOVE - TIP.1);
+    }
+
+    #[test]
+    fn the_tooltip_stays_in_the_field_where_neither_side_has_room() {
+        for y in [0., 60., 140., 200., 280.] {
+            let (_, top) = tip_place((100., y), TIP, FIELD, WHOLE);
+            assert!(inside(top, TIP.1, 0., FIELD.1), "y {y} put it at {top}");
+        }
+    }
+
+    #[test]
+    fn near_the_right_edge_the_tooltip_goes_left_of_the_pointer() {
+        let (left, _) = tip_place((690., 100.), TIP, FIELD, WHOLE);
+        assert_eq!(left, 690. - 14. - TIP_W);
+
+        let (left, _) = tip_place((100., 100.), TIP, FIELD, WHOLE);
+        assert_eq!(left, 114.);
+    }
+
+    #[test]
+    fn a_tooltip_taller_than_the_field_keeps_to_the_visible_page() {
+        let tall = (TIP_W, 340.);
+        for y in [0., 140., 280.] {
+            let (_, top) = tip_place((100., y), tall, FIELD, WHOLE);
+            assert!(
+                inside(top, tall.1, WHOLE.0, WHOLE.1),
+                "y {y} put it at {top}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_scrolled_half_out_of_view_keeps_the_tooltip_on_screen() {
+        // The window shows the field from 150 down, and 500 past that.
+        let view = (150., 650.);
+        for y in [150., 200., 280.] {
+            let (_, top) = tip_place((100., y), TIP, FIELD, view);
+            assert!(inside(top, TIP.1, view.0, view.1), "y {y} put it at {top}");
+        }
     }
 }

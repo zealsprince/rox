@@ -17,6 +17,9 @@ use rox_library::rusqlite::{self, Connection};
 /// Hours in a week, Monday midnight first.
 pub const WEEK_HOURS: usize = 7 * 24;
 
+/// Artists a week's top list holds.
+pub const WEEK_ARTISTS: usize = 3;
+
 /// The row limits a recap is read with.
 #[derive(Clone, Copy, Debug)]
 pub struct RecapAsk {
@@ -44,6 +47,10 @@ pub struct Recap {
     /// One per calendar week that touches the year, each by its hours from Monday midnight. Days
     /// of a week that fall in another year hold nothing.
     pub weeks: Vec<[u64; WEEK_HOURS]>,
+    /// What each of `weeks` was spent on, empty for a week with no time.
+    pub week_tops: Vec<WeekTop>,
+    /// The artist each of `days` went to most, None for a day with no time.
+    pub day_artists: Vec<Option<NamePlays>>,
     pub first: FirstHeard,
     pub artists: Vec<NamePlays>,
     pub albums: Vec<NamePlays>,
@@ -51,6 +58,15 @@ pub struct Recap {
     pub tracks: Vec<TrackPlays>,
     pub playlists: Vec<NamePlays>,
     pub stations: Vec<StationTime>,
+}
+
+/// A week's most heard, cut to the part of the week inside the year. Names read as the year's
+/// own top lists read them.
+#[derive(Clone, Default)]
+pub struct WeekTop {
+    /// Most time first, at most `WEEK_ARTISTS`.
+    pub artists: Vec<NamePlays>,
+    pub song: Option<TrackPlays>,
 }
 
 impl Recap {
@@ -178,6 +194,8 @@ pub fn recap<Tz: TimeZone>(
         until,
         days: vec![0; day_count],
         weeks: vec![[0; WEEK_HOURS]; (lead + day_count).div_ceil(7)],
+        week_tops: vec![WeekTop::default(); (lead + day_count).div_ceil(7)],
+        day_artists: vec![None; day_count],
         ..Recap::default()
     };
 
@@ -213,6 +231,48 @@ pub fn recap<Tz: TimeZone>(
     recap.tracks = listen_time::top_tracks(conn, since, until, ask.names)?;
     recap.playlists = listen_time::playlists(conn, since, until, ask.names)?;
     recap.stations = listen_time::stations(conn, since, until, ask.names, ask.songs)?;
+
+    // Weeks and days start at local midnight and are cut at the year's own edges.
+    let midnight = |date: NaiveDate| local_instant(date.and_time(NaiveTime::MIN), tz);
+    let range = |from: NaiveDate, days: u64| -> Option<(i64, i64)> {
+        let start = midnight(from)?.max(since);
+        let end = midnight(from.checked_add_days(chrono::Days::new(days))?)?.min(until);
+        (start < end).then_some((start, end))
+    };
+
+    for (week, hours) in recap.weeks.iter().enumerate() {
+        if hours.iter().all(|&ms| ms == 0) {
+            continue;
+        }
+
+        let monday = jan_first - TimeDelta::days(lead as i64) + TimeDelta::weeks(week as i64);
+        let Some((start, end)) = range(monday, 7) else {
+            continue;
+        };
+
+        recap.week_tops[week] = WeekTop {
+            artists: listen_time::rollup(conn, Rollup::Artist, start, end, WEEK_ARTISTS, ask.fold)?,
+            song: listen_time::top_tracks(conn, start, end, 1)?
+                .into_iter()
+                .next(),
+        };
+    }
+
+    for (day, &ms) in recap.days.iter().enumerate() {
+        if ms == 0 {
+            continue;
+        }
+
+        let date = jan_first + TimeDelta::days(day as i64);
+        let Some((start, end)) = range(date, 1) else {
+            continue;
+        };
+
+        recap.day_artists[day] =
+            listen_time::rollup(conn, Rollup::Artist, start, end, 1, ask.fold)?
+                .into_iter()
+                .next();
+    }
 
     Ok(Some(recap))
 }
@@ -465,5 +525,95 @@ mod tests {
     fn nothing_heard_is_no_years() {
         let tz = FixedOffset::east_opt(0).unwrap();
         assert!(years(&library(), &tz).unwrap().is_empty());
+    }
+
+    /// Artist and amount, in the order a list holds them.
+    fn named(rows: &[NamePlays]) -> Vec<(&str, u64)> {
+        rows.iter().map(|r| (r.name.as_str(), r.plays)).collect()
+    }
+
+    #[test]
+    fn a_week_knows_its_top_three_artists_and_song() {
+        let conn = library();
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let a = track(&conn, "/m/a.flac", "A", 180_000);
+        let b = track(&conn, "/m/b.flac", "B", 180_000);
+        let c = track(&conn, "/m/c.flac", "C", 180_000);
+        let d = track(&conn, "/m/d.flac", "D", 180_000);
+        let e = track(&conn, "/m/e.flac", "E", 180_000);
+
+        // Week 10 of 2025 runs Monday March 10 to Sunday March 16.
+        heard(&conn, a, "/m/a.flac", "A", utc(2025, 3, 10, 9), 90_000);
+        heard(&conn, b, "/m/b.flac", "B", utc(2025, 3, 12, 9), 60_000);
+        heard(&conn, c, "/m/c.flac", "C", utc(2025, 3, 16, 23), 30_000);
+        heard(&conn, d, "/m/d.flac", "D", utc(2025, 3, 15, 9), 10_000);
+        heard(&conn, e, "/m/e.flac", "E", utc(2025, 3, 17, 0), 500_000);
+
+        let year = recap(&conn, 2025, &tz, &ASK).unwrap().unwrap();
+        let week = &year.week_tops[10];
+        assert_eq!(
+            named(&week.artists),
+            [("A", 90_000), ("B", 60_000), ("C", 30_000)]
+        );
+        assert_eq!(week.song.as_ref().map(|s| s.track_id), Some(a));
+        assert_eq!(named(&year.week_tops[11].artists), [("E", 500_000)]);
+    }
+
+    #[test]
+    fn the_first_week_holds_only_the_part_inside_the_year() {
+        let conn = library();
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let old = track(&conn, "/m/old.flac", "Old", 180_000);
+        let new = track(&conn, "/m/new.flac", "New", 180_000);
+
+        // Week 0 of 2025 starts on Monday December 30, 2024.
+        heard(
+            &conn,
+            old,
+            "/m/old.flac",
+            "Old",
+            utc(2024, 12, 31, 12),
+            100_000,
+        );
+        heard(
+            &conn,
+            new,
+            "/m/new.flac",
+            "New",
+            utc(2025, 1, 2, 12),
+            20_000,
+        );
+
+        let year = recap(&conn, 2025, &tz, &ASK).unwrap().unwrap();
+        let week = &year.week_tops[0];
+        assert_eq!(named(&week.artists), [("New", 20_000)]);
+        assert_eq!(week.song.as_ref().map(|s| s.track_id), Some(new));
+    }
+
+    #[test]
+    fn a_day_knows_its_top_artist_and_a_quiet_week_holds_nothing() {
+        let conn = library();
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let a = track(&conn, "/m/a.flac", "A", 180_000);
+        let b = track(&conn, "/m/b.flac", "B", 180_000);
+
+        heard(&conn, a, "/m/a.flac", "A", utc(2025, 3, 10, 9), 90_000);
+        heard(&conn, b, "/m/b.flac", "B", utc(2025, 3, 10, 20), 20_000);
+        heard(&conn, b, "/m/b.flac", "B", utc(2025, 3, 11, 9), 5_000);
+
+        let year = recap(&conn, 2025, &tz, &ASK).unwrap().unwrap();
+        let day = |m, d| NaiveDate::from_ymd_opt(2025, m, d).unwrap().ordinal0() as usize;
+        let top = |m, d| {
+            year.day_artists[day(m, d)]
+                .as_ref()
+                .map(|r| (r.name.as_str(), r.plays))
+        };
+        assert_eq!(top(3, 10), Some(("A", 90_000)));
+        assert_eq!(top(3, 11), Some(("B", 5_000)));
+        assert_eq!(top(3, 12), None);
+
+        let quiet = &year.week_tops[5];
+        assert!(quiet.artists.is_empty());
+        assert!(quiet.song.is_none());
     }
 }

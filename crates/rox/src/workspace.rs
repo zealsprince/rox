@@ -1395,6 +1395,12 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &OpenStats, _, cx| {
                     crate::stats_window::open(this.state.clone(), cx);
                 }))
+                .on_action(cx.listener(|this, _: &OpenRecap, _, cx| {
+                    crate::stats_window::open_recap(this.state.clone(), cx);
+                }))
+                .on_action(cx.listener(|this, _: &ExportListens, _, cx| {
+                    crate::stats_window::export(this.state.clone(), cx);
+                }))
                 .on_action(cx.listener(|this, _: &OpenHealth, _, cx| {
                     crate::health_window::open(this.state.clone(), cx);
                 }))
@@ -1691,7 +1697,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 11, "the menu grew or shrank without this test");
+        assert_eq!(rows, 13, "the menu grew or shrank without this test");
     }
 
     #[test]

@@ -2367,8 +2367,8 @@ menu-section-analyze = 解析
 menu-section-app = アプリ
 menu-section-interface = インターフェース
 menu-section-layouts = レイアウト
-menu-section-listening = 再生履歴
 menu-section-maintain = メンテナンス
+menu-section-collection = コレクション
 menu-section-session = セッション
 menu-section-support = サポート
 menu-section-track = トラック
@@ -2381,6 +2381,7 @@ menu-settings = 設定
 menu-signals = シグナル
 menu-song-theming = 曲テーマ
 menu-stats = 統計
+menu-recap = 年間の振り返り
 menu-tasks = タスク
 menu-update-available = 更新があります
 menu-welcome = ようこそ
@@ -2680,6 +2681,8 @@ recap-save = 画像を保存
 recap-window-title = rox - 年間の振り返り
 recap-year-label = 年
 stats-range-calendar = 暦年
+stats-export = 再生履歴をエクスポート
+stats-export-failed = 再生履歴をエクスポートできませんでした
 
 ## あいさつパネルと統計ウィジェットのカード
 
@@ -3104,6 +3107,10 @@ keymap-open-power-search = パワーサーチ
     .description = 独自のクエリで検索ウィンドウを開く。ここでの検索はワークスペースに影響しない
 keymap-open-stats = 統計を開く
     .description = 再生統計のウィンドウを開く
+keymap-open-recap = 年間の振り返りを開く
+    .description = 統計ウィンドウで表示中の年、なければ再生のある最新の年の振り返りを開く
+keymap-export-listens = 再生履歴をエクスポート
+    .description = 統計ウィンドウの期間の再生をすべて CSV または JSON で保存
 keymap-open-tasks = タスク
     .description = rox がバックグラウンドで進めている処理を表示する
 keymap-open-welcome = ようこそ

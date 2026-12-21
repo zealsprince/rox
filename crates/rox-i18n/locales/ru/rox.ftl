@@ -2456,8 +2456,8 @@ menu-section-analyze = Анализ
 menu-section-app = Приложение
 menu-section-interface = Интерфейс
 menu-section-layouts = Макеты
-menu-section-listening = Прослушивание
 menu-section-maintain = Обслуживание
+menu-section-collection = Коллекция
 menu-section-session = Сеанс
 menu-section-support = Поддержка
 menu-section-track = Трек
@@ -2470,6 +2470,7 @@ menu-settings = Настройки
 menu-signals = Сигналы
 menu-song-theming = Окраска по треку
 menu-stats = Статистика
+menu-recap = Итоги года
 menu-tasks = Задачи
 menu-update-available = Доступно обновление
 menu-welcome = Приветствие
@@ -2799,6 +2800,8 @@ recap-save = Сохранить изображение
 recap-window-title = rox - Итоги года
 recap-year-label = Год
 stats-range-calendar = Календарный год
+stats-export = Экспортировать прослушивания
+stats-export-failed = Не удалось экспортировать прослушивания
 
 ## Панель приветствия и карточки виджета статистики
 
@@ -3238,6 +3241,10 @@ keymap-open-power-search = Расширенный поиск
     .description = Открыть окно поиска с собственным запросом, чтобы поиск здесь не менял рабочее пространство
 keymap-open-stats = Открыть статистику
     .description = Открыть окно статистики прослушиваний
+keymap-open-recap = Открыть итоги года
+    .description = Открыть итоги года, показанного в статистике, или последнего года с прослушиваниями
+keymap-export-listens = Экспортировать прослушивания
+    .description = Сохранить все прослушивания за период статистики в CSV или JSON
 keymap-open-tasks = Задачи
     .description = Показать, чем rox занят в фоне
 keymap-open-welcome = Приветствие

@@ -2455,8 +2455,8 @@ menu-section-analyze = Analyser
 menu-section-app = App
 menu-section-interface = Interface
 menu-section-layouts = Dispositions
-menu-section-listening = Écoute
 menu-section-maintain = Entretien
+menu-section-collection = Collection
 menu-section-session = Session
 menu-section-support = Assistance
 menu-section-track = Piste
@@ -2469,6 +2469,7 @@ menu-settings = Réglages
 menu-signals = Signaux
 menu-song-theming = Couleurs du morceau
 menu-stats = Statistiques
+menu-recap = Bilan de l'année
 menu-tasks = Tâches
 menu-update-available = Mise à jour disponible
 menu-welcome = Bienvenue
@@ -2811,6 +2812,8 @@ recap-save = Enregistrer l'image
 recap-window-title = rox - Bilan de l'année
 recap-year-label = Année
 stats-range-calendar = Année civile
+stats-export = Exporter les écoutes
+stats-export-failed = Impossible d'exporter les écoutes
 
 ## Panneau d'accueil et cartes du widget de statistiques
 
@@ -3240,6 +3243,10 @@ keymap-open-power-search = Recherche avancée
     .description = Ouvre une fenêtre de recherche avec sa propre requête, pour qu'une recherche ici laisse l'espace de travail intact
 keymap-open-stats = Ouvrir les statistiques
     .description = Ouvrir la fenêtre des statistiques d'écoute
+keymap-open-recap = Ouvrir le bilan de l'année
+    .description = Ouvrir le bilan de l'année affichée dans les statistiques, sinon de la dernière année d'écoute
+keymap-export-listens = Exporter les écoutes
+    .description = Enregistrer chaque écoute de la période des statistiques en CSV ou JSON
 keymap-open-tasks = Tâches
     .description = Afficher ce que rox fait en arrière-plan
 keymap-open-welcome = Bienvenue

@@ -26,21 +26,21 @@ use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
     BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
-    EditTags, FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace, IncreaseFontSize,
-    MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenAddons,
-    OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth,
-    OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
-    OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
-    RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
-    ResetFontSize, RomanizeLibrary, RunPluginAction, SaveLayout, SaveWorkspace, SleepOff,
-    StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming,
-    ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
-    ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
-    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
-    ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini,
-    ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings, ToggleResizeLock,
-    ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders,
-    TrashSelection, VolumeDown, VolumeUp,
+    EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace,
+    IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack,
+    OpenAbout, OpenAddons, OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer,
+    OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenRecap,
+    OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
+    PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
+    ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, RunPluginAction,
+    SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward, StopPlayback, SwitchLayout,
+    TagGenres, ToggleArtTheming, ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader,
+    ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
+    ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput,
+    ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
+    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
+    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme,
+    ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -1154,11 +1154,29 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         command!(
             "open_stats",
             "keymap-open-stats",
-            Group::Windows,
+            Group::Library,
             WORKSPACE,
             defaults::STATS,
             OpenStats,
             "keymap-open-stats.description"
+        ),
+        command!(
+            "open_recap",
+            "keymap-open-recap",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            OpenRecap,
+            "keymap-open-recap.description"
+        ),
+        command!(
+            "export_listens",
+            "keymap-export-listens",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            ExportListens,
+            "keymap-export-listens.description"
         ),
         command!(
             "open_quick_play",
@@ -2402,6 +2420,47 @@ mod tests {
             action_label("toggle_playback"),
             command("toggle_playback").unwrap().label()
         );
+    }
+
+    #[gpui::test]
+    fn the_listening_commands_bind_and_a_saved_stats_key_still_opens_stats(
+        cx: &mut TestAppContext,
+    ) {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("open_stats".to_string(), vec!["ctrl-alt-s".to_string()]);
+        overrides.insert("open_recap".to_string(), vec!["ctrl-alt-y".to_string()]);
+        overrides.insert("export_listens".to_string(), vec!["ctrl-alt-e".to_string()]);
+
+        for id in ["open_stats", "open_recap", "export_listens"] {
+            assert!(dispatches(id), "{id} doesn't dispatch");
+        }
+        assert_eq!(
+            command("open_recap").map(|command| command.action_name),
+            Some(OpenRecap.name())
+        );
+
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&overrides, cx);
+
+            let bound = |chord: &str| {
+                let typed = [Keystroke::parse(chord).unwrap()];
+                cx.key_bindings()
+                    .borrow()
+                    .bindings()
+                    .filter(|binding| binding.match_keystrokes(&typed) == Some(false))
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect::<Vec<_>>()
+            };
+
+            assert!(bound("ctrl-alt-s").iter().any(|a| a.partial_eq(&OpenStats)));
+            assert!(bound("ctrl-alt-y").iter().any(|a| a.partial_eq(&OpenRecap)));
+            assert!(
+                bound("ctrl-alt-e")
+                    .iter()
+                    .any(|a| a.partial_eq(&ExportListens))
+            );
+        });
     }
 
     #[test]

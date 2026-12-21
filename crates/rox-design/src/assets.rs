@@ -112,6 +112,7 @@ pub mod icons {
 
     pub const BED: &str = "icons/bed.svg";
     pub const CALENDAR: &str = "icons/calendar.svg";
+    pub const HISTORY: &str = "icons/history.svg";
     pub const TAG: &str = "icons/tag.svg";
     pub const IMAGE: &str = "icons/image.svg";
 
@@ -284,6 +285,7 @@ pub mod icons {
         LIST_X,
         BED,
         CALENDAR,
+        HISTORY,
         TAG,
         IMAGE,
         WAND_SPARKLES,

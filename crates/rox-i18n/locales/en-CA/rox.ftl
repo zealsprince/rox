@@ -2481,8 +2481,8 @@ menu-section-analyze = Analyze
 menu-section-app = App
 menu-section-interface = Interface
 menu-section-layouts = Layouts
-menu-section-listening = Listening
 menu-section-maintain = Maintain
+menu-section-collection = Collection
 menu-section-session = Session
 menu-section-support = Support
 menu-section-track = Track
@@ -2495,6 +2495,7 @@ menu-settings = Settings
 menu-signals = Signals
 menu-song-theming = Song Theming
 menu-stats = Stats
+menu-recap = Year in Review
 menu-tasks = Tasks
 menu-update-available = Update Available
 menu-welcome = Welcome
@@ -2828,6 +2829,8 @@ recap-save = Save Image
 recap-window-title = rox - Year in Review
 recap-year-label = Year
 stats-range-calendar = Calendar Year
+stats-export = Export Listening
+stats-export-failed = Couldn't export the listening
 
 ## Greeting panel and the stats widget's cards
 
@@ -3263,6 +3266,10 @@ keymap-open-power-search = Power Search
     .description = Open a search window over its own query, so a search here leaves the workspace alone
 keymap-open-stats = Open Statistics
     .description = Open the listening statistics window
+keymap-open-recap = Open Year in Review
+    .description = Open the year in review on the year the stats window shows, or the latest year with listening
+keymap-export-listens = Export Listening
+    .description = Save every listen in the stats window's range as CSV or JSON
 keymap-open-tasks = Tasks
     .description = Show what rox is working on in the background
 keymap-open-welcome = Welcome

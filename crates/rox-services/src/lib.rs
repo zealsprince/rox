@@ -11,6 +11,7 @@ pub mod history;
 pub mod lastfm;
 pub mod library_io;
 pub mod librefm;
+pub mod listen_export;
 pub mod listenbrainz;
 pub mod lyrics;
 pub mod names;

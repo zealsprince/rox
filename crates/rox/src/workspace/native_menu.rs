@@ -136,6 +136,7 @@ fn action_item(item: MenuItem, playing: bool) -> Option<gpui::MenuItem> {
         MenuAction::TogglePlayback => gpui::MenuItem::action(label, TogglePlayback),
         MenuAction::OpenSettings => gpui::MenuItem::action(label, OpenSettings),
         MenuAction::OpenStats => gpui::MenuItem::action(label, OpenStats),
+        MenuAction::OpenRecap => gpui::MenuItem::action(label, OpenRecap),
         MenuAction::Quit => gpui::MenuItem::action(label, Quit),
         action => gpui::MenuItem::action(
             label,

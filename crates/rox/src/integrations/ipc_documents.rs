@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use rox_core::settings::{AssetKind, WorkspaceMeta, assets};
 use rox_ipc::{Request, RpcError};
+use rox_panel_api::panel::AppState;
 use rox_plugins::Kind;
 use rox_services::plugins as host;
 
@@ -183,6 +184,35 @@ pub fn export_workspace(request: Request, cx: &mut App) {
         responder.respond(
             written
                 .map(|bytes| json!({ "path": out, "bytes": bytes, "previews": count }))
+                .map_err(RpcError::app),
+        );
+    })
+    .detach();
+}
+
+/// Every listen in a range of the stats window, as CSV or JSON by the file's extension.
+pub fn export_listens(state: &AppState, request: Request, cx: &mut App) {
+    let (_, params, responder) = request.into_parts();
+    let out = match out_param(&params, "path") {
+        Ok(out) => out,
+        Err(e) => return responder.respond(Err(e)),
+    };
+    let range = params.get("range").and_then(Value::as_str);
+    let format = match rox_services::listen_export::Format::for_path(&out) {
+        rox_services::listen_export::Format::Csv => "csv",
+        rox_services::listen_export::Format::Json => "json",
+    };
+
+    let (name, task) = match crate::stats_window::export_unasked(state, range, out.clone(), cx) {
+        Ok(started) => started,
+        Err(e) => return responder.respond(Err(RpcError::app(e))),
+    };
+
+    cx.spawn(async move |_| {
+        let written = task.await;
+        responder.respond(
+            written
+                .map(|rows| json!({ "path": out, "range": name, "format": format, "rows": rows }))
                 .map_err(RpcError::app),
         );
     })

@@ -4,9 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Image, MouseButton,
-    ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, Window, WindowHandle, div, img,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, size, svg,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, Image,
+    MouseButton, ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window,
+    WindowHandle, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, size,
+    svg,
 };
 use gpui_component::Root;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
@@ -34,6 +35,7 @@ use rox_services::catalog::{
 use rox_services::history::HistoryEvent;
 use rox_services::recap;
 use rox_services::thumbs::Thumb;
+use rox_services::{library_io, listen_export};
 use rox_services::{plugins, unknown_resolver};
 
 const TOP_NAMES: usize = 10;
@@ -57,8 +59,6 @@ const ROW_GROUP: &str = "stats-row";
 const CARD_GROUP: &str = "stats-card";
 
 const PLAY_SLOT_W: f32 = 28.;
-
-const YEAR_PICKER_W: f32 = 132.;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum StatsRange {
@@ -244,7 +244,7 @@ enum TrackList {
     Recent,
 }
 
-struct OpenStats(WindowHandle<Root>);
+struct OpenStats(WindowHandle<Root>, WeakEntity<StatsWindow>);
 
 impl Global for OpenStats {}
 
@@ -265,14 +265,205 @@ pub fn open(state: AppState, cx: &mut App) {
         .map(|s| (s.width, s.height))
         .unwrap_or((640., 720.));
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    let made = std::rc::Rc::new(std::cell::RefCell::new(None));
     let handle = rox_panel_api::panel::open_child_window(
         cx,
         || rox_i18n::t!("stats-window-title"),
         bounds,
         Some(settings_ui::MIN_SIZE),
-        move |window, cx| cx.new(|cx| StatsWindow::new(state, window, cx)),
+        {
+            let made = made.clone();
+            move |window, cx| {
+                let stats = cx.new(|cx| StatsWindow::new(state, window, cx));
+                *made.borrow_mut() = Some(stats.downgrade());
+                stats
+            }
+        },
     );
-    cx.set_global(OpenStats(handle));
+
+    if let Some(stats) = made.borrow_mut().take() {
+        cx.set_global(OpenStats(handle, stats));
+    }
+}
+
+/// The open stats window, while there is one.
+fn showing(cx: &App) -> Option<(WindowHandle<Root>, Entity<StatsWindow>)> {
+    let OpenStats(handle, stats) = cx.try_global::<OpenStats>()?;
+    Some((*handle, stats.upgrade()?))
+}
+
+/// The range the open stats window shows, or the one it showed last.
+fn shown_range(cx: &App) -> StatsRange {
+    match showing(cx) {
+        Some((_, stats)) => stats.read(cx).range,
+
+        None => Settings::load()
+            .windows
+            .stats
+            .map(|s| StatsRange::from_key(&s.range))
+            .unwrap_or_default(),
+    }
+}
+
+/// Opens the year in review on the calendar year an open stats window shows, or the latest one.
+pub(crate) fn open_recap(state: AppState, cx: &mut App) {
+    let year = match showing(cx).map(|(_, stats)| stats.read(cx).range) {
+        Some(StatsRange::Calendar(year)) => Some(year),
+        _ => None,
+    };
+
+    crate::recap_window::open(state, year, cx);
+}
+
+/// Asks where to save every listen in the stats window's range, then reads and writes it off the
+/// UI thread. The format follows the name: `.json` writes JSON, anything else CSV. gpui's save
+/// dialog takes no file types, so the suggested name carries the default.
+pub(crate) fn export(state: AppState, cx: &mut App) {
+    let range = shown_range(cx);
+    export_range(state, range, cx);
+}
+
+fn export_range(state: AppState, range: StatsRange, cx: &mut App) {
+    let now = unix_now();
+    let span = export_span(range, now);
+    let toast_on = showing(cx)
+        .map(|(handle, _)| handle.into())
+        .or_else(|| rox_panel_api::windows::front_workspace(cx).map(|(handle, _)| handle));
+
+    let folder = dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let name = format!("{}.csv", export_stem(range));
+    let rx =
+        rox_core::desktop::prompt_for_new_path(cx, "stats: export listening", &folder, Some(&name));
+    let library = state.library.clone();
+
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = rx.await else {
+            return;
+        };
+
+        // The dialog asked before handing back a file that's there.
+        let target = path.clone();
+        let reading = cx.update(|cx| {
+            library_io::read(&library, cx, move |conn| {
+                Ok(listen_export::to_file(
+                    conn,
+                    &span,
+                    &target,
+                    listen_export::Overwrite::Confirmed,
+                    now,
+                    &chrono::Local,
+                ))
+            })
+        });
+        let written = match reading {
+            Ok(Some(task)) => task.await.map_err(|e| e.to_string()).and_then(|done| done),
+            Ok(None) => Err("the library is still opening".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+
+        match written {
+            Ok(rows) => log::info!("stats: exported {rows} rows to {}", path.display()),
+
+            Err(e) => {
+                log::warn!("stats: exporting to {}: {e}", path.display());
+                let toast = rox_panel_api::toast::Toast::new(panel::Tone::Bad, e)
+                    .title(rox_i18n::t!("stats-export-failed"));
+                if let Some(origin) = toast_on {
+                    cx.update(|cx| toast.post(origin, cx)).ok();
+                }
+            }
+        }
+    })
+    .detach();
+}
+
+/// What the control socket's `stats.export` names a range by: the keys the window saves, with a
+/// bare year for a calendar year. None is the range the window shows.
+fn range_named(key: Option<&str>, cx: &App) -> Result<StatsRange, String> {
+    let Some(key) = key else {
+        return Ok(shown_range(cx));
+    };
+
+    match key {
+        "all" => Ok(StatsRange::All),
+        "year" => Ok(StatsRange::Year),
+        "month" => Ok(StatsRange::Month),
+        "week" => Ok(StatsRange::Week),
+
+        _ => key
+            .strip_prefix(CALENDAR_KEY)
+            .unwrap_or(key)
+            .parse()
+            .map(StatsRange::Calendar)
+            .map_err(|_| {
+                format!("no range {key:?}: all, year, month, week, or a calendar year like 2025")
+            }),
+    }
+}
+
+/// `stats.export` for the control socket: no dialog, so a file already at `path` is refused.
+/// Gives the range's name and the task writing it.
+pub(crate) fn export_unasked(
+    state: &AppState,
+    range: Option<&str>,
+    path: std::path::PathBuf,
+    cx: &mut App,
+) -> Result<(String, gpui::Task<Result<usize, String>>), String> {
+    let now = unix_now();
+    let range = range_named(range, cx)?;
+    let span = export_span(range, now);
+    let name = span.name.clone();
+
+    let read = library_io::read(&state.library, cx, move |conn| {
+        Ok(listen_export::to_file(
+            conn,
+            &span,
+            &path,
+            listen_export::Overwrite::Never,
+            now,
+            &chrono::Local,
+        ))
+    })
+    .ok_or("the library is still opening")?;
+
+    let task = cx
+        .background_executor()
+        .spawn(async move { read.await.map_err(|e| e.to_string()).and_then(|done| done) });
+    Ok((name, task))
+}
+
+fn export_span(range: StatsRange, now: i64) -> listen_export::Span {
+    listen_export::Span {
+        name: range.key().unwrap_or_else(|| "span".into()),
+        since: range.since(now),
+        until: range.until(),
+    }
+}
+
+/// The suggested file name, without its extension.
+fn export_stem(range: StatsRange) -> String {
+    let what = match range {
+        StatsRange::Calendar(year) => year.to_string(),
+
+        StatsRange::Span { since, .. } => chrono::Local
+            .timestamp_opt(since, 0)
+            .single()
+            .map(|at| at.format("%Y-%m-%d").to_string())
+            .unwrap_or_default(),
+
+        _ => range.key().unwrap_or_default(),
+    };
+
+    format!("rox-listening-{what}")
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Bar `i` counts the listens in `[edges[i], edges[i + 1])`, and `bucket` is the length
@@ -636,8 +827,8 @@ impl StatsWindow {
         )
     }
 
-    /// The calendar years with listening, as a range of their own.
-    fn year_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The calendar years with listening, as the range group's last segment.
+    fn year_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let picked = match self.range {
             StatsRange::Calendar(year) => Some(year),
             _ => None,
@@ -649,13 +840,8 @@ impl StatsWindow {
         let years = self.years.clone();
         let weak = cx.entity().downgrade();
 
-        settings_ui::select_field("stats-year", label, picked.is_none())
-            .w(px(YEAR_PICKER_W))
-            .ml(tokens::SPACE_SM)
-            .when(picked.is_some(), |d| {
-                d.bg(palette::alpha(palette::accent(), 0x33))
-            })
-            .dropdown_menu(move |mut menu, _, _| {
+        settings_ui::segment_select("stats-year", label, picked.is_some()).dropdown_menu(
+            move |mut menu, _, _| {
                 for &year in &years {
                     let weak = weak.clone();
                     menu = menu.item(
@@ -671,7 +857,8 @@ impl StatsWindow {
                 }
 
                 menu
-            })
+            },
+        )
     }
 
     fn pick_bar(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1849,7 +2036,7 @@ fn clear_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
 fn recap_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
     bar_button(
         "stats-open-recap",
-        icons::CALENDAR,
+        icons::HISTORY,
         rox_i18n::t!("recap-open"),
         inert,
         cx.listener(|this: &mut StatsWindow, _, _, cx| {
@@ -1860,6 +2047,31 @@ fn recap_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
             crate::recap_window::open(this.state.clone(), year, cx);
         }),
     )
+}
+
+fn export_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
+    bar_button(
+        "stats-export",
+        icons::DOWNLOAD,
+        rox_i18n::t!("stats-export"),
+        inert,
+        cx.listener(|this: &mut StatsWindow, _, _, cx| {
+            export_range(this.state.clone(), this.range, cx)
+        }),
+    )
+}
+
+/// The icon buttons after the range group, a small gap from it and between each other.
+fn bar_buttons(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    let mut lane = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .gap(tokens::SPACE_SM)
+        .ml(tokens::SPACE_SM)
+        .children(buttons);
+    lane.style().align_self = Some(gpui::AlignSelf::Stretch);
+    lane
 }
 
 /// An icon button at the end of the range bar, as tall as the bar's controls.
@@ -1881,7 +2093,6 @@ fn bar_button(
         .id(id)
         .flex()
         .flex_none()
-        .pl(tokens::SPACE_SM)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .child(button);
     lane.style().align_self = Some(gpui::AlignSelf::Stretch);
@@ -1942,19 +2153,22 @@ impl Render for StatsWindow {
                     panel::setting_row(
                         rox_i18n::t!("stats-range-label"),
                         None,
-                        panel::choices_shared(
+                        panel::choices_shared_then(
                             &options,
                             self.range,
                             |this: &mut Self, range, cx| this.set_range(range, cx),
+                            self.year_picker(cx),
                             cx,
                         ),
                     )
                     .flex_1()
                     .min_w_0(),
                 )
-                .child(self.year_picker(cx))
-                .child(recap_button(self.years.is_empty(), cx))
-                .child(clear_button(self.data.total == 0, cx));
+                .child(bar_buttons([
+                    recap_button(self.years.is_empty(), cx),
+                    export_button(self.data.total == 0, cx),
+                    clear_button(self.data.total == 0, cx),
+                ]));
             let page = div().flex().flex_col().gap(SECTION_GAP);
             let page = if !self.listened_read.landed() {
                 page.child(

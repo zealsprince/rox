@@ -58,6 +58,7 @@ pub(crate) enum MenuAction {
     OpenAddons,
     BrowseWorkspaces,
     OpenStats,
+    OpenRecap,
     OpenHealth,
     OpenPowerSearch,
     OpenQuickPlay,
@@ -113,6 +114,7 @@ impl MenuAction {
             MenuAction::TogglePlayback
             | MenuAction::OpenSettings
             | MenuAction::OpenStats
+            | MenuAction::OpenRecap
             | MenuAction::Quit => return None,
             MenuAction::NewWindow => "new-window".into(),
             MenuAction::EmptyWindow => "empty-window".into(),

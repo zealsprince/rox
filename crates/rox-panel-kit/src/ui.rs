@@ -1330,6 +1330,99 @@ impl RenderOnce for SelectField {
     }
 }
 
+/// A dropdown drawn as the last segment of a `choices_shared_then` row: the segments' height,
+/// padding and corners, and their fill when `picked`.
+pub fn segment_select(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    picked: bool,
+) -> SegmentSelect {
+    SegmentSelect {
+        base: div()
+            .id(id)
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .ml(px(1.))
+            .px(tokens::SPACE_SM)
+            .py(tokens::SPACE_XS)
+            .rounded_r(tokens::RADIUS)
+            .cursor_pointer(),
+        label: label.into(),
+        picked,
+        open: false,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SegmentSelect {
+    base: Stateful<Div>,
+    label: SharedString,
+    picked: bool,
+    open: bool,
+}
+
+impl Styled for SegmentSelect {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl InteractiveElement for SegmentSelect {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl Selectable for SegmentSelect {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl gpui_component::menu::DropdownMenu for SegmentSelect {}
+
+impl RenderOnce for SegmentSelect {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let SegmentSelect {
+            base,
+            label,
+            picked,
+            open,
+        } = self;
+
+        let ink = if picked {
+            palette::text_on_accent()
+        } else {
+            palette::text()
+        };
+        let fill = match (picked, open) {
+            (true, _) => palette::accent(),
+            (false, true) => palette::bg_control_active(),
+            (false, false) => palette::bg_control(),
+        };
+
+        base.bg(fill)
+            .when(!picked, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
+            .text_color(ink)
+            .child(label)
+            .child(
+                svg()
+                    .path(icons::CHEVRON_DOWN)
+                    .size(px(10.))
+                    .flex_none()
+                    .text_color(ink),
+            )
+    }
+}
+
 pub fn menu_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

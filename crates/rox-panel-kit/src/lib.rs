@@ -1692,6 +1692,20 @@ fn segments<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Div {
+    segments_ending(options, picked, available, render, on_pick, false, cx)
+}
+
+/// `open_end` leaves the last segment's right corners square, for a segment the caller adds.
+#[allow(clippy::too_many_arguments)]
+fn segments_ending<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
+    options: &[(L, V)],
+    picked: impl Fn(V) -> bool,
+    available: impl Fn(V) -> bool,
+    render: impl Fn(L, bool) -> AnyElement,
+    on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
+    open_end: bool,
+    cx: &mut Context<P>,
+) -> Div {
     let faces = options
         .iter()
         .map(|(key, value)| {
@@ -1707,7 +1721,7 @@ fn segments<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     // The pick goes out by index so the row and its handlers compile once, not once per caller.
     let values: Vec<V> = options.iter().map(|(_, value)| *value).collect();
     let pick: PickIndex<P> = Rc::new(move |this, i, cx| on_pick(this, values[i], cx));
-    segment_row(faces, pick_on(cx.entity().downgrade(), pick))
+    segment_row(faces, open_end, pick_on(cx.entity().downgrade(), pick))
 }
 
 type PickIndex<P> = Rc<dyn Fn(&mut P, usize, &mut Context<P>)>;
@@ -1725,7 +1739,7 @@ struct SegmentFace {
     face: AnyElement,
 }
 
-fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
+fn segment_row(faces: Vec<SegmentFace>, open_end: bool, pick: PickAt) -> Div {
     let last = faces.len().saturating_sub(1);
     let mut group = div().flex().flex_row().flex_none().items_center();
     for (i, face) in faces.into_iter().enumerate() {
@@ -1741,7 +1755,7 @@ fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
                 .py(tokens::SPACE_XS)
                 .when(i > 0, |d| d.ml(px(1.)))
                 .when(i == 0, |d| d.rounded_l(tokens::RADIUS))
-                .when(i == last, |d| d.rounded_r(tokens::RADIUS))
+                .when(i == last && !open_end, |d| d.rounded_r(tokens::RADIUS))
                 .bg(if picked {
                     palette::accent()
                 } else {
@@ -1782,19 +1796,42 @@ pub fn choices_shared<P: 'static, V: PartialEq + Copy + 'static>(
         options,
         move |value| value == current,
         |_| true,
-        |label, picked| {
-            div()
-                .text_color(if picked {
-                    palette::text_on_accent()
-                } else {
-                    palette::text()
-                })
-                .child(label)
-                .into_any_element()
-        },
+        segment_label,
         on_pick,
         cx,
     )
+}
+
+/// `choices_shared` with one more segment on its end, a control of the caller's drawn by
+/// `ui::segment_select`, so the two read as one group.
+pub fn choices_shared_then<P: 'static, V: PartialEq + Copy + 'static>(
+    options: &[(SharedString, V)],
+    current: V,
+    on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
+    last: impl IntoElement,
+    cx: &mut Context<P>,
+) -> Div {
+    segments_ending(
+        options,
+        move |value| value == current,
+        |_| true,
+        segment_label,
+        on_pick,
+        true,
+        cx,
+    )
+    .child(last)
+}
+
+fn segment_label(label: SharedString, picked: bool) -> AnyElement {
+    div()
+        .text_color(if picked {
+            palette::text_on_accent()
+        } else {
+            palette::text()
+        })
+        .child(label)
+        .into_any_element()
 }
 
 pub fn choices_icons<P: 'static, V: PartialEq + Copy + 'static>(

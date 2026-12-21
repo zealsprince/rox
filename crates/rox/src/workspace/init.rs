@@ -8,6 +8,8 @@ actions!(
         OpenAddons,
         BrowseWorkspaces,
         OpenStats,
+        OpenRecap,
+        ExportListens,
         OpenHealth,
         OpenPowerSearch,
         OpenQuickPlay,
@@ -200,6 +202,16 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenStats, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             crate::stats_window::open(ws.state.clone(), cx);
+        });
+    });
+    cx.on_action(|_: &OpenRecap, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            crate::stats_window::open_recap(ws.state.clone(), cx);
+        });
+    });
+    cx.on_action(|_: &ExportListens, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            crate::stats_window::export(ws.state.clone(), cx);
         });
     });
     cx.on_action(|_: &OpenHealth, cx| {

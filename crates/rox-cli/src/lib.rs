@@ -116,6 +116,11 @@ commands:
                              write a saved or shipped workspace as a .roxw,
                              with a screenshot of the front window in this
                              theme or in both
+  stats export [range] <file>
+                             every listen in a stats range: JSON for a
+                             .json name, CSV for any other; range is all,
+                             year, month, week or a calendar year, the
+                             stats window's own when left out
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp
@@ -508,6 +513,16 @@ fn run(
                     "workspace takes import <file>, save <name>, or export <name> <file> [--capture | --capture-both]".into(),
                 );
             }
+        },
+        "stats" => match args {
+            [verb, file] if verb == "export" => {
+                ("stats.export".into(), json!({ "path": out_path(file) }))
+            }
+            [verb, range, file] if verb == "export" => (
+                "stats.export".into(),
+                json!({ "range": range, "path": out_path(file) }),
+            ),
+            _ => return Err("stats takes export [range] <file>".into()),
         },
         "asset" => match args {
             [verb, file] if verb == "import" => {

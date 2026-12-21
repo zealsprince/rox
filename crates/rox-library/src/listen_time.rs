@@ -563,6 +563,91 @@ pub(crate) fn clear(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute("DELETE FROM listen_time_hourly", [])
 }
 
+/// What one exported row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// One listen from `listens`, at the time it started.
+    Listen,
+    /// The measured time of one track inside one UTC hour, at the hour's start.
+    Hour,
+}
+
+/// Where an exported row's milliseconds come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timing {
+    /// Timed as it played. Only hour rows are measured.
+    Measured,
+    /// A listen with no timing, counted at its track's length. An estimate.
+    TrackLength,
+    /// A listen rox timed. Its time is in its track's hour rows, which hold every second played
+    /// in that hour, so the listen carries none of its own.
+    InHourRows,
+    /// A listen with no timing whose track is gone, so no length is known. Counted as nothing.
+    Unknown,
+}
+
+/// One row of a listening export. Summing `ms` over every row of a range gives `total_between`
+/// for it: each second counts once, in an hour row or as a listen's track length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exported {
+    pub shape: Shape,
+    /// Unix seconds: when a listen started, or the start of an hour row's hour.
+    pub at: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub source: String,
+    pub ms: Option<u64>,
+    pub timing: Timing,
+}
+
+/// Every listen and every measured hour in `[since, until)`, oldest first, by the same cut
+/// `total_between` makes. An hour row and a listen at the same instant come hour first.
+pub fn exported(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Vec<Exported>> {
+    let began = began(conn)?;
+    let mut stmt = conn.prepare(
+        "SELECT 0, hour, title, artist, album, source, ms, 0, id
+           FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2
+         UNION ALL
+         SELECT 1, l.played_at, l.title, l.artist, l.album, l.source, t.duration_ms,
+                CASE WHEN l.origin = ?3 AND l.played_at >= ?4 THEN 1 ELSE 0 END, l.id
+           FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
+          WHERE l.played_at >= ?1 AND l.played_at < ?2
+         ORDER BY 2, 1, 9",
+    )?;
+
+    let rows = stmt.query_map(
+        rusqlite::params![since, until, crate::listens::ORIGIN_LOCAL, began],
+        |row| {
+            let listen = row.get::<_, i64>(0)? == 1;
+            let ms = row.get::<_, Option<i64>>(6)?.map(|ms| ms.max(0) as u64);
+            let timed = row.get::<_, i64>(7)? == 1;
+
+            let (shape, ms, timing) = match (listen, timed, ms) {
+                (false, _, ms) => (Shape::Hour, ms, Timing::Measured),
+
+                (true, true, _) => (Shape::Listen, None, Timing::InHourRows),
+
+                (true, false, Some(ms)) => (Shape::Listen, Some(ms), Timing::TrackLength),
+
+                (true, false, None) => (Shape::Listen, None, Timing::Unknown),
+            };
+
+            Ok(Exported {
+                shape,
+                at: row.get(1)?,
+                title: row.get(2)?,
+                artist: row.get(3)?,
+                album: row.get(4)?,
+                source: row.get(5)?,
+                ms,
+                timing,
+            })
+        },
+    )?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1130,5 +1215,69 @@ mod tests {
             ],
             "station songs rank one by one, without the untitled stretch"
         );
+    }
+
+    #[test]
+    fn an_export_lists_every_listen_and_hour_once_and_sums_to_the_total() {
+        let conn = library();
+        let kept = track(&conn, "local", "/m/a.flac", 180_000);
+        let gone = track(&conn, "local", "/m/b.flac", 200_000);
+        set_began(&conn, HOUR);
+
+        // Before measuring began, an import, a timed listen with its hour, and a gone track.
+        listen(&conn, kept, HOUR - 2 * HOUR_SECS, listens::ORIGIN_LOCAL);
+        listen(&conn, kept, HOUR + 60, listens::ORIGIN_SCROBBLE);
+        listen(&conn, kept, HOUR + 600, listens::ORIGIN_LOCAL);
+        add(&conn, &spent(kept, HOUR, 170_000)).unwrap();
+        listen(&conn, gone, HOUR - HOUR_SECS, listens::ORIGIN_ESTIMATE);
+        conn.execute("DELETE FROM tracks WHERE id = ?1", [gone])
+            .unwrap();
+
+        // Outside the range on both sides.
+        listen(&conn, kept, HOUR - 10 * HOUR_SECS, listens::ORIGIN_LOCAL);
+        add(&conn, &spent(kept, HOUR + 3 * HOUR_SECS, 9_000)).unwrap();
+
+        let since = HOUR - 3 * HOUR_SECS;
+        let until = HOUR + 3 * HOUR_SECS;
+        let rows = exported(&conn, since, until).unwrap();
+
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|r| (r.shape, r.at, r.ms, r.timing))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    Shape::Listen,
+                    HOUR - 2 * HOUR_SECS,
+                    Some(180_000),
+                    Timing::TrackLength
+                ),
+                (Shape::Listen, HOUR - HOUR_SECS, None, Timing::Unknown),
+                (Shape::Hour, HOUR, Some(170_000), Timing::Measured),
+                (Shape::Listen, HOUR + 60, Some(180_000), Timing::TrackLength),
+                (Shape::Listen, HOUR + 600, None, Timing::InHourRows),
+            ]
+        );
+        assert_eq!(rows[2].title, "T");
+        assert_eq!(rows[2].source, "local");
+
+        let summed: u64 = rows.iter().filter_map(|r| r.ms).sum();
+        assert_eq!(summed, total_between(&conn, since, until).unwrap());
+    }
+
+    #[test]
+    fn an_empty_range_exports_nothing() {
+        let conn = library();
+        let id = track(&conn, "local", "/m/a.flac", 180_000);
+        add(&conn, &spent(id, HOUR, 1_000)).unwrap();
+
+        assert!(
+            exported(&conn, HOUR + HOUR_SECS, HOUR + 2 * HOUR_SECS)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(exported(&library(), 0, i64::MAX).unwrap().is_empty());
     }
 }

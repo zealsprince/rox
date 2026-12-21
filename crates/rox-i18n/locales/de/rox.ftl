@@ -2411,8 +2411,8 @@ menu-section-analyze = Analysieren
 menu-section-app = App
 menu-section-interface = Oberfläche
 menu-section-layouts = Layouts
-menu-section-listening = Hören
 menu-section-maintain = Pflegen
+menu-section-collection = Sammlung
 menu-section-session = Sitzung
 menu-section-support = Support
 menu-section-track = Titel
@@ -2425,6 +2425,7 @@ menu-settings = Einstellungen
 menu-signals = Signale
 menu-song-theming = Songfarben
 menu-stats = Statistiken
+menu-recap = Jahresrückblick
 menu-tasks = Aufgaben
 menu-update-available = Update verfügbar
 menu-welcome = Willkommen
@@ -2748,6 +2749,8 @@ recap-save = Bild speichern
 recap-window-title = rox - Jahresrückblick
 recap-year-label = Jahr
 stats-range-calendar = Kalenderjahr
+stats-export = Hörverlauf exportieren
+stats-export-failed = Der Hörverlauf ließ sich nicht exportieren
 
 ## Begrüßungs-Panel und die Karten des Statistik-Widgets
 
@@ -3177,6 +3180,10 @@ keymap-open-power-search = Erweiterte Suche
     .description = Öffnet ein Suchfenster mit eigener Abfrage, sodass eine Suche hier den Arbeitsbereich unberührt lässt
 keymap-open-stats = Statistik öffnen
     .description = Das Fenster mit der Hörstatistik öffnen
+keymap-open-recap = Jahresrückblick öffnen
+    .description = Den Jahresrückblick für das Jahr öffnen, das die Statistik zeigt, sonst für das letzte Jahr mit Hörzeit
+keymap-export-listens = Hörverlauf exportieren
+    .description = Alle Wiedergaben im Zeitraum der Statistik als CSV oder JSON speichern
 keymap-open-tasks = Aufgaben
     .description = Anzeigen, woran rox im Hintergrund arbeitet
 keymap-open-welcome = Willkommen

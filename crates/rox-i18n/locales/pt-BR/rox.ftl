@@ -2421,8 +2421,8 @@ menu-section-analyze = Analisar
 menu-section-app = Aplicativo
 menu-section-interface = Interface
 menu-section-layouts = Layouts
-menu-section-listening = Escuta
 menu-section-maintain = Manutenção
+menu-section-collection = Coleção
 menu-section-session = Sessão
 menu-section-support = Suporte
 menu-section-track = Faixa
@@ -2435,6 +2435,7 @@ menu-settings = Configurações
 menu-signals = Sinais
 menu-song-theming = Tema da música
 menu-stats = Estatísticas
+menu-recap = Retrospectiva do ano
 menu-tasks = Tarefas
 menu-update-available = Atualização disponível
 menu-welcome = Boas-vindas
@@ -2757,6 +2758,8 @@ recap-save = Salvar imagem
 recap-window-title = rox - Retrospectiva do ano
 recap-year-label = Ano
 stats-range-calendar = Ano civil
+stats-export = Exportar audições
+stats-export-failed = Não foi possível exportar as audições
 
 ## Painel de saudação e cartões do widget de estatísticas
 
@@ -3186,6 +3189,10 @@ keymap-open-power-search = Busca avançada
     .description = Abre uma janela de busca com a própria consulta, para que buscar aqui não mexa no espaço de trabalho
 keymap-open-stats = Abrir estatísticas
     .description = Abrir a janela de estatísticas de audição
+keymap-open-recap = Abrir a retrospectiva do ano
+    .description = Abre a retrospectiva do ano mostrado nas estatísticas, ou do último ano com audições
+keymap-export-listens = Exportar audições
+    .description = Salva cada audição do período das estatísticas como CSV ou JSON
 keymap-open-tasks = Tarefas
     .description = Mostrar no que o rox está trabalhando em segundo plano
 keymap-open-welcome = Boas-vindas

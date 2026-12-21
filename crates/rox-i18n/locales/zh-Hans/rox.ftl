@@ -2367,8 +2367,8 @@ menu-section-analyze = 分析
 menu-section-app = 应用
 menu-section-interface = 界面
 menu-section-layouts = 布局
-menu-section-listening = 收听
 menu-section-maintain = 维护
+menu-section-collection = 曲库
 menu-section-session = 会话
 menu-section-support = 支持
 menu-section-track = 曲目
@@ -2381,6 +2381,7 @@ menu-settings = 设置
 menu-signals = 信号
 menu-song-theming = 歌曲配色
 menu-stats = 统计
+menu-recap = 年度回顾
 menu-tasks = 任务
 menu-update-available = 有可用更新
 menu-welcome = 欢迎
@@ -2680,6 +2681,8 @@ recap-save = 保存图片
 recap-window-title = rox - 年度回顾
 recap-year-label = 年份
 stats-range-calendar = 自然年
+stats-export = 导出收听记录
+stats-export-failed = 无法导出收听记录
 
 ## 问候面板和统计小部件的卡片
 
@@ -3103,6 +3106,10 @@ keymap-open-power-search = 高级搜索
     .description = 打开一个使用独立查询的搜索窗口，在这里搜索不会影响工作区
 keymap-open-stats = 打开统计
     .description = 打开收听统计窗口
+keymap-open-recap = 打开年度回顾
+    .description = 打开统计窗口所显示年份的年度回顾，否则打开最近有收听记录的年份
+keymap-export-listens = 导出收听记录
+    .description = 将统计窗口时间范围内的每次收听保存为 CSV 或 JSON
 keymap-open-tasks = 任务
     .description = 显示 rox 正在后台做的事
 keymap-open-welcome = 欢迎

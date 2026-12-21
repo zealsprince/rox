@@ -72,6 +72,7 @@ did without a second round trip.
 | `workspace.import`                                         | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under                          |
 | `workspace.save`                                           | `{"name": ".."}`                              | `{"name": ".."}`; the live look saved under a name no workspace holds yet |
 | `workspace.export`                                         | `{"name": "..", "path": "..", "capture"?: "current"/"both"}` | `{"path", "bytes", "previews"}`, a saved or shipped workspace written as a `.roxw`, with a screenshot of the front window in this theme or in both |
+| `stats.export`                                             | `{"path": "..", "range"?: "all"/"year"/"month"/"week"/"2025"}` | `{"path", "range", "format", "rows"}`, every listen in the range written as CSV, or JSON for a `.json` path; see [listening export](#listening-export) |
 | `assets.import`                                            | `{"path": ".."}`                              | `{"id", "file", "kind", "bytes"}`, the asset the live workspace now holds |
 | `plugins.list`                                             |                                               | `{"enabled": bool, "plugins": [..]}`, each plugin that answers searches with its `source`, `label`, and `actions` (`id`, `label`, `on`, `params`, `when`) |
 | `plugins.browse`                                           | `{"source": "..", "node"?, "view"?, "cursor"?, "sort"?}` | one page: `entries` (nodes, tracks and sections), `cursor`, `notice`, `fields` (each with `sorts`), `views`, `view`, `sorts`, `sorted` |
@@ -136,7 +137,7 @@ file with a renderer.json manifest.`
 The rest of the file verbs stand in for a file picker or a save prompt, and each ends
 in the function the window runs once its picker has a path. `assets.import` takes an
 image or a font through the same kind and size checks the Workspace page's Add runs.
-`workspace.export`, `objects.export`, `plugins.pack` and `renderers.pack` write the file the window's
+`workspace.export`, `stats.export`, `objects.export`, `plugins.pack` and `renderers.pack` write the file the window's
 Export or Pack would: the path is absolute, its folder has to exist, and a path that's
 already there, folder or file, is refused rather than written over, since the save
 prompt asks before it replaces a file and a socket call has no one to ask.
@@ -313,6 +314,30 @@ connection as `event.track`, `event.playback`, and `event.queue` objects with a
 `method` but no `id`, which is what tells a push apart from a response. A subscriber
 that stops reading is dropped rather than allowed to block the sender.
 
+## Listening export
+
+`stats.export` writes what the stats window's Export button writes, for the range the
+window shows unless `range` names one. Ranges are cut the way the window cuts them, so
+`year` is the last 365 days and `2025` is the local calendar year.
+
+Listening time is kept per track per hour, not per listen, so a file holds two kinds of
+row, oldest first. Each has `kind`, `when` (ISO 8601 with the local offset), `track`,
+`artist`, `album`, `source`, `seconds` and `time`.
+
+- `kind` `hour`: the seconds one track played inside one hour, `when` being the hour's
+  start. It holds every second played, whether or not the play went on to count as a
+  listen. `time` is `measured`.
+- `kind` `listen`: one listen, `when` being when it started. One rox timed has `time`
+  `in-hour-rows` and no `seconds`: its time is in that hour's row. One with no timing
+  (imported, estimated, or from before rox measured time) has `time` `track-length` and
+  the track's length as `seconds`, an estimate. If its track has left the library no
+  length is known: `time` `unknown`, no `seconds`.
+
+Summing `seconds` over a file gives the window's time for the range. CSV is UTF-8 with
+a header row and RFC 4180 quoting. JSON is
+`{"export": {"app", "version", "exported", "range": {"name", "since", "until"}}, "rows": [..]}`,
+an open end of the range being null. Titles go out as they are stored.
+
 ## Sorting a plugin's listing
 
 `plugins.browse` and `plugins.search` take `sort`, an order of up to 8 levels, each
@@ -420,6 +445,11 @@ commands:
                              write a saved or shipped workspace as a .roxw,
                              with a screenshot of the front window in this
                              theme or in both
+  stats export [range] <file>
+                             every listen in a stats range: JSON for a
+                             .json name, CSV for any other; range is all,
+                             year, month, week or a calendar year, the
+                             stats window's own when left out
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp

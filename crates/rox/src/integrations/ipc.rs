@@ -104,13 +104,14 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
 
 /// Methods that read the library's file, refused while its open is in flight: before then the
 /// file may be mid-upgrade or still locked by another program.
-const READS_LIBRARY: [&str; 6] = [
+const READS_LIBRARY: [&str; 7] = [
     "library.search",
     "library.track",
     "library.history",
     "library.folders",
     "queue.list",
     "tasks.start",
+    "stats.export",
 ];
 
 const STILL_OPENING: &str = "the library is still opening; try again in a moment";
@@ -144,6 +145,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
         "workspace.import" => return super::ipc_documents::import_workspace(request, cx),
         "workspace.save" => return super::ipc_documents::save_workspace(request, cx),
         "workspace.export" => return super::ipc_documents::export_workspace(request, cx),
+        "stats.export" => return super::ipc_documents::export_listens(state, request, cx),
         "assets.import" => return super::ipc_documents::import_asset(request, cx),
         "plugins.pack" => return super::ipc_documents::pack_package(request, Kind::Plugin, cx),
         "renderers.pack" => {

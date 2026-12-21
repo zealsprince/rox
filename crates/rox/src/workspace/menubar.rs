@@ -85,6 +85,7 @@ impl Workspace {
                 }
             }
             MenuAction::OpenStats => crate::stats_window::open(self.state.clone(), cx),
+            MenuAction::OpenRecap => crate::stats_window::open_recap(self.state.clone(), cx),
             MenuAction::OpenHealth => crate::health_window::open(self.state.clone(), cx),
             MenuAction::OpenPowerSearch => crate::search_window::open(self.state.clone(), cx),
             MenuAction::OpenQuickPlay => self.toggle_quick_play(window, cx),

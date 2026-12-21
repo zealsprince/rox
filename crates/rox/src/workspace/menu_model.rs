@@ -114,6 +114,17 @@ pub(crate) const MENUS: &[Menu] = &[
         label: "menu-library",
         entries: &[
             MenuEntry::Item(MenuItem {
+                label: "menu-stats",
+                icon: icons::CHART_PIE,
+                action: MenuAction::OpenStats,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-recap",
+                icon: icons::HISTORY,
+                action: MenuAction::OpenRecap,
+            }),
+            MenuEntry::Section("menu-section-collection"),
+            MenuEntry::Item(MenuItem {
                 label: "menu-health",
                 icon: icons::ACTIVITY,
                 action: MenuAction::OpenHealth,
@@ -231,12 +242,6 @@ pub(crate) const MENUS: &[Menu] = &[
                 label: "playback-item-previous",
                 icon: icons::SKIP_BACK,
                 action: MenuAction::Previous,
-            }),
-            MenuEntry::Section("menu-section-listening"),
-            MenuEntry::Item(MenuItem {
-                label: "menu-stats",
-                icon: icons::CHART_PIE,
-                action: MenuAction::OpenStats,
             }),
         ],
     },
@@ -622,6 +627,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::ToggleArtTint => "toggle_art_tint",
         MenuAction::OpenSettings => "open_settings",
         MenuAction::OpenStats => "open_stats",
+        MenuAction::OpenRecap => "open_recap",
         MenuAction::OpenHealth => "open_health",
         MenuAction::OpenPowerSearch => "open_power_search",
         MenuAction::OpenQuickPlay => "open_quick_play",
@@ -730,5 +736,60 @@ mod tests {
                 assert!(section.panels.iter().all(|def| def.name != "renderer"));
             }
         }
+    }
+
+    #[test]
+    fn the_library_menu_opens_on_listening_and_playback_holds_none() {
+        let entries = |label: &str| {
+            MENUS
+                .iter()
+                .find(|menu| menu.label == label)
+                .expect("the menu is there")
+                .entries
+        };
+        let library = entries("menu-library");
+
+        assert!(matches!(
+            library[0],
+            MenuEntry::Item(MenuItem {
+                action: MenuAction::OpenStats,
+                ..
+            })
+        ));
+        assert!(matches!(
+            library[1],
+            MenuEntry::Item(MenuItem {
+                action: MenuAction::OpenRecap,
+                ..
+            })
+        ));
+        assert!(matches!(library[2], MenuEntry::Section(_)));
+        assert!(matches!(
+            library[3],
+            MenuEntry::Item(MenuItem {
+                action: MenuAction::OpenHealth,
+                ..
+            })
+        ));
+
+        let listening = |entry: &MenuEntry| {
+            matches!(
+                entry,
+                MenuEntry::Item(MenuItem {
+                    action: MenuAction::OpenStats | MenuAction::OpenRecap,
+                    ..
+                })
+            )
+        };
+        assert_eq!(
+            MENUS
+                .iter()
+                .flat_map(|menu| menu.entries)
+                .filter(|entry| listening(entry))
+                .count(),
+            2,
+            "Statistics and Year in Review are listed once each"
+        );
+        assert!(!entries("menu-playback").iter().any(listening));
     }
 }

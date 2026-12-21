@@ -440,6 +440,18 @@ impl NavigationPanel {
         config.edge.rail() && (config.has_block(Block::Pins) || config.has_block(Block::Playlists))
     }
 
+    /// Whether `block` has nothing to list. A pin whose target is gone still counts.
+    pub(super) fn block_is_empty(&mut self, block: Block, cx: &mut Context<Self>) -> bool {
+        match block {
+            Block::Pins => self.deck.config.pins.is_empty(),
+
+            Block::Playlists => {
+                let library = self.state.library.read(cx);
+                self.shelf.playlists(library).is_empty()
+            }
+        }
+    }
+
     /// The entries of `block`, drawn under its heading on a rail.
     pub(super) fn block(
         &mut self,

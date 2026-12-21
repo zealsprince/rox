@@ -985,6 +985,15 @@ enum Row {
     Command(usize),
 }
 
+/// `rows` without the headings at the strip indexes in `gone`, and without their blocks.
+fn without_sections(mut rows: Vec<Row>, gone: &[usize]) -> Vec<Row> {
+    rows.retain(|row| match row {
+        Row::Heading(at, ..) | Row::Block(at, _) => !gone.contains(at),
+        _ => true,
+    });
+    rows
+}
+
 /// A text field on the settings page and what it edits.
 #[derive(Clone, PartialEq)]
 enum Field {
@@ -1783,7 +1792,20 @@ impl NavigationPanel {
             }
         });
 
-        let rows = self.rows();
+        let mut rows = self.rows();
+
+        // A folded heading is only a line, so over an empty block it's a line over nothing.
+        if folded {
+            let empty: Vec<usize> = rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Block(at, block) if self.block_is_empty(*block, cx) => Some(*at),
+                    _ => None,
+                })
+                .collect();
+            rows = without_sections(rows, &empty);
+        }
+
         let entries: Vec<AnyElement> = rows
             .iter()
             .map(|row| self.rail_row(row, folded, window, cx))
@@ -4396,6 +4418,30 @@ mod tests {
         assert!(config.unpin(&album));
         assert!(!config.unpin(&album), "gone already");
         assert_eq!(config.pins, [Pin::Playlist(3)]);
+    }
+
+    #[test]
+    fn a_dropped_section_takes_its_heading_and_block_and_nothing_else() {
+        let rows = vec![
+            Row::View(0),
+            Row::Heading(1, "Pinned".into(), None),
+            Row::Block(1, Block::Pins),
+            Row::Divider(2),
+            Row::Heading(3, "Playlists".into(), None),
+            Row::Block(3, Block::Playlists),
+        ];
+
+        let kept = without_sections(rows, &[1]);
+
+        assert!(matches!(
+            kept[..],
+            [
+                Row::View(0),
+                Row::Divider(2),
+                Row::Heading(3, ..),
+                Row::Block(3, Block::Playlists)
+            ]
+        ));
     }
 
     #[test]

@@ -171,7 +171,7 @@ offers them once you turn on Include Release Candidates under Settings > Applica
 
 - **Linux**
   - **Arch Linux** - Available on the AUR as [`rox-player`](https://aur.archlinux.org/packages/rox-player), built from source, or [`rox-player-bin`](https://aur.archlinux.org/packages/rox-player-bin), the prebuilt release tarball.
-  - **Flatpak** - Download the `.flatpak` bundle from the release and run `flatpak install rox-v*.flatpak`; the runtime comes from Flathub.
+  - **Flatpak** - Download the `.flatpak` bundle from the release and run `flatpak install rox-*.flatpak`; the runtime comes from Flathub.
   - **AppImage** - Download it, `chmod +x` it, and run it. The first launch offers a menu entry. It carries update information, so AppImageUpdate and the launchers that use it can update it with a delta download.
   - **Tarball** - Unpack the tarball and run `./rox`.
 - **macOS** - Open the DMG and drag `rox` into Applications.

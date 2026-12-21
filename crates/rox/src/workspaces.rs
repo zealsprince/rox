@@ -1027,6 +1027,7 @@ fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     settings::declared::seed_look(a, cx);
     palette::set_theme_ease(a.theme_ease);
     settings::set_app_font(a.app_font.clone(), cx);
+    settings::set_display_font(a.display_font.clone(), cx);
     tokens::set_slider_look(a.slider, cx);
     settings::set_menubar_buttons(a.menubar_buttons, cx);
     settings::set_bare_child_windows(a.bare_child_windows);

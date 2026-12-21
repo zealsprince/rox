@@ -371,6 +371,26 @@ fn a_saved_app_font_loads_as_it_was_saved() {
 }
 
 #[test]
+fn a_saved_display_font_loads_as_it_was_saved_and_leaves_the_app_font_alone() {
+    for saved in ["Noto Serif", "Martian Grotesk", "Inter"] {
+        let text = format!(r#"{{"display_font":"{saved}"}}"#);
+        let appearance: AppearanceBundle = serde_json::from_str(&text).unwrap();
+        assert_eq!(appearance.display_font.as_deref(), Some(saved));
+        assert_eq!(appearance.app_font, None);
+
+        let json = serde_json::to_value(&appearance).unwrap();
+        assert_eq!(json["display_font"], serde_json::json!(saved));
+        assert!(json.get("app_font").is_none());
+    }
+
+    // Unset stays out of the file, so a look saved before the setting existed reads the same.
+    let unset: AppearanceBundle = serde_json::from_str(r#"{"app_font":"Inter"}"#).unwrap();
+    assert_eq!(unset.display_font, None);
+    let json = serde_json::to_value(&unset).unwrap();
+    assert!(json.get("display_font").is_none());
+}
+
+#[test]
 fn workspace_bundle_omits_machine_state() {
     let bundle = WorkspaceBundle::from_settings("mine".into(), &Settings::default());
     let json = serde_json::to_string(&bundle).unwrap();

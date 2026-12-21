@@ -1,0 +1,285 @@
+Unshown frame capture: `Window::request_unshown_frame_capture` reads the
+next frame back the way `request_frame_capture` does, and never presents
+it. The window goes on showing the frame it presented before, so content
+laid out only to be read back, a page drawn tile by tile into an image,
+never reaches the screen.
+
+Blade (Linux, and macOS under macos-blade) draws that frame into the
+post intermediate and skips acquiring a swapchain image at all, so
+nothing is presented and no image is held. A post shader still runs,
+into a scratch texture that is read and dropped. On Wayland the frame's
+callback is still committed by `completed_frame` with no new buffer, so
+the frames after it keep coming.
+
+Direct3D 11 draws into the back buffer as usual, reads it back, and
+skips `Present` and the frame export. The flip model swapchain keeps
+showing the frame presented before, and the next frame clears the back
+buffer again.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/blade/blade_renderer.rs
++++ b/src/platform/blade/blade_renderer.rs
+@@ -759,6 +759,9 @@
+     // read, waiting to be taken.
+     capture_requested: bool,
+     captured: Option<crate::FrameCapture>,
++    // rox patch: the capture asked for is drawn offscreen and never
++    // presented, so the window keeps showing the frame before it.
++    capture_unshown: bool,
+     // rox patch: the surface each finished frame is drawn into while export
+     // is on, see `set_frame_export`.
+     #[cfg(target_os = "macos")]
+@@ -907,6 +910,7 @@
+             post_intermediate: None,
+             capture_requested: false,
+             captured: None,
++            capture_unshown: false,
+             #[cfg(target_os = "macos")]
+             export: None,
+             #[cfg(target_os = "macos")]
+@@ -1717,6 +1721,13 @@
+         self.capture_requested = true;
+     }
+ 
++    /// rox patch: the next frame drawn is read back and not presented. See
++    /// `draw`.
++    pub fn request_unshown_capture(&mut self) {
++        self.capture_requested = true;
++        self.capture_unshown = true;
++    }
++
+     pub fn take_capture(&mut self) -> Option<crate::FrameCapture> {
+         self.captured.take()
+     }
+@@ -3045,11 +3056,18 @@
+         self.flush_texture_uploads();
+         self.flush_texture_copies();
+ 
+-        let frame = {
++        // rox patch: an unshown capture never touches the swapchain. The
++        // frame lands in the intermediate, is read back from there, and the
++        // window goes on showing what it last presented.
++        let capturing = std::mem::take(&mut self.capture_requested);
++        let unshown = std::mem::take(&mut self.capture_unshown) && capturing;
++        let frame = (!unshown).then(|| {
+             profiling::scope!("acquire frame");
+             self.surface.acquire_frame()
+-        };
+-        self.command_encoder.init_texture(frame.texture());
++        });
++        if let Some(frame) = &frame {
++            self.command_encoder.init_texture(frame.texture());
++        }
+ 
+         // Region entries and the post shader both need the main pass to land
+         // in the intermediate first: the one so it can be read back per
+@@ -3057,7 +3075,6 @@
+         // pass goes straight to the swapchain and this all costs nothing.
+         // rox patch: a capture takes the frame through the intermediate too,
+         // so there's a copyable texture holding it.
+-        let capturing = std::mem::take(&mut self.capture_requested);
+         // rox patch: an exporting window draws every frame out of the
+         // intermediate too. A frame that's captured isn't exported.
+         #[cfg(target_os = "macos")]
+@@ -3082,9 +3099,12 @@
+         } else {
+             None
+         };
+-        let main_target_view = intermediate
++        let Some(main_target_view) = intermediate
+             .map(|(_, view)| view)
+-            .unwrap_or_else(|| frame.texture_view());
++            .or_else(|| frame.as_ref().map(|frame| frame.texture_view()))
++        else {
++            return;
++        };
+         let globals = GlobalParams {
+             viewport_size: [
+                 self.surface_config.size.width as f32,
+@@ -3466,7 +3486,25 @@
+         let mut capture = None;
+         #[cfg(target_os = "macos")]
+         let mut exported = false;
+-        if let Some((intermediate_texture, intermediate_view)) = intermediate {
++        if let (None, Some((intermediate_texture, intermediate_view))) = (&frame, intermediate) {
++            if self.post_shader.is_some() {
++                let (texture, view) = create_post_intermediate_texture(
++                    &self.gpu,
++                    self.surface.info().format,
++                    self.surface_config.size.width,
++                    self.surface_config.size.height,
++                );
++                self.command_encoder.init_texture(texture);
++                self.draw_post_pass(view, intermediate_view);
++                let (buffer, size) = self.encode_capture(texture);
++                capture = Some((buffer, size, Some((texture, view))));
++            } else {
++                let (buffer, size) = self.encode_capture(intermediate_texture);
++                capture = Some((buffer, size, None));
++            }
++        } else if let (Some(frame), Some((intermediate_texture, intermediate_view))) =
++            (&frame, intermediate)
++        {
+             match (self.post_shader.is_some(), capturing) {
+                 #[cfg(target_os = "macos")]
+                 (true, _) if exporting => match self.export_post_target() {
+@@ -3506,7 +3544,9 @@
+             }
+         }
+ 
+-        self.command_encoder.present(frame);
++        if let Some(frame) = frame {
++            self.command_encoder.present(frame);
++        }
+         let sync_point = self.gpu.submit(&mut self.command_encoder);
+ 
+         // rox patch: the frame is with the GPU, which draws it in well under
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -1133,6 +1133,11 @@
+         self.borrow_mut().renderer.take_capture()
+     }
+ 
++    fn request_unshown_capture(&self) -> bool {
++        self.borrow_mut().renderer.request_unshown_capture();
++        true
++    }
++
+     fn show_window_menu(&self, position: Point<Pixels>) {
+         let state = self.borrow();
+         let serial = state.client.get_serial(SerialKind::MousePress);
+--- a/src/platform/linux/x11/window.rs
++++ b/src/platform/linux/x11/window.rs
+@@ -1598,6 +1598,11 @@
+         self.0.state.borrow_mut().renderer.take_capture()
+     }
+ 
++    fn request_unshown_capture(&self) -> bool {
++        self.0.state.borrow_mut().renderer.request_unshown_capture();
++        true
++    }
++
+     fn show_window_menu(&self, position: Point<Pixels>) {
+         let state = self.0.state.borrow();
+ 
+--- a/src/platform/mac/window.rs
++++ b/src/platform/mac/window.rs
+@@ -1700,6 +1700,12 @@
+         self.0.lock().renderer.take_capture()
+     }
+ 
++    #[cfg(feature = "macos-blade")]
++    fn request_unshown_capture(&self) -> bool {
++        self.0.lock().renderer.request_unshown_capture();
++        true
++    }
++
+     // rox patch: the display link runs only while the window is visible, so
+     // a timer on the main run loop asks for the frames of one that isn't. A
+     // visible window keeps its display link's clock.
+--- a/src/platform/windows/directx_renderer.rs
++++ b/src/platform/windows/directx_renderer.rs
+@@ -65,6 +65,9 @@
+     // read, waiting to be taken.
+     capture_requested: bool,
+     captured: Option<crate::FrameCapture>,
++    // rox patch: the capture asked for is read back and never presented, so
++    // the window keeps showing the frame before it.
++    capture_unshown: bool,
+ }
+ 
+ // rox patch: the frame export's texture, shared by NT handle within the app.
+@@ -211,6 +214,7 @@
+             export_generation: 0,
+             capture_requested: false,
+             captured: None,
++            capture_unshown: false,
+         })
+     }
+ 
+@@ -446,12 +450,20 @@
+             }
+         }
+ 
+-        if self.export_on {
++        // rox patch: an unshown capture is read from the back buffer and
++        // never presented. The flip model swapchain keeps showing the frame
++        // presented before, and the next frame clears the buffer again.
++        let capturing = std::mem::take(&mut self.capture_requested);
++        let unshown = std::mem::take(&mut self.capture_unshown) && capturing;
++        if self.export_on && !unshown {
+             self.export_frame();
+         }
+-        if std::mem::take(&mut self.capture_requested) {
++        if capturing {
+             self.captured = self.read_back().log_err();
+         }
++        if unshown {
++            return Ok(());
++        }
+ 
+         self.present()
+     }
+@@ -465,6 +477,12 @@
+         self.captured.take()
+     }
+ 
++    /// rox patch: the next frame drawn is read back and not presented.
++    pub(crate) fn request_unshown_capture(&mut self) {
++        self.capture_requested = true;
++        self.capture_unshown = true;
++    }
++
+     /// rox patch: copies the finished frame into a staging texture and reads
+     /// it out as opaque RGBA. `Map` waits for the GPU to finish the copy, so
+     /// this holds the frame up by that long, once per capture.
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -1170,6 +1170,11 @@
+         self.0.state.borrow_mut().renderer.take_capture()
+     }
+ 
++    fn request_unshown_capture(&self) -> bool {
++        self.0.state.borrow_mut().renderer.request_unshown_capture();
++        true
++    }
++
+     // rox patch: a hidden window gets no WM_PAINT, so a timer asks for its
+     // frames. A shown one keeps painting on the vsync thread's clock.
+     fn set_frame_export(&self, on: bool) -> bool {
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -801,6 +801,11 @@
+     fn take_capture(&self) -> Option<FrameCapture> {
+         None
+     }
++    // rox patch: read the next drawn frame back without presenting it, so the
++    // window keeps showing the frame before. False where it can't.
++    fn request_unshown_capture(&self) -> bool {
++        false
++    }
+ 
+     // macOS specific methods
+     fn get_title(&self) -> String {
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3633,6 +3633,18 @@
+         asked
+     }
+ 
++    /// rox patch: [`Window::request_frame_capture`] for a frame that is drawn
++    /// and read back but never presented: the window keeps showing the frame
++    /// before it, so content laid out only to be read never reaches the
++    /// screen. False where the platform can't. Asks for the frame.
++    pub fn request_unshown_frame_capture(&mut self) -> bool {
++        let asked = self.platform_window.request_unshown_capture();
++        if asked {
++            self.refresh();
++        }
++        asked
++    }
++
+     /// rox patch: copies every frame this window draws into a texture
+     /// another device of the app's own can read, and keeps the window drawing
+     /// on a timer while it isn't shown. False where the platform can't.

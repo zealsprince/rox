@@ -1223,6 +1223,8 @@ settings-appearance-design-mode = Entwurfsmodus
     .keywords = bearbeiten umbauen anordnen sperren entwurf
 settings-appearance-font = Schrift
     .description = Die appweite Schriftart; Panels können sie in ihren eigenen Einstellungen überschreiben
+settings-appearance-display-font = Anzeigeschrift
+    .description = Die Schrift für große Überschriften und Zahlen, etwa im Jahresrückblick
     .keywords = schrift schriftart schriftbild
 settings-appearance-font-size = Schriftgröße
     .description = Die Basisgröße, von der aus der Text jedes Panels skaliert; Steuerelemente und Symbole behalten ihre Größe
@@ -2725,7 +2727,7 @@ stats-window-title = rox - Statistik
 
 recap-card-day = Längster Tag
 recap-card-hour = Stärkste Stunde
-recap-card-measured = Gemessen und geschätzt
+recap-card-measured = Gemessen vs. geschätzt
 recap-card-month = Stärkster Monat
 recap-card-new = Zum ersten Mal gehört
 recap-card-weekday = Stärkster Wochentag
@@ -2744,9 +2746,13 @@ recap-new-songs = { $count ->
    *[other] { $count } neue Songs
 }
 recap-open = Jahresrückblick
-recap-ridges = Eine Linie pro Woche, Montag bis Sonntag, sie steigt mit den gehörten Stunden
+recap-ridges = Eine Linie pro Woche, Januar hinten und Dezember vorn, Montag bis Sonntag von links nach rechts, sie steigt mit den gehörten Stunden
+recap-ridges-hint = Zeig auf eine Linie, um ihre Woche zu lesen
 recap-save = Bild speichern
 recap-window-title = rox - Jahresrückblick
+recap-week = { $from } bis { $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = Nichts gehört
 recap-year-label = Jahr
 stats-range-calendar = Kalenderjahr
 stats-export = Hörverlauf exportieren

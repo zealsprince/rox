@@ -360,6 +360,10 @@ pub struct AppearanceBundle {
     /// Inter ships with rox, so a look can name it on any machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_font: Option<String>,
+    /// The font family for display type: large headings and numbers. None draws in Martian
+    /// Grotesk, which ships with rox.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_font: Option<String>,
     /// How ratings read and click.
     #[serde(deserialize_with = "lenient::or_default")]
     pub rating_style: RatingStyle,
@@ -405,6 +409,7 @@ impl Default for AppearanceBundle {
             keep_theme: false,
             theme_ease: None,
             app_font: None,
+            display_font: None,
             rating_style: RatingStyle::default(),
             rating_dots: false,
             slider: SliderLook::DEFAULT,

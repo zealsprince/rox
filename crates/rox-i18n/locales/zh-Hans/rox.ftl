@@ -1202,6 +1202,8 @@ settings-appearance-design-mode = 设计模式
     .keywords = 编辑 布局 重排 锁定 bianji buju layout
 settings-appearance-font = 字体
     .description = 全应用的字体；面板可以在自己的设置里覆盖
+settings-appearance-display-font = 标题字体
+    .description = 大标题和数字的字体, 例如年度回顾
     .keywords = 字体 字型 文字 ziti wenzi font
 settings-appearance-font-size = 字号
     .description = 每个面板文字缩放的基准大小；控件和图标保持原尺寸
@@ -2659,7 +2661,7 @@ stats-window-title = rox - 统计
 
 recap-card-day = 听得最久的一天
 recap-card-hour = 听得最多的时段
-recap-card-measured = 实测与估算
+recap-card-measured = 实测 vs 估算
 recap-card-month = 听得最多的月份
 recap-card-new = 首次听到
 recap-card-weekday = 听得最多的星期
@@ -2676,9 +2678,13 @@ recap-new-songs = { $count ->
    *[other] { $count } 首新歌
 }
 recap-open = 年度回顾
-recap-ridges = 每条线代表一周, 从周一到周日, 随收听时长升高
+recap-ridges = 每条线代表一周, 一月在后, 十二月在前, 从左到右是周一到周日, 随收听时长升高
+recap-ridges-hint = 指向一条线即可查看那一周
 recap-save = 保存图片
 recap-window-title = rox - 年度回顾
+recap-week = { $from }至{ $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = 没有收听
 recap-year-label = 年份
 stats-range-calendar = 自然年
 stats-export = 导出收听记录

@@ -120,8 +120,32 @@ pub fn copied() -> Toast {
     Toast::new(Tone::Good, rox_i18n::t!("toast-copied")).key("copied")
 }
 
+/// Keeps a window's toasts out of the frames it draws while `held`, for frames that are read
+/// back as a picture of the window's content.
+pub fn hold(window: &Window, held: bool, cx: &mut App) {
+    let id = window_id(window);
+    let set = &mut cx.default_global::<Held>().0;
+    match held {
+        true => set.insert(id),
+        false => set.remove(&id),
+    };
+}
+
+#[derive(Default)]
+struct Held(HashSet<u64>);
+
+impl Global for Held {}
+
 pub fn layer(window: &Window, cx: &App) -> Option<AnyElement> {
-    let stack = cx.try_global::<Stacks>()?.0.get(&window_id(window))?;
+    let id = window_id(window);
+    if cx
+        .try_global::<Held>()
+        .is_some_and(|held| held.0.contains(&id))
+    {
+        return None;
+    }
+
+    let stack = cx.try_global::<Stacks>()?.0.get(&id)?;
     if stack.read(cx).items.is_empty() {
         return None;
     }

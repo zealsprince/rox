@@ -1237,6 +1237,8 @@ settings-appearance-design-mode = Modo de diseño
     .keywords = editar disposición reordenar bloquear
 settings-appearance-font = Fuente
     .description = La tipografía de toda la aplicación; los paneles pueden sustituirla en sus propios ajustes
+settings-appearance-display-font = Fuente de titulares
+    .description = La tipografía de los titulares grandes y las cifras, como en el Resumen del año
     .keywords = tipografía familia texto
 settings-appearance-font-size = Tamaño de fuente
     .description = El tamaño base desde el que escala el texto de cada panel; los controles y los iconos mantienen su tamaño
@@ -2776,7 +2778,7 @@ stats-window-title = rox - Estadísticas
 
 recap-card-day = Día más largo
 recap-card-hour = Hora con más escucha
-recap-card-measured = Medido y estimado
+recap-card-measured = Medido vs. estimado
 recap-card-month = Mes con más escucha
 recap-card-new = Escuchado por primera vez
 recap-card-weekday = Día de la semana con más escucha
@@ -2795,9 +2797,13 @@ recap-new-songs = { $count ->
    *[other] { $count } canciones nuevas
 }
 recap-open = Resumen del año
-recap-ridges = Una línea por semana, de lunes a domingo, que sube con las horas escuchadas
+recap-ridges = Una línea por semana, enero al fondo y diciembre delante, de lunes a domingo de izquierda a derecha, que sube con las horas escuchadas
+recap-ridges-hint = Señala una línea para ver su semana
 recap-save = Guardar imagen
 recap-window-title = rox - Resumen del año
+recap-week = { $from } a { $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = Nada escuchado
 recap-year-label = Año
 stats-range-calendar = Año natural
 stats-export = Exportar escuchas

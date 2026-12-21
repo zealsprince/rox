@@ -1258,6 +1258,8 @@ settings-appearance-design-mode = Режим дизайна
     .keywords = правка макет перестановка блокировка
 settings-appearance-font = Шрифт
     .description = Гарнитура для всего приложения; панель может переопределить её в своих настройках
+settings-appearance-display-font = Шрифт заголовков
+    .description = Гарнитура для крупных заголовков и чисел, как в Итогах года
     .keywords = гарнитура шрифт текст
 settings-appearance-font-size = Размер шрифта
     .description = Базовый размер текста, от которого масштабируется текст каждой панели; элементы и значки держат свой размер
@@ -2772,7 +2774,7 @@ stats-window-title = rox - Статистика
 
 recap-card-day = Самый долгий день
 recap-card-hour = Самый активный час
-recap-card-measured = Измерено и оценено
+recap-card-measured = Измерено vs оценено
 recap-card-month = Самый активный месяц
 recap-card-new = Впервые услышано
 recap-card-weekday = Самый активный день недели
@@ -2795,9 +2797,13 @@ recap-new-songs = { $count ->
    *[other] { $count } новой песни
 }
 recap-open = Итоги года
-recap-ridges = Одна линия на неделю, с понедельника по воскресенье, поднимается с часами прослушивания
+recap-ridges = Одна линия на неделю, январь сзади и декабрь спереди, с понедельника по воскресенье слева направо, поднимается с часами прослушивания
+recap-ridges-hint = Наведите на линию, чтобы увидеть её неделю
 recap-save = Сохранить изображение
 recap-window-title = rox - Итоги года
+recap-week = { $from } по { $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = Ничего не слушали
 recap-year-label = Год
 stats-range-calendar = Календарный год
 stats-export = Экспортировать прослушивания

@@ -122,6 +122,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_display_font(&mut self, font: Option<String>, cx: &mut Context<Self>) {
+        settings::set_display_font(font.clone(), cx);
+        Settings::update(move |s| s.look.bundle.appearance.display_font = font);
+        cx.notify();
+    }
+
     pub(super) fn check_cjk_fonts(library: &Entity<Library>, cx: &mut Context<Self>) {
         let Some(projection) = library.read(cx).projection().cloned() else {
             return;
@@ -864,6 +870,22 @@ impl SettingsWindow {
                             "app-font",
                             settings::app_font_choice().map(|font| font.to_string()),
                             Self::set_app_font,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "settings-appearance-display-font",
+                        &[
+                            "typeface",
+                            "family",
+                            "headline",
+                            "numbers",
+                            "year in review",
+                        ],
+                        panel::font_picker(
+                            "display-font",
+                            settings::display_font_choice().map(|font| font.to_string()),
+                            Self::set_display_font,
                             cx,
                         ),
                     )

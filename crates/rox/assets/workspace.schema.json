@@ -944,6 +944,13 @@
             "null"
           ]
         },
+        "display_font": {
+          "description": "The font family for display type: large headings and numbers. None draws in Martian\nGrotesk, which ships with rox.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "rating_style": {
           "description": "How ratings read and click.",
           "$ref": "#/$defs/RatingStyle",

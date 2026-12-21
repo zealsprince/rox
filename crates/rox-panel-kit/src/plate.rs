@@ -46,10 +46,11 @@ pub fn wordmark(width: Pixels) -> Svg {
         .text_color(palette::text_on_accent())
 }
 
-/// Martian Grotesk at the one weight rox bundles. Size it with `text_size`.
+/// The display font setting's face, Martian Grotesk unless it's changed, at the weight rox
+/// bundles Martian Grotesk in. Size it with `text_size`.
 pub fn display() -> Div {
     div()
-        .font_family(fonts::MARTIAN_GROTESK)
+        .font_family(fonts::display_family())
         .font_weight(FontWeight(fonts::MARTIAN_GROTESK_WEIGHT))
         .line_height(relative(1.05))
 }

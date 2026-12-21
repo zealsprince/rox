@@ -4,7 +4,7 @@ use std::sync::{OnceLock, RwLock};
 use fixed_decimal::{Decimal, FloatPrecision};
 use fluent_bundle::FluentValue;
 use icu_calendar::{Date, Gregorian};
-use icu_datetime::fieldsets::{E, M, T, YMD, YMDT};
+use icu_datetime::fieldsets::{E, M, MD, MDE, T, YMD, YMDT};
 use icu_datetime::options::TimePrecision;
 use icu_datetime::{DateTimeFormatter, FixedCalendarDateTimeFormatter, NoCalendarFormatter};
 use icu_decimal::DecimalFormatter;
@@ -15,6 +15,8 @@ use intl_memoizer::concurrent::IntlLangMemoizer;
 struct Formatters {
     number: DecimalFormatter,
     date: DateTimeFormatter<YMD>,
+    month_day: DateTimeFormatter<MD>,
+    weekday_month_day: DateTimeFormatter<MDE>,
     datetime: DateTimeFormatter<YMDT>,
     month: FixedCalendarDateTimeFormatter<Gregorian, M>,
     weekday: DateTimeFormatter<E>,
@@ -36,6 +38,10 @@ fn build(id: &str) -> Formatters {
         number: DecimalFormatter::try_new((&locale).into(), Default::default())
             .expect("decimal data is compiled in"),
         date: DateTimeFormatter::try_new((&locale).into(), YMD::medium())
+            .expect("date data is compiled in"),
+        month_day: DateTimeFormatter::try_new((&locale).into(), MD::medium())
+            .expect("date data is compiled in"),
+        weekday_month_day: DateTimeFormatter::try_new((&locale).into(), MDE::medium())
             .expect("date data is compiled in"),
         datetime: DateTimeFormatter::try_new((&locale).into(), YMDT::medium())
             .expect("datetime data is compiled in"),
@@ -86,6 +92,22 @@ pub fn format_date(year: i32, month: u8, day: u8) -> String {
         return format!("{year}-{month:02}-{day:02}");
     };
     with(|f| f.date.format(&date).to_string())
+}
+
+/// A day of the year without its year: "May 10".
+pub fn format_month_day(year: i32, month: u8, day: u8) -> String {
+    let Ok(date) = Date::try_new_iso(year, month, day) else {
+        return format!("{month:02}-{day:02}");
+    };
+    with(|f| f.month_day.format(&date).to_string())
+}
+
+/// A day of the year with its weekday and without its year: "Sun, May 10".
+pub fn format_weekday_month_day(year: i32, month: u8, day: u8) -> String {
+    let Ok(date) = Date::try_new_iso(year, month, day) else {
+        return format!("{month:02}-{day:02}");
+    };
+    with(|f| f.weekday_month_day.format(&date).to_string())
 }
 
 /// A month's name standing alone, `month` 1 to 12: "March".
@@ -253,5 +275,23 @@ mod tests {
         assert_eq!(format_month(3), "März");
         assert_eq!(format_weekday(6), "Sonntag");
         assert!(format_hour(21).contains("21"), "{}", format_hour(21));
+    }
+
+    #[test]
+    fn a_day_of_the_year_reads_without_its_year() {
+        crate::pin_thread_locale("en-CA");
+        assert_eq!(format_month_day(2020, 5, 10), "May 10");
+        assert_eq!(format_weekday_month_day(2020, 5, 10), "Sun, May 10");
+
+        for locale in ["de", "ja", "ru", "zh-Hans"] {
+            crate::pin_thread_locale(locale);
+            let day = format_month_day(2020, 5, 10);
+            assert!(
+                !day.contains("2020") && day.contains("10"),
+                "{locale}: {day}"
+            );
+            assert!(format_weekday_month_day(2020, 5, 10).len() > day.len());
+        }
+        crate::pin_thread_locale("en-CA");
     }
 }

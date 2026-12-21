@@ -48,6 +48,8 @@ const FACES: &[&str] = &[
 
 static CHOSEN: RwLock<Option<SharedString>> = RwLock::new(None);
 
+static DISPLAY_CHOSEN: RwLock<Option<SharedString>> = RwLock::new(None);
+
 /// Every shipped face, by its path in the build. A path missing from the build has no bytes.
 pub fn faces() -> impl Iterator<Item = (&'static str, Option<Cow<'static, [u8]>>)> {
     FACES
@@ -68,6 +70,22 @@ pub fn family() -> SharedString {
 pub fn set_chosen(font: Option<SharedString>, cx: &mut App) {
     *CHOSEN.write().unwrap() = font;
     publish(cx);
+    cx.refresh_windows();
+}
+
+/// The family the display font setting picked, None when it's left at the default.
+pub fn display_chosen() -> Option<SharedString> {
+    DISPLAY_CHOSEN.read().unwrap().clone()
+}
+
+/// The family large headings and numbers draw in: the display font setting's pick, or
+/// Martian Grotesk.
+pub fn display_family() -> SharedString {
+    display_chosen().unwrap_or_else(|| SharedString::new_static(MARTIAN_GROTESK))
+}
+
+pub fn set_display_chosen(font: Option<SharedString>, cx: &mut App) {
+    *DISPLAY_CHOSEN.write().unwrap() = font;
     cx.refresh_windows();
 }
 
@@ -100,5 +118,11 @@ mod tests {
     fn the_default_family_is_the_os_font() {
         assert_eq!(chosen(), None);
         assert_eq!(family().as_ref(), SYSTEM);
+    }
+
+    #[test]
+    fn the_default_display_family_is_martian_grotesk() {
+        assert_eq!(display_chosen(), None);
+        assert_eq!(display_family().as_ref(), MARTIAN_GROTESK);
     }
 }

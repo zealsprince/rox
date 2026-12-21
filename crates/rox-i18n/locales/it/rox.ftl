@@ -1230,6 +1230,8 @@ settings-appearance-design-mode = Modalità progettazione
     .keywords = modifica disposizione riordina blocca
 settings-appearance-font = Carattere
     .description = Il carattere di tutta l'app; i pannelli possono sovrascriverlo nelle proprie impostazioni
+settings-appearance-display-font = Carattere dei titoli
+    .description = Il carattere dei titoli grandi e dei numeri, come nel Riepilogo dell'anno
     .keywords = carattere tipografia font
 settings-appearance-font-size = Dimensione carattere
     .description = La dimensione base del testo da cui scala il testo di ogni pannello; controlli e icone tengono la loro
@@ -2745,7 +2747,7 @@ stats-window-title = rox - Statistiche
 
 recap-card-day = Giorno più lungo
 recap-card-hour = Ora più intensa
-recap-card-measured = Misurato e stimato
+recap-card-measured = Misurato vs stimato
 recap-card-month = Mese più intenso
 recap-card-new = Ascoltato per la prima volta
 recap-card-weekday = Giorno della settimana più intenso
@@ -2764,9 +2766,13 @@ recap-new-songs = { $count ->
    *[other] { $count } brani nuovi
 }
 recap-open = Riepilogo dell'anno
-recap-ridges = Una linea per settimana, da lunedì a domenica, che sale con le ore ascoltate
+recap-ridges = Una linea per settimana, gennaio dietro e dicembre davanti, da lunedì a domenica da sinistra a destra, che sale con le ore ascoltate
+recap-ridges-hint = Punta una linea per leggerne la settimana
 recap-save = Salva immagine
 recap-window-title = rox - Riepilogo dell'anno
+recap-week = dal { $from } al { $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = Niente ascoltato
 recap-year-label = Anno
 stats-range-calendar = Anno solare
 stats-export = Esporta gli ascolti

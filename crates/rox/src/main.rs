@@ -79,9 +79,9 @@ use rox_core::settings::declared;
 use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
-    set_bare_child_windows, set_child_titlebar, set_gain_mode, set_language, set_menubar_buttons,
-    set_plugin_favourites, set_plugins_enabled, set_tempo_analysis, set_unknown_plugin,
-    split_folders, window_decorations,
+    set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode, set_language,
+    set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_tempo_analysis,
+    set_unknown_plugin, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -556,6 +556,7 @@ fn main() {
         rox_design::assets::install_icon_resolver();
         workspace_icons::show(&settings.look.bundle.icons, cx);
         set_app_font(settings.look.bundle.appearance.app_font.clone(), cx);
+        set_display_font(settings.look.bundle.appearance.display_font.clone(), cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);
         set_bare_child_windows(settings.look.bundle.appearance.bare_child_windows);

@@ -491,3 +491,12 @@ pub fn app_font_choice() -> Option<SharedString> {
 pub fn set_app_font(font: Option<String>, cx: &mut App) {
     rox_design::fonts::set_chosen(font.map(SharedString::from), cx);
 }
+
+/// The display font setting as saved, None at the default.
+pub fn display_font_choice() -> Option<SharedString> {
+    rox_design::fonts::display_chosen()
+}
+
+pub fn set_display_font(font: Option<String>, cx: &mut App) {
+    rox_design::fonts::set_display_chosen(font.map(SharedString::from), cx);
+}

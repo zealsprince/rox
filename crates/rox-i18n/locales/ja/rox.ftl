@@ -1202,6 +1202,8 @@ settings-appearance-design-mode = デザインモード
     .keywords = レイアウト 編集 並べ替え ロック layout edit
 settings-appearance-font = フォント
     .description = アプリ全体の書体。パネル側の設定で個別に上書きできる
+settings-appearance-display-font = 見出し用フォント
+    .description = 大きな見出しや数字の書体。年間の振り返りなどで使います
     .keywords = 書体 フォント 文字 font typeface
 settings-appearance-font-size = フォントサイズ
     .description = すべてのパネルの文字が基準にするサイズ。コントロールとアイコンの大きさは変わらない
@@ -2659,7 +2661,7 @@ stats-window-title = rox - 統計
 
 recap-card-day = いちばん長く聴いた日
 recap-card-hour = いちばん聴いた時間帯
-recap-card-measured = 計測と推定
+recap-card-measured = 計測 vs 推定
 recap-card-month = いちばん聴いた月
 recap-card-new = はじめて聴いたもの
 recap-card-weekday = いちばん聴いた曜日
@@ -2676,9 +2678,13 @@ recap-new-songs = { $count ->
    *[other] { $count } 曲の新しい曲
 }
 recap-open = 年間の振り返り
-recap-ridges = 1本の線が1週間 (月曜から日曜)、聴いた時間だけ高くなります
+recap-ridges = 1本の線が1週間で、1月が奥、12月が手前。左から右へ月曜から日曜、聴いた時間だけ高くなります
+recap-ridges-hint = 線を指すとその週が読めます
 recap-save = 画像を保存
 recap-window-title = rox - 年間の振り返り
+recap-week = { $from }から{ $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = 聴いていません
 recap-year-label = 年
 stats-range-calendar = 暦年
 stats-export = 再生履歴をエクスポート

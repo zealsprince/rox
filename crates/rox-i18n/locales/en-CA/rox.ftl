@@ -1257,6 +1257,8 @@ settings-appearance-design-mode = Design Mode
     .keywords = edit layout rearrange lock
 settings-appearance-font = Font
     .description = The app-wide typeface; panels can override it in their own settings
+settings-appearance-display-font = Display Font
+    .description = The typeface for large headings and numbers, as in the Year in Review
     .keywords = typeface family text
 settings-appearance-font-size = Font Size
     .description = The base text size every panel's text scales from; controls and icons hold their size
@@ -2805,7 +2807,7 @@ stats-window-title = rox - Stats
 
 recap-card-day = Longest Day
 recap-card-hour = Busiest Hour
-recap-card-measured = Measured and Estimated
+recap-card-measured = Measured vs Estimated
 recap-card-month = Busiest Month
 recap-card-new = Heard for the First Time
 recap-card-weekday = Busiest Weekday
@@ -2824,9 +2826,13 @@ recap-new-songs = { $count ->
    *[other] { $count } new songs
 }
 recap-open = Year in Review
-recap-ridges = One line per week, Monday to Sunday, rising with the hours you listened
+recap-ridges = One line per week, January at the back and December in front, Monday to Sunday from left to right, rising with the hours you listened
+recap-ridges-hint = Point at a line to read its week
 recap-save = Save Image
 recap-window-title = rox - Year in Review
+recap-week = { $from } to { $to }
+recap-week-day = { $day }: { $time }
+recap-week-quiet = Nothing heard
 recap-year-label = Year
 stats-range-calendar = Calendar Year
 stats-export = Export Listening

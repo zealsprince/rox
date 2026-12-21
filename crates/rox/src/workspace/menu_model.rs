@@ -279,11 +279,6 @@ pub(crate) const MENUS: &[Menu] = &[
                 action: MenuAction::ToggleArtTheming,
             }),
             MenuEntry::Item(MenuItem {
-                label: "menu-song-tint-surfaces",
-                icon: icons::LAYERS,
-                action: MenuAction::ToggleArtTint,
-            }),
-            MenuEntry::Item(MenuItem {
                 label: "menu-overlay-shader",
                 icon: icons::BLEND,
                 action: MenuAction::TogglePostShader,

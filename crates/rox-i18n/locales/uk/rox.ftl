@@ -2479,7 +2479,6 @@ menu-section-saved = Збережені
 menu-settings = Налаштування
 menu-signals = Сигнали
 menu-song-theming = Тема пісні
-menu-song-tint-surfaces = Тема пісні на поверхнях і акценті
 menu-stats = Статистика
 menu-tasks = Завдання
 menu-update-available = Доступне оновлення

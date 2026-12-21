@@ -2380,7 +2380,6 @@ menu-section-saved = 已保存
 menu-settings = 设置
 menu-signals = 信号
 menu-song-theming = 歌曲配色
-menu-song-tint-surfaces = 表面和强调色歌曲配色
 menu-stats = 统计
 menu-tasks = 任务
 menu-update-available = 有可用更新

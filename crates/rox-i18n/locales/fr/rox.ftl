@@ -2468,7 +2468,6 @@ menu-section-saved = Enregistrés
 menu-settings = Réglages
 menu-signals = Signaux
 menu-song-theming = Couleurs du morceau
-menu-song-tint-surfaces = Couleurs du morceau sur les surfaces et l'accent
 menu-stats = Statistiques
 menu-tasks = Tâches
 menu-update-available = Mise à jour disponible

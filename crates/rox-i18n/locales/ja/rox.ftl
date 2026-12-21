@@ -2380,7 +2380,6 @@ menu-section-saved = 保存済み
 menu-settings = 設定
 menu-signals = シグナル
 menu-song-theming = 曲テーマ
-menu-song-tint-surfaces = 曲テーマを面とアクセントに
 menu-stats = 統計
 menu-tasks = タスク
 menu-update-available = 更新があります

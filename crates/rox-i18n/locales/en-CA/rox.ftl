@@ -2494,7 +2494,6 @@ menu-section-saved = Saved
 menu-settings = Settings
 menu-signals = Signals
 menu-song-theming = Song Theming
-menu-song-tint-surfaces = Surface and Accent Theming
 menu-stats = Stats
 menu-tasks = Tasks
 menu-update-available = Update Available

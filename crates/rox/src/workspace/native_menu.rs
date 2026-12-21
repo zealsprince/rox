@@ -171,10 +171,6 @@ fn native_label(item: MenuItem, playing: bool) -> String {
         MenuAction::ToggleArtTheming => {
             switching(palette::art_theming(), rox_i18n::t!("menu-song-theming"))
         }
-        MenuAction::ToggleArtTint => switching(
-            palette::art_tint() == palette::ArtTint::Surfaces,
-            rox_i18n::t!("menu-song-tint-surfaces"),
-        ),
         MenuAction::TogglePostShader => switching(
             settings::post_shader_on(),
             rox_i18n::t!("menu-overlay-shader"),

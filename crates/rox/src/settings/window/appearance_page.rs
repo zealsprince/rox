@@ -875,13 +875,7 @@ impl SettingsWindow {
                     )
                     .keyed(
                         "settings-appearance-display-font",
-                        &[
-                            "typeface",
-                            "family",
-                            "headline",
-                            "numbers",
-                            "timelines",
-                        ],
+                        &["typeface", "family", "headline", "numbers", "timelines"],
                         panel::font_picker(
                             "display-font",
                             settings::display_font_choice().map(|font| font.to_string()),

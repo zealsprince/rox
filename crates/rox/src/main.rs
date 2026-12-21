@@ -30,6 +30,7 @@ mod icons_window;
 mod integrations;
 mod keymap;
 mod lastfm;
+mod listen_play;
 mod lyrics;
 mod milkdrop_picker;
 mod milkdrop_shipped;

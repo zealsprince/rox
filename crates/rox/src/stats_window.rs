@@ -14,12 +14,10 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuIte
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
-use rox_core::QUEUE_CAP;
 use rox_core::fmt::{fmt_ago, fmt_date};
 use rox_library::listen_time::{self, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_panel_kit::motif;
-use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::{Settings, StatsWindowState};
 use rox_design::assets::icons;
@@ -30,13 +28,14 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, dialog_button, section};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::{
-    Library, LibraryEvent, ListenAsk, ListenStats, LocalCopy, Measure, listen_stats,
+    LibraryEvent, ListenAsk, ListenStats, LocalCopy, Measure, listen_stats,
 };
 use rox_services::history::HistoryEvent;
 use rox_services::recap;
+
+use crate::listen_play::{self, MenuTarget, TrackList, is_unknown, local_files};
 use rox_services::thumbs::Thumb;
 use rox_services::{library_io, listen_export};
-use rox_services::{plugins, unknown_resolver};
 
 const TOP_NAMES: usize = 10;
 const TOP_GENRES: usize = 9;
@@ -236,12 +235,6 @@ fn measure_from_key(key: &str) -> Measure {
 enum ArtShape {
     Circle,
     Square,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum TrackList {
-    Top,
-    Recent,
 }
 
 struct OpenStats(WindowHandle<Root>, WeakEntity<StatsWindow>);
@@ -882,32 +875,7 @@ impl StatsWindow {
     }
 
     fn play_name(&mut self, by: Rollup, name: &str, cx: &mut Context<Self>) {
-        let ids = match by {
-            Rollup::Artist | Rollup::Genre => {
-                let mut ids = self
-                    .state
-                    .library
-                    .read(cx)
-                    .ids_for_rollup(by, name, usize::MAX);
-                shuffle_slice(&mut ids);
-                ids.truncate(QUEUE_CAP);
-                ids
-            }
-            _ => self
-                .state
-                .library
-                .read(cx)
-                .ids_for_rollup(by, name, QUEUE_CAP),
-        };
-        let Ok(keys) = self.state.library.read(cx).keys_for(&ids) else {
-            return;
-        };
-        if keys.is_empty() {
-            return;
-        }
-        self.state
-            .player
-            .update(cx, |player, cx| player.play(keys, cx));
+        listen_play::play_name(&self.state, by, name, cx);
     }
 
     fn track_rows(&self, list: TrackList) -> (&[TrackPlays], &[Option<LocalCopy>]) {
@@ -935,97 +903,27 @@ impl StatsWindow {
                 return menu;
             };
 
-            if target.unknown {
-                return panel::copy_texts_submenu(menu, window, cx, vec![target.text]);
-            }
-
             let state = this.read(cx).state.clone();
             let weak = weak.clone();
+            let played = target.clone();
 
-            panel::track_actions_with(
-                menu,
-                state,
-                vec![target.id],
-                rox_i18n::t!("library-play"),
-                panel::Extras {
-                    copy: Some(vec![target.text.clone()]),
-                    ..panel::Extras::default()
-                },
-                window,
-                cx,
-                move |_, cx| {
-                    weak.update(cx, |this, cx| this.play_target(list, &target, cx))
-                        .ok();
-                },
-            )
+            listen_play::track_menu(menu, state, target, window, cx, move |_, cx| {
+                weak.update(cx, |this, cx| this.play_target(list, &played, cx))
+                    .ok();
+            })
         })
     }
 
     /// Plays the row the menu opened on from where it sits in the list, or alone when a reload
     /// took it out.
     fn play_target(&mut self, list: TrackList, target: &MenuTarget, cx: &mut Context<Self>) {
-        let (rows, _) = self.track_rows(list);
-        if let Some(ix) = target.position(list, rows) {
-            self.play_track(list, ix, cx);
-            return;
-        }
-
-        let keys = self
-            .state
-            .library
-            .read(cx)
-            .queue_keys_for(&[target.id])
-            .unwrap_or_default();
-        if keys.is_empty() {
-            return;
-        }
-
-        self.state
-            .player
-            .update(cx, |player, cx| player.play(keys, cx));
+        let (rows, files) = self.track_rows(list);
+        listen_play::play_target(&self.state, list, target, rows, files, cx);
     }
 
     fn play_track(&mut self, list: TrackList, ix: usize, cx: &mut Context<Self>) {
         let (rows, files) = self.track_rows(list);
-
-        if ix >= rows.len() {
-            return;
-        }
-
-        // Never queue the station for a radio row: it would play what's on air now.
-        let ids: Vec<i64> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let local = files.get(i).and_then(|local| local.as_ref());
-                local.map_or(row.track_id, |local| local.track_id)
-            })
-            .collect();
-
-        let resolved = {
-            let library = self.state.library.read(cx);
-            let resolve = |ids: &[i64]| library.queue_keys_for(ids).unwrap_or_default();
-            let Some(key) = resolve(&ids[ix..=ix]).pop() else {
-                return;
-            };
-            let mut keys = resolve(&ids[..ix]);
-            let start = keys.len();
-            keys.push(key);
-            keys.extend(resolve(&ids[ix + 1..]));
-            (keys, start)
-        };
-        let (keys, start) = resolved;
-
-        let source = unknown_resolver::source_for(
-            None,
-            rox_core::settings::unknown_plugin().as_deref(),
-            &plugins::searchable_sources(),
-        );
-        self.state.player.update(cx, |player, cx| {
-            player.play_at(keys, start, cx);
-
-            player.set_unknown_source(source);
-        });
+        listen_play::play_rows(&self.state, rows, files, ix, cx);
     }
 
     fn cover(&self, path: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
@@ -1791,17 +1689,6 @@ fn ranked_row(
         .child(readout)
 }
 
-fn local_files(library: &Library, rows: &[TrackPlays]) -> Vec<Option<LocalCopy>> {
-    let names: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|row| match row.live {
-            true => (row.artist.as_str(), row.title.as_str()),
-            false => ("", ""),
-        })
-        .collect();
-    library.local_copies(&names)
-}
-
 fn track_title(row: &TrackPlays) -> Div {
     div()
         .flex()
@@ -1843,52 +1730,6 @@ fn row_tip(row: &TrackPlays, has_file: bool) -> Option<&'static str> {
         true => rox_i18n::t_static("history-live-plays-file"),
         false => rox_i18n::t_static("history-live-plays-station"),
     })
-}
-
-/// The row a track menu opened on, taken whole so a reload under the open menu can't move it.
-#[derive(Clone)]
-struct MenuTarget {
-    /// The song as its listen recorded it, with the path of the copy the menu acts on.
-    text: panel::CopyText,
-    /// The id the menu's actions run on: the local copy's when there is one, as play_track
-    /// queues, so a radio row never runs on the station.
-    id: i64,
-    track_id: i64,
-    last_played: i64,
-    unknown: bool,
-}
-
-impl MenuTarget {
-    fn at(rows: &[TrackPlays], files: &[Option<LocalCopy>], ix: usize) -> Option<MenuTarget> {
-        let row = rows.get(ix)?;
-        let local = files.get(ix).and_then(|local| local.as_ref());
-
-        let mut text = panel::CopyText::from_listen(row);
-        if let Some(local) = local {
-            text.path = local.path.clone();
-        }
-
-        Some(MenuTarget {
-            text,
-            id: local.map_or(row.track_id, |local| local.track_id),
-            track_id: row.track_id,
-            last_played: row.last_played,
-            unknown: is_unknown(row),
-        })
-    }
-
-    /// Where the row sits in `rows` as they are now. A recent listen is the track at its time;
-    /// a top track is the track.
-    fn position(&self, list: TrackList, rows: &[TrackPlays]) -> Option<usize> {
-        rows.iter().position(|row| {
-            row.track_id == self.track_id
-                && (list == TrackList::Top || row.last_played == self.last_played)
-        })
-    }
-}
-
-fn is_unknown(row: &TrackPlays) -> bool {
-    row.source == rox_library::unknown::SOURCE
 }
 
 fn track_play_button(

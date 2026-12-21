@@ -21,13 +21,13 @@ use gpui::{
     prelude::*, px, size, svg,
 };
 use gpui_component::Root;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_library::listens::{NamePlays, TrackPlays};
+use rox_library::listens::{NamePlays, Rollup, TrackPlays};
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState, Tone};
 use rox_panel_api::spin::{self, HOLD_BACK, Spinner};
@@ -40,6 +40,7 @@ use rox_services::history::HistoryEvent;
 use rox_services::recap::{self, Recap, RecapAsk, WEEK_HOURS};
 use rox_services::thumbs::Thumb;
 
+use crate::listen_play::{self, MenuTarget, TrackList};
 use crate::recap_image::{self, Plan};
 use crate::stats_window::fmt_listened;
 
@@ -126,6 +127,10 @@ const CARD_VALUE_SIZE: f32 = 22.;
 const MINI_BARS_H: f32 = 26.;
 
 const ROW_ART: f32 = 32.;
+
+const ROW_GROUP: &str = "recap-row";
+
+const SLEEVE_GROUP: &str = "recap-sleeve";
 
 const TIP_W: f32 = 260.;
 
@@ -610,16 +615,17 @@ impl RecapWindow {
             .child(self.discovery_cards(recap, layout));
 
         if !recap.albums.is_empty() {
-            page = page.child(self.sleeves(&recap.albums, layout, cx));
+            page = page.child(self.sleeves(recap, layout, on_screen, cx));
         }
 
         let artists = self.name_list(
             rox_i18n::t_static("stats-section-top-artists"),
             &recap.artists,
             true,
+            on_screen.then_some((Rollup::Artist, recap.playable.artists.as_slice())),
             cx,
         );
-        let tracks = self.track_list(&recap.tracks, cx);
+        let tracks = self.track_list(recap, on_screen, cx);
         page = page.child(two_up(artists, tracks, layout.stacked));
 
         let playlists = (!recap.playlists.is_empty()).then(|| {
@@ -627,6 +633,7 @@ impl RecapWindow {
                 rox_i18n::t_static("stats-section-top-playlists"),
                 &recap.playlists,
                 false,
+                None,
                 cx,
             )
         });
@@ -800,7 +807,15 @@ impl RecapWindow {
         card_rows(vec![heard, split], layout.cards.min(2))
     }
 
-    fn sleeves(&self, albums: &[NamePlays], layout: Layout, cx: &mut Context<Self>) -> Div {
+    /// The top albums as sleeves. On screen, an album the library holds plays on a click.
+    fn sleeves(
+        &self,
+        recap: &Recap,
+        layout: Layout,
+        on_screen: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let albums = &recap.albums;
         let gap = layout.sleeve_gap();
         let side = layout.sleeve_side();
 
@@ -813,7 +828,24 @@ impl RecapWindow {
             for (col, album) in chunk.iter().enumerate() {
                 let ix = lane * SLEEVE_COLS + col;
                 let art = self.cover(&album.art, cx);
-                row = row.child(sleeve(ix, album, art, side));
+                let playable = on_screen && recap.playable.albums.get(ix) == Some(&true);
+                let face = sleeve(ix, album, art, side, playable);
+
+                row = match playable {
+                    false => row.child(face),
+
+                    true => {
+                        let name = album.name.clone();
+                        row.child(
+                            face.id(("recap-album", ix))
+                                .group(SLEEVE_GROUP)
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    listen_play::play_name(&this.state, Rollup::Album, &name, cx);
+                                })),
+                        )
+                    }
+                };
             }
             grid = grid.child(row);
         }
@@ -821,11 +853,13 @@ impl RecapWindow {
         list_block(rox_i18n::t_static("stats-section-top-albums"), grid)
     }
 
+    /// A list of names. With `play`, a row whose flag is set plays that name on a click.
     fn name_list(
         &self,
         label: &'static str,
         rows: &[NamePlays],
         portraits: bool,
+        play: Option<(Rollup, &[bool])>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut body = div().flex().flex_col().gap(px(6.));
@@ -836,33 +870,123 @@ impl RecapWindow {
                     .or_else(|| self.cover(&row.art, cx)),
                 false => self.cover(&row.art, cx),
             };
-            body = body.child(list_row(
+            let by = play
+                .filter(|(_, flags)| flags.get(ix) == Some(&true))
+                .map(|(by, _)| by);
+            let line = list_row(
                 ix,
                 small_art(art, portraits, &row.name),
                 row.name.clone(),
                 row.sub.clone(),
                 row.plays,
-            ));
+                by.is_some(),
+            );
+
+            body = match by {
+                None => body.child(line),
+
+                Some(by) => {
+                    let name = row.name.clone();
+                    body.child(
+                        line.id((label, ix))
+                            .group(ROW_GROUP)
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                listen_play::play_name(&this.state, by, &name, cx);
+                            })),
+                    )
+                }
+            };
         }
 
         list_block(label, body).into_any_element()
     }
 
-    fn track_list(&self, rows: &[TrackPlays], cx: &mut Context<Self>) -> AnyElement {
+    /// The top songs. On screen, a song the library holds plays on a click, the list queued
+    /// around it, and every song has the stats window's menu.
+    fn track_list(&self, recap: &Recap, on_screen: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex().flex_col().gap(px(6.));
-        for (ix, row) in rows.iter().take(LIST_ROWS).enumerate() {
+        for (ix, row) in shown_songs(recap).iter().enumerate() {
             let art = self.cover(&row.path, cx);
-            body = body.child(list_row(
+            let playable = on_screen && recap.playable.tracks.get(ix) == Some(&true);
+            let line = list_row(
                 ix,
                 small_art(art, false, &row.title),
                 row.title.clone(),
                 row.artist.clone(),
                 row.plays,
-            ));
+                playable,
+            );
+
+            if !on_screen {
+                body = body.child(line);
+                continue;
+            }
+
+            let line = line.id(("recap-song", ix)).when(playable, |d| {
+                d.group(ROW_GROUP)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.play_song(ix, cx)))
+            });
+            body = body.child(
+                div()
+                    .id(("recap-song-menu", ix))
+                    .child(self.song_menu(ix, line, cx)),
+            );
         }
 
         list_block(rox_i18n::t_static("stats-section-top-tracks"), body).into_any_element()
     }
+
+    /// Plays the shown songs from `ix`, as the stats window plays its top songs.
+    fn play_song(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(recap) = self.recap.clone() else {
+            return;
+        };
+
+        let rows = shown_songs(&recap);
+        let files = listen_play::local_files(self.state.library.read(cx), rows);
+        listen_play::play_rows(&self.state, rows, &files, ix, cx);
+    }
+
+    /// The stats window's song menu on one row, read from the library when it opens.
+    fn song_menu(
+        &self,
+        ix: usize,
+        line: gpui::Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+
+        line.context_menu(move |menu: PopupMenu, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return menu;
+            };
+            let (state, recap) = {
+                let this = this.read(cx);
+                (this.state.clone(), this.recap.clone())
+            };
+            let Some(recap) = recap else {
+                return menu;
+            };
+
+            let files = listen_play::local_files(state.library.read(cx), shown_songs(&recap));
+            let Some(target) = MenuTarget::at(shown_songs(&recap), &files, ix) else {
+                return menu;
+            };
+
+            let played = target.clone();
+            listen_play::track_menu(menu, state.clone(), target, window, cx, move |_, cx| {
+                let rows = shown_songs(&recap);
+                listen_play::play_target(&state, TrackList::Top, &played, rows, &files, cx);
+            })
+        })
+    }
+}
+
+/// The songs the page lists, the ones a click queues.
+fn shown_songs(recap: &Recap) -> &[TrackPlays] {
+    &recap.tracks[..recap.tracks.len().min(LIST_ROWS)]
 }
 
 /// Whether a wait that began `waited` ago is drawn: while its read is still out, and past the
@@ -1532,7 +1656,7 @@ fn two_up(left: AnyElement, right: AnyElement, stacked: bool) -> Div {
         .child(div().flex_1().min_w_0().child(right))
 }
 
-fn sleeve(ix: usize, album: &NamePlays, art: Option<Arc<Image>>, side: f32) -> Div {
+fn sleeve(ix: usize, album: &NamePlays, art: Option<Arc<Image>>, side: f32, play: bool) -> Div {
     let face: AnyElement = match art {
         Some(image) => img(image)
             .size_full()
@@ -1581,7 +1705,26 @@ fn sleeve(ix: usize, album: &NamePlays, art: Option<Arc<Image>>, side: f32) -> D
                                 .text_color(palette::text_on_accent())
                                 .child(plate::number(ix)),
                         ),
-                ),
+                )
+                .when(play, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(6.))
+                            .p(px(4.))
+                            .rounded(px(2.))
+                            .bg(palette::accent())
+                            .opacity(0.)
+                            .group_hover(SLEEVE_GROUP, |s| s.opacity(1.))
+                            .child(
+                                svg()
+                                    .path(icons::PLAY)
+                                    .size(px(12.))
+                                    .text_color(palette::text_on_accent()),
+                            ),
+                    )
+                }),
         )
         .child(
             div()
@@ -1640,7 +1783,8 @@ fn small_art(image: Option<Arc<Image>>, round: bool, name: &str) -> Div {
     }
 }
 
-fn list_row(ix: usize, art: Div, title: String, sub: String, ms: u64) -> Div {
+/// One ranked row. With `play`, pointing at the row swaps its rank for a play mark.
+fn list_row(ix: usize, art: Div, title: String, sub: String, ms: u64, play: bool) -> Div {
     div()
         .flex()
         .flex_row()
@@ -1650,8 +1794,30 @@ fn list_row(ix: usize, art: Div, title: String, sub: String, ms: u64) -> Div {
             plate::mono_label()
                 .w(px(18.))
                 .flex_none()
+                .relative()
                 .when(ix < 3, |d| d.text_color(palette::accent()))
-                .child(plate::number(ix)),
+                .child(
+                    div()
+                        .when(play, |d| d.group_hover(ROW_GROUP, |s| s.opacity(0.)))
+                        .child(plate::number(ix)),
+                )
+                .when(play, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .opacity(0.)
+                            .group_hover(ROW_GROUP, |s| s.opacity(1.))
+                            .child(
+                                svg()
+                                    .path(icons::PLAY)
+                                    .size(px(12.))
+                                    .text_color(palette::accent()),
+                            ),
+                    )
+                }),
         )
         .child(art)
         .child(
@@ -1701,7 +1867,14 @@ fn station_list(recap: &Recap) -> AnyElement {
                     .size(px(ROW_ART * 0.45))
                     .text_color(palette::text_faint()),
             );
-        body = body.child(list_row(ix, art, row.name.clone(), String::new(), row.ms));
+        body = body.child(list_row(
+            ix,
+            art,
+            row.name.clone(),
+            String::new(),
+            row.ms,
+            false,
+        ));
     }
 
     list_block(rox_i18n::t_static("stats-section-top-stations"), body).into_any_element()

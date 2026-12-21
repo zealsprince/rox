@@ -13,6 +13,7 @@ use chrono::{
 use rox_library::listen_time::{self, FirstHeard, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_library::rusqlite::{self, Connection};
+use rox_library::{store, unknown};
 
 /// Hours in a week, Monday midnight first.
 pub const WEEK_HOURS: usize = 7 * 24;
@@ -58,6 +59,16 @@ pub struct Recap {
     pub tracks: Vec<TrackPlays>,
     pub playlists: Vec<NamePlays>,
     pub stations: Vec<StationTime>,
+    pub playable: Playable,
+}
+
+/// Which of the year's top entries the library can still play, one flag per row of `albums`,
+/// `artists` and `tracks`. An album or artist plays its library tracks; a song plays its own.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Playable {
+    pub albums: Vec<bool>,
+    pub artists: Vec<bool>,
+    pub tracks: Vec<bool>,
 }
 
 /// A week's most heard, cut to the part of the week inside the year. Names read as the year's
@@ -113,6 +124,30 @@ fn busiest(amounts: &[u64]) -> Option<(usize, u64)> {
         .max_by_key(|(_, ms)| **ms)?;
 
     (ms > 0).then_some((ix, ms))
+}
+
+/// Asks the library what a click on each top entry would find, the way playing it looks: an
+/// album or artist by its library tracks, a song by its own key.
+fn playable(conn: &Connection, recap: &Recap, fold: bool) -> rusqlite::Result<Playable> {
+    let named = |by: Rollup, rows: &[NamePlays]| -> rusqlite::Result<Vec<bool>> {
+        rows.iter()
+            .map(|row| Ok(!listens::ids_for_name(conn, by, &row.name, 1, fold)?.is_empty()))
+            .collect()
+    };
+
+    let ids: Vec<i64> = recap.tracks.iter().map(|row| row.track_id).collect();
+    let keys = store::keys_for_ids(conn, &ids)?;
+    let tracks = recap
+        .tracks
+        .iter()
+        .map(|row| row.source != unknown::SOURCE && keys.contains_key(&row.track_id))
+        .collect();
+
+    Ok(Playable {
+        albums: named(Rollup::Album, &recap.albums)?,
+        artists: named(Rollup::Artist, &recap.artists)?,
+        tracks,
+    })
 }
 
 /// `[since, until)` of a local calendar year, in unix seconds.
@@ -231,6 +266,7 @@ pub fn recap<Tz: TimeZone>(
     recap.tracks = listen_time::top_tracks(conn, since, until, ask.names)?;
     recap.playlists = listen_time::playlists(conn, since, until, ask.names)?;
     recap.stations = listen_time::stations(conn, since, until, ask.names, ask.songs)?;
+    recap.playable = playable(conn, &recap, ask.fold)?;
 
     // Weeks and days start at local midnight and are cut at the year's own edges.
     let midnight = |date: NaiveDate| local_instant(date.and_time(NaiveTime::MIN), tz);
@@ -615,5 +651,45 @@ mod tests {
         let quiet = &year.week_tops[5];
         assert!(quiet.artists.is_empty());
         assert!(quiet.song.is_none());
+    }
+
+    #[test]
+    fn only_what_the_library_still_holds_is_playable() {
+        let conn = library();
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let kept = track(&conn, "/m/kept.flac", "Kept", 180_000);
+        let gone = track(&conn, "/m/gone.flac", "Gone", 180_000);
+
+        heard(
+            &conn,
+            kept,
+            "/m/kept.flac",
+            "Kept",
+            utc(2025, 3, 10, 9),
+            90_000,
+        );
+        heard(
+            &conn,
+            gone,
+            "/m/gone.flac",
+            "Gone",
+            utc(2025, 3, 11, 9),
+            60_000,
+        );
+        conn.execute("DELETE FROM tracks WHERE id = ?1", [gone])
+            .unwrap();
+
+        let year = recap(&conn, 2025, &tz, &ASK).unwrap().unwrap();
+        let artists: Vec<&str> = year.artists.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(artists, ["Kept", "Gone"]);
+        assert_eq!(year.playable.artists, [true, false]);
+
+        // Both songs sit on album B, which one library track still holds.
+        assert_eq!(year.albums.len(), 1);
+        assert_eq!(year.playable.albums, [true]);
+
+        let songs: Vec<i64> = year.tracks.iter().map(|r| r.track_id).collect();
+        assert_eq!(songs, [kept, gone]);
+        assert_eq!(year.playable.tracks, [true, false]);
     }
 }

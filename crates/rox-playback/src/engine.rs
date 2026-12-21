@@ -1297,10 +1297,14 @@ impl Engine {
         }
     }
 
+    /// Stop After is one-shot: the pause that lands here disarms it.
     fn land_stop(&mut self) -> Option<usize> {
         self.stop_pending = false;
+
         if self.stop_after {
+            self.stop_after = false;
             self.shared.playing.store(false, Ordering::Relaxed);
+            self.shared.stop_fired.store(true, Ordering::Release);
         }
         self.next_pos()
     }
@@ -4577,6 +4581,8 @@ mod tests {
         assert_eq!(e.land_stop(), None, "played out, nothing to cue");
         assert!(!e.shared.playing.load(Ordering::Relaxed), "the stop landed");
         assert!(!e.stop_pending, "and it only lands once");
+        assert!(!e.stop_after, "the last track playing out counts as fired");
+        assert!(e.shared.take_stop_fired());
     }
 
     #[test]
@@ -4590,6 +4596,69 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_that_lands_disarms_itself_once() {
+        let mut e = test_engine(3);
+        e.stop_after = true;
+        e.stop_pending = true;
+        e.land_stop();
+
+        assert!(!e.stop_after, "the next track's end plays on");
+        assert!(e.shared.take_stop_fired(), "the player hears it fired");
+        assert!(!e.shared.take_stop_fired(), "and hears it once");
+    }
+
+    #[test]
+    fn a_stop_pauses_after_one_track_and_play_runs_through_the_rest() {
+        let fx = Fixtures::new("stop-after-once");
+        let locators = ["a.wav", "b.wav", "c.wav"]
+            .map(|name| local(fx.wav(name, 0.25)))
+            .to_vec();
+        let mut run = Running::configured(locators, |e| e.stop_after = true);
+
+        let shared = Arc::clone(&run.shared);
+        wait_for("the stop to land", || {
+            run.pump();
+            !shared.playing.load(Ordering::Relaxed)
+        });
+        assert!(shared.take_stop_fired());
+        assert!(!shared.ended.load(Ordering::Relaxed), "paused, not ended");
+
+        send_queued(&run, Cmd::TogglePause);
+        run.play_out();
+        assert!(shared.tracks.lock().unwrap()[2].is_some(), "c.wav played");
+        assert!(!shared.take_stop_fired(), "nothing was left armed");
+        run.quit();
+    }
+
+    #[test]
+    fn a_pause_a_skip_and_a_seek_leave_an_armed_stop_armed() {
+        let fx = Fixtures::new("stop-after-held");
+        let locators = ["a.wav", "b.wav", "c.wav"]
+            .map(|name| local(fx.wav(name, 0.5)))
+            .to_vec();
+        let mut run = Running::configured(locators, |e| e.stop_after = true);
+        let shared = Arc::clone(&run.shared);
+
+        send_now(&run, Cmd::TogglePause);
+        wait_for("the pause", || !shared.playing.load(Ordering::Relaxed));
+        send_now(&run, Cmd::TogglePause);
+        send_now(&run, Cmd::Next);
+        send_queued(&run, Cmd::Seek(0.1));
+        assert!(!shared.take_stop_fired(), "none of them fired it");
+
+        wait_for("the stop to land", || {
+            run.pump();
+            shared.stop_fired.load(Ordering::Acquire)
+        });
+        assert!(!shared.playing.load(Ordering::Relaxed));
+        assert!(
+            shared.tracks.lock().unwrap()[1].is_some(),
+            "it landed after the skip"
+        );
+        run.quit();
+    }
+
+    #[test]
     fn a_stop_disarmed_during_the_drain_rolls_on() {
         let mut e = test_engine(3);
         e.pos = 1;
@@ -4597,6 +4666,7 @@ mod tests {
         e.stop_pending = true;
         assert_eq!(e.land_stop(), Some(2));
         assert!(e.shared.playing.load(Ordering::Relaxed), "no pause landed");
+        assert!(!e.shared.take_stop_fired(), "nothing fired");
     }
 
     #[test]

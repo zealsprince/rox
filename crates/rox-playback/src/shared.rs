@@ -147,6 +147,9 @@ pub struct Shared {
     pub refusal_pending: AtomicBool,
     pub failure: Mutex<Option<Failure>>,
     pub failure_pending: AtomicBool,
+    /// Raised when an armed Stop After pauses at a track's end. The engine has already
+    /// disarmed itself, and the player clears its own flag on taking this.
+    pub stop_fired: AtomicBool,
     pub buffered: Mutex<HashMap<usize, Weak<dyn Buffered>>>,
     pub opening: AtomicU64,
 }
@@ -190,6 +193,7 @@ impl Shared {
             refusal_pending: AtomicBool::new(false),
             failure: Mutex::new(None),
             failure_pending: AtomicBool::new(false),
+            stop_fired: AtomicBool::new(false),
             buffered: Mutex::new(HashMap::new()),
             opening: AtomicU64::new(u64::MAX),
         }
@@ -223,6 +227,11 @@ impl Shared {
         *self.refusal.lock().unwrap() = Some(reason);
         self.refusal_pending
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn take_stop_fired(&self) -> bool {
+        self.stop_fired
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
     }
 
     pub fn take_refusal(&self) -> Option<String> {

@@ -735,6 +735,11 @@ fn sleep_step(now: Instant, sleep: Option<Instant>, stop_after: bool) -> SleepSt
     }
 }
 
+/// Stop After is one-shot: once its stop lands, nothing is armed for the next track or session.
+fn armed_after(armed: bool, fired: bool) -> bool {
+    armed && !fired
+}
+
 #[derive(Clone, PartialEq)]
 struct PumpKey {
     view: PlayerView,
@@ -2020,6 +2025,9 @@ impl Player {
             return;
         };
 
+        // A stop that landed after the last pump would otherwise re-arm the next session.
+        self.stop_after = armed_after(self.stop_after, session.shared.take_stop_fired());
+
         // The next open waits on this off the UI thread, so the device is free when it asks.
         self.released = session.hold.take().map(output::Hold::release);
     }
@@ -2425,6 +2433,7 @@ impl Player {
                     this.track_resume();
                     this.take_refusal(cx);
                     this.take_failure(cx);
+                    this.take_stop_fired(cx);
                     this.swap_moved_audible(cx);
                     let key = this.pump_key(entry);
                     let playing = key.view.playing;
@@ -4323,6 +4332,8 @@ impl Player {
     }
 
     pub fn toggle_stop_after(&mut self, cx: &mut Context<Self>) {
+        // A stop that landed since the last pump disarmed the engine, so a press then arms it.
+        self.take_stop_fired(cx);
         self.stop_after = !self.stop_after;
         self.send(Cmd::SetStopAfter(self.stop_after));
         cx.notify();
@@ -4408,6 +4419,18 @@ impl Player {
         self.settings.session.set_loop_mode(mode);
         self.send(Cmd::SetLoop(mode));
         Settings::update(|s| s.session.set_loop_mode(mode));
+    }
+
+    fn take_stop_fired(&mut self, cx: &mut Context<Self>) {
+        let fired = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.shared.take_stop_fired());
+
+        if fired {
+            self.stop_after = armed_after(self.stop_after, fired);
+            cx.notify();
+        }
     }
 
     fn take_refusal(&mut self, cx: &mut Context<Self>) {
@@ -5034,6 +5057,33 @@ mod tests {
         let now = Instant::now();
         assert_eq!(sleep_step(now, Some(now), false), SleepStep::Arm);
         assert_eq!(sleep_step(now, Some(now), true), SleepStep::Clear);
+    }
+
+    #[test]
+    fn a_session_after_a_fired_stop_starts_disarmed() {
+        assert!(
+            !armed_after(true, true),
+            "the next session starts with this"
+        );
+        assert!(armed_after(true, false), "armed and not yet fired");
+        assert!(!armed_after(false, false));
+    }
+
+    #[test]
+    fn a_sleep_timer_leaves_nothing_armed_once_its_stop_lands() {
+        let ends_at = Instant::now();
+
+        // The timer runs out with nothing armed: it arms the stop and clears itself.
+        let armed = match sleep_step(ends_at, Some(ends_at), false) {
+            SleepStep::Arm => true,
+            step => panic!("expected the timer to arm, got {step:?}"),
+        };
+        let sleep: Option<Instant> = None;
+
+        // The track ends, the stop lands.
+        let armed = armed_after(armed, true);
+        assert!(!armed);
+        assert_eq!(sleep_step(ends_at, sleep, armed), SleepStep::Nothing);
     }
 
     #[test]

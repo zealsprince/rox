@@ -900,6 +900,10 @@ fn print_status(status: &Value) {
                 (Some(a), None) => outln!("        A-B {} (waiting for B)", clock(Some(a))),
                 _ => {}
             }
+
+            if status["stop_after"].as_bool().unwrap_or(false) {
+                outln!("        stops after this track");
+            }
         }
         false => outln!("{state}"),
     }

@@ -921,6 +921,7 @@ fn status(state: &AppState, cx: &App) -> Value {
         "duration_secs": now.as_ref().and_then(|n| n.duration_secs),
         "volume": player.volume(),
         "muted": player.muted(),
+        "stop_after": player.stop_after(),
         "queue_rev": player.queue_rev(),
         "ab": ab_json(player.ab_state()),
         "shift": now.as_ref().and_then(|now| now.shift).map(shift_json),

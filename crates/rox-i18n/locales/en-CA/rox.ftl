@@ -2827,13 +2827,15 @@ recap-new-songs = { $count ->
 }
 recap-open = Timelines
 recap-ridges = One line per week, January at the back and December in front, Monday to Sunday from left to right, rising with the hours you listened
-recap-ridges-hint = Point at a line to see what you heard that week
+recap-ridges-hint = Point at a line to see what you heard that week, and click to play it back
 recap-save = Save Image
 recap-window-title = rox - Timelines
 recap-week = { $from } to { $to }
+recap-week-click = Click to play this week back
 recap-week-day = { $day }: { $time }
 recap-week-day-artist = { $day }: { $time }, mostly { $artist }
 recap-week-most = Most heard this week
+recap-week-nothing = Nothing from this week is in the library to play
 recap-week-quiet = Nothing heard
 recap-week-song = { $title } by { $artist }
 recap-year-label = Year

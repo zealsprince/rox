@@ -24,6 +24,7 @@ use gpui_component::Root;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 
+use rox_core::QUEUE_CAP;
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -287,6 +288,8 @@ pub struct RecapWindow {
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _portraits_changed: Subscription,
+    /// The read of a clicked week's listens. A newer click replaces it.
+    week_read: LibraryRead,
 }
 
 impl RecapWindow {
@@ -347,6 +350,7 @@ impl RecapWindow {
             _library_changed,
             _thumbs_changed,
             _portraits_changed,
+            week_read: LibraryRead::default(),
         };
         this.ask(cx);
         this
@@ -692,6 +696,10 @@ impl RecapWindow {
                             cx.notify();
                         }
                     }))
+                    .when(hover.is_some_and(|h| heard_in(recap, h.week)), |d| {
+                        d.cursor_pointer()
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.play_week(window, cx)))
                     .when_some(hover, |d, hover| d.child(self.ridge_tip(recap, hover, cx)))
                     .into_any_element()
             }
@@ -1362,7 +1370,7 @@ impl RecapWindow {
         let (seen_week, seen_h) = self.tip_height.get();
         let tip_h = match seen_week == hover.week && seen_h > 0. {
             true => seen_h,
-            false => tip_guess(artists.len(), song.is_some()),
+            false => tip_guess(artists.len(), song.is_some()) + if week_ms > 0 { 18. } else { 0. },
         };
         let field = self.ridge_bounds.get();
         let view = self.view_bounds.get();
@@ -1451,8 +1459,85 @@ impl RecapWindow {
                         .child(SharedString::from(line)),
                 )
             })
+            .when(week_ms > 0, |d| {
+                d.child(
+                    plate::mono_label()
+                        .pt(tokens::SPACE_XS)
+                        .text_color(palette::text_faint())
+                        .truncate()
+                        .child(rox_i18n::t!("recap-week-click")),
+                )
+            })
             .into_any_element()
     }
+
+    /// Plays back the week under the pointer: its listens in the order they were heard, from
+    /// the first one on the day pointed at. The listens are read when the click lands.
+    fn play_week(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shot.is_some() {
+            return;
+        }
+        let (Some(recap), Some(hover)) = (self.recap.clone(), self.ridge_hover) else {
+            return;
+        };
+        if !heard_in(&recap, hover.week) {
+            return;
+        }
+
+        let tz = chrono::Local;
+        let Some((first, last)) = week_span(recap.year, hover.week) else {
+            return;
+        };
+        let days = (last - first).num_days() as u64 + 1;
+        let Some((since, until)) = recap::span_bounds(first, days, recap.since, recap.until, &tz)
+        else {
+            return;
+        };
+        let day = week_day(recap.year, hover.week, hover.day)
+            .and_then(|date| recap::span_bounds(date, 1, recap.since, recap.until, &tz));
+
+        let origin = window.window_handle();
+        let library = self.state.library.clone();
+        self.week_read.read(
+            &library,
+            "recap week",
+            cx,
+            |this| &mut this.week_read,
+            move |conn| recap::listens_between(conn, since, until),
+            move |this, heard, cx| this.land_week(heard, day, origin, cx),
+        );
+    }
+
+    fn land_week(
+        &mut self,
+        heard: Vec<(TrackPlays, bool)>,
+        day: Option<(i64, i64)>,
+        origin: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let (rows, held): (Vec<TrackPlays>, Vec<bool>) = heard.into_iter().unzip();
+        let files = listen_play::local_files(self.state.library.read(cx), &rows);
+        let ids = listen_play::heard_ids(&rows, &held, &files);
+
+        let stamped: Vec<(i64, Option<i64>)> =
+            rows.iter().map(|row| row.last_played).zip(ids).collect();
+        let Some((queue, start)) = listen_play::heard_queue(&stamped, day, QUEUE_CAP) else {
+            cx.defer(move |cx| {
+                Toast::new(Tone::Info, rox_i18n::t!("recap-week-nothing")).post(origin, cx);
+            });
+            return;
+        };
+
+        listen_play::play_ids(&self.state, &queue, start, cx);
+    }
+}
+
+/// Whether anything was heard in a week of the year.
+fn heard_in(recap: &Recap, week: usize) -> bool {
+    recap
+        .weeks
+        .get(week)
+        .is_some_and(|hours| hours.iter().any(|&ms| ms > 0))
 }
 
 /// One of a week's top artists in the ridge tooltip: the name, cut short, and its time.

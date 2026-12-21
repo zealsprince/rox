@@ -132,6 +132,16 @@ pub(crate) fn play_rows(
         })
         .collect();
 
+    play_ids(state, &ids, ix, cx);
+}
+
+/// Plays track ids as a queue from `ids[ix]`. Ids the library can't resolve drop out, and
+/// nothing plays when the starting one is among them.
+pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, cx: &mut App) {
+    if ix >= ids.len() {
+        return;
+    }
+
     let resolved = {
         let library = state.library.read(cx);
         let resolve = |ids: &[i64]| library.queue_keys_for(ids).unwrap_or_default();
@@ -156,6 +166,60 @@ pub(crate) fn play_rows(
 
         player.set_unknown_source(source);
     });
+}
+
+/// What each listen plays: a radio row's library copy, any other row's own track while the
+/// library holds it (`held`), and None for the rest. A radio row never plays its station.
+pub(crate) fn heard_ids(
+    rows: &[TrackPlays],
+    held: &[bool],
+    files: &[Option<LocalCopy>],
+) -> Vec<Option<i64>> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| match row.live {
+            true => files.get(i).and_then(|f| f.as_ref()).map(|f| f.track_id),
+            false => held
+                .get(i)
+                .copied()
+                .unwrap_or(false)
+                .then_some(row.track_id),
+        })
+        .collect()
+}
+
+/// A stretch of listens as a queue, given oldest first as `(played_at, what it plays)`. It starts
+/// at the first playable listen inside `from`, or at the first of all when `from` holds none.
+/// Past `cap`, it keeps the stretch around the start. None when nothing plays.
+pub(crate) fn heard_queue(
+    heard: &[(i64, Option<i64>)],
+    from: Option<(i64, i64)>,
+    cap: usize,
+) -> Option<(Vec<i64>, usize)> {
+    let playable: Vec<(i64, i64)> = heard
+        .iter()
+        .filter_map(|&(at, id)| Some((at, id?)))
+        .collect();
+    if playable.is_empty() || cap == 0 {
+        return None;
+    }
+
+    let start = from
+        .and_then(|(since, until)| {
+            playable
+                .iter()
+                .position(|&(at, _)| at >= since && at < until)
+        })
+        .unwrap_or(0);
+
+    let len = playable.len().min(cap);
+    let first = start.saturating_sub(len / 2).min(playable.len() - len);
+    let ids = playable[first..first + len]
+        .iter()
+        .map(|&(_, id)| id)
+        .collect();
+
+    Some((ids, start - first))
 }
 
 /// Plays the row a menu opened on from where it sits in the list, or alone when a reload took
@@ -277,5 +341,108 @@ mod tests {
 
         assert!(ids(&conn, Rollup::Album, "Gone").is_empty());
         assert!(ids(&conn, Rollup::Artist, "Gone").is_empty());
+    }
+
+    fn heard(track_id: i64, played_at: i64, live: bool) -> TrackPlays {
+        TrackPlays {
+            track_id,
+            plays: 1,
+            last_played: played_at,
+            title: "t".into(),
+            artist: "a".into(),
+            album: "b".into(),
+            album_artist: String::new(),
+            year: 0,
+            genre: String::new(),
+            duration_ms: 0,
+            codec: String::new(),
+            bitrate_kbps: 0,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            rating: 0,
+            path: String::new(),
+            live,
+            source: "local".into(),
+        }
+    }
+
+    /// Monday to Sunday of one week, an hour apart on each day: (day, track).
+    fn week(listens: &[(i64, i64)]) -> Vec<(i64, Option<i64>)> {
+        listens
+            .iter()
+            .map(|&(day, id)| (day * 86_400 + 3600, Some(id)))
+            .collect()
+    }
+
+    fn day(n: i64) -> Option<(i64, i64)> {
+        Some((n * 86_400, (n + 1) * 86_400))
+    }
+
+    #[test]
+    fn a_week_plays_in_the_order_it_was_heard_from_the_day_pointed_at() {
+        let heard = week(&[(0, 1), (0, 2), (2, 3), (2, 1), (5, 4)]);
+
+        assert_eq!(
+            heard_queue(&heard, day(2), 50),
+            Some((vec![1, 2, 3, 1, 4], 2))
+        );
+    }
+
+    #[test]
+    fn a_day_with_nothing_starts_the_week_from_its_first_song() {
+        let heard = week(&[(0, 1), (2, 3), (5, 4)]);
+
+        assert_eq!(heard_queue(&heard, day(4), 50), Some((vec![1, 3, 4], 0)));
+        assert_eq!(heard_queue(&heard, None, 50), Some((vec![1, 3, 4], 0)));
+    }
+
+    #[test]
+    fn a_listen_with_nothing_to_play_drops_out() {
+        let rows = [
+            heard(1, 10, false),
+            heard(2, 20, false),
+            heard(7, 30, true),
+            heard(7, 40, true),
+        ];
+        let held = [true, false, true, true];
+        let copy = LocalCopy {
+            track_id: 9,
+            path: "/m/song.flac".into(),
+        };
+        let files = [None, None, Some(copy), None];
+
+        let ids = heard_ids(&rows, &held, &files);
+        assert_eq!(
+            ids,
+            [Some(1), None, Some(9), None],
+            "a station alone never plays"
+        );
+
+        let heard: Vec<(i64, Option<i64>)> = rows.iter().map(|r| r.last_played).zip(ids).collect();
+        assert_eq!(
+            heard_queue(&heard, Some((15, 35)), 50),
+            Some((vec![1, 9], 1))
+        );
+    }
+
+    #[test]
+    fn a_long_week_keeps_the_stretch_around_its_start() {
+        let heard: Vec<(i64, Option<i64>)> = (0..100).map(|n| (n, Some(n))).collect();
+
+        let (ids, start) = heard_queue(&heard, Some((50, 51)), 10).unwrap();
+        assert_eq!(ids, (45..55).collect::<Vec<_>>());
+        assert_eq!(ids[start], 50);
+
+        let (ids, start) = heard_queue(&heard, Some((2, 3)), 10).unwrap();
+        assert_eq!((ids[0], start), (0, 2));
+
+        let (ids, start) = heard_queue(&heard, Some((98, 99)), 10).unwrap();
+        assert_eq!((ids[0], ids[start]), (90, 98));
+    }
+
+    #[test]
+    fn a_week_with_nothing_playable_has_no_queue() {
+        assert_eq!(heard_queue(&[(1, None), (2, None)], None, 50), None);
+        assert_eq!(heard_queue(&[], day(0), 50), None);
     }
 }

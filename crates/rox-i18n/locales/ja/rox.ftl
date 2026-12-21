@@ -2679,13 +2679,15 @@ recap-new-songs = { $count ->
 }
 recap-open = タイムライン
 recap-ridges = 1本の線が1週間で、1月が奥、12月が手前。左から右へ月曜から日曜、聴いた時間だけ高くなります
-recap-ridges-hint = 線を指すとその週に聴いたものが見られます
+recap-ridges-hint = 線を指すとその週に聴いたものが見られ、クリックするともう一度再生できます
 recap-save = 画像を保存
 recap-window-title = rox - タイムライン
 recap-week = { $from }から{ $to }
+recap-week-click = クリックでこの週をもう一度再生
 recap-week-day = { $day }: { $time }
 recap-week-day-artist = { $day }: { $time }、主に{ $artist }
 recap-week-most = 今週よく聴いたもの
+recap-week-nothing = この週の曲はライブラリにないため再生できません
 recap-week-quiet = 聴いていません
 recap-week-song = { $artist }の{ $title }
 recap-year-label = 年

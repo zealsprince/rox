@@ -150,6 +150,44 @@ fn playable(conn: &Connection, recap: &Recap, fold: bool) -> rusqlite::Result<Pl
     })
 }
 
+/// `[start, end)` in unix seconds of `days` local days from midnight on `from`, cut to
+/// `[since, until)`. None when nothing of it is left.
+pub fn span_bounds<Tz: TimeZone>(
+    from: NaiveDate,
+    days: u64,
+    since: i64,
+    until: i64,
+    tz: &Tz,
+) -> Option<(i64, i64)> {
+    let midnight = |date: NaiveDate| local_instant(date.and_time(NaiveTime::MIN), tz);
+    let start = midnight(from)?.max(since);
+    let end = midnight(from.checked_add_days(chrono::Days::new(days))?)?.min(until);
+
+    (start < end).then_some((start, end))
+}
+
+/// The listens in `[since, until)`, oldest first, each with whether the library still holds
+/// the track it was recorded against.
+pub fn listens_between(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+) -> rusqlite::Result<Vec<(TrackPlays, bool)>> {
+    let mut rows = listens::recent(conn, since, until, i64::MAX as usize)?;
+    rows.reverse();
+
+    let ids: Vec<i64> = rows.iter().map(|row| row.track_id).collect();
+    let held = store::keys_for_ids(conn, &ids)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let kept = held.contains_key(&row.track_id);
+            (row, kept)
+        })
+        .collect())
+}
+
 /// `[since, until)` of a local calendar year, in unix seconds.
 pub fn year_bounds<Tz: TimeZone>(year: i32, tz: &Tz) -> Option<(i64, i64)> {
     let start = |year| NaiveDate::from_ymd_opt(year, 1, 1).map(|d| d.and_time(NaiveTime::MIN));
@@ -269,12 +307,7 @@ pub fn recap<Tz: TimeZone>(
     recap.playable = playable(conn, &recap, ask.fold)?;
 
     // Weeks and days start at local midnight and are cut at the year's own edges.
-    let midnight = |date: NaiveDate| local_instant(date.and_time(NaiveTime::MIN), tz);
-    let range = |from: NaiveDate, days: u64| -> Option<(i64, i64)> {
-        let start = midnight(from)?.max(since);
-        let end = midnight(from.checked_add_days(chrono::Days::new(days))?)?.min(until);
-        (start < end).then_some((start, end))
-    };
+    let range = |from: NaiveDate, days: u64| span_bounds(from, days, since, until, tz);
 
     for (week, hours) in recap.weeks.iter().enumerate() {
         if hours.iter().all(|&ms| ms == 0) {
@@ -691,5 +724,54 @@ mod tests {
         let songs: Vec<i64> = year.tracks.iter().map(|r| r.track_id).collect();
         assert_eq!(songs, [kept, gone]);
         assert_eq!(year.playable.tracks, [true, false]);
+    }
+
+    #[test]
+    fn a_weeks_listens_come_oldest_first_and_know_a_deleted_track() {
+        let conn = library();
+        let kept = track(&conn, "/m/kept.flac", "Kept", 180_000);
+        let gone = track(&conn, "/m/gone.flac", "Gone", 180_000);
+
+        for (id, at) in [
+            (kept, utc(2025, 3, 12, 9)),
+            (gone, utc(2025, 3, 10, 9)),
+            (kept, utc(2025, 3, 11, 9)),
+        ] {
+            conn.execute(
+                "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path)
+                 VALUES (?1, ?2, 't', 'a', 'B', 'G', '')",
+                [id, at],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM tracks WHERE id = ?1", [gone])
+            .unwrap();
+
+        let week = listens_between(&conn, utc(2025, 3, 10, 0), utc(2025, 3, 17, 0)).unwrap();
+        let read: Vec<(i64, i64, bool)> = week
+            .iter()
+            .map(|(row, held)| (row.track_id, row.last_played, *held))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (gone, utc(2025, 3, 10, 9), false),
+                (kept, utc(2025, 3, 11, 9), true),
+                (kept, utc(2025, 3, 12, 9), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_span_is_cut_at_the_years_edges() {
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let (since, until) = year_bounds(2025, &tz).unwrap();
+        let monday = NaiveDate::from_ymd_opt(2024, 12, 30).unwrap();
+
+        assert_eq!(
+            span_bounds(monday, 7, since, until, &tz),
+            Some((since, utc(2025, 1, 6, 0)))
+        );
+        assert_eq!(span_bounds(monday, 1, since, until, &tz), None);
     }
 }

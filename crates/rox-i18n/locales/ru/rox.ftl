@@ -2798,13 +2798,15 @@ recap-new-songs = { $count ->
 }
 recap-open = Хронология
 recap-ridges = Одна линия на неделю, январь сзади и декабрь спереди, с понедельника по воскресенье слева направо, поднимается с часами прослушивания
-recap-ridges-hint = Наведите на линию, чтобы увидеть, что вы слушали на той неделе
+recap-ridges-hint = Наведите на линию, чтобы увидеть, что вы слушали на той неделе, и нажмите, чтобы прослушать её снова
 recap-save = Сохранить изображение
 recap-window-title = rox - Хронология
 recap-week = { $from } по { $to }
+recap-week-click = Нажмите, чтобы снова прослушать эту неделю
 recap-week-day = { $day }: { $time }
 recap-week-day-artist = { $day }: { $time }, больше всего { $artist }
 recap-week-most = Чаще всего на этой неделе
+recap-week-nothing = Из этой недели в библиотеке нечего воспроизвести
 recap-week-quiet = Ничего не слушали
 recap-week-song = { $title }, { $artist }
 recap-year-label = Год

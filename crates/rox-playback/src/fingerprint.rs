@@ -7,10 +7,8 @@ use base64::Engine as _;
 use rusty_chromaprint::{Configuration, FingerprintCompressor, Fingerprinter};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::TrackType;
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
 
 use crate::engine::guard_decode;
@@ -34,18 +32,8 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
 
     let origin = path.display().to_string();
 
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
     let mut format = guard_decode("probe", &origin, || {
-        crate::codecs::probe().probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        crate::codecs::open(crate::codecs::extension(path), mss)
     })?
     .map_err(|e| format!("probe: {e}"))?;
 

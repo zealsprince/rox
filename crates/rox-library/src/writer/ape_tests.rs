@@ -473,6 +473,7 @@ fn a_damaged_tag_is_refused() {
         (footer + 12, 8),
         (footer + 12, u32::MAX),
         (footer + 16, 9),
+        (footer + 16, 1),
         (32, 400),
     ] {
         let mut broken = whole.clone();

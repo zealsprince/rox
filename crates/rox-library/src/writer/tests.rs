@@ -1045,7 +1045,11 @@ fn a_vector_written_into_a_file_outlives_its_database_row() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     crate::store::init_schema(&conn).unwrap();
 
-    for path in [mp3_file(&dir, "track.mp3"), flac_file(&dir, "track.flac")] {
+    for path in [
+        mp3_file(&dir, "track.mp3"),
+        flac_file(&dir, "track.flac"),
+        wavpack_file(&dir, "track.wv"),
+    ] {
         let name = path.display().to_string();
         commit_embedding(&path, "builtin-v1", &vec).unwrap();
 

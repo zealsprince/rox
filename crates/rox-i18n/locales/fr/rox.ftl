@@ -375,7 +375,7 @@ position-bound-streaming = Indisponible pendant la diffusion
 bake-window-title = rox - Intégrer les métadonnées stockées
 bake-title = Intégrer les métadonnées stockées
 bake-intro = Écrit ce que rox détient déjà dans les fichiers eux-mêmes, pour qu'un autre lecteur le lise aussi. Rien n'est recalculé.
-bake-formats = MP3, FLAC et Opus uniquement ; les autres formats et les pistes CUE sont ignorés
+bake-formats = MP3, FLAC, Opus et WavPack uniquement ; les autres formats et les pistes CUE sont ignorés
 bake-source-lyrics = Paroles
 bake-source-gain = ReplayGain
 bake-source-acoustic = Descriptions acoustiques
@@ -1618,7 +1618,7 @@ settings-library-acoustic-partial = { $done ->
 settings-library-acoustic-progress = { $running } en est à { $done } sur { $total }
 settings-library-acoustic-progress-start = { $running } : évaluation de ce qui manque
 settings-library-acoustic-save = Enregistrer les descriptions
-    .description = Où vont les descriptions. La base seule laisse tes fichiers intacts. Les tags écrivent aussi une copie dans chaque fichier, qui survit à une bibliothèque reconstruite ou à un changement de machine, au prix d'une réécriture de l'audio. Les tags marchent pour MP3, FLAC et Opus ; les autres formats gardent la copie en base
+    .description = Où vont les descriptions. La base seule laisse tes fichiers intacts. Les tags écrivent aussi une copie dans chaque fichier, qui survit à une bibliothèque reconstruite ou à un changement de machine, au prix d'une réécriture de l'audio. Les tags marchent pour MP3, FLAC, Opus et WavPack ; les autres formats gardent la copie en base
 settings-library-add-folder = Dossier...
 settings-library-add-subsonic = Serveur Subsonic...
 settings-library-col-source = Source
@@ -3755,7 +3755,7 @@ tag-write-refused-hard-linked = Ce fichier porte plus d'un nom sur le disque (un
 settings-library-break-hard-links = Séparer les liens physiques à l'enregistrement
     .description = Un fichier qui porte plus d'un nom sur le disque (un lien physique) est refusé quand vous y enregistrez des tags ou une note. Si cette option est activée, l'enregistrement passe : le nom enregistré reçoit sa propre copie avec les nouveaux tags, et tous les autres noms gardent l'ancien fichier tel quel
 tag-write-refused-mp4-cover-kind = Les fichiers MP4 stockent les pochettes sans préciser laquelle est laquelle, alors rox ne peut y définir que la pochette avant. Le fichier n'a pas été modifié.
-cover-editor-no-slots = rox ne peut pas écrire de pochettes dans chacun des fichiers sélectionnés, il n'y a donc rien à définir. Les pochettes vont dans les fichiers MP3, FLAC, Opus et M4A.
+cover-editor-no-slots = rox ne peut pas écrire de pochettes dans chacun des fichiers sélectionnés, il n'y a donc rien à définir. Les pochettes vont dans les fichiers MP3, FLAC, Opus, M4A et WavPack.
 cover-editor-front-only = Les fichiers MP4 ne gardent qu'une pochette avant, les autres types sont donc masqués tant qu'un tel fichier est sélectionné.
 tag-cue-no-home = Une feuille cue n'a pas de ligne pour { $field }. L'écrire dans le fichier audio changerait toutes les pistes qui en sont découpées.
 tag-cue-track-number = Le numéro d'une piste cue est sa ligne TRACK dans la feuille, et rox ne renumérote pas une feuille.
@@ -4203,7 +4203,7 @@ lyrics-preset-quiet = Discret
 ## Analysis passes
 pass-acoustic-body = { $model } détermine à quoi ressemble chacune, pour que la bibliothèque puisse trouver de la musique proche de ce qui joue. Tout tourne sur cette machine, et tout ce qui est déjà décrit est ignoré. { $lands }
 pass-acoustic-lands-database = Les résultats vont dans la base de données de la bibliothèque et tes fichiers ne sont pas touchés.
-pass-acoustic-lands-tags = Les résultats vont dans la base de données de la bibliothèque et, pour le MP3, le FLAC et l'Opus, dans les tags de chaque fichier aussi, pour qu'ils soient conservés si la base est reconstruite. Les autres formats ne gardent que la copie en base.
+pass-acoustic-lands-tags = Les résultats vont dans la base de données de la bibliothèque et, pour le MP3, le FLAC, l'Opus et le WavPack, dans les tags de chaque fichier aussi, pour qu'ils soient conservés si la base est reconstruite. Les autres formats ne gardent que la copie en base.
 pass-acoustic-title = { $count ->
     [one] Analyser { $count } piste ?
    *[other] Analyser { $count } pistes ?

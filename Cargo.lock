@@ -7339,6 +7339,7 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+ "tempfile",
  "ureq",
  "windows 0.61.3",
  "zbus 5.17.0",

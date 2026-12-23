@@ -104,7 +104,7 @@ pub struct WavPackReader<'s> {
     media_info: MediaInfo,
     metadata: MetadataLog,
     tracks: Vec<Track>,
-    /// Where the first set of blocks starts, and the index it states.
+    /// Where the first set of blocks starts, and the index the file counts from.
     start: u64,
     first_index: u64,
     /// The frame an exact seek asked for, until the packet that holds it comes.
@@ -138,13 +138,16 @@ impl<'s> WavPackReader<'s> {
             .with_flags(TrackFlags::DEFAULT)
             .with_codec_params(CodecParameters::Audio(params));
 
+        // Behind a damaged first block, the frames it held still count.
+        let first_index = if start == 0 { head.index } else { 0 };
+
         Ok(WavPackReader {
             reader,
             media_info: MediaInfo::default(),
             metadata: opts.external_data.metadata.unwrap_or_default(),
             tracks: vec![track],
             start,
-            first_index: head.index,
+            first_index,
             target: None,
         })
     }
@@ -153,7 +156,8 @@ impl<'s> WavPackReader<'s> {
         head.index.saturating_sub(self.first_index)
     }
 
-    /// Leaves the reader on the last set at or before `frame`, and returns the frames it holds.
+    /// Leaves the reader on the last set at or before `frame`, and returns the frames it holds. With
+    /// the start of the file damaged there may be none, and the first set after it will do.
     fn seek_to_set(&mut self, frame: u64) -> Result<Range<u64>> {
         let Some(end) = self.reader.byte_len() else {
             return seek_error(SeekErrorKind::Unseekable);
@@ -174,11 +178,11 @@ impl<'s> WavPackReader<'s> {
         let mut found = None;
         while let Some((at, head)) = next_set(&mut self.reader)? {
             let first = self.frame_of(&head);
-            if first > frame {
+            if first > frame && found.is_some() {
                 break;
             }
             let held = first..first + u64::from(head.frames);
-            let there = held.contains(&frame);
+            let there = held.end > frame;
             found = Some((at, held));
             if there {
                 break;
@@ -218,6 +222,7 @@ fn codec_params(first: &[u8], head: &Header) -> Result<AudioCodecParameters> {
         .with_sample_rate(rate)
         .with_bits_per_sample(u32::from(flags.effective_bit_depth()))
         .with_channels(layout(count, info.map_or(0, |info| info.mask)))
+        .with_extra_data(first[..HEADER_LEN].into())
         .with_max_frames_per_packet(u64::from(head.frames));
     Ok(params)
 }
@@ -422,6 +427,12 @@ impl WavPackDecoder {
         let (Some(rate), Some(channels)) = (params.sample_rate, params.channels.clone()) else {
             return unsupported_error("wavpack: no sample rate or channel layout");
         };
+        // This reader hands over a block's header. Matroska uses the same codec ID, but strips the
+        // headers from the blocks, and nothing can decode those here.
+        let header = params.extra_data.as_deref().and_then(<[u8]>::first_chunk);
+        if header.and_then(Header::parse).is_none() {
+            return unsupported_error("wavpack: blocks without their headers");
+        }
         let spec = AudioSpec::new(rate, channels);
         Ok(WavPackDecoder {
             params: params.clone(),
@@ -577,18 +588,17 @@ mod tests {
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
 
-    use symphonia::core::formats::probe::Hint;
-    use symphonia::core::meta::MetadataOptions;
-
     use super::*;
 
     type Reader = Box<dyn FormatReader>;
     type Decoder = Box<dyn AudioDecoder>;
 
-    const LOSSLESS: [&str; 3] = [
+    const LOSSLESS: [&str; 5] = [
         "triangles-16.wv",
         "triangles-24-surround.wv",
         "triangles-float.wv",
+        "triangles-8-mono.wv",
+        "triangles-32.wv",
     ];
 
     fn path(name: &str) -> PathBuf {
@@ -601,13 +611,12 @@ mod tests {
     }
 
     fn open(bytes: Vec<u8>) -> Result<(Reader, Decoder)> {
+        open_as("wv", bytes)
+    }
+
+    fn open_as(extension: &str, bytes: Vec<u8>) -> Result<(Reader, Decoder)> {
         let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-        let format = crate::codecs::probe().probe(
-            Hint::new().with_extension("wv"),
-            source,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )?;
+        let format = crate::codecs::open(extension, source)?;
         let decoder = crate::codecs::registry()
             .make_audio_decoder(&params(&format), &AudioDecoderOptions::default())?;
         Ok((format, decoder))
@@ -664,7 +673,7 @@ mod tests {
 
     #[test]
     fn a_lossless_file_decodes_to_the_samples_it_was_made_from() {
-        let [stereo, surround, float] = LOSSLESS.map(|name| decode(bytes(name)));
+        let [stereo, surround, float, mono, high] = LOSSLESS.map(|name| decode(bytes(name)));
 
         assert!(
             stereo
@@ -678,6 +687,8 @@ mod tests {
         );
         let floats = triangles(6_000, 2, 24).map(|s| (s as f32 / 8_388_608.0).to_bits() as i32);
         assert!(float.into_iter().eq(floats));
+        assert!(mono.into_iter().eq(triangles(5_000, 1, 8).map(|s| s << 24)));
+        assert!(high.into_iter().eq(triangles(6_000, 2, 32)));
     }
 
     #[test]
@@ -705,6 +716,8 @@ mod tests {
                 format.tracks()[0].num_frames.unwrap(),
             )
         };
+        // What symphonia calls the one channel of a mono WAV too.
+        let single = Channels::Positioned(Position::FRONT_LEFT);
         let front = Position::FRONT_LEFT | Position::FRONT_RIGHT;
         let stereo = Channels::Positioned(front);
         let surround = Channels::Positioned(
@@ -715,51 +728,146 @@ mod tests {
                 | Position::REAR_RIGHT,
         );
 
-        let [cd, high, float] = LOSSLESS.map(facts);
+        let [cd, film, float, mono, high] = LOSSLESS.map(facts);
         assert_eq!(cd, (44_100, 16, stereo.clone(), 22_050));
-        assert_eq!(high, (48_000, 24, surround, 2_400));
-        assert_eq!(float, (44_100, 32, stereo, 6_000));
+        assert_eq!(film, (48_000, 24, surround, 2_400));
+        assert_eq!(float, (44_100, 32, stereo.clone(), 6_000));
+        assert_eq!(mono, (22_050, 8, single, 5_000));
+        assert_eq!(high, (96_000, 32, stereo, 6_000));
+    }
+
+    fn seeks_land(name: &str, bytes: Vec<u8>, step: usize) {
+        let whole = decode(bytes.clone());
+        let (mut format, mut decoder) = open(bytes).unwrap();
+        let channels = params(&format).channels.unwrap().count();
+        let frames = whole.len() / channels;
+
+        // Backwards too, and one frame either side of where blocks meet.
+        let targets = (0..frames).step_by(step).chain([4_095, 4_096, 1_999, 0]);
+        for target in targets.chain([frames - 1]).filter(|t| *t < frames) {
+            for mode in [SeekMode::Accurate, SeekMode::Coarse] {
+                let to = SeekTo::Timestamp {
+                    ts: Timestamp::from(target as i64),
+                    track_id: 0,
+                };
+                let landed = format.seek(mode, to).unwrap().actual_ts.get() as usize;
+                decoder.reset();
+
+                let (at, samples) = next(&mut format, &mut decoder).unwrap();
+                let end = at + samples.len() / channels;
+                assert_eq!(at, landed);
+                assert!((at..end).contains(&target), "{name}: {target}");
+                assert!(at == target || mode == SeekMode::Coarse, "{name}: {target}");
+                assert_eq!(samples, whole[at * channels..end * channels]);
+
+                // Only the first packet is trimmed.
+                if let Some((at, _)) = next(&mut format, &mut decoder) {
+                    assert_eq!(at, end);
+                }
+            }
+        }
+
+        let past = SeekTo::Timestamp {
+            ts: Timestamp::from(frames as i64 + 1),
+            track_id: 0,
+        };
+        assert!(format.seek(SeekMode::Accurate, past).is_err(), "{name}");
     }
 
     #[test]
     fn a_seek_lands_on_the_frame_or_on_its_block() {
         for name in LOSSLESS {
-            let whole = decode(bytes(name));
-            let (mut format, mut decoder) = open(bytes(name)).unwrap();
-            let channels = params(&format).channels.unwrap().count();
-            let frames = whole.len() / channels;
-
-            // Backwards too, and one frame either side of where blocks meet.
-            let targets = (0..frames).step_by(997).chain([4_095, 4_096, 1_999, 0]);
-            for target in targets.chain([frames - 1]).filter(|t| *t < frames) {
-                for mode in [SeekMode::Accurate, SeekMode::Coarse] {
-                    let to = SeekTo::Timestamp {
-                        ts: Timestamp::from(target as i64),
-                        track_id: 0,
-                    };
-                    let landed = format.seek(mode, to).unwrap().actual_ts.get() as usize;
-                    decoder.reset();
-
-                    let (at, samples) = next(&mut format, &mut decoder).unwrap();
-                    let end = at + samples.len() / channels;
-                    assert_eq!(at, landed);
-                    assert!((at..end).contains(&target), "{name}: {target}");
-                    assert!(at == target || mode == SeekMode::Coarse, "{name}: {target}");
-                    assert_eq!(samples, whole[at * channels..end * channels]);
-
-                    // Only the first packet is trimmed.
-                    if let Some((at, _)) = next(&mut format, &mut decoder) {
-                        assert_eq!(at, end);
-                    }
-                }
-            }
-
-            let past = SeekTo::Timestamp {
-                ts: Timestamp::from(frames as i64 + 1),
-                track_id: 0,
-            };
-            assert!(format.seek(SeekMode::Accurate, past).is_err(), "{name}");
+            seeks_land(name, bytes(name), 997);
         }
+    }
+
+    /// `triangles-16.wv` over and over as one file, 16 seconds long.
+    fn long() -> Vec<u8> {
+        const TIMES: u32 = 32;
+        let good = bytes("triangles-16.wv");
+        let starts = blocks(&good);
+        let mut out = Vec::new();
+        for time in 0..TIMES {
+            let mut copy = good.clone();
+            for at in &starts {
+                let head = Header::parse(copy[*at..].first_chunk().unwrap()).unwrap();
+                let index = head.index as u32 + time * 22_050;
+                copy[at + 12..at + 16].copy_from_slice(&(TIMES * 22_050).to_le_bytes());
+                copy[at + 16..at + 20].copy_from_slice(&index.to_le_bytes());
+            }
+            out.extend(copy);
+        }
+        out
+    }
+
+    #[test]
+    fn a_seek_in_a_long_file_halves_its_way_there() {
+        let long = long();
+        assert!(long.len() as u64 > 3 * WALK_SPAN);
+        seeks_land("long", long, 19_997);
+    }
+
+    /// 16-bit samples as a WAV, the way the encoder was given them.
+    fn wav(samples: &[i32]) -> Vec<u8> {
+        let size = samples.len() as u32 * 2;
+        let mut out = b"RIFF".to_vec();
+        out.extend((36 + size).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        for half in [1u16, 2] {
+            out.extend(half.to_le_bytes());
+        }
+        out.extend(44_100u32.to_le_bytes());
+        out.extend((44_100u32 * 4).to_le_bytes());
+        for half in [4u16, 16] {
+            out.extend(half.to_le_bytes());
+        }
+        out.extend(b"data");
+        out.extend(size.to_le_bytes());
+        out.extend(
+            samples
+                .iter()
+                .flat_map(|s| ((s >> 16) as i16).to_le_bytes()),
+        );
+        out
+    }
+
+    #[test]
+    fn every_analysis_pass_reads_it_like_the_wav_it_was_made_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [packed, plain] = ["long.wv", "long.wav"].map(|name| tmp.path().join(name));
+        let long = long();
+        std::fs::write(&plain, wav(&decode(long.clone()))).unwrap();
+        std::fs::write(&packed, long).unwrap();
+        let both = [packed.as_path(), plain.as_path()];
+
+        let [a, b] = both.map(|path| {
+            let gain = crate::analysis::measure(path, || true, |_, _| {});
+            gain.unwrap().unwrap()
+        });
+        assert!(a.gain_db().is_some() && a.peak > Some(0.2));
+        assert_eq!((a.loudness_lufs, a.peak), (b.loudness_lufs, b.peak));
+        assert_eq!((a.frames, a.channels), (b.frames, b.channels));
+
+        let [a, b] = both.map(|path| crate::fingerprint::compute(path, || true).unwrap());
+        assert_eq!((a.encoded, a.duration_secs), (b.encoded, b.duration_secs));
+        assert_eq!(a.duration_secs, Some(16));
+
+        // What the acoustic models listen to.
+        let [a, b] =
+            both.map(|path| crate::analysis::decode_mono(path, 0.0, 16.0, || true).unwrap());
+        assert!(a.1.len() == 16 * 44_100 && a == b);
+
+        // What the tempo is read from. From the top, since a WAV only seeks to a packet's start.
+        let [a, b] = both.map(|path| {
+            let file = rox_library::locator::Locator::Local(path.to_path_buf());
+            crate::engine::decode_window(&file, 0.0, 22_050, 10 * 22_050).unwrap()[..10 * 44_100]
+                .to_vec()
+        });
+        assert!(a == b);
+
+        let [a, b] = both.map(|path| crate::engine::decode_peaks(path, 300).unwrap());
+        assert!(a == b);
     }
 
     #[test]
@@ -805,6 +913,50 @@ mod tests {
         let mut missing = good.clone();
         missing.drain(starts[1] + 10..starts[2] - 10);
         silent(&decode(missing));
+    }
+
+    #[test]
+    fn a_damaged_first_block_costs_only_its_own_frames() {
+        // Each byte is enough for its header to be passed over: the magic, the length, the version
+        // and the frame count. The WAV header the block holds is then the first thing to match.
+        let good = bytes("triangles-16.wv");
+        let whole = decode(good.clone());
+        for at in [0, 7, 9, 23] {
+            let mut damaged = good.clone();
+            damaged[at] ^= 0x55;
+            let (format, _) = open(damaged.clone()).unwrap();
+            assert_eq!(format.format_info().format, FORMAT_ID_WAVPACK, "byte {at}");
+            assert_eq!(format.tracks()[0].num_frames, Some(22_050));
+
+            let got = decode(damaged);
+            assert_eq!(got.len(), whole.len());
+            assert!(got[..4_096 * 2].iter().all(|s| *s == 0), "byte {at}");
+            assert_eq!(got[4_096 * 2..], whole[4_096 * 2..]);
+        }
+
+        // Back to the start is as far back as the file goes.
+        let mut damaged = good;
+        damaged[0] ^= 0x55;
+        let (mut format, mut decoder) = open(damaged).unwrap();
+        for (target, lands) in [(0, 4_096), (5_000, 5_000), (100, 4_096)] {
+            let to = SeekTo::Timestamp {
+                ts: Timestamp::from(target),
+                track_id: 0,
+            };
+            let landed = format.seek(SeekMode::Accurate, to).unwrap().actual_ts;
+            assert_eq!(landed.get(), lands);
+            let (at, samples) = next(&mut format, &mut decoder).unwrap();
+            assert_eq!(at, lands as usize);
+            assert_eq!(samples, whole[at * 2..at * 2 + samples.len()]);
+        }
+    }
+
+    #[test]
+    fn wavpack_inside_matroska_is_refused_by_name() {
+        let error = open_as("mka", bytes("triangles-16.mka")).err();
+        let error = error.expect("its blocks have no headers");
+        assert!(matches!(error, Error::Unsupported(_)));
+        assert!(error.to_string().contains("headers"), "{error}");
     }
 
     #[test]

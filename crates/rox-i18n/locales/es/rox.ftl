@@ -373,7 +373,7 @@ position-bound-streaming = No disponible durante la emisión
 bake-window-title = rox - Incrustar metadatos guardados
 bake-title = Incrustar metadatos guardados
 bake-intro = Escribe los metadatos guardados en los propios archivos, para que otro reproductor también los lea. No se recalcula nada.
-bake-formats = Solo MP3, FLAC y Opus; se omiten los demás formatos y las pistas de CUE
+bake-formats = Solo MP3, FLAC, Opus y WavPack; se omiten los demás formatos y las pistas de CUE
 bake-source-lyrics = Letras
 bake-source-gain = ReplayGain
 bake-source-acoustic = Descripciones acústicas
@@ -1610,7 +1610,7 @@ settings-library-acoustic-partial = { $label } describe { $done } de { $total } 
 settings-library-acoustic-progress = { $running } va por { $done } de { $total }
 settings-library-acoustic-progress-start = { $running }: calculando lo que falta
 settings-library-acoustic-save = Guardar las descripciones
-    .description = Dónde van las descripciones. La base de datos sola deja tus archivos intactos. Las etiquetas también escriben una copia en cada archivo, que sobrevive a una biblioteca reconstruida o a un cambio de máquina, a costa de reescribir el audio. Las etiquetas funcionan en MP3, FLAC y Opus; los demás formatos se quedan con la copia de la base de datos
+    .description = Dónde van las descripciones. La base de datos sola deja tus archivos intactos. Las etiquetas también escriben una copia en cada archivo, que sobrevive a una biblioteca reconstruida o a un cambio de máquina, a costa de reescribir el audio. Las etiquetas funcionan en MP3, FLAC, Opus y WavPack; los demás formatos se quedan con la copia de la base de datos
 settings-library-add-folder = Carpeta...
 settings-library-add-subsonic = Servidor Subsonic...
 settings-library-col-source = Fuente
@@ -3746,7 +3746,7 @@ tag-write-refused-hard-linked = Este archivo tiene más de un nombre en el disco
 settings-library-break-hard-links = Separar enlaces duros al guardar
     .description = Un archivo con más de un nombre en el disco (un enlace duro) se rechaza al guardar en él etiquetas o una valoración. Con esto activado, el guardado sigue adelante: el nombre guardado recibe su propia copia con las etiquetas nuevas, y todos los demás nombres conservan el archivo anterior tal cual
 tag-write-refused-mp4-cover-kind = Los archivos MP4 guardan las portadas sin indicar cuál es cuál, así que rox solo puede poner la portada frontal en ellos. El archivo no se modificó.
-cover-editor-no-slots = rox no puede escribir carátulas en todos los archivos seleccionados, así que no hay nada que poner. Las carátulas van en archivos MP3, FLAC, Opus y M4A.
+cover-editor-no-slots = rox no puede escribir carátulas en todos los archivos seleccionados, así que no hay nada que poner. Las carátulas van en archivos MP3, FLAC, Opus, M4A y WavPack.
 cover-editor-front-only = Los archivos MP4 solo guardan una carátula frontal, así que los demás tipos se ocultan mientras haya uno seleccionado.
 tag-cue-no-home = Una hoja cue no tiene línea para { $field }. Escribirlo en el archivo de audio cambiaría todas las pistas cortadas de él.
 tag-cue-track-number = El número de una pista cue es su línea TRACK en la hoja, y rox no renumera una hoja.
@@ -4207,7 +4207,7 @@ lyrics-preset-quiet = Discreto
 ## Analysis passes
 pass-acoustic-body = { $model } averigua a qué suena cada una, para que la biblioteca pueda encontrar música parecida a lo que está sonando. Todo corre en esta máquina, y se omite lo que ya esté descrito. { $lands }
 pass-acoustic-lands-database = Los resultados van a la base de datos de la biblioteca y tus archivos quedan intactos.
-pass-acoustic-lands-tags = Los resultados van a la base de datos de la biblioteca y, en MP3, FLAC y Opus, también a las etiquetas de cada archivo, así que se conservan si se reconstruye la base de datos. Los demás formatos se quedan solo con la copia de la base de datos.
+pass-acoustic-lands-tags = Los resultados van a la base de datos de la biblioteca y, en MP3, FLAC, Opus y WavPack, también a las etiquetas de cada archivo, así que se conservan si se reconstruye la base de datos. Los demás formatos se quedan solo con la copia de la base de datos.
 pass-acoustic-title = { $count ->
     [one] ¿Analizar 1 pista?
    *[other] ¿Analizar { $count } pistas?

@@ -6,10 +6,8 @@ use std::path::Path;
 use ebur128::{EbuR128, Mode};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo, TrackType};
+use symphonia::core::formats::{SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, Timestamp};
 
 use crate::engine::guard_decode;
@@ -121,18 +119,8 @@ pub fn measure(
 
     let origin = path.display().to_string();
 
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
     let mut format = guard_decode("probe", &origin, || {
-        crate::codecs::probe().probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        crate::codecs::open(crate::codecs::extension(path), mss)
     })?
     .map_err(|e| format!("probe: {e}"))?;
 
@@ -285,18 +273,8 @@ pub fn decode_mono(
 
     let origin = path.display().to_string();
 
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
     let mut format = guard_decode("probe", &origin, || {
-        crate::codecs::probe().probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        crate::codecs::open(crate::codecs::extension(path), mss)
     })?
     .map_err(|e| format!("probe: {e}"))?;
 

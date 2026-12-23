@@ -291,6 +291,11 @@ fn parse_items(body: &[u8], count: u32) -> io::Result<Vec<Item>> {
         });
         rest = next;
     }
+
+    // A count that's too low would drop the items past it on the next save.
+    if !rest.is_empty() {
+        return Err(malformed("item count"));
+    }
     Ok(items)
 }
 

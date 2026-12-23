@@ -58,6 +58,9 @@ rusty-chromaprint = "0.3"
 # Icecast Basic auth and AcoustID's URL-safe fingerprint encoding.
 base64 = "0.22"
 
+[dev-dependencies]
+tempfile = "3"
+
 # The exclusive backend on Linux. cpal already links libasound; this
 # reaches it directly because cpal can't open `hw:` or turn ALSA resampling off.
 [target.'cfg(target_os = "linux")'.dependencies]

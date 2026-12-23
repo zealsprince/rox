@@ -375,7 +375,7 @@ position-bound-streaming = Indisponível durante a transmissão
 bake-window-title = rox - Incorporar metadados salvos
 bake-title = Incorporar metadados salvos
 bake-intro = Escreve os metadados salvos nos próprios arquivos, para que outro player também os leia. Nada é recalculado.
-bake-formats = Só MP3, FLAC e Opus; outros formatos e faixas de CUE são pulados
+bake-formats = Só MP3, FLAC, Opus e WavPack; outros formatos e faixas de CUE são pulados
 bake-source-lyrics = Letras
 bake-source-gain = ReplayGain
 bake-source-acoustic = Descrições acústicas
@@ -1593,7 +1593,7 @@ settings-library-acoustic-partial = { $label } descreve { $done } de { $total } 
 settings-library-acoustic-progress = { $running } está em { $done } de { $total }
 settings-library-acoustic-progress-start = { $running }: descobrindo o que falta
 settings-library-acoustic-save = Salvar descrições
-    .description = Onde ficam as descrições. Só o banco de dados deixa seus arquivos intactos. As tags também gravam uma cópia em cada arquivo, que sobrevive a uma biblioteca reconstruída ou a uma troca de máquina, ao custo de reescrever o áudio. As tags valem para MP3, FLAC e Opus; os outros formatos ficam com a cópia no banco de dados
+    .description = Onde ficam as descrições. Só o banco de dados deixa seus arquivos intactos. As tags também gravam uma cópia em cada arquivo, que sobrevive a uma biblioteca reconstruída ou a uma troca de máquina, ao custo de reescrever o áudio. As tags valem para MP3, FLAC, Opus e WavPack; os outros formatos ficam com a cópia no banco de dados
 settings-library-add-folder = Pasta...
 settings-library-add-subsonic = Servidor Subsonic...
 settings-library-col-source = Fonte
@@ -3695,7 +3695,7 @@ tag-write-refused-hard-linked = Este arquivo tem mais de um nome no disco (um li
 settings-library-break-hard-links = Separar links físicos ao salvar
     .description = Um arquivo com mais de um nome no disco (um link físico) é recusado quando você salva tags ou uma avaliação nele. Com isto ativado, o salvamento continua: o nome salvo ganha sua própria cópia com as novas tags, e todos os outros nomes ficam com o arquivo antigo como estava
 tag-write-refused-mp4-cover-kind = Arquivos MP4 guardam as capas sem dizer qual é qual, então o rox só consegue definir a capa frontal neles. O arquivo não foi alterado.
-cover-editor-no-slots = O rox não consegue gravar capas em todos os arquivos selecionados, então não há nada para definir. Capas vão em arquivos MP3, FLAC, Opus e M4A.
+cover-editor-no-slots = O rox não consegue gravar capas em todos os arquivos selecionados, então não há nada para definir. Capas vão em arquivos MP3, FLAC, Opus, M4A e WavPack.
 cover-editor-front-only = Arquivos MP4 guardam só uma capa frontal, então os outros tipos ficam ocultos enquanto um deles estiver selecionado.
 tag-cue-no-home = Uma folha cue não tem linha para { $field }. Gravá-lo no arquivo de áudio mudaria todas as faixas cortadas dele.
 tag-cue-track-number = O número de uma faixa cue é a sua linha TRACK na folha, e o rox não renumera uma folha.
@@ -4141,7 +4141,7 @@ lyrics-preset-quiet = Discreta
 ## Analysis passes
 pass-acoustic-body = { $model } descobre como cada uma soa, para que a biblioteca consiga achar música parecida com o que está tocando. Tudo roda nesta máquina, e o que já foi descrito é pulado. { $lands }
 pass-acoustic-lands-database = Os resultados vão para o banco de dados da biblioteca e seus arquivos ficam em paz.
-pass-acoustic-lands-tags = Os resultados vão para o banco de dados da biblioteca e, no caso de MP3, FLAC e Opus, também para as tags de cada arquivo, para que sejam mantidos se o banco for reconstruído. Os outros formatos ficam só com a cópia no banco de dados.
+pass-acoustic-lands-tags = Os resultados vão para o banco de dados da biblioteca e, no caso de MP3, FLAC, Opus e WavPack, também para as tags de cada arquivo, para que sejam mantidos se o banco for reconstruído. Os outros formatos ficam só com a cópia no banco de dados.
 pass-acoustic-title = { $count ->
     [one] Analisar 1 faixa?
    *[other] Analisar { $count } faixas?

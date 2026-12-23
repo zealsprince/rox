@@ -256,7 +256,10 @@ fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
 /// lossless.
 fn sidecars(track: &Path) -> Vec<PathBuf> {
     let mut out = lyrics::sidecar_candidates(track);
-    out.push(track.with_extension("wvc"));
+    let ext = track.extension().and_then(|ext| ext.to_str());
+    if ext.is_some_and(|ext| ext.eq_ignore_ascii_case("wv")) {
+        out.push(track.with_extension("wvc"));
+    }
     out
 }
 
@@ -968,7 +971,6 @@ mod tests {
         let from = dir.join("old.flac");
         fs::write(&from, b"audio").unwrap();
         fs::write(dir.join("old.lrc"), b"[00:00.00] la").unwrap();
-        fs::write(dir.join("old.wvc"), b"correction").unwrap();
 
         let to = dir.join("Boards/Geogaddi/04 - Julie.flac");
         move_file(&from, &to, false).unwrap();
@@ -976,12 +978,9 @@ mod tests {
         assert!(!from.exists(), "the source is gone, not copied");
 
         let moved = move_sidecars(&from, &to);
-        for (ext, (old, new)) in ["lrc", "wvc"].into_iter().zip(&moved) {
-            assert_eq!(*old, dir.join(format!("old.{ext}")));
-            assert_eq!(*new, dir.join(format!("Boards/Geogaddi/04 - Julie.{ext}")));
-            assert!(new.exists() && !old.exists());
-        }
-        assert_eq!(moved.len(), 2);
+        let lrc = dir.join("Boards/Geogaddi/04 - Julie.lrc");
+        assert_eq!(moved, vec![(dir.join("old.lrc"), lrc.clone())]);
+        assert!(lrc.exists() && !dir.join("old.lrc").exists());
 
         let cased = dir.join("Boards/Geogaddi/04 - JULIE.flac");
         move_file(&to, &cased, true).unwrap();
@@ -994,6 +993,25 @@ mod tests {
         assert!(left.is_empty(), "the hop file doesn't survive the move");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_correction_file_follows_its_wavpack_track_and_no_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [flac, wv, wvc] = ["song.flac", "song.wv", "song.wvc"].map(|n| tmp.path().join(n));
+        for file in [&flac, &wv, &wvc] {
+            fs::write(file, b"audio").unwrap();
+        }
+
+        assert_eq!(move_sidecars(&flac, &tmp.path().join("new.flac")), vec![]);
+        assert!(wvc.exists());
+
+        let moved = tmp.path().join("new.wvc");
+        assert_eq!(
+            move_sidecars(&wv, &tmp.path().join("new.wv")),
+            vec![(wvc.clone(), moved.clone())]
+        );
+        assert!(moved.exists() && !wvc.exists());
     }
 
     #[test]

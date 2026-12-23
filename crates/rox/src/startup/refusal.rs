@@ -17,7 +17,7 @@ use rox_design::{palette, tokens};
 use rox_panel_api::panel;
 use rox_panel_kit::ui::{SECTION_GAP, dialog_button, icon_button};
 
-use crate::startup::adopt::{Older, Shape, TakeOverFailed};
+use crate::startup::adopt::{KeepFailed, Older, Shape, TakeOverFailed};
 use crate::startup::no_window;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +25,12 @@ pub enum Refusal {
     Older(Older),
     Newer,
     Backup(String),
+
+    /// An earlier rox 2's files couldn't be copied before this one stepped its library.
+    Kept {
+        release: String,
+        reason: String,
+    },
 
     /// The backup is made and rox 2's stamp couldn't be written, so nothing converted.
     Stamp(String),
@@ -48,7 +54,9 @@ impl Refusal {
         match self {
             Refusal::Older(_) => rox_i18n::t!("launch-refused-older-title", version = LAST_V1),
             Refusal::Newer => rox_i18n::t!("launch-refused-newer-title"),
-            Refusal::Backup(_) => rox_i18n::t!("launch-refused-backup-title"),
+            Refusal::Backup(_) | Refusal::Kept { .. } => {
+                rox_i18n::t!("launch-refused-backup-title")
+            }
             Refusal::Stamp(_) => rox_i18n::t!("launch-refused-stamp-title"),
             Refusal::OlderRunning => rox_i18n::t!("launch-refused-running-title"),
         }
@@ -72,6 +80,11 @@ impl Refusal {
                 version = LAST_V1,
                 reason = reason.clone()
             ),
+            Refusal::Kept { release, reason } => rox_i18n::t!(
+                "launch-refused-backup",
+                version = release.clone(),
+                reason = reason.clone()
+            ),
             Refusal::Stamp(reason) => rox_i18n::t!(
                 "launch-refused-stamp",
                 version = LAST_V1,
@@ -93,7 +106,10 @@ impl Refusal {
                 rox_i18n::t!("launch-refused-get-latest"),
                 release::releases_page(),
             )),
-            Refusal::Backup(_) | Refusal::Stamp(_) | Refusal::OlderRunning => None,
+            Refusal::Backup(_)
+            | Refusal::Kept { .. }
+            | Refusal::Stamp(_)
+            | Refusal::OlderRunning => None,
         }
     }
 
@@ -116,6 +132,15 @@ impl From<TakeOverFailed> for Refusal {
         match failed {
             TakeOverFailed::Backup(e) => Refusal::Backup(e.to_string()),
             TakeOverFailed::Stamp(e) => Refusal::Stamp(e.to_string()),
+        }
+    }
+}
+
+impl From<KeepFailed> for Refusal {
+    fn from(failed: KeepFailed) -> Self {
+        Refusal::Kept {
+            release: failed.release,
+            reason: failed.error.to_string(),
         }
     }
 }

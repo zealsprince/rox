@@ -2226,6 +2226,8 @@ settings-sources-stations-url-placeholder = URL du flux
 ## Settings: storage
 settings-storage-artist-images = Images d'artistes
     .description = Portraits, bannières et biographies récupérés pour les vues artiste (artists/) ; ceux qu'on efface sont récupérés à nouveau à la prochaine ouverture d'une vue
+settings-storage-backups = Sauvegardes
+    .description = Copies de tes réglages et de ta bibliothèque que rox fait avant qu'une mise à jour les modifie (backup/), un dossier pour chaque version depuis laquelle il s'est mis à jour. Supprime un dossier quand tu ne comptes plus revenir à cette version
 settings-storage-catalog = Catalogue
     .description = L'index de pistes que construisent les analyses : une ligne par piste avec ses tags, les détails de son fichier et ses plages cue, dans library.db
 settings-storage-cover-thumbnails = Vignettes de pochettes

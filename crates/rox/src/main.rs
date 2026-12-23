@@ -444,6 +444,16 @@ fn main() {
         return;
     };
 
+    // After the claim, so a launch handed to a running rox copies nothing, and before the stamp
+    // and the library's open change what the earlier release left.
+    let kept = match startup::adopt::keep_release(&shape, &folder) {
+        Ok(kept) => kept,
+        Err(failed) => {
+            drop(instance);
+            startup::refusal::show(failed.into(), folder);
+        }
+    };
+
     // The library's open below writes in the folder long before `finish`. A first launch that
     // dies in between would leave a library and no stamp, and that reads as an older rox's.
     startup::adopt::mark(&shape, &folder);
@@ -452,6 +462,12 @@ fn main() {
     // construction. What the job reads from process state is set first: its log lines, the
     // source labels' language, and whether the projection folds case.
     logging::init();
+    if let Some(set) = &kept {
+        log::info!(
+            "data folder: kept the last release's files in {}",
+            set.display()
+        );
+    }
     // Before anything can write settings.json.
     note_first_run();
     let early = Settings::load();

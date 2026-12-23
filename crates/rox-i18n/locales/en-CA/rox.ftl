@@ -2246,6 +2246,8 @@ settings-sources-stations-url-placeholder = Stream URL
 
 settings-storage-artist-images = Artist Images
     .description = Portraits, banners and biographies fetched for the artist views (artists/); cleared ones are fetched again the next time a view opens
+settings-storage-backups = Backups
+    .description = Copies rox makes of your settings and library before an update changes them (backup/), one folder for each release it updated from. Delete a folder once you won't go back to that release
 settings-storage-catalog = Catalog
     .description = The track index scans build: a row a track with its tags, its file details and any cue spans, inside library.db
 settings-storage-cover-thumbnails = Cover Thumbnails

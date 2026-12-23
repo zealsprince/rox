@@ -2141,6 +2141,8 @@ settings-sources-stations-url-placeholder = ストリーム URL
 ## Settings: storage
 settings-storage-artist-images = アーティストの画像
     .description = アーティスト表示のために取得した写真・バナー・略歴 (artists/)。消しても、次にその表示を開いたときにまた取得される
+settings-storage-backups = バックアップ
+    .description = アップデートで設定とライブラリが変わる前に rox が取るコピー (backup/)。アップデート元のバージョンごとにフォルダーが一つ。そのバージョンに戻らないなら、フォルダーを削除してかまいません
 settings-storage-catalog = カタログ
     .description = スキャンが作るトラックの索引。1 行が 1 トラックで、タグ・ファイル情報・CUE の区間が入る。library.db の中
 settings-storage-cover-thumbnails = カバーのサムネイル

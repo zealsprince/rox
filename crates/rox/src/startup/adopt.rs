@@ -143,6 +143,54 @@ pub fn take_over(folder: &Path) -> Result<(), TakeOverFailed> {
     stamp::write(folder).map_err(TakeOverFailed::Stamp)
 }
 
+/// Keeps what an earlier release of rox 2 left, in `backup/<that release>`, before this one steps
+/// its library: that release can't open the library afterwards. Returns the set it made or
+/// found. Runs before `mark`, while the stamp still names the release.
+pub fn keep_release(shape: &Shape, folder: &Path) -> Result<Option<PathBuf>, KeepFailed> {
+    if *shape != Shape::Adopted {
+        return Ok(None);
+    }
+
+    let Some(stamp) = stamp::read(folder) else {
+        return Ok(None);
+    };
+
+    // This release's own stamp over an older library is a launch cut short after its copy.
+    if stamp.written_by == env!("CARGO_PKG_VERSION") {
+        return Ok(None);
+    }
+
+    // At the last 1.x step the library is the one `backup/1.36.5` holds.
+    let library = store::peek::peek(&folder.join(backup::LIBRARY));
+    let behind = matches!(
+        library,
+        Ok(Peek::Version { version, .. })
+            if version > store::LAST_V1_VERSION && version < store::latest_version()
+    );
+    if !behind {
+        return Ok(None);
+    }
+
+    let Some(set) = backup::release_set(&stamp.written_by) else {
+        return Ok(None);
+    };
+
+    match backup::keep_release(folder, &set) {
+        Ok(()) => Ok(Some(set)),
+        Err(error) => Err(KeepFailed {
+            release: stamp.written_by,
+            error,
+        }),
+    }
+}
+
+/// A release's files couldn't be copied, so its library is left as that release reads it.
+#[derive(Debug)]
+pub struct KeepFailed {
+    pub release: String,
+    pub error: std::io::Error,
+}
+
 /// The step of `take_over` that failed. A failed stamp comes after a whole backup.
 #[derive(Debug)]
 pub enum TakeOverFailed {
@@ -806,5 +854,90 @@ mod tests {
             .collect();
         found.sort();
         found
+    }
+
+    /// The stamp rox 2 writes, naming the release that wrote it.
+    fn v2_stamp(dir: &Path, written_by: &str) {
+        let text = format!("{{\n  \"format\": 1,\n  \"written_by\": \"{written_by}\"\n}}");
+        std::fs::write(dir.join(stamp::FILE), text).unwrap();
+    }
+
+    fn one_step_behind() -> i32 {
+        (store::latest_version() - 1) as i32
+    }
+
+    #[test]
+    fn an_earlier_releases_files_are_kept_before_the_library_steps() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        v2_stamp(&dir, "2.1.0");
+        database(&dir, one_step_behind(), 2);
+        let library = std::fs::read(dir.join("library.db")).unwrap();
+
+        let shape = classify(&dir);
+        assert_eq!(shape, Shape::Adopted);
+        assert_eq!(
+            keep_release(&shape, &dir).unwrap(),
+            Some(PathBuf::from("backup/2.1.0"))
+        );
+
+        let kept = dir.join("backup/2.1.0");
+        assert_eq!(std::fs::read(kept.join("library.db")).unwrap(), library);
+        assert!(kept.join("settings.json").is_file());
+        assert!(kept.join("accounts.json").is_file());
+        assert_eq!(stamp::read(&kept).unwrap().written_by, "2.1.0");
+
+        // The launch that follows stamps the folder as this release's, and a launch cut short
+        // there finds the copy made.
+        mark(&shape, &dir);
+        assert_eq!(keep_release(&classify(&dir), &dir).unwrap(), None);
+        assert!(!dir.join("backup/2.1.0 (2)").exists());
+    }
+
+    #[test]
+    fn nothing_is_kept_when_no_earlier_release_stands_to_lose_the_library() {
+        let latest = store::latest_version() as i32;
+        let last_v1 = store::LAST_V1_VERSION as i32;
+
+        for (written_by, version) in [
+            ("2.1.0", latest),
+            ("2.1.0", last_v1),
+            (env!("CARGO_PKG_VERSION"), one_step_behind()),
+            ("../2.1.0", one_step_behind()),
+            ("", one_step_behind()),
+        ] {
+            let (_tmp, dir) = folder();
+            split(&dir);
+            v2_stamp(&dir, written_by);
+            database(&dir, version, 2);
+
+            let shape = classify(&dir);
+            assert_eq!(shape, Shape::Adopted, "{written_by} at {version}");
+            assert_eq!(keep_release(&shape, &dir).unwrap(), None);
+            assert!(!dir.join("backup").exists(), "{written_by} at {version}");
+        }
+
+        let (_tmp, dir) = folder();
+        assert_eq!(keep_release(&Shape::Fresh, &dir).unwrap(), None);
+
+        let (_tmp, dir) = fixture();
+        assert_eq!(keep_release(&Shape::LastV1, &dir).unwrap(), None);
+        assert!(!dir.join("backup").exists());
+    }
+
+    #[test]
+    fn a_copy_that_fails_names_the_release() {
+        let (_tmp, dir) = folder();
+        split(&dir);
+        v2_stamp(&dir, "2.1.0");
+        database(&dir, one_step_behind(), 2);
+        std::fs::write(dir.join("backup"), "in the way").unwrap();
+
+        let failed = keep_release(&classify(&dir), &dir).unwrap_err();
+        assert_eq!(failed.release, "2.1.0");
+        assert_eq!(
+            std::fs::read(dir.join("library.db")).unwrap().len(),
+            PAGE * 2
+        );
     }
 }

@@ -2198,6 +2198,8 @@ settings-sources-stations-url-placeholder = URL dello stream
 ## Settings: storage
 settings-storage-artist-images = Immagini degli artisti
     .description = Ritratti, banner e biografie recuperati per le viste artista (artists/); quelli cancellati vengono recuperati di nuovo alla prossima apertura di una vista
+settings-storage-backups = Backup
+    .description = Copie delle tue impostazioni e della tua libreria che rox fa prima che un aggiornamento le cambi (backup/), una cartella per ogni versione da cui ha aggiornato. Elimina una cartella quando non pensi più di tornare a quella versione
 settings-storage-catalog = Catalogo
     .description = L'indice delle tracce che costruiscono le scansioni: una riga una traccia con i suoi tag, i dettagli del file e gli eventuali intervalli cue, dentro library.db
 settings-storage-cover-thumbnails = Miniature delle copertine

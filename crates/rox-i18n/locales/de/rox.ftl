@@ -2185,6 +2185,8 @@ settings-sources-stations-url-placeholder = Stream-URL
 ## Settings: storage
 settings-storage-artist-images = Interpretenbilder
     .description = Porträts, Banner und Biografien, die für die Interpretenansichten geholt wurden (artists/); geleerte werden beim nächsten Öffnen einer Ansicht neu geholt
+settings-storage-backups = Sicherungen
+    .description = Kopien deiner Einstellungen und deiner Bibliothek, die rox anlegt, bevor ein Update sie ändert (backup/), ein Ordner für jede Version, von der aktualisiert wurde. Lösche einen Ordner, sobald du nicht mehr zu dieser Version zurückwillst
 settings-storage-catalog = Katalog
     .description = Der Titelindex, den Scans aufbauen: eine Zeile je Titel mit seinen Tags, seinen Dateiangaben und etwaigen CUE-Spannen, in library.db
 settings-storage-cover-thumbnails = Cover-Miniaturen

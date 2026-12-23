@@ -2141,6 +2141,8 @@ settings-sources-stations-url-placeholder = 流地址
 ## Settings: storage
 settings-storage-artist-images = 艺术家图片
     .description = 为艺术家视图抓取的肖像、横幅和小传（artists/）；清掉的会在下次打开视图时重新抓
+settings-storage-backups = 备份
+    .description = 更新改动设置和音乐库之前，rox 为它们留的副本（backup/），每个更新前的版本一个文件夹。不打算再回到那个版本时，可以删掉对应的文件夹
 settings-storage-catalog = 目录
     .description = 扫描建起来的曲目索引：一行一首曲目，带它的标签、文件细节和任何 cue 区段，存在 library.db 里
 settings-storage-cover-thumbnails = 封面缩略图

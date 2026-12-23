@@ -19,6 +19,8 @@ pub const SPEED_MAX: f64 = 2.0;
 
 const SPEED_STEP: f64 = 0.05;
 
+const GLIDE_STEPS: u32 = 10;
+
 /// Closer to 1 than this is 1: the passthrough, and nothing to hear.
 const UNITY_SLACK: f64 = 1e-4;
 
@@ -49,9 +51,21 @@ pub fn clamp_speed(speed: f64) -> f64 {
 
 /// The speed a number of steps away. It lands on hundredths, so stepping back to 1 is exactly 1.
 pub fn step_speed(speed: f64, steps: f64) -> f64 {
-    let stepped = speed + steps * SPEED_STEP;
+    clamp_speed(hundredths(speed + steps * SPEED_STEP))
+}
 
-    clamp_speed((stepped * 100.0).round() / 100.0)
+/// The speeds a glide passes through on its way, evenly spaced, the last one `to` itself.
+pub fn glide(from: f64, to: f64) -> Vec<f64> {
+    (1..=GLIDE_STEPS)
+        .map(|step| match step == GLIDE_STEPS {
+            true => to,
+            false => hundredths(from + (to - from) * f64::from(step) / f64::from(GLIDE_STEPS)),
+        })
+        .collect()
+}
+
+fn hundredths(speed: f64) -> f64 {
+    (speed * 100.0).round() / 100.0
 }
 
 /// Whether two speeds read as the same one.
@@ -860,6 +874,33 @@ mod tests {
         assert_eq!(clamp_speed(1.00001), 1.0);
         assert_eq!(clamp_speed(f64::NAN), 1.0);
         assert_eq!(clamp_speed(1.25), 1.25);
+    }
+
+    #[test]
+    fn a_glide_moves_one_way_on_hundredths_and_ends_on_its_target() {
+        assert_eq!(
+            glide(1.0, 1.5),
+            [1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5]
+        );
+
+        for (from, to) in [
+            (SPEED_MIN, SPEED_MAX),
+            (2.0, 0.85),
+            (0.85, 1.0),
+            (1.0, 1.01),
+        ] {
+            let steps = glide(from, to);
+            assert_eq!(steps.last(), Some(&to));
+
+            let mut last = from;
+            for step in steps {
+                assert_eq!(step, hundredths(step), "{from} to {to}");
+                assert!((step - last) * (to - from) >= 0.0, "{from} to {to} turned");
+                last = step;
+            }
+        }
+
+        assert_eq!(glide(1.0, 1.123).last(), Some(&1.123));
     }
 
     #[test]

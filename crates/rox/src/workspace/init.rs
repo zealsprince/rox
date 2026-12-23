@@ -515,7 +515,7 @@ pub fn init(cx: &mut App) {
         with_front_workspace(cx, move |ws, _, cx| {
             ws.state
                 .player
-                .update(cx, |player, cx| player.set_speed(speed, cx));
+                .update(cx, |player, cx| player.glide_speed(speed, cx));
         });
     });
 

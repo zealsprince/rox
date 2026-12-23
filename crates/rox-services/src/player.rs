@@ -877,6 +877,14 @@ pub struct PlayFailed(pub Failure);
 
 impl EventEmitter<PlayFailed> for Player {}
 
+const GLIDE_EVERY: Duration = Duration::from_millis(40);
+
+/// A speed on its way to the one set. Dropping it leaves the speed where it got to.
+struct Glide {
+    at: f32,
+    _steps: Task<()>,
+}
+
 pub type PlayOrder = (Vec<(u64, TrackKey, bool)>, usize);
 
 pub struct Player {
@@ -896,6 +904,8 @@ pub struct Player {
     feed: Arc<AudioFeed>,
     settings: Settings,
     pump: Option<Task<()>>,
+    glide: Option<Glide>,
+    saved_speed: Option<f32>,
     persist_gen: u64,
     meta_conn: Option<rox_library::rusqlite::Connection>,
     restoring: Option<PendingRestore>,
@@ -962,6 +972,8 @@ impl Player {
             feed: Arc::new(AudioFeed::new()),
             settings,
             pump: None,
+            glide: None,
+            saved_speed: None,
             persist_gen: 0,
             meta_conn: None,
             restoring: None,
@@ -2330,6 +2342,8 @@ impl Player {
                 self.follow_rate = (session.negotiated.mode == Mode::Exclusive)
                     .then_some(session.negotiated.sample_rate);
                 self.session = Some(session);
+                // It opened at the speed a glide was heading for.
+                self.glide = None;
                 self.error = None;
                 self.start_pump(cx);
                 if let Some((locator, secs)) = prime {
@@ -3276,15 +3290,73 @@ impl Player {
 
     pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         let speed = pace::clamp_speed(f64::from(speed)) as f32;
+        let gliding = self.glide.take().is_some();
+        if self.settings.speed == speed && !gliding {
+            return;
+        }
+
+        self.send(Cmd::SetSpeed(f64::from(speed)));
+        self.keep_speed(speed, cx);
+    }
+
+    /// As [`Self::set_speed`], reached in small steps. [`Self::speed`] and the saved setting are
+    /// the new speed from the start, so nothing ever reads or keeps one from the middle.
+    pub fn glide_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        let speed = pace::clamp_speed(f64::from(speed)) as f32;
         if self.settings.speed == speed {
             return;
         }
-        self.settings.speed = speed;
 
+        if !self.is_playing() {
+            self.set_speed(speed, cx);
+            return;
+        }
+
+        let from = self.glide.as_ref().map_or(self.speed(), |glide| glide.at);
+        let steps = cx.spawn(async move |this, cx| {
+            for step in pace::glide(f64::from(from), f64::from(speed)) {
+                cx.background_executor().timer(GLIDE_EVERY).await;
+
+                let stepped = this.update(cx, |this, _| {
+                    this.send(Cmd::SetSpeed(step));
+                    if let Some(glide) = this.glide.as_mut() {
+                        glide.at = step as f32;
+                    }
+                });
+                if stepped.is_err() {
+                    return;
+                }
+            }
+
+            this.update(cx, |this, cx| {
+                this.glide = None;
+                cx.notify();
+            })
+            .ok();
+        });
+
+        self.glide = Some(Glide {
+            at: from,
+            _steps: steps,
+        });
+        self.keep_speed(speed, cx);
+    }
+
+    /// Whether the speed is still on its way to [`Self::speed`].
+    pub fn gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// The speed this player last wrote to the settings file.
+    pub fn saved_speed(&self) -> Option<f32> {
+        self.saved_speed
+    }
+
+    fn keep_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.settings.speed = speed;
         if speed != 1.0 {
             self.settings.speed_restore = speed;
         }
-        self.send(Cmd::SetSpeed(f64::from(speed)));
 
         self.persist_playback_soon(cx);
         cx.notify();
@@ -4225,6 +4297,8 @@ impl Player {
                 return;
             };
             if latest == generation {
+                this.update(cx, |this, _| this.saved_speed = Some(speed.0))
+                    .ok();
                 Settings::update(move |s| {
                     s.session.volume = volume;
                     s.session.muted = muted;

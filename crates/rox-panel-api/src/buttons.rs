@@ -1069,6 +1069,11 @@ fn read_speed(live: &Live) -> &'static str {
 }
 
 fn read_speed_at(live: &Live) -> &'static str {
+    // The player's speed is where a glide is heading, and the button lights on arrival.
+    if live.player.gliding() {
+        return "inactive";
+    }
+
     speed_case(live.arg, live.player.speed())
 }
 

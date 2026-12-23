@@ -134,6 +134,8 @@ pub struct Command {
     /// What the command's argument names. None for a command that takes none.
     pub takes: Option<Takes>,
     carry: Option<Carry>,
+    /// Whether a button held on it runs it over and over.
+    repeats: bool,
 }
 
 /// The kind of thing a command's argument names, which decides how an editor picks it.
@@ -208,6 +210,13 @@ impl Command {
         rox_i18n::t!(self.description_key)
     }
 
+    fn repeating(self) -> Self {
+        Command {
+            repeats: true,
+            ..self
+        }
+    }
+
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
         let context = bound_context(chord, self.scope(chord));
         parses(chord).then(|| (self.build)(chord, context.as_deref()))
@@ -260,6 +269,11 @@ pub fn global_commands() -> impl Iterator<Item = &'static Command> {
 
 pub fn dispatches(action: &str) -> bool {
     runnable(action).is_some()
+}
+
+/// Whether a stored action runs over and over while its button is held.
+pub fn repeats(action: &str) -> bool {
+    runnable(action).is_some_and(|(command, _)| command.repeats)
 }
 
 fn narrowed(scope: Option<&'static str>) -> bool {
@@ -317,6 +331,7 @@ macro_rules! command {
             build: |keys, ctx| KeyBinding::new(keys, $action, ctx),
             takes: None,
             carry: None,
+            repeats: false,
         }
     };
 
@@ -747,7 +762,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             SpeedUp,
             "keymap-speed-up.description"
-        ),
+        )
+        .repeating(),
         command!(
             "speed_down",
             "keymap-speed-down",
@@ -756,7 +772,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             SpeedDown,
             "keymap-speed-down.description"
-        ),
+        )
+        .repeating(),
         Command {
             id: SET_SPEED,
             label_key: "keymap-set-speed",
@@ -772,6 +789,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |speed| Box::new(SetSpeed { speed }),
                 bind: |keys, ctx, speed| KeyBinding::new(keys, SetSpeed { speed }, ctx),
             }),
+            repeats: false,
         },
         command!(
             "toggle_keep_pitch",
@@ -1551,6 +1569,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(SwitchLayout { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, SwitchLayout { name }, ctx),
             }),
+            repeats: false,
         },
         command!(
             "view_back",
@@ -1612,6 +1631,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(ShowView { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, ShowView { name }, ctx),
             }),
+            repeats: false,
         },
         Command {
             id: "run_plugin_action",
@@ -1628,6 +1648,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(RunPluginAction { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, RunPluginAction { name }, ctx),
             }),
+            repeats: false,
         },
         command!(
             "stamp_line",
@@ -1838,6 +1859,15 @@ static SPEED_PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         .collect()
 });
 
+/// The id of the preset that plays at a speed.
+pub fn speed_preset(speed: f32) -> Option<&'static str> {
+    SPEED_PRESETS
+        .iter()
+        .zip(SPEEDS)
+        .find(|(_, preset)| *preset == speed)
+        .map(|(command, _)| command.id)
+}
+
 /// The commands the Keymap page can bind. One that takes an argument is left out, except for
 /// the arguments known ahead of time.
 pub fn bindable() -> impl Iterator<Item = &'static Command> {
@@ -1992,6 +2022,11 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
             shortcuts.insert(command.id, display(chord));
         }
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
+    }
+    for preset in SPEED_PRESETS.iter() {
+        if let Some(chord) = chords(preset, overrides).first() {
+            shortcuts.insert(preset.id, display(chord));
+        }
     }
     bindings.extend(carried_bindings(overrides));
     *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shortcuts;
@@ -2707,6 +2742,36 @@ mod tests {
             clash(step, "ctrl-alt-c", &overrides),
             Some(action_label(preset.id))
         );
+    }
+
+    #[test]
+    fn only_the_speed_steps_repeat_while_held() {
+        for command in COMMANDS.iter() {
+            let steps = ["speed_up", "speed_down"].contains(&command.id);
+            assert_eq!(command.repeats, steps, "{}", command.id);
+        }
+
+        assert!(repeats("speed_up"));
+        assert!(!repeats("speed_up:x"), "an action that can't run");
+        assert!(!repeats("set_speed:1.5"));
+        assert!(!repeats(""));
+    }
+
+    #[gpui::test]
+    fn a_preset_speed_shows_its_key(cx: &mut TestAppContext) {
+        for speed in SPEEDS {
+            assert!(speed_preset(speed).is_some(), "{speed} has no preset");
+        }
+        assert_eq!(speed_preset(0.75), Some("set_speed:0.75"));
+        assert_eq!(speed_preset(1.1), None);
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert("set_speed:0.75".to_string(), vec!["ctrl-alt-c".to_string()]);
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&overrides, cx);
+        });
+        assert_eq!(shortcut("set_speed:0.75"), Some(display("ctrl-alt-c")));
     }
 
     #[test]

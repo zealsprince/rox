@@ -46,6 +46,7 @@ use crate::canvas::text::{self, Values};
 use crate::canvas::texture::{self, TextureView};
 use crate::canvas::{self, Body, Placing};
 use crate::enable_card::EnableCard;
+use crate::hold::Hold;
 use crate::objects;
 use crate::panels::controls;
 use crate::panels::navigation::steer::{self, ViewsChanged};
@@ -616,6 +617,8 @@ pub struct CanvasPanel {
     menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
     text_values: Option<Rc<Values>>,
     pressed: Option<String>,
+    /// The pressed item's command, while it repeats.
+    held: Option<Hold>,
     pointing: Rc<Cell<bool>>,
     hovered: Option<String>,
     looks: canvas::looks::Looks,
@@ -774,6 +777,7 @@ impl CanvasPanel {
             menu: None,
             text_values: None,
             pressed: None,
+            held: None,
             pointing: Rc::default(),
             hovered: None,
             looks: canvas::looks::Looks::default(),
@@ -3697,6 +3701,7 @@ impl Render for CanvasPanel {
             self.design = design;
             self.pointing.set(false);
             self.pressed = None;
+            self.held = None;
             self.looks.clear(Instant::now());
             if let Some(id) = self.hovered.take() {
                 self.targets.point(&id, Pointer::Leave);

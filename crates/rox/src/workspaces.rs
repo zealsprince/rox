@@ -2088,6 +2088,9 @@ impl Playback {
             Playback::CrossfadeAlbums => moved(player, cx, Player::crossfade_albums, |p, cx| {
                 p.set_crossfade_albums(edited.crossfade_albums, cx)
             }),
+            // The file is read well after a save, when a held step or a glide has moved past it.
+            Playback::Speed if player.saved_speed() == Some(edited.speed) => false,
+
             Playback::Speed => moved(player, cx, Player::speed, |p, cx| {
                 p.set_speed(edited.speed, cx)
             }),

@@ -699,6 +699,9 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::TogglePostShader => "toggle_post_shader",
         MenuAction::Sleep(SleepPick::Off) => "sleep_off",
         MenuAction::ToggleKeepPitch => "toggle_keep_pitch",
+        MenuAction::Speed(percent) => {
+            return crate::keymap::speed_preset(f32::from(percent) / 100.);
+        }
         MenuAction::ReportIssue => "report_issue",
         MenuAction::OpenChat => "open_chat",
         MenuAction::OpenDiscord => "open_discord",

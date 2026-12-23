@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, div, prelude::*,
-    px, svg,
+    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString, Stateful,
+    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -29,6 +29,7 @@ use rox_panel_kit::{
 use rox_panels::transport::{SPEEDS, speed_label};
 use rox_services::catalog::LibraryEvent;
 
+use crate::hold::Hold;
 use crate::keymap::{self, Group};
 use crate::panels::navigation::steer;
 use rox_panel_kit::PlaceholderKey as _;
@@ -242,6 +243,8 @@ fn needs_position(action: &str) -> bool {
 const STOCK_ICONS: &[(&str, &str)] = &[
     ("jump_to_playing", icons::LOCATE),
     ("run_plugin_action", icons::PLUG),
+    ("speed_down", icons::ARROW_DOWN),
+    ("speed_up", icons::ARROW_UP),
 ];
 
 fn stock_icon(action: &str) -> Option<&'static str> {
@@ -480,10 +483,12 @@ pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
     }
 }
 
+/// `held` is the button's id where it repeats under a hold, which needs its [`hold_watch`].
 fn press(
+    held: Option<u64>,
     action: String,
 ) -> impl Fn(&mut ControlsPanel, &mut Window, &mut Context<ControlsPanel>) + 'static {
-    move |_, window, cx| {
+    move |this, window, cx| {
         if action.is_empty() {
             // Deferred: `open` reads this entity back while it's still leased here.
             let panel = cx.entity();
@@ -492,7 +497,53 @@ fn press(
         }
 
         keymap::dispatch(&action, window, cx);
+        this.held = held.zip(Hold::start(&action, cx.entity_id(), window, cx));
     }
+}
+
+/// Lies over a button that repeats and ends its hold on the release, wherever that lands, or
+/// once the pointer is off it.
+fn hold_watch(id: u64, panel: WeakEntity<ControlsPanel>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            panel
+                .update(cx, |this, _| {
+                    if let Some((held, hold)) = &this.held
+                        && *held == id
+                    {
+                        hold.drawn();
+                    }
+                })
+                .ok();
+
+            let end = move |cx: &mut App| {
+                panel
+                    .update(cx, |this, _| {
+                        this.held.take_if(|(held, _)| *held == id);
+                    })
+                    .ok();
+            };
+
+            let moved = end.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                if !bounds.contains(&event.position) {
+                    moved(cx);
+                }
+            });
+
+            let exited = end.clone();
+            window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| exited(cx));
+
+            window.on_mouse_event(move |event: &MouseUpEvent, _, _, cx| {
+                if event.button == MouseButton::Left {
+                    end(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// `.id()` not `.track_focus()`, so a press doesn't pull focus out of a search box.
@@ -561,6 +612,8 @@ pub struct ControlsPanel {
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
     marks: MarkCache,
+    /// The button held down, by its id, while its command repeats.
+    held: Option<(u64, Hold)>,
     /// The window the panel draws in, for its editor, which draws in a window of its own.
     window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
@@ -600,6 +653,7 @@ impl ControlsPanel {
             tips: HashMap::new(),
             open: HashSet::new(),
             marks: MarkCache::default(),
+            held: None,
             window: None,
             _player_changed,
             _scrobbler_changed,
@@ -673,7 +727,7 @@ impl ControlsPanel {
                 "custom-button-empty".into(),
                 &blank,
                 false,
-                press(String::new()),
+                press(None, String::new()),
                 cx,
             ));
         }
@@ -685,7 +739,12 @@ impl ControlsPanel {
                     let resolved = look(def, cases[index]);
                     let id = SharedString::from(format!("custom-button-{}", def.id));
                     let locked = unbound && needs_position(&def.action);
-                    button_element(id, &resolved, locked, press(def.action.clone()), cx)
+                    let on_click = press(Some(def.id), def.action.clone());
+                    button_element(id, &resolved, locked, on_click, cx)
+                        .when(keymap::repeats(&def.action), |d| {
+                            d.relative()
+                                .child(hold_watch(def.id, cx.entity().downgrade()))
+                        })
                         .into_any_element()
                 }
 
@@ -1214,7 +1273,7 @@ impl ControlsPanel {
                         id,
                         &resolved,
                         false,
-                        press(def.action.clone()),
+                        press(None, def.action.clone()),
                         cx,
                     ))
                     .child(
@@ -1427,6 +1486,7 @@ impl Panel for ControlsPanel {
 
     fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.tab_panel = None;
+        self.held = None;
     }
 
     fn dropdown_menu(

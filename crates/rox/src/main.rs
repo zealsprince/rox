@@ -26,6 +26,7 @@ mod eq_presets;
 mod eq_window;
 mod goto_dialog;
 mod health_window;
+mod hold;
 mod icons_window;
 mod integrations;
 mod keymap;

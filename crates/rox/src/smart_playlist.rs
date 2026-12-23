@@ -135,7 +135,8 @@ fn code_block(raw: &str) -> String {
     format!("{fence}\n{raw}\n{fence}")
 }
 
-pub fn open(state: AppState, id: Option<i64>, cx: &mut App) {
+/// `folder` is where a new playlist goes, the top level when it's none.
+pub fn open(state: AppState, id: Option<i64>, folder: Option<i64>, cx: &mut App) {
     let verb = if id.is_some() {
         "smart-playlist-edit-title"
     } else {
@@ -153,13 +154,14 @@ pub fn open(state: AppState, id: Option<i64>, cx: &mut App) {
         title,
         bounds,
         Some(settings_ui::MIN_SIZE),
-        move |window, cx| cx.new(|cx| SmartPlaylistWindow::new(state, id, window, cx)),
+        move |window, cx| cx.new(|cx| SmartPlaylistWindow::new(state, id, folder, window, cx)),
     );
 }
 
 struct SmartPlaylistWindow {
     state: AppState,
     id: Option<i64>,
+    folder: Option<i64>,
     name: Entity<InputState>,
     query: Entity<SearchBox>,
     limit: Entity<InputState>,
@@ -183,7 +185,13 @@ struct SmartPlaylistWindow {
 }
 
 impl SmartPlaylistWindow {
-    fn new(state: AppState, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        state: AppState,
+        id: Option<i64>,
+        folder: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let stored = id.map_or(Stored::Absent, |id| {
             state.library.read(cx).playlist_stored(id)
         });
@@ -255,6 +263,7 @@ impl SmartPlaylistWindow {
         let mut this = SmartPlaylistWindow {
             state,
             id,
+            folder,
             name,
             query,
             limit,
@@ -321,7 +330,7 @@ impl SmartPlaylistWindow {
                 library.set_playlist_definition(id, &def, cx);
             }
             Commit::Create => {
-                library.create_smart_playlist(&name, &def, cx);
+                library.create_smart_playlist(&name, &def, self.folder, cx);
             }
         });
         window.remove_window();

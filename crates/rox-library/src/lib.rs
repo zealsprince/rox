@@ -33,6 +33,7 @@ pub mod open_files;
 pub mod order;
 pub mod peaks;
 pub mod playlist_file;
+pub mod playlist_folders;
 pub mod playlist_undo;
 pub mod playlists;
 pub mod pls;

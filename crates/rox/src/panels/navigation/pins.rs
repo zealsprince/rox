@@ -22,6 +22,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_dock::PanelView;
 use rox_library::order::Cut;
+use rox_library::playlists::PlaylistKind;
 use rox_panel_api::panel::AppState;
 use rox_services::catalog::{Library, LibraryEvent};
 use rox_services::thumbs::Thumb;
@@ -192,6 +193,8 @@ pub struct PlaylistRow {
     pub name: String,
     pub tracks: usize,
     pub art: Option<PathBuf>,
+    /// A smart playlist whose rules read plays or when a track was last played.
+    pub reads_listens: bool,
 }
 
 /// Each pin with what `find` says of it, its name and cover, or marked missing. None is
@@ -229,11 +232,16 @@ pub fn playlist_rows(library: &Library) -> Vec<PlaylistRow> {
         .into_iter()
         .map(|playlist| {
             let ids = library.playlist_ids(playlist.id);
+            let reads_listens = playlist.kind == PlaylistKind::Smart
+                && library
+                    .playlist_definition(playlist.id)
+                    .is_some_and(|def| def.reads_listens());
             PlaylistRow {
                 id: playlist.id,
                 name: playlist.name,
                 tracks: ids.len(),
                 art: ids.first().and_then(|&id| cover_of(library, id)),
+                reads_listens,
             }
         })
         .collect()
@@ -325,12 +333,20 @@ pub struct Shelf {
 impl Shelf {
     /// Drops what `event` could have changed. True when it dropped anything.
     pub fn on_library(&mut self, event: &LibraryEvent) -> bool {
-        if !matches!(
-            event,
-            LibraryEvent::PlaylistsChanged | LibraryEvent::Opened | LibraryEvent::Updated
-        ) {
+        let stale = match event {
+            LibraryEvent::PlaylistsChanged | LibraryEvent::Opened | LibraryEvent::Updated => true,
+
+            LibraryEvent::Played | LibraryEvent::PlaysReloaded => self
+                .playlists
+                .as_ref()
+                .is_some_and(|rows| rows.iter().any(|row| row.reads_listens)),
+
+            _ => false,
+        };
+        if !stale {
             return false;
         }
+
         let held = self.playlists.is_some() || self.pins.is_some();
         self.playlists = None;
         self.pins = None;
@@ -911,5 +927,37 @@ mod tests {
         library.update(cx, |library, cx| library.delete_playlist(id, cx));
         cx.run_until_parked();
         assert_eq!(names(cx), before, "a deleted playlist leaves the block");
+    }
+
+    #[gpui::test]
+    fn a_play_makes_the_block_stale_only_with_a_playlist_that_reads_plays(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+        let library = cx.new(|cx| Library::at(db.clone(), Settings::default(), cx));
+        cx.run_until_parked();
+
+        let add = |name: &str, query: &str, cx: &mut TestAppContext| {
+            let def = rox_library::playlists::SmartDef {
+                query: query.to_string(),
+                ..Default::default()
+            };
+            library.update(cx, |library, cx| {
+                library.create_smart_playlist(name, &def, None, cx)
+            });
+        };
+        let stale = |cx: &mut TestAppContext| {
+            library.read_with(cx, |library, _| {
+                let mut shelf = Shelf::default();
+                shelf.playlists(library);
+                shelf.on_library(&LibraryEvent::Played)
+            })
+        };
+
+        add("Loud", "genre:metal", cx);
+        assert!(!stale(cx));
+
+        add("Unplayed", "plays:0", cx);
+        assert!(stale(cx));
     }
 }

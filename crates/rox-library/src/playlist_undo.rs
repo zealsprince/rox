@@ -1,5 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
+use crate::playlist_folders::{self, Deleted, Item};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberRow {
     pub id: i64,
@@ -26,16 +28,31 @@ pub enum Change {
     Delete(Vec<i64>),
     Place(Vec<Placement>),
     Rename { playlist_id: i64, name: String },
+    File { item: Item, folder: Option<i64> },
+    RenameFolder { id: i64, name: String },
+    DeleteFolder(i64),
+    RestoreFolder(Deleted),
 }
 
 impl Change {
+    /// The playlists the change edits. Filing one isn't an edit: it would stamp the playlist
+    /// and send it to its service.
     fn playlists(&self) -> Vec<i64> {
         match self {
             Change::Insert(rows) => rows.iter().map(|row| row.playlist_id).collect(),
             Change::Delete(_) => Vec::new(),
             Change::Place(places) => places.iter().map(|place| place.playlist_id).collect(),
             Change::Rename { playlist_id, .. } => vec![*playlist_id],
+
+            Change::File { .. }
+            | Change::RenameFolder { .. }
+            | Change::DeleteFolder(_)
+            | Change::RestoreFolder(_) => Vec::new(),
         }
+    }
+
+    fn files(&self, playlist_id: i64) -> bool {
+        matches!(self, Change::File { item, .. } if *item == Item::Playlist(playlist_id))
     }
 }
 
@@ -64,6 +81,12 @@ impl Step {
             .any(|change| change.playlists().contains(&playlist_id))
     }
 
+    /// Whether the step edits the playlist or moves it to a folder. Restoring a folder that
+    /// held it doesn't count: that goes ahead without the playlist once it's deleted.
+    pub fn names(&self, playlist_id: i64) -> bool {
+        self.touches(playlist_id) || self.changes.iter().any(|change| change.files(playlist_id))
+    }
+
     /// The playlists the step renames and those whose members it changes, as they stand. A
     /// deleted member is found in the playlist it's still in.
     pub fn touched(&self, conn: &Connection) -> rusqlite::Result<(Vec<i64>, Vec<i64>)> {
@@ -85,6 +108,11 @@ impl Step {
                 }
 
                 Change::Insert(_) => membered.extend(change.playlists()),
+
+                Change::File { .. }
+                | Change::RenameFolder { .. }
+                | Change::DeleteFolder(_)
+                | Change::RestoreFolder(_) => {}
             }
         }
 
@@ -270,6 +298,44 @@ fn apply_change(tx: &Transaction, change: &Change) -> rusqlite::Result<Option<Ch
                 playlist_id: *playlist_id,
                 name: was,
             }))
+        }
+
+        Change::File { item, folder } => {
+            let there = match item {
+                Item::Playlist(id) => self::name(tx, *id)?.is_some(),
+                Item::Folder(id) => playlist_folders::load(tx)?.get(*id).is_some(),
+            };
+            let was = playlist_folders::load(tx)?.place(*item);
+            if !there || !playlist_folders::file_in(tx, *item, *folder)? {
+                return Ok(None);
+            }
+
+            Ok(Some(Change::File {
+                item: *item,
+                folder: was,
+            }))
+        }
+
+        Change::RenameFolder { id, name } => {
+            let folders = playlist_folders::load(tx)?;
+            let Some(was) = folders.get(*id) else {
+                return Ok(None);
+            };
+
+            playlist_folders::rename(tx, *id, name)?;
+            Ok(Some(Change::RenameFolder {
+                id: *id,
+                name: was.name.clone(),
+            }))
+        }
+
+        Change::DeleteFolder(id) => {
+            Ok(playlist_folders::delete_in(tx, *id)?.map(Change::RestoreFolder))
+        }
+
+        Change::RestoreFolder(deleted) => {
+            Ok(playlist_folders::restore_in(tx, deleted)?
+                .then_some(Change::DeleteFolder(deleted.id)))
         }
     }
 }
@@ -464,6 +530,195 @@ mod tests {
         .unwrap();
         let undo = Step::new(vec![Change::Insert(gone)]);
         assert_eq!(apply(&mut conn, &undo, 1).unwrap(), None);
+    }
+
+    /// Every folder by path and every playlist's place, as text.
+    fn filed(conn: &Connection) -> Vec<String> {
+        let folders = playlist_folders::load(conn).unwrap();
+        let mut lines: Vec<String> = folders
+            .walk()
+            .into_iter()
+            .map(|(folder, _)| format!("{}: {}", folder.id, folders.path(folder.id)))
+            .collect();
+        for list in playlists::list(conn).unwrap() {
+            lines.push(folders.playlist_path(list.id, &list.name));
+        }
+        lines
+    }
+
+    fn updated(conn: &Connection, id: i64) -> i64 {
+        conn.query_row("SELECT updated FROM playlists WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_folder_delete_and_a_move_round_trip_without_stamping_a_playlist() {
+        let (mut conn, _) = seed();
+        let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+        let calm = playlist_folders::create(&conn, "Calm", Some(mood), 1).unwrap();
+        playlist_folders::create(&conn, "Late", Some(calm), 1).unwrap();
+        let rain = playlists::create(&conn, "Rain", 5).unwrap();
+        let glad = playlists::create(&conn, "Glad", 4).unwrap();
+        let item = Item::Playlist(rain);
+        playlist_folders::file(&mut conn, item, Some(calm)).unwrap();
+        playlist_folders::file(&mut conn, Item::Playlist(glad), Some(mood)).unwrap();
+        let start = filed(&conn);
+
+        playlist_folders::file(&mut conn, item, None).unwrap();
+        let moved = Step::new(vec![Change::File {
+            item,
+            folder: Some(calm),
+        }]);
+        let redo = apply(&mut conn, &moved, 90).unwrap().expect("applies");
+        assert_eq!(filed(&conn), start);
+        apply(&mut conn, &redo, 90).unwrap().expect("redoes");
+        apply(&mut conn, &moved, 90).unwrap().expect("undoes again");
+
+        let deleted = playlist_folders::delete(&mut conn, calm).unwrap().unwrap();
+        let gone = filed(&conn);
+        assert_ne!(gone, start);
+        let undo = Step::new(vec![Change::RestoreFolder(deleted)]);
+        let redo = apply(&mut conn, &undo, 90).unwrap().expect("applies");
+        assert_eq!(filed(&conn), start, "the same folder, holding the same");
+        apply(&mut conn, &redo, 90).unwrap().expect("redoes");
+        assert_eq!(filed(&conn), gone);
+
+        assert_eq!((updated(&conn, rain), updated(&conn, glad)), (5, 4));
+        assert_eq!(undo.touched(&conn).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_folder_rename_round_trips() {
+        let (mut conn, _) = seed();
+        let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+        let undo = Step::new(vec![Change::RenameFolder {
+            id: mood,
+            name: "Before".into(),
+        }]);
+
+        let redo = apply(&mut conn, &undo, 1).unwrap().expect("applies");
+        assert_eq!(playlist_folders::load(&conn).unwrap().path(mood), "Before");
+        apply(&mut conn, &redo, 1).unwrap().expect("redoes");
+        assert_eq!(playlist_folders::load(&conn).unwrap().path(mood), "Mood");
+    }
+
+    #[test]
+    fn a_folder_step_naming_something_deleted_is_refused_whole() {
+        let (mut conn, _) = seed();
+        let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+        let calm = playlist_folders::create(&conn, "Calm", None, 1).unwrap();
+        let rain = playlists::create(&conn, "Rain", 1).unwrap();
+        let kept = playlists::create(&conn, "Kept", 1).unwrap();
+        for id in [rain, kept] {
+            playlist_folders::file(&mut conn, Item::Playlist(id), Some(calm)).unwrap();
+        }
+        playlist_folders::delete(&mut conn, calm).unwrap();
+        playlists::delete(&mut conn, rain).unwrap();
+        let there = Deleted {
+            id: mood,
+            name: "Mood".into(),
+            parent: None,
+            created: 1,
+            folders: Vec::new(),
+            playlists: vec![kept],
+        };
+        let before = filed(&conn);
+
+        let file = |item, folder| Change::File { item, folder };
+        let steps = [
+            file(Item::Playlist(rain), None),
+            file(Item::Playlist(kept), Some(calm)),
+            file(Item::Folder(calm), Some(mood)),
+            file(Item::Folder(mood), Some(mood)),
+            Change::RenameFolder {
+                id: calm,
+                name: "Quiet".into(),
+            },
+            Change::DeleteFolder(calm),
+            Change::RestoreFolder(there),
+        ];
+        for change in steps {
+            let step = Step::new(vec![change]);
+            assert_eq!(apply(&mut conn, &step, 1).unwrap(), None, "{step:?}");
+            assert_eq!(filed(&conn), before, "{step:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_comes_back_with_whatever_it_held_that_still_exists() {
+        let (mut conn, _) = seed();
+        let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+        let calm = playlist_folders::create(&conn, "Calm", Some(mood), 1).unwrap();
+        let late = playlist_folders::create(&conn, "Late", Some(calm), 1).unwrap();
+        let lost = playlist_folders::create(&conn, "Lost", Some(calm), 1).unwrap();
+        let rain = playlists::create(&conn, "Rain", 1).unwrap();
+        let kept = playlists::create(&conn, "Kept", 1).unwrap();
+        for id in [rain, kept] {
+            playlist_folders::file(&mut conn, Item::Playlist(id), Some(calm)).unwrap();
+        }
+
+        let held = playlist_folders::delete(&mut conn, calm).unwrap().unwrap();
+        playlists::delete(&mut conn, rain).unwrap();
+        playlist_folders::delete(&mut conn, lost).unwrap();
+        let gone = filed(&conn);
+
+        let undo = Step::new(vec![Change::RestoreFolder(held)]);
+        let redo = apply(&mut conn, &undo, 1).unwrap().expect("applies");
+        let back = [
+            format!("{mood}: Mood"),
+            format!("{calm}: Mood / Calm"),
+            format!("{late}: Mood / Calm / Late"),
+            "Mood / Calm / Kept".to_string(),
+        ];
+        assert_eq!(filed(&conn), back);
+
+        let again = apply(&mut conn, &redo, 1).unwrap().expect("redoes");
+        assert_eq!(filed(&conn), gone);
+        apply(&mut conn, &again, 1).unwrap().expect("undoes again");
+        assert_eq!(filed(&conn), back);
+    }
+
+    #[test]
+    fn a_folder_whose_own_folder_is_gone_comes_back_at_the_top_level() {
+        let (mut conn, _) = seed();
+        let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+        let calm = playlist_folders::create(&conn, "Calm", Some(mood), 1).unwrap();
+        let kept = playlists::create(&conn, "Kept", 1).unwrap();
+        playlist_folders::file(&mut conn, Item::Playlist(kept), Some(calm)).unwrap();
+
+        let held = playlist_folders::delete(&mut conn, calm).unwrap().unwrap();
+        playlist_folders::delete(&mut conn, mood).unwrap();
+        let gone = filed(&conn);
+
+        let undo = Step::new(vec![Change::RestoreFolder(held)]);
+        let redo = apply(&mut conn, &undo, 1).unwrap().expect("applies");
+        assert_eq!(
+            filed(&conn),
+            [format!("{calm}: Calm"), "Calm / Kept".into()]
+        );
+        apply(&mut conn, &redo, 1).unwrap().expect("redoes");
+        assert_eq!(filed(&conn), gone);
+    }
+
+    #[test]
+    fn a_step_names_the_playlist_it_moves_and_not_the_ones_a_folder_held() {
+        let moved = Step::new(vec![Change::File {
+            item: Item::Playlist(7),
+            folder: None,
+        }]);
+        assert!(moved.names(7) && !moved.touches(7));
+
+        let held = Deleted {
+            id: 1,
+            name: "Mood".into(),
+            parent: None,
+            created: 1,
+            folders: Vec::new(),
+            playlists: vec![7],
+        };
+        assert!(!Step::new(vec![Change::RestoreFolder(held)]).names(7));
     }
 
     #[test]

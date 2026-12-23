@@ -9,6 +9,7 @@ use rox_core::settings::panel_presets::PresetEntry;
 use rox_dock::{PanelState, PanelView, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::lyrics::Subject;
+use rox_library::playlist_folders::Item;
 use rox_services::backdrop::NowPlayingArt;
 use rox_services::catalog::Library;
 use rox_services::lyrics::LyricsTarget;
@@ -62,9 +63,12 @@ pub struct Openers {
     pub convert_available: fn() -> bool,
     pub playlist_create: fn(AppState, Vec<i64>, &mut App),
     pub playlist_rename: fn(AppState, i64, String, &mut App),
+    pub playlist_create_in: fn(AppState, Option<i64>, &mut App),
+    pub playlist_folder_create: fn(AppState, Option<i64>, Option<Item>, &mut App),
+    pub playlist_folder_rename: fn(AppState, i64, String, &mut App),
     pub bookmark_new: fn(AppState, TrackKey, f64, &mut App),
     pub bookmark_edit: fn(AppState, i64, &mut App),
-    pub smart_playlist: fn(AppState, Option<i64>, &mut App),
+    pub smart_playlist: fn(AppState, Option<i64>, Option<i64>, &mut App),
     pub eq_window: fn(&mut App),
     pub stats_window: fn(AppState, &mut App),
     pub health_window: fn(AppState, &mut App),
@@ -197,6 +201,31 @@ pub fn playlist_rename(state: AppState, id: i64, current: String, cx: &mut App) 
     }
 }
 
+/// The new-playlist prompt for an empty playlist in `folder`, or at the top level.
+pub fn playlist_create_in(state: AppState, folder: Option<i64>, cx: &mut App) {
+    if let Some(openers) = openers("the new-playlist prompt") {
+        (openers.playlist_create_in)(state, folder, cx);
+    }
+}
+
+/// The new-folder prompt. The folder goes in `parent`, and `item` moves into it once it's made.
+pub fn playlist_folder_create(
+    state: AppState,
+    parent: Option<i64>,
+    item: Option<Item>,
+    cx: &mut App,
+) {
+    if let Some(openers) = openers("the new playlist folder prompt") {
+        (openers.playlist_folder_create)(state, parent, item, cx);
+    }
+}
+
+pub fn playlist_folder_rename(state: AppState, id: i64, current: String, cx: &mut App) {
+    if let Some(openers) = openers("the playlist folder rename prompt") {
+        (openers.playlist_folder_rename)(state, id, current, cx);
+    }
+}
+
 pub fn bookmark_new(state: AppState, key: TrackKey, secs: f64, cx: &mut App) {
     if let Some(openers) = openers("the new-bookmark prompt") {
         (openers.bookmark_new)(state, key, secs, cx);
@@ -209,9 +238,10 @@ pub fn bookmark_edit(state: AppState, id: i64, cx: &mut App) {
     }
 }
 
-pub fn smart_playlist(state: AppState, id: Option<i64>, cx: &mut App) {
+/// The smart playlist editor, on playlist `id` or on a new one that goes in `folder`.
+pub fn smart_playlist(state: AppState, id: Option<i64>, folder: Option<i64>, cx: &mut App) {
     if let Some(openers) = openers("the smart playlist editor") {
-        (openers.smart_playlist)(state, id, cx);
+        (openers.smart_playlist)(state, id, folder, cx);
     }
 }
 

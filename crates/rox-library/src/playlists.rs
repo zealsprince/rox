@@ -4,7 +4,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::order::Order;
-use crate::projection::{FilterSet, Filterable, Projection, TrackFields};
+use crate::projection::{
+    FilterSet, Filterable, Projection, QueryField, SortKey, TrackFields, parse_query,
+};
 
 /// No foreign key or uniqueness on (playlist, track): dead tracks keep rows, repeats are allowed.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -257,6 +259,20 @@ impl Stored {
 }
 
 impl SmartDef {
+    /// Whether a play can change what the definition matches or the order it runs in.
+    pub fn reads_listens(&self) -> bool {
+        let asks = parse_query(&self.query)
+            .iter()
+            .any(|term| matches!(term.field, Some(QueryField::Plays | QueryField::LastPlayed)));
+        let sorts = self
+            .sort
+            .sorts()
+            .iter()
+            .any(|sort| matches!(sort.key, SortKey::Plays | SortKey::LastPlayed));
+
+        asks || sorts
+    }
+
     pub fn ids(&self, projection: &Projection, order: Arc<Vec<u32>>) -> Vec<i64> {
         self.rows(projection, order)
             .iter()
@@ -1076,6 +1092,21 @@ mod tests {
             ..SmartDef::default()
         };
         assert_eq!(everything.ids(&projection, order).len(), 1);
+    }
+
+    #[test]
+    fn a_definition_knows_when_a_play_can_change_it() {
+        let asking = |query: &str| SmartDef {
+            query: query.into(),
+            ..SmartDef::default()
+        };
+        assert!(asking("lastplayed:>30d").reads_listens());
+        assert!(asking("air -plays:0").reads_listens());
+        assert!(!asking("rating:>=4 plays").reads_listens());
+        assert!(!SmartDef::default().reads_listens());
+
+        assert!(sorted_by(&[(SortKey::Title, false), (SortKey::Plays, true)]).reads_listens());
+        assert!(!sorted_by(&[(SortKey::Rating, true)]).reads_listens());
     }
 
     fn sorted_by(sorts: &[(SortKey, bool)]) -> SmartDef {

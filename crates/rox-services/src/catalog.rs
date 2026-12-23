@@ -15,6 +15,7 @@ use rox_library::listen_time;
 use rox_library::listens;
 use rox_library::locator::Locator;
 use rox_library::order::{Cut, Index, Units};
+use rox_library::playlist_folders::{self, Folders, Item};
 use rox_library::playlist_undo::{self, Change};
 use rox_library::playlists;
 use rox_library::projection::{self, Builder, Patch, Projection, RowView};
@@ -535,6 +536,11 @@ struct PlaylistStep {
 impl PlaylistStep {
     fn touches(&self, playlist_id: i64) -> bool {
         self.step.touches(playlist_id) || self.mirrors.iter().any(|(_, id)| *id == playlist_id)
+    }
+
+    /// Whether the step edits the playlist or moves it to a folder.
+    fn names(&self, playlist_id: i64) -> bool {
+        self.touches(playlist_id) || self.step.names(playlist_id)
     }
 }
 
@@ -2067,6 +2073,13 @@ impl Library {
             .collect()
     }
 
+    pub fn playlist_folders(&self) -> Folders {
+        self.conn
+            .as_ref()
+            .and_then(|conn| playlist_folders::load(conn).ok())
+            .unwrap_or_default()
+    }
+
     pub fn playlist_tracks(&self, id: i64) -> Vec<playlists::PlaylistTrack> {
         self.conn
             .as_ref()
@@ -2347,12 +2360,14 @@ impl Library {
         &mut self,
         name: &str,
         def: &playlists::SmartDef,
+        folder: Option<i64>,
         cx: &mut Context<Self>,
     ) -> Option<i64> {
         let conn = self.conn.as_ref()?;
         match playlists::create_smart(conn, name, def, now_secs()) {
             Ok(id) => {
                 cx.emit(LibraryEvent::PlaylistsChanged);
+                self.file_new_playlist(id, folder, cx);
                 Some(id)
             }
             Err(e) => {
@@ -2447,13 +2462,103 @@ impl Library {
             return;
         }
 
-        self.playlist_undo.retain(|step| !step.touches(id));
+        self.playlist_undo.retain(|step| !step.names(id));
         cx.emit(LibraryEvent::PlaylistsChanged);
 
         if let Some((source, remote, name)) = mirrored {
             let edit = crate::plugin_playlists::Edit::Delete;
             let (library, db_path) = (cx.entity(), self.db_path());
             crate::plugin_playlists::push(library, db_path, &source, id, remote, &name, edit, cx);
+        }
+    }
+
+    pub fn create_playlist_folder(
+        &mut self,
+        name: &str,
+        parent: Option<i64>,
+        cx: &mut Context<Self>,
+    ) -> Option<i64> {
+        let conn = self.conn.as_ref()?;
+        match playlist_folders::create(conn, name, parent, now_secs()) {
+            Ok(id) => {
+                cx.emit(LibraryEvent::PlaylistsChanged);
+                Some(id)
+            }
+
+            Err(e) => {
+                self.write_failed(Failed::FolderCreate { name }, &e, cx);
+                None
+            }
+        }
+    }
+
+    pub fn rename_playlist_folder(&mut self, id: i64, name: &str, cx: &mut Context<Self>) {
+        let folders = self.playlist_folders();
+        let Some(was) = folders.get(id).filter(|was| was.name != name) else {
+            return;
+        };
+
+        let Some(conn) = &self.conn else { return };
+        if let Err(e) = playlist_folders::rename(conn, id, name) {
+            self.write_failed(Failed::FolderRename { name }, &e, cx);
+            return;
+        }
+
+        self.record_playlists(vec![Change::RenameFolder {
+            id,
+            name: was.name.clone(),
+        }]);
+        cx.emit(LibraryEvent::PlaylistsChanged);
+    }
+
+    /// Deletes the folder. What it held moves up one level.
+    pub fn delete_playlist_folder(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(conn) = &mut self.conn else { return };
+        match playlist_folders::delete(conn, id) {
+            Ok(Some(deleted)) => {
+                self.record_playlists(vec![Change::RestoreFolder(deleted)]);
+                cx.emit(LibraryEvent::PlaylistsChanged);
+            }
+
+            Ok(None) => {}
+
+            Err(e) => self.write_failed(Failed::FolderDelete, &e, cx),
+        }
+    }
+
+    /// Moves a playlist or a folder into `folder`, or to the top level. A move that can't be
+    /// made, such as a folder into one under it, changes nothing.
+    pub fn file_playlist_item(&mut self, item: Item, folder: Option<i64>, cx: &mut Context<Self>) {
+        let was = self.playlist_folders().place(item);
+        if was != folder && self.file_item(item, folder, cx) {
+            self.record_playlists(vec![Change::File { item, folder: was }]);
+        }
+    }
+
+    /// Files a playlist that was just made. Making one can't be undone, so its first place isn't
+    /// a step: undoing that would only move the playlist out of the folder it was made in.
+    pub fn file_new_playlist(&mut self, id: i64, folder: Option<i64>, cx: &mut Context<Self>) {
+        if folder.is_some() {
+            self.file_item(Item::Playlist(id), folder, cx);
+        }
+    }
+
+    fn file_item(&mut self, item: Item, folder: Option<i64>, cx: &mut Context<Self>) -> bool {
+        let Some(conn) = &mut self.conn else {
+            return false;
+        };
+        match playlist_folders::file(conn, item, folder) {
+            Ok(true) => {
+                cx.emit(LibraryEvent::PlaylistsChanged);
+                true
+            }
+
+            Ok(false) => false,
+
+            Err(e) => {
+                self.write_failed(Failed::FolderFile, &e, cx);
+                false
+            }
         }
     }
 
@@ -2780,7 +2885,12 @@ impl Library {
                 Change::Insert(rows) => !rows.is_empty(),
                 Change::Delete(ids) => !ids.is_empty(),
                 Change::Place(places) => !places.is_empty(),
-                Change::Rename { .. } => true,
+
+                Change::Rename { .. }
+                | Change::File { .. }
+                | Change::RenameFolder { .. }
+                | Change::DeleteFolder(_)
+                | Change::RestoreFolder(_) => true,
             })
             .collect();
         if changes.is_empty() {
@@ -4025,7 +4135,8 @@ fn tidy_at_launch(
     let ensured = playlists::ensure_favourites(conn, now_secs()).map(|_| ());
     let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
     let unsent = rox_library::source_playlists::fail_unsent(conn).map(|_| ());
-    ensured.and(deduped).and(unsent).and(departed)
+    let swept = playlist_folders::sweep(conn).map(|_| ());
+    ensured.and(deduped).and(unsent).and(swept).and(departed)
 }
 
 /// A library step that failed, as the status line words it.
@@ -4056,6 +4167,10 @@ enum Failed<'a> {
     PlaylistImport { name: &'a str },
     PlaylistUndo,
     PlaylistRedo,
+    FolderCreate { name: &'a str },
+    FolderRename { name: &'a str },
+    FolderDelete,
+    FolderFile,
     StationSave { count: usize },
     StationRemove { count: usize },
 }
@@ -4091,6 +4206,10 @@ impl Failed<'_> {
             Failed::PlaylistImport { .. } => "library-error-playlist-import",
             Failed::PlaylistUndo => "library-error-playlist-undo",
             Failed::PlaylistRedo => "library-error-playlist-redo",
+            Failed::FolderCreate { .. } => "library-error-playlist-folder-create",
+            Failed::FolderRename { .. } => "library-error-playlist-folder-rename",
+            Failed::FolderDelete => "library-error-playlist-folder-delete",
+            Failed::FolderFile => "library-error-playlist-folder-file",
             Failed::StationSave { .. } => "library-error-station-save",
             Failed::StationRemove { .. } => "library-error-station-remove",
         }
@@ -4136,6 +4255,10 @@ impl Failed<'_> {
             Failed::PlaylistImport { name } => format!("importing playlist {name:?}"),
             Failed::PlaylistUndo => "undoing a playlist change".into(),
             Failed::PlaylistRedo => "redoing a playlist change".into(),
+            Failed::FolderCreate { name } => format!("creating playlist folder {name:?}"),
+            Failed::FolderRename { name } => format!("renaming a playlist folder to {name:?}"),
+            Failed::FolderDelete => "deleting a playlist folder".into(),
+            Failed::FolderFile => "moving something into a playlist folder".into(),
             Failed::StationSave { count } => format!("saving {}", counted(*count, "station")),
             Failed::StationRemove { count } => format!("removing {}", counted(*count, "station")),
         }
@@ -4179,7 +4302,9 @@ impl Failed<'_> {
 
             Failed::PlaylistCreate { name }
             | Failed::PlaylistRename { name }
-            | Failed::PlaylistImport { name } => {
+            | Failed::PlaylistImport { name }
+            | Failed::FolderCreate { name }
+            | Failed::FolderRename { name } => {
                 rox_i18n::t!(self.key(), name = name.to_string(), reason = reason)
             }
 
@@ -5669,6 +5794,109 @@ mod tests {
                 "Couldn't add 2 tracks to \"Road Trip\": forced"
             );
             assert_eq!(failed.borrow().len(), 2);
+        }
+
+        #[gpui::test]
+        fn a_new_playlist_lands_in_its_folder_and_a_failed_move_says_so(cx: &mut TestAppContext) {
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, failed) = opened(&db, cx);
+
+            let (mood, smart) = library.update(cx, |library, cx| {
+                let mood = library.create_playlist_folder("Mood", None, cx).unwrap();
+                let def = rox_library::playlists::SmartDef::default();
+                let smart = library.create_smart_playlist("All", &def, Some(mood), cx);
+                (
+                    mood,
+                    rox_library::playlist_folders::Item::Playlist(smart.unwrap()),
+                )
+            });
+            let place = |cx: &mut TestAppContext| {
+                library.read_with(cx, |library, _| library.playlist_folders().place(smart))
+            };
+            assert_eq!(place(cx), Some(mood));
+
+            refuse(
+                &library,
+                "CREATE TEMP TRIGGER refuse BEFORE DELETE ON playlist_places
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+                cx,
+            );
+            library.update(cx, |library, cx| {
+                library.file_playlist_item(smart, None, cx);
+            });
+            assert_eq!(
+                status(&library, cx),
+                "Couldn't move it to the folder: forced"
+            );
+            assert_eq!(failed.borrow().len(), 1);
+            assert_eq!(place(cx), Some(mood));
+        }
+
+        #[gpui::test]
+        fn folder_changes_undo_in_turn_and_skip_a_deleted_playlist(cx: &mut TestAppContext) {
+            use rox_library::playlist_folders::Item;
+
+            rox_i18n::pin_thread_locale("en-CA");
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, _) = opened(&db, cx);
+
+            library.update(cx, |library, cx| {
+                let mood = library.create_playlist_folder("Mood", None, cx).unwrap();
+                let calm = library.create_playlist_folder("Calm", None, cx).unwrap();
+                let rain = library.create_playlist("Rain", cx).unwrap();
+                let glad = library.create_playlist("Glad", cx).unwrap();
+                library.file_new_playlist(rain, Some(calm), cx);
+                assert!(!library.undo_playlists(cx), "a new playlist's place stays");
+
+                let path = |library: &Library| {
+                    let folders = library.playlist_folders();
+                    (
+                        folders.playlist_path(rain, "Rain"),
+                        folders.playlist_path(glad, "Glad"),
+                    )
+                };
+                let is = |rain: &str, glad: &str| (rain.to_string(), glad.to_string());
+
+                // A rename to the same name and a move to the same place aren't steps.
+                library.rename_playlist_folder(calm, "Calm", cx);
+                library.file_playlist_item(Item::Playlist(rain), Some(calm), cx);
+                assert!(!library.undo_playlists(cx));
+
+                library.file_playlist_item(Item::Folder(calm), Some(mood), cx);
+                library.rename_playlist_folder(calm, "Quiet", cx);
+                library.delete_playlist_folder(calm, cx);
+                library.file_playlist_item(Item::Playlist(glad), Some(mood), cx);
+                assert_eq!(path(library), is("Mood / Rain", "Mood / Glad"));
+
+                for now in [
+                    is("Mood / Rain", "Glad"),
+                    is("Mood / Quiet / Rain", "Glad"),
+                    is("Mood / Calm / Rain", "Glad"),
+                    is("Calm / Rain", "Glad"),
+                ] {
+                    assert!(library.undo_playlists(cx));
+                    assert_eq!(path(library), now);
+                }
+                assert!(!library.undo_playlists(cx));
+
+                while library.redo_playlists(cx) {}
+                assert_eq!(path(library), is("Mood / Rain", "Mood / Glad"));
+
+                library.delete_playlist(glad, cx);
+                assert!(library.undo_playlists(cx), "the move of Glad is skipped");
+                assert_eq!(path(library).0, "Mood / Quiet / Rain");
+
+                // Deleting a playlist the folder held leaves the folder's own step in place.
+                library.redo_playlists(cx);
+                library.delete_playlist(rain, cx);
+                assert!(library.playlist_folders().get(calm).is_none());
+                assert!(library.undo_playlists(cx));
+                assert_eq!(library.playlist_folders().path(calm), "Mood / Quiet");
+                assert!(library.playlist_folders().holds_nothing(calm));
+            });
         }
 
         #[gpui::test]

@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Modifiers,
-    MouseButton, MouseDownEvent, PathPromptOptions, Pixels, ScrollStrategy, ScrollWheelEvent,
-    SharedString, Stateful, Subscription, UniformListScrollHandle, WeakEntity, Window, div,
-    prelude::*, px, rems, svg, uniform_list,
+    App, Context, Div, DragMoveEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, ScrollStrategy,
+    ScrollWheelEvent, SharedString, Stateful, Subscription, UniformListScrollHandle, WeakEntity,
+    Window, div, prelude::*, px, rems, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -16,7 +16,9 @@ use gpui_component::{Icon, IconName, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use rox_panel_api::actions::{FocusSearch, PLAYLISTS_UNDO_CONTEXT, Redo, Undo};
+use rox_panel_api::actions::{
+    CutPlaylistItem, FocusSearch, PLAYLISTS_UNDO_CONTEXT, PastePlaylistItem, Redo, Undo,
+};
 use rox_panel_api::pin::Pin;
 
 use crate::assets::icons;
@@ -46,12 +48,17 @@ use crate::track_ui::track_drag::PlayDrag;
 use crate::unknown_play::{self, Lookup, Picker};
 use rox_library::cue::TrackKey;
 use rox_library::playlist_file::Format;
-use rox_library::playlists::{PlaylistKind, PlaylistTrack, Stored};
+use rox_library::playlist_folders::{Folders, Item};
+use rox_library::playlists::{Playlist, PlaylistKind, PlaylistTrack, Stored};
 use rox_library::projection::{FilterSet, Filterable, Term, parse_query};
+use rox_panel_kit::EdgeScroll;
 use rox_panel_kit::config::default_true;
+use rox_services::catalog::MirrorEdit;
 use rox_services::plugin_playlists::Edits;
 
 mod drop;
+mod folders;
+mod keys;
 mod rows;
 mod settings_pages;
 
@@ -148,6 +155,9 @@ pub struct PlaylistsConfig {
     pub expanded: Vec<i64>,
     #[serde(default)]
     pub reversed: Vec<i64>,
+    /// The folded folders, by id. An exported workspace leaves them out, by this key's name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded_folders: Vec<i64>,
     pub headers: Headers,
     pub columns: Vec<String>,
     #[serde(default)]
@@ -218,6 +228,7 @@ impl Default for PlaylistsConfig {
             chrome: PanelChrome::default(),
             expanded: Vec::new(),
             reversed: Vec::new(),
+            folded_folders: Vec::new(),
             headers: Headers::Off,
             columns: track_columns::default_columns(&columns()),
             search: false,
@@ -361,10 +372,27 @@ impl Tally {
     }
 }
 
+/// Where a playlist's rows stand in the folders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+    /// The folder the playlist is in, `None` at the top level.
+    folder: Option<i64>,
+    depth: usize,
+}
+
 #[allow(clippy::large_enum_variant)]
 enum Row {
+    Folder {
+        id: i64,
+        name: String,
+        depth: usize,
+        open: bool,
+        /// The playlists in it and in every folder under it.
+        holds: usize,
+    },
     Head {
         id: i64,
+        place: Place,
         name: String,
         tally: Tally,
         expanded: bool,
@@ -374,8 +402,14 @@ enum Row {
         /// The edits its service takes, for a playlist that mirrors one.
         service: Option<Service>,
     },
-    Album(u32),
-    AlbumMeta(u32),
+    Album {
+        group: u32,
+        place: Place,
+    },
+    AlbumMeta {
+        group: u32,
+        place: Place,
+    },
     Track(TrackRow),
 }
 
@@ -388,6 +422,7 @@ struct Service {
 
 struct TrackRow {
     playlist_id: i64,
+    place: Place,
     member_id: i64,
     track_id: i64,
     smart: bool,
@@ -409,9 +444,10 @@ struct TrackRow {
     source: String,
 }
 
-fn fix(rows: &mut [Row], fixed: bool) {
+fn settle(rows: &mut [Row], place: Place, fixed: bool) {
     for row in rows {
         if let Row::Track(t) = row {
+            t.place = place;
             t.fixed = fixed;
         }
     }
@@ -443,6 +479,7 @@ impl TrackRow {
     ) -> TrackRow {
         TrackRow {
             playlist_id,
+            place: Place::default(),
             member_id: if smart {
                 smart_key(playlist_id, t.track_id)
             } else {
@@ -491,6 +528,23 @@ struct TrackDrag {
     title: SharedString,
 }
 
+/// A playlist or a folder on its way to another folder.
+struct FilingDrag {
+    item: Item,
+    name: SharedString,
+    /// Where it is now.
+    from: Option<i64>,
+    /// The folders it can't go in: itself and every one under it.
+    blocked: Arc<[i64]>,
+}
+
+impl FilingDrag {
+    /// Whether a drop on `folder` would move it.
+    fn goes_to(&self, folder: Option<i64>) -> bool {
+        folder != self.from && folder.is_none_or(|folder| !self.blocked.contains(&folder))
+    }
+}
+
 struct TrackDragPreview {
     title: SharedString,
     extra: usize,
@@ -526,10 +580,15 @@ pub struct PlaylistsPanel {
     applied_query: String,
     applied_filter: FilterSet,
     rows: Vec<Row>,
+    /// The library's folders as of the last build of the rows.
+    folders: Folders,
+    edge_scroll: EdgeScroll,
     albums: Vec<track_columns::AlbumGroup>,
     expanded: HashSet<i64>,
     /// Expanded smart lists' member paths, kept until the library reloads.
     smart_paths: HashMap<i64, String>,
+    /// A listed smart playlist's rules read plays or when a track was last played.
+    reads_listens: bool,
     sources: HashMap<String, SourceMark>,
     favourites: HashSet<i64>,
     playing_key: Option<TrackKey>,
@@ -538,7 +597,9 @@ pub struct PlaylistsPanel {
     drag_gen: u64,
     drag_set: Option<(u64, Arc<[i64]>)>,
     anchor: Option<i64>,
-    cursor: Option<i64>,
+    cursor: Option<keys::Spot>,
+    /// Cut and waiting to be pasted into a folder.
+    cut: Option<Item>,
     menu_row: Option<usize>,
     refusal: Option<SharedString>,
     seeking: bool,
@@ -605,6 +666,10 @@ impl PlaylistsPanel {
                     this.patch_ratings(cx);
                     return;
                 }
+                if matches!(event, LibraryEvent::Played) {
+                    this.on_played(cx);
+                    return;
+                }
                 if matches!(event, LibraryEvent::Updated) {
                     this.smart_paths.clear();
                 }
@@ -653,9 +718,12 @@ impl PlaylistsPanel {
             applied_query: String::new(),
             applied_filter: FilterSet::default(),
             rows: Vec::new(),
+            folders: Folders::default(),
+            edge_scroll: EdgeScroll::default(),
             albums: Vec::new(),
             expanded,
             smart_paths: HashMap::new(),
+            reads_listens: false,
             sources: HashMap::new(),
             favourites: HashSet::new(),
             playing_key: None,
@@ -665,6 +733,7 @@ impl PlaylistsPanel {
             drag_set: None,
             anchor: None,
             cursor: None,
+            cut: None,
             menu_row: None,
             refusal: None,
             seeking: false,
@@ -722,6 +791,7 @@ impl PlaylistsPanel {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_query(cx);
+        let cursor_row = self.cursor_row();
         let terms = parse_query(&self.applied_query);
         let searching = !self.applied_query.is_empty() || !self.applied_filter.is_empty();
         let library = self.state.library.read(cx);
@@ -729,7 +799,49 @@ impl PlaylistsPanel {
         let mut rows = Vec::new();
         let mut albums = Vec::new();
         let mut sources = HashMap::new();
-        for playlist in library.playlists() {
+        let mut reads_listens = false;
+
+        let mut playlists: Vec<Option<Playlist>> =
+            library.playlists().into_iter().map(Some).collect();
+        let listed: HashSet<i64> = playlists.iter().flatten().map(|p| p.id).collect();
+        let folders = library.playlist_folders();
+        // A search looks in every folder, folded or not, and lists the ones it found something in.
+        let folded: &[i64] = match searching {
+            true => &[],
+            false => &self.config.folded_folders,
+        };
+        let outline = folders::outline(&playlists, &folders, folded);
+        let mut unproven: Vec<(usize, Row)> = Vec::new();
+
+        for line in outline {
+            let (at, place) = match line {
+                folders::Line::Folder {
+                    id,
+                    name,
+                    depth,
+                    holds,
+                } => {
+                    let row = Row::Folder {
+                        id,
+                        name,
+                        depth,
+                        open: !folded.contains(&id),
+                        holds,
+                    };
+                    if searching {
+                        unproven.retain(|(above, _)| *above < depth);
+                        unproven.push((depth, row));
+                    } else {
+                        rows.push(row);
+                    }
+                    continue;
+                }
+
+                folders::Line::Playlist { at, place } => (at, place),
+            };
+            let Some(playlist) = playlists[at].take() else {
+                continue;
+            };
             let expanded = self.expanded.contains(&playlist.id);
 
             let show_tracks = expanded || searching;
@@ -738,6 +850,7 @@ impl PlaylistsPanel {
             let stored = smart.then(|| library.playlist_stored(playlist.id));
             let tally = |count| Tally::of(stored.as_ref(), count);
             let def = stored.clone().and_then(Stored::readable);
+            reads_listens |= def.as_ref().is_some_and(|def| def.reads_listens());
             let (count, all) = match (&def, show_tracks) {
                 (Some(def), true) => {
                     let rows = library.smart_tracks(def, &mut self.smart_paths);
@@ -763,6 +876,9 @@ impl PlaylistsPanel {
             if searching && visible.is_empty() {
                 continue;
             }
+
+            unproven.retain(|(above, _)| *above < place.depth);
+            rows.extend(unproven.drain(..).map(|(_, row)| row));
             let service = playlist.source.clone().map(|source| Service {
                 edits: library.mirror_edits(playlist.id).unwrap_or_default(),
                 icon: rox_services::plugins::icon(&source).unwrap_or_else(|| icons::PLUG.into()),
@@ -772,6 +888,7 @@ impl PlaylistsPanel {
             let first_track = rows.len() + 1;
             rows.push(Row::Head {
                 id: playlist.id,
+                place,
                 name: playlist.name,
                 tally: tally(count),
                 expanded: show_tracks,
@@ -805,7 +922,7 @@ impl PlaylistsPanel {
                         smart,
                     )));
                 }
-                fix(&mut rows[first_track..], fixed);
+                settle(&mut rows[first_track..], place, fixed);
                 continue;
             }
 
@@ -824,10 +941,10 @@ impl PlaylistsPanel {
                     .map(|&i| group_track(&all[i]))
                     .collect();
                 albums.push(track_columns::album_group(&group));
-                let g = (albums.len() - 1) as u32;
-                rows.push(Row::Album(g));
+                let group = (albums.len() - 1) as u32;
+                rows.push(Row::Album { group, place });
                 if self.config.headers == Headers::Expanded {
-                    rows.push(Row::AlbumMeta(g));
+                    rows.push(Row::AlbumMeta { group, place });
                 }
                 for &i in &visible[k..m] {
                     rows.push(Row::Track(TrackRow::new(
@@ -841,13 +958,16 @@ impl PlaylistsPanel {
                 }
                 k = m;
             }
-            fix(&mut rows[first_track..], fixed);
+            settle(&mut rows[first_track..], place, fixed);
         }
         self.rows = rows;
         self.drag_gen += 1;
         self.albums = albums;
         self.sources = sources;
+        self.reads_listens = reads_listens;
+        self.folders = folders;
         self.favourites = favourites;
+        self.settle_cursor(cursor_row, &listed);
 
         let live: HashSet<i64> = self
             .rows
@@ -935,6 +1055,37 @@ impl PlaylistsPanel {
                 && let Some(&r) = ratings.get(&t.track_id)
             {
                 t.rating = r;
+            }
+        }
+        cx.notify();
+    }
+
+    /// A play lands on its own time, so a line the panel is showing stays up through it.
+    fn on_played(&mut self, cx: &mut Context<Self>) {
+        if self.reads_listens {
+            let (refusal, seeking) = (self.refusal.take(), self.seeking);
+            self.refresh(cx);
+            self.refusal = refusal;
+            self.seeking = seeking;
+            return;
+        }
+
+        let ids: Vec<i64> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Track(t) => Some(t.track_id),
+                _ => None,
+            })
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+
+        let plays = self.state.library.read(cx).plays_for(&ids);
+        for row in &mut self.rows {
+            if let Row::Track(t) = row {
+                t.plays = plays.get(&t.track_id).copied().unwrap_or(0);
             }
         }
         cx.notify();
@@ -1132,6 +1283,16 @@ impl PlaylistsPanel {
     /// Opens the playlist `id` and scrolls its head to the top, as a click on a closed head
     /// would. False when the panel doesn't list it.
     pub fn open_playlist(&mut self, id: i64, cx: &mut Context<Self>) -> bool {
+        let folder = self
+            .state
+            .library
+            .read(cx)
+            .playlist_folders()
+            .place(Item::Playlist(id));
+        if let Some(folder) = folder {
+            self.unfold_to(folder, cx);
+        }
+
         // Opening adds rows below the head only, so its place holds.
         let Some(row) = self
             .rows
@@ -1306,7 +1467,7 @@ impl PlaylistsPanel {
         .detach();
     }
 
-    fn import(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn import(&self, folder: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
             "playlists: import playlist",
@@ -1341,7 +1502,10 @@ impl PlaylistsPanel {
                 .unwrap_or_default();
             this.update(cx, |this, cx| {
                 this.state.library.update(cx, |library, cx| {
-                    library.import_playlist(&name, &base, &entries, cx);
+                    let made = library.import_playlist(&name, &base, &entries, cx);
+                    if let Some(id) = made {
+                        library.file_new_playlist(id, folder, cx);
+                    }
                 });
             })
             .ok();
@@ -1416,7 +1580,7 @@ impl PlaylistsPanel {
             self.selected = HashSet::from([member]);
             self.anchor = Some(member);
         }
-        self.cursor = Some(member);
+        self.cursor = Some(keys::Spot::Track(member));
         self.drag_gen += 1;
         self.publish_selection(cx);
         cx.notify();
@@ -1435,7 +1599,7 @@ impl PlaylistsPanel {
             return;
         }
         self.anchor = members.first().copied();
-        self.cursor = self.anchor;
+        self.cursor = self.anchor.map(keys::Spot::Track);
         self.selected = members.into_iter().collect();
         self.drag_gen += 1;
         self.publish_selection(cx);
@@ -1478,46 +1642,15 @@ impl PlaylistsPanel {
         });
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        self.touch_resume(cx);
-        let modifiers = &event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-
-        let cursor = self.cursor.and_then(|member| self.index_of(member));
-        let nav = panel::list_nav(&event.keystroke, cursor, self.rows.len(), |ix| {
-            self.member_at(ix).is_some()
-        });
-        if let Some(ix) = nav {
-            let extend = Modifiers {
-                shift: modifiers.shift,
-                ..Modifiers::default()
-            };
-            self.select(ix, extend, cx);
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Top);
-            return;
-        }
-
-        if modifiers.secondary() && key == "a" {
-            self.select_all(cx);
-            return;
-        }
-        if key == "escape" {
-            self.deselect(cx);
-            return;
-        }
-        if key == "delete" || key == "backspace" {
-            let members = self.selected_members();
-            self.remove_members(members, cx);
-        }
-    }
-
     fn deselect(&mut self, cx: &mut Context<Self>) {
+        if self.cursor.take().is_some() {
+            cx.notify();
+        }
         if self.selected.is_empty() {
             return;
         }
         self.selected.clear();
         self.anchor = None;
-        self.cursor = None;
         self.drag_gen += 1;
         let source = cx.entity_id();
         self.state
@@ -1526,22 +1659,48 @@ impl PlaylistsPanel {
         cx.notify();
     }
 
-    fn new_playlist_item(&self, menu: PopupMenu) -> PopupMenu {
+    /// What makes a new playlist or folder, in `folder` or at the top level.
+    fn new_items(&self, menu: PopupMenu, folder: Option<i64>, cx: &mut Context<Self>) -> PopupMenu {
         let state = self.state.clone();
         let smart_state = self.state.clone();
+        let folder_state = self.state.clone();
+        let [plain, smart, nested, import] = [(); 4].map(|_| self.unfolder(folder, cx));
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("playlists-new"))
                 .icon(Icon::default().path(icons::PLUS))
                 .on_click(move |_, _, cx| {
-                    rox_panel_api::openers::playlist_create(state.clone(), Vec::new(), cx);
+                    plain(cx);
+                    rox_panel_api::openers::playlist_create_in(state.clone(), folder, cx);
                 }),
         )
         .item(
             PopupMenuItem::new(rox_i18n::t!("playlists-new-smart"))
                 .icon(Icon::default().path(icons::FUNNEL))
                 .on_click(move |_, _, cx| {
-                    rox_panel_api::openers::smart_playlist(smart_state.clone(), None, cx);
+                    smart(cx);
+                    rox_panel_api::openers::smart_playlist(smart_state.clone(), None, folder, cx);
                 }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("playlists-new-folder"))
+                .icon(Icon::default().path(icons::FOLDER_PLUS))
+                .on_click(move |_, _, cx| {
+                    nested(cx);
+                    rox_panel_api::openers::playlist_folder_create(
+                        folder_state.clone(),
+                        folder,
+                        None,
+                        cx,
+                    );
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("playlists-import"))
+                .icon(Icon::default().path(icons::DOWNLOAD))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    import(cx);
+                    this.import(folder, window, cx);
+                })),
         )
     }
 }
@@ -1690,13 +1849,34 @@ impl Panel for PlaylistsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let menu = self.new_playlist_item(menu);
+        self.panel_menu(menu, None, window, cx)
+    }
 
-        let menu = menu.item(
-            PopupMenuItem::new(rox_i18n::t!("playlists-import"))
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![
+            Button::new("import-playlist")
                 .icon(Icon::default().path(icons::DOWNLOAD))
-                .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
-        );
+                .tooltip(rox_i18n::t!("playlists-import-tooltip"))
+                .on_click(cx.listener(|this, _, window, cx| this.import(None, window, cx))),
+        ])
+    }
+}
+
+impl PlaylistsPanel {
+    /// The panel's own menu. What it makes goes in `folder`, the one the menu was opened on.
+    fn panel_menu(
+        &mut self,
+        menu: PopupMenu,
+        folder: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let menu = self.paste_item(menu, folder, cx);
+        let menu = self.new_items(menu, folder, cx);
 
         let menu = menu.separator().label(rox_i18n::t!("panel-menu-display"));
         let columns_menu = track_columns::columns_submenu(columns(), window, cx);
@@ -1749,19 +1929,6 @@ impl Panel for PlaylistsPanel {
             window,
         )
     }
-
-    fn toolbar_buttons(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Vec<Button>> {
-        Some(vec![
-            Button::new("import-playlist")
-                .icon(Icon::default().path(icons::DOWNLOAD))
-                .tooltip(rox_i18n::t!("playlists-import-tooltip"))
-                .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
-        ])
-    }
 }
 
 impl Render for PlaylistsPanel {
@@ -1795,6 +1962,12 @@ impl PlaylistsPanel {
                 _ => window.request_animation_frame(),
             }
         }
+        let filing = cx.active_drag_is::<FilingDrag>();
+        let base = self.scroll.0.borrow().base_handle.clone();
+        if self.edge_scroll.step(&base, gpui::Axis::Vertical, filing) {
+            window.request_animation_frame();
+        }
+
         let root = div()
             .size_full()
             .flex()
@@ -1804,7 +1977,22 @@ impl PlaylistsPanel {
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 crate::query::search::focus_own(this.config.search, &this.search, window, cx)
             }))
-            .key_context(PLAYLISTS_UNDO_CONTEXT)
+            .key_context(self.key_context().as_str())
+            .on_action(cx.listener(|this, _: &CutPlaylistItem, window, cx| {
+                if this.search.read(cx).is_focused(window, cx) {
+                    return;
+                }
+                if let Some(item) = this.cursor_item() {
+                    this.cut(item, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PastePlaylistItem, window, cx| {
+                if this.search.read(cx).is_focused(window, cx) {
+                    return;
+                }
+                let folder = this.cursor_row().and_then(|ix| this.folder_at(ix));
+                this.paste(folder, cx);
+            }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
                 this.state
                     .library
@@ -1858,7 +2046,7 @@ impl PlaylistsPanel {
                             rox_i18n::t!("playlists-import"),
                             icons::DOWNLOAD,
                             false,
-                            cx.listener(|this, _, window, cx| this.import(window, cx)),
+                            cx.listener(|this, _, window, cx| this.import(None, window, cx)),
                         ))
                     }),
             )
@@ -1876,6 +2064,26 @@ impl PlaylistsPanel {
                     })
                     .track_scroll(self.scroll.clone())
                     .size_full(),
+                )
+                // The space under the last row. A list longer than the panel leaves it no height.
+                .child(
+                    self.takes_filing(
+                        None,
+                        div()
+                            .id("playlist-top-level")
+                            .absolute()
+                            .inset_0()
+                            .top(self.row_px() * self.rows.len() as f32),
+                        cx,
+                    ),
+                )
+                .on_drag_move(
+                    cx.listener(|this, moved: &DragMoveEvent<FilingDrag>, _, cx| {
+                        let at = moved.event.position;
+                        if this.edge_scroll.aim(at, moved.bounds, gpui::Axis::Vertical) {
+                            cx.notify();
+                        }
+                    }),
                 )
                 .child(
                     div()
@@ -1922,10 +2130,16 @@ impl PlaylistsPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let Some(ix) = self.menu_row else {
-            return self.dropdown_menu(menu, window, cx);
+            return self.panel_menu(menu, None, window, cx);
         };
+        let folder = self.folder_at(ix);
         let weak = cx.entity().downgrade();
         match self.rows.get(ix) {
+            Some(Row::Folder { id, name, .. }) => {
+                let (id, name) = (*id, name.clone());
+                self.folder_menu(menu, id, name, window, cx)
+            }
+
             Some(Row::Track(t)) => {
                 let (playlist_id, member_id, track_id) = (t.playlist_id, t.member_id, t.track_id);
                 let smart = t.smart || t.fixed;
@@ -1983,7 +2197,7 @@ impl PlaylistsPanel {
                             }
                         }),
                 );
-                self.dropdown_menu(menu.separator(), window, cx)
+                self.panel_menu(menu.separator(), folder, window, cx)
             }
             Some(Row::Head {
                 id,
@@ -1995,16 +2209,8 @@ impl PlaylistsPanel {
                 ..
             }) => {
                 let (id, name, favourite, smart) = (*id, name.clone(), *favourite, *smart);
-                let service = service.clone();
                 let renames = !favourite && service.as_ref().is_none_or(|s| s.edits.rename);
                 let deletes = !favourite && service.as_ref().is_none_or(|s| s.edits.delete);
-                let delete_body = match &service {
-                    Some(service) => rox_i18n::t!(
-                        "playlists-delete-body-service",
-                        service = rox_library::cue::source_label(&service.source)
-                    ),
-                    None => rox_i18n::t!("playlists-delete-body"),
-                };
                 let locked = *tally == Tally::Locked;
                 let play_panel = weak.clone();
                 let menu = menu.item(
@@ -2050,13 +2256,13 @@ impl PlaylistsPanel {
                                 rox_panel_api::openers::smart_playlist(
                                     query_state.clone(),
                                     Some(id),
+                                    None,
                                     cx,
                                 );
                             }),
                     )
                 });
 
-                let delete_name = name.clone();
                 let rename_state = self.state.clone();
                 let menu = menu.when(renames, |menu| {
                     menu.item(
@@ -2072,27 +2278,21 @@ impl PlaylistsPanel {
                             }),
                     )
                 });
-                let library = self.state.library.clone();
+                let menu = match favourite {
+                    true => menu,
+                    false => self.move_item(menu, Item::Playlist(id), window, cx),
+                };
+                let delete_panel = weak.clone();
                 let menu = menu.when(deletes, |menu| {
                     menu.item(
                         PopupMenuItem::new(rox_i18n::t!("playlists-delete"))
                             .icon(Icon::default().path(icons::TRASH))
                             .on_click(move |_, _, cx| {
-                                let library = library.clone();
-                                let ask = rox_panel_api::openers::Confirm {
-                                    title: rox_i18n::t!(
-                                        "workspace-dialog-delete-title",
-                                        name = delete_name.to_string()
-                                    ),
-                                    body: delete_body.clone(),
-                                    yes: rox_i18n::t!("settings-common-delete"),
-                                    run: Box::new(move |cx| {
-                                        library.update(cx, |library, cx| {
-                                            library.delete_playlist(id, cx);
-                                        });
-                                    }),
-                                };
-                                rox_panel_api::openers::confirm(ask, cx);
+                                if let Some(this) = delete_panel.upgrade() {
+                                    this.update(cx, |this, cx| {
+                                        this.ask_delete(Item::Playlist(id), cx)
+                                    });
+                                }
                             }),
                     )
                 });
@@ -2102,10 +2302,12 @@ impl PlaylistsPanel {
                     window,
                     cx,
                 );
-                self.dropdown_menu(menu.separator(), window, cx)
+                self.panel_menu(menu.separator(), folder, window, cx)
             }
 
-            Some(Row::Album(_) | Row::AlbumMeta(_)) | None => self.dropdown_menu(menu, window, cx),
+            Some(Row::Album { .. } | Row::AlbumMeta { .. }) | None => {
+                self.panel_menu(menu, folder, window, cx)
+            }
         }
     }
 }
@@ -2125,6 +2327,7 @@ mod tests {
     fn track(member_id: i64, track_id: i64) -> Row {
         Row::Track(TrackRow {
             playlist_id: 1,
+            place: super::Place::default(),
             member_id,
             track_id,
             smart: false,
@@ -2191,7 +2394,10 @@ mod tests {
     fn menu_tracks_take_the_selection_in_drawn_order() {
         let rows = vec![
             track(10, 100),
-            Row::Album(0),
+            Row::Album {
+                group: 0,
+                place: super::Place::default(),
+            },
             track(11, 101),
             track(12, 102),
         ];

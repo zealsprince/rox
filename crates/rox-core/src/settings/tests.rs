@@ -1613,6 +1613,27 @@ fn an_export_drops_the_places_a_source_browser_remembers_orders_for() {
 }
 
 #[test]
+fn an_export_leaves_out_the_folded_playlist_folders_and_nothing_else_of_the_panel() {
+    let mut bundle = WorkspaceBundle {
+        panel_presets: vec![PanelPreset {
+            name: "Lists".to_string(),
+            panel: serde_json::json!({
+                "panel_name": "playlists",
+                "info": { "panel": { "expanded": [4], "folded_folders": [2, 3] } },
+            }),
+        }],
+        ..WorkspaceBundle::default()
+    };
+
+    assert!(bundle.scrub_places());
+    assert!(!bundle.scrub_places(), "nothing is left the second time");
+    assert_eq!(
+        bundle.panel_presets[0].panel["info"]["panel"],
+        serde_json::json!({ "expanded": [4] })
+    );
+}
+
+#[test]
 fn a_panel_send_key_never_leaves_this_computer() {
     let key = "0123456789abcdef0123456789abcdef";
     let sent = |name: &str| {

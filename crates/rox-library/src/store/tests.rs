@@ -2158,6 +2158,52 @@ fn schema_37() -> serde_json::Value {
     schema
 }
 
+/// The schema at 38: 37 plus the playlist folders and which playlist is in which.
+fn schema_38() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_37();
+    schema["user_version"] = 38.into();
+
+    let folders = "CREATE TABLE playlist_folders (
+            id      INTEGER PRIMARY KEY AUTOINCREMENT,
+            name    TEXT NOT NULL,
+            parent  INTEGER,
+            created INTEGER NOT NULL
+        )";
+    let places = "CREATE TABLE playlist_places (
+            playlist_id INTEGER PRIMARY KEY,
+            folder_id   INTEGER NOT NULL
+        )";
+    let master = schema["master"].as_array_mut().unwrap();
+    master.push(json!([
+        "table",
+        "playlist_folders",
+        "playlist_folders",
+        folders
+    ]));
+    master.push(json!([
+        "table",
+        "playlist_places",
+        "playlist_places",
+        places
+    ]));
+
+    schema["tables"]["playlist_folders"] = json!([
+        [0, "id", "INTEGER", 0, null, 1, 0],
+        [1, "name", "TEXT", 1, null, 0, 0],
+        [2, "parent", "INTEGER", 0, null, 0, 0],
+        [3, "created", "INTEGER", 1, null, 0, 0],
+    ]);
+    schema["tables"]["playlist_places"] = json!([
+        [0, "playlist_id", "INTEGER", 0, null, 1, 0],
+        [1, "folder_id", "INTEGER", 1, null, 0, 0],
+    ]);
+    schema["foreign_keys"]["playlist_folders"] = json!([]);
+    schema["foreign_keys"]["playlist_places"] = json!([]);
+    schema
+}
+
 #[test]
 fn every_text_tag_has_a_column_the_ladder_made() {
     let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
@@ -2183,7 +2229,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_37());
+    assert_eq!(schema_of(&conn), schema_38());
     let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
         .prepare(
             "SELECT source, mtime, original_year, compilation, label
@@ -2285,7 +2331,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_37());
+    assert_eq!(schema_of(&conn), schema_38());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2303,14 +2349,81 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
 }
 
 #[test]
-fn a_fresh_library_ends_at_37_with_every_step_run() {
+fn a_fresh_library_ends_at_38_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 37);
+    assert_eq!(latest_version(), 38);
     assert_eq!(LAST_V1_VERSION, 31);
+    assert_eq!(schema_of(&conn), schema_38());
+}
+
+#[test]
+fn the_steps_through_more_tags_leave_the_schema_at_37() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..7]).unwrap();
+
     assert_eq!(schema_of(&conn), schema_37());
+}
+
+#[test]
+fn the_folders_step_leaves_every_playlist_at_the_top_level_and_rereads_nothing() {
+    use crate::playlist_folders::{self, Item};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..7]).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500)",
+        [],
+    )
+    .unwrap();
+    let rain = crate::playlists::create(&conn, "Rain", 1).unwrap();
+    let smart =
+        crate::playlists::create_smart(&conn, "Smart", &crate::playlists::SmartDef::default(), 2)
+            .unwrap();
+    let listed = |conn: &Connection| -> Vec<i64> {
+        let lists = crate::playlists::list(conn).unwrap();
+        lists.iter().map(|list| list.id).collect()
+    };
+    let before = listed(&conn);
+
+    init_schema(&conn).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_38());
+    assert_eq!(listed(&conn), before);
+    let folders = playlist_folders::load(&conn).unwrap();
+    assert!(folders.is_empty());
+    for id in [rain, smart] {
+        assert_eq!(folders.place(Item::Playlist(id)), None);
+    }
+    let mtime: i64 = conn
+        .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mtime, 500);
+}
+
+#[test]
+fn the_folders_step_keeps_the_folders_a_library_at_37_already_has() {
+    use crate::playlist_folders::{self, Item};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..7]).unwrap();
+    conn.execute_batch(playlist_folders::SCHEMA).unwrap();
+    let mood = playlist_folders::create(&conn, "Mood", None, 1).unwrap();
+    let rain = crate::playlists::create(&conn, "Rain", 1).unwrap();
+    playlist_folders::file(&mut conn, Item::Playlist(rain), Some(mood)).unwrap();
+
+    init_schema(&conn).unwrap();
+
+    assert_eq!(schema_of(&conn), schema_38());
+    let folders = playlist_folders::load(&conn).unwrap();
+    assert_eq!(folders.playlist_path(rain, "Rain"), "Mood / Rain");
 }
 
 #[test]
@@ -2381,7 +2494,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_37());
+    assert_eq!(schema_of(&conn), schema_38());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2439,7 +2552,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_37());
+    assert_eq!(schema_of(&conn), schema_38());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2476,7 +2589,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_37());
+    assert_eq!(schema_of(&conn), schema_38());
 }
 
 #[test]

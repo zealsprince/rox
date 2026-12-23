@@ -534,6 +534,7 @@ impl BackdropRendererConfig {
 
 pub(crate) const SHADER_PANEL: &str = "shader";
 const SOURCE_BROWSER_PANEL: &str = "source browser";
+const PLAYLISTS_PANEL: &str = "playlists";
 
 pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
     match value {
@@ -557,18 +558,24 @@ pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
     }
 }
 
-/// Drops the places a source browser remembers an order for, saying whether it held any.
-/// Their entries are node ids and typed searches, so a file that leaves the machine must
-/// not carry them. Saved workspaces keep them, which is how switching back finds them.
+/// Drops the places a source browser remembers an order for and the playlist folders a
+/// Playlists panel has folded, saying whether it held any. The places are node ids and typed
+/// searches, and a folder's id names another folder in someone else's library, so a file that
+/// leaves the machine must not carry them. Saved workspaces keep them, which is how switching back finds them.
 pub fn scrub_dump_places(value: &mut serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(map) => {
             let mut dropped = false;
-            if map.get("panel_name").and_then(|name| name.as_str()) == Some(SOURCE_BROWSER_PANEL)
+            let key = match map.get("panel_name").and_then(|name| name.as_str()) {
+                Some(SOURCE_BROWSER_PANEL) => Some("orders"),
+                Some(PLAYLISTS_PANEL) => Some("folded_folders"),
+                _ => None,
+            };
+            if let Some(key) = key
                 && let Some(serde_json::Value::Object(config)) =
                     map.get_mut("info").and_then(|info| info.get_mut("panel"))
             {
-                dropped = config.remove("orders").is_some();
+                dropped = config.remove(key).is_some();
             }
 
             map.values_mut()

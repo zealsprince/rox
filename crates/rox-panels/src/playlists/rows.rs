@@ -2,6 +2,9 @@ use gpui_component::Disableable as _;
 
 use super::*;
 
+/// A cut row until it's pasted.
+pub(super) const CUT_OPACITY: f32 = 0.5;
+
 impl PlaylistsPanel {
     pub(super) fn list_rows(
         &mut self,
@@ -12,8 +15,18 @@ impl PlaylistsPanel {
         range
             .filter_map(|ix| {
                 Some(match self.rows.get(ix)? {
-                    Row::Head {
+                    Row::Folder {
+                        id,
                         name,
+                        depth,
+                        open,
+                        holds,
+                    } => self.folder_row(ix, *id, name.clone(), *depth, *open, *holds, cx),
+
+                    Row::Head {
+                        id,
+                        name,
+                        place,
                         tally,
                         expanded,
                         favourite,
@@ -23,7 +36,9 @@ impl PlaylistsPanel {
                         ..
                     } => self.head_row(
                         ix,
+                        *id,
                         name.clone(),
+                        *place,
                         *tally,
                         *expanded,
                         *favourite,
@@ -32,13 +47,15 @@ impl PlaylistsPanel {
                         service.as_ref().map(|service| service.icon.clone()),
                         cx,
                     ),
-                    Row::Album(g) => {
-                        let g = *g;
-                        self.album_row(ix, g, cx)
+                    Row::Album { group, place } => {
+                        let (group, place) = (*group, *place);
+                        let row = self.album_row(ix, group, cx);
+                        self.nested(ix, place, row, cx)
                     }
-                    Row::AlbumMeta(g) => {
-                        let g = *g;
-                        self.album_meta_row(ix, g, cx)
+                    Row::AlbumMeta { group, place } => {
+                        let (group, place) = (*group, *place);
+                        let row = self.album_meta_row(ix, group, cx);
+                        self.nested(ix, place, row, cx)
                     }
                     Row::Track(t) => {
                         let selected = self.selected.contains(&t.member_id);
@@ -53,7 +70,9 @@ impl PlaylistsPanel {
     fn head_row(
         &self,
         ix: usize,
+        id: i64,
         name: String,
+        place: Place,
         tally: Tally,
         expanded: bool,
         favourite: bool,
@@ -67,12 +86,14 @@ impl PlaylistsPanel {
         } else {
             icons::CHEVRON_RIGHT
         };
-        div()
+        let item = Item::Playlist(id);
+        let row = div()
             .id(("playlist-head", ix))
             .w_full()
             .h(self.row_px())
             .text_size(rems(self.row_font_scale()))
-            .px(tokens::SPACE_SM)
+            .pl(folders::indent(place.depth) + tokens::SPACE_SM)
+            .pr(tokens::SPACE_SM)
             .flex()
             .flex_row()
             .items_center()
@@ -81,6 +102,10 @@ impl PlaylistsPanel {
             .when(self.row_borders, |d| {
                 d.border_b_1().border_color(palette::border())
             })
+            .when(self.cursor_item() == Some(item), |d| {
+                d.bg(palette::alpha(palette::accent(), 0x26))
+            })
+            .when(self.cut == Some(item), |d| d.opacity(CUT_OPACITY))
             .hover(|d| d.bg(palette::bg_control_hover()))
             .drag_over::<TrackDrag>(|style, _, _, _| {
                 style.bg(palette::alpha(palette::accent(), 0x1a))
@@ -94,14 +119,14 @@ impl PlaylistsPanel {
             .on_drop(cx.listener(move |this, drag: &PlayDrag, _, cx| {
                 this.drop_tracks(drag, ix, cx);
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    if let Some(Row::Head { id, .. }) = this.rows.get(ix) {
-                        this.toggle(*id, cx);
-                    }
-                }),
-            )
+            // On the click, which a drag never ends in, so dragging a playlist doesn't fold it.
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(Row::Head { id, .. }) = this.rows.get(ix) {
+                    let id = *id;
+                    this.pick(Item::Playlist(id), cx);
+                    this.toggle(id, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -148,7 +173,7 @@ impl PlaylistsPanel {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(SharedString::from(name)),
+                    .child(SharedString::from(name.clone())),
             )
             .child(match tally {
                 Tally::Tracks(count) => {
@@ -220,7 +245,13 @@ impl PlaylistsPanel {
                                 }
                             }),
                     ),
-            )
+            );
+
+        let row = self.takes_filing(place.folder, row, cx);
+        match favourite {
+            true => row,
+            false => self.drags_filing(Item::Playlist(id), name, row),
+        }
     }
 
     fn album_row(&mut self, ix: usize, g: u32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -295,7 +326,7 @@ impl PlaylistsPanel {
             .w_full()
             .h(self.row_px())
             .text_size(rems(self.row_font_scale()))
-            .pl(px(28.))
+            .pl(folders::indent(t.place.depth) + px(28.))
             .pr(tokens::SPACE_SM)
             .flex()
             .flex_row()
@@ -420,6 +451,6 @@ impl PlaylistsPanel {
                 );
             }
         }
-        row
+        self.takes_filing(t.place.folder, row, cx)
     }
 }

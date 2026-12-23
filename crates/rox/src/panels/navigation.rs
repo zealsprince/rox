@@ -1063,11 +1063,11 @@ impl NavigationPanel {
                     this.playlists = None;
                 }
                 let blocks = this.shelf.on_library(event) && this.blocks_shown();
-                if matches!(
+                let counted = matches!(
                     event,
                     LibraryEvent::Updated | LibraryEvent::Opened | LibraryEvent::PlaylistsChanged
-                ) && (this.counts_shown() || blocks)
-                {
+                ) && this.counts_shown();
+                if counted || blocks {
                     cx.notify();
                 }
             },

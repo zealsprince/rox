@@ -9,8 +9,9 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    CloseWindow, FocusSearch, JumpToPlaying, PickOrder, SeekBackward, SeekForward, StampWord,
-    TogglePlayback, TypeAheadNext, TypeAheadPrev,
+    CloseWindow, CutPlaylistItem, FocusSearch, JumpToPlaying, PLAYLISTS_UNDO_CONTEXT,
+    PastePlaylistItem, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
+    TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
@@ -57,6 +58,8 @@ const LYRICS: Option<&str> = Some("LyricsEdit");
 const TYPE_AHEAD: Option<&str> = Some(rox_panel_kit::TYPE_AHEAD_CYCLE_CONTEXT);
 
 const UNDO: Option<&str> = Some("Canvas || QueueUndo || PlaylistsUndo");
+
+const PLAYLISTS: Option<&str> = Some(PLAYLISTS_UNDO_CONTEXT);
 
 /// Shallower than every context that keeps its own undo, so those win the same chord.
 const REOPEN: Option<&str> = Some("Workspace || LayoutTree");
@@ -357,6 +360,8 @@ mod defaults {
     pub const THEME: &[&str] = &["cmd-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["cmd-z"];
     pub const CANVAS_REDO: &[&str] = &["cmd-shift-z"];
+    pub const PLAYLIST_CUT: &[&str] = &["cmd-x"];
+    pub const PLAYLIST_PASTE: &[&str] = &["cmd-v"];
     pub const CANVAS_GROUP: &[&str] = &["cmd-g"];
     pub const CANVAS_UNGROUP: &[&str] = &["cmd-shift-g"];
     pub const CANVAS_SELECT_ALL: &[&str] = &["cmd-a"];
@@ -399,6 +404,8 @@ mod defaults {
     pub const THEME: &[&str] = &["ctrl-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["ctrl-z"];
     pub const CANVAS_REDO: &[&str] = &["ctrl-shift-z", "ctrl-y"];
+    pub const PLAYLIST_CUT: &[&str] = &["ctrl-x"];
+    pub const PLAYLIST_PASTE: &[&str] = &["ctrl-v"];
     pub const CANVAS_GROUP: &[&str] = &["ctrl-g"];
     pub const CANVAS_UNGROUP: &[&str] = &["ctrl-shift-g"];
     pub const CANVAS_SELECT_ALL: &[&str] = &["ctrl-a"];
@@ -1620,6 +1627,26 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             Reach::Panel
         ),
         command!(
+            "playlist_cut",
+            "keymap-playlist-cut",
+            Group::Editing,
+            PLAYLISTS,
+            defaults::PLAYLIST_CUT,
+            CutPlaylistItem,
+            "keymap-playlist-cut.description",
+            Reach::Panel
+        ),
+        command!(
+            "playlist_paste",
+            "keymap-playlist-paste",
+            Group::Editing,
+            PLAYLISTS,
+            defaults::PLAYLIST_PASTE,
+            PastePlaylistItem,
+            "keymap-playlist-paste.description",
+            Reach::Panel
+        ),
+        command!(
             "canvas_delete",
             "canvas-key-delete",
             Group::Editing,
@@ -2321,6 +2348,8 @@ mod tests {
         "stamp_word",
         "canvas_undo",
         "canvas_redo",
+        "playlist_cut",
+        "playlist_paste",
         "canvas_delete",
         "canvas_group",
         "canvas_ungroup",

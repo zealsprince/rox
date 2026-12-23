@@ -992,25 +992,27 @@ pub fn playlist_item_deferred(
         if !playlists.is_empty() {
             submenu = submenu.separator();
         }
+
+        let folders = library.playlist_folders();
         for playlist in playlists {
+            let label = folders.playlist_path(playlist.id, &playlist.name);
             let add_state = state.clone();
             let add_ids = with_ids.clone();
             let id = playlist.id;
             let icon = playlist.source.as_deref().map(|source| {
                 rox_services::plugins::icon(source).unwrap_or_else(|| icons::PLUG.into())
             });
-            let item =
-                PopupMenuItem::new(SharedString::from(playlist.name)).on_click(move |_, _, cx| {
-                    let state = add_state.clone();
-                    add_ids(
-                        Box::new(move |ids, cx| {
-                            state.library.update(cx, |library, cx| {
-                                library.add_to_playlist(id, &ids, cx);
-                            });
-                        }),
-                        cx,
-                    );
-                });
+            let item = PopupMenuItem::new(SharedString::from(label)).on_click(move |_, _, cx| {
+                let state = add_state.clone();
+                add_ids(
+                    Box::new(move |ids, cx| {
+                        state.library.update(cx, |library, cx| {
+                            library.add_to_playlist(id, &ids, cx);
+                        });
+                    }),
+                    cx,
+                );
+            });
             submenu = submenu.item(match icon {
                 Some(icon) => item.icon(Icon::default().path(icon)),
                 None => item,

@@ -17,6 +17,8 @@ use crate::stretch::{self, Stretch};
 pub const SPEED_MIN: f64 = 0.5;
 pub const SPEED_MAX: f64 = 2.0;
 
+const SPEED_STEP: f64 = 0.05;
+
 /// Closer to 1 than this is 1: the passthrough, and nothing to hear.
 const UNITY_SLACK: f64 = 1e-4;
 
@@ -43,6 +45,18 @@ pub fn clamp_speed(speed: f64) -> f64 {
         true => 1.0,
         false => speed,
     }
+}
+
+/// The speed a number of steps away. It lands on hundredths, so stepping back to 1 is exactly 1.
+pub fn step_speed(speed: f64, steps: f64) -> f64 {
+    let stepped = speed + steps * SPEED_STEP;
+
+    clamp_speed((stepped * 100.0).round() / 100.0)
+}
+
+/// Whether two speeds read as the same one.
+pub fn is_speed(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.005
 }
 
 pub struct Pace {
@@ -846,5 +860,30 @@ mod tests {
         assert_eq!(clamp_speed(1.00001), 1.0);
         assert_eq!(clamp_speed(f64::NAN), 1.0);
         assert_eq!(clamp_speed(1.25), 1.25);
+    }
+
+    #[test]
+    fn a_step_stops_at_both_ends_and_lands_on_one() {
+        assert_eq!(step_speed(1.0, 1.0), 1.05);
+        assert_eq!(step_speed(1.0, -1.0), 0.95);
+        assert_eq!(step_speed(1.98, 1.0), SPEED_MAX);
+        assert_eq!(step_speed(SPEED_MAX, 1.0), SPEED_MAX);
+        assert_eq!(step_speed(0.52, -1.0), SPEED_MIN);
+        assert_eq!(step_speed(SPEED_MIN, -1.0), SPEED_MIN);
+
+        // The player holds an f32 between steps.
+        let mut speed = SPEED_MIN as f32;
+        for _ in 0..10 {
+            speed = step_speed(f64::from(speed), 1.0) as f32;
+        }
+        assert_eq!(speed, 1.0);
+        for _ in 0..20 {
+            speed = step_speed(f64::from(speed), 1.0) as f32;
+        }
+        assert_eq!(speed, SPEED_MAX as f32);
+        for _ in 0..20 {
+            speed = step_speed(f64::from(speed), -1.0) as f32;
+        }
+        assert_eq!(speed, 1.0);
     }
 }

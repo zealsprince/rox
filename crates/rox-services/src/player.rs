@@ -3290,6 +3290,11 @@ impl Player {
         cx.notify();
     }
 
+    /// Moves the speed by a number of steps, stopping at either end of the range.
+    pub fn step_speed(&mut self, steps: f64, cx: &mut Context<Self>) {
+        self.set_speed(pace::step_speed(f64::from(self.speed()), steps) as f32, cx);
+    }
+
     pub fn toggle_speed(&mut self, cx: &mut Context<Self>) {
         let speed = match self.speed() == 1.0 {
             true => self.speed_restore(),

@@ -74,6 +74,8 @@ actions!(
         ToggleCrossfadeAlbums,
         ToggleKeepPitch,
         ToggleSpeed,
+        SpeedUp,
+        SpeedDown,
         SleepOff,
         PlaySimilar,
         ClearQueue,
@@ -117,6 +119,13 @@ actions!(
 #[action(namespace = rox, no_json)]
 pub(crate) struct SwitchLayout {
     pub(crate) name: String,
+}
+
+/// Plays at the speed named, as a multiple of normal.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct SetSpeed {
+    pub(crate) speed: String,
 }
 
 /// Runs a plugin's action by `<plugin>/<action>`, as a button or a key holds it.
@@ -492,6 +501,21 @@ pub fn init(cx: &mut App) {
             ws.state
                 .player
                 .update(cx, |player, cx| player.toggle_speed(cx));
+        });
+    });
+
+    cx.on_action(|_: &SpeedUp, cx| step_speed(1.0, cx));
+    cx.on_action(|_: &SpeedDown, cx| step_speed(-1.0, cx));
+
+    cx.on_action(|set: &SetSpeed, cx| {
+        let Some(speed) = rox_panel_api::buttons::speed_arg(&set.speed) else {
+            return;
+        };
+
+        with_front_workspace(cx, move |ws, _, cx| {
+            ws.state
+                .player
+                .update(cx, |player, cx| player.set_speed(speed, cx));
         });
     });
 

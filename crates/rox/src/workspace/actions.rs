@@ -528,6 +528,14 @@ pub(super) fn nudge_volume(delta: f32, cx: &mut App) {
     });
 }
 
+pub(super) fn step_speed(steps: f64, cx: &mut App) {
+    with_front_workspace(cx, move |ws, _, cx| {
+        ws.state
+            .player
+            .update(cx, |player, cx| player.step_speed(steps, cx));
+    });
+}
+
 pub(super) fn run_menu_action(action: MenuAction, cx: &mut App) {
     with_front_workspace(cx, move |ws, window, cx| ws.run(action, window, cx));
 }

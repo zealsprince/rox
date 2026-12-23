@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_playback::StreamState;
 use rox_playback::engine::LoopMode;
+pub use rox_playback::pace::is_speed;
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -435,10 +436,6 @@ fn length_label(secs: f32) -> String {
 }
 
 pub const SPEEDS: [f32; 7] = [0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0];
-
-pub fn is_speed(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.005
-}
 
 /// As few decimals as say it: 1x, 1.5x, 0.85x.
 pub fn speed_label(speed: f32) -> String {

@@ -220,7 +220,7 @@ pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
 
 fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
     match (spec.id, keymap::split(&item.action).1) {
-        (buttons::LAYOUT_STATE | buttons::VIEW_STATE, Some(arg)) => {
+        (buttons::LAYOUT_STATE | buttons::VIEW_STATE | buttons::SPEED_STATE, Some(arg)) => {
             Cow::Owned(keymap::with_arg(spec.id, arg))
         }
         _ => Cow::Borrowed(spec.id),
@@ -637,6 +637,22 @@ mod tests {
                 .any(|spec| spec.id == buttons::VIEW_STATE),
             "the inspector lists it with the app states"
         );
+    }
+
+    #[test]
+    fn speed_items_hold_a_case_each() {
+        let speed = |speed: &str| {
+            item(json!({
+                "id": speed,
+                "state": buttons::SPEED_STATE,
+                "action": keymap::with_arg("set_speed", speed),
+                "content": { "kind": "image", "asset": "play" },
+            }))
+        };
+        let (slow, fast) = (speed("0.5"), speed("1.5"));
+        let spec = followed(&slow).expect("the speed state is known");
+
+        assert_ne!(case_key(spec, &slow), case_key(spec, &fast));
     }
 
     #[test]

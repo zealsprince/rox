@@ -908,6 +908,13 @@ fn command_row(
             rox_i18n::t!("button-editor-plugin-action.description"),
             crate::plugin_buttons::options(arg),
         )
+    } else if controls::takes_speed(&item.action) {
+        (
+            "canvas-item-speed",
+            rox_i18n::t!("button-editor-speed"),
+            rox_i18n::t!("button-editor-speed.description"),
+            controls::speed_options(arg),
+        )
     } else {
         return row.into_any_element();
     };

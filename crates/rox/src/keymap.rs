@@ -13,7 +13,9 @@ use rox_panel_api::actions::{
     PastePlaylistItem, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
     TypeAheadNext, TypeAheadPrev,
 };
+use rox_panel_api::buttons::speed_arg;
 use rox_panels::lyrics::StampLine;
+use rox_panels::transport::{SPEEDS, speed_label};
 
 use crate::panels::canvas::{
     DeleteItem, GroupItem, NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight,
@@ -34,15 +36,15 @@ use crate::workspace::{
     OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
     PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
     ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, RunPluginAction,
-    SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward, StopPlayback, SwitchLayout,
-    TagGenres, ToggleArtTheming, ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader,
-    ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
-    ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput,
-    ToggleFavourite, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
-    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
-    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
-    ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
-    VolumeDown, VolumeUp,
+    SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp, StepBackward, StepForward,
+    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
+    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
+    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
+    ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
+    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
+    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleSpeed, ToggleStopAfter,
+    ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -142,6 +144,8 @@ pub enum Takes {
     View,
     /// A plugin's action, as `<plugin>/<action>`.
     PluginAction,
+    /// A multiple of normal speed, as [`speed_arg`] reads it.
+    Speed,
 }
 
 /// Builds a command's action around its argument, for a press and for a key.
@@ -185,6 +189,11 @@ pub fn action_label(action: &str) -> SharedString {
 
         (Some(Takes::PluginAction), Some(name)) => crate::plugin_buttons::label(name)
             .unwrap_or_else(|| crate::plugin_buttons::missing(name)),
+
+        (Some(Takes::Speed), Some(speed)) => {
+            let speed = speed_arg(speed).map_or_else(|| speed.to_string(), speed_label);
+            rox_i18n::t!("keymap-set-speed-to", speed = speed)
+        }
 
         _ => command.label(),
     }
@@ -730,6 +739,40 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleSpeed,
             "keymap-toggle-speed.description"
         ),
+        command!(
+            "speed_up",
+            "keymap-speed-up",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            SpeedUp,
+            "keymap-speed-up.description"
+        ),
+        command!(
+            "speed_down",
+            "keymap-speed-down",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            SpeedDown,
+            "keymap-speed-down.description"
+        ),
+        Command {
+            id: SET_SPEED,
+            label_key: "keymap-set-speed",
+            description_key: "keymap-set-speed.description",
+            group: Group::Playback,
+            context: WORKSPACE,
+            defaults: &[],
+            reach: Reach::Global,
+            action_name: Action::name(&SetSpeed::default()),
+            build: |keys, ctx| KeyBinding::new(keys, SetSpeed::default(), ctx),
+            takes: Some(Takes::Speed),
+            carry: Some(Carry {
+                action: |speed| Box::new(SetSpeed { speed }),
+                bind: |keys, ctx, speed| KeyBinding::new(keys, SetSpeed { speed }, ctx),
+            }),
+        },
         command!(
             "toggle_keep_pitch",
             "keymap-toggle-keep-pitch",
@@ -1779,6 +1822,32 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
     ]
 });
 
+const SET_SPEED: &str = "set_speed";
+
+/// The Speed menu's presets, each `set_speed` with its argument as a command of its own, so
+/// each gets a row to bind a key on.
+static SPEED_PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
+    let set = command(SET_SPEED).expect("the keymap has it");
+
+    SPEEDS
+        .iter()
+        .map(|speed| Command {
+            id: with_arg(SET_SPEED, &speed.to_string()).leak(),
+            ..*set
+        })
+        .collect()
+});
+
+/// The commands the Keymap page can bind. One that takes an argument is left out, except for
+/// the arguments known ahead of time.
+pub fn bindable() -> impl Iterator<Item = &'static Command> {
+    COMMANDS.iter().flat_map(|command| match command.takes {
+        None => std::slice::from_ref(command),
+        Some(Takes::Speed) => SPEED_PRESETS.as_slice(),
+        Some(_) => &[],
+    })
+}
+
 pub fn command(id: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.id == id)
 }
@@ -1816,13 +1885,14 @@ pub fn clash(
     let scope = command.scope(chord);
     COMMANDS
         .iter()
+        .chain(SPEED_PRESETS.iter())
         .filter(|other| other.id != command.id)
         .find(|other| {
             chords(other, overrides)
                 .iter()
                 .any(|held| held == chord && overlaps(other.scope(held), scope))
         })
-        .map(|other| other.label())
+        .map(|other| action_label(other.id))
 }
 
 struct Layers {
@@ -2584,6 +2654,69 @@ mod tests {
         assert!(bound[0].action().partial_eq(&ShowView {
             name: "Lyrics".to_string()
         }));
+    }
+
+    #[test]
+    fn each_preset_speed_runs_and_names_its_own_speed() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let presets: Vec<&Command> = bindable()
+            .filter(|command| command.takes == Some(Takes::Speed))
+            .collect();
+        assert_eq!(presets.len(), SPEEDS.len());
+
+        for (preset, speed) in presets.iter().zip(SPEEDS) {
+            assert!(dispatches(preset.id), "{} doesn't run", preset.id);
+
+            let arg = split(preset.id).1.expect("a preset carries its speed");
+            assert_eq!(speed_arg(arg), Some(speed));
+            assert_eq!(
+                action_label(preset.id).as_ref(),
+                format!("Play at {}", speed_label(speed))
+            );
+        }
+
+        assert!(!dispatches(SET_SPEED), "no speed runs nothing");
+        assert_eq!(
+            action_label("set_speed:fast").as_ref(),
+            "Play at fast",
+            "a speed that reads as none is shown as written"
+        );
+    }
+
+    #[test]
+    fn a_key_binds_a_preset_speed_and_shows_a_clash_both_ways() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("set_speed:1.5".to_string(), vec!["ctrl-alt-c".to_string()]);
+        overrides.insert("speed_up".to_string(), vec!["ctrl-alt-c".to_string()]);
+
+        let bound = carried_bindings(&overrides);
+        assert_eq!(bound.len(), 1);
+        assert!(bound[0].action().partial_eq(&SetSpeed {
+            speed: "1.5".to_string()
+        }));
+
+        let preset = bindable()
+            .find(|command| command.id == "set_speed:1.5")
+            .expect("1.5x is a preset");
+        let step = command("speed_up").unwrap();
+        assert_eq!(chords(preset, &overrides), ["ctrl-alt-c"]);
+        assert!(!is_default(preset, &overrides));
+        assert_eq!(clash(preset, "ctrl-alt-c", &overrides), Some(step.label()));
+        assert_eq!(
+            clash(step, "ctrl-alt-c", &overrides),
+            Some(action_label(preset.id))
+        );
+    }
+
+    #[test]
+    fn the_speed_commands_ship_without_keys() {
+        for id in ["speed_up", "speed_down", SET_SPEED] {
+            let command = command(id).expect("a speed command");
+            assert!(command.defaults.is_empty(), "{id} ships with a key");
+        }
+
+        assert!(dispatches("speed_up") && dispatches("speed_down"));
     }
 
     #[test]

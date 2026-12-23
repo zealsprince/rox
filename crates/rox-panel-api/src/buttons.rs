@@ -3,7 +3,7 @@ use rox_core::continuation;
 use rox_core::settings::{self, GainModeSetting, ShuffleMode};
 use rox_design::assets::icons;
 use rox_design::palette;
-use rox_playback::{broadcast, icy};
+use rox_playback::{broadcast, icy, pace};
 use rox_services::catalog::Library;
 use rox_services::discord_presence::DiscordPresence;
 use rox_services::lastfm::Scrobbler;
@@ -38,6 +38,9 @@ pub const LAYOUT_STATE: &str = "app.layout";
 
 /// The state a button follows for its own view.
 pub const VIEW_STATE: &str = "app.view";
+
+/// The state a button follows for its own speed.
+pub const SPEED_STATE: &str = "player.speed_at";
 
 pub struct StateSpec {
     /// Stable forever: a saved layout holds it.
@@ -327,6 +330,26 @@ pub const STATES: &[StateSpec] = &[
             StateCase {
                 id: "changed",
                 label_key: "button-state-speed-changed",
+                icon: icons::GAUGE,
+                color: "accent",
+            },
+        ],
+    },
+    StateSpec {
+        id: SPEED_STATE,
+        label_key: "button-state-speed-at",
+        action: "set_speed",
+        read: read_speed_at,
+        cases: &[
+            StateCase {
+                id: "inactive",
+                label_key: "button-state-speed-at-inactive",
+                icon: icons::GAUGE,
+                color: "text_faint",
+            },
+            StateCase {
+                id: "active",
+                label_key: "button-state-speed-at-active",
                 icon: icons::GAUGE,
                 color: "accent",
             },
@@ -1045,6 +1068,25 @@ fn read_speed(live: &Live) -> &'static str {
     }
 }
 
+fn read_speed_at(live: &Live) -> &'static str {
+    speed_case(live.arg, live.player.speed())
+}
+
+fn speed_case(arg: Option<&str>, speed: f32) -> &'static str {
+    match arg.and_then(speed_arg) {
+        Some(own) if pace::is_speed(own, speed) => "active",
+        _ => "inactive",
+    }
+}
+
+/// The speed a command's argument names, held to the range the player takes. Written with a
+/// point in every language: `1.5`.
+pub fn speed_arg(arg: &str) -> Option<f32> {
+    let speed: f64 = arg.parse().ok()?;
+
+    speed.is_finite().then(|| pace::clamp_speed(speed) as f32)
+}
+
 fn read_crossfade_albums(live: &Live) -> &'static str {
     if live.player.crossfade_albums() {
         "on"
@@ -1302,6 +1344,34 @@ mod tests {
         assert!(needs_views(VIEW_STATE));
         assert!(!needs_views(LAYOUT_STATE));
         assert_eq!(spec(VIEW_STATE).map(|spec| spec.action), Some("show_view"));
+    }
+
+    #[test]
+    fn a_speed_button_lights_at_its_own_speed() {
+        assert_eq!(speed_case(Some("1.5"), 1.5), "active");
+        assert_eq!(speed_case(Some("1.5"), 1.25), "inactive");
+        assert_eq!(speed_case(Some("1"), 1.0), "active");
+        assert_eq!(
+            speed_case(Some("0.85"), 0.850_000_1),
+            "active",
+            "a speed set by the slider counts"
+        );
+        assert_eq!(speed_case(Some("9"), 2.0), "active", "out of range is held");
+        assert_eq!(speed_case(Some("fast"), 1.0), "inactive");
+        assert_eq!(speed_case(Some("NaN"), 1.0), "inactive");
+        assert_eq!(speed_case(None, 1.0), "inactive");
+
+        assert_eq!(spec(SPEED_STATE).map(|spec| spec.action), Some("set_speed"));
+    }
+
+    /// Saved buttons hold these ids.
+    #[test]
+    fn the_speed_state_keeps_its_two_cases() {
+        let speed = spec("player.speed").expect("the speed state is in the catalog");
+        let ids: Vec<&str> = speed.cases.iter().map(|case| case.id).collect();
+
+        assert_eq!(ids, ["normal", "changed"]);
+        assert_eq!(speed.action, "toggle_speed");
     }
 
     #[test]

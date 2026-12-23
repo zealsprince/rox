@@ -14,13 +14,14 @@ use crate::wavpack::WavPackReader;
 /// the fingerprint alike. `extension` is empty when nothing names one.
 pub fn open<'s>(
     extension: &str,
-    source: MediaSourceStream<'s>,
+    mut source: MediaSourceStream<'s>,
 ) -> Result<Box<dyn FormatReader + 's>> {
     let mut hint = Hint::new();
     if !extension.is_empty() {
         hint.with_extension(extension);
     }
-    let probe = match extension.eq_ignore_ascii_case("wv") {
+    let wavpack = extension.eq_ignore_ascii_case("wv") || crate::wavpack::starts(&mut source);
+    let probe = match wavpack {
         true => wavpack_probe(),
         false => probe(),
     };
@@ -47,7 +48,7 @@ fn probe() -> &'static Probe {
     })
 }
 
-/// The probe walks past what no reader takes, and WavPack keeps the header of the WAV it was made
+/// The probe walks past what no reader takes, and WavPack keeps the header of the file it was made
 /// from in its first block. With that block damaged, the WAV reader would play the rest as noise.
 fn wavpack_probe() -> &'static Probe {
     static PROBE: OnceLock<Probe> = OnceLock::new();

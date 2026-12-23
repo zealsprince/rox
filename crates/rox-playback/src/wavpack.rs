@@ -67,28 +67,36 @@ struct Header {
     flags: u32,
 }
 
+fn word(raw: &[u8; HEADER_LEN], at: usize) -> u32 {
+    u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]])
+}
+
 impl Header {
-    fn parse(raw: &[u8; HEADER_LEN]) -> Option<Header> {
-        let word = |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+    /// The magic, the length, the version and the frame count, each on its own.
+    fn checks(raw: &[u8; HEADER_LEN]) -> [bool; 4] {
         let version = u16::from_le_bytes([raw[8], raw[9]]);
-        let len = word(4).checked_add(8)?;
-        let frames = word(20);
-        let plausible = &raw[..4] == b"wvpk"
-            && (MIN_VERSION..=MAX_VERSION).contains(&version)
-            && (HEADER_LEN as u32..=MAX_BLOCK_LEN).contains(&len)
-            && frames <= MAX_BLOCK_FRAMES;
-        if !plausible {
+        [
+            &raw[..4] == b"wvpk",
+            (HEADER_LEN as u32..=MAX_BLOCK_LEN).contains(&word(raw, 4).saturating_add(8)),
+            (MIN_VERSION..=MAX_VERSION).contains(&version),
+            word(raw, 20) <= MAX_BLOCK_FRAMES,
+        ]
+    }
+
+    fn parse(raw: &[u8; HEADER_LEN]) -> Option<Header> {
+        if Self::checks(raw).contains(&false) {
             return None;
         }
+        let word = |at| word(raw, at);
 
         // Version 5 keeps bits 32 to 39 of both counts in two spare bytes. An all-ones low word
         // means the length is unknown, so the encoder skips that value, once per high step.
         let high = u64::from(raw[11]);
         Some(Header {
-            len,
+            len: word(4) + 8,
             index: u64::from(word(16)) | u64::from(raw[10]) << 32,
             total: (word(12) != u32::MAX).then(|| u64::from(word(12)) + (high << 32) - high),
-            frames,
+            frames: word(20),
             flags: word(24),
         })
     }
@@ -96,6 +104,37 @@ impl Header {
     /// Starts a packet. A block without audio only carries metadata and belongs to no set.
     fn opens_set(&self) -> bool {
         self.frames > 0 && self.flags & FLAG_FIRST != 0
+    }
+}
+
+/// Whether the source starts with a WavPack block, a damaged one included, for when no extension
+/// says so: no more than one field of its header is wrong, or what follows is the header of the
+/// file it was made from. Leaves the source where it was.
+pub(crate) fn starts(source: &mut MediaSourceStream<'_>) -> bool {
+    let at = source.pos();
+    let mut raw = [0; HEADER_LEN + 28];
+    source.ensure_seekback_buffer(raw.len());
+    let whole = source.read_buf_exact(&mut raw).is_ok();
+    source.seek_buffered(at);
+
+    let (head, behind) = raw.split_first_chunk().unwrap();
+    let sound = Header::checks(head).into_iter().filter(|ok| *ok).count();
+    whole && (sound >= 3 || behind.windows(16).any(is_source_header))
+}
+
+/// A sub-block that keeps the start of a WAV, an AIFF or a CAF, the ones another reader takes: its
+/// id, its size in words, on three bytes when large, then the header itself.
+fn is_source_header(sub: &[u8]) -> bool {
+    let header = match sub[0] & !0x40 {
+        0x21 | 0x23 => &sub[2..],
+        0xa1 | 0xa3 => &sub[4..],
+        _ => return false,
+    };
+    match &header[..4] {
+        b"RIFF" => &header[8..12] == b"WAVE",
+        b"FORM" => matches!(&header[8..12], b"AIFF" | b"AIFC"),
+        b"caff" => header[4..8] == [0, 1, 0, 0],
+        _ => false,
     }
 }
 
@@ -949,6 +988,74 @@ mod tests {
             assert_eq!(at, lands as usize);
             assert_eq!(samples, whole[at * 2..at * 2 + samples.len()]);
         }
+    }
+
+    #[test]
+    fn a_stream_that_names_no_format_is_read_the_same() {
+        let good = bytes("triangles-16.wv");
+        let whole = decode(good.clone());
+        let damaged = |edits: &[(Range<usize>, u8)]| {
+            let mut out = good.clone();
+            for (at, byte) in edits {
+                out[at.clone()].fill(*byte);
+            }
+            out
+        };
+        // Where the WAV header it was made from starts.
+        let riff = good.windows(4).position(|w| w == b"RIFF").unwrap();
+        let riff = riff..riff + 4;
+
+        let first_lost = [
+            damaged(&[(0..1, 0)]),
+            damaged(&[(7..8, 0x55)]),
+            damaged(&[(9..10, 0x55)]),
+            damaged(&[(23..24, 0x55)]),
+            damaged(&[(0..HEADER_LEN, 0)]),
+            damaged(&[(0..1, 0), (riff.clone(), 0)]),
+        ];
+        for (n, bytes) in first_lost.into_iter().chain([good.clone()]).enumerate() {
+            for extension in ["", "wv"] {
+                let (mut format, mut decoder) = open_as(extension, bytes.clone()).unwrap();
+                assert_eq!(format.format_info().format, FORMAT_ID_WAVPACK, "{n}");
+                let (at, samples) = next(&mut format, &mut decoder).unwrap();
+                assert_eq!(at, if n < 6 { 4_096 } else { 0 }, "{n}");
+                assert_eq!(samples, whole[at * 2..at * 2 + samples.len()]);
+            }
+        }
+
+        // A WAV is still one, with something in front of it too.
+        for ahead in [0, 40] {
+            let bytes = [vec![0; ahead], wav(&whole)].concat();
+            let (format, _) = open_as("", bytes).unwrap();
+            assert_eq!(format.format_info().short_name, "wave", "{ahead}");
+        }
+    }
+
+    #[test]
+    fn only_a_wavpack_block_is_taken_for_one() {
+        let starts = |bytes: &[u8]| {
+            let mut source = MediaSourceStream::new(
+                Box::new(std::io::Cursor::new(bytes.to_vec())),
+                Default::default(),
+            );
+            let found = starts(&mut source);
+            assert_eq!(source.pos(), 0);
+            found
+        };
+        // The header of the source, after a header that is gone, as WavPack stores each of them.
+        for sub in [
+            &b"\x21\x16RIFF\0\0\0\0WAVE"[..],
+            b"\xa1\x16\x01\0RIFF\0\0\0\0WAVE",
+            b"\x63\x1bFORM\0\0\0\0AIFF",
+            b"\x23\x41caff\0\x01\0\0desc",
+        ] {
+            assert!(starts(&[&[0; HEADER_LEN + 6], sub, &[0; 16]].concat()));
+        }
+        // The same words in the title of an MP3, and a stream too short to hold a block.
+        let title = b"ID3\x03\0\0\0\0\x0a\x04TIT2\0\0\0\x40\0\0\0Half a FORM, just a RIFF, a caff";
+        assert!(!starts(&[&title[..], &[0; 64]].concat()));
+        assert!(!starts(b"wvpk"));
+        assert!(!starts(b""));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, WeakEntity,
-    Window, div, prelude::*, px, svg,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, WeakEntity, Window, div,
+    prelude::*, px, svg,
 };
 use gpui_component::menu::PopupMenu;
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -40,7 +40,7 @@ impl DragAnchorPanel {
     }
 
     fn body(&self) -> Div {
-        div()
+        rox_panel_kit::titlebar(div())
             .size_full()
             .bg(palette::bg_root())
             .flex()
@@ -48,7 +48,6 @@ impl DragAnchorPanel {
             .map(|d| justify(d, self.config.align))
             .px(tokens::SPACE_MD)
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_press)
             .child(
                 svg()
                     .path(icons::MOVE)

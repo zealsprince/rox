@@ -808,7 +808,7 @@ impl Workspace {
 
     pub(crate) fn menubar(&self, revealed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let native_menus = cfg!(target_os = "macos");
-        div()
+        rox_panel_kit::titlebar(div())
             .relative()
             .flex()
             .flex_row()
@@ -819,7 +819,6 @@ impl Workspace {
             .border_b_1()
             .border_color(palette::border())
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_press)
             .when(!native_menus, |d| d.child(self.menubar_capture(cx)))
             .children(self.traffic_lights(window, cx))
             .children(self.mini_button(cx).map(bar_control))

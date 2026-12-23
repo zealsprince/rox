@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::menu::PopupMenu;
 use rox_core::settings::ChromeStyle;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_panel_kit::{bar_control, icon_controls, titlebar_second_press, traffic_lights};
+use rox_panel_kit::{bar_control, icon_controls, traffic_lights};
 use serde::{Deserialize, Serialize};
 
 use crate::integrations::placement;
@@ -400,9 +400,6 @@ impl WindowControlsPanel {
                 .map(|d| justify(d, self.config.align))
                 .px(tokens::SPACE_MD)
                 .gap(gap)
-                .when(self.config.chrome.anchor, |d| {
-                    d.on_mouse_down(MouseButton::Left, titlebar_second_press)
-                })
                 .children(children),
         )
     }
@@ -504,7 +501,7 @@ impl PanelSettings for WindowControlsPanel {
 impl Render for WindowControlsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        panel::themed(&chrome, || self.body(window, cx))
+        panel::themed_bar(&chrome, || self.body(window, cx))
     }
 }
 

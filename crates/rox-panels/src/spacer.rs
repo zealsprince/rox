@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, WeakEntity,
-    Window, div, prelude::*,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, WeakEntity, Window, div,
+    prelude::*,
 };
 use gpui_component::menu::PopupMenu;
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -33,9 +33,7 @@ impl SpacerPanel {
     }
 
     fn body(&self) -> Div {
-        div().size_full().when(self.config.chrome.anchor, |d| {
-            d.on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_second_press)
-        })
+        div().size_full()
     }
 }
 
@@ -63,7 +61,7 @@ impl Render for SpacerPanel {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body().track_focus(&focus))
+        panel::themed_bar(&chrome, || self.body().track_focus(&focus))
     }
 }
 

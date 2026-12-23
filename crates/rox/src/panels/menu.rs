@@ -25,7 +25,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section};
 use rox_panel_api::panel_settings;
-use rox_panel_kit::{Align, align_rows, bar_control, justify, titlebar_second_press};
+use rox_panel_kit::{Align, align_rows, bar_control, justify};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct MenuConfig {
@@ -1143,9 +1143,6 @@ impl MenuPanel {
                 .items_center()
                 .map(|d| justify(d, self.config.align))
                 .px(tokens::SPACE_MD)
-                .when(self.config.chrome.anchor, |d| {
-                    d.on_mouse_down(MouseButton::Left, titlebar_second_press)
-                })
                 .child(bar_control(
                     div()
                         .relative()
@@ -1304,7 +1301,7 @@ impl Render for MenuPanel {
         } else {
             rox_panel_kit::ui::CONTROL_CONTEXT
         };
-        panel::themed(&chrome, || {
+        panel::themed_bar(&chrome, || {
             self.body(window, cx)
                 .track_focus(&focus)
                 .key_context(context)

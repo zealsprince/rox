@@ -409,6 +409,14 @@ fn main() {
         std::process::exit(code);
     }
 
+    // Answered before anything of rox starts, so a script that asks never gets a window or
+    // has this build open the library.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        rox_cli::console::attach();
+        println!("rox {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     // A socket client only: no window, audio, instance claim, log or data folder of its own.
     if std::env::args().nth(1).as_deref() == Some("ctl") {
         std::process::exit(rox_cli::ctl(std::env::args().skip(2).collect()));

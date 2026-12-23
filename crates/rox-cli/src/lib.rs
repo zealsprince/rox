@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use rox_ipc::client::Client;
 
-mod console;
+pub mod console;
 mod shown;
 
 macro_rules! out {

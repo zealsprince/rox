@@ -1330,36 +1330,62 @@ impl PlaylistsPanel {
         play_order(&self.config, playlist_id, ids)
     }
 
-    fn play(&self, playlist_id: i64, start_track: Option<i64>, cx: &mut Context<Self>) {
-        let ids = self.ordered_ids(playlist_id, cx);
-        let (keys, start, ids, heard) = {
-            let library = self.state.library.read(cx);
+    /// The playlists a play of the item takes in: itself, or every one in the folder in the
+    /// order the tree lists them.
+    fn lists_in(&self, item: Item, cx: &App) -> Vec<i64> {
+        match item {
+            Item::Playlist(id) => vec![id],
 
-            let (ids, keys): (Vec<i64>, Vec<_>) = ids
-                .into_iter()
-                .filter_map(|id| Some((id, library.queue_keys_for(&[id]).ok()?.pop()?)))
-                .unzip();
-            let start = start_track
-                .and_then(|t| ids.iter().position(|&x| x == t))
-                .unwrap_or(0);
-            (keys, start, ids, library.playlist_context(playlist_id))
-        };
+            Item::Folder(id) => {
+                let library = self.state.library.read(cx);
+                let playlists: Vec<_> = library.playlists().into_iter().map(Some).collect();
+                folders::held_in(&playlists, &library.playlist_folders(), id)
+            }
+        }
+    }
+
+    fn play(&self, item: Item, start_track: Option<i64>, cx: &mut Context<Self>) {
+        let library = self.state.library.read(cx);
+        let mut ids = Vec::new();
+        let mut keys = Vec::new();
+        let mut heard = Vec::new();
+        for playlist_id in self.lists_in(item, cx) {
+            let context = library.playlist_context(playlist_id);
+
+            for id in self.ordered_ids(playlist_id, cx) {
+                let key = library.queue_keys_for(&[id]).ok();
+                let Some(key) = key.and_then(|mut keys| keys.pop()) else {
+                    continue;
+                };
+
+                ids.push(id);
+                keys.push(key);
+                heard.push(context.clone());
+            }
+        }
         if keys.is_empty() {
             return;
         }
 
+        let start = start_track
+            .and_then(|t| ids.iter().position(|&x| x == t))
+            .unwrap_or(0);
         let source = unknown_play::session_source();
         self.state.player.update(cx, |player, cx| {
             player.play_at(keys, start, cx);
             // After the play, never before: starting a session clears the scope and the pick.
             player.set_scope(continuation::Scope::View(ids.into()));
             player.set_unknown_source(source);
-            player.set_context(heard);
+            player.set_contexts(heard);
         });
     }
 
-    fn queue(&self, playlist_id: i64, next: bool, cx: &mut Context<Self>) {
-        let ids = self.ordered_ids(playlist_id, cx);
+    fn queue(&self, item: Item, next: bool, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self
+            .lists_in(item, cx)
+            .into_iter()
+            .flat_map(|id| self.ordered_ids(id, cx))
+            .collect();
         panel::queue_tracks(&self.state, &ids, next, cx);
     }
 
@@ -2123,6 +2149,50 @@ impl PlaylistsPanel {
             }))
     }
 
+    /// "Play", "Play Next" and "Add to Queue" for a playlist or a folder.
+    fn play_items(
+        &self,
+        menu: PopupMenu,
+        item: Item,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let play_panel = cx.entity().downgrade();
+        let next_panel = play_panel.clone();
+        let queue_panel = play_panel.clone();
+
+        menu.item(
+            PopupMenuItem::new(rox_i18n::t!("library-play"))
+                .icon(Icon::default().path(icons::PLAY))
+                .disabled(locked)
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = play_panel.upgrade() {
+                        this.update(cx, |this, cx| this.play(item, None, cx));
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("panel-play-next"))
+                .icon(Icon::default().path(icons::SKIP_FORWARD))
+                .disabled(locked)
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = next_panel.upgrade() {
+                        this.update(cx, |this, cx| this.queue(item, true, cx));
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("panel-add-to-queue"))
+                .icon(Icon::default().path(icons::LIST_MUSIC))
+                .disabled(locked)
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = queue_panel.upgrade() {
+                        this.update(cx, |this, cx| this.queue(item, false, cx));
+                    }
+                }),
+        )
+    }
+
     fn row_menu(
         &mut self,
         menu: PopupMenu,
@@ -2164,7 +2234,7 @@ impl PlaylistsPanel {
                         move |_, cx| {
                             if let Some(this) = play_panel.upgrade() {
                                 this.update(cx, |this, cx| {
-                                    this.play(playlist_id, Some(track_id), cx)
+                                    this.play(Item::Playlist(playlist_id), Some(track_id), cx)
                                 });
                             }
                         },
@@ -2212,40 +2282,7 @@ impl PlaylistsPanel {
                 let renames = !favourite && service.as_ref().is_none_or(|s| s.edits.rename);
                 let deletes = !favourite && service.as_ref().is_none_or(|s| s.edits.delete);
                 let locked = *tally == Tally::Locked;
-                let play_panel = weak.clone();
-                let menu = menu.item(
-                    PopupMenuItem::new(rox_i18n::t!("library-play"))
-                        .icon(Icon::default().path(icons::PLAY))
-                        .disabled(locked)
-                        .on_click(move |_, _, cx| {
-                            if let Some(this) = play_panel.upgrade() {
-                                this.update(cx, |this, cx| this.play(id, None, cx));
-                            }
-                        }),
-                );
-                let next_panel = weak.clone();
-                let queue_panel = weak.clone();
-                let menu = menu
-                    .item(
-                        PopupMenuItem::new(rox_i18n::t!("panel-play-next"))
-                            .icon(Icon::default().path(icons::SKIP_FORWARD))
-                            .disabled(locked)
-                            .on_click(move |_, _, cx| {
-                                if let Some(this) = next_panel.upgrade() {
-                                    this.update(cx, |this, cx| this.queue(id, true, cx));
-                                }
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new(rox_i18n::t!("panel-add-to-queue"))
-                            .icon(Icon::default().path(icons::LIST_MUSIC))
-                            .disabled(locked)
-                            .on_click(move |_, _, cx| {
-                                if let Some(this) = queue_panel.upgrade() {
-                                    this.update(cx, |this, cx| this.queue(id, false, cx));
-                                }
-                            }),
-                    );
+                let menu = self.play_items(menu, Item::Playlist(id), locked, cx);
 
                 let query_state = self.state.clone();
                 let menu = menu.when(smart, |menu| {

@@ -369,7 +369,7 @@ impl PlaylistsPanel {
                     if event.click_count > 1 && unknown {
                         this.play_unknown(ix, None, Some(window), cx);
                     } else if event.click_count > 1 {
-                        this.play(playlist_id, Some(track_id), cx);
+                        this.play(Item::Playlist(playlist_id), Some(track_id), cx);
                     } else if event.modifiers.shift || event.modifiers.secondary() {
                         this.select(ix, event.modifiers, cx);
                     } else if !this.selected.contains(&member_id) {

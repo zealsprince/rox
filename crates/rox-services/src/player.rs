@@ -2756,6 +2756,12 @@ impl Player {
         self.tag_head(vec![context; opened]);
     }
 
+    /// As [`Self::set_context`], for a play drawn from several playlists: one context per
+    /// entry, in the order they were played.
+    pub fn set_contexts(&mut self, contexts: Vec<ListenContext>) {
+        self.tag_head(contexts);
+    }
+
     /// Tags the entries the session opened with, one context each by pool index, whether the
     /// open has landed or is still on its way.
     fn tag_head(&mut self, contexts: Vec<ListenContext>) {

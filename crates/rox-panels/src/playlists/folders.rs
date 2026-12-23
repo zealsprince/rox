@@ -53,6 +53,20 @@ pub(super) fn outline(
     lines
 }
 
+/// The playlists in `folder` at any depth, in the order [`outline`] lists them.
+pub(super) fn held_in(playlists: &[Option<Playlist>], folders: &Folders, folder: i64) -> Vec<i64> {
+    outline(playlists, folders, &[])
+        .into_iter()
+        .filter_map(|line| match line {
+            Line::Playlist { at, place } if folders.within(place.folder?, folder) => {
+                playlists[at].as_ref().map(|playlist| playlist.id)
+            }
+
+            _ => None,
+        })
+        .collect()
+}
+
 /// Lists what `parent` holds and returns how many playlists are in it at any depth.
 fn level(
     parent: Option<i64>,
@@ -166,6 +180,14 @@ impl PlaylistsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
+        // Holding no playlist counts too: there's nothing in it to play.
+        let library = self.state.library.read(cx);
+        let locked = self.lists_in(Item::Folder(id), cx).iter().all(|&list| {
+            let stored = library.playlist_stored(list);
+            Tally::of(Some(&stored), 0) == Tally::Locked
+        });
+        let menu = self.play_items(menu, Item::Folder(id), locked, cx);
+
         let state = self.state.clone();
         let current = name.clone();
         let menu = menu.item(
@@ -612,6 +634,16 @@ mod tests {
                 "Loose",
             ]
         );
+    }
+
+    #[test]
+    fn a_folder_holds_its_playlists_in_the_order_the_tree_lists_them() {
+        let (listed, folders) = library();
+
+        // Glad is listed ahead of Rain, but Rain's folder comes before it in the tree.
+        assert_eq!(held_in(&listed, &folders, MOOD), [10, 11]);
+        assert_eq!(held_in(&listed, &folders, CALM), [10]);
+        assert!(held_in(&listed, &folders, 3).is_empty());
     }
 
     #[test]

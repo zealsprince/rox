@@ -6,6 +6,7 @@ use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
 use rox_core::settings::declared;
 use rox_core::settings::panel_presets::PresetEntry;
+use rox_panel_kit::bar_control;
 
 pub(crate) type NavSlot = (usize, Option<usize>);
 
@@ -2467,14 +2468,6 @@ fn chip_close(tip: Option<panel::Tip>, on_press: impl Fn(&mut App) + 'static) ->
         Some(tip) => tip.apply(close).into_any_element(),
         None => close.into_any_element(),
     }
-}
-
-/// gpui hands a press to every hitbox under it, so an unwrapped control drags the window.
-fn bar_control(control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(control)
 }
 
 #[derive(Default)]

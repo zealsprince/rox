@@ -66,8 +66,8 @@ pub mod ui;
 
 mod window_buttons;
 pub use window_buttons::{
-    icon_button, icon_controls, maximize, maximize_icon, maximize_tip, titlebar_press,
-    traffic_lights,
+    bar_control, icon_button, icon_controls, maximize, maximize_icon, maximize_tip, titlebar_press,
+    titlebar_second_press, traffic_lights,
 };
 
 mod window_chrome;

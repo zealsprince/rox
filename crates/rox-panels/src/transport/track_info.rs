@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use rox_core::fmt::fmt_track_no;
 use rox_panel_api::spin::{HOLD_BACK, Spinner};
+use rox_panel_kit::{bar_control, titlebar_second_press};
 use rox_services::plugin_favourites;
 use rox_services::thumbs::Thumb;
 
@@ -1129,38 +1130,37 @@ impl TrackInfoPanel {
 
     fn favourite_heart(&self, marks: Marks, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (glyph, lit) = marks.heart();
-        panel::Tip::keyed("favourite", marks.heart_tip())
-            .apply(
-                div()
-                    .flex_none()
-                    .size(palette::scaled_px(24.) * scale)
-                    .rounded(tokens::RADIUS)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path(glyph)
-                            .size(palette::scaled_px(15.) * scale)
-                            .text_color(if lit {
-                                palette::accent()
-                            } else {
-                                palette::text_faint()
+        let heart = panel::Tip::keyed("favourite", marks.heart_tip()).apply(
+            div()
+                .flex_none()
+                .size(palette::scaled_px(24.) * scale)
+                .rounded(tokens::RADIUS)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(glyph)
+                        .size(palette::scaled_px(15.) * scale)
+                        .text_color(if lit {
+                            palette::accent()
+                        } else {
+                            palette::text_faint()
+                        }),
+                )
+                .when(marks.id.is_none(), |d| d.opacity(0.4))
+                .when_some(marks.id, |d, id| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(palette::bg_control_hover()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this: &mut Self, _, _, cx| {
+                                plugin_favourites::toggle(&this.state.library, id, cx);
                             }),
-                    )
-                    .when(marks.id.is_none(), |d| d.opacity(0.4))
-                    .when_some(marks.id, |d, id| {
-                        d.cursor_pointer()
-                            .hover(|d| d.bg(palette::bg_control_hover()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this: &mut Self, _, _, cx| {
-                                    plugin_favourites::toggle(&this.state.library, id, cx);
-                                }),
-                            )
-                    }),
-            )
-            .into_any_element()
+                        )
+                }),
+        );
+        bar_control(heart).flex_none().into_any_element()
     }
 
     fn rating_stars(&self, id: Option<i64>, value: u8, _cx: &mut Context<Self>) -> AnyElement {
@@ -1178,7 +1178,7 @@ impl TrackInfoPanel {
             .flex()
             .items_center()
             .when(id.is_none(), |d| d.opacity(0.4))
-            .child(control)
+            .child(bar_control(control))
             .into_any_element()
     }
 }
@@ -1187,7 +1187,13 @@ impl Render for TrackInfoPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
+        panel::themed(&chrome, || {
+            self.body(window, cx)
+                .track_focus(&focus)
+                .when(chrome.anchor, |d| {
+                    d.on_mouse_down(MouseButton::Left, titlebar_second_press)
+                })
+        })
     }
 }
 

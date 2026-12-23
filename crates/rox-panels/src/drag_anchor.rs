@@ -48,7 +48,7 @@ impl DragAnchorPanel {
             .map(|d| justify(d, self.config.align))
             .px(tokens::SPACE_MD)
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_press)
             .child(
                 svg()
                     .path(icons::MOVE)

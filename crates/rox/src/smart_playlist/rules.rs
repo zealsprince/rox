@@ -226,8 +226,8 @@ impl SmartPlaylistWindow {
 
     fn new_row(&mut self, rule: Rule, window: &mut Window, cx: &mut Context<Self>) -> RuleRow {
         let placeholder = match takes(rule.field) {
-            Takes::Text => "smart-playlist-rule-value",
-            Takes::Count | Takes::Days => "smart-playlist-rule-value-number",
+            Takes::Text => "smart-playlist-rule-blank",
+            Takes::Count | Takes::Days => "smart-playlist-rule-blank-number",
         };
         let provider = self.completions(rule.field, rule.op, cx);
         let value = cx.new(|cx| {
@@ -387,9 +387,19 @@ impl SmartPlaylistWindow {
 
     pub(super) fn rules_block(&self, cx: &mut Context<Self>) -> Div {
         let rules: Vec<Rule> = self.rows.iter().map(|row| row.rule(cx)).collect();
-        let unfinished = rules
-            .iter()
-            .any(|rule| rule.op.takes_value() && rule.value.trim().is_empty());
+
+        let add = small_button(
+            rox_i18n::t!("smart-playlist-rule-add"),
+            icons::PLUS,
+            false,
+            cx.listener(|this, _, window, cx| this.add_rule(window, cx)),
+        )
+        .keyed("smart-rule-add");
+
+        let every = note(
+            rox_i18n::t!("smart-playlist-rule-every"),
+            palette::text_faint(),
+        );
 
         div()
             .flex()
@@ -402,26 +412,16 @@ impl SmartPlaylistWindow {
                     .map(|(row, rule)| self.rule_row(row, rule, cx)),
             )
             .child(
-                div().flex().flex_row().child(
-                    small_button(
-                        rox_i18n::t!("smart-playlist-rule-add"),
-                        icons::PLUS,
-                        false,
-                        cx.listener(|this, _, window, cx| this.add_rule(window, cx)),
-                    )
-                    .keyed("smart-rule-add"),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(tokens::SPACE_SM)
+                    .gap_y(tokens::SPACE_XS)
+                    .child(add)
+                    .child(every),
             )
-            .child(note(
-                rox_i18n::t!("smart-playlist-rule-every"),
-                palette::text_faint(),
-            ))
-            .when(unfinished, |d| {
-                d.child(note(
-                    rox_i18n::t!("smart-playlist-rule-blank"),
-                    palette::text_faint(),
-                ))
-            })
     }
 
     fn rule_row(&self, row: &RuleRow, rule: &Rule, cx: &mut Context<Self>) -> Div {
@@ -692,7 +692,7 @@ mod tests {
 
         assert!(rating("four").is_some());
         assert!(rating("4").is_none());
-        assert!(rating("").is_none(), "a blank rule has its own note");
+        assert!(rating("").is_none(), "a blank rule has its placeholder");
         assert!(value_warning(&rule(None, RuleOp::Has, "12\" Mix")).is_some());
         assert!(value_warning(&rule(None, RuleOp::Has, "12 Mix")).is_none());
     }

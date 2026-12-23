@@ -781,10 +781,13 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
 
     let source = crate::tag_source::open(path).ok()?;
     let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
-        let probe = lofty::probe::Probe::new(source)
-            .guess_file_type()
-            .ok()?
-            .options(crate::parse_opts());
+        let mut probe = lofty::probe::Probe::new(source);
+        // As `Probe::open` does. The guess gives up 1024 bytes behind an ID3 tag, and an MP3 may
+        // start later than that.
+        if let Some(kind) = lofty::file::FileType::from_path(path) {
+            probe = probe.set_file_type(kind);
+        }
+        let probe = probe.guess_file_type().ok()?.options(crate::parse_opts());
         let opts = crate::parse_opts();
 
         match probe.file_type() {
@@ -1875,6 +1878,43 @@ mod tests {
         assert_eq!(row.replay_gain.track_peak, Some(0.987654));
         assert_eq!(row.replay_gain.album_db, Some(-8.10));
         assert_eq!(row.replay_gain.album_peak, None);
+    }
+
+    /// LAME keeps an empty first frame for its info tag, which some programs never fill in: at
+    /// 320 kbps it's 1044 zeros. Other files carry two tags.
+    #[test]
+    fn an_mp3_whose_audio_starts_late_keeps_its_tags_and_length() {
+        let tag = |title: &str| {
+            let mut frame = b"TIT2".to_vec();
+            frame.extend((title.len() as u32 + 1).to_be_bytes());
+            frame.extend([0, 0, 3]);
+            frame.extend(title.as_bytes());
+            let mut tag = b"ID3\x03\x00\x00".to_vec();
+            tag.extend(crate::art::synchsafe_encode(frame.len() as u32));
+            tag.extend(frame);
+            tag
+        };
+        let audio = [&[0xFF, 0xFB, 0xE0, 0x00][..], &[0x55; 1040]]
+            .concat()
+            .repeat(40);
+
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, gap) in [
+            ("none", Vec::new()),
+            ("empty frame", vec![0; 1044]),
+            ("second tag", [tag("Host"), vec![0; 100_000]].concat()),
+        ] {
+            let path = tmp.path().join(format!("{name}.mp3"));
+            std::fs::write(&path, [tag("Host"), gap, audio.clone()].concat()).unwrap();
+
+            let row = read_one(&path).unwrap();
+            assert_eq!(row.title, "Host", "{name}");
+            assert!(
+                (1_000..1_100).contains(&row.duration_ms),
+                "{name}: {}",
+                row.duration_ms
+            );
+        }
     }
 
     #[test]

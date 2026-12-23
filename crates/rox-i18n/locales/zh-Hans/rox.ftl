@@ -1130,7 +1130,6 @@ settings-page-keymap = 快捷键
 settings-page-layout = 布局
 settings-page-library = 媒体库
 settings-page-mcp = MCP
-settings-page-ml-models = ML 模型
 settings-page-playback = 播放
 settings-page-plugins = 插件
 settings-page-providers = 数据源

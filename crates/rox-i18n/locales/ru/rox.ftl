@@ -1186,7 +1186,6 @@ settings-page-keymap = Клавиши
 settings-page-layout = Макет
 settings-page-library = Медиатека
 settings-page-mcp = MCP
-settings-page-ml-models = ML-модели
 settings-page-playback = Воспроизведение
 settings-page-plugins = Плагины
 settings-page-providers = Провайдеры

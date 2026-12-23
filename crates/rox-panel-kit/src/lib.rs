@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, AnyWeakEntity, App, Bounds, Context, Div, Element, ElementId, Entity,
-    Focusable as _, GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div,
-    prelude::*, px, svg,
+    Focusable as _, FontWeight, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, Pixels, Point, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window,
+    canvas, div, prelude::*, px, relative, rems, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -540,10 +540,97 @@ fn banner_shaped(
         .children(lines.into_iter().map(reason));
     shell.flex_col().child(head).child(body)
 }
+/// The line under a setting's label: a step down from it, and held to a width that reads
+/// as a paragraph however wide the window is.
+fn description_text(description: SharedString) -> Div {
+    div()
+        .max_w(rems(32.))
+        .text_size(rems(0.8125))
+        .line_height(relative(1.35))
+        .text_color(palette::alpha(palette::text(), 0xbf))
+        .child(description)
+}
+
+fn row_label(label: SharedString) -> Div {
+    div().font_weight(FontWeight::BOLD).child(label)
+}
+
+/// A label with its help behind an (i), when it has any.
+fn label_line(label: SharedString, help: Option<SharedString>) -> Div {
+    let help = help.map(|text| hint(&label, text));
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .child(row_label(label))
+        .children(help)
+}
+
+/// A row for anything but a switch: the label, the control under it, then any note that
+/// has to stay on the page, all on the one left edge.
+fn stacked_row(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    control: AnyElement,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(label_line(label.clone(), help))
+        .child(
+            // A row around the control, so it keeps its own width.
+            div()
+                .id(ElementId::Name(label))
+                .flex()
+                .flex_row()
+                .min_w_0()
+                .child(control),
+        )
+        .when_some(note, |d, note| d.child(description_text(note)))
+}
+
+/// A switch with something it governs, drawn under the switch's label.
+#[derive(IntoElement)]
+pub struct Valued {
+    switch: Toggle,
+    below: Option<AnyElement>,
+}
+
+pub fn valued(switch: Toggle, below: Option<AnyElement>) -> Valued {
+    Valued { switch, below }
+}
+
+impl RenderOnce for Valued {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(self.switch)
+            .children(self.below)
+    }
+}
+
+/// Keeps a control on the page while its switch is off, dimmed and out of reach, so the
+/// rows under it don't move.
+pub fn locked_unless(on: bool, control: impl IntoElement) -> AnyElement {
+    div()
+        .relative()
+        .child(control)
+        .when(!on, |d| {
+            d.opacity(0.4).child(div().absolute().inset_0().occlude())
+        })
+        .into_any_element()
+}
+
 pub fn setting_row(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
     setting_row_dyn(label, description, control)
 }
@@ -551,73 +638,41 @@ pub fn setting_row(
 pub fn setting_row_dyn(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
-    let label = label.into();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(tokens::SPACE_MD)
-                .child(label.clone())
-                .child(div().id(ElementId::Name(label)).flex_none().child(control)),
-        )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
+    row(label.into(), description, None, control)
 }
 
+/// A row whose text stays on the page: a warning, a lock's reason, or a value, which has
+/// to be read before acting.
+pub fn setting_row_noted(
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    control: impl IntoElement + 'static,
+) -> Div {
+    row(label.into(), None, note, control)
+}
+
+fn row(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    control: impl IntoElement + 'static,
+) -> Div {
+    match as_switch(control) {
+        Ok((switch, below)) => leading_row(label, help, note, switch, below),
+        Err(control) => stacked_row(label, help, note, control.into_any_element()),
+    }
+}
+
+/// The same row as [`setting_row_dyn`]. A control has the row's whole width to itself
+/// either way.
 pub fn setting_row_wrap(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
-    let label = label.into();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_y(px(2.))
-                // A margin rather than a column gap: taffy counts the gap against a wrapped line
-                // too.
-                .child(div().mr(tokens::SPACE_SM).child(label.clone()))
-                .child(
-                    div()
-                        .id(ElementId::Name(label))
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .flex_grow()
-                        .flex_shrink()
-                        .min_w_0()
-                        .child(control),
-                ),
-        )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
+    setting_row_dyn(label, description, control)
 }
 
 pub fn setting_block(
@@ -626,10 +681,30 @@ pub fn setting_block(
     trailing: Option<AnyElement>,
     control: impl IntoElement,
 ) -> Div {
+    block(label.into(), description, None, trailing, control)
+}
+
+/// [`setting_block`] with its text left on the page.
+pub fn setting_block_noted(
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    control: impl IntoElement,
+) -> Div {
+    block(label.into(), None, note, trailing, control)
+}
+
+fn block(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    control: impl IntoElement,
+) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(px(6.))
         .child(
             div()
                 .flex()
@@ -637,20 +712,13 @@ pub fn setting_block(
                 .items_center()
                 .justify_between()
                 .gap(tokens::SPACE_MD)
-                .child(label.into())
+                .child(label_line(label, help))
                 .when_some(trailing, |d, trailing| {
                     d.child(div().flex_none().child(trailing))
                 }),
         )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
-        .child(div().mt(tokens::SPACE_XS).child(control))
+        .child(div().child(control))
+        .when_some(note, |d, note| d.child(description_text(note)))
 }
 
 pub struct ModeSpec<V> {
@@ -676,7 +744,7 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(0.))
                 // No explicit width: `w_full` against an unresolved parent falls back to auto.
                 .min_w_0()
                 .p(tokens::SPACE_SM)
@@ -724,17 +792,12 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
                         )
                         .child(
                             div()
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(palette::text())
                                 .child(option.label.clone()),
                         ),
                 )
-                .child(
-                    div()
-                        .pl(px(10.) + tokens::SPACE_SM)
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(option.description.clone()),
-                ),
+                .child(description_text(option.description.clone()).pl(px(10.) + tokens::SPACE_SM)),
         );
     }
     list
@@ -1289,22 +1352,99 @@ pub fn toggle_face(on: bool) -> Div {
     toggle_track(on)
 }
 
-fn toggle_track(on: bool) -> Div {
+/// A row whose whole control is a switch puts it ahead of the label, where the eye
+/// finds the two together. Hands the control back when it is anything else.
+fn as_switch<E: 'static>(control: E) -> Result<(Toggle, Option<AnyElement>), E> {
+    let mut slot = Some(control);
+    let any = &mut slot as &mut dyn std::any::Any;
+    if let Some(switch) = any.downcast_mut::<Option<Toggle>>() {
+        return Ok((switch.take().expect("filled above"), None));
+    }
+    if let Some(valued) = any.downcast_mut::<Option<Valued>>() {
+        let Valued { switch, below } = valued.take().expect("filled above");
+        return Ok((switch, below));
+    }
+    Err(slot.expect("filled above"))
+}
+
+/// The switch, then its label, which flips it too.
+fn leading_row(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    switch: Toggle,
+    below: Option<AnyElement>,
+) -> Div {
+    let help = help.map(|text| hint(&label, text));
+    let flip = switch.on_change.clone();
+    let name = div()
+        .id(ElementId::Name(format!("label:{label}").into()))
+        .font_weight(FontWeight::BOLD)
+        .child(label.clone())
+        .when_some(flip, |d, flip| {
+            d.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    ui::note_pointer_press(cx);
+                    flip(&ui::Press, window, cx)
+                })
+        });
+
     div()
-        .w(px(34.))
-        .h(px(18.))
-        .flex_none()
-        .rounded_full()
-        .bg(palette::bg_control())
         .flex()
-        .items_center()
-        .when(on, |d| d.justify_end())
-        .p(px(2.))
-        .child(div().size(px(14.)).rounded_full().bg(if on {
-            palette::accent()
-        } else {
-            palette::text_faint()
-        }))
+        .flex_row()
+        .items_start()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .id(ElementId::Name(label))
+                .flex_none()
+                .pt(px(2.))
+                .child(switch),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                // In a row of its own, so only the words take the click.
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .child(name)
+                        .children(help),
+                )
+                .when_some(below, |d, below| {
+                    d.child(div().flex().flex_row().child(below))
+                })
+                .when_some(note, |d, note| d.child(description_text(note))),
+        )
+}
+
+/// The description, kept out of the way behind an (i) until it is asked for.
+fn hint(label: &SharedString, text: SharedString) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("hint:{label}").into()))
+        .flex_none()
+        .child(
+            svg()
+                .path(icons::INFO)
+                .size(px(13.))
+                .text_color(palette::text_faint()),
+        )
+        .tooltip(move |window, cx| {
+            let text = text.clone();
+            Tooltip::element(move |_, _| div().max_w(rems(22.)).text_xs().child(text.clone()))
+                .build(window, cx)
+        })
+}
+
+fn toggle_track(on: bool) -> Div {
+    ui::checkbox(on)
 }
 
 pub fn toggle<P: 'static>(
@@ -1320,30 +1460,41 @@ type OnToggle<P> = Rc<dyn Fn(&mut P, bool, &mut Context<P>)>;
 fn toggle_boxed<P: 'static>(on: bool, on_change: OnToggle<P>, cx: &mut Context<P>) -> Toggle {
     Toggle {
         on,
-        on_change: Rc::new(cx.listener(move |this, _, _, cx| on_change(this, !on, cx))),
+        on_change: Some(Rc::new(
+            cx.listener(move |this, _, _, cx| on_change(this, !on, cx)),
+        )),
     }
 }
 
 #[derive(IntoElement)]
 pub struct Toggle {
     on: bool,
-    on_change: ui::OnPress,
+    /// `None` draws the switch locked.
+    on_change: Option<ui::OnPress>,
 }
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(on_change) = self.on_change else {
+            return toggle_track(self.on).opacity(0.5).into_any_element();
+        };
         let focus = ui::control_focus("toggle", window, cx);
         let focused = focus.is_focused(window);
         let base = toggle_track(self.on)
             .key_context(ui::CONTROL_CONTEXT)
             .cursor_pointer()
             .track_focus(&focus.tab_index(0).tab_stop(true));
-        ui::pressable(base, self.on_change).children(ui::focus_ring(focused, px(9.), cx))
+        ui::pressable(base, on_change)
+            .children(ui::focus_ring(focused, tokens::RADIUS, cx))
+            .into_any_element()
     }
 }
 
-pub fn toggle_locked(on: bool) -> Div {
-    toggle_track(on).opacity(0.5)
+pub fn toggle_locked(on: bool) -> Toggle {
+    Toggle {
+        on,
+        on_change: None,
+    }
 }
 
 pub const TYPE_AHEAD: Duration = Duration::from_millis(1000);
@@ -1692,10 +1843,9 @@ fn segments<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Div {
-    segments_ending(options, picked, available, render, on_pick, false, cx)
+    segments_ending(options, picked, available, render, on_pick, cx)
 }
 
-/// `open_end` leaves the last segment's right corners square, for a segment the caller adds.
 #[allow(clippy::too_many_arguments)]
 fn segments_ending<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     options: &[(L, V)],
@@ -1703,7 +1853,6 @@ fn segments_ending<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     available: impl Fn(V) -> bool,
     render: impl Fn(L, bool) -> AnyElement,
     on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
-    open_end: bool,
     cx: &mut Context<P>,
 ) -> Div {
     let faces = options
@@ -1721,7 +1870,7 @@ fn segments_ending<P: 'static, L: Clone, V: PartialEq + Copy + 'static>(
     // The pick goes out by index so the row and its handlers compile once, not once per caller.
     let values: Vec<V> = options.iter().map(|(_, value)| *value).collect();
     let pick: PickIndex<P> = Rc::new(move |this, i, cx| on_pick(this, values[i], cx));
-    segment_row(faces, open_end, pick_on(cx.entity().downgrade(), pick))
+    segment_row(faces, pick_on(cx.entity().downgrade(), pick))
 }
 
 type PickIndex<P> = Rc<dyn Fn(&mut P, usize, &mut Context<P>)>;
@@ -1739,9 +1888,18 @@ struct SegmentFace {
     face: AnyElement,
 }
 
-fn segment_row(faces: Vec<SegmentFace>, open_end: bool, pick: PickAt) -> Div {
-    let last = faces.len().saturating_sub(1);
-    let mut group = div().flex().flex_row().flex_none().items_center();
+fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
+    let mut group = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(tokens::RADIUS)
+        .border_1()
+        .border_color(palette::alpha(palette::text_faint(), 0x80))
+        .bg(palette::bg_control());
     for (i, face) in faces.into_iter().enumerate() {
         let SegmentFace {
             picked,
@@ -1753,14 +1911,8 @@ fn segment_row(faces: Vec<SegmentFace>, open_end: bool, pick: PickAt) -> Div {
             div()
                 .px(tokens::SPACE_SM)
                 .py(tokens::SPACE_XS)
-                .when(i > 0, |d| d.ml(px(1.)))
-                .when(i == 0, |d| d.rounded_l(tokens::RADIUS))
-                .when(i == last && !open_end, |d| d.rounded_r(tokens::RADIUS))
-                .bg(if picked {
-                    palette::accent()
-                } else {
-                    palette::bg_control()
-                })
+                .rounded(px(4.))
+                .when(picked, |d| d.bg(palette::accent()))
                 .when(!available, |d| d.opacity(0.5))
                 .when(available, |d| {
                     d.when(!picked, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
@@ -1817,7 +1969,6 @@ pub fn choices_shared_then<P: 'static, V: PartialEq + Copy + 'static>(
         |_| true,
         segment_label,
         on_pick,
-        true,
         cx,
     )
     .child(last)

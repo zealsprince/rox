@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
-use gpui::{Axis, DragMoveEvent, ScrollAnchor, ScrollHandle, relative};
+use gpui::{Axis, DragMoveEvent, ScrollHandle, relative};
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_library::fold::fold;
 use rox_library::order::{Cut, Kind, Order, Sort, choices, keys};
@@ -361,21 +361,6 @@ fn sorts_line(kind: Kind, sorts: &Order) -> Div {
 }
 
 impl SettingsWindow {
-    /// Scrolls the page to `section` when it is the one the window was asked to open at.
-    fn landed(&self, section: Section, window: &mut Window, cx: &mut App) -> Section {
-        if section.name().is_none() || self.landing.get() != section.name() {
-            return section;
-        }
-        self.landing.set(None);
-
-        let anchor = ScrollAnchor::for_handle(self.scroll.clone());
-        anchor.scroll_to(window, cx);
-        // The anchor moves the page on the next frame and asks for no redraw of its own.
-        window.on_next_frame(|window, _| window.refresh());
-
-        section.anchored(anchor)
-    }
-
     fn set_order_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.order_form.kind == kind {
             return;
@@ -548,7 +533,7 @@ impl SettingsWindow {
             window.request_animation_frame();
         }
 
-        let section = Section::new(
+        Section::new(
             q,
             icons::LIST_ORDERED,
             rox_i18n::t!("order-saved"),
@@ -560,9 +545,7 @@ impl SettingsWindow {
                 )
             },
         )
-        .named(SAVED_SECTION);
-
-        self.landed(section, window, cx)
+        .named(SAVED_SECTION)
     }
 
     fn saved_orders_body(&self, cx: &mut Context<Self>) -> Div {

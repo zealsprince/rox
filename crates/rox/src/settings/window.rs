@@ -105,6 +105,9 @@ const ALBUMS_COL_W: Pixels = px(56.);
 const SIZE_COL_W: Pixels = px(72.);
 const ACTION_COL_W: Pixels = px(48.);
 
+/// Wider than the other windows' sidebars, for the section titles indented under a page.
+const NAV_W: Pixels = px(200.);
+
 const RG_POLL: Duration = Duration::from_millis(250);
 
 struct OpenSettings(WindowHandle<Root>);
@@ -160,7 +163,6 @@ enum Page {
     Keymap,
     Library,
     Mcp,
-    MlModels,
     Playback,
     Providers,
     Radio,
@@ -197,7 +199,6 @@ const PAGES: &[(Page, &str, &str)] = &[
     (Page::Keymap, "settings-page-keymap", icons::KEYBOARD),
     (Page::Library, "settings-page-library", icons::LIST_MUSIC),
     (Page::Mcp, "settings-page-mcp", icons::LINK),
-    (Page::MlModels, "settings-page-ml-models", icons::LAYERS),
     (Page::Playback, "settings-page-playback", icons::PLAY),
     (Page::Providers, "settings-page-providers", icons::DOWNLOAD),
     (Page::Radio, "settings-page-radio", icons::RADIO),
@@ -321,6 +322,8 @@ impl Pending {
 
 struct SettingsWindow {
     page: Page,
+    /// The title of the section shown on a page that splits. `None` is the first.
+    section: Option<SharedString>,
     search: Entity<SearchBox>,
     search_scoped: bool,
     base: Palette,
@@ -986,6 +989,7 @@ impl SettingsWindow {
         let library_wait = cx.new(|_| LibraryWait::new(library.clone()));
         SettingsWindow {
             page: Page::Appearance,
+            section: None,
             search,
             search_scoped: false,
             base,
@@ -1332,6 +1336,8 @@ impl SettingsWindow {
         self.flush_pending_edits(this, cx).detach();
 
         self.page = page;
+        self.section = None;
+        self.scroll.set_offset(Default::default());
         self.landing.set(None);
         self.order_form.forget_reach();
         if !self.search_scoped {
@@ -1348,6 +1354,17 @@ impl SettingsWindow {
         // Disk state can change behind the window, so opening the page measures it fresh.
         self.dictionary_disk = None;
         self.model_sizes_running = None;
+        cx.notify();
+    }
+
+    fn open_section(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        self.flush_pending_edits(this, cx).detach();
+
+        self.landing.set(None);
+        self.order_form.forget_reach();
+        self.section = Some(title);
+        self.scroll.set_offset(Default::default());
         cx.notify();
     }
 
@@ -1393,7 +1410,6 @@ impl SettingsWindow {
             Page::Keymap => self.keymap_page(q, cx),
             Page::Library => self.library_page(q, window, cx),
             Page::Mcp => self.mcp_page(q, window, cx),
-            Page::MlModels => self.ml_models_page(q, cx),
             Page::Playback => self.playback_page(q, cx),
             Page::Plugins => self.plugins_page(q, cx),
             Page::Providers => self.providers_page(q, cx),
@@ -1570,7 +1586,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::integrations::frames::frame_begins(window, cx);
 
-        let columns = grid_columns(window);
+        let columns = grid_columns(window, NAV_W);
 
         let player = self.player;
         palette::note_focus(player, window.is_window_active(), cx);
@@ -1603,7 +1619,7 @@ impl Render for SettingsWindow {
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()
             .copied()
-            .filter(|&(page, ..)| self.ai_enabled || !matches!(page, Page::Mcp | Page::MlModels))
+            .filter(|&(page, ..)| self.ai_enabled || page != Page::Mcp)
             .collect();
         let results: Option<Vec<_>> = (q.active() && !scoped).then(|| {
             pages
@@ -1625,7 +1641,40 @@ impl Render for SettingsWindow {
             .update(cx, |search, cx| search.element_with_suffix(Some(scope), cx));
 
         panel::window_body(player, || {
+            // Built ahead of the sidebar, which lists the sections of the page on screen.
+            let mut titles = Vec::new();
+            let mut shown = None;
+            let page = match results.as_ref() {
+                Some(_) => None,
+                None => {
+                    let mut body = self.build_page(self.page, &q, columns, window, cx);
+                    if q.active() && body.hits() == 0 {
+                        Some(Self::no_matches(&text))
+                    } else {
+                        // A lone section has nothing to pick between.
+                        if !q.active() && body.titles().len() > 1 {
+                            titles = body.titles();
+                            if let Some(title) =
+                                self.landing.get().and_then(|name| body.title_of(name))
+                            {
+                                self.landing.set(None);
+                                self.scroll.set_offset(Default::default());
+                                self.section = Some(title);
+                            }
+                            shown = self
+                                .section
+                                .clone()
+                                .filter(|picked| titles.contains(picked))
+                                .or_else(|| titles.first().cloned());
+                            body = body.only(shown.as_ref());
+                        }
+                        Some(body.element())
+                    }
+                }
+            };
+
             let sidebar = sidebar()
+                .w(NAV_W)
                 .child(
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -1649,7 +1698,27 @@ impl Render for SettingsWindow {
                                     && index.checked_sub(1).is_none_or(|before| {
                                         !pages[before].0.holds_custom_content()
                                     });
-                                let picked = self.page == page;
+                                let current = self.page == page;
+                                let children: Vec<AnyElement> = current
+                                    .then_some(&titles)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|title| {
+                                        let picked = shown.as_ref() == Some(title);
+                                        let title = title.clone();
+                                        settings_ui::nav_child(
+                                            title.clone(),
+                                            picked,
+                                            move |this: &mut Self, _, cx| {
+                                                this.open_section(title.clone(), cx);
+                                            },
+                                            cx,
+                                        )
+                                        .into_any_element()
+                                    })
+                                    .collect();
+                                // With its sections listed, the picked one carries the highlight.
+                                let picked = current && children.is_empty();
                                 let pick =
                                 move |this: &mut Self,
                                       window: &mut Window,
@@ -1669,6 +1738,7 @@ impl Render for SettingsWindow {
                                     .map(IntoElement::into_any_element)
                                     .into_iter()
                                     .chain(std::iter::once(row.into_any_element()))
+                                    .chain(children)
                             },
                         ))
                     },
@@ -1688,14 +1758,7 @@ impl Render for SettingsWindow {
 
             let page = match results {
                 Some(results) => self.search_results(&text, results, cx),
-                None => {
-                    let body = self.build_page(self.page, &q, columns, window, cx);
-                    if q.active() && body.hits() == 0 {
-                        Self::no_matches(&text)
-                    } else {
-                        body.element()
-                    }
-                }
+                None => page.expect("built above when there are no results"),
             };
 
             div()
@@ -1786,7 +1849,6 @@ mod tests {
             Page::Integrations => "settings-page-integrations",
             Page::Library => "settings-page-library",
             Page::Mcp => "settings-page-mcp",
-            Page::MlModels => "settings-page-ml-models",
             Page::Playback => "settings-page-playback",
             Page::Plugins => "settings-page-plugins",
             Page::Providers => "settings-page-providers",
@@ -1807,7 +1869,6 @@ mod tests {
         Page::Keymap,
         Page::Library,
         Page::Mcp,
-        Page::MlModels,
         Page::Playback,
         Page::Plugins,
         Page::Providers,

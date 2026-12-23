@@ -1748,7 +1748,7 @@ impl MilkdropPanel {
                         &rox_i18n::t!("milkdrop-current"),
                         &["preset", "now playing", "current"],
                         || {
-                            panel::setting_block(
+                            panel::setting_block_noted(
                                 rox_i18n::t!("milkdrop-current"),
                                 Some(showing),
                                 None,

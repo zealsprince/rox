@@ -437,7 +437,7 @@ impl SettingsWindow {
                         );
 
                     match over_limit {
-                        Some(limit) => rows.row_dyn(
+                        Some(limit) => rows.noted(
                             &["monitor", "auto", "rescan", "folder"],
                             rox_i18n::t!("settings-library-watch-folders"),
                             Some(rox_i18n::t!(
@@ -685,7 +685,7 @@ impl SettingsWindow {
                         size = human_size(dictionary.bytes)
                     ));
                 }
-                let rows = rows.row_dyn(
+                let rows = rows.noted(
                     &["dictionary", "japanese", "romanize", "kanji", "download"],
                     dictionary.label,
                     Some(description.into()),

@@ -1165,7 +1165,6 @@ settings-page-keymap = Atajos de teclado
 settings-page-layout = Disposición
 settings-page-library = Biblioteca
 settings-page-mcp = MCP
-settings-page-ml-models = Modelos de ML
 settings-page-playback = Reproducción
 settings-page-plugins = Plugins
 settings-page-providers = Proveedores

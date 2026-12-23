@@ -8,8 +8,8 @@ other. Every tool is a straight proxy of one socket method.
 
 Two switches, both off by default:
 
-1. **Enable AI Features** at the top of Settings > Application. Reveals the MCP and
-   ML Models pages.
+1. **Enable AI Features** at the top of Settings > Application. Reveals the MCP page, and the
+   model list right under the switch.
 2. **Enable MCP Server** on Settings > MCP.
 
 The proxy checks both on every tool call, so a flip applies to the next call without

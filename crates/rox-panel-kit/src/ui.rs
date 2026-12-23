@@ -35,7 +35,7 @@ pub fn checkbox(on: bool) -> Div {
         .border_color(if on {
             palette::accent()
         } else {
-            palette::border()
+            palette::text_faint()
         })
         .bg(if on {
             palette::accent()
@@ -56,15 +56,18 @@ pub const SIDEBAR_W: Pixels = px(160.);
 
 pub const COLOR_CELL_MIN_W: Pixels = px(150.);
 
-pub const SECTION_GAP: Pixels = px(20.);
+pub const SECTION_GAP: Pixels = px(32.);
+
+/// Between one setting and the next, well over the space inside either.
+const ROW_GAP: Pixels = px(16.);
 
 pub const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     width: px(560.),
     height: px(400.),
 };
 
-pub fn grid_columns(window: &Window) -> usize {
-    let page_w = window.viewport_size().width - SIDEBAR_W - tokens::SPACE_MD * 2.;
+pub fn grid_columns(window: &Window, sidebar_w: Pixels) -> usize {
+    let page_w = window.viewport_size().width - sidebar_w - tokens::SPACE_MD * 2.;
     usize::clamp((page_w / COLOR_CELL_MIN_W) as usize, 2, 4)
 }
 
@@ -118,6 +121,20 @@ pub fn nav_item<P: 'static>(
     nav_row(label, icon, picked, false, on_pick, cx)
 }
 
+/// A row under a nav item: indented to the item's label, with no icon of its own.
+pub fn nav_child<P: 'static>(
+    label: impl Into<SharedString>,
+    picked: bool,
+    on_pick: impl Fn(&mut P, &mut Window, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> NavRow {
+    let mut row = nav_row(label, "", picked, !picked, on_pick, cx);
+    row.id = ElementId::Name(format!("nav-child:{}", row.label).into());
+    row.icon = None;
+    row.base = row.base.pl(tokens::SPACE_MD + px(14.) + tokens::SPACE_SM);
+    row
+}
+
 fn nav_row<P: 'static>(
     label: impl Into<SharedString>,
     icon: &'static str,
@@ -141,7 +158,7 @@ fn nav_row<P: 'static>(
             .when(picked, |d| d.bg(palette::bg_control_active()))
             .when(quiet, |d| d.text_color(palette::text_muted())),
         label,
-        icon,
+        icon: Some(icon),
         picked,
         quiet,
         on_pick: Rc::new(cx.listener(move |this, _, window, cx| on_pick(this, window, cx))),
@@ -153,7 +170,7 @@ pub struct NavRow {
     id: ElementId,
     base: Div,
     label: SharedString,
-    icon: &'static str,
+    icon: Option<&'static str>,
     picked: bool,
     quiet: bool,
     on_pick: OnPress,
@@ -187,12 +204,9 @@ impl RenderOnce for NavRow {
             .track_focus(&focus.tab_index(0).tab_stop(true))
             .when(!picked, |d| d.hover(|d| d.bg(palette::bg_menu_hover())));
         pressable(base, self.on_pick)
-            .child(
-                svg()
-                    .path(self.icon)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(ink),
+            .children(
+                self.icon
+                    .map(|icon| svg().path(icon).size(px(14.)).flex_none().text_color(ink)),
             )
             .child(self.label)
             .children(focus_ring(focused, tokens::RADIUS, cx))
@@ -310,7 +324,7 @@ fn build_section(
         .id(ElementId::Name(label.clone()))
         .flex()
         .flex_col()
-        .gap(tokens::SPACE_SM)
+        .gap(tokens::SPACE_MD)
         .child(
             div()
                 .flex()
@@ -381,9 +395,16 @@ impl Query {
     }
 }
 
+/// One section of a page: its title, `None` for a bare one, and what it draws.
+struct Part {
+    label: Option<SharedString>,
+    name: Option<&'static str>,
+    body: AnyElement,
+}
+
 /// Search builds every page each keystroke, so page builders must stay pure reads.
 pub struct PageBody {
-    body: Div,
+    sections: Vec<Part>,
     hits: usize,
 }
 
@@ -391,14 +412,18 @@ impl PageBody {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
-            body: div().flex().flex_col().gap(SECTION_GAP),
+            sections: Vec::new(),
             hits: 0,
         }
     }
 
     pub fn section(mut self, section: Section) -> Self {
         if let Some(body) = section.body {
-            self.body = self.body.child(body);
+            self.sections.push(Part {
+                label: section.label,
+                name: section.name,
+                body,
+            });
             self.hits += section.hits;
         }
         self
@@ -412,8 +437,43 @@ impl PageBody {
         self.hits
     }
 
+    /// The titles of the sections on the page, in the order they draw.
+    pub fn titles(&self) -> Vec<SharedString> {
+        self.sections
+            .iter()
+            .filter_map(|part| part.label.clone())
+            .collect()
+    }
+
+    /// The title of the section a window can be asked to open at by `name`.
+    pub fn title_of(&self, name: &str) -> Option<SharedString> {
+        self.sections
+            .iter()
+            .find(|part| part.name == Some(name))
+            .and_then(|part| part.label.clone())
+    }
+
+    /// Drops every section but the one titled `title`. A title the page doesn't have keeps the
+    /// first section, so a condition or a language change never leaves the page blank.
+    pub fn only(mut self, title: Option<&SharedString>) -> Self {
+        let at = title
+            .and_then(|title| {
+                self.sections
+                    .iter()
+                    .position(|part| part.label.as_ref() == Some(title))
+            })
+            .unwrap_or(0);
+        self.sections = self.sections.into_iter().skip(at).take(1).collect();
+        self
+    }
+
     pub fn element(self) -> AnyElement {
-        self.body.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(SECTION_GAP)
+            .children(self.sections.into_iter().map(|part| part.body))
+            .into_any_element()
     }
 }
 
@@ -421,6 +481,7 @@ pub struct Section {
     body: Option<AnyElement>,
     hits: usize,
     name: Option<&'static str>,
+    label: Option<SharedString>,
 }
 
 impl Section {
@@ -440,10 +501,12 @@ impl Section {
 
         Self {
             body: Some(
-                section_with_icon(Some(icon), label, trailing, rows.body).into_any_element(),
+                section_with_icon(Some(icon), label.clone(), trailing, rows.body)
+                    .into_any_element(),
             ),
             hits: rows.hits,
             name: None,
+            label: Some(label),
         }
     }
 
@@ -457,6 +520,7 @@ impl Section {
             body: Some(rows.body.into_any_element()),
             hits: rows.hits,
             name: None,
+            label: None,
         }
     }
 
@@ -465,6 +529,7 @@ impl Section {
             body: None,
             hits: 0,
             name: None,
+            label: None,
         }
     }
 
@@ -505,7 +570,7 @@ impl<'a> Rows<'a> {
         Self {
             q,
             all,
-            body: div().flex().flex_col().gap(tokens::SPACE_MD),
+            body: div().flex().flex_col().gap(ROW_GAP),
             hits: 0,
         }
     }
@@ -514,7 +579,7 @@ impl<'a> Rows<'a> {
         mut self,
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(&[], &label, description.as_ref().map(|d| d.as_ref())) {
@@ -531,7 +596,7 @@ impl<'a> Rows<'a> {
         mut self,
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(&[], &label, description.as_ref().map(|d| d.as_ref())) {
@@ -547,7 +612,7 @@ impl<'a> Rows<'a> {
         mut self,
         key: &'static str,
         keywords: &[&str],
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         if let Some((label, description)) = self.keep_key(key, keywords) {
             self.body = self
@@ -586,12 +651,30 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// [`Rows::row_dyn`] with its text left on the page.
+    pub fn noted(
+        mut self,
+        keywords: &[&str],
+        label: impl Into<SharedString>,
+        note: Option<SharedString>,
+        control: impl IntoElement + 'static,
+    ) -> Self {
+        let label = label.into();
+        if self.keep(keywords, &label, note.as_ref().map(|d| d.as_ref())) {
+            self.body = self
+                .body
+                .child(crate::setting_row_noted(label, note, control));
+            self.hits += 1;
+        }
+        self
+    }
+
     pub fn row_dyn(
         mut self,
         keywords: &[&str],
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(keywords, &label, None) {
@@ -1345,10 +1428,9 @@ pub fn segment_select(
             .flex_none()
             .items_center()
             .gap(tokens::SPACE_XS)
-            .ml(px(1.))
             .px(tokens::SPACE_SM)
             .py(tokens::SPACE_XS)
-            .rounded_r(tokens::RADIUS)
+            .rounded(px(4.))
             .cursor_pointer(),
         label: label.into(),
         picked,
@@ -2359,5 +2441,47 @@ mod search_tests {
         assert_eq!(count("colu"), 1);
         assert_eq!(count("field"), 1);
         assert_eq!(count("stripes"), 0);
+    }
+}
+
+#[cfg(test)]
+mod page_body_tests {
+    use super::*;
+
+    fn page() -> PageBody {
+        let q = Query::parse("");
+        let section = |title: &'static str| {
+            Section::new(&q, "", title, None, |rows| {
+                rows.custom(&[], || div().into_any_element())
+            })
+        };
+        PageBody::new()
+            .section(section("Interface"))
+            .section(section("Window"))
+    }
+
+    #[test]
+    fn a_named_section_gives_its_title() {
+        let q = Query::parse("");
+        let named = Section::new(&q, "", "Saved", None, |rows| {
+            rows.custom(&[], || div().into_any_element())
+        })
+        .named("saved");
+        let page = page().section(named);
+        assert_eq!(page.title_of("saved"), Some("Saved".into()));
+        assert_eq!(page.title_of("gone"), None);
+    }
+
+    #[test]
+    fn only_keeps_the_titled_section() {
+        let title = SharedString::from("Window");
+        assert_eq!(page().only(Some(&title)).titles(), [title]);
+    }
+
+    #[test]
+    fn only_falls_back_to_the_first_section() {
+        let gone = SharedString::from("Gone");
+        assert_eq!(page().only(Some(&gone)).titles(), ["Interface"]);
+        assert_eq!(page().only(None).titles(), ["Interface"]);
     }
 }

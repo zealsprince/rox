@@ -1158,7 +1158,6 @@ settings-page-keymap = Scorciatoie
 settings-page-layout = Layout
 settings-page-library = Libreria
 settings-page-mcp = MCP
-settings-page-ml-models = Modelli ML
 settings-page-playback = Riproduzione
 settings-page-plugins = Plugin
 settings-page-providers = Provider

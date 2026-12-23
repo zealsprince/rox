@@ -1151,7 +1151,6 @@ settings-page-keymap = Tastenbelegung
 settings-page-layout = Layout
 settings-page-library = Bibliothek
 settings-page-mcp = MCP
-settings-page-ml-models = ML-Modelle
 settings-page-playback = Wiedergabe
 settings-page-plugins = Plugins
 settings-page-providers = Anbieter

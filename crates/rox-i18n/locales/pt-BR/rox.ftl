@@ -1157,7 +1157,6 @@ settings-page-keymap = Atalhos
 settings-page-layout = Layout
 settings-page-library = Biblioteca
 settings-page-mcp = MCP
-settings-page-ml-models = Modelos de ML
 settings-page-playback = Reprodução
 settings-page-plugins = Plugins
 settings-page-providers = Provedores

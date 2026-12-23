@@ -1069,20 +1069,44 @@ impl SettingsWindow {
         let limit = declared::LIMIT_FRAME_RATE.now();
         let background = declared::LOWER_IN_BACKGROUND.now();
 
-        let max_fps = Self::rate_switch(
+        let max_fps = Self::rate_slider(
             &self.visuals_fps_scrub,
             &self.value_edit,
-            limit.then(|| declared::MAX_FPS.now()),
-            |on, cx| declared::LIMIT_FRAME_RATE.set(on, cx),
+            limit,
+            declared::MAX_FPS.now(),
             |fps, cx| declared::MAX_FPS.set(fps, cx),
             cx,
         );
-        let behind = Self::rate_switch(
+        let behind = Self::rate_slider(
             &self.visuals_background_scrub,
             &self.value_edit,
-            background.then(|| declared::BACKGROUND_FPS.now()),
-            |on, cx| declared::LOWER_IN_BACKGROUND.set(on, cx),
+            background,
+            declared::BACKGROUND_FPS.now(),
             |fps, cx| declared::BACKGROUND_FPS.set(fps, cx),
+            cx,
+        );
+        let limit_switch = panel::toggle(
+            limit,
+            |_: &mut Self, on, cx| {
+                declared::LIMIT_FRAME_RATE.set(on, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let background_switch = panel::toggle(
+            background,
+            |_: &mut Self, on, cx| {
+                declared::LOWER_IN_BACKGROUND.set(on, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let dense_switch = panel::toggle(
+            declared::HIGH_DPI.now(),
+            |_: &mut Self, on, cx| {
+                declared::HIGH_DPI.set(on, cx);
+                cx.notify();
+            },
             cx,
         );
 
@@ -1110,45 +1134,63 @@ impl SettingsWindow {
             q,
             icons::GAUGE,
             rox_i18n::t!("settings-appearance-section-visuals"),
-            None,
+            Some(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(now.join(" "))
+                    .into_any_element(),
+            ),
             move |rows| {
-                rows.keyed(declared::MAX_FPS.label, declared::MAX_FPS.search, max_fps)
-                    .keyed(
-                        declared::BACKGROUND_FPS.label,
-                        declared::BACKGROUND_FPS.search,
-                        behind,
-                    )
-                    .toggle(&declared::HIGH_DPI, cx)
-                    .custom(&["fps", "frame rate", "visual", "resolution"], || {
-                        pace::note(now).into_any_element()
-                    })
+                rows.keyed(
+                    declared::MAX_FPS.label,
+                    declared::MAX_FPS.search,
+                    panel::valued(limit_switch, Some(max_fps)),
+                )
+                .keyed(
+                    declared::BACKGROUND_FPS.label,
+                    declared::BACKGROUND_FPS.search,
+                    panel::valued(background_switch, Some(behind)),
+                )
+                .keyed(
+                    declared::HIGH_DPI.label,
+                    declared::HIGH_DPI.search,
+                    dense_switch,
+                )
             },
         )
     }
 
-    /// A switch and the rate beside it while it's on, for a declared pair.
-    fn rate_switch(
+    /// A declared rate's slider, drawn whether or not its limit is on so the rows below
+    /// never move. Off, it is dimmed and takes no input.
+    fn rate_slider(
         scrub: &ScrubState,
         edit: &rox_panel_api::panel::ValueEdit,
-        rate: Option<u32>,
-        switch: fn(bool, &mut App),
+        on: bool,
+        rate: u32,
         set: fn(u32, &mut App),
         cx: &mut Context<Self>,
-    ) -> Div {
-        pace::max_fps_control(
+    ) -> AnyElement {
+        let span = settings_ui::span(visuals::FPS_MIN as f32, visuals::FPS_MAX as f32, " fps");
+        let slider = settings_ui::scalar(
             scrub,
             edit,
-            rate,
+            rate as f32,
+            span.hard(),
             move |_: &mut Self, fps, cx| {
-                match fps {
-                    Some(fps) if rate.is_some() => set(fps, cx),
-                    Some(_) => switch(true, cx),
-                    None => switch(false, cx),
+                if !on {
+                    return;
                 }
+                set(
+                    (fps.round() as u32).clamp(visuals::FPS_MIN, visuals::FPS_MAX),
+                    cx,
+                );
                 cx.notify();
             },
             cx,
-        )
+        );
+
+        panel::locked_unless(on, slider)
     }
 
     fn backdrop_visual_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
@@ -1723,10 +1765,9 @@ impl SettingsWindow {
                         ),
                     );
 
-                setting_rows.into_iter().fold(rows, |rows, row| {
-                    let title = row.title.clone();
-                    rows.row_dyn(&[title.as_ref()], row.title, None, row.control)
-                })
+                setting_rows
+                    .into_iter()
+                    .fold(rows, |rows, row| row.add_to(rows))
             },
         )
     }

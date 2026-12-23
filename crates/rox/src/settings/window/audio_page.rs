@@ -413,22 +413,27 @@ impl SettingsWindow {
     }
 
     fn output_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let exclusive: AnyElement = if output::exclusive_supported() {
-            panel::toggle(self.output_exclusive, Self::set_output_exclusive, cx).into_any_element()
-        } else {
-            readout(rox_i18n::t!("settings-audio-output-not-built").to_string()).into_any_element()
-        };
         Section::new(
             q,
             icons::VOLUME_2,
             rox_i18n::t!("settings-audio-section-output"),
             self.exclusive_notice(cx),
             |rows| {
-                rows.keyed(
-                    "settings-audio-exclusive-mode",
-                    &["bit perfect", "wasapi", "asio", "hog"],
-                    exclusive,
-                )
+                let key = "settings-audio-exclusive-mode";
+                let words = ["bit perfect", "wasapi", "asio", "hog"];
+                // Two calls rather than one erased control, so the switch still leads its row.
+                match output::exclusive_supported() {
+                    true => rows.keyed(
+                        key,
+                        &words,
+                        panel::toggle(self.output_exclusive, Self::set_output_exclusive, cx),
+                    ),
+                    false => rows.keyed(
+                        key,
+                        &words,
+                        readout(rox_i18n::t!("settings-audio-output-not-built").to_string()),
+                    ),
+                }
                 .custom(
                     &["device", "soundcard", "headphones", "interface", "rescan"],
                     || self.output_devices_block(cx).into_any_element(),

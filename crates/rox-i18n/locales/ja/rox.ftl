@@ -1130,7 +1130,6 @@ settings-page-keymap = キー割り当て
 settings-page-layout = レイアウト
 settings-page-library = ライブラリ
 settings-page-mcp = MCP
-settings-page-ml-models = ML モデル
 settings-page-playback = 再生
 settings-page-plugins = プラグイン
 settings-page-providers = プロバイダー

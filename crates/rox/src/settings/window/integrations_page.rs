@@ -332,7 +332,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(tokens::SPACE_MD)
             .children(fields)
-            .child(panel::setting_row(
+            .child(panel::setting_row_noted(
                 status,
                 Some(intro),
                 div()

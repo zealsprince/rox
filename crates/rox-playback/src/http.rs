@@ -254,6 +254,8 @@ pub fn extension_for(content_type: &str) -> Option<&'static str> {
 
         "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("m4a"),
 
+        "audio/x-wavpack" | "audio/wavpack" => Some("wv"),
+
         _ => None,
     }
 }

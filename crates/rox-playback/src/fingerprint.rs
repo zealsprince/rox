@@ -40,7 +40,7 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
     }
 
     let mut format = guard_decode("probe", &origin, || {
-        symphonia::default::get_probe().probe(
+        crate::codecs::probe().probe(
             &hint,
             mss,
             FormatOptions::default(),

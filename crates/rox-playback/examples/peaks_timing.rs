@@ -28,7 +28,7 @@ fn probe_scan() {
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
         }
-        let probe = symphonia::default::get_probe().probe(
+        let probe = rox_playback::codecs::probe().probe(
             &hint,
             mss,
             FormatOptions::default(),

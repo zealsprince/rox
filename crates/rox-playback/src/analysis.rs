@@ -127,7 +127,7 @@ pub fn measure(
     }
 
     let mut format = guard_decode("probe", &origin, || {
-        symphonia::default::get_probe().probe(
+        crate::codecs::probe().probe(
             &hint,
             mss,
             FormatOptions::default(),
@@ -291,7 +291,7 @@ pub fn decode_mono(
     }
 
     let mut format = guard_decode("probe", &origin, || {
-        symphonia::default::get_probe().probe(
+        crate::codecs::probe().probe(
             &hint,
             mss,
             FormatOptions::default(),

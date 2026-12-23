@@ -2,6 +2,7 @@ use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+use lofty::file::FileType;
 use lofty::picture::{MimeType, PictureType};
 use lofty::prelude::*;
 
@@ -136,7 +137,15 @@ fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
         return Some(art);
     }
     let file = catch_unwind(AssertUnwindSafe(|| {
-        lofty::probe::Probe::open(path).and_then(|p| p.options(crate::parse_opts()).read())
+        let probe = lofty::probe::Probe::open(path)?.options(crate::parse_opts());
+        match probe.file_type() {
+            // lofty's generic tag has none of an APE tag's covers.
+            Some(FileType::WavPack) => {
+                crate::ape::read_wavpack(&mut probe.into_inner(), crate::parse_opts())
+                    .map(|(file, _)| file)
+            }
+            _ => probe.read(),
+        }
     }))
     .ok()?
     .ok()?;

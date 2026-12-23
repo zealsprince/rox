@@ -1,6 +1,19 @@
 use std::sync::OnceLock;
 
 use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::formats::probe::Probe;
+
+/// Every open goes through this, so a container rox adds is read by playback, the analysis and
+/// the fingerprint alike.
+pub fn probe() -> &'static Probe {
+    static PROBE: OnceLock<Probe> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        let mut probe = Probe::default();
+        symphonia::default::register_enabled_formats(&mut probe);
+        probe.register_format::<crate::wavpack::WavPackReader<'_>>();
+        probe
+    })
+}
 
 pub fn registry() -> &'static CodecRegistry {
     static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
@@ -8,6 +21,7 @@ pub fn registry() -> &'static CodecRegistry {
         let mut reg = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut reg);
         reg.register_audio_decoder::<crate::opus::OpusDecoder>();
+        reg.register_audio_decoder::<crate::wavpack::WavPackDecoder>();
         reg
     })
 }

@@ -252,12 +252,17 @@ fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
     }
 }
 
+/// What goes by a track's own name: its lyrics, and the `.wvc` that makes a hybrid WavPack
+/// lossless.
+fn sidecars(track: &Path) -> Vec<PathBuf> {
+    let mut out = lyrics::sidecar_candidates(track);
+    out.push(track.with_extension("wvc"));
+    out
+}
+
 fn move_sidecars(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut moved = Vec::new();
-    for (side_from, side_to) in lyrics::sidecar_candidates(from)
-        .into_iter()
-        .zip(lyrics::sidecar_candidates(to))
-    {
+    for (side_from, side_to) in sidecars(from).into_iter().zip(sidecars(to)) {
         if !side_from.exists() || side_to.exists() {
             continue;
         }
@@ -963,6 +968,7 @@ mod tests {
         let from = dir.join("old.flac");
         fs::write(&from, b"audio").unwrap();
         fs::write(dir.join("old.lrc"), b"[00:00.00] la").unwrap();
+        fs::write(dir.join("old.wvc"), b"correction").unwrap();
 
         let to = dir.join("Boards/Geogaddi/04 - Julie.flac");
         move_file(&from, &to, false).unwrap();
@@ -970,9 +976,12 @@ mod tests {
         assert!(!from.exists(), "the source is gone, not copied");
 
         let moved = move_sidecars(&from, &to);
-        let lrc = dir.join("Boards/Geogaddi/04 - Julie.lrc");
-        assert_eq!(moved, vec![(dir.join("old.lrc"), lrc.clone())]);
-        assert!(lrc.exists() && !dir.join("old.lrc").exists());
+        for (ext, (old, new)) in ["lrc", "wvc"].into_iter().zip(&moved) {
+            assert_eq!(*old, dir.join(format!("old.{ext}")));
+            assert_eq!(*new, dir.join(format!("Boards/Geogaddi/04 - Julie.{ext}")));
+            assert!(new.exists() && !old.exists());
+        }
+        assert_eq!(moved.len(), 2);
 
         let cased = dir.join("Boards/Geogaddi/04 - JULIE.flac");
         move_file(&to, &cased, true).unwrap();

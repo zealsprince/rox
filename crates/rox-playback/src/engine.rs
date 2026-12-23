@@ -2646,7 +2646,7 @@ impl Source {
     ) -> Result<(Source, TrackInfo), OpenError> {
         let probe_began = Instant::now();
         let format = guard_decode("probe", &origin, || {
-            symphonia::default::get_probe().probe(
+            crate::codecs::probe().probe(
                 &hint,
                 mss,
                 FormatOptions::default(),

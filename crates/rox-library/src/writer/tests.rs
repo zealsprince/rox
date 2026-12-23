@@ -66,6 +66,17 @@ pub(crate) fn opus_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+pub(crate) fn wavpack_file(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::copy(fixture("triangles-16.wv"), &path).unwrap();
+    path
+}
+
+fn fixture(name: &str) -> PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox-playback/tests/fixtures");
+    fixtures.join(name)
+}
+
 fn m4a_atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
     out.extend_from_slice(kind);
@@ -1346,6 +1357,7 @@ fn a_half_star_rating_round_trips_in_every_format() {
             flac_file(&dir, &format!("{value}.flac")),
             opus_file(&dir, &format!("{value}.opus")),
             m4a_file(&dir, &format!("{value}.m4a")),
+            wavpack_file(&dir, &format!("{value}.wv")),
         ] {
             commit(&path, &[set(Field::Rating, &crate::rating::display(value))]).unwrap();
             assert_eq!(crate::rating::read_path(&path), Some(value), "{path:?}");
@@ -4207,12 +4219,13 @@ fn the_editor_shows_the_fuller_of_two_original_dates_once() {
 }
 
 /// One file of each format the writer takes, by name.
-fn each_format(dir: &Path) -> [(&'static str, PathBuf); 4] {
+fn each_format(dir: &Path) -> [(&'static str, PathBuf); 5] {
     [
         ("mp3", mp3_file(dir, "track.mp3")),
         ("flac", flac_file(dir, "track.flac")),
         ("opus", opus_file(dir, "track.opus")),
         ("m4a", m4a_file(dir, "track.m4a")),
+        ("wv", wavpack_file(dir, "track.wv")),
     ]
 }
 

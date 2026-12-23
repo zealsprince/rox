@@ -28,6 +28,9 @@ symphonia = { version = "0.6", default-features = false, features = [
 # libopus. tests/fixtures/dense-transients.opus is the regression;
 # tests/fixtures/README.md has the comparison.
 opus-pure = "0.2"
+# WavPack blocks. No unsafe of its own, no C. Its output matches wvunpack sample for sample
+# on the files behind tests/fixtures/README.md. src/wavpack.rs finds the blocks.
+oxideav-wavpack = "0.0.6"
 # Byte transport for remote sources, the same client rox-net uses.
 # A layering exception: the decode loop pulls bytes
 # from it synchronously, like a File. See src/http.rs.

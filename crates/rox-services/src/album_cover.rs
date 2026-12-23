@@ -32,25 +32,32 @@ pub struct Album {
 }
 
 impl Album {
-    /// The album a local track is on. None without both names: tracks missing one are filed
-    /// together whether or not they belong to the same record.
+    /// The album a local track is on. Without both names it's that track alone: tracks missing
+    /// one are filed together whether or not they belong to the same record.
     pub fn of(library: &Library, key: &TrackKey) -> Option<Self> {
         if !key.is_local() {
             return None;
         }
 
         let (id, meta) = library.resolve_key(key)?;
-        if meta.album_artist.trim().is_empty() || meta.album.trim().is_empty() {
-            return None;
-        }
-
-        let ids = library.local_ids(&library.album_ids(id));
-        let tracks = library.keys_for(&ids).ok()?;
-        (!tracks.is_empty()).then_some(Album {
+        let mut album = Album {
             artist: meta.album_artist,
             title: meta.album,
-            tracks,
-        })
+            tracks: Vec::new(),
+        };
+
+        let ids = match album.named() {
+            true => library.local_ids(&library.album_ids(id)),
+            false => vec![id],
+        };
+        album.tracks = library.keys_for(&ids).ok()?;
+
+        (!album.tracks.is_empty()).then_some(album)
+    }
+
+    /// Whether there's an artist and a title to search by.
+    pub fn named(&self) -> bool {
+        !self.artist.trim().is_empty() && !self.title.trim().is_empty()
     }
 
     fn query(&self) -> TrackQuery {
@@ -185,7 +192,11 @@ impl Finder {
         // Two steps, so a caller that drops this during the search never asks for the picture.
         let finder = self.clone();
         let url = background
-            .spawn(async move { (!album.has_cover()).then(|| finder.pick(&album)).flatten() })
+            .spawn(async move {
+                // Half a name matches too much to show a cover on trust.
+                let wanted = album.named() && !album.has_cover();
+                wanted.then(|| finder.pick(&album)).flatten()
+            })
             .await?;
         background.spawn(async move { self.picture(&url) }).await
     }
@@ -627,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn an_album_is_its_local_tracks_and_needs_both_names() {
+    fn an_album_is_its_local_tracks_and_a_track_missing_a_name_stands_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("library.db");
         let conn = store::open(&db).unwrap();
@@ -662,8 +673,16 @@ mod tests {
             [PathBuf::from("/m/1.flac"), PathBuf::from("/m/2.flac")]
         );
 
-        assert_eq!(of("/m/4.flac"), None);
-        assert_eq!(of("/m/5.flac"), None);
+        for (path, artist, title) in [("/m/4.flac", "", "Moon Safari"), ("/m/5.flac", "Air", "")] {
+            let alone = of(path).unwrap();
+            assert_eq!((&*alone.artist, &*alone.title), (artist, title));
+            assert!(!alone.named());
+
+            let paths: Vec<_> = alone.tracks.iter().map(|key| key.path.clone()).collect();
+            assert_eq!(paths, [PathBuf::from(path)]);
+        }
+
+        assert!(found.named());
         assert_eq!(of("/m/missing.flac"), None);
 
         let elsewhere = TrackKey {

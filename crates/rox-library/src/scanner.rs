@@ -775,19 +775,29 @@ struct FormatReads {
     raw: crate::text_tags::RawValues,
 }
 
-/// Isolated per file: a parser error or panic costs that file its tags, never the scan.
+/// By content first, so a mislabelled file still reads. The guess settles for the first bytes that
+/// look like a frame though, and a cut frame or a second tag's cover can hold some, so when that
+/// fails the extension gets a turn.
 pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
+    read_tags_by(path, true).or_else(|| read_tags_by(path, false))
+}
+
+/// Isolated per file: a parser error or panic costs that file its tags, never the scan.
+fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     use crate::text_tags::{raw_id3v2, raw_ilst, raw_vorbis};
 
     let source = crate::tag_source::open(path).ok()?;
     let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
-        let mut probe = lofty::probe::Probe::new(source);
-        // As `Probe::open` does. The guess gives up 1024 bytes behind an ID3 tag, and an MP3 may
-        // start later than that.
+        // Buffered and with a type from the extension, as `Probe::open` does. The guess gives up
+        // 1024 bytes behind an ID3 tag, and an MP3 may start later than that.
+        let mut probe = lofty::probe::Probe::new(std::io::BufReader::new(source));
         if let Some(kind) = lofty::file::FileType::from_path(path) {
             probe = probe.set_file_type(kind);
         }
-        let probe = probe.guess_file_type().ok()?.options(crate::parse_opts());
+        if content {
+            probe = probe.guess_file_type().ok()?;
+        }
+        let probe = probe.options(crate::parse_opts());
         let opts = crate::parse_opts();
 
         match probe.file_type() {
@@ -1884,31 +1894,47 @@ mod tests {
     /// 320 kbps it's 1044 zeros. Other files carry two tags.
     #[test]
     fn an_mp3_whose_audio_starts_late_keeps_its_tags_and_length() {
-        let tag = |title: &str| {
-            let mut frame = b"TIT2".to_vec();
-            frame.extend((title.len() as u32 + 1).to_be_bytes());
-            frame.extend([0, 0, 3]);
-            frame.extend(title.as_bytes());
-            let mut tag = b"ID3\x03\x00\x00".to_vec();
-            tag.extend(crate::art::synchsafe_encode(frame.len() as u32));
-            tag.extend(frame);
-            tag
+        let frame = |id: &[u8; 4], body: &[u8]| {
+            let size = (body.len() as u32).to_be_bytes();
+            [&id[..], &size, &[0, 0], body].concat()
         };
+        let tagged = |frames: &[u8]| {
+            let size = crate::art::synchsafe_encode(frames.len() as u32);
+            [&b"ID3\x03\x00\x00"[..], &size, frames].concat()
+        };
+        let title = |title: &str| frame(b"TIT2", &[&[3], title.as_bytes()].concat());
+        let tag = |name: &str| tagged(&title(name));
+        // Two bytes of it pass for an AAC frame.
+        let cover = frame(
+            b"APIC",
+            b"\x00image/jpeg\x00\x03\x00\xFF\xD8\xFF\xF1\x00\x00",
+        );
         let audio = [&[0xFF, 0xFB, 0xE0, 0x00][..], &[0x55; 1040]]
             .concat()
             .repeat(40);
 
         let tmp = tempfile::tempdir().unwrap();
-        for (name, gap) in [
-            ("none", Vec::new()),
-            ("empty frame", vec![0; 1044]),
-            ("second tag", [tag("Host"), vec![0; 100_000]].concat()),
+        // lofty adds the frames of a second tag to the first, so its title replaces the other.
+        for (name, gap, title) in [
+            ("none", Vec::new(), "First"),
+            ("empty frame", vec![0; 1044], "First"),
+            ("padding", vec![0; 4 << 20], "First"),
+            (
+                "second tag",
+                [tag("Second"), vec![0; 100_000]].concat(),
+                "Second",
+            ),
+            (
+                "second tag with a cover",
+                tagged(&[title("Second"), cover].concat()),
+                "Second",
+            ),
         ] {
             let path = tmp.path().join(format!("{name}.mp3"));
-            std::fs::write(&path, [tag("Host"), gap, audio.clone()].concat()).unwrap();
+            std::fs::write(&path, [tag("First"), gap, audio.clone()].concat()).unwrap();
 
             let row = read_one(&path).unwrap();
-            assert_eq!(row.title, "Host", "{name}");
+            assert_eq!(row.title, title, "{name}");
             assert!(
                 (1_000..1_100).contains(&row.duration_ms),
                 "{name}: {}",

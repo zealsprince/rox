@@ -1550,6 +1550,8 @@ pub struct TagEditorState {
     pub hidden: Vec<String>,
     pub shown: Vec<String>,
     pub tag_columns: BTreeMap<String, f32>,
+    /// The table's column keys, left to right.
+    pub column_order: Vec<String>,
     pub sort_fields: bool,
     pub pattern: String,
     pub replace_regex: bool,

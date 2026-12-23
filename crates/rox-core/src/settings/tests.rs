@@ -241,6 +241,20 @@ fn the_icons_window_opens_as_a_list_until_it_was_left_as_a_grid() {
     );
 }
 
+#[test]
+fn the_tag_editors_column_order_round_trips() {
+    let older: WindowsState =
+        serde_json::from_str(r#"{"tag_editor": {"width": 900.0, "columns": [220.0]}}"#).unwrap();
+    let mut state = older.tag_editor.expect("the older state reads");
+    assert_eq!(state.columns, [220.0]);
+    assert!(state.column_order.is_empty());
+
+    state.column_order = vec!["title".to_owned(), "tag:MOOD".to_owned(), "file".to_owned()];
+    let json = serde_json::to_string(&state).unwrap();
+    let back: TagEditorState = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.column_order, state.column_order);
+}
+
 fn dressed() -> Settings {
     let mut src = Settings {
         theme: Theme::Light,

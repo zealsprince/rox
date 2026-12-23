@@ -1,11 +1,14 @@
 use super::*;
 
 impl TagEditor {
-    pub(super) fn first_visible_field(&self) -> usize {
-        FIELDS
-            .iter()
-            .position(|(_, label, _)| column_shown(label, &self.hidden, &self.shown))
-            .unwrap_or(0)
+    /// The focus of the first track's leftmost cell that takes typing.
+    pub(super) fn first_cell_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let grid = self.grid.as_ref()?.read(cx).delegate();
+        let stars = rating_style() != RatingStyle::Numeric;
+        let kind = grid.tab_stops(stars).first().copied();
+        let cell = grid.cell(kind.unwrap_or(ColumnKind::Field(0)), 0)?;
+
+        Some(cell.read(cx).focus_handle(cx))
     }
 
     pub(super) fn toggle_column(&mut self, key: SharedString, cx: &mut Context<Self>) {
@@ -23,16 +26,9 @@ impl TagEditor {
             };
             let shown = grid.update(cx, |table, cx| {
                 let delegate = table.delegate_mut();
-                let Some(rank) = column_rank(&key, &delegate.tags) else {
+                let Some(at) = column_slot(&delegate.columns, &key, &delegate.tags) else {
                     return false;
                 };
-                let at = delegate
-                    .columns
-                    .iter()
-                    .take_while(|c| {
-                        column_rank(c.key.as_ref(), &delegate.tags).unwrap_or(usize::MAX) < rank
-                    })
-                    .count();
                 let column = Column::new(key.clone(), name).width(px(width)).sortable();
                 delegate.columns.insert(at, column);
                 table.refresh(cx);
@@ -104,7 +100,7 @@ impl TagEditor {
             return;
         }
 
-        // Rows the table has columns for come first, in column order.
+        // Rows the table has columns for come first, at the index their cells have.
         let name: SharedString = one_line(&key).into();
         let mut row = additional.rows.remove(i);
         row.key = key.clone();
@@ -157,11 +153,7 @@ impl TagEditor {
             }
             self.table = true;
             self.seed_cells(window, cx);
-            self.cells.as_ref().map(|cells| {
-                cells[0][self.first_visible_field()]
-                    .read(cx)
-                    .focus_handle(cx)
-            })
+            self.first_cell_focus(cx)
         };
 
         if let Some(target) = target {
@@ -239,13 +231,14 @@ impl TagEditor {
                     cx.new(|cx| InputState::new(window, cx).default_value(name))
                 })
                 .collect();
-            let (saved, tag_widths) = Settings::load()
+            let (saved, tag_widths, column_order) = Settings::load()
                 .windows
                 .tag_editor
-                .map(|s| (s.columns, s.tag_columns))
+                .map(|s| (s.columns, s.tag_columns, s.column_order))
                 .unwrap_or_default();
+            let columns = grid_columns(&saved, &tag_widths, &tags, &self.hidden, &self.shown);
             let delegate = CellGrid {
-                columns: grid_columns(&saved, &tag_widths, &tags, &self.hidden, &self.shown),
+                columns: in_saved_order(columns, &column_order, &tags),
                 cells: cells.clone(),
                 tags: tags.clone(),
                 tag_cells: tag_cells.clone(),
@@ -259,8 +252,8 @@ impl TagEditor {
             self._input_events.push(cx.subscribe_in(
                 &grid,
                 window,
-                |_: &mut Self, grid, event: &TableEvent, _, cx| {
-                    if let TableEvent::ColumnWidthsChanged(widths) = event {
+                |_: &mut Self, grid, event: &TableEvent, _, cx| match event {
+                    TableEvent::ColumnWidthsChanged(widths) => {
                         let widths = widths.clone();
                         grid.update(cx, |table, _| {
                             let columns = &mut table.delegate_mut().columns;
@@ -269,6 +262,15 @@ impl TagEditor {
                             }
                         });
                     }
+
+                    // The table holds its picked column by place, and the places have moved.
+                    TableEvent::MoveColumn(..) => grid.update(cx, |table, cx| {
+                        if table.selected_col().is_some() {
+                            table.clear_selection(cx);
+                        }
+                    }),
+
+                    _ => {}
                 },
             ));
             self.grid = Some(grid);

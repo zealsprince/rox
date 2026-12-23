@@ -345,6 +345,43 @@ fn column_rank(key: &str, tags: &[TagColumn]) -> Option<usize> {
     Some(LEAD + FIELDS.len() + at)
 }
 
+/// Where a column joins `columns`: right after the nearest one that ranks before it, wherever
+/// that one was dragged to.
+fn column_slot(columns: &[Column], key: &str, tags: &[TagColumn]) -> Option<usize> {
+    let rank = column_rank(key, tags)?;
+    let before = columns
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, column)| Some((column_rank(column.key.as_ref(), tags)?, ix)))
+        .filter(|(other, _)| *other < rank)
+        .max();
+
+    Some(before.map_or(0, |(_, ix)| ix + 1))
+}
+
+/// Puts `columns` in the saved order. One the order doesn't name goes to its slot.
+fn in_saved_order(columns: Vec<Column>, order: &[String], tags: &[TagColumn]) -> Vec<Column> {
+    // A file can hold a tag under another case than the one the order was saved with.
+    let place = |column: &Column| {
+        let key = column.key.as_ref();
+        order.iter().position(|saved| saved == key).or_else(|| {
+            order
+                .iter()
+                .position(|saved| saved.eq_ignore_ascii_case(key))
+        })
+    };
+    let (mut placed, rest): (Vec<Column>, Vec<Column>) = columns
+        .into_iter()
+        .partition(|column| place(column).is_some());
+    placed.sort_by_key(|column| place(column));
+
+    for column in rest {
+        let at = column_slot(&placed, column.key.as_ref(), tags).unwrap_or(placed.len());
+        placed.insert(at, column);
+    }
+    placed
+}
+
 fn field_owning(key: &str) -> Option<&'static str> {
     const ALIASES: &[(&str, &str)] = &[
         ("tit2", "title"),
@@ -1236,12 +1273,8 @@ impl TagEditor {
         self.baselines = Some(baselines);
         if self.table {
             self.seed_cells(window, cx);
-            if let Some(cells) = &self.cells {
-                window.focus(
-                    &cells[0][self.first_visible_field()]
-                        .read(cx)
-                        .focus_handle(cx),
-                );
+            if let Some(focus) = self.first_cell_focus(cx) {
+                window.focus(&focus);
             }
         }
         cx.notify();
@@ -1275,6 +1308,7 @@ impl TagEditor {
 
             if !columns.is_empty() {
                 state.columns = placed_widths(&state.columns).unwrap_or_else(default_widths);
+                state.column_order = columns.iter().map(|(key, _)| key.clone()).collect();
                 for (key, width) in &columns {
                     match canonical_ix(key) {
                         Some(ix) => state.columns[ix] = *width,
@@ -1481,6 +1515,15 @@ impl CellGrid {
         column_kind(self.columns[col_ix].key.as_ref(), &self.tags)
     }
 
+    fn shift_column(&mut self, from: usize, to: usize) {
+        if from >= self.columns.len() || to >= self.columns.len() {
+            return;
+        }
+
+        let column = self.columns.remove(from);
+        self.columns.insert(to, column);
+    }
+
     fn tab_stops(&self, stars: bool) -> Vec<ColumnKind> {
         (0..self.columns.len())
             .filter_map(|ix| self.kind(ix))
@@ -1619,6 +1662,18 @@ impl TableDelegate for CellGrid {
                     submenu,
                 ))
             })
+    }
+
+    /// The table reorders its own headers and widths right after this, so both have to land the
+    /// column in the same place.
+    fn move_column(
+        &mut self,
+        col_ix: usize,
+        to_ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) {
+        self.shift_column(col_ix, to_ix);
     }
 
     fn perform_sort(
@@ -1920,15 +1975,15 @@ impl Render for TagEditor {
 
 #[cfg(test)]
 mod tests {
-    use super::{ColumnGroup, TEXT_LABELS, TextTag, column_group, respell_tags};
     use super::{
-        ColumnKind, FIELDS, LABEL_MIN_W, LEAD, OPT_IN_COLUMNS, TagColumn, TagIntent,
+        CellGrid, ColumnKind, FIELDS, LABEL_MIN_W, LEAD, OPT_IN_COLUMNS, TagColumn, TagIntent,
         baseline_value, can_be_column, change_for, column_keys, column_kind, column_rank,
-        column_shown, default_widths, field_owning, file_tag_key, fills_sort_field,
-        first_form_input, fold_cell, fold_tag_intents, form_fields, grid_columns, label_column_w,
-        opt_in_column, pinned_tags, placed_widths, remember_tag, shared_value, sheet_composer,
-        sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
+        column_shown, column_slot, default_widths, field_owning, file_tag_key, fills_sort_field,
+        first_form_input, fold_cell, fold_tag_intents, form_fields, grid_columns, in_saved_order,
+        label_column_w, opt_in_column, pinned_tags, placed_widths, remember_tag, shared_value,
+        sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
     };
+    use super::{ColumnGroup, TEXT_LABELS, TextTag, column_group, respell_tags};
     use super::{armed_fields, in_form, on_rail};
     use rox_library::writer::{Field, UnknownValue};
     use std::collections::{BTreeMap, HashSet};
@@ -2053,6 +2108,134 @@ mod tests {
         assert!(column_rank("title", &tags) == Some(LEAD));
         assert!(column_rank("tag:MOOD", &tags) == Some(LEAD + FIELDS.len()));
         assert!(column_rank("tag:ISRC", &tags) == Some(LEAD + FIELDS.len() + 1));
+    }
+
+    fn grid_of(columns: Vec<super::Column>, tags: Vec<TagColumn>) -> CellGrid {
+        CellGrid {
+            columns,
+            cells: Vec::new(),
+            tags,
+            tag_cells: Vec::new(),
+            names: Vec::new(),
+            order: Vec::new(),
+            editor: gpui::WeakEntity::new_invalid(),
+            lookup: false,
+        }
+    }
+
+    fn keys(columns: &[super::Column]) -> Vec<String> {
+        columns.iter().map(|c| c.key.to_string()).collect()
+    }
+
+    #[test]
+    fn a_moved_column_takes_its_cells_and_its_width_along() {
+        let tags = tag_columns(&["MOOD"]);
+        let columns = grid_columns(&[], &BTreeMap::new(), &tags, &set(&[]), &set(&["tag:MOOD"]));
+        let mut grid = grid_of(columns, tags);
+        let before: Vec<(String, gpui::Pixels, Option<ColumnKind>)> = (0..grid.columns.len())
+            .map(|ix| {
+                let column = &grid.columns[ix];
+                (column.key.to_string(), column.width, grid.kind(ix))
+            })
+            .collect();
+        let last = grid.columns.len() - 1;
+        let year = grid.columns.iter().position(|c| c.key.as_ref() == "year");
+
+        grid.shift_column(year.unwrap(), 0);
+        grid.shift_column(last, 1);
+        assert_eq!(
+            keys(&grid.columns)[..4],
+            ["year", "tag:MOOD", "file", "title"]
+        );
+
+        for (ix, column) in grid.columns.iter().enumerate() {
+            let was = before
+                .iter()
+                .find(|(key, _, _)| *key == column.key.as_ref());
+            let (_, width, kind) = was.expect("no column is lost");
+            assert!(
+                column.width == *width && grid.kind(ix) == *kind,
+                "{}",
+                column.key
+            );
+        }
+
+        // Tab walks the columns as they stand, and the first stop is the leftmost cell.
+        let stops = grid.tab_stops(true);
+        assert!(
+            stops[..3]
+                == [
+                    ColumnKind::Field(9),
+                    ColumnKind::Tag(0),
+                    ColumnKind::Field(0)
+                ]
+        );
+
+        let order = keys(&grid.columns);
+        grid.shift_column(0, last + 1);
+        assert_eq!(
+            keys(&grid.columns),
+            order,
+            "a place past the end moves nothing"
+        );
+    }
+
+    #[test]
+    fn a_saved_order_comes_back() {
+        let tags = tag_columns(&["MOOD", "ISRC"]);
+        let shown = set(&["tag:MOOD", "tag:ISRC"]);
+        let fresh = || grid_columns(&[], &BTreeMap::new(), &tags, &set(&[]), &shown);
+
+        let mut grid = grid_of(fresh(), tags.clone());
+        grid.shift_column(4, 0);
+        grid.shift_column(grid.columns.len() - 1, 2);
+        let dragged = keys(&grid.columns);
+        assert!(dragged != keys(&fresh()));
+
+        let restored = in_saved_order(fresh(), &dragged, &tags);
+        assert_eq!(keys(&restored), dragged);
+
+        // A saved state with no order in it opens the columns as they rank.
+        let restored = in_saved_order(fresh(), &[], &tags);
+        assert_eq!(keys(&restored), keys(&fresh()));
+    }
+
+    #[test]
+    fn a_saved_order_holds_through_other_files_tags() {
+        let order: Vec<String> = ["tag:Mood", "tag:GONE", "title", "file"]
+            .map(str::to_owned)
+            .into();
+        let tags = tag_columns(&["ISRC", "MOOD"]);
+        let shown = set(&["tag:MOOD", "tag:ISRC"]);
+        let hidden: HashSet<String> = column_keys()
+            .filter(|key| !["title", "file"].contains(key))
+            .map(str::to_owned)
+            .collect();
+        let columns = grid_columns(&[], &BTreeMap::new(), &tags, &hidden, &shown);
+
+        // The unnamed ISRC goes after the title, the nearest column that ranks before it.
+        let restored = in_saved_order(columns, &order, &tags);
+        assert_eq!(keys(&restored), ["tag:MOOD", "title", "tag:ISRC", "file"]);
+    }
+
+    #[test]
+    fn a_column_switched_on_goes_after_the_one_it_follows() {
+        let tags = tag_columns(&["MOOD"]);
+        let mut grid = grid_of(
+            grid_columns(&[], &BTreeMap::new(), &tags, &set(&[]), &set(&[])),
+            tags,
+        );
+        let at = |grid: &CellGrid, key: &str| column_slot(&grid.columns, key, &grid.tags);
+        let of =
+            |grid: &CellGrid, key: &str| grid.columns.iter().position(|c| c.key.as_ref() == key);
+        assert_eq!(at(&grid, "album sort"), of(&grid, "genre"));
+        assert_eq!(at(&grid, "tag:MOOD"), Some(grid.columns.len()));
+
+        grid.shift_column(of(&grid, "album").unwrap(), 0);
+        assert_eq!(at(&grid, "album sort"), Some(1));
+
+        assert_eq!(at(&grid, "file"), Some(0), "nothing ranks before the file");
+        assert_eq!(at(&grid, "tag:GONE"), None);
     }
 
     #[test]

@@ -512,3 +512,27 @@ fn builtin_presets_round_trip_through_the_dump() {
         assert!(back.chrome.title.is_none(), "{key}");
     }
 }
+
+#[test]
+fn a_strip_that_never_draws_is_asked_for_once() {
+    let mut ticks = Ticks::default();
+
+    assert!(ticks.wake(1, 0, true));
+    assert!(!ticks.wake(1, 5, true), "off screen, moving or not");
+    assert!(ticks.wake(2, 5, false), "a state change still asks");
+}
+
+#[test]
+fn a_drawn_strip_is_asked_for_when_it_moves() {
+    let mut ticks = Ticks::default();
+    ticks.wake(1, 0, false);
+    ticks.drawn = true;
+
+    assert!(
+        !ticks.wake(1, 0, false),
+        "the playhead hasn't moved a pixel"
+    );
+    assert!(ticks.wake(1, 1, false));
+    ticks.drawn = true;
+    assert!(ticks.wake(1, 1, true), "bars still arriving");
+}

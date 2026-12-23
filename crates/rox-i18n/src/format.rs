@@ -3,6 +3,7 @@ use std::sync::{OnceLock, RwLock};
 
 use fixed_decimal::{Decimal, FloatPrecision};
 use fluent_bundle::FluentValue;
+use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
 use icu_calendar::{Date, Gregorian};
 use icu_datetime::fieldsets::{E, M, MD, MDE, T, YMD, YMDT};
 use icu_datetime::options::TimePrecision;
@@ -19,6 +20,7 @@ struct Formatters {
     weekday_month_day: DateTimeFormatter<MDE>,
     datetime: DateTimeFormatter<YMDT>,
     month: FixedCalendarDateTimeFormatter<Gregorian, M>,
+    month_short: FixedCalendarDateTimeFormatter<Gregorian, M>,
     weekday: DateTimeFormatter<E>,
     hour: NoCalendarFormatter<T>,
 }
@@ -46,6 +48,8 @@ fn build(id: &str) -> Formatters {
         datetime: DateTimeFormatter::try_new((&locale).into(), YMDT::medium())
             .expect("datetime data is compiled in"),
         month: FixedCalendarDateTimeFormatter::try_new((&locale).into(), M::long())
+            .expect("month data is compiled in"),
+        month_short: FixedCalendarDateTimeFormatter::try_new((&locale).into(), M::medium())
             .expect("month data is compiled in"),
         weekday: DateTimeFormatter::try_new((&locale).into(), E::long())
             .expect("weekday data is compiled in"),
@@ -118,6 +122,14 @@ pub fn format_month(month: u8) -> String {
     with(|f| f.month.format(&date).to_string())
 }
 
+/// A month's short name standing alone, `month` 1 to 12: "Mar".
+pub fn format_month_short(month: u8) -> String {
+    let Ok(date) = Date::try_new_gregorian(2001, month, 1) else {
+        return month.to_string();
+    };
+    with(|f| f.month_short.format(&date).to_string())
+}
+
 /// A weekday's name standing alone, `weekday` 0 for Monday to 6 for Sunday: "Thursday".
 pub fn format_weekday(weekday: u8) -> String {
     // January 1 2001 was a Monday.
@@ -183,6 +195,16 @@ pub fn format_iso_date(text: &str) -> String {
         return text.to_string();
     };
     format_date(year, month, day)
+}
+
+/// A count with a fraction, for a message that takes `$count`: it prints with at most
+/// `max_frac` decimals and still picks the plural its language gives that number.
+pub fn fraction(value: f64, max_frac: u8) -> FluentValue<'static> {
+    let options = FluentNumberOptions {
+        maximum_fraction_digits: Some(usize::from(max_frac)),
+        ..Default::default()
+    };
+    FluentValue::Number(FluentNumber::new(value, options))
 }
 
 pub(crate) fn fluent_number(
@@ -267,6 +289,8 @@ mod tests {
     fn months_weekdays_and_hours_take_the_locales_names() {
         crate::pin_thread_locale("en-CA");
         assert_eq!(format_month(3), "March");
+        assert!(format_month_short(3).starts_with("Mar"));
+        assert!(format_month_short(3).len() < "March".len());
         assert_eq!(format_weekday(0), "Monday");
         assert_eq!(format_weekday(3), "Thursday");
         assert!(format_hour(21).contains('9'), "{}", format_hour(21));

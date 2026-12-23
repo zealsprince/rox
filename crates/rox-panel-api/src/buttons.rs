@@ -313,6 +313,26 @@ pub const STATES: &[StateSpec] = &[
         ],
     },
     StateSpec {
+        id: "player.speed",
+        label_key: "button-state-speed",
+        action: "toggle_speed",
+        read: read_speed,
+        cases: &[
+            StateCase {
+                id: "normal",
+                label_key: "button-state-speed-normal",
+                icon: icons::GAUGE,
+                color: "text_faint",
+            },
+            StateCase {
+                id: "changed",
+                label_key: "button-state-speed-changed",
+                icon: icons::GAUGE,
+                color: "accent",
+            },
+        ],
+    },
+    StateSpec {
         id: "player.crossfade_albums",
         label_key: "button-state-crossfade-albums",
         action: "toggle_crossfade_albums",
@@ -328,6 +348,26 @@ pub const STATES: &[StateSpec] = &[
                 id: "on",
                 label_key: "button-state-crossfade-albums-on",
                 icon: icons::BLEND,
+                color: "accent",
+            },
+        ],
+    },
+    StateSpec {
+        id: "player.keep_pitch",
+        label_key: "button-state-keep-pitch",
+        action: "toggle_keep_pitch",
+        read: read_keep_pitch,
+        cases: &[
+            StateCase {
+                id: "off",
+                label_key: "button-state-keep-pitch-off",
+                icon: icons::GAUGE,
+                color: "text_faint",
+            },
+            StateCase {
+                id: "on",
+                label_key: "button-state-keep-pitch-on",
+                icon: icons::GAUGE,
                 color: "accent",
             },
         ],
@@ -997,8 +1037,24 @@ fn read_crossfade(live: &Live) -> &'static str {
     }
 }
 
+fn read_speed(live: &Live) -> &'static str {
+    if live.player.speed() == 1.0 {
+        "normal"
+    } else {
+        "changed"
+    }
+}
+
 fn read_crossfade_albums(live: &Live) -> &'static str {
     if live.player.crossfade_albums() {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn read_keep_pitch(live: &Live) -> &'static str {
+    if live.player.keep_pitch() {
         "on"
     } else {
         "off"

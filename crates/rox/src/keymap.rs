@@ -37,10 +37,11 @@ use crate::workspace::{
     TagGenres, ToggleArtTheming, ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader,
     ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
     ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput,
-    ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
-    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
-    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme,
-    ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
+    ToggleFavourite, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
+    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
+    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
+    ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
+    VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -712,6 +713,24 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleCrossfadeAlbums,
             "keymap-toggle-crossfade-albums.description"
+        ),
+        command!(
+            "toggle_speed",
+            "keymap-toggle-speed",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ToggleSpeed,
+            "keymap-toggle-speed.description"
+        ),
+        command!(
+            "toggle_keep_pitch",
+            "keymap-toggle-keep-pitch",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ToggleKeepPitch,
+            "keymap-toggle-keep-pitch.description"
         ),
         command!(
             "cycle_replaygain_mode",

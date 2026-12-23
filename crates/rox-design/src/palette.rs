@@ -904,6 +904,26 @@ pub struct Scope {
     slider_knob: Option<bool>,
 }
 
+impl Scope {
+    /// A scope that draws the named roles in the given colours, on surfaces that stay solid
+    /// whatever the look's opacity is. A name that isn't a role's is left out, and the first
+    /// colour given for a role is the one it takes.
+    pub fn solid(colors: impl IntoIterator<Item = (&'static str, Rgba)>) -> Scope {
+        let colors: Vec<(&'static str, ScopeColor)> = colors
+            .into_iter()
+            .filter(|(name, _)| ROLES.iter().any(|role| role.name == *name))
+            .map(|(name, color)| (name, ScopeColor::Literal(color)))
+            .collect();
+
+        Scope {
+            colors: colors.into(),
+            surface_opacity: Some(1.0),
+            slider_rounding: None,
+            slider_knob: None,
+        }
+    }
+}
+
 thread_local! {
     static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
 }

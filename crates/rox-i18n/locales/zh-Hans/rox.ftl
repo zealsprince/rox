@@ -544,6 +544,7 @@ playback-item-loop = 循环
 playback-item-shuffle = 随机
 playback-item-continue = 续播
 playback-item-crossfade = 交叉淡化
+playback-item-speed = 速度
 playback-item-random = 随机一首
 playback-item-stop-after = 播完即停
 playback-item-ab-repeat = A-B 循环
@@ -695,6 +696,12 @@ button-state-crossfade-on = 开
 button-state-crossfade-albums = 专辑内交叉淡化
 button-state-crossfade-albums-off = 关
 button-state-crossfade-albums-on = 开
+button-state-speed = 速度
+button-state-speed-normal = 正常
+button-state-speed-changed = 已更改
+button-state-keep-pitch = 保持音高
+button-state-keep-pitch-off = 关
+button-state-keep-pitch-on = 开
 button-state-sleep = 睡眠定时
 button-state-sleep-armed = 已就绪
 button-state-sleep-off = 关
@@ -1717,6 +1724,10 @@ settings-playback-step = 步长
     .description = 按一次步进键移动播放位置的距离
 settings-playback-step-preview = 步进试听
     .description = 暂停时每一步试听多长时间，听清落在哪里
+settings-playback-speed = 速度
+    .description = 队列播放的快慢。电台始终按正常速度播放
+settings-playback-keep-pitch = 保持音高
+    .description = 加快或放慢播放时保持录音原本的音高。关闭后音高跟着速度变：快了变高，慢了变低
 settings-playback-shuffle-random = 随机
     .description = 大家说随机时想的就是这个。接下来的曲目没有特定顺序
 settings-playback-shuffle-similar = 相似
@@ -2590,6 +2601,9 @@ tasks-window-title = rox - 任务
 tasks-working-out-missing = 正在算出缺哪些
 
 ## Stats window
+stats-artist-chip = 艺术家: { $artist }
+stats-artist-clear = 回到全部
+stats-artists-aside = 点击一位即可将页面聚焦到该艺术家
 stats-bars-daily = 每天一根柱，点击可打开那一天
 stats-bars-days = 每 { $days } 天一根柱，点击可打开该时段
 stats-bars-hourly = 每小时一根柱，已是最细视图
@@ -2599,6 +2613,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } 次收听，{ $ago }（{ $date }）
 }
 stats-bucket-time = { $time }，{ $ago }（{ $date }）
+stats-card-and = { $rest }
+stats-change-against = { $period ->
+    [week] 与前一周相比
+    [month] 与之前 30 天相比
+    [year] 与前一年相比
+    [day] 与前一天相比
+   *[days] 与之前 { $days } 天相比
+}
+stats-change-none = { $period ->
+    [week] 前一周没有收听
+    [month] 之前 30 天没有收听
+    [year] 前一年没有收听
+    [day] 前一天没有收听
+   *[days] 之前 { $days } 天没有收听
+}
 stats-chart-end-day = 午夜
 stats-chart-start-all = 首次收听
 stats-chart-start-month = 30 天前
@@ -2611,7 +2640,20 @@ stats-count-menu = 计数
 stats-empty-all = 还没有收听记录
 stats-empty-range = 这个区间没有收听记录
 stats-empty-repeats = 这个区间没有播放超过一次的歌曲
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = 你拥有却没听的
 stats-library-held = { $tracks } 首曲目，占用内存 { $size }
+stats-library-never = 从未播放
+stats-library-never-play = 随机播放
+stats-library-once = 只播放过一次
+stats-library-once-play = 再给一次机会
+stats-library-played = { $count ->
+   *[other] { $tracks } 首中有 { $played } 首至少播放过一次
+}
+stats-library-quiet = { $count ->
+   *[other] 一年未听的专辑
+}
+stats-library-quiet-play = 播放一张
 stats-measure-plays = 播放次数
 stats-measure-time = 时长
 stats-now = 现在
@@ -2626,7 +2668,6 @@ stats-plays-count = { $count ->
 stats-range-all = 全部时间
 stats-range-all-short = 全部
 stats-range-day-short = 日
-stats-range-label = 区间
 stats-range-month = 本月
 stats-range-month-short = 月
 stats-range-span = { $from } 至 { $to }
@@ -2635,7 +2676,13 @@ stats-range-week = 本周
 stats-range-week-short = 周
 stats-range-year = 今年
 stats-range-year-short = 年
+stats-rank-new = 新
 stats-readout-section = 读数
+stats-section-albums-by = { $artist } 的专辑排行
+stats-section-alongside = 同时收听
+stats-section-genres-of = { $artist } 的流派排行
+stats-section-last-listens = 期间最后收听
+stats-section-library = 你的媒体库
 stats-section-listens = 收听
 stats-section-listens-over-time = 收听随时间变化
 stats-section-recent-listens = 最近收听
@@ -2647,10 +2694,12 @@ stats-section-top-genres = 流派排行
 stats-section-top-playlists = 常听歌单
 stats-section-top-stations = 常听电台
 stats-section-top-tracks = 曲目排行
+stats-section-tracks-by = { $artist } 的曲目排行
 stats-show-change = 显示变化
     .description = 加一个小标签，显示这一段和上一段比是升还是降；“全部时间”后面没有可比的
 stats-show-number = 显示数字
     .description = 在图标旁边画出计数；关掉就只剩图标，计数在悬停时显示
+stats-since = 自 { $date } 起
 stats-station-no-songs = 此期间没有听到歌曲名
 stats-title = 统计部件
 stats-tooltip-listens = 收听
@@ -2659,18 +2708,88 @@ stats-window-title = rox - 统计
 
 ## 时间线: 一个自然年的收听汇成一页
 
+recap-all-headline = 自 { $year } 年以来你听了 { $time }
+recap-all-rows = 每年一条线
+recap-all-rows-sub = 点击某一年即可打开
+recap-all-years = 所有年份
+recap-arrivals = 新到
+recap-arrivals-sub = 按出现顺序排列的专辑
+recap-breadth = 广度
+recap-breadth-albums = 专辑
+recap-breadth-artists = 艺术家
+recap-breadth-before = { $year } 年为 { $count }
+recap-breadth-mark = 标记为 { $year } 年所在的位置
+recap-breadth-songs = 歌曲
+recap-breadth-sub = 听了多少不同的音乐
 recap-card-day = 听得最久的一天
 recap-card-hour = 听得最多的时段
 recap-card-measured = 实测 vs 估算
 recap-card-month = 听得最多的月份
 recap-card-new = 首次听到
 recap-card-weekday = 听得最多的星期
+recap-click-play = 点击播放
+recap-clock = 聆听时钟
+recap-clock-usual = 通常是 { $hour }
+recap-colours = 流派颜色
+recap-colours-shift = 偏移
+recap-colours-spectrum = 光谱
+recap-colours-tonal = 同色系
 recap-copy = 复制图片
+recap-day-headline = { $day }你听了 { $time }
+recap-day-longest = { $year } 年最长的一天
+recap-days = 逐日
+recap-days-hint = 点击某一天即可打开
+recap-days-sub = 每一天都用当天听得最多的艺人的颜色
+recap-decade = { $year } 年代
+recap-decade-unknown = 未知
+recap-decades = 按年代划分的音乐
+recap-decades-sub = 你听的音乐发行于何时
 recap-empty = 还没有听过任何内容
+recap-eras = 时期
+recap-eras-sub = 这一年属于谁, 以及何时
 recap-estimated = 按曲目时长计算 { $time }
+recap-genres = 全年流派
+recap-genres-hint = 点击某个月即可打开
+recap-genres-sub = 每个月由什么构成
+recap-habit-concentration = 集中
+recap-habit-concentration-means = 花在前十位艺术家上的时间
+recap-habit-consistency = 持续
+recap-habit-consistency-means = 有聆听的天数
+recap-habit-discovery = 发现
+recap-habit-discovery-means = 花在新歌上的时间
+recap-habit-replay = 重播
+recap-habit-replay-means = 属于重复的播放
+recap-habit-variance = 波动
+recap-habit-variance-means = 每天的不均衡程度
+recap-habits = 指纹
+recap-habits-hint = 持续: 有聆听的天数。发现: 花在新歌上的时间。波动: 每天的不均衡程度。集中: 花在前十位艺术家上的时间。重播: 属于重复的播放。
 recap-headline = { $year } 年你听了 { $time }
+recap-hours = 逐小时
 recap-image-failed = 无法生成图片：{ $error }
+recap-lifelines = 生命线
+recap-lifelines-sub = 第一次听, 最后一次听, 以及高峰
 recap-measured = 播放时实测 { $time }
+recap-moment-arrival = { $songs ->
+   *[other] { $artist } 登场: 一天内听了 { $songs } 首, 之前都没听过
+}
+recap-moment-first = 今年听的第一首是 { $artist } 的 { $title }
+recap-moment-longest = 最长的一天: { $time }
+recap-moment-return = { $months ->
+   *[other] 时隔 { $months } 个月, { $artist } 回来了
+}
+recap-moment-return-years = { $years ->
+   *[other] 时隔 { $years } 年, { $artist } 回来了
+}
+recap-moment-whole = { $times ->
+    [1] { $album } 从头到尾播放了一遍
+   *[other] { $album } 从头到尾播放了 { $times } 遍
+}
+recap-moments = 时刻
+recap-moments-sub = 带日期, 每一个都可以重新播放
+recap-month-busiest = { $year } 年听得最多的月份
+recap-month-headline = { $month }你听了 { $time }
+recap-month-of-year = { $year } 年{ $month }
+recap-month-share = 占 { $year } 年的 { $share }
 recap-new-artists = { $count ->
    *[other] { $count } 位新艺人
 }
@@ -2678,9 +2797,28 @@ recap-new-songs = { $count ->
    *[other] { $count } 首新歌
 }
 recap-open = 时间线
+recap-replay = 重新播放
+recap-replay-day = 重新播放这一天
+recap-replay-nothing = 资料库中没有当时听过的内容可播放
 recap-ridges = 每条线代表一周, 一月在后, 十二月在前, 从左到右是周一到周日, 随收听时长升高
 recap-ridges-hint = 指向一条线即可查看那一周听了什么，点击即可重新播放
+recap-ridges-rows = 每行代表一周, 一月在上, 十二月在下, 从左到右是周一到周日, 听得越多颜色越深
+recap-ridges-rows-hint = 指向一行即可查看那一周听了什么，点击即可重新播放
 recap-save = 保存图片
+recap-sittings-hint = 每个色块是一次连续收听, 点击即可从那里重新播放
+recap-style = 样式
+recap-style-plate = 平板
+recap-style-poster = 海报
+recap-style-print = 印刷
+recap-style-vector = 矢量
+recap-style-wire = 线框
+recap-taste = 你的口味如何变化
+recap-taste-hint = 每一年都画成同样的高度, 所以安静的一年也能看出它由什么构成
+recap-taste-sub = 每年按流派划分的时间, 以占该年的比例表示
+recap-thats = 相当于 { $span }
+recap-tip-time = { $what }: { $time }
+recap-usual-year = 你平常的一年
+recap-weeks = 逐周
 recap-window-title = rox - 时间线
 recap-week = { $from }至{ $to }
 recap-week-click = 点击重新播放这一周
@@ -2691,8 +2829,10 @@ recap-week-nothing = 这一周没有可在资料库中播放的内容
 recap-week-quiet = 没有收听
 recap-week-song = { $artist }的{ $title }
 recap-year-label = 年份
-stats-range-calendar = 自然年
-stats-export = 导出收听记录
+stats-export-range = 导出收听记录：{ $range }
+stats-export-artist = 仅 { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = 无法导出收听记录
 
 ## 问候面板和统计小部件的卡片
@@ -3219,6 +3359,10 @@ keymap-toggle-crossfade = 切换交叉淡化
     .description = 关闭交叉淡化，或按上次的时长重新打开
 keymap-toggle-crossfade-albums = 切换专辑内交叉淡化
     .description = 切换是否连专辑里相连曲目的衔接处也做淡化
+keymap-toggle-speed = 切换速度
+    .description = 回到正常速度，或回到上次设定的速度
+keymap-toggle-keep-pitch = 切换保持音高
+    .description = 切换改变速度时是否保持音高不变
 keymap-cycle-replaygain-mode = 切换 ReplayGain 模式
     .description = 在引擎使用的调平规则间切换：关、曲目、专辑
 keymap-toggle-exclusive-output = 切换独占输出
@@ -3403,6 +3547,7 @@ lastfm-import-plays-stopped-history = 在 { $count } 条 scrobble 后停止
 
 ## Tag tools
 tags-editor-add-tag = 添加
+tags-editor-as-column = 设为列
 tags-editor-clear-all = 全部清空
 tags-editor-form-view = 表单
 tags-editor-format-unsupported-all = 这种格式的标签读不了也写不了。
@@ -4496,6 +4641,8 @@ wall-tile-size = 图块大小
     .description = 图块的最长边；各列均分面板宽度
 
 ## Metadata panel
+metadata-always-edit = 始终编辑
+    .description = 将标签字段显示为输入框，并在输入框失去焦点时保存输入的内容
 metadata-copy-field = 复制{ $field }
 metadata-cover-background = 封面背景
     .description = 在字段后面放这首曲目的封面
@@ -4505,7 +4652,13 @@ metadata-display = 显示
     .description = 以标题开头的信息卡，或者从顶部开始的扁平标签值表格
 metadata-display-sheet = 信息卡
 metadata-display-table = 表格
+metadata-custom-add = 按名称添加标签，例如 MOOD
+metadata-custom-owned = { $name } 是面板自带的字段，请在列表中勾选。
+metadata-custom-shown = { $name } 已在列表中。
 metadata-edit-save = 保存
+metadata-edit-too-many = 选中的曲目太多，无法在这里编辑（{ $count }）。请使用标签编辑器。
+metadata-edit-tracks = 正在编辑 { $count } 首曲目
+metadata-several-tracks = 已选择 { $count } 首曲目
 metadata-field-album-artist-sort = 排序专辑艺术家
 metadata-field-album-sort = 排序专辑
 metadata-field-artist-sort = 排序艺术家
@@ -4905,10 +5058,15 @@ playback-continue-weighted = 继续播放，没播过的优先
 playback-crossfade-inside-albums = 专辑内
 playback-crossfade-off = 交叉淡化已关
 playback-crossfade-tip = 交叉淡化 { $length }
+playback-speed-normal = 正常速度
+playback-speed-tip = 速度 { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = 保持音高
 playback-highlight-circle = 圆形
 playback-highlight-square = 方形
 playback-hold-draw = { $tip }。按住可以选抽取方式
 playback-hold-length = { $tip }。按住可以选时长
+playback-hold-speed = { $tip }。按住可以选速度
 playback-ab-clear = 清除 A-B
 playback-ab-set-a = 设置 A
 playback-ab-set-b = 设置 B
@@ -5317,6 +5475,9 @@ span-days = { $count ->
 }
 span-weeks = { $count ->
    *[other] { $count } 周
+}
+span-months = { $count ->
+   *[other] { $count } 个月
 }
 span-years = { $count ->
    *[other] { $count } 年

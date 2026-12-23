@@ -234,6 +234,45 @@ impl SettingsWindow {
         )
     }
 
+    fn speed_row(&self, cx: &mut Context<Self>) -> Div {
+        panel::setting_row(
+            rox_i18n::t!("settings-playback-speed"),
+            Some(rox_i18n::t!("settings-playback-speed.description")),
+            settings_ui::scalar(
+                &self.speed_scrub,
+                &self.value_edit,
+                self.playback.read(cx).speed(),
+                settings_ui::span(pace::SPEED_MIN as f32, pace::SPEED_MAX as f32, "x")
+                    .decimals(2)
+                    .hard(),
+                |this: &mut Self, speed, cx| {
+                    this.playback
+                        .update(cx, |player, cx| player.set_speed(speed, cx));
+                    cx.notify();
+                },
+                cx,
+            ),
+        )
+    }
+
+    fn keep_pitch_row(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.playback.read(cx).keep_pitch();
+
+        panel::setting_row(
+            rox_i18n::t!("settings-playback-keep-pitch"),
+            Some(rox_i18n::t!("settings-playback-keep-pitch.description")),
+            panel::toggle(
+                on,
+                |this: &mut Self, on, cx| {
+                    this.playback
+                        .update(cx, |player, cx| player.set_keep_pitch(on, cx));
+                    cx.notify();
+                },
+                cx,
+            ),
+        )
+    }
+
     fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
         let player = self.playback.read(cx);
         let on = player.crossfade_albums();
@@ -386,6 +425,23 @@ impl SettingsWindow {
                         )
                         .into_any_element()
                     },
+                )
+                .custom(
+                    &[
+                        "speed",
+                        "tempo",
+                        "pitch",
+                        "rate",
+                        "faster",
+                        "slower",
+                        "nightcore",
+                        "daycore",
+                    ],
+                    || self.speed_row(cx).into_any_element(),
+                )
+                .custom(
+                    &["speed", "tempo", "pitch", "stretch", "faster", "slower"],
+                    || self.keep_pitch_row(cx).into_any_element(),
                 )
                 .toggle(&declared::RESUME_LONG_TRACKS, cx)
                 .when(resume, |rows| {

@@ -77,6 +77,7 @@ impl TagEditor {
         }
         if edits.is_empty() {
             self.saved = true;
+            self.remember_tags(cx);
             self.persist_frame(window, cx);
             window.remove_window();
             return;
@@ -248,6 +249,7 @@ impl TagEditor {
                 }
                 match first_error {
                     None => {
+                        this.remember_tags(cx);
                         this.persist_frame(window, cx);
                         window.remove_window();
                     }

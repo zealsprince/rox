@@ -8,6 +8,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::scratch::Scratch;
 use crate::shared::Shared;
 
 #[cfg(target_os = "linux")]
@@ -308,20 +309,45 @@ pub(crate) fn fill<T>(
         if let Ok(stale) = ring.read_chunk(ring.slots()) {
             stale.commit_all();
         }
+        let at = shared.frames_consumed.load(Ordering::Relaxed);
+        let wound = shared
+            .scratch
+            .get()
+            .is_some_and(|scratch| scratch.flushed(at));
         shared.flush_ack.store(seq, Ordering::Release);
-        data.fill(T::from_sample(0.0f32));
+
+        // A wind under a held disc: the hand keeps playing what the record has.
+        if !wound {
+            data.fill(T::from_sample(0.0f32));
+            return;
+        }
+    }
+
+    let playing = shared.playing.load(Ordering::Relaxed);
+    let volume = f32::from_bits(shared.volume_bits.load(Ordering::Relaxed));
+    let scratch = shared.scratch.get();
+
+    // A hand on the record plays from what was kept, paused or not. The ring gets the rest of
+    // the block back once the head has played its way up to it.
+    let data = match scratch.filter(|scratch| scratch.engaged()) {
+        Some(scratch) => {
+            let done = scratched(data, device_channels, shared, scratch, ring, tap, volume);
+            &mut data[done..]
+        }
+        None => data,
+    };
+    if data.is_empty() {
         return;
     }
 
     let mut blip = shared.audition_left.load(Ordering::Relaxed);
     let auditioning = blip > 0;
 
-    if !shared.playing.load(Ordering::Relaxed) && !auditioning {
+    if !playing && !auditioning {
         data.fill(T::from_sample(0.0f32));
         return;
     }
 
-    let volume = f32::from_bits(shared.volume_bits.load(Ordering::Relaxed));
     let silence = T::from_sample(0.0f32);
 
     // Whole frames only, so interleaving can't slip; a dry ring is an underrun, silence and not counted.
@@ -349,26 +375,18 @@ pub(crate) fn fill<T>(
         room.fill_from_iter(samples.clone().take(tapped * 2));
     }
 
+    if let Some(scratch) = scratch {
+        let from = shared.frames_consumed.load(Ordering::Relaxed);
+        scratch.keep(from, samples.clone());
+    }
+
     let mut frames_out: u64 = 0;
     for frame in frames.by_ref().take(take) {
         let (Some(l), Some(r)) = (samples.next(), samples.next()) else {
             break;
         };
 
-        let (l, r) = if volume == 1.0 {
-            (l, r)
-        } else {
-            (l * volume, r * volume)
-        };
-
-        match device_channels {
-            1 => frame[0] = T::from_sample((l + r) * 0.5),
-            _ => {
-                frame[0] = T::from_sample(l);
-                frame[1] = T::from_sample(r);
-                frame[2..].fill(silence);
-            }
-        }
+        put(frame, l, r, volume);
         frames_out += 1;
     }
     chunk.commit_all();
@@ -387,6 +405,74 @@ pub(crate) fn fill<T>(
     if auditioning {
         shared.audition_left.store(blip, Ordering::Relaxed);
     }
+}
+
+/// One stereo frame onto the device's channels, at the volume.
+fn put<T>(frame: &mut [T], l: f32, r: f32, volume: f32)
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let (l, r) = if volume == 1.0 {
+        (l, r)
+    } else {
+        (l * volume, r * volume)
+    };
+
+    match frame.len() {
+        1 => frame[0] = T::from_sample((l + r) * 0.5),
+        _ => {
+            frame[0] = T::from_sample(l);
+            frame[1] = T::from_sample(r);
+            frame[2..].fill(T::from_sample(0.0f32));
+        }
+    }
+}
+
+/// Plays a block from the record under a hand, and says how much of `data` it filled: all of
+/// it, unless the head got back to the ring partway through.
+fn scratched<T>(
+    data: &mut [T],
+    device_channels: usize,
+    shared: &Shared,
+    scratch: &Scratch,
+    ring: &mut Consumer<f32>,
+    tap: &mut Producer<f32>,
+    volume: f32,
+) -> usize
+where
+    T: SizedSample + FromSample<f32>,
+{
+    const BLOCK: usize = 256;
+
+    let playing = shared.playing.load(Ordering::Relaxed);
+    let total = data.len() / device_channels;
+    let mut buf = [0.0f32; BLOCK * 2];
+    let mut done = 0;
+
+    while done < total {
+        let want = (total - done).min(BLOCK);
+        let got = scratch.render(&mut buf[..want * 2], ring, &shared.frames_consumed, playing);
+        let heard = &buf[..got * 2];
+
+        // The visualizers read what's heard, as they do off the ring.
+        let tapped = got.min(tap.slots() / 2);
+        if let Ok(room) = tap.write_chunk_uninit(tapped * 2) {
+            room.fill_from_iter(heard[..tapped * 2].iter().copied());
+        }
+
+        let frames = data[done * device_channels..].chunks_exact_mut(device_channels);
+        for (frame, pair) in frames.zip(heard.as_chunks::<2>().0) {
+            put(frame, pair[0], pair[1], volume);
+        }
+        done += got;
+
+        if got < want {
+            return done * device_channels;
+        }
+    }
+
+    data[total * device_channels..].fill(T::from_sample(0.0f32));
+    data.len()
 }
 
 #[cfg(test)]
@@ -412,6 +498,95 @@ mod tests {
             out.push(s);
         }
         out
+    }
+
+    /// A second of ring at 48 kHz, frame `n` holding `n + 1`, with the record a hand turns.
+    fn on_the_deck() -> (Arc<Shared>, Consumer<f32>, Producer<f32>, Consumer<f32>) {
+        let (shared, ring, tap_tx, tap) = primed(48_000);
+        shared.scratch.get_or_init(|| Scratch::new(48_000));
+        shared
+            .segments
+            .lock()
+            .unwrap()
+            .push(crate::shared::Segment {
+                at_frame: 0,
+                track: 0,
+                track_frame: 0,
+                speed: 1.0,
+            });
+        (shared, ring, tap_tx, tap)
+    }
+
+    #[test]
+    fn a_hand_on_the_disc_plays_the_record_backwards_and_the_clock_goes_with_it() {
+        let (shared, mut ring, mut tap_tx, mut tap) = on_the_deck();
+        let scratch = shared.scratch.get().unwrap();
+        let mut data = [0.0f32; 512];
+
+        // Half a second plays, and is kept as it goes.
+        for _ in 0..94 {
+            fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+        }
+        drain(&mut tap);
+        let (_, before) = shared.position(48_000).unwrap();
+        assert!((before - 0.501).abs() < 0.001, "{before}");
+
+        // The disc is taken and turned back a quarter of a second.
+        scratch.take();
+        let mut heard = Vec::new();
+        for _ in 0..94 {
+            scratch.turn(-12_000.0, 0.0);
+            fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+            heard.extend(data.iter().step_by(2).copied());
+        }
+
+        let (_, held) = shared.position(48_000).unwrap();
+        assert!((held - 0.251).abs() < 0.005, "the clock reads {held}");
+        assert!(heard[2_000..6_000].windows(2).all(|pair| pair[1] < pair[0]));
+        assert_eq!(
+            drain(&mut tap).len(),
+            heard.len() * 2,
+            "the visualizers hear it"
+        );
+
+        // Let go, it plays back up to the ring and on, with no frame lost or played twice.
+        scratch.let_go();
+        heard.clear();
+        for _ in 0..80 {
+            fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+            heard.extend(data.iter().step_by(2).copied());
+        }
+
+        let settled = &heard[12_000..];
+        assert!(settled.windows(2).all(|pair| pair[1] - pair[0] == 1.0));
+        assert!(settled[0] < 24_064.0 && *settled.last().unwrap() > 24_064.0);
+        assert_eq!(
+            shared.heard_frame(),
+            shared.frames_consumed.load(Ordering::Relaxed)
+        );
+    }
+
+    #[test]
+    fn a_flush_under_a_hand_puts_the_head_back_on_the_ring() {
+        let (shared, mut ring, mut tap_tx, _tap) = on_the_deck();
+        let scratch = shared.scratch.get().unwrap();
+        let mut data = [0.0f32; 512];
+
+        for _ in 0..40 {
+            fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+        }
+        scratch.take();
+        for _ in 0..40 {
+            scratch.turn(-4_800.0, 0.0);
+            fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+        }
+        assert!(scratch.behind() > 4_000);
+        scratch.let_go();
+
+        shared.flush_seq.fetch_add(1, Ordering::Release);
+        fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+        assert_eq!(scratch.behind(), 0);
+        assert!(data.iter().all(|s| *s == 0.0));
     }
 
     #[test]

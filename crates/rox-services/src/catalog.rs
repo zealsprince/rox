@@ -193,10 +193,33 @@ pub struct ListenStats {
     /// Only measured by time.
     pub playlists: Vec<listens::NamePlays>,
     pub stations: Vec<listen_time::StationTime>,
+    /// Each card's total over the same length of time before it.
+    pub week_before: u64,
+    pub month_before: u64,
+    pub year_before: u64,
+    /// The range's total over `ListenAsk::before`.
+    pub before: Option<u64>,
+    /// The range's total in the measure not asked for.
+    pub other_total: u64,
+    /// When the listening counted began.
+    pub first: Option<i64>,
+    /// Each row's amount in the measure not asked for, row for row.
+    pub artists_other: Vec<u64>,
+    pub albums_other: Vec<u64>,
+    pub genres_other: Vec<u64>,
+    pub tracks_other: Vec<u64>,
+    /// How many places each artist rose against the ranking over `ListenAsk::before`, None
+    /// for one that wasn't ranked there. Empty with nothing before.
+    pub artist_moves: Vec<Option<i64>>,
+    /// Whether each artist was never heard before the range, row for row. Empty when nothing
+    /// at all was heard before it, where every row would be new.
+    pub artists_new: Vec<bool>,
+    /// None while the page is narrowed to an artist.
+    pub reach: Option<rox_library::listen_reach::Reach>,
 }
 
 /// What the Stats window counts: listens, or the time spent listening.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Measure {
     #[default]
     Plays,
@@ -216,9 +239,28 @@ pub struct ListenAsk {
     pub songs: usize,
     pub fold: bool,
     pub measure: Measure,
+    /// The span of the same length before `since`, None when there's none.
+    pub before: Option<(i64, i64)>,
+    /// Narrows the page to one artist, by the name the artist rollup groups under.
+    pub artist: Option<String>,
 }
 
-pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<ListenStats> {
+pub fn listen_stats<Tz: chrono::TimeZone>(
+    conn: &Connection,
+    ask: &ListenAsk,
+    tz: &Tz,
+) -> rusqlite::Result<ListenStats> {
+    if let Some(artist) = &ask.artist {
+        return crate::listen_page::artist_stats(conn, ask, artist, tz);
+    }
+
+    let mut stats = whole_stats(conn, ask)?;
+    crate::listen_page::fill(conn, ask, &mut stats)?;
+
+    Ok(stats)
+}
+
+fn whole_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<ListenStats> {
     const DAY: i64 = 86_400;
     let (since, until) = (ask.since, ask.until);
 
@@ -244,6 +286,7 @@ pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<List
             recents,
             playlists: listen_time::playlists(conn, since, until, ask.names)?,
             stations: listen_time::stations(conn, since, until, ask.names, ask.songs)?,
+            ..ListenStats::default()
         });
     }
 
@@ -262,8 +305,7 @@ pub fn listen_stats(conn: &Connection, ask: &ListenAsk) -> rusqlite::Result<List
         genres: rollup(listens::Rollup::Genre, ask.genres)?,
         top_tracks: listens::top_tracks(conn, since, until, ask.names)?,
         recents,
-        playlists: Vec::new(),
-        stations: Vec::new(),
+        ..ListenStats::default()
     })
 }
 
@@ -1957,6 +1999,24 @@ impl Library {
     pub fn ids_for_rollup(&self, by: listens::Rollup, name: &str, limit: usize) -> Vec<i64> {
         let fold = rox_core::settings::fold_case();
         self.listen_query(|conn| listens::ids_for_name(conn, by, name, limit, fold))
+    }
+
+    /// The local tracks released in a decade, 1990 for the 1990s.
+    pub fn ids_for_decade(&self, decade: i32, limit: usize) -> Vec<i64> {
+        self.listen_query(|conn| listens::ids_for_decade(conn, decade, limit))
+    }
+
+    pub fn ids_never_played(&self) -> Vec<i64> {
+        self.listen_query(rox_library::listen_reach::never_played)
+    }
+
+    pub fn ids_played_once(&self) -> Vec<i64> {
+        self.listen_query(rox_library::listen_reach::played_once)
+    }
+
+    /// The albums heard before `cutoff` and not since, by name.
+    pub fn quiet_albums(&self, cutoff: i64) -> Vec<String> {
+        self.listen_query(|conn| rox_library::listen_reach::quiet_albums(conn, cutoff))
     }
 
     fn listen_query<T>(
@@ -4340,8 +4400,10 @@ mod tests {
             songs: 5,
             fold: true,
             measure: Measure::Plays,
+            before: None,
+            artist: None,
         };
-        let stats = listen_stats(&conn, &ask).unwrap();
+        let stats = listen_stats(&conn, &ask, &chrono::Utc).unwrap();
         assert_eq!(stats.total, 400);
         assert!(
             stats.playlists.is_empty() && stats.stations.is_empty(),

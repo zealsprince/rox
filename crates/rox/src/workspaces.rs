@@ -2003,13 +2003,15 @@ enum Playback {
     GainAuto,
     Crossfade,
     CrossfadeAlbums,
+    Speed,
+    KeepPitch,
     Step,
     StepPreview,
     LiveBuffer,
 }
 
 impl Playback {
-    const ALL: [Playback; 10] = [
+    const ALL: [Playback; 12] = [
         Playback::GainMode,
         Playback::GainPreamp,
         Playback::GainFallback,
@@ -2017,6 +2019,8 @@ impl Playback {
         Playback::GainAuto,
         Playback::Crossfade,
         Playback::CrossfadeAlbums,
+        Playback::Speed,
+        Playback::KeepPitch,
         Playback::Step,
         Playback::StepPreview,
         Playback::LiveBuffer,
@@ -2031,6 +2035,8 @@ impl Playback {
             Playback::GainAuto => "replay_gain.auto",
             Playback::Crossfade => "crossfade_secs",
             Playback::CrossfadeAlbums => "crossfade_albums",
+            Playback::Speed => "speed",
+            Playback::KeepPitch => "speed_keep_pitch",
             Playback::Step => "step_ms",
             Playback::StepPreview => "step_preview_ms",
             Playback::LiveBuffer => "live_buffer_secs",
@@ -2048,6 +2054,8 @@ impl Playback {
             Playback::GainAuto => was.auto != now.auto,
             Playback::Crossfade => before.crossfade_secs != edited.crossfade_secs,
             Playback::CrossfadeAlbums => before.crossfade_albums != edited.crossfade_albums,
+            Playback::Speed => before.speed != edited.speed,
+            Playback::KeepPitch => before.speed_keep_pitch != edited.speed_keep_pitch,
             Playback::Step => before.step_ms != edited.step_ms,
             Playback::StepPreview => before.step_preview_ms != edited.step_preview_ms,
             Playback::LiveBuffer => before.live_buffer_secs != edited.live_buffer_secs,
@@ -2079,6 +2087,12 @@ impl Playback {
             }),
             Playback::CrossfadeAlbums => moved(player, cx, Player::crossfade_albums, |p, cx| {
                 p.set_crossfade_albums(edited.crossfade_albums, cx)
+            }),
+            Playback::Speed => moved(player, cx, Player::speed, |p, cx| {
+                p.set_speed(edited.speed, cx)
+            }),
+            Playback::KeepPitch => moved(player, cx, Player::keep_pitch, |p, cx| {
+                p.set_keep_pitch(edited.speed_keep_pitch, cx)
             }),
             Playback::Step => moved(player, cx, Player::step_ms, |p, cx| {
                 p.set_step_ms(edited.step_ms, cx)

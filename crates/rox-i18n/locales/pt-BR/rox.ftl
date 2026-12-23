@@ -557,6 +557,7 @@ playback-item-loop = Repetir
 playback-item-shuffle = Embaralhar
 playback-item-continue = Continuar
 playback-item-crossfade = Crossfade
+playback-item-speed = Velocidade
 playback-item-random = Aleatório
 playback-item-stop-after = Parar depois
 playback-item-ab-repeat = Repetir A-B
@@ -719,6 +720,12 @@ button-state-crossfade-on = Ligado
 button-state-crossfade-albums = Crossfade dentro dos álbuns
 button-state-crossfade-albums-off = Desligado
 button-state-crossfade-albums-on = Ligado
+button-state-speed = Velocidade
+button-state-speed-normal = Normal
+button-state-speed-changed = Alterada
+button-state-keep-pitch = Manter o tom
+button-state-keep-pitch-off = Desligado
+button-state-keep-pitch-on = Ligado
 button-state-sleep = Temporizador de sono
 button-state-sleep-armed = Armado
 button-state-sleep-off = Desligado
@@ -1752,6 +1759,10 @@ settings-playback-step = Tamanho do passo
     .description = O quanto um toque em uma tecla de passo move o cursor de reprodução
 settings-playback-step-preview = Prévia do passo
     .description = Por quanto tempo um passo toca enquanto pausado, para você ouvir onde caiu
+settings-playback-speed = Velocidade
+    .description = A que velocidade a fila toca. Uma estação sempre toca na velocidade normal
+settings-playback-keep-pitch = Manter o tom
+    .description = Toca mais rápido ou mais devagar no tom em que a faixa foi gravada. Desligado, o tom acompanha a velocidade: mais rápido soa mais agudo e mais devagar, mais grave
 settings-playback-shuffle-random = Aleatória
     .description = O embaralhar que todo mundo quer dizer com a palavra. O que vem toca em nenhuma ordem específica
 settings-playback-shuffle-similar = Similar
@@ -2663,6 +2674,9 @@ tasks-window-title = rox - Tarefas
 tasks-working-out-missing = Descobrindo o que falta
 
 ## Stats window
+stats-artist-chip = Artista: { $artist }
+stats-artist-clear = Voltar para tudo
+stats-artists-aside = clique em um para focar a página nele
 stats-bars-daily = Barras diárias, clique em uma para abri-la
 stats-bars-days = Barras de { $days } dias, clique em uma para abri-las
 stats-bars-hourly = Barras por hora, a visão mais próxima
@@ -2673,6 +2687,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } audições, { $ago } ({ $date })
 }
 stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-card-and = e { $rest }
+stats-change-against = { $period ->
+    [week] em relação à semana anterior
+    [month] em relação aos 30 dias anteriores
+    [year] em relação ao ano anterior
+    [day] em relação ao dia anterior
+   *[days] em relação aos { $days } dias anteriores
+}
+stats-change-none = { $period ->
+    [week] nada na semana anterior
+    [month] nada nos 30 dias anteriores
+    [year] nada no ano anterior
+    [day] nada no dia anterior
+   *[days] nada nos { $days } dias anteriores
+}
 stats-chart-end-day = Meia-noite
 stats-chart-start-all = Primeira audição
 stats-chart-start-month = Há 30 dias
@@ -2685,7 +2714,22 @@ stats-count-menu = Contagem
 stats-empty-all = Nenhuma audição ainda
 stats-empty-range = Nenhuma audição neste período
 stats-empty-repeats = Nenhuma música foi ouvida mais de uma vez neste período
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = o que você tem e não ouve
 stats-library-held = { $tracks } faixas, { $size } na memória
+stats-library-never = nunca tocadas
+stats-library-never-play = Tocar em ordem aleatória
+stats-library-once = tocadas uma vez
+stats-library-once-play = Dar outra chance
+stats-library-played = { $count ->
+    [one] { $played } de { $tracks } faixa tocada pelo menos uma vez
+   *[other] { $played } de { $tracks } faixas tocadas pelo menos uma vez
+}
+stats-library-quiet = { $count ->
+    [one] álbum sem ouvir há um ano
+   *[other] álbuns sem ouvir há um ano
+}
+stats-library-quiet-play = Tocar um
 stats-measure-plays = Reproduções
 stats-measure-time = Tempo
 stats-now = Agora
@@ -2701,7 +2745,6 @@ stats-plays-count = { $count ->
 stats-range-all = Desde sempre
 stats-range-all-short = Tudo
 stats-range-day-short = Dia
-stats-range-label = Período
 stats-range-month = Este mês
 stats-range-month-short = Mês
 stats-range-span = De { $from } a { $to }
@@ -2710,7 +2753,13 @@ stats-range-week = Esta semana
 stats-range-week-short = Semana
 stats-range-year = Este ano
 stats-range-year-short = Ano
+stats-rank-new = novo
 stats-readout-section = Leitura
+stats-section-albums-by = Top álbuns de { $artist }
+stats-section-alongside = Ouvidos junto
+stats-section-genres-of = Top gêneros de { $artist }
+stats-section-last-listens = Últimas audições
+stats-section-library = Sua biblioteca
 stats-section-listens = Audições
 stats-section-listens-over-time = Audições ao longo do tempo
 stats-section-recent-listens = Audições recentes
@@ -2722,10 +2771,12 @@ stats-section-top-genres = Top gêneros
 stats-section-top-playlists = Playlists mais ouvidas
 stats-section-top-stations = Estações mais ouvidas
 stats-section-top-tracks = Top faixas
+stats-section-tracks-by = Top faixas de { $artist }
 stats-show-change = Mostrar a variação
     .description = Adicionar um selo com a comparação entre este período e o anterior, para cima ou para baixo; Desde sempre não tem nada atrás
 stats-show-number = Mostrar o número
     .description = Desenhar a contagem ao lado do ícone; desligado, fica só o ícone e as contagens vêm ao passar o mouse
+stats-since = desde { $date }
 stats-station-no-songs = Nenhum título de música ouvido neste período
 stats-title = Widget de estatísticas
 stats-tooltip-listens = Audições
@@ -2734,18 +2785,91 @@ stats-window-title = rox - Estatísticas
 
 ## As linhas do tempo: um ano civil de escuta em uma página
 
+recap-all-headline = Desde { $year } você ouviu { $time }
+recap-all-rows = Uma linha por ano
+recap-all-rows-sub = clique em um ano para abri-lo
+recap-all-years = Todos os anos
+recap-arrivals = Chegadas
+recap-arrivals-sub = álbuns na ordem em que apareceram
+recap-breadth = Amplitude
+recap-breadth-albums = Álbuns
+recap-breadth-artists = Artistas
+recap-breadth-before = { $count } em { $year }
+recap-breadth-mark = A marca mostra onde { $year } ficou
+recap-breadth-songs = Músicas
+recap-breadth-sub = quanta música diferente
 recap-card-day = Dia mais longo
 recap-card-hour = Hora mais movimentada
 recap-card-measured = Medido vs. estimado
 recap-card-month = Mês mais movimentado
 recap-card-new = Ouvido pela primeira vez
 recap-card-weekday = Dia da semana mais movimentado
+recap-click-play = Clique para tocar
+recap-clock = Relógio de escuta
+recap-clock-usual = Normalmente { $hour }
+recap-colours = Cores dos gêneros
+recap-colours-shift = Deslocamento
+recap-colours-spectrum = Espectro
+recap-colours-tonal = Tonal
 recap-copy = Copiar imagem
+recap-day-headline = Em { $day } você ouviu { $time }
+recap-day-longest = O dia mais longo de { $year }
+recap-days = Dia a dia
+recap-days-hint = Clique em um dia para abri-lo
+recap-days-sub = cada dia na cor de quem ficou com ele
+recap-decade = Anos { $year }
+recap-decade-unknown = Desconhecido
+recap-decades = Música por década
+recap-decades-sub = quando o que você ouviu foi lançado
 recap-empty = Nada foi ouvido ainda
+recap-eras = Fases
+recap-eras-sub = de quem foi o ano, e quando
 recap-estimated = { $time } contado pela duração de cada faixa
+recap-genres = Gêneros ao longo do ano
+recap-genres-hint = Clique em um mês para abri-lo
+recap-genres-sub = do que os meses foram feitos
+recap-habit-concentration = Concentração
+recap-habit-concentration-means = Tempo nos seus dez artistas mais ouvidos
+recap-habit-consistency = Constância
+recap-habit-consistency-means = Dias com alguma escuta
+recap-habit-discovery = Descoberta
+recap-habit-discovery-means = Tempo em músicas novas para você
+recap-habit-replay = Repetição
+recap-habit-replay-means = Reproduções que foram repetições
+recap-habit-variance = Variação
+recap-habit-variance-means = O quanto os dias foram desiguais
+recap-habits = Impressão digital
+recap-habits-hint = Constância: dias com alguma escuta. Descoberta: tempo em músicas novas para você. Variação: o quanto os dias foram desiguais. Concentração: tempo nos seus dez artistas mais ouvidos. Repetição: reproduções que foram repetições.
 recap-headline = Em { $year } você ouviu { $time }
+recap-hours = Hora a hora
 recap-image-failed = Não foi possível criar a imagem: { $error }
+recap-lifelines = Linhas da vida
+recap-lifelines-sub = primeira vez, última vez e o pico
 recap-measured = { $time } medido durante a reprodução
+recap-moment-arrival = { $songs ->
+    [one] { $artist } chega: { $songs } música em um dia, nunca ouvida antes
+   *[other] { $artist } chega: { $songs } músicas em um dia, nenhuma ouvida antes
+}
+recap-moment-first = A primeira música do ano foi { $title }, de { $artist }
+recap-moment-longest = O dia mais longo: { $time }
+recap-moment-return = { $months ->
+    [one] { $artist } volta depois de { $months } mês de ausência
+   *[other] { $artist } volta depois de { $months } meses de ausência
+}
+recap-moment-return-years = { $years ->
+    [one] { $artist } volta depois de { $years } ano de ausência
+   *[other] { $artist } volta depois de { $years } anos de ausência
+}
+recap-moment-whole = { $times ->
+    [one] { $album } tocou do começo ao fim
+   *[other] { $album } tocou do começo ao fim { $times } vezes
+}
+recap-moments = Momentos
+recap-moments-sub = com data, e cada um toca de novo
+recap-month-busiest = O mês mais movimentado de { $year }
+recap-month-headline = Em { $month } você ouviu { $time }
+recap-month-of-year = { $month } de { $year }
+recap-month-share = { $share } de { $year }
 recap-new-artists = { $count ->
     [one] { $count } artista novo
    *[other] { $count } artistas novos
@@ -2755,9 +2879,28 @@ recap-new-songs = { $count ->
    *[other] { $count } músicas novas
 }
 recap-open = Linhas do tempo
+recap-replay = Ouvir de novo
+recap-replay-day = Ouvir o dia de novo
+recap-replay-nothing = Nada daquele momento está na biblioteca para tocar
 recap-ridges = Uma linha por semana, janeiro ao fundo e dezembro à frente, de segunda a domingo da esquerda para a direita, subindo com as horas ouvidas
 recap-ridges-hint = Aponte para uma linha para ver o que você ouviu naquela semana e clique para ouvi-la de novo
+recap-ridges-rows = Uma fileira por semana, janeiro no topo e dezembro embaixo, de segunda a domingo da esquerda para a direita, mais forte quanto mais você ouviu
+recap-ridges-rows-hint = Aponte para uma fileira para ver o que você ouviu naquela semana e clique para ouvi-la de novo
 recap-save = Salvar imagem
+recap-sittings-hint = Cada bloco é uma sessão, e um clique ouve de novo a partir dali
+recap-style = Estilo
+recap-style-plate = Placa
+recap-style-poster = Pôster
+recap-style-print = Impressão
+recap-style-vector = Vetor
+recap-style-wire = Arame
+recap-taste = Como seu gosto mudou
+recap-taste-hint = Cada ano é desenhado com a mesma altura, então um ano calmo também mostra do que foi feito
+recap-taste-sub = o tempo de cada ano por gênero, como parte daquele ano
+recap-thats = Equivale a { $span }
+recap-tip-time = { $what }: { $time }
+recap-usual-year = Seu ano habitual
+recap-weeks = Semana a semana
 recap-window-title = rox - Linhas do tempo
 recap-week = { $from } a { $to }
 recap-week-click = Clique para ouvir esta semana de novo
@@ -2768,8 +2911,10 @@ recap-week-nothing = Nada desta semana está na biblioteca para tocar
 recap-week-quiet = Nada ouvido
 recap-week-song = { $title } de { $artist }
 recap-year-label = Ano
-stats-range-calendar = Ano civil
-stats-export = Exportar audições
+stats-export-range = Exportar audições: { $range }
+stats-export-artist = Somente { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = Não foi possível exportar as audições
 
 ## Painel de saudação e cartões do widget de estatísticas
@@ -3302,6 +3447,10 @@ keymap-toggle-crossfade = Alternar crossfade
     .description = Desliga o crossfade, ou liga de novo na última duração usada
 keymap-toggle-crossfade-albums = Alternar crossfade dentro dos álbuns
     .description = Alterna se o crossfade pega também as emendas entre faixas contíguas de um álbum
+keymap-toggle-speed = Alternar velocidade
+    .description = Volta para a velocidade normal, ou para a última que foi definida
+keymap-toggle-keep-pitch = Alternar manter o tom
+    .description = Alterna se uma velocidade diferente deixa o tom como estava
 keymap-cycle-replaygain-mode = Alternar modo do ReplayGain
     .description = Passa pela regra de nivelamento que o motor lê: desligado, faixa, álbum
 keymap-toggle-exclusive-output = Alternar saída exclusiva
@@ -3507,6 +3656,7 @@ lastfm-import-plays-stopped-history = Interrompido após { $count } scrobbles
 
 ## Tag tools
 tags-editor-add-tag = Adicionar
+tags-editor-as-column = como coluna
 tags-editor-clear-all = limpar tudo
 tags-editor-form-view = Formulário
 tags-editor-format-unsupported-all = As tags deste formato não podem ser lidas nem escritas.
@@ -4665,6 +4815,8 @@ wall-tile-size = Tamanho do bloco
     .description = A maior aresta dos blocos; as colunas dividem a largura do painel por igual
 
 ## Metadata panel
+metadata-always-edit = Sempre editar
+    .description = Mostra os campos de tags como entradas e salva o que foi digitado quando uma entrada perde o foco
 metadata-copy-field = Copiar { $field }
 metadata-cover-background = Capa ao fundo
     .description = A capa da faixa atrás dos campos
@@ -4674,7 +4826,13 @@ metadata-display = Exibição
     .description = A ficha com o título na frente, ou uma tabela plana de rótulo e valor a partir do topo
 metadata-display-sheet = Ficha
 metadata-display-table = Tabela
+metadata-custom-add = Adicione uma tag pelo nome, como MOOD
+metadata-custom-owned = { $name } é um dos campos do próprio painel. Marque-o na lista.
+metadata-custom-shown = { $name } já está na lista.
 metadata-edit-save = Salvar
+metadata-edit-too-many = Faixas demais selecionadas para editar aqui ({ $count }). Use o editor de tags.
+metadata-edit-tracks = Editando { $count } faixas
+metadata-several-tracks = { $count } faixas selecionadas
 metadata-field-album-artist-sort = Ordenação de artista do álbum
 metadata-field-album-sort = Ordenação de álbum
 metadata-field-artist-sort = Ordenação de artista
@@ -5088,10 +5246,15 @@ playback-continue-weighted = Continuar tocando, nunca tocadas primeiro
 playback-crossfade-inside-albums = Dentro dos álbuns
 playback-crossfade-off = Crossfade desligado
 playback-crossfade-tip = Crossfade { $length }
+playback-speed-normal = Velocidade normal
+playback-speed-tip = Velocidade { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = Manter o tom
 playback-highlight-circle = Círculo
 playback-highlight-square = Quadrado
 playback-hold-draw = { $tip }. Segure para escolher o sorteio
 playback-hold-length = { $tip }. Segure para escolher uma duração
+playback-hold-speed = { $tip }. Segure para escolher uma velocidade
 playback-ab-clear = Limpar A-B
 playback-ab-set-a = Marcar A
 playback-ab-set-b = Marcar B
@@ -5517,6 +5680,10 @@ span-days = { $count ->
 span-weeks = { $count ->
     [one] { $count } semana
    *[other] { $count } semanas
+}
+span-months = { $count ->
+    [one] { $count } mês
+   *[other] { $count } meses
 }
 span-years = { $count ->
     [one] { $count } ano

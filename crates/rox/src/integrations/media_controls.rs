@@ -33,6 +33,7 @@ pub enum MediaCommand {
     SeekBy(f64),
     SeekTo(f64),
     SetVolume(f64),
+    SetRate(f64),
     SetShuffle(bool),
     SetLoop(LoopMode),
     Raise,
@@ -45,6 +46,8 @@ pub enum MediaCommand {
 pub struct PlayerOptions {
     /// rox's own scale: Volume Boost takes it past 1.0. Muted reads as 0.0.
     pub volume: f64,
+    /// Track seconds to a played second. A station's is 1.0 whatever the speed is set to.
+    pub rate: f64,
     pub shuffle: bool,
     pub loop_mode: LoopMode,
     /// A track is loaded, so play, pause and skip have something to act on.
@@ -59,6 +62,7 @@ impl Default for PlayerOptions {
     fn default() -> Self {
         PlayerOptions {
             volume: 1.0,
+            rate: 1.0,
             shuffle: false,
             loop_mode: LoopMode::Off,
             loaded: false,
@@ -81,6 +85,14 @@ pub struct MediaKeys {
     /// MPRIS clients extrapolate from the last pushed progress, so a seek has to be pushed.
     pushed_position: Option<Duration>,
     pushed_at: Option<Instant>,
+    /// The rate the system's own widget runs the pushed position on at.
+    rate: f64,
+}
+
+/// Only MPRIS carries a rate. Everywhere else the widget runs on at 1, and a position pushed
+/// again when it has drifted is what keeps it right.
+fn widget_rate(rate: f64) -> f64 {
+    if cfg!(target_os = "linux") { rate } else { 1.0 }
 }
 
 pub struct NowPlayingMeta {
@@ -105,6 +117,7 @@ impl MediaKeys {
             cover: None,
             pushed_position: None,
             pushed_at: None,
+            rate: 1.0,
         })
     }
 
@@ -129,15 +142,24 @@ impl MediaKeys {
         self.controls.set_metadata(track, self.cover.as_deref());
     }
 
-    pub fn set_playing(&mut self, has_track: bool, playing: bool, position: Option<Duration>) {
+    pub fn set_playing(
+        &mut self,
+        has_track: bool,
+        playing: bool,
+        position: Option<Duration>,
+        rate: f64,
+    ) {
         let state = has_track.then_some(playing);
+        let rate = widget_rate(rate);
 
-        let seeked = self.position_jumped(position);
+        // A new rate is pushed like a jump: clients have been running on at the old one.
+        let seeked = self.position_jumped(position) || rate != self.rate;
         if !self.force && self.state == state && !seeked {
             return;
         }
         self.force = false;
         self.state = state;
+        self.rate = rate;
         self.pushed_position = position;
         self.pushed_at = Some(Instant::now());
 
@@ -156,7 +178,7 @@ impl MediaKeys {
             return false;
         };
         let advanced = if self.state == Some(true) {
-            at.elapsed()
+            at.elapsed().mul_f64(self.rate)
         } else {
             Duration::ZERO
         };
@@ -250,6 +272,7 @@ impl MediaSession {
             MediaCommand::SeekBy(delta) => player.seek_by(delta),
             MediaCommand::SeekTo(secs) => player.seek_to(secs),
             MediaCommand::SetVolume(volume) => player.set_volume(volume as f32, cx),
+            MediaCommand::SetRate(rate) => player.set_speed(rate as f32, cx),
             MediaCommand::SetShuffle(on) => {
                 if player.shuffle() != on {
                     player.toggle_shuffle(cx);
@@ -309,9 +332,14 @@ impl MediaSession {
         let position = now
             .as_ref()
             .map(|now| Duration::from_secs_f64(now.position_secs.max(0.0)));
-        self.keys.set_playing(key.is_some(), playing, position);
-
         let player = self.state.player.read(cx);
+        let rate = match now.as_ref() {
+            Some(now) if !now.live => f64::from(player.speed()),
+            _ => 1.0,
+        };
+        self.keys
+            .set_playing(key.is_some(), playing, position, rate);
+
         let volume = if player.muted() {
             0.0
         } else {
@@ -319,6 +347,7 @@ impl MediaSession {
         };
         self.keys.set_options(PlayerOptions {
             volume,
+            rate,
             shuffle: player.shuffle(),
             loop_mode: player.loop_mode(),
             loaded: now.is_some(),

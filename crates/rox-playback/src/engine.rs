@@ -29,8 +29,10 @@ use crate::http::StationInfo;
 use crate::icy::TitleSink;
 use crate::latency;
 use crate::local::{Ahead, LocalReader, ReadAhead};
+use crate::pace::{self, Pace};
 use crate::plugin::{Opener, PluginSource, Recovery};
 use crate::resample::Resampler;
+use crate::scratch::{self, Scratch};
 use crate::shared::{
     BufferSink, QueueEntry, QueueSnapshot, RefusalSink, Segment, Shared, StreamSink, StreamState,
     TrackInfo,
@@ -45,6 +47,13 @@ pub enum Cmd {
     Next,
     Prev,
     Volume(f32),
+    /// How fast the queue plays. A station stays at 1.
+    SetSpeed(f64),
+    /// Whether a speed away from 1 leaves the pitch where it was.
+    SetKeepPitch(bool),
+    /// A hand took the disc. The hold itself is read off the shared state: this only wakes
+    /// the loop, which may be napping on a full ring.
+    Scratch,
     SetLoop(LoopMode),
     SetShuffle(bool),
     ShuffleGroups,
@@ -121,6 +130,9 @@ const SEEK_END_MARGIN_SECS: f64 = 0.1;
 const GATE_BYTES: u64 = 128 * 1024;
 
 const GATE_NAP: StdDuration = StdDuration::from_millis(10);
+
+/// A held disc is wound back only when there's more than this of its track to bring.
+const WIND_LEAST_SECS: f64 = 0.05;
 /// How often a waveform waiting on a track's read-ahead looks again.
 const LOADED_POLL: StdDuration = StdDuration::from_millis(50);
 
@@ -239,6 +251,10 @@ pub struct Engine {
     pushed_playable: u64,
     pending: Vec<f32>,
     pending_pos: usize,
+    /// The speed asked for, and the stage the mix goes through to play at it.
+    speed: f64,
+    keep_pitch: bool,
+    pace: Pace,
     chain: Chain,
     rule: gain::GainRule,
     fade_secs: f32,
@@ -262,6 +278,14 @@ pub struct Engine {
     paused_since: Option<Instant>,
     roots: Vec<PathBuf>,
     halt: Option<Halt>,
+}
+
+/// What a hand near the oldest frame of the record gets.
+enum Wind {
+    Now,
+    /// Not until the track's download is all in.
+    Later,
+    Never,
 }
 
 struct Fade {
@@ -302,6 +326,9 @@ impl Engine {
         device_rate: u32,
         rx: Receiver<Cmd>,
     ) -> Self {
+        // Before any audio, so the record of what played has no hole at its start.
+        shared.scratch.get_or_init(|| Scratch::new(device_rate));
+
         let StartQueue {
             locators: queue,
             start,
@@ -350,6 +377,9 @@ impl Engine {
             pushed_playable: 0,
             pending: Vec::new(),
             pending_pos: 0,
+            speed: 1.0,
+            keep_pitch: false,
+            pace: Pace::new(device_rate),
             chain: Chain::new(),
             rule: gain::GainRule::default(),
             fade_secs: 0.0,
@@ -430,6 +460,9 @@ impl Engine {
                                 .store(frames.max(1), Ordering::Relaxed);
                         }
                     }
+                    Cmd::SetSpeed(speed) => self.speed = pace::clamp_speed(speed),
+                    Cmd::SetKeepPitch(keep) => self.keep_pitch = keep,
+                    Cmd::Scratch => {}
                     Cmd::Volume(v) => {
                         let v = v.clamp(0.0, 2.0);
                         self.shared
@@ -653,8 +686,17 @@ impl Engine {
             source = self.idle_hangup(source);
             source = self.follow_tape(source);
 
+            if let Some((low, track, secs)) = self.wind_due(source.is_some()) {
+                source = self.wind_back(source.take(), low, track, secs);
+                continue;
+            }
+
+            // A hand on the disc takes frames many times faster than playing does, forward or
+            // through a wind, so the ring is filled deep and topped up as soon as there's room.
+            let held = self.shared.scratch.get().is_some_and(Scratch::held);
+
             let capacity = self.producer.buffer().capacity();
-            let deep = self.fills_deep(source.as_ref());
+            let deep = held || self.fills_deep(source.as_ref());
             let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep);
             let stop = self.pending.len().min(self.pending_pos + room);
 
@@ -664,7 +706,11 @@ impl Engine {
             }
             if self.pending_pos < self.pending.len() {
                 let live = source.as_ref().is_some_and(|src| src.tape.is_some());
-                let nap = self.ring_nap(live);
+
+                let nap = match held {
+                    true => MIN_NAP,
+                    false => self.ring_nap(live),
+                };
                 self.nap(nap);
                 continue;
             }
@@ -676,6 +722,14 @@ impl Engine {
 
             if self.fade_due(source.as_ref()) {
                 source = self.start_boundary_fade(source.take());
+            }
+
+            self.keep_pace(source.as_ref());
+            if source.is_none() && self.pace.owes() {
+                self.pace.finish(&mut self.pending);
+                self.chain.process(&mut self.pending);
+                crate::broadcast::feed(&self.pending, self.device_rate);
+                continue;
             }
 
             match source.as_mut() {
@@ -702,6 +756,8 @@ impl Engine {
                     }
 
                     self.mix_fade();
+                    // Before the chain, so an EQ shapes what's heard at any speed.
+                    self.pace.run(&mut self.pending);
                     // The chain is the last step before the ring, so its output rides flushes and the gapless boundary like any sample.
                     self.chain.process(&mut self.pending);
 
@@ -1128,15 +1184,16 @@ impl Engine {
         self.idx = i;
         self.fade_armed = false;
         self.shared.tracks.lock().unwrap()[i] = Some(info);
-        let at_frame = self.pushed_playable + after;
+        let at_frame = self.pushed_playable + self.pace.lead(after);
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
         segments.push(Segment {
             at_frame,
             track: i,
             track_frame: start + after,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
     }
 
     fn live_at(&self, p: usize) -> bool {
@@ -1382,7 +1439,7 @@ impl Engine {
         }
         match self.open_at_from(next, len / 2) {
             Some(new) => {
-                self.publish_fade(self.pushed_playable, len, false);
+                self.publish_fade(self.pushed_playable, self.pace.span(len), false);
                 self.fade = Some(Fade::new(old, len));
                 Some(new)
             }
@@ -1468,6 +1525,125 @@ impl Engine {
         source
     }
 
+    /// Where the oldest frame a held disc can reach is in its track, when the hand has nearly
+    /// turned back to it and the track has more before it.
+    fn wind_due(&self, decoding: bool) -> Option<(u64, usize, f64)> {
+        let scratch = self.shared.scratch.get()?;
+        let near = (scratch::WIND_NEAR_SECS * f64::from(self.device_rate)) as u64;
+        let low = scratch.near_low(near)?;
+
+        let at = self
+            .shared
+            .position_at(low, self.device_rate)
+            .filter(|(_, secs)| *secs > WIND_LEAST_SECS);
+        let wind = at.map_or(Wind::Never, |(track, _)| self.winds(track, decoding));
+
+        match wind {
+            Wind::Now => at.map(|(track, secs)| (low, track, secs)),
+
+            // Asked again on the next pass.
+            Wind::Later => None,
+
+            Wind::Never => {
+                scratch.wall_at(low);
+                None
+            }
+        }
+    }
+
+    /// Whether queue entry `track` can be wound back under a hand. A wind has to be a read:
+    /// anything that waits on the network holds every command up with it. A file on disk
+    /// always is. A stream is once all of it is in memory, and only while it's the one being
+    /// decoded, since opening it again is a round trip. An A-B loop keeps to its own bounds.
+    fn winds(&self, track: usize, decoding: bool) -> Wind {
+        if self.ab.is_some() || self.halt.is_some() || self.hung_up.is_some() {
+            return Wind::Never;
+        }
+
+        match self.queue.get(track) {
+            Some(Locator::Local(_)) => Wind::Now,
+
+            Some(stream @ (Locator::Remote(_) | Locator::Plugin(_))) if !stream.live() => {
+                let open = decoding && self.idx == track;
+                match self.shared.buffered(track).filter(|_| open) {
+                    Some(buffered) if buffered.complete() => Wind::Now,
+                    Some(_) => Wind::Later,
+                    None => Wind::Never,
+                }
+            }
+
+            _ => Wind::Never,
+        }
+    }
+
+    /// Takes the track back from frame `low` of what played, which is `secs` into queue entry
+    /// `track`, and plays it again from there. The hand keeps the disc: the callback takes
+    /// this onto a second record and moves the head across once it's covered.
+    fn wind_back(
+        &mut self,
+        mut source: Option<Source>,
+        low: u64,
+        track: usize,
+        secs: f64,
+    ) -> Option<Source> {
+        let shared = Arc::clone(&self.shared);
+        let Some(scratch) = shared.scratch.get() else {
+            return source;
+        };
+
+        // The record can reach back into the track before the one being decoded.
+        let ap = self.order.iter().position(|e| e.idx == track);
+        let mut reopened = None;
+        if ap != Some(self.pos) || source.is_none() {
+            let opened = ap.and_then(|ap| self.open_file_at(ap).filter(|opened| opened.1 == ap));
+            let Some(opened) = opened else {
+                scratch.wall_at(low);
+                return source;
+            };
+
+            reopened = Some(opened);
+            source = None;
+        }
+
+        let target = (secs - scratch::WIND_SECS).max(0.0);
+        let landed = match reopened.as_mut() {
+            Some((src, _, _)) => src.seek(target),
+            None => source.as_mut().and_then(|src| src.seek(target)),
+        };
+
+        // A decoder that wouldn't go is somewhere else now, so the hold ends in a seek to
+        // what's heard.
+        let Some(landed) = landed else {
+            scratch.wall_at(low);
+
+            let heard = shared.position(self.device_rate).map_or(secs, |(_, at)| at);
+            return self.seek_to(source, heard);
+        };
+
+        scratch.ask_wind();
+        let cut = self.flush_ring();
+
+        if let Some((src, at, info)) = reopened {
+            self.adopt(at, info, 0, 0);
+            self.shared.ended.store(false, Ordering::Relaxed);
+            source = Some(src);
+        }
+        self.register_segment(landed);
+        self.keep_pace(source.as_ref());
+
+        // A frame of the record is as far on in the wound audio as the wind went back.
+        let rate = f64::from(self.device_rate);
+        let lead = ((secs - landed) * rate / self.pace.speed()).round() as i64;
+        scratch.map(cut as i64 + lead - low as i64);
+
+        // Landed where it already was: there's no more to bring from here.
+        if lead < (WIND_LEAST_SECS * rate) as i64 {
+            scratch.wall_at(cut + 1);
+        }
+
+        source
+    }
+
     fn prepare_skip_fade(&mut self, old: Option<Source>) -> Option<Wound> {
         let mut old = old?;
         if self.fade_secs <= 0.0
@@ -1499,7 +1675,8 @@ impl Engine {
         if owed > self.device_rate as u64 / 4 {
             return 0;
         }
-        let Some(discard) = skip_fade_discard(owed, short, self.device_rate) else {
+        let heard = self.pace.program(owed);
+        let Some(discard) = skip_fade_discard(heard, short, self.device_rate) else {
             return 0;
         };
         let mut fade = Fade::new(src, 1);
@@ -1514,7 +1691,7 @@ impl Engine {
             return 0;
         }
         fade.len = len;
-        self.publish_fade(cut, len, back);
+        self.publish_fade(cut, self.pace.span(len), back);
         self.fade = Some(fade);
         len / 2
     }
@@ -1582,7 +1759,7 @@ impl Engine {
 
     /// Navigation anchors here, not `pos`, which leads near a boundary.
     fn audible_pos(&self) -> usize {
-        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
+        let consumed = self.shared.heard_frame();
         let track = {
             let segments = self.shared.segments.lock().unwrap();
             segments
@@ -1728,10 +1905,20 @@ impl Engine {
             return false;
         }
         let idx = entry.idx;
+        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let segments = self.shared.segments.lock().unwrap();
+
+        // Only from the segment playing now on: the ones before it are kept for a disc turned
+        // back by hand, and say nothing about what's been fed ahead.
+        let playing = segments
+            .iter()
+            .filter(|s| s.at_frame <= consumed)
+            .map(|s| s.at_frame)
+            .max()
+            .unwrap_or(0);
         segments
             .iter()
-            .any(|s| s.track == idx && s.at_frame < self.pushed_playable)
+            .any(|s| s.track == idx && s.at_frame >= playing && s.at_frame < self.pushed_playable)
     }
 
     /// A reopen can't pull back frames already in the ring, so once the runahead has fed the ring the sort
@@ -1846,6 +2033,7 @@ impl Engine {
         self.fade = None;
         self.shared.fade_len.store(0, Ordering::Release);
 
+        self.pace.reset();
         self.chain.reset(self.device_rate);
         let seq = self.shared.flush_seq.fetch_add(1, Ordering::Release) + 1;
 
@@ -1908,11 +2096,12 @@ impl Engine {
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
         segments.push(Segment {
-            at_frame: self.pushed_playable + after,
+            at_frame: self.pushed_playable + self.pace.lead(after),
             track: self.idx,
             track_frame: (track_secs * self.device_rate as f64).round() as u64,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
     }
 
     fn claim_segment(&self) {
@@ -1922,8 +2111,64 @@ impl Engine {
             at_frame: consumed,
             track: self.idx,
             track_frame: 0,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
+    }
+
+    /// Brings the speed stage to the speed asked for, and the clock with it. Under a station
+    /// that's 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
+    /// fallen behind. Only with nothing pending, when everything the stage gave is counted.
+    fn keep_pace(&mut self, source: Option<&Source>) {
+        // The same speed either way, so the clock's segments stand as they are.
+        if self.pace.keeps_pitch() != self.keep_pitch && !self.pace.set_keep_pitch(self.keep_pitch)
+        {
+            self.keep_pitch = self.pace.keeps_pitch();
+        }
+
+        let live = source.is_some_and(|src| src.tape.is_some());
+        let want = match live {
+            true => 1.0,
+            false => self.speed,
+        };
+
+        let was = self.pace.speed();
+        if was == want {
+            return;
+        }
+        if !self.pace.set_speed(want) {
+            self.speed = was;
+            return;
+        }
+
+        let now = self.pushed_playable;
+        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
+        let mut segments = self.shared.segments.lock().unwrap();
+        let Some(i) = segments.iter().rposition(|s| s.at_frame <= now) else {
+            return;
+        };
+
+        // What's already pushed keeps its speed. From here the track in force runs at the new
+        // one, and what was registered further on comes that much sooner or later.
+        let seg = &segments[i];
+        let here = Segment {
+            at_frame: now,
+            track: seg.track,
+            track_frame: seg.track_frame + ((now - seg.at_frame) as f64 * seg.speed).round() as u64,
+            speed: want,
+        };
+        for later in segments.iter_mut().filter(|s| s.at_frame > now) {
+            later.at_frame = now + ((later.at_frame - now) as f64 * was / want).round() as u64;
+            later.speed = want;
+        }
+        segments.insert(i + 1, here);
+        prune_segments(&mut segments, self.kept_from(consumed));
+    }
+
+    /// The oldest frame a disc turned back by hand can reach, which the clock still has to
+    /// place on a track.
+    fn kept_from(&self, consumed: u64) -> u64 {
+        consumed.saturating_sub(u64::from(self.device_rate) * u64::from(scratch::KEEP_SECS))
     }
 
     fn clear_ab(&mut self) {
@@ -1958,6 +2203,7 @@ fn ring_nap(ringed_samples: usize, device_rate: u32, held: bool, live: bool) -> 
     StdDuration::from_secs_f64(buffered / share).clamp(MIN_NAP, cap)
 }
 
+/// Drops the segments that ended before `consumed`. The one in force there stays.
 fn prune_segments(segments: &mut Vec<Segment>, consumed: u64) {
     let cutoff = segments
         .iter()
@@ -3681,6 +3927,7 @@ mod tests {
             at_frame: 0,
             track,
             track_frame: 0,
+            speed: 1.0,
         });
     }
 
@@ -3690,6 +3937,7 @@ mod tests {
             at_frame: 20,
             track,
             track_frame: 0,
+            speed: 1.0,
         });
     }
 
@@ -3750,21 +3998,25 @@ mod tests {
                 at_frame: 0,
                 track: 0,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 100,
                 track: 1,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 200,
                 track: 2,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 300,
                 track: 3,
                 track_frame: 0,
+                speed: 1.0,
             },
         ];
 
@@ -3780,11 +4032,13 @@ mod tests {
                 at_frame: 100,
                 track: 0,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 200,
                 track: 1,
                 track_frame: 0,
+                speed: 1.0,
             },
         ];
         prune_segments(&mut segments, 50);
@@ -7833,6 +8087,171 @@ mod tests {
             }
             released.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// A minute whose every frame says where it is: the left channel counts blocks of 4,096
+    /// frames and the right counts frames through the block.
+    fn numbered_wav(fx: &Fixtures, name: &str, secs: u32) -> PathBuf {
+        let frames = secs * 48_000;
+        let data_len = frames * 4;
+        let mut out: Vec<u8> = Vec::with_capacity(44 + data_len as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&48_000u32.to_le_bytes());
+        out.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+
+        for i in 0..frames {
+            let block = (i / 4_096) as i16;
+            let within = (i % 4_096) as i16 * 4 - 8_192;
+            out.extend_from_slice(&block.to_le_bytes());
+            out.extend_from_slice(&within.to_le_bytes());
+        }
+
+        let path = fx.0.join(name);
+        std::fs::write(&path, out).expect("writing the fixture");
+        path
+    }
+
+    /// The frame of `numbered_wav` a played frame is.
+    fn numbered(l: f32, r: f32) -> i64 {
+        let block = (f64::from(l) * 32_768.0).round() as i64;
+        let within = ((f64::from(r) * 32_768.0).round() as i64 + 8_192) / 4;
+
+        block * 4_096 + within
+    }
+
+    #[test]
+    fn a_held_disc_winds_back_past_a_seek_to_the_start_of_the_track() {
+        let fx = Fixtures::new("wind");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+
+        wound_to_its_start(StartQueue {
+            locators: vec![local(path)],
+            ..StartQueue::default()
+        });
+    }
+
+    #[test]
+    fn a_stream_all_in_memory_winds_back_the_same() {
+        let fx = Fixtures::new("wind-stream");
+        numbered_wav(&fx, "numbered.wav", 60);
+
+        wound_to_its_start(StartQueue {
+            locators: vec![plugin("numbered.wav")],
+            opener: Some(fixture_opener(&fx, Default::default())),
+            ..StartQueue::default()
+        });
+    }
+
+    #[test]
+    fn a_stream_winds_only_once_its_all_in_and_still_open() {
+        let fx = Fixtures::new("wind-stream-when");
+        let bytes = std::fs::read(fx.wav("tone.wav", 4.0)).unwrap();
+        let (_download, buffered) = crate::download::Download::start(
+            Box::new(Trickle(bytes.clone())),
+            bytes.len() as u64,
+            "wav",
+        )
+        .unwrap();
+
+        let mut e = engine_over(vec![plugin("tone.wav"), local("t1")]);
+        assert!(matches!(e.winds(1, true), Wind::Now), "a file always");
+        assert!(matches!(e.winds(0, true), Wind::Never), "nothing open");
+
+        e.shared.publish_buffered(0, Arc::downgrade(&buffered));
+        assert!(matches!(e.winds(0, true), Wind::Later), "still coming down");
+
+        wait_for("the download", || buffered.complete());
+        assert!(matches!(e.winds(0, true), Wind::Now));
+        assert!(matches!(e.winds(0, false), Wind::Never), "not decoding it");
+
+        e.idx = 1;
+        assert!(
+            matches!(e.winds(0, true), Wind::Never),
+            "decoding the next one"
+        );
+    }
+
+    /// Plays the one track in `queue`, seeks to 0:40, and turns the disc back by hand to the
+    /// start through the real callback.
+    fn wound_to_its_start(queue: StartQueue) {
+        let shared = Arc::new(Shared::new(1));
+        shared.playing.store(true, Ordering::Relaxed);
+        let (producer, mut ring) = rtrb::RingBuffer::<f32>::new(FULL_RING);
+        let (mut tap, _taps) = rtrb::RingBuffer::<f32>::new(64);
+        let (tx, rx) = mpsc::channel::<Cmd>();
+        let engine = Engine::new(queue, Arc::clone(&shared), producer, 48_000, rx);
+        let decode = std::thread::spawn(move || engine.run());
+        let scratch = shared.scratch.get().expect("made with the engine");
+
+        // The device, ten milliseconds a block, with the decode thread given a moment between.
+        let mut block = vec![0.0f32; 960];
+        let mut play = |block: &mut Vec<f32>| {
+            crate::output::fill::<f32>(block, 2, &shared, &mut ring, &mut tap);
+            std::thread::sleep(StdDuration::from_micros(300));
+        };
+        let secs = || shared.position(48_000).map_or(0.0, |(_, secs)| secs);
+
+        wait_for("the first second", || {
+            play(&mut block);
+            secs() > 1.0
+        });
+        tx.send(Cmd::Seek(40.0)).unwrap();
+        wait_for("a second past the seek", || {
+            play(&mut block);
+            (41.0..42.0).contains(&secs())
+        });
+        let cuts = shared.flush_seq.load(Ordering::Relaxed);
+
+        // Turned back at four times its speed, all the way to the start.
+        scratch.take();
+        tx.send(Cmd::Scratch).unwrap();
+
+        let (mut offset, mut last) = (0.0, secs());
+        wait_for("the start of the track", || {
+            offset -= 480.0 * 4.0;
+            scratch.turn(offset, -4.0);
+            play(&mut block);
+
+            // A block takes the head back no further than its fastest, and never forward.
+            let now = secs();
+            assert!(
+                now < last + 0.02 && now > last - 0.2,
+                "the clock stepped from {last} to {now}"
+            );
+            last = now;
+            now < 0.01
+        });
+        assert!(scratch.near_low(48_000).is_none(), "nothing before it");
+        assert_eq!(
+            shared.flush_seq.load(Ordering::Relaxed),
+            cuts + 4,
+            "forty seconds takes four winds of ten"
+        );
+
+        // Let go, it plays on from there, and what comes out is what the clock says.
+        scratch.let_go();
+        wait_for("the head back on the ring", || {
+            play(&mut block);
+            !scratch.engaged()
+        });
+        for _ in 0..50 {
+            let at = (secs() * 48_000.0).round() as i64;
+            play(&mut block);
+            let heard = numbered(block[0], block[1]);
+            assert!((heard - at).abs() <= 1, "heard frame {heard} at {at}");
+        }
+
+        tx.send(Cmd::Quit).unwrap();
+        decode.join().expect("the decode thread ends cleanly");
     }
 
     #[test]

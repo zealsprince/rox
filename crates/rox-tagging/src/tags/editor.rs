@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui::{
@@ -8,7 +9,7 @@ use gpui::{
     WeakEntity, Window, actions, div, prelude::*, px, size, svg,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
-use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Sizable, Size};
@@ -28,6 +29,7 @@ use rox_design::{palette, tokens};
 use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::suggest;
+use rox_panel_api::track_ui::track_columns::{self, Choice, ColumnGroup};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{
     self as settings_ui, SECTION_GAP, Seg, kbd_line, section, section_with_control,
@@ -218,6 +220,40 @@ fn title_case(label: &str) -> String {
         .join(" ")
 }
 
+/// Where a column sits in the grouped column menu, as the other column choosers place it.
+fn column_group(key: &str) -> ColumnGroup {
+    if sort_field(key) {
+        return ColumnGroup::SortNames;
+    }
+
+    let field = FIELDS.iter().find(|(_, label, _)| *label == key);
+    match field.map(|(field, _, _)| field) {
+        Some(Field::Text(tag)) => ColumnGroup::of_text(*tag),
+
+        Some(Field::OriginalDate) => ColumnGroup::Release,
+
+        Some(Field::Composer) => ColumnGroup::Classical,
+
+        _ => ColumnGroup::Basics,
+    }
+}
+
+/// The column menu's check row for the column `key`.
+fn column_choice(key: SharedString, label: SharedString) -> Choice<TagEditor> {
+    let shown = key.clone();
+
+    Choice {
+        label,
+        group: column_group(&key),
+        is_on: Rc::new(move |editor: &TagEditor| {
+            column_shown(&shown, &editor.hidden, &editor.shown)
+        }),
+        toggle: Rc::new(move |editor: &mut TagEditor, cx: &mut Context<TagEditor>| {
+            editor.toggle_column(key.clone(), cx)
+        }),
+    }
+}
+
 fn column_keys() -> impl Iterator<Item = &'static str> {
     std::iter::once("file").chain(FIELDS.iter().map(|(_, label, _)| *label))
 }
@@ -387,6 +423,74 @@ fn tag_key_of(raw: &str) -> Option<String> {
 /// Kept byte for byte: trimming a key like a TXXX ALBUMARTISTSORT would skip it silently at save.
 fn file_tag_key(key: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// The tag columns asked for that no open file carries. A key a named field owns is left out: a
+/// file can spell one, but writing it fresh would shadow that field.
+fn pinned_tags(shown: &HashSet<String>, carried: impl Fn(&str) -> bool) -> Vec<String> {
+    shown
+        .iter()
+        .filter_map(|column| column.strip_prefix(TAG_PREFIX))
+        .filter(|key| tag_key_of(key).as_deref() == Some(*key) && !carried(key))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Turns a remembered tag column to the spelling the open files hold it under, where they
+/// hold it under another case only. A format that keeps a name its own way hands `Language`
+/// back as `LANGUAGE`, and that's the column that was asked for.
+fn respell_tags(shown: &mut HashSet<String>, carried: &[&str]) {
+    let respelled: Vec<(String, String)> = shown
+        .iter()
+        .filter_map(|column| {
+            let key = column.strip_prefix(TAG_PREFIX)?;
+            if carried.contains(&key) {
+                return None;
+            }
+
+            let held = carried.iter().find(|held| held.eq_ignore_ascii_case(key))?;
+            Some((column.clone(), format!("{TAG_PREFIX}{held}")))
+        })
+        .collect();
+
+    for (was, now) in respelled {
+        shown.remove(&was);
+        shown.insert(now);
+    }
+}
+
+/// Whether the row at `at`, added by name as `key`, can become a table column: no named field
+/// owns the name and no other row holds it.
+fn can_be_column(key: &str, at: usize, keys: &[Option<String>]) -> bool {
+    let taken = keys
+        .iter()
+        .enumerate()
+        .any(|(ix, other)| ix != at && other.as_deref() == Some(key));
+
+    field_owning(key).is_none() && !taken
+}
+
+/// What a saved row does to the remembered columns: a tag added by name is kept, and removing a
+/// row no file carries drops its column, which is all that holds the row there.
+fn remember_tag(
+    shown: &mut HashSet<String>,
+    key: &str,
+    authored: bool,
+    files: usize,
+    removed: bool,
+) {
+    let column = format!("{TAG_PREFIX}{key}");
+    match (authored, removed) {
+        (true, false) => {
+            shown.insert(column);
+        }
+
+        (false, true) if files == 0 => {
+            shown.remove(&column);
+        }
+
+        _ => {}
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -997,7 +1101,24 @@ impl TagEditor {
                         _ => None,
                     })
                     .collect();
-                this.additional = Some(build_additional(&reads, window, cx));
+
+                let carried: Vec<&str> = this
+                    .additional_baselines
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .map(|(key, _)| key.as_str())
+                    .collect();
+                respell_tags(&mut this.shown, &carried);
+
+                let additional = build_additional(&reads, &this.shown, window, cx);
+                this.additional_open = !this.table
+                    && additional
+                        .rows
+                        .iter()
+                        .any(|row| this.shown.contains(&format!("{TAG_PREFIX}{}", row.key)));
+                this.additional = Some(additional);
+
                 let mut baselines = Vec::with_capacity(reads.len());
                 for (read, track) in reads.into_iter().zip(&this.tracks) {
                     let FileRead::Read { fields, .. } = read else {
@@ -1079,6 +1200,20 @@ impl TagEditor {
         self.additional_open = true;
         window.focus(&focus);
         cx.notify();
+    }
+
+    fn remember_tags(&mut self, cx: &App) {
+        for row in self.additional.iter().flat_map(|a| &a.rows) {
+            let Some(key) = row.key(cx) else { continue };
+
+            remember_tag(
+                &mut self.shown,
+                &key,
+                row.key_input.is_some(),
+                row.files,
+                row.removed,
+            );
+        }
     }
 
     fn fill(
@@ -1428,7 +1563,6 @@ impl TableDelegate for CellGrid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let shown: HashSet<String> = self.columns.iter().map(|c| c.key.to_string()).collect();
         let editor = self.editor.clone();
         let tags: Vec<(SharedString, SharedString)> = self
             .tags
@@ -1449,39 +1583,41 @@ impl TableDelegate for CellGrid {
         div()
             .size_full()
             .child(name)
-            .context_menu(move |mut menu, _, _| {
-                for key in column_keys() {
-                    let editor = editor.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(field_title(key))
-                            .checked(shown.contains(key))
-                            .on_click(move |_, _, cx| {
-                                editor
-                                    .update(cx, |editor, cx| editor.toggle_column(key.into(), cx))
-                                    .ok();
-                            }),
-                    );
+            .context_menu(move |menu, window, cx| {
+                let Some(editor) = editor.upgrade() else {
+                    return menu;
+                };
+
+                // The groups the library's and the metadata panel's column menus open, then
+                // the tags that are columns here by name alone.
+                let choices = column_keys()
+                    .map(|key| column_choice(key.into(), field_title(key)))
+                    .collect();
+                let menu = track_columns::group_submenus(menu, choices, &editor, window, cx);
+                if tags.is_empty() {
+                    return menu;
                 }
-                if !tags.is_empty() {
-                    menu = menu.separator().item(PopupMenuItem::label(rox_i18n::t!(
-                        "tags-editor-tag-columns"
-                    )));
-                }
-                for (key, name) in &tags {
-                    let editor = editor.clone();
-                    let key = key.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(shown.contains(key.as_ref()))
-                            .on_click(move |_, _, cx| {
-                                let key = key.clone();
-                                editor
-                                    .update(cx, |editor, cx| editor.toggle_column(key, cx))
-                                    .ok();
-                            }),
-                    );
-                }
-                menu
+
+                let tags = tags.clone();
+                let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
+                    panel::follow_panel(&editor, cx);
+                    for (key, name) in &tags {
+                        let choice = column_choice(key.clone(), name.clone());
+                        let (is_on, toggle) = (choice.is_on, choice.toggle);
+                        submenu = submenu.item(panel::check_row(
+                            choice.label,
+                            None,
+                            move |editor: &TagEditor| is_on(editor),
+                            move |editor, cx| toggle(editor, cx),
+                            &editor,
+                        ));
+                    }
+                    submenu
+                });
+                menu.separator().item(PopupMenuItem::submenu(
+                    rox_i18n::t!("tags-editor-tag-columns"),
+                    submenu,
+                ))
             })
     }
 
@@ -1606,6 +1742,7 @@ impl TableDelegate for CellGrid {
 
 fn build_additional(
     reads: &[FileRead],
+    shown: &HashSet<String>,
     window: &mut Window,
     cx: &mut Context<TagEditor>,
 ) -> AdditionalTags {
@@ -1631,6 +1768,9 @@ fn build_additional(
             }
         }
     }
+
+    let pinned = pinned_tags(shown, |key| gathered.iter().any(|(k, _, _)| k == key));
+    gathered.extend(pinned.into_iter().map(|key| (key, Vec::new(), Vec::new())));
     gathered.sort_by(|a, b| b.2.len().cmp(&a.2.len()).then_with(|| a.0.cmp(&b.0)));
     let rows = gathered
         .into_iter()
@@ -1657,7 +1797,8 @@ fn build_additional(
                 };
             }
             let (value, placeholder) = if agreed {
-                (values[0].display(), SharedString::default())
+                let value = values.first().map(UnknownValue::display);
+                (value.unwrap_or_default(), SharedString::default())
             } else {
                 (String::new(), rox_i18n::t!("tags-editor-multiple-values"))
             };
@@ -1779,13 +1920,14 @@ impl Render for TagEditor {
 
 #[cfg(test)]
 mod tests {
+    use super::{ColumnGroup, TEXT_LABELS, TextTag, column_group, respell_tags};
     use super::{
         ColumnKind, FIELDS, LABEL_MIN_W, LEAD, OPT_IN_COLUMNS, TagColumn, TagIntent,
-        baseline_value, change_for, column_keys, column_kind, column_rank, column_shown,
-        default_widths, field_owning, file_tag_key, fills_sort_field, first_form_input, fold_cell,
-        fold_tag_intents, form_fields, grid_columns, label_column_w, opt_in_column, placed_widths,
-        shared_value, sheet_composer, sort_columns_to_show, sort_field, tag_change_for, tag_key_of,
-        title_case,
+        baseline_value, can_be_column, change_for, column_keys, column_kind, column_rank,
+        column_shown, default_widths, field_owning, file_tag_key, fills_sort_field,
+        first_form_input, fold_cell, fold_tag_intents, form_fields, grid_columns, label_column_w,
+        opt_in_column, pinned_tags, placed_widths, remember_tag, shared_value, sheet_composer,
+        sort_columns_to_show, sort_field, tag_change_for, tag_key_of, title_case,
     };
     use super::{armed_fields, in_form, on_rail};
     use rox_library::writer::{Field, UnknownValue};
@@ -2253,6 +2395,106 @@ mod tests {
             assert!(width(columns, "file") == saved[0]);
             assert!(width(columns, "title") == saved[LEAD]);
         }
+    }
+
+    #[test]
+    fn a_column_goes_under_the_group_the_other_choosers_give_it() {
+        assert_eq!(column_group("title"), ColumnGroup::Basics);
+        assert_eq!(column_group("file"), ColumnGroup::Basics);
+        assert_eq!(column_group("album artist sort"), ColumnGroup::SortNames);
+        assert_eq!(column_group("original date"), ColumnGroup::Release);
+        assert_eq!(column_group("composer"), ColumnGroup::Classical);
+
+        // Every text tag's column sits where the tag does everywhere else.
+        for (tag, label) in TextTag::SHOWN.into_iter().zip(TEXT_LABELS.iter()) {
+            assert_eq!(column_group(label), ColumnGroup::of_text(tag), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_named_row_becomes_a_column_unless_its_name_is_taken() {
+        let keys = vec![
+            Some("ISRC".to_string()),
+            Some("MOOD".to_string()),
+            None,
+            Some("ISRC".to_string()),
+        ];
+
+        assert!(can_be_column("MOOD", 1, &keys));
+        assert!(!can_be_column("ISRC", 3, &keys), "a row already holds it");
+        assert!(!can_be_column("DATE", 1, &keys), "the year field owns it");
+    }
+
+    #[test]
+    fn a_shown_tag_no_file_carries_is_still_a_column() {
+        let shown = set(&["tag:MOOD", "tag:ISRC", "album sort"]);
+        let pinned = pinned_tags(&shown, |key| key == "ISRC");
+        assert!(pinned == ["MOOD"]);
+
+        let tags = tag_columns(&["ISRC", "MOOD"]);
+        let columns = grid_columns(&[], &BTreeMap::new(), &tags, &set(&[]), &shown);
+        assert!(columns.iter().any(|c| c.key.as_ref() == "tag:MOOD"));
+
+        let unasked = pinned_tags(&set(&["album sort"]), |_| false);
+        assert!(unasked.is_empty());
+    }
+
+    #[test]
+    fn a_shown_tag_matches_a_files_key_by_exact_case() {
+        let pinned = pinned_tags(&set(&["tag:Mood"]), |key| key == "MOOD");
+        assert!(pinned == ["Mood"]);
+    }
+
+    #[test]
+    fn a_remembered_tag_takes_the_spelling_the_files_hold() {
+        let mut shown = set(&["tag:Language", "tag:Mood", "tag:Context", "album sort"]);
+        respell_tags(&mut shown, &["LANGUAGE", "Mood", "MOOD"]);
+
+        // Mood is carried as spelled, and nothing carries Context.
+        let expected = set(&["tag:LANGUAGE", "tag:Mood", "tag:Context", "album sort"]);
+        assert!(shown == expected);
+    }
+
+    #[test]
+    fn a_shown_tag_a_field_owns_waits_for_a_file_that_spells_it() {
+        let shown = set(&["tag:DATE", "tag: MOOD ", "tag:"]);
+        assert!(pinned_tags(&shown, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_tag_added_by_name_is_remembered_until_its_empty_row_is_removed() {
+        let mut shown = set(&[]);
+        remember_tag(&mut shown, "MOOD", true, 3, true);
+        assert!(shown.is_empty(), "a new row removed before the save");
+
+        remember_tag(&mut shown, "MOOD", true, 3, false);
+        assert!(shown == set(&["tag:MOOD"]));
+
+        remember_tag(&mut shown, "ISRC", false, 2, false);
+        assert!(
+            shown == set(&["tag:MOOD"]),
+            "a tag off a file isn't asked for"
+        );
+
+        remember_tag(&mut shown, "MOOD", false, 2, true);
+        assert!(
+            shown == set(&["tag:MOOD"]),
+            "the files lose it, the column stays"
+        );
+
+        remember_tag(&mut shown, "MOOD", false, 0, true);
+        assert!(shown.is_empty());
+    }
+
+    #[test]
+    fn a_value_in_a_pinned_column_writes_to_its_track_only() {
+        let bare = tags(&[]);
+        assert!(tag_change_for("MOOD", &TagIntent::Set(String::new()), &bare).is_none());
+
+        let change = tag_change_for("MOOD", &TagIntent::Set("calm".into()), &bare)
+            .expect("a value on a file without the tag writes it");
+        assert!(change.field == Field::Unknown("MOOD".to_string()));
+        assert!(change.value.as_deref() == Some("calm"));
     }
 
     #[test]

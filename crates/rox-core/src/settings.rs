@@ -187,6 +187,11 @@ pub struct Settings {
     pub crossfade_secs: f32,
     pub crossfade_restore_secs: f32,
     pub crossfade_albums: bool,
+    /// How fast the queue plays, pitch following it. 1 is as recorded.
+    pub speed: f32,
+    pub speed_restore: f32,
+    /// A speed away from 1 plays at the pitch the track was recorded at.
+    pub speed_keep_pitch: bool,
     pub step_ms: f32,
     pub step_preview_ms: f32,
     pub replay_gain: ReplayGainSettings,
@@ -313,7 +318,7 @@ pub struct WindowsState {
     #[serde(deserialize_with = "lenient::option")]
     pub cover_inspector: Option<LayoutSize>,
     #[serde(deserialize_with = "lenient::option")]
-    pub recap: Option<LayoutSize>,
+    pub recap: Option<RecapWindowState>,
     pub queue_view: Option<serde_json::Value>,
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
@@ -485,6 +490,8 @@ pub struct UpdateCache {
 pub const ADDONS_ORIGIN: &str = "https://addons.rox.music";
 
 pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;
+/// The speed a first toggle away from 1 lands on.
+pub const DEFAULT_SPEED_RESTORE: f32 = 1.25;
 
 /// Volume Boost's ceiling, and every stored volume's outer bound.
 pub const VOLUME_BOOST_MAX: f32 = 2.0;
@@ -1573,6 +1580,17 @@ pub struct StatsWindowState {
     pub measure: String,
 }
 
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RecapWindowState {
+    pub width: f32,
+    pub height: f32,
+    /// The style the page is drawn in. Empty or unknown is the workspace's own.
+    pub style: String,
+    /// How the genre bands are coloured. Empty or unknown is the shifted hues.
+    pub colours: String,
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct HealthWindowState {
@@ -1741,6 +1759,9 @@ impl Default for Settings {
             step_ms: DEFAULT_STEP_MS,
             step_preview_ms: DEFAULT_STEP_PREVIEW_MS,
             crossfade_albums: false,
+            speed: 1.0,
+            speed_restore: DEFAULT_SPEED_RESTORE,
+            speed_keep_pitch: false,
             replay_gain: ReplayGainSettings::default(),
             output: OutputSettings::default(),
             broadcast: BroadcastSettings::default(),

@@ -878,6 +878,7 @@ impl Scrobbler {
             return;
         };
         let playing = player.is_playing();
+        let speed = player.heard_speed();
         let context = player.entry_context(now.audible_idx);
 
         let changed = self
@@ -899,11 +900,14 @@ impl Scrobbler {
             if now.duration_secs.is_some() {
                 watch.duration = now.duration_secs;
             }
+            // How far the track moved, and how long that took to hear. The thresholds are a share
+            // of the track. Time spent is time on the clock.
             let delta = now.position_secs - watch.last_pos;
-            if counts_as_listening(playing, delta) {
+            let heard = delta / speed;
+            if counts_as_listening(playing, heard) {
                 watch.played += delta;
 
-                if let Some(spent) = accrue(watch, delta, unix_now() as i64) {
+                if let Some(spent) = accrue(watch, heard, unix_now() as i64) {
                     cx.emit(spent);
                 }
             } else if watch.listened && back_to_the_top(delta, now.position_secs, watch.duration) {

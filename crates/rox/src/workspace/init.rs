@@ -72,6 +72,8 @@ actions!(
         ToggleContinuation,
         ToggleCrossfade,
         ToggleCrossfadeAlbums,
+        ToggleKeepPitch,
+        ToggleSpeed,
         SleepOff,
         PlaySimilar,
         ClearQueue,
@@ -482,6 +484,23 @@ pub fn init(cx: &mut App) {
             ws.state
                 .player
                 .update(cx, |player, cx| player.toggle_crossfade(cx));
+        });
+    });
+
+    cx.on_action(|_: &ToggleSpeed, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state
+                .player
+                .update(cx, |player, cx| player.toggle_speed(cx));
+        });
+    });
+
+    cx.on_action(|_: &ToggleKeepPitch, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state.player.update(cx, |player, cx| {
+                let on = !player.keep_pitch();
+                player.set_keep_pitch(on, cx);
+            });
         });
     });
 

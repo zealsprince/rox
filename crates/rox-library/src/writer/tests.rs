@@ -357,6 +357,49 @@ fn flac_unknown_edits_write_and_clear_by_key() {
     }
 }
 
+/// The value of a row whatever case its key is in.
+fn text_any_case(rows: &[(String, UnknownValue)], key: &str) -> Option<String> {
+    rows.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .and_then(|(_, v)| match v {
+            UnknownValue::Text(text) => Some(text.clone()),
+            UnknownValue::Binary(_) => None,
+        })
+}
+
+#[test]
+fn a_name_the_format_spells_its_own_way_still_saves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "unknown-mapped-case");
+    let files = [
+        mp3_file(&dir, "track.mp3"),
+        flac_file(&dir, "track.flac"),
+        m4a_file(&dir, "track.m4a"),
+    ];
+
+    for path in &files {
+        for name in ["Mood", "Language", "Situation"] {
+            let field = Field::Unknown(name.to_string());
+
+            commit(path, &[set(field.clone(), "one")])
+                .unwrap_or_else(|e| panic!("{name} into {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert_eq!(text_any_case(&rows, name).as_deref(), Some("one"));
+
+            // Over itself it replaces, where a second spelling would make a second row.
+            commit(path, &[set(field.clone(), "two")])
+                .unwrap_or_else(|e| panic!("{name} again into {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert_eq!(text_any_case(&rows, name).as_deref(), Some("two"));
+
+            commit(path, &[clear(field)])
+                .unwrap_or_else(|e| panic!("clearing {name} in {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert!(text_any_case(&rows, name).is_none(), "{name} in {path:?}");
+        }
+    }
+}
+
 #[test]
 fn unknown_tags_refuse_an_unsupported_format() {
     let tmp = tempfile::tempdir().unwrap();

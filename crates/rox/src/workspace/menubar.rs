@@ -63,6 +63,18 @@ impl Workspace {
                     .player
                     .update(cx, |player, cx| player.set_sleep(after, cx));
             }
+            MenuAction::Speed(percent) => {
+                let speed = f32::from(percent) / 100.;
+                self.state
+                    .player
+                    .update(cx, |player, cx| player.set_speed(speed, cx));
+            }
+            MenuAction::ToggleKeepPitch => {
+                self.state.player.update(cx, |player, cx| {
+                    let on = !player.keep_pitch();
+                    player.set_keep_pitch(on, cx);
+                });
+            }
             MenuAction::Next => {
                 self.state.player.update(cx, |player, cx| player.next(cx));
             }
@@ -552,6 +564,10 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
         MenuEntry::KeptLooksSubmenu { .. } => settings::look_history::list()
             .into_iter()
             .map(|kept| NavRow::Run(NavRun::KeptLook(kept.path)))
+            .collect(),
+        MenuEntry::SpeedSubmenu { .. } => speed_items()
+            .into_iter()
+            .map(|item| NavRow::Run(NavRun::Action(item.action)))
             .collect(),
         MenuEntry::PluginsSubmenu { target, .. } => plugin_panels()
             .into_iter()
@@ -1457,12 +1473,17 @@ impl Workspace {
                                         i,
                                         label,
                                         icon,
-                                        catalog::live(section).panels,
+                                        px(160.),
+                                        panel_items(catalog::live(section).panels),
                                         cx,
                                     )
                                     .into_any_element(),
                                 ],
                             },
+                            MenuEntry::SpeedSubmenu { label, icon } => vec![
+                                self.submenu_row(i, label, icon, px(180.), speed_items(), cx)
+                                    .into_any_element(),
+                            ],
                             MenuEntry::LayoutsSubmenu {
                                 label,
                                 icon,
@@ -1521,17 +1542,8 @@ impl Workspace {
 
     fn action_item(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
         let action = item.action;
-        let checked = match action {
-            MenuAction::ToggleMenubar => settings::hide_menubar(),
-            MenuAction::ToggleDesignMode => settings::design_mode(),
-            MenuAction::ToggleDecorations => settings::os_decorations(),
-            MenuAction::ToggleQuitToTray => settings::quit_to_tray(),
-            MenuAction::ToggleArtTheming => palette::art_theming(),
-            MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
-            MenuAction::TogglePostShader => settings::post_shader_on(),
-            _ => false,
-        };
         let player = self.state.player.read(cx);
+        let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
         let (is_playing, ab) = (player.is_playing(), player.ab_state());
         let sleep = player.sleep_remaining().map(|left| left.as_secs());
         let (label, icon) = menu_item_display(item, is_playing, ab, sleep);
@@ -1589,7 +1601,8 @@ impl Workspace {
         index: usize,
         label: &'static str,
         icon: &'static str,
-        panels: &'static [PanelDef],
+        width: Pixels,
+        items: Vec<MenuItem>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
@@ -1636,13 +1649,12 @@ impl Workspace {
                 let level = self.level(1);
                 let list = self
                     .menu_list(level)
-                    .children(panels.iter().enumerate().map(|(row, def)| {
-                        self.action_item(panel_menu_item(def), cx)
-                            .when(self.nav_sub(row), nav_lit)
+                    .children(items.into_iter().enumerate().map(|(row, item)| {
+                        self.action_item(item, cx).when(self.nav_sub(row), nav_lit)
                     }));
                 d.child(Self::flyout_at(
                     self.flyout_left(self.level(0)),
-                    self.menu_frame(level, px(160.), list),
+                    self.menu_frame(level, width, list),
                 ))
             })
     }

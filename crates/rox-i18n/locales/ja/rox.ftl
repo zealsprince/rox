@@ -544,6 +544,7 @@ playback-item-loop = リピート
 playback-item-shuffle = シャッフル
 playback-item-continue = 継続再生
 playback-item-crossfade = クロスフェード
+playback-item-speed = 速度
 playback-item-random = ランダム
 playback-item-stop-after = この曲で停止
 playback-item-ab-repeat = A-Bリピート
@@ -695,6 +696,12 @@ button-state-crossfade-on = オン
 button-state-crossfade-albums = アルバム内のクロスフェード
 button-state-crossfade-albums-off = オフ
 button-state-crossfade-albums-on = オン
+button-state-speed = 速度
+button-state-speed-normal = 通常
+button-state-speed-changed = 変更中
+button-state-keep-pitch = 音の高さを保つ
+button-state-keep-pitch-off = オフ
+button-state-keep-pitch-on = オン
 button-state-sleep = スリープタイマー
 button-state-sleep-armed = 設定済み
 button-state-sleep-off = オフ
@@ -1717,6 +1724,10 @@ settings-playback-step = ステップ幅
     .description = ステップキーを1回押したときに再生位置が動く幅
 settings-playback-step-preview = ステップの試聴
     .description = 一時停止中にステップを鳴らす長さ。どこへ移ったか耳で確かめられます
+settings-playback-speed = 速度
+    .description = キューを再生する速さ。局は常に通常の速度で再生される
+settings-playback-keep-pitch = 音の高さを保つ
+    .description = 録音されたときの音の高さのまま、速く、または遅く再生する。オフにすると音の高さは速度に合わせて変わり、速くすると高く、遅くすると低くなる
 settings-playback-shuffle-random = ランダム
     .description = 誰もがシャッフルと呼ぶあれ。この先は順不同で流れる
 settings-playback-shuffle-similar = 似た曲
@@ -2590,6 +2601,9 @@ tasks-window-title = rox - タスク
 tasks-working-out-missing = 何が未処理か調べています
 
 ## Stats window
+stats-artist-chip = アーティスト: { $artist }
+stats-artist-clear = すべてに戻る
+stats-artists-aside = クリックでページをそのアーティストに絞り込み
 stats-bars-daily = 1日ごとのバー、クリックでその日を開きます
 stats-bars-days = { $days }日ごとのバー、クリックでその期間を開きます
 stats-bars-hourly = 1時間ごとのバー、これ以上は拡大できません
@@ -2599,6 +2613,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } 回再生、{ $ago }（{ $date }）
 }
 stats-bucket-time = { $time }、{ $ago }（{ $date }）
+stats-card-and = { $rest }
+stats-change-against = { $period ->
+    [week] 前の週と比べて
+    [month] その前の 30 日と比べて
+    [year] 前の年と比べて
+    [day] 前日と比べて
+   *[days] その前の { $days } 日と比べて
+}
+stats-change-none = { $period ->
+    [week] 前の週は再生なし
+    [month] その前の 30 日は再生なし
+    [year] 前の年は再生なし
+    [day] 前日は再生なし
+   *[days] その前の { $days } 日は再生なし
+}
 stats-chart-end-day = 深夜0時
 stats-chart-start-all = 最初の再生
 stats-chart-start-month = 30 日前
@@ -2611,7 +2640,20 @@ stats-count-menu = 集計
 stats-empty-all = 再生の記録がまだありません
 stats-empty-range = この期間の再生はありません
 stats-empty-repeats = この期間に2回以上再生された曲はありません
+stats-headline-artist = { $artist }、{ $range }
+stats-library-aside = 持っているのに聴いていないもの
 stats-library-held = { $tracks } 曲、メモリ使用 { $size }
+stats-library-never = 未再生
+stats-library-never-play = シャッフル再生
+stats-library-once = 1 回だけ再生
+stats-library-once-play = もう一度聴いてみる
+stats-library-played = { $count ->
+   *[other] { $tracks } 曲中 { $played } 曲を 1 回以上再生
+}
+stats-library-quiet = { $count ->
+   *[other] 1 年聴いていないアルバム
+}
+stats-library-quiet-play = 1 枚再生
 stats-measure-plays = 再生数
 stats-measure-time = 時間
 stats-now = 現在
@@ -2626,7 +2668,6 @@ stats-plays-count = { $count ->
 stats-range-all = 全期間
 stats-range-all-short = 全体
 stats-range-day-short = 日
-stats-range-label = 期間
 stats-range-month = 今月
 stats-range-month-short = 月
 stats-range-span = { $from } から { $to }
@@ -2635,7 +2676,13 @@ stats-range-week = 今週
 stats-range-week-short = 週
 stats-range-year = 今年
 stats-range-year-short = 年
+stats-rank-new = 新
 stats-readout-section = 表示
+stats-section-albums-by = { $artist } のよく聴くアルバム
+stats-section-alongside = 一緒に聴いたアーティスト
+stats-section-genres-of = { $artist } のよく聴くジャンル
+stats-section-last-listens = 期間の最後の再生
+stats-section-library = あなたのライブラリ
 stats-section-listens = 再生数
 stats-section-listens-over-time = 再生数の推移
 stats-section-recent-listens = 最近の再生
@@ -2647,10 +2694,12 @@ stats-section-top-genres = よく聴くジャンル
 stats-section-top-playlists = よく聴くプレイリスト
 stats-section-top-stations = よく聴く放送局
 stats-section-top-tracks = よく聴く曲
+stats-section-tracks-by = { $artist } のよく聴く曲
 stats-show-change = 増減を表示
     .description = その期間が一つ前の期間と比べて増えたか減ったかのチップを添える。全期間には比べる相手がない
 stats-show-number = 数字を表示
     .description = アイコンの横に件数を描く。オフならアイコンだけになり、件数はホバーで出る
+stats-since = { $date } から
 stats-station-no-songs = この期間に曲名は流れていません
 stats-title = 統計ウィジェット
 stats-tooltip-listens = 再生数
@@ -2659,18 +2708,88 @@ stats-window-title = rox - 統計
 
 ## タイムライン: 暦年ひとつ分の再生を1ページに
 
+recap-all-headline = { $year }年から聴いた時間は { $time }
+recap-all-rows = 1年に1本の線
+recap-all-rows-sub = 年をクリックすると開きます
+recap-all-years = すべての年
+recap-arrivals = 新着
+recap-arrivals-sub = 聴きはじめた順のアルバム
+recap-breadth = 幅
+recap-breadth-albums = アルバム
+recap-breadth-artists = アーティスト
+recap-breadth-before = { $year }年は{ $count }
+recap-breadth-mark = 目印は { $year } 年の位置です
+recap-breadth-songs = 曲
+recap-breadth-sub = どれだけ違う音楽を聴いたか
 recap-card-day = いちばん長く聴いた日
 recap-card-hour = いちばん聴いた時間帯
 recap-card-measured = 計測 vs 推定
 recap-card-month = いちばん聴いた月
 recap-card-new = はじめて聴いたもの
 recap-card-weekday = いちばん聴いた曜日
+recap-click-play = クリックで再生
+recap-clock = リスニング時計
+recap-clock-usual = いつもは{ $hour }
+recap-colours = ジャンルの色
+recap-colours-shift = シフト
+recap-colours-spectrum = スペクトラム
+recap-colours-tonal = トーナル
 recap-copy = 画像をコピー
+recap-day-headline = { $day }に聴いた時間は { $time }
+recap-day-longest = { $year }年でいちばん長い日
+recap-days = 日ごと
+recap-days-hint = 日をクリックすると開きます
+recap-days-sub = それぞれの日を、その日いちばん聴いたアーティストの色で
+recap-decade = { $year }年代
+recap-decade-unknown = 不明
+recap-decades = 年代別の音楽
+recap-decades-sub = 聴いた音楽がリリースされた時期
 recap-empty = まだ何も聴いていません
+recap-eras = 時期
+recap-eras-sub = その年が誰のものだったか、そしていつか
 recap-estimated = 曲の長さで計算: { $time }
+recap-genres = 1年を通したジャンル
+recap-genres-hint = 月をクリックすると開きます
+recap-genres-sub = それぞれの月を形づくったもの
+recap-habit-concentration = 集中
+recap-habit-concentration-means = 上位10アーティストに使った時間
+recap-habit-consistency = 継続
+recap-habit-consistency-means = 何かを聴いた日
+recap-habit-discovery = 発見
+recap-habit-discovery-means = 初めて聴いた曲に使った時間
+recap-habit-replay = リピート
+recap-habit-replay-means = 繰り返しだった再生
+recap-habit-variance = ばらつき
+recap-habit-variance-means = 日ごとの偏り
+recap-habits = フィンガープリント
+recap-habits-hint = 継続: 何かを聴いた日。発見: 初めて聴いた曲に使った時間。ばらつき: 日ごとの偏り。集中: 上位10アーティストに使った時間。リピート: 繰り返しだった再生。
 recap-headline = { $year }年に聴いた時間は { $time }
+recap-hours = 時間ごと
 recap-image-failed = 画像を作成できませんでした: { $error }
+recap-lifelines = ライフライン
+recap-lifelines-sub = 最初に聴いた時、最後に聴いた時、そしてピーク
 recap-measured = 再生中に計測: { $time }
+recap-moment-arrival = { $songs ->
+   *[other] { $artist } が登場: 1日で { $songs } 曲、どれも初めて
+}
+recap-moment-first = 今年最初の1曲は { $artist } の { $title }
+recap-moment-longest = いちばん長い日: { $time }
+recap-moment-return = { $months ->
+   *[other] { $artist } が { $months } か月ぶりに戻ってきた
+}
+recap-moment-return-years = { $years ->
+   *[other] { $artist } が { $years } 年ぶりに戻ってきた
+}
+recap-moment-whole = { $times ->
+    [1] { $album } を最初から最後まで再生
+   *[other] { $album } を最初から最後まで { $times } 回再生
+}
+recap-moments = できごと
+recap-moments-sub = 日付つきで、どれももう一度再生できます
+recap-month-busiest = { $year }年でいちばん聴いた月
+recap-month-headline = { $month }に聴いた時間は { $time }
+recap-month-of-year = { $year }年{ $month }
+recap-month-share = { $year }年の { $share }
 recap-new-artists = { $count ->
    *[other] { $count } 組の新しいアーティスト
 }
@@ -2678,9 +2797,28 @@ recap-new-songs = { $count ->
    *[other] { $count } 曲の新しい曲
 }
 recap-open = タイムライン
+recap-replay = もう一度再生
+recap-replay-day = この日をもう一度再生
+recap-replay-nothing = そのとき聴いたものはライブラリになく、再生できません
 recap-ridges = 1本の線が1週間で、1月が奥、12月が手前。左から右へ月曜から日曜、聴いた時間だけ高くなります
 recap-ridges-hint = 線を指すとその週に聴いたものが見られ、クリックするともう一度再生できます
+recap-ridges-rows = 1行が1週間で、1月が上、12月が下。左から右へ月曜から日曜、聴いた時間が長いほど濃くなります
+recap-ridges-rows-hint = 行を指すとその週に聴いたものが見られ、クリックするともう一度再生できます
 recap-save = 画像を保存
+recap-sittings-hint = ブロックはひと続きの再生で、クリックするとそこからもう一度再生します
+recap-style = スタイル
+recap-style-plate = プレート
+recap-style-poster = ポスター
+recap-style-print = プリント
+recap-style-vector = ベクター
+recap-style-wire = ワイヤー
+recap-taste = 好みの移り変わり
+recap-taste-hint = どの年も同じ高さで描かれるので、静かな年でも何でできていたかがわかります
+recap-taste-sub = 各年の時間をジャンル別に、その年に占める割合で
+recap-thats = { $span }に相当します
+recap-tip-time = { $what }: { $time }
+recap-usual-year = いつもの年
+recap-weeks = 週ごと
 recap-window-title = rox - タイムライン
 recap-week = { $from }から{ $to }
 recap-week-click = クリックでこの週をもう一度再生
@@ -2691,8 +2829,10 @@ recap-week-nothing = この週の曲はライブラリにないため再生で�
 recap-week-quiet = 聴いていません
 recap-week-song = { $artist }の{ $title }
 recap-year-label = 年
-stats-range-calendar = 暦年
-stats-export = 再生履歴をエクスポート
+stats-export-range = 再生履歴をエクスポート：{ $range }
+stats-export-artist = { $artist } のみ
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = 再生履歴をエクスポートできませんでした
 
 ## あいさつパネルと統計ウィジェットのカード
@@ -3220,6 +3360,10 @@ keymap-toggle-crossfade = クロスフェードを切り替え
     .description = クロスフェードをオフにするか、最後に使った長さでオンに戻します
 keymap-toggle-crossfade-albums = アルバム内のクロスフェードを切り替え
     .description = アルバム内でつながっている曲の境目もフェードするかを切り替えます
+keymap-toggle-speed = 速度を切り替え
+    .description = 通常の速度に戻すか、最後に設定した速度に戻します
+keymap-toggle-keep-pitch = 音の高さを保つを切り替え
+    .description = 速度を変えても音の高さをそのままにするかを切り替えます
 keymap-cycle-replaygain-mode = ReplayGain モードを切り替え
     .description = エンジンが使う音量調整のルールを、オフ、トラック、アルバムの順に切り替えます
 keymap-toggle-exclusive-output = 排他出力を切り替え
@@ -3404,6 +3548,7 @@ lastfm-import-plays-stopped-history = { $count } 件のスクロブルで停止
 
 ## Tag tools
 tags-editor-add-tag = 追加
+tags-editor-as-column = 列にする
 tags-editor-clear-all = すべて消去
 tags-editor-form-view = フォーム
 tags-editor-format-unsupported-all = この形式のタグは読み書きできません。
@@ -4497,6 +4642,8 @@ wall-tile-size = タイルサイズ
     .description = タイルの長辺。列はパネルの幅を均等に割る
 
 ## Metadata panel
+metadata-always-edit = 常に編集
+    .description = タグの項目を入力欄として表示し、入力欄からフォーカスが外れたときに保存します
 metadata-copy-field = { $field } をコピー
 metadata-cover-background = カバーを背景に
     .description = 項目の後ろに曲のカバーアートを敷く
@@ -4506,7 +4653,13 @@ metadata-display = 表示
     .description = タイトルを頭に置いたシート、または上から並ぶ項目名と値の表
 metadata-display-sheet = シート
 metadata-display-table = テーブル
+metadata-custom-add = タグ名を入力して追加 (例: MOOD)
+metadata-custom-owned = { $name } はパネルに元からあるフィールドです。リストでチェックを入れてください。
+metadata-custom-shown = { $name } はすでにリストにあります。
 metadata-edit-save = 保存
+metadata-edit-too-many = 選択した曲が多すぎるため、ここでは編集できません ({ $count } 曲)。タグエディターを使ってください。
+metadata-edit-tracks = { $count } 曲を編集中
+metadata-several-tracks = { $count } 曲を選択中
 metadata-field-album-artist-sort = ソート用アルバムアーティスト
 metadata-field-album-sort = ソート用アルバム
 metadata-field-artist-sort = ソート用アーティスト
@@ -4906,10 +5059,15 @@ playback-continue-weighted = 再生を続ける、未再生を先に
 playback-crossfade-inside-albums = アルバム内でも
 playback-crossfade-off = クロスフェード オフ
 playback-crossfade-tip = クロスフェード { $length }
+playback-speed-normal = 通常の速度
+playback-speed-tip = 速度 { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = 音の高さを保つ
 playback-highlight-circle = 円
 playback-highlight-square = 角丸
 playback-hold-draw = { $tip }。長押しで引き方を選択
 playback-hold-length = { $tip }。長押しで長さを選択
+playback-hold-speed = { $tip }。長押しで速度を選択
 playback-ab-clear = A-Bを解除
 playback-ab-set-a = Aを設定
 playback-ab-set-b = Bを設定
@@ -5318,6 +5476,9 @@ span-days = { $count ->
 }
 span-weeks = { $count ->
    *[other] { $count } 週間
+}
+span-months = { $count ->
+   *[other] { $count } か月
 }
 span-years = { $count ->
    *[other] { $count } 年

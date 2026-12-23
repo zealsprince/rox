@@ -1928,9 +1928,11 @@ fn follow(player: Entity<Player>, cx: &mut App) {
             return;
         };
 
+        // Seconds until the track ends, which at another speed isn't what's left of it.
+        let speed = player.heard_speed();
         let left = now
             .duration_secs
-            .map(|total| (total - now.position_secs).max(0.0));
+            .map(|total| (total - now.position_secs).max(0.0) / speed);
 
         if !preopen_due(since.elapsed(), left, player.crossfade_secs()) {
             opened = false;

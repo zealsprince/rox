@@ -1768,6 +1768,29 @@ mod tests {
     }
 
     #[test]
+    fn the_speed_menu_is_the_transports_presets_and_each_round_trips() {
+        use super::{MenuAction, speed_items};
+
+        let mut speeds = Vec::new();
+        for item in speed_items() {
+            let id = item.action.command_id().expect("a speed row encodes");
+            let back = MenuAction::from_command_id(&id).expect("and decodes");
+            assert_eq!(
+                back.command_id(),
+                Some(id.clone()),
+                "{id} decodes elsewhere"
+            );
+
+            if let MenuAction::Speed(percent) = item.action {
+                speeds.push(f32::from(percent) / 100.);
+            }
+        }
+
+        assert_eq!(speeds, rox_panels::transport::SPEEDS);
+        assert!(MenuAction::from_command_id("speed:110").is_none());
+    }
+
+    #[test]
     fn denoise_strips_widened_f32_tails() {
         let mut v = json!({
             "sizes": [584.3106079101562f64, 429.8237609863281f64],

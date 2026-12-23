@@ -38,7 +38,9 @@ use rox_playback::eq::{Eq, EqParams};
 use rox_playback::failure::{Failure, Why};
 use rox_playback::gain;
 use rox_playback::output::{self, Mode, Negotiated, Request};
+use rox_playback::pace;
 use rox_playback::rtrb::Consumer;
+use rox_playback::scratch::Scratch;
 use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
@@ -373,6 +375,7 @@ impl Session {
         stop_after: bool,
         paused_at: Option<f64>,
         crossfade: (f32, bool),
+        speed: (f32, bool),
         rule: gain::GainRule,
         feed: Arc<AudioFeed>,
     ) -> Result<Session, String> {
@@ -407,6 +410,8 @@ impl Session {
             secs: crossfade.0,
             albums: crossfade.1,
         });
+        let _ = tx.send(Cmd::SetKeepPitch(speed.1));
+        let _ = tx.send(Cmd::SetSpeed(f64::from(speed.0)));
         let _ = tx.send(Cmd::SetGainRule(rule));
 
         let _ = tx.send(Cmd::ChainPush(Box::new(Eq::new(eq_params().clone()))));
@@ -781,6 +786,7 @@ pub struct PlayerView {
     pub shuffle_mode: ShuffleMode,
     pub continuation: continuation::Mode,
     pub crossfade_secs: f32,
+    pub speed: f32,
     pub stop_after: bool,
     pub ab: AbState,
     pub sleep_remaining_secs: Option<u64>,
@@ -2312,6 +2318,7 @@ impl Player {
             self.stop_after,
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
+            (self.speed(), self.settings.speed_keep_pitch),
             self.settings.replay_gain.rule(),
             self.feed.clone(),
         ) {
@@ -3216,6 +3223,98 @@ impl Player {
         }
     }
 
+    /// How fast the queue plays, pitch following it. A station plays at 1 whatever this says.
+    pub fn speed(&self) -> f32 {
+        pace::clamp_speed(f64::from(self.settings.speed)) as f32
+    }
+
+    /// The speed of what's coming out of the speakers. It trails a change of [`Self::speed`] by
+    /// what was already buffered, and on a station it stays 1.
+    pub fn heard_speed(&self) -> f64 {
+        self.session
+            .as_ref()
+            .map_or(1.0, |session| session.shared.speed())
+    }
+
+    /// Takes the playing record in hand. From here it plays where [`Self::scratch_turn`] puts
+    /// it, backwards included, until [`Self::scratch_let_go`]. False with nothing loaded.
+    pub fn scratch_take(&self) -> bool {
+        let Some(scratch) = self.scratch() else {
+            return false;
+        };
+
+        scratch.take();
+        self.send(Cmd::Scratch);
+        true
+    }
+
+    /// How far the record has turned since it was taken, in seconds of playing, and how fast
+    /// it's turning, as a multiple of playing speed. Said every frame it's held.
+    pub fn scratch_turn(&self, secs: f64, speed: f64) {
+        let Some((session, scratch)) = self.session.as_ref().zip(self.scratch()) else {
+            return;
+        };
+        scratch.turn(secs * f64::from(session.device_rate), speed);
+    }
+
+    /// Lets the record go. It finds the player's speed and carries on from where it was left.
+    pub fn scratch_let_go(&self) {
+        if let Some(scratch) = self.scratch() {
+            scratch.let_go();
+        }
+    }
+
+    fn scratch(&self) -> Option<&Scratch> {
+        self.session.as_ref()?.shared.scratch.get()
+    }
+
+    pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        let speed = pace::clamp_speed(f64::from(speed)) as f32;
+        if self.settings.speed == speed {
+            return;
+        }
+        self.settings.speed = speed;
+
+        if speed != 1.0 {
+            self.settings.speed_restore = speed;
+        }
+        self.send(Cmd::SetSpeed(f64::from(speed)));
+
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_speed(&mut self, cx: &mut Context<Self>) {
+        let speed = match self.speed() == 1.0 {
+            true => self.speed_restore(),
+            false => 1.0,
+        };
+        self.set_speed(speed, cx);
+    }
+
+    /// The speed a toggle away from 1 goes back to.
+    pub fn speed_restore(&self) -> f32 {
+        let speed = pace::clamp_speed(f64::from(self.settings.speed_restore)) as f32;
+        match speed == 1.0 {
+            true => rox_core::settings::DEFAULT_SPEED_RESTORE,
+            false => speed,
+        }
+    }
+
+    pub fn keep_pitch(&self) -> bool {
+        self.settings.speed_keep_pitch
+    }
+
+    pub fn set_keep_pitch(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.speed_keep_pitch == on {
+            return;
+        }
+        self.settings.speed_keep_pitch = on;
+        self.send(Cmd::SetKeepPitch(on));
+        Settings::update(move |s| s.speed_keep_pitch = on);
+        cx.notify();
+    }
+
     pub fn set_crossfade_albums(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.settings.crossfade_albums == on {
             return;
@@ -4088,19 +4187,29 @@ impl Player {
                 .timer(Duration::from_millis(200))
                 .await;
 
-            let Ok((latest, volume, muted, crossfade, restore, step, replay_gain, live_buffer)) =
-                this.update(cx, |this, _| {
-                    (
-                        this.persist_gen,
-                        this.settings.session.volume,
-                        this.settings.session.muted,
-                        this.settings.crossfade_secs,
-                        this.settings.crossfade_restore_secs,
-                        (this.settings.step_ms, this.settings.step_preview_ms),
-                        this.settings.replay_gain,
-                        (this.settings.live_buffer_secs, this.settings.read_ahead),
-                    )
-                })
+            let Ok((
+                latest,
+                volume,
+                muted,
+                crossfade,
+                restore,
+                speed,
+                step,
+                replay_gain,
+                live_buffer,
+            )) = this.update(cx, |this, _| {
+                (
+                    this.persist_gen,
+                    this.settings.session.volume,
+                    this.settings.session.muted,
+                    this.settings.crossfade_secs,
+                    this.settings.crossfade_restore_secs,
+                    (this.settings.speed, this.settings.speed_restore),
+                    (this.settings.step_ms, this.settings.step_preview_ms),
+                    this.settings.replay_gain,
+                    (this.settings.live_buffer_secs, this.settings.read_ahead),
+                )
+            })
             else {
                 return;
             };
@@ -4110,6 +4219,7 @@ impl Player {
                     s.session.muted = muted;
                     s.crossfade_secs = crossfade;
                     s.crossfade_restore_secs = restore;
+                    (s.speed, s.speed_restore) = speed;
                     (s.step_ms, s.step_preview_ms) = step;
                     s.replay_gain = replay_gain;
                     (s.live_buffer_secs, s.read_ahead) = live_buffer;
@@ -4479,6 +4589,7 @@ impl Player {
             shuffle_mode: self.shuffle_mode(),
             continuation: self.continuation_mode(),
             crossfade_secs: self.crossfade_secs(),
+            speed: self.speed(),
             stop_after: self.stop_after(),
             ab: self.ab_state(),
             sleep_remaining_secs: self.sleep_remaining().map(|left| left.as_secs()),

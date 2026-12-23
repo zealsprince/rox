@@ -396,6 +396,14 @@ pub fn writes_to_file(sub: u16) -> bool {
     sub == 0
 }
 
+/// Whether a tempo can be written into the file at `path`. MP4 is out: see `resolve_tempo`.
+pub fn takes_tempo(path: &Path) -> bool {
+    matches!(
+        file_type(path),
+        Ok(FileType::Mpeg | FileType::Flac | FileType::Opus)
+    )
+}
+
 pub fn commit_key(
     path: &Path,
     sub: u16,

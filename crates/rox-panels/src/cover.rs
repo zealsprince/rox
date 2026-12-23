@@ -1,15 +1,15 @@
 use std::cell::Cell;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Corners, Div, EventEmitter, FocusHandle, Focusable,
-    Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, SharedString,
-    Size, Subscription, Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px,
-    radians, relative, svg,
+    AnyElement, App, ClickEvent, Context, Corners, CursorStyle, Div, EventEmitter, FocusHandle,
+    Focusable, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, SharedString, Size, Subscription,
+    Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px, radians, relative, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
@@ -42,6 +42,23 @@ const SPIN_RPM_TYPED_MAX: f32 = 1800.0;
 
 const SPIN_RAMP_MAX: f32 = 10.0;
 const SPIN_RAMP_DEFAULT: f32 = 2.0;
+
+/// How long a disc let go of takes to get most of the way back to its own speed.
+const COAST_SECS: f32 = 0.9;
+/// What a coasting disc sheds on top of that, in radians a second each second. Easing alone
+/// leaves it creeping for seconds after the eye has called it stopped.
+const COAST_DRAG: f32 = 0.8;
+/// Within this of its own speed, in radians a second, a coasting disc is back on it.
+const COAST_DONE: f32 = 0.02;
+/// The fastest a throw turns the disc, in radians a second: about 290 rpm, well short of where
+/// a frame's turn starts to read as backwards.
+const THROW_MAX: f32 = 30.0;
+/// A pointer that sat this long before letting go was holding the disc still, not throwing it.
+/// The action Escape sends an open menu.
+const MENU_CANCEL: &str = "ui::Cancel";
+const THROW_STALE_SECS: f32 = 0.08;
+/// What a disc that isn't set to spin turns at for the sound under a hand, in rpm.
+const RECORD_RPM: f32 = 100. / 3.;
 
 const COVER_GROUP: &str = "cover-art";
 
@@ -265,6 +282,27 @@ impl Slide {
 
 type LoadedArt = Option<(Arc<Image>, f32, Option<Arc<RenderImage>>)>;
 
+/// A disc in the pointer's hold.
+struct Hold {
+    /// The pointer's angle round the disc's centre.
+    bearing: f32,
+    /// How fast the pointer was last turning the disc, in radians a second, and when.
+    speed: f32,
+    moved: Instant,
+}
+
+/// The pointer's angle round the middle of a box, clockwise on screen from three o'clock.
+fn bearing(at: Point<Pixels>, art: Size<Pixels>) -> f32 {
+    let dx = f32::from(at.x) - f32::from(art.width) / 2.;
+    let dy = f32::from(at.y) - f32::from(art.height) / 2.;
+    dy.atan2(dx)
+}
+
+/// The turn from one bearing to another, the short way round.
+fn turn(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
 fn decode_art(bytes: Vec<u8>, mime: &str, disc: Option<DiscShape>) -> LoadedArt {
     let format = ImageFormat::from_mime_type(mime)?;
 
@@ -294,6 +332,12 @@ pub struct CoverArtPanel {
     angle: f32,
     velocity: f32,
     spin_tick: Instant,
+    hold: Option<Hold>,
+    /// Let go of and still on its way back to its own speed.
+    coasting: bool,
+    /// How far the disc has turned, in radians, since a hand took the sound with it. None
+    /// when the sound isn't following the disc.
+    scratch: Option<f32>,
     /// The art's box as last laid out, which decides whether it has room for the inspect button.
     art_size: Rc<Cell<Option<Size<Pixels>>>>,
     rpm_scrub: ScrubState,
@@ -359,6 +403,9 @@ impl CoverArtPanel {
             angle: 0.0,
             velocity: 0.0,
             spin_tick: Instant::now(),
+            hold: None,
+            coasting: false,
+            scratch: None,
             art_size: Rc::default(),
             rpm_scrub: ScrubState::default(),
             ramp_scrub: ScrubState::default(),
@@ -557,6 +604,10 @@ impl CoverArtPanel {
         }
     }
 
+    fn can_spin(&self) -> bool {
+        self.config.disc_style != DiscStyle::Off || self.config.art == ArtPick::Disc
+    }
+
     fn set_disc_style(&mut self, style: DiscStyle, cx: &mut Context<Self>) {
         self.edit_disc_config(|config| config.disc_style = style, cx);
     }
@@ -566,7 +617,102 @@ impl CoverArtPanel {
         if !on {
             self.angle = 0.0;
             self.velocity = 0.0;
+            self.coasting = false;
         }
+    }
+
+    /// Whether the disc on show is the record that's playing, so a hand on it is a hand on
+    /// the sound.
+    fn shows_playing(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.resolved.get(self.config.source, &self.state, cx);
+        let playing = self.state.player.read(cx).now_playing().map(|now| now.key);
+
+        shown.is_some() && shown == playing
+    }
+
+    /// The disc's speed that plays the sound at its own, in radians a second.
+    fn record_speed(&self) -> f32 {
+        let rpm = match self.config.spin_rpm > f32::EPSILON {
+            true => self.config.spin_rpm,
+            false => RECORD_RPM,
+        };
+        rpm * TAU / 60.0
+    }
+
+    /// Tells the player where the disc has turned to and how fast it's going.
+    fn say_turn(&self, speed: f32, cx: &App) {
+        let Some(turned) = self.scratch else {
+            return;
+        };
+        let own = self.record_speed();
+
+        self.state
+            .player
+            .read(cx)
+            .scratch_turn(f64::from(turned / own), f64::from(speed / own));
+    }
+
+    /// Gives the sound back to the player.
+    fn end_scratch(&mut self, cx: &App) {
+        if self.scratch.take().is_some() {
+            self.state.player.read(cx).scratch_let_go();
+        }
+    }
+
+    /// Takes the disc in hand: it stops where it is and turns with the pointer from here.
+    fn hold_disc(&mut self, at: Point<Pixels>, art: Size<Pixels>, cx: &mut Context<Self>) {
+        // Taken again mid-coast, the sound is still in hand and carries on from where it is.
+        let taken = self.shows_playing(cx) && self.state.player.read(cx).scratch_take();
+        self.scratch = taken.then_some(0.0);
+
+        self.velocity = 0.0;
+        self.coasting = false;
+        self.hold = Some(Hold {
+            bearing: bearing(at, art),
+            speed: 0.0,
+            moved: Instant::now(),
+        });
+        cx.notify();
+    }
+
+    fn turn_disc(&mut self, at: Point<Pixels>, art: Size<Pixels>, cx: &mut Context<Self>) {
+        let Some(hold) = &mut self.hold else {
+            return;
+        };
+
+        let to = bearing(at, art);
+        let turned = turn(hold.bearing, to);
+        let dt = hold.moved.elapsed().as_secs_f32().max(0.001);
+
+        // Smoothed, so one jittery sample at the end doesn't decide the throw.
+        hold.speed = hold.speed * 0.5 + (turned / dt) * 0.5;
+        hold.bearing = to;
+        hold.moved = Instant::now();
+
+        self.angle = (self.angle + turned).rem_euclid(TAU);
+        let speed = hold.speed;
+
+        if let Some(total) = &mut self.scratch {
+            *total += turned;
+        }
+        self.say_turn(speed, cx);
+        cx.notify();
+    }
+
+    /// Lets the disc go with the speed the pointer gave it, to coast back to its own.
+    fn release_disc(&mut self, cx: &mut Context<Self>) {
+        let Some(hold) = self.hold.take() else {
+            return;
+        };
+
+        let thrown = hold.moved.elapsed().as_secs_f32() < THROW_STALE_SECS;
+        self.velocity = match thrown && !rox_core::settings::reduce_motion() {
+            true => hold.speed.clamp(-THROW_MAX, THROW_MAX),
+            false => 0.0,
+        };
+        self.coasting = true;
+        self.spin_tick = Instant::now();
+        cx.notify();
     }
 
     fn edit_disc_config(&mut self, edit: impl FnOnce(&mut CoverConfig), cx: &mut Context<Self>) {
@@ -600,6 +746,32 @@ impl CoverArtPanel {
         cx.notify();
     }
 
+    /// A check row for a pick that can make the cover a disc or stop it being one. A submenu
+    /// stays open on a click, and the menu it hangs off was built with or without Spin Disc,
+    /// so a pick that changes that closes the menu.
+    fn disc_pick_row(
+        label: impl Into<SharedString>,
+        is_on: impl Fn(&Self) -> bool + 'static,
+        pick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        panel: &gpui::Entity<Self>,
+    ) -> PopupMenuItem {
+        let weak = panel.downgrade();
+
+        panel::check_row(label, None, is_on, |_, _| {}, panel).on_click(move |_, window, cx| {
+            let Some(panel) = weak.upgrade() else { return };
+
+            let stale = panel.update(cx, |this, cx| {
+                let could = this.can_spin();
+                pick(this, cx);
+                cx.notify();
+                this.can_spin() != could
+            });
+            if stale && let Ok(cancel) = cx.build_action(MENU_CANCEL, None) {
+                window.dispatch_action(cancel, cx);
+            }
+        })
+    }
+
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -622,9 +794,8 @@ impl CoverArtPanel {
             panel::follow_panel(&panel, cx);
             let mut submenu = submenu.check_side(gpui_component::Side::Right);
             for (label, pick) in Self::art_picks() {
-                submenu = submenu.item(panel::check_row(
+                submenu = submenu.item(Self::disc_pick_row(
                     label,
-                    None,
                     move |this: &Self| this.config.art == pick,
                     move |this, cx| this.set_art(pick, cx),
                     &panel,
@@ -641,9 +812,8 @@ impl CoverArtPanel {
             panel::follow_panel(&panel, cx);
             let mut submenu = submenu.check_side(gpui_component::Side::Right);
             for (label, style) in DISC_STYLES {
-                submenu = submenu.item(panel::check_row(
+                submenu = submenu.item(Self::disc_pick_row(
                     rox_i18n::t!(label),
-                    None,
                     move |this: &Self| this.config.disc_style == style,
                     move |this, cx| this.set_disc_style(style, cx),
                     &panel,
@@ -671,6 +841,13 @@ impl CoverArtPanel {
             submenu
         });
         let menu = menu.item(PopupMenuItem::submenu(rox_i18n::t!("cover-fit"), submenu));
+
+        // Spin turns a disc, so it's offered only where the cover is one: a disc style, or the
+        // disc artwork it crops to a disc.
+        if !self.can_spin() {
+            return menu;
+        }
+
         let panel = cx.entity();
         menu.separator().item(panel::check_row(
             rox_i18n::t!("cover-spin-disc"),
@@ -712,7 +889,9 @@ impl PanelSettings for CoverArtPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        let spin = self.config.spin;
+        // Spin and its rows are a disc's, as in the context menu.
+        let can_spin = self.can_spin();
+        let spin = can_spin && self.config.spin;
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
                 rows,
@@ -779,15 +958,17 @@ impl PanelSettings for CoverArtPanel {
                 ),
             );
 
-            let rows = rows.keyed(
-                "cover-spin",
-                &["rotate", "turntable"],
-                panel::toggle(
-                    self.config.spin,
-                    |this: &mut Self, on, cx| this.set_spin(on, cx),
-                    cx,
-                ),
-            );
+            let rows = rows.when(can_spin, |rows| {
+                rows.keyed(
+                    "cover-spin",
+                    &["rotate", "turntable"],
+                    panel::toggle(
+                        self.config.spin,
+                        |this: &mut Self, on, cx| this.set_spin(on, cx),
+                        cx,
+                    ),
+                )
+            });
 
             rows.when(spin, |rows| {
                 let rpm = spin_rpm_fraction(self.config.spin_rpm).clamp(0., 1.);
@@ -1134,7 +1315,20 @@ impl CoverArtPanel {
         let has_disc = self.to.disc_base().is_some() || self.from.disc_base().is_some();
         let still = rox_core::settings::reduce_motion();
         let mut spinning = false;
-        if has_disc {
+        if !has_disc {
+            self.hold = None;
+            self.end_scratch(cx);
+        }
+
+        // A hand holding still sends no moves, and the sound has to hear that it stopped.
+        if let Some(hold) = &self.hold
+            && self.scratch.is_some()
+        {
+            let moving = hold.moved.elapsed().as_secs_f32() < THROW_STALE_SECS;
+            self.say_turn(if moving { hold.speed } else { 0.0 }, cx);
+            spinning = true;
+        }
+        if has_disc && self.hold.is_none() {
             let dt = self.spin_tick.elapsed().as_secs_f32().min(0.1);
             let full = self.config.spin_rpm.max(0.0) * TAU / 60.0;
             let target = if self.config.spin && !still && self.state.player.read(cx).is_playing() {
@@ -1142,14 +1336,41 @@ impl CoverArtPanel {
             } else {
                 0.0
             };
-            if still || self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
+
+            if still {
+                self.velocity = target;
+                self.coasting = false;
+            } else if self.coasting {
+                // A throw eases back on its own clock: the ramp is the motor's, and a disc with
+                // no ramp or no spin still has to carry what the hand gave it.
+                let off = target - self.velocity;
+                let eased = off * (1.0 - (-dt / COAST_SECS).exp());
+                let drag = COAST_DRAG * dt;
+                self.velocity += (eased + drag.copysign(off)).clamp(-off.abs(), off.abs());
+
+                if (self.velocity - target).abs() < COAST_DONE {
+                    self.velocity = target;
+                    self.coasting = false;
+                }
+            } else if self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
                 self.velocity = target;
             } else {
                 let step = full / self.config.spin_ramp * dt;
                 self.velocity += (target - self.velocity).clamp(-step, step);
             }
+
             self.angle = (self.angle + self.velocity * dt).rem_euclid(TAU);
             spinning = self.velocity != 0.0 || target != 0.0;
+
+            // Let go, the sound follows the disc until the disc is back on its own speed.
+            if let Some(total) = &mut self.scratch {
+                *total += self.velocity * dt;
+                self.say_turn(self.velocity, cx);
+
+                if !self.coasting {
+                    self.end_scratch(cx);
+                }
+            }
         }
         self.spin_tick = Instant::now();
 
@@ -1246,12 +1467,86 @@ impl CoverArtPanel {
                 )
         });
 
+        let hold = self.to.disc_base().is_some().then(|| self.disc_hold(cx));
         div()
             .absolute()
             .inset_0()
             .child(measure)
+            .children(hold)
             .children(button)
             .into_any_element()
+    }
+
+    /// Lies over a disc and lets the pointer take it: a press holds it, a drag turns it round
+    /// its centre, and letting go throws it. The handlers are the window's, so a drag that
+    /// leaves the box keeps turning the disc.
+    fn disc_hold(&self, cx: &mut Context<Self>) -> AnyElement {
+        let held = self.hold.is_some();
+        let panel = cx.entity().downgrade();
+
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
+                let cursor = match held {
+                    true => CursorStyle::ClosedHand,
+                    false => CursorStyle::OpenHand,
+                };
+                window.set_cursor_style(cursor, &hitbox);
+
+                let (origin, art) = (bounds.origin, bounds.size);
+
+                window.on_mouse_event({
+                    let panel = panel.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        // A second click is the inspector's.
+                        let takes = phase.bubble()
+                            && event.button == MouseButton::Left
+                            && event.click_count == 1
+                            && hitbox.is_hovered(window);
+                        if !takes {
+                            return;
+                        }
+
+                        let at = event.position - origin;
+                        panel
+                            .update(cx, |this, cx| this.hold_disc(at, art, cx))
+                            .ok();
+                    }
+                });
+
+                if !held {
+                    return;
+                }
+
+                window.on_mouse_event({
+                    let panel = panel.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+
+                        // A release outside the window never reaches the up handler, so a move
+                        // without the button held ends the hold.
+                        let at = event.position - origin;
+                        panel
+                            .update(cx, |this, cx| match event.pressed_button {
+                                Some(MouseButton::Left) => this.turn_disc(at, art, cx),
+                                _ => this.release_disc(cx),
+                            })
+                            .ok();
+                    }
+                });
+
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        panel.update(cx, |this, cx| this.release_disc(cx)).ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 }
 
@@ -1281,6 +1576,24 @@ mod tests {
             assert!(back.disc_style == config.disc_style, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_held_disc_turns_the_short_way_with_the_pointer() {
+        let art = Size {
+            width: px(200.),
+            height: px(200.),
+        };
+        let at = |x: f32, y: f32| bearing(gpui::point(px(x), px(y)), art);
+
+        // Three o'clock to six o'clock is a quarter turn clockwise, as the screen draws it.
+        let quarter = turn(at(200., 100.), at(100., 200.));
+        assert!((quarter - TAU / 4.).abs() < 1e-5);
+
+        // Across nine o'clock the bearing wraps, and the turn must not go the long way round.
+        let across = turn(at(0., 101.), at(0., 99.));
+        assert!(across > 0. && across < 0.1, "{across}");
+        assert!((turn(at(0., 99.), at(0., 101.)) + across).abs() < 1e-5);
     }
 
     #[test]

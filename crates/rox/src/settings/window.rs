@@ -58,6 +58,7 @@ use rox_panel_kit::ui::{
 use rox_playback::continuation;
 use rox_playback::engine;
 use rox_playback::output;
+use rox_playback::pace;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::capture;
 use rox_services::catalog::{Library, LibraryEvent, LibraryJob};
@@ -394,6 +395,7 @@ struct SettingsWindow {
     player: EntityId,
     playback: Entity<Player>,
     crossfade_scrub: ScrubState,
+    speed_scrub: ScrubState,
     step_scrub: ScrubState,
     step_preview_scrub: ScrubState,
     live_buffer_scrub: ScrubState,
@@ -1052,6 +1054,7 @@ impl SettingsWindow {
             backdrop: WindowBackdrop::default(),
             player,
             crossfade_scrub: ScrubState::default(),
+            speed_scrub: ScrubState::default(),
             step_scrub: ScrubState::default(),
             step_preview_scrub: ScrubState::default(),
             live_buffer_scrub: ScrubState::default(),

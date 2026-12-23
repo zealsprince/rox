@@ -572,6 +572,7 @@ playback-item-loop = Повтор
 playback-item-shuffle = Перемішати
 playback-item-continue = Продовження
 playback-item-crossfade = Кросфейд
+playback-item-speed = Швидкість
 playback-item-random = Випадково
 playback-item-stop-after = Зупинити після
 playback-item-ab-repeat = Повтор A-B
@@ -747,6 +748,12 @@ button-state-crossfade-on = Увімк.
 button-state-crossfade-albums = Кросфейд усередині альбомів
 button-state-crossfade-albums-off = Вимк.
 button-state-crossfade-albums-on = Увімк.
+button-state-speed = Швидкість
+button-state-speed-normal = Звичайна
+button-state-speed-changed = Змінена
+button-state-keep-pitch = Зберігати висоту тону
+button-state-keep-pitch-off = Вимк.
+button-state-keep-pitch-on = Увімк.
 button-state-sleep = Таймер сну
 button-state-sleep-armed = Зведено
 button-state-sleep-off = Вимк.
@@ -1784,6 +1791,10 @@ settings-playback-step = Розмір кроку
     .description = Наскільки одне натискання клавіші кроку рухає позицію
 settings-playback-step-preview = Прослуховування кроку
     .description = Скільки крок звучить на паузі, щоб було чути, куди він потрапив
+settings-playback-speed = Швидкість
+    .description = З якою швидкістю грає черга. Станція завжди грає зі звичайною швидкістю
+settings-playback-keep-pitch = Зберігати висоту тону
+    .description = Грає швидше або повільніше з тією висотою тону, з якою трек записано. Якщо вимкнути, висота тону змінюється разом зі швидкістю: швидше звучить вище, повільніше нижче
 settings-playback-shuffle-random = Випадково
     .description = Те перемішування, яке всі й мають на увазі. Те, що попереду, грає без жодного порядку
 settings-playback-shuffle-similar = Схоже
@@ -2712,6 +2723,9 @@ tasks-window-title = rox - Завдання
 tasks-working-out-missing = З'ясовуємо, чого бракує
 
 ## Stats window
+stats-artist-chip = Виконавець: { $artist }
+stats-artist-clear = Повернутися до всього
+stats-artists-aside = натисніть на виконавця, щоб показати лише його
 stats-bars-daily = Стовпці по днях, клацніть один, щоб відкрити день
 stats-bars-days = Стовпці по { $days } дн., клацніть один, щоб відкрити період
 stats-bars-hourly = Стовпці по годинах, ближче не наблизити
@@ -2724,6 +2738,31 @@ stats-bucket-listens = { $count ->
    *[other] { $count } прослуховування, { $ago } ({ $date })
 }
 stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-card-and = і { $rest }
+stats-change-against = { $period ->
+    [week] порівняно з тижнем до того
+    [month] порівняно з 30 днями до того
+    [year] порівняно з роком до того
+    [day] порівняно з днем до того
+   *[days] { $days ->
+        [one] порівняно з { $days } днем до того
+        [few] порівняно з { $days } днями до того
+        [many] порівняно з { $days } днями до того
+       *[other] порівняно з { $days } днями до того
+    }
+}
+stats-change-none = { $period ->
+    [week] за тиждень до того нічого
+    [month] за 30 днів до того нічого
+    [year] за рік до того нічого
+    [day] напередодні нічого
+   *[days] { $days ->
+        [one] за { $days } день до того нічого
+        [few] за { $days } дні до того нічого
+        [many] за { $days } днів до того нічого
+       *[other] за { $days } дня до того нічого
+    }
+}
 stats-chart-end-day = Північ
 stats-chart-start-all = Перше прослуховування
 stats-chart-start-month = 30 днів тому
@@ -2736,7 +2775,26 @@ stats-count-menu = Підрахунок
 stats-empty-all = Ще немає прослуховувань
 stats-empty-range = У цьому проміжку немає прослуховувань
 stats-empty-repeats = У цьому проміжку жоден трек не прослухано більше одного разу
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = що у вас є, але не звучить
 stats-library-held = { $tracks } треків, { $size } у пам'яті
+stats-library-never = жодного разу не прослухані
+stats-library-never-play = Перемішати
+stats-library-once = прослухані один раз
+stats-library-once-play = Дати другий шанс
+stats-library-played = { $count ->
+    [one] { $played } з { $tracks } треку прослухані хоча б раз
+    [few] { $played } з { $tracks } треків прослухані хоча б раз
+    [many] { $played } з { $tracks } треків прослухані хоча б раз
+   *[other] { $played } з { $tracks } треку прослухані хоча б раз
+}
+stats-library-quiet = { $count ->
+    [one] альбом не звучав рік
+    [few] альбоми не звучали рік
+    [many] альбомів не звучали рік
+   *[other] альбому не звучали рік
+}
+stats-library-quiet-play = Увімкнути один
 stats-measure-plays = Прослуховування
 stats-measure-time = Час
 stats-now = Зараз
@@ -2754,7 +2812,6 @@ stats-plays-count = { $count ->
 stats-range-all = За весь час
 stats-range-all-short = Усе
 stats-range-day-short = День
-stats-range-label = Проміжок
 stats-range-month = Цього місяця
 stats-range-month-short = Місяць
 stats-range-span = З { $from } по { $to }
@@ -2763,7 +2820,13 @@ stats-range-week = Цього тижня
 stats-range-week-short = Тиждень
 stats-range-year = Цього року
 stats-range-year-short = Рік
+stats-rank-new = новий
 stats-readout-section = Показник
+stats-section-albums-by = Топ альбомів виконавця { $artist }
+stats-section-alongside = Звучали поруч
+stats-section-genres-of = Топ жанрів виконавця { $artist }
+stats-section-last-listens = Останні прослуховування
+stats-section-library = Ваша медіатека
 stats-section-listens = Прослуховування
 stats-section-listens-over-time = Прослуховування з часом
 stats-section-recent-listens = Недавні прослуховування
@@ -2775,10 +2838,12 @@ stats-section-top-genres = Топ жанрів
 stats-section-top-playlists = Найкращі плейлисти
 stats-section-top-stations = Найкращі станції
 stats-section-top-tracks = Топ треків
+stats-section-tracks-by = Топ треків виконавця { $artist }
 stats-show-change = Показувати зміну
     .description = Додати позначку про те, як проміжок виглядає проти попереднього, вгору чи вниз; за весь час позаду нічого немає
 stats-show-number = Показувати число
     .description = Малювати число поруч зі значком; вимкнено лишає голий значок, а числа показує при наведенні
+stats-since = з { $date }
 stats-station-no-songs = За цей період назв пісень не прозвучало
 stats-title = Віджет статистики
 stats-tooltip-listens = Прослуховування
@@ -2787,18 +2852,99 @@ stats-window-title = rox - Статистика
 
 ## Хронологія: календарний рік слухання на одній сторінці
 
+recap-all-headline = З { $year } року музика звучала { $time }
+recap-all-rows = Одна лінія на рік
+recap-all-rows-sub = натисніть на рік, щоб відкрити його
+recap-all-years = Усі роки
+recap-arrivals = Новинки
+recap-arrivals-sub = альбоми в тому порядку, в якому вони з'явилися
+recap-breadth = Широта
+recap-breadth-albums = Альбоми
+recap-breadth-artists = Виконавці
+recap-breadth-before = { $count } у { $year }
+recap-breadth-mark = Позначка показує рівень { $year } року
+recap-breadth-songs = Пісні
+recap-breadth-sub = скільки різної музики
 recap-card-day = Найдовший день
 recap-card-hour = Найактивніша година
 recap-card-measured = Виміряно vs оцінено
 recap-card-month = Найактивніший місяць
 recap-card-new = Вперше почуте
 recap-card-weekday = Найактивніший день тижня
+recap-click-play = Натисніть, щоб відтворити
+recap-clock = Годинник прослуховування
+recap-clock-usual = Зазвичай { $hour }
+recap-colours = Кольори жанрів
+recap-colours-shift = Зсув
+recap-colours-spectrum = Спектр
+recap-colours-tonal = Тональний
 recap-copy = Копіювати зображення
+recap-day-headline = { $day }: музика звучала { $time }
+recap-day-longest = Найдовший день { $year } року
+recap-days = День за днем
+recap-days-hint = Натисніть на день, щоб відкрити його
+recap-days-sub = кожен день у кольорі того, кому він дістався
+recap-decade = { $year }-ті
+recap-decade-unknown = Невідомо
+recap-decades = Музика за десятиліттями
+recap-decades-sub = коли вийшло те, що ви слухали
 recap-empty = Ще нічого не прослухано
+recap-eras = Періоди
+recap-eras-sub = кому належав рік і коли
 recap-estimated = { $time } пораховано за довжиною треку
+recap-genres = Жанри протягом року
+recap-genres-hint = Натисніть на місяць, щоб відкрити його
+recap-genres-sub = з чого складалися місяці
+recap-habit-concentration = Концентрація
+recap-habit-concentration-means = Час на десять найпрослуховуваніших виконавців
+recap-habit-consistency = Сталість
+recap-habit-consistency-means = Дні, коли ви щось слухали
+recap-habit-discovery = Відкриття
+recap-habit-discovery-means = Час на пісні, нові для вас
+recap-habit-replay = Повтори
+recap-habit-replay-means = Прослуховування, які були повторами
+recap-habit-variance = Розкид
+recap-habit-variance-means = Наскільки нерівними були дні
+recap-habits = Відбиток
+recap-habits-hint = Сталість: дні, коли ви щось слухали. Відкриття: час на пісні, нові для вас. Розкид: наскільки нерівними були дні. Концентрація: час на десять найпрослуховуваніших виконавців. Повтори: прослуховування, які були повторами.
 recap-headline = У { $year } році музика звучала { $time }
+recap-hours = Година за годиною
 recap-image-failed = Не вдалося створити зображення: { $error }
+recap-lifelines = Лінії життя
+recap-lifelines-sub = перше прослуховування, останнє і пік
 recap-measured = { $time } виміряно під час відтворення
+recap-moment-arrival = { $songs ->
+    [one] З'являється { $artist }: { $songs } пісня за день, раніше не звучала
+    [few] З'являється { $artist }: { $songs } пісні за день, раніше жодна не звучала
+    [many] З'являється { $artist }: { $songs } пісень за день, раніше жодна не звучала
+   *[other] З'являється { $artist }: { $songs } пісні за день, раніше жодна не звучала
+}
+recap-moment-first = Перше прослуховування року: { $title }, { $artist }
+recap-moment-longest = Найдовший день: { $time }
+recap-moment-return = { $months ->
+    [one] { $artist } повертається після { $months } місяця тиші
+    [few] { $artist } повертається після { $months } місяців тиші
+    [many] { $artist } повертається після { $months } місяців тиші
+   *[other] { $artist } повертається після { $months } місяця тиші
+}
+recap-moment-return-years = { $years ->
+    [one] { $artist } повертається після { $years } року тиші
+    [few] { $artist } повертається після { $years } років тиші
+    [many] { $artist } повертається після { $years } років тиші
+   *[other] { $artist } повертається після { $years } року тиші
+}
+recap-moment-whole = { $times ->
+    [one] { $album }: від початку до кінця
+    [few] { $album }: від початку до кінця { $times } рази
+    [many] { $album }: від початку до кінця { $times } разів
+   *[other] { $album }: від початку до кінця { $times } рази
+}
+recap-moments = Моменти
+recap-moments-sub = з датою, і кожен можна повторити
+recap-month-busiest = Найнасиченіший місяць { $year } року
+recap-month-headline = { $month }: музика звучала { $time }
+recap-month-of-year = { $month } { $year }
+recap-month-share = { $share } від { $year } року
 recap-new-artists = { $count ->
     [one] { $count } новий виконавець
     [few] { $count } нові виконавці
@@ -2812,9 +2958,28 @@ recap-new-songs = { $count ->
    *[other] { $count } нової пісні
 }
 recap-open = Хронологія
+recap-replay = Повторити
+recap-replay-day = Повторити день
+recap-replay-nothing = У бібліотеці немає нічого з того, що звучало тоді
 recap-ridges = Одна лінія на тиждень, січень позаду і грудень попереду, з понеділка до неділі зліва направо, піднімається з годинами слухання
 recap-ridges-hint = Наведіть на лінію, щоб побачити, що ви слухали того тижня, і натисніть, щоб прослухати його знову
+recap-ridges-rows = Один рядок на тиждень, січень угорі і грудень унизу, з понеділка до неділі зліва направо, тим щільніше, що більше ви слухали
+recap-ridges-rows-hint = Наведіть на рядок, щоб побачити, що ви слухали того тижня, і натисніть, щоб прослухати його знову
 recap-save = Зберегти зображення
+recap-sittings-hint = Кожен блок це один сеанс, а натискання повторює з нього
+recap-style = Стиль
+recap-style-plate = Пластина
+recap-style-poster = Постер
+recap-style-print = Друк
+recap-style-vector = Вектор
+recap-style-wire = Каркас
+recap-taste = Як змінювався ваш смак
+recap-taste-hint = Кожен рік намальовано однакової висоти, тож і тихий рік показує, з чого він складався
+recap-taste-sub = час кожного року за жанрами, як частка цього року
+recap-thats = Це { $span }
+recap-tip-time = { $what }: { $time }
+recap-usual-year = Ваш звичайний рік
+recap-weeks = Тиждень за тижнем
 recap-window-title = rox - Хронологія
 recap-week = { $from } до { $to }
 recap-week-click = Натисніть, щоб знову прослухати цей тиждень
@@ -2825,8 +2990,10 @@ recap-week-nothing = З цього тижня в бібліотеці нічог
 recap-week-quiet = Нічого не слухали
 recap-week-song = { $title }, { $artist }
 recap-year-label = Рік
-stats-range-calendar = Календарний рік
-stats-export = Експортувати прослуховування
+stats-export-range = Експортувати прослуховування: { $range }
+stats-export-artist = Лише { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = Не вдалося експортувати прослуховування
 
 ## Панель привітання і картки віджета статистики
@@ -3369,6 +3536,10 @@ keymap-toggle-crossfade = Перемкнути кросфейд
     .description = Вимикає кросфейд або вмикає його знову з останньою тривалістю
 keymap-toggle-crossfade-albums = Перемкнути кросфейд усередині альбомів
     .description = Перемикає, чи зачіпає кросфейд стики сусідніх треків одного альбому
+keymap-toggle-speed = Перемкнути швидкість
+    .description = Повертає звичайну швидкість або останню задану
+keymap-toggle-keep-pitch = Перемкнути збереження висоти тону
+    .description = Перемикає, чи лишається висота тону незмінною за іншої швидкості
 keymap-cycle-replaygain-mode = Перемкнути режим ReplayGain
     .description = Перебирає правило вирівнювання, яке читає рушій: вимк., трек, альбом
 keymap-toggle-exclusive-output = Перемкнути ексклюзивний вивід
@@ -3553,6 +3724,7 @@ lastfm-import-plays-stopped-history = Зупинено після { $count } с�
 
 ## Tag tools
 tags-editor-add-tag = Додати
+tags-editor-as-column = у стовпець
 tags-editor-clear-all = очистити все
 tags-editor-form-view = Форма
 tags-editor-format-unsupported-all = Теги цього формату не читаються й не записуються.
@@ -4722,6 +4894,8 @@ wall-tile-size = Розмір плитки
     .description = Найдовший бік плиток; стовпці ділять ширину панелі порівну
 
 ## Metadata panel
+metadata-always-edit = Завжди редагувати
+    .description = Показує поля тегів як поля введення і зберігає введене, коли поле втрачає фокус
 metadata-copy-field = Копіювати { $field }
 metadata-cover-background = Обкладинка на тлі
     .description = Обкладинка треку за полями
@@ -4731,7 +4905,13 @@ metadata-display = Показ
     .description = Аркуш, який починається з назви, або рівна таблиця підписів і значень від самого верху
 metadata-display-sheet = Аркуш
 metadata-display-table = Таблиця
+metadata-custom-add = Додайте тег за назвою, наприклад MOOD
+metadata-custom-owned = Поле { $name } уже є в панелі. Позначте його у списку.
+metadata-custom-shown = { $name } уже є у списку.
 metadata-edit-save = Зберегти
+metadata-edit-too-many = Вибрано забагато треків, щоб редагувати їх тут ({ $count }). Скористайтеся редактором тегів.
+metadata-edit-tracks = Редагується треків: { $count }
+metadata-several-tracks = Вибрано треків: { $count }
 metadata-field-album-artist-sort = Сортування виконавця альбому
 metadata-field-album-sort = Сортування альбому
 metadata-field-artist-sort = Сортування виконавця
@@ -5162,10 +5342,15 @@ playback-continue-weighted = Грати далі, спершу те, що не �
 playback-crossfade-inside-albums = Усередині альбомів
 playback-crossfade-off = Кросфейд вимкнено
 playback-crossfade-tip = Кросфейд { $length }
+playback-speed-normal = Звичайна швидкість
+playback-speed-tip = Швидкість { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = Зберігати висоту тону
 playback-highlight-circle = Коло
 playback-highlight-square = Квадрат
 playback-hold-draw = { $tip }. Затисніть, щоб вибрати вигляд
 playback-hold-length = { $tip }. Затисніть, щоб вибрати довжину
+playback-hold-speed = { $tip }. Затисніть, щоб вибрати швидкість
 playback-ab-clear = Скинути A-B
 playback-ab-set-a = Позначити A
 playback-ab-set-b = Позначити B
@@ -5606,6 +5791,12 @@ span-weeks = { $count ->
     [few] { $count } тижні
     [many] { $count } тижнів
    *[other] { $count } тижня
+}
+span-months = { $count ->
+    [one] { $count } місяць
+    [few] { $count } місяці
+    [many] { $count } місяців
+   *[other] { $count } місяця
 }
 span-years = { $count ->
     [one] { $count } рік

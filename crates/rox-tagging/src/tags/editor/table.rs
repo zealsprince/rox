@@ -78,6 +78,73 @@ impl TagEditor {
         cx.notify();
     }
 
+    /// Turns a tag row added by name into a table column, so each track has its own cell for
+    /// it. The row's value still fills every cell, as a carried tag's row does.
+    pub(super) fn tag_row_to_column(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(grid) = self.grid.clone() else {
+            return;
+        };
+        let Some(additional) = self.additional.as_mut() else {
+            return;
+        };
+        let keys: Vec<Option<String>> = additional.rows.iter().map(|row| row.key(cx)).collect();
+        let authored = additional
+            .rows
+            .get(i)
+            .is_some_and(|row| row.key_input.is_some() && !row.removed);
+        let Some(key) = keys.get(i).cloned().flatten().filter(|_| authored) else {
+            return;
+        };
+        if !can_be_column(&key, i, &keys) {
+            return;
+        }
+
+        // Rows the table has columns for come first, in column order.
+        let name: SharedString = one_line(&key).into();
+        let mut row = additional.rows.remove(i);
+        row.key = key.clone();
+        row.label = name.clone();
+        row.key_input = None;
+        additional.rows.insert(additional.columns, row);
+        additional.columns += 1;
+
+        let cells: Vec<TagCell> = self
+            .tracks
+            .iter()
+            .map(|_| TagCell::Edit(cx.new(|cx| InputState::new(window, cx))))
+            .collect();
+        for (row, cell) in self.tag_cells.iter_mut().flatten().zip(&cells) {
+            row.push(cell.clone());
+        }
+        self.tag_seeds
+            .push(vec![SharedString::default(); self.tracks.len()]);
+
+        // The replace panel holds a row by its place, and rows have moved.
+        if matches!(self.replace, Some(ReplaceTarget::Tag(_))) {
+            self.replace = None;
+        }
+
+        grid.update(cx, |table, _| {
+            let delegate = table.delegate_mut();
+            delegate.tags.push(TagColumn {
+                key: key.clone(),
+                name,
+                text: true,
+            });
+            for (row, cell) in delegate.tag_cells.iter_mut().zip(&cells) {
+                row.push(cell.clone());
+            }
+        });
+        self.toggle_column(format!("{TAG_PREFIX}{key}").into(), cx);
+        self.seed_cells(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn toggle_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = if self.table {
             self.table = false;

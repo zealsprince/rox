@@ -1798,6 +1798,24 @@ impl Library {
         projection.sub.get(row as usize).copied().unwrap_or(0)
     }
 
+    /// Every track on the album this one is on, as the album grid groups them.
+    pub fn album_ids(&self, id: i64) -> Vec<i64> {
+        let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
+            return Vec::new();
+        };
+        let Some(units) = self.units(Cut::Album) else {
+            return Vec::new();
+        };
+
+        (0..units.len() as u32)
+            .map(|unit| units.rows(unit))
+            .find(|rows| rows.contains(&row))
+            .unwrap_or_default()
+            .iter()
+            .map(|&row| projection.db_id[row as usize])
+            .collect()
+    }
+
     pub fn local_ids(&self, ids: &[i64]) -> Vec<i64> {
         let Some(projection) = &self.projection else {
             return ids.to_vec();

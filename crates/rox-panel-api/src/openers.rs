@@ -54,6 +54,7 @@ pub struct Openers {
     pub tags_editor: fn(AppState, Vec<i64>, &mut App),
     pub tags_matcher: fn(Entity<Library>, Entity<NowPlayingArt>, TrackKey, &mut App),
     pub cover_editor: fn(AppState, Vec<i64>, &mut App),
+    pub cover_matcher: fn(Entity<Library>, Entity<NowPlayingArt>, TrackKey, &mut App),
     pub rename_dialog: fn(AppState, Vec<i64>, &mut App),
     pub convert_dialog: fn(AppState, Vec<i64>, &mut App),
     pub trash_tracks: fn(AppState, Vec<i64>, &mut App),
@@ -150,6 +151,18 @@ pub fn tags_matcher(
 pub fn cover_editor(state: AppState, ids: Vec<i64>, cx: &mut App) {
     if let Some(openers) = openers("the cover editor") {
         (openers.cover_editor)(state, ids, cx);
+    }
+}
+
+/// The cover lookup for the album `key` is on. A pick is written straight into its files.
+pub fn cover_matcher(
+    library: Entity<Library>,
+    now_art: Entity<NowPlayingArt>,
+    key: TrackKey,
+    cx: &mut App,
+) {
+    if let Some(openers) = openers("the cover lookup") {
+        (openers.cover_matcher)(library, now_art, key, cx);
     }
 }
 

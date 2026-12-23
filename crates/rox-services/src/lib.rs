@@ -1,4 +1,5 @@
 pub mod acoustic;
+pub mod album_cover;
 pub mod artists;
 pub mod backdrop;
 pub mod capture;

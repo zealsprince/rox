@@ -122,6 +122,17 @@ pub fn art_online() -> bool {
     itunes_online() || deezer_online() || lastfm_art_online()
 }
 
+/// Whether a Cover Art panel looks for a cover by itself. Off, it searches only when asked.
+static SUGGEST_COVERS: AtomicBool = AtomicBool::new(false);
+
+pub fn suggest_covers() -> bool {
+    SUGGEST_COVERS.load(Ordering::Relaxed)
+}
+
+pub fn set_suggest_covers(on: bool) {
+    SUGGEST_COVERS.store(on, Ordering::Relaxed);
+}
+
 static ARTIST_ONLINE: AtomicBool = AtomicBool::new(true);
 
 pub fn artist_online() -> bool {

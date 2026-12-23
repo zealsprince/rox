@@ -251,6 +251,7 @@ fn install_openers() {
         tags_editor: tags::editor::open,
         tags_matcher: tags::matcher::open,
         cover_editor: cover::editor::open,
+        cover_matcher: cover::matcher::open,
         rename_dialog: tags::rename::open,
         convert_dialog: convert_dialog::open,
         trash_tracks: workspace::trash_tracks,
@@ -589,6 +590,7 @@ fn main() {
         providers::set_itunes_online(settings.accounts.providers.itunes);
         providers::set_deezer_online(settings.accounts.providers.deezer);
         providers::set_lastfm_art_online(settings.accounts.providers.lastfm_art);
+        providers::set_suggest_covers(settings.accounts.providers.suggest_covers);
         providers::set_artist_online(settings.accounts.providers.artist);
         rox_services::sources::install_registry();
 

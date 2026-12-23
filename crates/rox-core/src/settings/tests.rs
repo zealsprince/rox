@@ -2714,6 +2714,23 @@ fn a_lookup_at_a_tracks_start_is_off_until_turned_on() {
 }
 
 #[test]
+fn suggesting_covers_is_off_until_turned_on() {
+    assert!(!Providers::default().suggest_covers);
+    assert!(!AccountsState::lookups_off().providers.suggest_covers);
+
+    let old: Providers = serde_json::from_value(serde_json::json!({ "itunes": true })).unwrap();
+    assert!(!old.suggest_covers);
+
+    let on = Providers {
+        suggest_covers: true,
+        ..Providers::default()
+    };
+    let text = serde_json::to_string(&on).unwrap();
+    let read: Providers = serde_json::from_str(&text).unwrap();
+    assert!(read.suggest_covers);
+}
+
+#[test]
 fn the_discord_card_lines_round_trip_and_default() {
     let discord = DiscordSettings {
         enabled: true,

@@ -1,4 +1,4 @@
-use rox_net::providers::{self, TrackQuery};
+use rox_net::providers::{self, ArtCandidate, TrackQuery};
 use rox_playback::IcyTitle;
 
 const ART_MATCH_BAR: f32 = 0.5;
@@ -20,6 +20,19 @@ pub fn query(title: &IcyTitle) -> Option<TrackQuery> {
     })
 }
 
+/// The closest candidate, if any is close enough to be the same record.
+pub(crate) fn best_match<'a>(
+    query: &TrackQuery,
+    candidates: &'a [ArtCandidate],
+) -> Option<&'a ArtCandidate> {
+    candidates
+        .iter()
+        .map(|candidate| (candidate, providers::art_confidence(query, candidate)))
+        .filter(|(_, score)| *score >= ART_MATCH_BAR)
+        .min_by(|(_, a), (_, b)| b.total_cmp(a))
+        .map(|(candidate, _)| candidate)
+}
+
 pub fn lookup(query: &TrackQuery) -> Option<Vec<u8>> {
     if !providers::art_online() {
         return None;
@@ -33,12 +46,7 @@ pub fn lookup(query: &TrackQuery) -> Option<Vec<u8>> {
         }
     };
 
-    let chosen = candidates
-        .iter()
-        .map(|candidate| (candidate, providers::art_confidence(query, candidate)))
-        .filter(|(_, score)| *score >= ART_MATCH_BAR)
-        .min_by(|(_, a), (_, b)| b.total_cmp(a))
-        .map(|(candidate, _)| candidate)?;
+    let chosen = best_match(query, &candidates)?;
 
     let bytes = match providers::fetch_image(&chosen.full_url) {
         Ok(bytes) => bytes,

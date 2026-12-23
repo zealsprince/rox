@@ -1154,6 +1154,7 @@ pub struct Providers {
     pub itunes: bool,
     pub deezer: bool,
     pub lastfm_art: bool,
+    pub suggest_covers: bool,
     pub artist: bool,
     pub acoustid: bool,
     pub acoustid_key: String,
@@ -1168,6 +1169,7 @@ impl Providers {
             itunes: false,
             deezer: false,
             lastfm_art: false,
+            suggest_covers: false,
             artist: false,
             acoustid: false,
             ..Providers::default()
@@ -1185,6 +1187,7 @@ impl Default for Providers {
             itunes: true,
             deezer: true,
             lastfm_art: true,
+            suggest_covers: false,
             artist: true,
             acoustid: true,
             acoustid_key: String::new(),

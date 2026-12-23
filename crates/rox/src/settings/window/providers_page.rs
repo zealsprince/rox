@@ -64,6 +64,15 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_suggest_covers(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.providers.suggest_covers = on;
+        providers::set_suggest_covers(on);
+        let config = self.providers.clone();
+        Settings::update(move |s| s.accounts.providers = config);
+        // With nothing playing, no Cover Art panel would draw again to pick this up.
+        cx.refresh_windows();
+    }
+
     fn set_artist(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.artist = on;
         providers::set_artist_online(on);
@@ -217,6 +226,18 @@ impl SettingsWindow {
                         "settings-providers-lastfm-art",
                         &["artwork", "covers", "album art"],
                         panel::toggle(self.providers.lastfm_art, Self::set_lastfm_art, cx),
+                    )
+                    .keyed(
+                        "settings-providers-suggest-covers",
+                        &[
+                            "auto search",
+                            "automatic",
+                            "missing",
+                            "online",
+                            "network",
+                            "privacy",
+                        ],
+                        panel::toggle(self.providers.suggest_covers, Self::set_suggest_covers, cx),
                     )
                 },
             ))

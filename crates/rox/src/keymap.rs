@@ -456,7 +456,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &["left"],
             SeekBackward,
             "keymap-seek-backward.description"
-        ),
+        )
+        .repeating(),
         command!(
             "seek_forward",
             "keymap-seek-forward",
@@ -465,7 +466,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &["right"],
             SeekForward,
             "keymap-seek-forward.description"
-        ),
+        )
+        .repeating(),
         command!(
             "step_backward",
             "keymap-step-backward",
@@ -483,7 +485,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &["."],
             StepForward,
             "keymap-step-forward.description"
-        ),
+        )
+        .repeating(),
         command!(
             "go_to_time",
             "keymap-go-to-time",
@@ -717,7 +720,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             VolumeUp,
             "keymap-volume-up.description"
-        ),
+        )
+        .repeating(),
         command!(
             "volume_down",
             "keymap-volume-down",
@@ -726,7 +730,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             VolumeDown,
             "keymap-volume-down.description"
-        ),
+        )
+        .repeating(),
         command!(
             "toggle_crossfade",
             "keymap-toggle-crossfade",
@@ -2015,27 +2020,31 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     let mut bindings = layers.library.clone();
     bindings.extend(fixed());
 
-    let mut shortcuts = BTreeMap::new();
     for command in COMMANDS.iter().filter(|command| command.carry.is_none()) {
         let chords = chords(command, overrides);
-        if let Some(chord) = chords.first() {
-            shortcuts.insert(command.id, display(chord));
-        }
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
     }
-    for preset in SPEED_PRESETS.iter() {
-        if let Some(chord) = chords(preset, overrides).first() {
-            shortcuts.insert(preset.id, display(chord));
-        }
-    }
     bindings.extend(carried_bindings(overrides));
-    *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shortcuts;
+    *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shown(overrides);
 
     bindings.extend(layers.strays.iter().cloned());
 
     cx.global_mut::<Layers>().laid = bindings.len();
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
+}
+
+/// The first key of each command that has one, as a menu row shows it.
+fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<&'static str, String> {
+    let plain = COMMANDS.iter().filter(|command| command.carry.is_none());
+
+    plain
+        .chain(SPEED_PRESETS.iter())
+        .filter_map(|command| {
+            let chords = chords(command, overrides);
+            Some((command.id, display(chords.first()?)))
+        })
+        .collect()
 }
 
 /// Keys bound to a command with its argument, written in the keymap file as
@@ -2745,10 +2754,23 @@ mod tests {
     }
 
     #[test]
-    fn only_the_speed_steps_repeat_while_held() {
+    fn only_the_small_steps_repeat_while_held() {
+        let steps = [
+            "seek_backward",
+            "seek_forward",
+            "speed_down",
+            "speed_up",
+            "step_forward",
+            "volume_down",
+            "volume_up",
+        ];
         for command in COMMANDS.iter() {
-            let steps = ["speed_up", "speed_down"].contains(&command.id);
-            assert_eq!(command.repeats, steps, "{}", command.id);
+            assert_eq!(
+                command.repeats,
+                steps.contains(&command.id),
+                "{}",
+                command.id
+            );
         }
 
         assert!(repeats("speed_up"));
@@ -2757,8 +2779,8 @@ mod tests {
         assert!(!repeats(""));
     }
 
-    #[gpui::test]
-    fn a_preset_speed_shows_its_key(cx: &mut TestAppContext) {
+    #[test]
+    fn a_preset_speed_shows_its_key() {
         for speed in SPEEDS {
             assert!(speed_preset(speed).is_some(), "{speed} has no preset");
         }
@@ -2767,11 +2789,10 @@ mod tests {
 
         let mut overrides = BTreeMap::new();
         overrides.insert("set_speed:0.75".to_string(), vec!["ctrl-alt-c".to_string()]);
-        cx.update(|cx| {
-            seed(cx);
-            rebuild(&overrides, cx);
-        });
-        assert_eq!(shortcut("set_speed:0.75"), Some(display("ctrl-alt-c")));
+
+        // Read from the table itself: every test that rebinds overwrites the shared copy.
+        let shown = shown(&overrides);
+        assert_eq!(shown.get("set_speed:0.75"), Some(&display("ctrl-alt-c")));
     }
 
     #[test]

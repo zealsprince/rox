@@ -881,7 +881,7 @@ fn add_arg(what: &str) -> String {
     absolute(what)
 }
 
-/// The speed is left out at normal speed.
+/// The speed is left out at normal speed, and Keep Pitch with it, since it changes nothing there.
 fn clock_line(status: &Value) -> String {
     let mut line = format!(
         "{} / {}  volume {:.2}",
@@ -893,6 +893,10 @@ fn clock_line(status: &Value) -> String {
     let speed = format!("{:.2}", status["speed"].as_f64().unwrap_or(1.0));
     if speed != "1.00" {
         line.push_str(&format!("  speed {speed}"));
+
+        if status["keep_pitch"].as_bool().unwrap_or(false) {
+            line.push_str("  pitch kept");
+        }
     }
     line
 }
@@ -1522,9 +1526,16 @@ mod tests {
         assert_eq!(clock_line(&status), normal);
 
         status["speed"] = json!(1.0);
+        status["keep_pitch"] = json!(true);
         assert_eq!(clock_line(&status), normal);
 
         status["speed"] = json!(1.25);
+        assert_eq!(
+            clock_line(&status),
+            format!("{normal}  speed 1.25  pitch kept")
+        );
+
+        status["keep_pitch"] = json!(false);
         assert_eq!(clock_line(&status), format!("{normal}  speed 1.25"));
     }
 

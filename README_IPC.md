@@ -44,7 +44,7 @@ did without a second round trip.
 
 | Method                                                     | Params                                        | Answers                                                                |
 | ---------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
-| `transport.status`                                         |                                               | playing, position, duration, volume, mute, speed, A-B section, queue revision, and the current track as a [track row](#track-rows) |
+| `transport.status`                                         |                                               | playing, position, duration, volume, mute, speed, Keep Pitch, A-B section, queue revision, and the current track as a [track row](#track-rows) |
 | `transport.toggle` `.play` `.pause` `.next` `.prev` `.stop` |                                               | status                                                                 |
 | `transport.seek`                                           | `{"to": secs}` or `{"by": secs}`              | status                                                                 |
 | `transport.set_volume`                                     | `{"volume": 0..1}`, 0..2 with Volume Boost    | status                                                                 |
@@ -117,7 +117,10 @@ the playing track, `now` splices and plays.
 
 `transport.set_volume` and `transport.set_speed` bring a number outside their range to
 the nearer end. Status carries the speed as `speed`, 1 being normal. A station plays at
-1 whatever `speed` says. A change to either shows up as an `event.playback` frame.
+1 whatever `speed` says. `keep_pitch` is true when another speed leaves the pitch as
+recorded, and false when the pitch follows the speed. `settings.set` switches it, under
+the key `speed_keep_pitch`. A change to any of them shows up as an `event.playback`
+frame.
 
 `transport.ab` drives the A-B repeat the transport button runs. `mark` steps the
 same three-press cycle: the first marks A at the current position, the second marks

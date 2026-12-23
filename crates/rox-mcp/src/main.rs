@@ -132,6 +132,8 @@ fn base_tools() -> Value {
                             over its tags), where its clock sits, and whether audio is \
                             moving. speed is how fast the queue plays, 1 being \
                             normal. A station plays at 1 whatever speed says. \
+                            keep_pitch is true when another speed leaves the \
+                            pitch as recorded, and false when the pitch follows. \
                             On a radio station \
                             live is true and there is no position to speak of: the clock \
                             counts the listen, and shift says where the playhead sits \
@@ -957,6 +959,9 @@ mod tests {
         let actions = properties["action"]["enum"].as_array().unwrap();
         assert!(actions.contains(&json!("set_speed")));
         assert_eq!(properties["speed"]["type"], "number");
+
+        let now_playing = tool("now_playing")["description"].as_str().unwrap();
+        assert!(now_playing.contains("keep_pitch"));
 
         for name in ["transport", "now_playing"] {
             assert!(

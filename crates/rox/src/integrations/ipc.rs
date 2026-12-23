@@ -61,6 +61,7 @@ struct Snapshot {
     volume: f32,
     muted: bool,
     speed: f32,
+    keep_pitch: bool,
     queue_rev: Option<u64>,
     track: Option<TrackKey>,
     ab: AbState,
@@ -75,6 +76,7 @@ impl Snapshot {
             volume: player.volume(),
             muted: player.muted(),
             speed: player.speed(),
+            keep_pitch: player.keep_pitch(),
             queue_rev: player.queue_rev(),
             track: player.now_playing().map(|now| now.key),
             ab: player.ab_state(),
@@ -94,6 +96,7 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
         if (now.playing, now.active, now.muted) != (seen.playing, seen.active, seen.muted)
             || now.volume != seen.volume
             || now.speed != seen.speed
+            || now.keep_pitch != seen.keep_pitch
             || now.ab != seen.ab
         {
             events.emit("event.playback", status(&state, cx));
@@ -940,6 +943,7 @@ fn status(state: &AppState, cx: &App) -> Value {
         "volume": player.volume(),
         "muted": player.muted(),
         "speed": player.speed(),
+        "keep_pitch": player.keep_pitch(),
         "stop_after": player.stop_after(),
         "queue_rev": player.queue_rev(),
         "ab": ab_json(player.ab_state()),

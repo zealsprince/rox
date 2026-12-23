@@ -131,7 +131,7 @@ the next line answers its last call:
   event.track      The track's full tags when playback turns over; null
                    when it stops.
   event.playback   The player status when play state, volume, mute,
-                   speed, or the A-B section changes.
+                   speed, Keep Pitch, or the A-B section changes.
   event.queue      {"queue_rev": n} when the queue changes; fetch
                    queue.list for the contents.
 
@@ -143,13 +143,15 @@ Methods. Transport verbs return the full player status, so a caller sees
 what its command did without a second round trip:
 
   transport.status       Playing, position, duration, volume, mute,
-                         speed, A-B section, queue revision, current
-                         track.
+                         speed, Keep Pitch, A-B section, queue
+                         revision, current track.
   transport.toggle       Also .play .pause .next .prev .stop; all return
                          status.
   transport.seek         {"to": secs} or {"by": secs}
   transport.set_volume   {"volume": 0..2}
-  transport.set_speed    {"speed": 0.5..2}; 1 is normal speed.
+  transport.set_speed    {"speed": 0.5..2}; 1 is normal speed. The
+                         setting speed_keep_pitch, through settings.set,
+                         says whether the pitch stays as recorded.
   transport.ab           {"action": "mark"/"clear"} steps or clears the
                          A-B repeat; {"a": secs, "b": secs} sets a
                          section outright.

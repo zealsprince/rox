@@ -2185,7 +2185,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Search Last.fm for cover art
 settings-providers-lrclib = LRCLIB
     .description = Fetch missing lyrics from lrclib.net, synced sheets when it has them
-settings-providers-lyrics-intro = Online lookups run only when a panel action asks for one; playback and browsing never touch the network
+settings-providers-lyrics-intro = Lyrics are looked up online only when you ask for them, unless Look Up When a Track Starts is on
+settings-providers-lyrics-on-start = Look Up When a Track Starts
+    .description = With this on, rox goes online during playback: each time a track without lyrics starts, it looks them up and saves a match it's sure of, even with no Lyrics panel open. Off, playing music never looks up lyrics
 settings-providers-musicbrainz = MusicBrainz
     .description = Look up tags on musicbrainz.org; the metadata panel's search shows matches to confirm field by field before writing
 settings-providers-save-lyrics = Save Fetched Lyrics
@@ -4189,8 +4191,6 @@ cover-preset-preview = Preview
 
 lyrics-always-centered = Always Centered
     .description = Pad the ends so the first and last lines can center too
-lyrics-auto-search = Auto Search
-    .description = Search online on a track with no words and save a confident match, no picker
 lyrics-bold = Bold
 lyrics-build-word-by-word = Follow Words as Sung
     .description = Run a read head through the active line, off the sheet's own word timings when it has them
@@ -4296,6 +4296,10 @@ lyrics-matcher-synced-tag = { $provider }  synced
 lyrics-matcher-window-title = rox - Find Lyrics
 lyrics-no-lyrics-notice = No lyrics
 lyrics-no-lyrics-track = No Lyrics for This Track
+lyrics-pick-match = { $count ->
+    [one] See { $count } Match
+   *[other] Pick From { $count } Matches
+}
 lyrics-read-head-style = Read Head
     .description = How the active line shows the head: a karaoke fill sweeping across it, or each word building in as its turn comes
 lyrics-rest-in-gaps = Rest in Gaps
@@ -4319,6 +4323,7 @@ lyrics-title-unsynced = Title on Unsynced
 lyrics-translation = Translation
 lyrics-translations = Translations
     .description = Show a sheet's translation in a smaller line under each lyric; the menu picks the language when there are several
+lyrics-unsure-notice = No match was sure enough to save
 lyrics-unsung-dim = Unsung Dim
     .description = How far the fill dims the part of the active line that hasn't been sung yet
 lyrics-voice-colours = Colour Voices

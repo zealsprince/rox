@@ -2167,7 +2167,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Chercher des pochettes sur Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Récupérer les paroles manquantes sur lrclib.net, synchronisées quand elles existent
-settings-providers-lyrics-intro = Les recherches en ligne ne partent que lorsqu'une action de panneau en demande une ; la lecture et la navigation ne touchent jamais au réseau
+settings-providers-lyrics-intro = Les paroles ne sont cherchées en ligne que lorsque tu les demandes, sauf si « Chercher au début d'une piste » est activé
+settings-providers-lyrics-on-start = Chercher au début d'une piste
+    .description = Activé, rox va en ligne pendant la lecture : chaque fois qu'une piste sans paroles commence, il les cherche et enregistre une correspondance sûre, même sans panneau Paroles ouvert. Désactivé, la lecture ne cherche jamais de paroles
 settings-providers-musicbrainz = MusicBrainz
     .description = Chercher les tags sur musicbrainz.org ; la recherche du panneau métadonnées montre les résultats à confirmer champ par champ avant écriture
 settings-providers-save-lyrics = Enregistrer les paroles récupérées
@@ -4209,8 +4211,6 @@ cover-preset-preview = Aperçu
 ## Lyrics
 lyrics-always-centered = Toujours centré
     .description = Compléter les extrémités pour que la première et la dernière ligne se centrent aussi
-lyrics-auto-search = Recherche auto
-    .description = Chercher en ligne sur une piste sans paroles et enregistrer une correspondance sûre, sans sélecteur
 lyrics-bold = Gras
 lyrics-build-word-by-word = Suivre les mots chantés
     .description = Faire courir une tête de lecture dans la ligne active, sur les temps de mots de la feuille quand elle en a
@@ -4316,6 +4316,10 @@ lyrics-matcher-synced-tag = { $provider }  synchronisé
 lyrics-matcher-window-title = rox - Trouver des paroles
 lyrics-no-lyrics-notice = Pas de paroles
 lyrics-no-lyrics-track = Pas de paroles pour cette piste
+lyrics-pick-match = { $count ->
+    [one] Voir { $count } correspondance
+   *[other] Choisir parmi { $count } correspondances
+}
 lyrics-read-head-style = Tête de lecture
     .description = Comment la ligne active montre la tête : un remplissage karaoké qui la balaie, ou chaque mot qui se construit à son tour
 lyrics-rest-in-gaps = Pause dans les blancs
@@ -4339,6 +4343,7 @@ lyrics-title-unsynced = Titre sur feuille non synchronisée
 lyrics-translation = Traduction
 lyrics-translations = Traductions
     .description = Afficher la traduction d'une feuille en ligne plus petite sous chaque parole ; le menu choisit la langue quand il y en a plusieurs
+lyrics-unsure-notice = Aucune correspondance n'était assez sûre pour être enregistrée
 lyrics-unsung-dim = Atténuation du non chanté
     .description = À quel point le remplissage assombrit la part de la ligne active qui n'est pas encore chantée
 lyrics-voice-colours = Colorer les voix

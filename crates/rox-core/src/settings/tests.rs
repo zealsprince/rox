@@ -2697,6 +2697,23 @@ fn the_acoustid_provider_fields_round_trip_and_default() {
 }
 
 #[test]
+fn a_lookup_at_a_tracks_start_is_off_until_turned_on() {
+    assert!(!Providers::default().lyrics_on_start);
+    assert!(!AccountsState::lookups_off().providers.lyrics_on_start);
+
+    let old: Providers = serde_json::from_value(serde_json::json!({ "lrclib": true })).unwrap();
+    assert!(!old.lyrics_on_start);
+
+    let on = Providers {
+        lyrics_on_start: true,
+        ..Providers::default()
+    };
+    let text = serde_json::to_string(&on).unwrap();
+    let read: Providers = serde_json::from_str(&text).unwrap();
+    assert!(read.lyrics_on_start);
+}
+
+#[test]
 fn the_discord_card_lines_round_trip_and_default() {
     let discord = DiscordSettings {
         enabled: true,

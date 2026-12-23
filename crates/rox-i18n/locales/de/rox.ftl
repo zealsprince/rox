@@ -2126,7 +2126,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Last.fm nach Covern durchsuchen
 settings-providers-lrclib = LRCLIB
     .description = Fehlende Songtexte von lrclib.net holen, synchronisiert wenn vorhanden
-settings-providers-lyrics-intro = Online-Abfragen laufen nur, wenn eine Panel-Aktion danach fragt; Wiedergabe und Stöbern rühren das Netz nie an
+settings-providers-lyrics-intro = Songtexte werden nur online gesucht, wenn du danach fragst, außer „Beim Titelstart suchen“ ist an
+settings-providers-lyrics-on-start = Beim Titelstart suchen
+    .description = Ist das an, geht rox während der Wiedergabe online: Beginnt ein Titel ohne Songtext, sucht rox danach und speichert einen sicheren Treffer, auch wenn kein Songtext-Panel offen ist. Ist es aus, löst die Wiedergabe nie eine Songtextsuche aus
 settings-providers-musicbrainz = MusicBrainz
     .description = Tags auf musicbrainz.org nachschlagen; die Suche im Metadaten-Panel zeigt Treffer, die Feld für Feld bestätigt werden, bevor geschrieben wird
 settings-providers-save-lyrics = Geholte Songtexte speichern
@@ -4129,8 +4131,6 @@ cover-preset-preview = Vorschau
 ## Lyrics
 lyrics-always-centered = Immer zentriert
     .description = Die Enden auffüllen, damit auch erste und letzte Zeile mittig stehen können
-lyrics-auto-search = Automatisch suchen
-    .description = Bei einem Titel ohne Text online suchen und einen sicheren Treffer speichern, ohne Auswahl
 lyrics-bold = Fett
 lyrics-build-word-by-word = Den Wörtern beim Singen folgen
     .description = Einen Lesekopf durch die aktive Zeile laufen lassen, nach den Wortzeiten des Blatts, wenn es welche hat
@@ -4236,6 +4236,10 @@ lyrics-matcher-synced-tag = { $provider }  synchron
 lyrics-matcher-window-title = rox - Songtext finden
 lyrics-no-lyrics-notice = Kein Songtext
 lyrics-no-lyrics-track = Kein Songtext für diesen Titel
+lyrics-pick-match = { $count ->
+    [one] { $count } Treffer ansehen
+   *[other] Aus { $count } Treffern wählen
+}
 lyrics-read-head-style = Lesekopf
     .description = Wie die aktive Zeile den Kopf zeigt: als Karaoke-Füllung, die darüberzieht, oder Wort für Wort aufgebaut
 lyrics-rest-in-gaps = Pause in Lücken
@@ -4259,6 +4263,7 @@ lyrics-title-unsynced = Titel über unsynchronem Blatt
 lyrics-translation = Übersetzung
 lyrics-translations = Übersetzungen
     .description = Die Übersetzung eines Blatts als kleinere Zeile unter jeder Textzeile zeigen; das Menü wählt die Sprache, wenn es mehrere gibt
+lyrics-unsure-notice = Kein Treffer war sicher genug zum Speichern
 lyrics-unsung-dim = Ungesungenes abdunkeln
     .description = Wie stark die Füllung den noch nicht gesungenen Teil der aktiven Zeile abdunkelt
 lyrics-voice-colours = Stimmen einfärben

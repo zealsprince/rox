@@ -2082,7 +2082,9 @@ settings-providers-lastfm-art = Last.fm
     .description = カバーアートを Last.fm で検索する
 settings-providers-lrclib = LRCLIB
     .description = 足りない歌詞を lrclib.net から取得する。同期歌詞があればそちらを使う
-settings-providers-lyrics-intro = オンラインの検索はパネルの操作から求められたときだけ走ります。再生と閲覧がネットワークに触れることはありません
+settings-providers-lyrics-intro = 歌詞をオンラインで検索するのは、求められたときだけです。「曲の開始時に検索」がオンのときは例外です
+settings-providers-lyrics-on-start = 曲の開始時に検索
+    .description = オンにすると、rox は再生中にオンラインに接続します。歌詞のない曲が始まるたびに検索し、確度の高い候補を保存します。歌詞パネルを開いていなくても動きます。オフのときは、再生が歌詞を検索することはありません
 settings-providers-musicbrainz = MusicBrainz
     .description = タグを musicbrainz.org で調べる。メタデータパネルの検索では、書き込む前に項目ごとに候補を確認できる
 settings-providers-save-lyrics = 取得した歌詞の保存先
@@ -3995,8 +3997,6 @@ cover-preset-preview = プレビュー
 ## Lyrics
 lyrics-always-centered = 常に中央に
     .description = 前後に余白を足し、最初と最後の行も中央に来られるようにする
-lyrics-auto-search = 自動検索
-    .description = 歌詞の無い曲でオンラインを検索し、確度の高い候補があれば選択画面を出さずに保存する
 lyrics-bold = 太字
 lyrics-build-word-by-word = 歌詞を歌に合わせて追う
     .description = 現在行に読み頭を走らせる。詞ごとの時刻を持つ歌詞ならそれに従う
@@ -4101,6 +4101,9 @@ lyrics-matcher-synced-tag = { $provider }  同期あり
 lyrics-matcher-window-title = rox - 歌詞を探す
 lyrics-no-lyrics-notice = 歌詞なし
 lyrics-no-lyrics-track = この曲には歌詞がありません
+lyrics-pick-match = { $count ->
+   *[other] { $count } 件の候補から選ぶ
+}
 lyrics-read-head-style = 読み頭
     .description = 現在行の読み頭の見せ方。行を横切るカラオケの塗りつぶしか、順番に組み上がる単語か
 lyrics-rest-in-gaps = 間奏で休符
@@ -4124,6 +4127,7 @@ lyrics-title-unsynced = 非同期時のタイトル
 lyrics-translation = 翻訳
 lyrics-translations = 翻訳
     .description = 歌詞の翻訳を各行の下に小さく表示する。複数ある場合はメニューで言語を選ぶ
+lyrics-unsure-notice = 保存できるほど確かな候補がありません
 lyrics-unsung-dim = 未歌部分の暗さ
     .description = 塗りつぶしが、現在行のまだ歌われていない部分をどれくらい暗くするか
 lyrics-voice-colours = パートの色分け

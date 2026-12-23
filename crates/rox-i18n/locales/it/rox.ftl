@@ -2139,7 +2139,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Cerca copertine su Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Recupera i testi mancanti da lrclib.net, sincronizzati quando ci sono
-settings-providers-lyrics-intro = Le ricerche online partono solo quando un'azione di un pannello ne chiede una; riproduzione e navigazione non toccano mai la rete
+settings-providers-lyrics-intro = I testi vengono cercati online solo quando li chiedi, a meno che «Cerca all'inizio di una traccia» sia attivo
+settings-providers-lyrics-on-start = Cerca all'inizio di una traccia
+    .description = Se attivo, rox va online durante la riproduzione: ogni volta che inizia una traccia senza testo, lo cerca e salva una corrispondenza sicura, anche senza un pannello Testo aperto. Se disattivato, la riproduzione non cerca mai testi
 settings-providers-musicbrainz = MusicBrainz
     .description = Cerca i tag su musicbrainz.org; la ricerca del pannello metadati mostra i risultati da confermare campo per campo prima di scrivere
 settings-providers-save-lyrics = Salva i testi recuperati
@@ -4185,8 +4187,6 @@ cover-preset-preview = Anteprima
 ## Lyrics
 lyrics-always-centered = Sempre al centro
     .description = Riempie le estremità così anche la prima e l'ultima riga possono stare al centro
-lyrics-auto-search = Ricerca automatica
-    .description = Cerca online su una traccia senza testo e salva una corrispondenza sicura, senza selettore
 lyrics-bold = Grassetto
 lyrics-build-word-by-word = Segui le parole cantate
     .description = Fa correre una testina di lettura lungo la riga attiva, sui tempi di parola del foglio quando li ha
@@ -4292,6 +4292,10 @@ lyrics-matcher-synced-tag = { $provider }  sincronizzato
 lyrics-matcher-window-title = rox - Trova testo
 lyrics-no-lyrics-notice = Nessun testo
 lyrics-no-lyrics-track = Nessun testo per questa traccia
+lyrics-pick-match = { $count ->
+    [one] Vedi { $count } corrispondenza
+   *[other] Scegli tra { $count } corrispondenze
+}
 lyrics-read-head-style = Testina di lettura
     .description = Come la riga attiva mostra la testina: un riempimento karaoke che la attraversa, o ogni parola che si costruisce a turno
 lyrics-rest-in-gaps = Pausa negli stacchi
@@ -4315,6 +4319,7 @@ lyrics-title-unsynced = Titolo sui non sincronizzati
 lyrics-translation = Traduzione
 lyrics-translations = Traduzioni
     .description = Mostra la traduzione del testo in una riga più piccola sotto ogni verso; il menu sceglie la lingua quando ce ne sono diverse
+lyrics-unsure-notice = Nessuna corrispondenza era abbastanza sicura da salvarla
 lyrics-unsung-dim = Attenuazione del non cantato
     .description = Quanto il riempimento smorza la parte della riga attiva non ancora cantata
 lyrics-voice-colours = Colora le voci

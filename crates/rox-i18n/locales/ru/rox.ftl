@@ -2171,7 +2171,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Искать обложки на Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Получать недостающие тексты с lrclib.net, с синхронизацией, когда она там есть
-settings-providers-lyrics-intro = Онлайн-запросы уходят только тогда, когда их просит действие в панели; воспроизведение и просмотр никогда не трогают сеть
+settings-providers-lyrics-intro = Тексты ищутся в сети только по вашей просьбе, если не включено «Искать при начале трека»
+settings-providers-lyrics-on-start = Искать при начале трека
+    .description = Если включено, rox выходит в сеть во время воспроизведения: когда начинается трек без текста, он ищет текст и сохраняет уверенное совпадение, даже если панель текста не открыта. Если выключено, воспроизведение никогда не ищет тексты
 settings-providers-musicbrainz = MusicBrainz
     .description = Искать теги на musicbrainz.org; поиск в панели метаданных показывает найденное, чтобы подтвердить поле за полем перед записью
 settings-providers-save-lyrics = Куда сохранять найденные тексты
@@ -4203,8 +4205,6 @@ cover-preset-preview = Предпросмотр
 ## Lyrics
 lyrics-always-centered = Всегда по центру
     .description = Добить концы пустотой, чтобы первая и последняя строки тоже вставали по центру
-lyrics-auto-search = Автопоиск
-    .description = Искать в сети для трека без слов и сохранять уверенное совпадение, без выбора вручную
 lyrics-bold = Жирный
 lyrics-build-word-by-word = Следовать за словами
     .description = Вести указатель чтения по активной строке, по собственным таймингам слов, если они есть в листе
@@ -4312,6 +4312,12 @@ lyrics-matcher-synced-tag = { $provider }  синхронизировано
 lyrics-matcher-window-title = rox - Поиск текстов
 lyrics-no-lyrics-notice = Нет текста
 lyrics-no-lyrics-track = Для этого трека нет текста
+lyrics-pick-match = { $count ->
+    [one] Выбрать из { $count } совпадения
+    [few] Выбрать из { $count } совпадений
+    [many] Выбрать из { $count } совпадений
+   *[other] Выбрать из { $count } совпадения
+}
 lyrics-read-head-style = Указатель чтения
     .description = Как активная строка показывает указатель: караоке-заливкой по всей строке или словами, собирающимися по очереди
 lyrics-rest-in-gaps = Отдых в паузах
@@ -4335,6 +4341,7 @@ lyrics-title-unsynced = Название над несинхронизирова
 lyrics-translation = Перевод
 lyrics-translations = Переводы
     .description = Показывать перевод мелкой строкой под каждой строкой текста; если языков несколько, язык выбирается в меню
+lyrics-unsure-notice = Ни одно совпадение не было достаточно уверенным, чтобы его сохранить
 lyrics-unsung-dim = Затемнение неспетого
     .description = Насколько заливка гасит ещё не спетую часть активной строки
 lyrics-voice-colours = Цвета голосов

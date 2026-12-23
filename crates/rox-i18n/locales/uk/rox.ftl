@@ -2176,7 +2176,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Шукати обкладинки на Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Тягнути тексти пісень, яких бракує, з lrclib.net, синхронізовані аркуші там, де вони є
-settings-providers-lyrics-intro = Онлайн-пошук іде лише тоді, коли його просить дія в панелі; відтворення й перегляд ніколи не чіпають мережу
+settings-providers-lyrics-intro = Тексти шукаються онлайн лише на ваше прохання, якщо не ввімкнено «Шукати на початку треку»
+settings-providers-lyrics-on-start = Шукати на початку треку
+    .description = Якщо ввімкнено, rox виходить у мережу під час відтворення: коли починається трек без тексту, він шукає текст і зберігає впевнений збіг, навіть якщо панель тексту не відкрито. Якщо вимкнено, відтворення ніколи не шукає тексти
 settings-providers-musicbrainz = MusicBrainz
     .description = Шукати теги на musicbrainz.org; пошук у панелі метаданих показує збіги, які можна підтвердити поле за полем перед записом
 settings-providers-save-lyrics = Зберігати завантажені тексти
@@ -4213,8 +4215,6 @@ cover-preset-preview = Попередній перегляд
 ## Lyrics
 lyrics-always-centered = Завжди по центру
     .description = Додати відступи з країв, щоб перший і останній рядки теж могли стати по центру
-lyrics-auto-search = Автопошук
-    .description = Шукати онлайн для треку без слів і зберігати впевнений збіг, без вибору
 lyrics-bold = Жирний
 lyrics-build-word-by-word = Стежити за словами
     .description = Вести позначку читання по активному рядку, за власними таймінгами слів, якщо вони є в аркуші
@@ -4322,6 +4322,12 @@ lyrics-matcher-synced-tag = { $provider }  синхронізовано
 lyrics-matcher-window-title = rox - Пошук тексту
 lyrics-no-lyrics-notice = Немає тексту
 lyrics-no-lyrics-track = Для цього треку немає тексту
+lyrics-pick-match = { $count ->
+    [one] Вибрати з { $count } збігу
+    [few] Вибрати з { $count } збігів
+    [many] Вибрати з { $count } збігів
+   *[other] Вибрати з { $count } збігу
+}
 lyrics-read-head-style = Позначка читання
     .description = Як активний рядок показує позначку: караоке-заливкою по всьому рядку чи словами, що збираються по черзі
 lyrics-rest-in-gaps = Перепочинок у паузах
@@ -4345,6 +4351,7 @@ lyrics-title-unsynced = Назва над несинхронізованим
 lyrics-translation = Переклад
 lyrics-translations = Переклади
     .description = Показувати переклад дрібнішим рядком під кожним рядком тексту; якщо мов кілька, мову обирають у меню
+lyrics-unsure-notice = Жоден збіг не був достатньо впевненим, щоб його зберегти
 lyrics-unsung-dim = Затемнення неспіваного
     .description = Наскільки заливка гасить ще не співану частину активного рядка
 lyrics-voice-colours = Кольори голосів

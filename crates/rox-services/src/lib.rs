@@ -15,6 +15,7 @@ pub mod listen_export;
 mod listen_page;
 pub mod listenbrainz;
 pub mod lyrics;
+pub mod lyrics_lookup;
 pub mod names;
 pub mod openers;
 pub mod peaks;

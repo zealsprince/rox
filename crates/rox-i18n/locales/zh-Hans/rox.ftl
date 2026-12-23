@@ -2082,7 +2082,9 @@ settings-providers-lastfm-art = Last.fm
     .description = 在 Last.fm 搜封面
 settings-providers-lrclib = LRCLIB
     .description = 从 lrclib.net 抓缺失的歌词，有同步版就拿同步版
-settings-providers-lyrics-intro = 只有面板动作要求时才会联网查询；播放和浏览从不碰网络
+settings-providers-lyrics-intro = 只有你要求时才会联网查找歌词，除非开启了“曲目开始时查找”
+settings-providers-lyrics-on-start = 曲目开始时查找
+    .description = 开启后，rox 会在播放时联网：每当没有歌词的曲目开始，就去查找歌词，并保存把握大的匹配，不打开歌词面板也一样。关闭时，播放音乐从不查找歌词
 settings-providers-musicbrainz = MusicBrainz
     .description = 在 musicbrainz.org 上查标签；元数据面板的搜索会列出候选，写入前逐个字段确认
 settings-providers-save-lyrics = 保存抓取的歌词
@@ -3994,8 +3996,6 @@ cover-preset-preview = 预览
 ## Lyrics
 lyrics-always-centered = 始终居中
     .description = 两端补空，第一行和最后一行也能居中
-lyrics-auto-search = 自动搜索
-    .description = 曲目没有歌词时在线搜索，把握大的直接保存，不弹选择器
 lyrics-bold = 粗体
 lyrics-build-word-by-word = 跟着唱到的词走
     .description = 让读头在当前行上走；歌词自带逐词时间时就按它走
@@ -4100,6 +4100,9 @@ lyrics-matcher-synced-tag = { $provider }  已同步
 lyrics-matcher-window-title = rox - 查找歌词
 lyrics-no-lyrics-notice = 没有歌词
 lyrics-no-lyrics-track = 这首曲目没有歌词
+lyrics-pick-match = { $count ->
+   *[other] 从 { $count } 个匹配中选择
+}
 lyrics-read-head-style = 读头
     .description = 当前行怎么展现读头：横扫过去的卡拉 OK 填充，还是轮到哪个词哪个词累加
 lyrics-rest-in-gaps = 间奏休止
@@ -4123,6 +4126,7 @@ lyrics-title-unsynced = 非同步时显示标题
 lyrics-translation = 翻译
 lyrics-translations = 翻译
     .description = 在每行歌词下方用较小的一行显示翻译；有多种语言时在菜单里选择
+lyrics-unsure-notice = 没有把握足够大、可以直接保存的匹配
 lyrics-unsung-dim = 未唱部分变暗
     .description = 填充把当前行还没唱到的部分压暗多少
 lyrics-voice-colours = 声部着色

@@ -55,6 +55,17 @@ pub fn set_lyrics_online(on: bool) {
     LYRICS_ONLINE.store(on, Ordering::Relaxed);
 }
 
+/// Whether a track starting looks its lyrics up. Off, playback never asks for them.
+static LYRICS_ON_START: AtomicBool = AtomicBool::new(false);
+
+pub fn lyrics_on_start() -> bool {
+    LYRICS_ON_START.load(Ordering::Relaxed)
+}
+
+pub fn set_lyrics_on_start(on: bool) {
+    LYRICS_ON_START.store(on, Ordering::Relaxed);
+}
+
 static METADATA_ONLINE: AtomicBool = AtomicBool::new(true);
 
 pub fn metadata_online() -> bool {

@@ -104,6 +104,7 @@ use rox_services::history::{History, HistoryEvent};
 use rox_services::lastfm::Scrobbler;
 use rox_services::librefm::LibreFm;
 use rox_services::listenbrainz::ListenBrainz;
+use rox_services::lyrics_lookup::{LyricsLookup, LyricsSaved};
 use rox_services::player::{AbState, Player};
 use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
@@ -718,6 +719,12 @@ impl Workspace {
                 native_menu::rebuild(cx);
                 crate::canvas::target::renderers_moved(cx);
             });
+            let lyrics_lookup = cx.new(|cx| LyricsLookup::new(&player, &library, cx));
+            App::subscribe(cx, &lyrics_lookup, |_, saved: &LyricsSaved, cx| {
+                crate::lyrics::saved(&saved.0, cx);
+            })
+            .detach();
+
             let scrobbler = cx.new(|cx| Scrobbler::new(&player, &library, &radio, cx));
             rox_services::sources::follow_plays(&scrobbler, cx);
             let discord = cx.new(|cx| DiscordPresence::new(&player, &library, cx));
@@ -730,6 +737,7 @@ impl Workspace {
                 portraits: cx.new(|_| Portraits::default()),
                 history: cx.new(|cx| History::new(&scrobbler, cx)),
                 radio,
+                lyrics_lookup,
                 scrobbler,
                 listenbrainz,
                 librefm,

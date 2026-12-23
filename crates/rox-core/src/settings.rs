@@ -1147,6 +1147,7 @@ pub fn artists_dir() -> PathBuf {
 #[serde(default)]
 pub struct Providers {
     pub lrclib: bool,
+    pub lyrics_on_start: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub lyrics_save: LyricsSave,
     pub musicbrainz: bool,
@@ -1162,6 +1163,7 @@ impl Providers {
     fn off() -> Providers {
         Providers {
             lrclib: false,
+            lyrics_on_start: false,
             musicbrainz: false,
             itunes: false,
             deezer: false,
@@ -1177,6 +1179,7 @@ impl Default for Providers {
     fn default() -> Self {
         Providers {
             lrclib: true,
+            lyrics_on_start: false,
             lyrics_save: LyricsSave::default(),
             musicbrainz: true,
             itunes: true,

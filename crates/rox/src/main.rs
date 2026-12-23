@@ -583,6 +583,7 @@ fn main() {
             integrations::notifications::sync(cx);
         }
         providers::set_lyrics_online(settings.accounts.providers.lrclib);
+        providers::set_lyrics_on_start(settings.accounts.providers.lyrics_on_start);
         providers::set_metadata_online(settings.accounts.providers.musicbrainz);
         providers::set_acoustid_online(settings.accounts.providers.acoustid);
         providers::set_itunes_online(settings.accounts.providers.itunes);

@@ -2132,7 +2132,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Buscar capas no Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Buscar letras que faltam no lrclib.net, sincronizadas quando existirem
-settings-providers-lyrics-intro = As consultas online só rodam quando uma ação de painel pede uma; a reprodução e a navegação nunca encostam na rede
+settings-providers-lyrics-intro = As letras só são buscadas online quando você pede, a menos que "Buscar quando uma faixa começa" esteja ligado
+settings-providers-lyrics-on-start = Buscar quando uma faixa começa
+    .description = Ligado, o rox acessa a internet durante a reprodução: sempre que uma faixa sem letra começa, ele busca a letra e salva uma correspondência segura, mesmo sem um painel de letras aberto. Desligado, tocar música nunca busca letras
 settings-providers-musicbrainz = MusicBrainz
     .description = Consultar tags no musicbrainz.org; a busca do painel de metadados mostra os resultados para confirmar campo por campo antes de escrever
 settings-providers-save-lyrics = Salvar letras buscadas
@@ -4147,8 +4149,6 @@ cover-preset-preview = Prévia
 ## Lyrics
 lyrics-always-centered = Sempre centralizado
     .description = Acolchoar as pontas para que a primeira e a última linha também possam ficar no centro
-lyrics-auto-search = Busca automática
-    .description = Buscar online numa faixa sem letra e salvar uma correspondência confiável, sem escolha manual
 lyrics-bold = Negrito
 lyrics-build-word-by-word = Seguir as palavras cantadas
     .description = Correr um cursor de leitura pela linha ativa, pelos tempos de palavra da folha quando ela tem
@@ -4254,6 +4254,10 @@ lyrics-matcher-synced-tag = { $provider }  sincronizada
 lyrics-matcher-window-title = rox - Encontrar letra
 lyrics-no-lyrics-notice = Sem letra
 lyrics-no-lyrics-track = Sem letra para esta faixa
+lyrics-pick-match = { $count ->
+    [one] Ver { $count } correspondência
+   *[other] Escolher entre { $count } correspondências
+}
 lyrics-read-head-style = Cursor de leitura
     .description = Como a linha ativa mostra o cursor: um preenchimento de karaokê varrendo a linha, ou cada palavra se montando na sua vez
 lyrics-rest-in-gaps = Pausa nos intervalos
@@ -4277,6 +4281,7 @@ lyrics-title-unsynced = Título na não sincronizada
 lyrics-translation = Tradução
 lyrics-translations = Traduções
     .description = Mostrar a tradução da letra numa linha menor sob cada verso; o menu escolhe o idioma quando há mais de um
+lyrics-unsure-notice = Nenhuma correspondência era segura o bastante para salvar
 lyrics-unsung-dim = Escurecer o não cantado
     .description = O quanto o preenchimento escurece a parte da linha ativa que ainda não foi cantada
 lyrics-voice-colours = Colorir as vozes

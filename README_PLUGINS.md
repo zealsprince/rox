@@ -1431,9 +1431,10 @@ to the clipboard, and rox itself never fetches it.
 ### source.lyrics
 
 Sent only to a plugin whose manifest says `"lyrics": true`, and only once the user
-switches Lyrics on for it on the Plugins page. That switch starts off. With it on, the
-Lyrics panel asks the plugin for its own tracks' sheets before it asks the lyrics
-providers, and saves the answer like a match the user picked:
+switches Lyrics on for it on the Plugins page. That switch starts off. With it on, rox
+asks the plugin for its own tracks' sheets before it asks the lyrics providers. It asks
+when the user opens Find Lyrics Online, and when a track with no lyrics starts if Look Up
+When a Track Starts is on under Providers. The second saves the answer by itself:
 
 ```
 → {"jsonrpc":"2.0","id":14,"method":"source.lyrics","params":{"key":"chord:A minor"}}
@@ -1446,8 +1447,8 @@ with one parser. Answer null for a track with no sheet, and rox goes on to the
 providers when online lookups are on; a call that fails does the same. A blank `text` is
 refused, since null says none. The text can run to 256 KiB, past the usual string cap.
 
-The answer is for this very track, so rox saves it with full confidence, without the bar
-a provider's match has to clear. The No Lyrics mark on a track stops both the plugin and
+The answer is for this very track, so a lookup at a track's start saves it with full
+confidence, without the bar a provider's match has to clear. The No Lyrics mark on a track stops both the plugin and
 the providers. The match window lists the plugin's sheet first, under the plugin's
 label, then the providers'. Its artist and title boxes search the providers again as
 they're edited, while the plugin's sheet is asked for once and leads every search. Find
@@ -1478,9 +1479,10 @@ them word by word. Answer null or an empty list when you have nothing.
 by it. It compares every candidate's tags with the track's itself, yours and the
 built-in providers' alike, and blends your confidence in at 40 percent of the score. A
 match the service spelled differently gets a lift, and a poor match you're sure of still
-lands under the bar the Lyrics panel's automatic save has to clear: a comparison of 0.6
-with your 1.0 scores 0.76, under the 0.9 that save needs. Leave it out and rox ranks the
-candidate by its own comparison alone.
+lands under the bar Look Up When a Track Starts has for saving a match by itself: a
+comparison of 0.6 with your 1.0 scores 0.76, under the 0.9 that save needs. When nothing
+clears it, the Lyrics panel says how many matches there were and opens the match window on
+them. Leave `confidence` out and rox ranks the candidate by its own comparison alone.
 
 Your candidates show in the lyrics match window under your plugin's name, ranked among
 the built-ins'. rox asks you even with online lyrics lookups off on the Providers page,

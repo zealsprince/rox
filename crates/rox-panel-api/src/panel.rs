@@ -33,6 +33,7 @@ use rox_services::history::History;
 use rox_services::lastfm::Scrobbler;
 use rox_services::librefm::LibreFm;
 use rox_services::listenbrainz::ListenBrainz;
+use rox_services::lyrics_lookup::LyricsLookup;
 use rox_services::player::{AbState, FadeView, Player, fmt_time};
 use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
@@ -78,6 +79,7 @@ pub struct AppState {
     pub portraits: Entity<Portraits>,
     /// One per player: a second copy would fire the scrobble and the cover lookup twice per song.
     pub radio: Entity<Radio>,
+    pub lyrics_lookup: Entity<LyricsLookup>,
     pub scrobbler: Entity<Scrobbler>,
     pub listenbrainz: Entity<ListenBrainz>,
     pub librefm: Entity<LibreFm>,

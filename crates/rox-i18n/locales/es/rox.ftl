@@ -2155,7 +2155,9 @@ settings-providers-lastfm-art = Last.fm
     .description = Busca carátulas en Last.fm
 settings-providers-lrclib = LRCLIB
     .description = Trae las letras que faltan de lrclib.net, sincronizadas cuando las tiene
-settings-providers-lyrics-intro = Las consultas en línea solo se lanzan cuando una acción de panel lo pide; la reproducción y la navegación nunca tocan la red
+settings-providers-lyrics-intro = Las letras solo se buscan en línea cuando las pides, salvo que «Buscar al empezar una pista» esté activado
+settings-providers-lyrics-on-start = Buscar al empezar una pista
+    .description = Activado, rox se conecta a internet durante la reproducción: cada vez que empieza una pista sin letra, la busca y guarda una coincidencia segura, aunque no haya ningún panel de letras abierto. Desactivado, reproducir música nunca busca letras
 settings-providers-musicbrainz = MusicBrainz
     .description = Consulta etiquetas en musicbrainz.org; la búsqueda del panel de metadatos muestra las coincidencias para confirmarlas campo por campo antes de escribir
 settings-providers-save-lyrics = Guardar las letras descargadas
@@ -4213,8 +4215,6 @@ cover-preset-preview = Vista previa
 ## Lyrics
 lyrics-always-centered = Siempre centrado
     .description = Rellena los extremos para que la primera y la última línea también puedan centrarse
-lyrics-auto-search = Búsqueda automática
-    .description = Busca en línea en una pista sin letra y guarda una coincidencia segura, sin selector
 lyrics-bold = Negrita
 lyrics-build-word-by-word = Seguir las palabras cantadas
     .description = Recorre la línea activa con un cursor de lectura, según los tiempos de palabra de la hoja cuando los tiene
@@ -4320,6 +4320,10 @@ lyrics-matcher-synced-tag = { $provider }  sincronizada
 lyrics-matcher-window-title = rox - Buscar letras
 lyrics-no-lyrics-notice = Sin letra
 lyrics-no-lyrics-track = Esta pista no tiene letra
+lyrics-pick-match = { $count ->
+    [one] Ver { $count } coincidencia
+   *[other] Elegir entre { $count } coincidencias
+}
 lyrics-read-head-style = Cursor de lectura
     .description = Cómo muestra el cursor la línea activa: un relleno de karaoke que la barre, o cada palabra construyéndose a su turno
 lyrics-rest-in-gaps = Descansar en los huecos
@@ -4343,6 +4347,7 @@ lyrics-title-unsynced = Título en las no sincronizadas
 lyrics-translation = Traducción
 lyrics-translations = Traducciones
     .description = Muestra la traducción de la letra en una línea más pequeña bajo cada verso; el menú elige el idioma cuando hay varios
+lyrics-unsure-notice = Ninguna coincidencia era lo bastante segura para guardarla
 lyrics-unsung-dim = Atenuación de lo no cantado
     .description = Cuánto atena el relleno la parte de la línea activa que todava no se ha cantado
 lyrics-voice-colours = Colorear las voces

@@ -46,6 +46,7 @@ use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
+use crate::player_file::OnFile;
 use crate::queue_context::QueueContext;
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::resume::{self, Resume};
@@ -905,7 +906,7 @@ pub struct Player {
     settings: Settings,
     pump: Option<Task<()>>,
     glide: Option<Glide>,
-    saved_speed: Option<f32>,
+    on_file: OnFile,
     persist_gen: u64,
     meta_conn: Option<rox_library::rusqlite::Connection>,
     restoring: Option<PendingRestore>,
@@ -970,10 +971,10 @@ impl Player {
             open_ids: 0,
             error: None,
             feed: Arc::new(AudioFeed::new()),
+            on_file: OnFile::new(&settings),
             settings,
             pump: None,
             glide: None,
-            saved_speed: None,
             persist_gen: 0,
             meta_conn: None,
             restoring: None,
@@ -3347,9 +3348,9 @@ impl Player {
         self.glide.is_some()
     }
 
-    /// The speed this player last wrote to the settings file.
-    pub fn saved_speed(&self) -> Option<f32> {
-        self.saved_speed
+    /// The settings file as just read, after any hand edit in it was applied here.
+    pub fn took_file(&mut self, file: &Settings) {
+        self.on_file.took(file);
     }
 
     fn keep_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
@@ -4270,46 +4271,20 @@ impl Player {
                 .timer(Duration::from_millis(200))
                 .await;
 
-            let Ok((
-                latest,
-                volume,
-                muted,
-                crossfade,
-                restore,
-                speed,
-                step,
-                replay_gain,
-                live_buffer,
-            )) = this.update(cx, |this, _| {
-                (
-                    this.persist_gen,
-                    this.settings.session.volume,
-                    this.settings.session.muted,
-                    this.settings.crossfade_secs,
-                    this.settings.crossfade_restore_secs,
-                    (this.settings.speed, this.settings.speed_restore),
-                    (this.settings.step_ms, this.settings.step_preview_ms),
-                    this.settings.replay_gain,
-                    (this.settings.live_buffer_secs, this.settings.read_ahead),
-                )
-            })
-            else {
-                return;
-            };
-            if latest == generation {
-                this.update(cx, |this, _| this.saved_speed = Some(speed.0))
-                    .ok();
-                Settings::update(move |s| {
-                    s.session.volume = volume;
-                    s.session.muted = muted;
-                    s.crossfade_secs = crossfade;
-                    s.crossfade_restore_secs = restore;
-                    (s.speed, s.speed_restore) = speed;
-                    (s.step_ms, s.step_preview_ms) = step;
-                    s.replay_gain = replay_gain;
-                    (s.live_buffer_secs, s.read_ahead) = live_buffer;
+            this.update(cx, |this, _| {
+                if this.persist_gen != generation {
+                    return;
+                }
+
+                let (player, on_file) = (&this.settings, &this.on_file);
+                Settings::update(|s| {
+                    s.session.volume = player.session.volume;
+                    s.session.muted = player.session.muted;
+                    on_file.put(s, player);
                 });
-            }
+                this.on_file.saved(&Settings::load(), &this.settings);
+            })
+            .ok();
         })
         .detach();
     }

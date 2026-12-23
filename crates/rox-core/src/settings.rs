@@ -47,6 +47,7 @@ pub use files::*;
 use legacy::*;
 pub use live::*;
 pub use paths::*;
+pub use snapshot::CoreEdit;
 pub use state::*;
 
 pub const MIN_WINDOW_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
@@ -1828,15 +1829,17 @@ impl Default for Settings {
 impl Settings {
     /// The settings file's text after a hand edit. None when it doesn't parse, which may be a
     /// save caught halfway. It skips the guard, which would set such a file aside and hand back
-    /// the defaults.
-    pub fn from_edit(text: &str) -> Option<Settings> {
+    /// the defaults. A change rox holds isn't in the text.
+    fn from_edit(text: &str) -> Option<Settings> {
         let mut settings: Settings = serde_json::from_str(text).ok()?;
         declared::bound_all(&mut settings, &Settings::default());
         settings.fold_legacy_addons();
-
-        // A change rox holds isn't in the user's text yet, and reads as running all the same.
-        snapshot::STORE.overlay_core(&data_dir_unmade(), &mut settings);
         Some(settings)
+    }
+
+    /// What was changed in settings.json by hand since the last call.
+    pub fn take_edit() -> CoreEdit {
+        snapshot::STORE.take_core_edit(&data_dir_unmade())
     }
 
     pub fn load() -> Settings {

@@ -2758,7 +2758,14 @@ mod hand_written {
         let base = edited(&Settings::default(), |s| {
             s.language = Some(rox_i18n::SOURCE_LOCALE.to_string());
         });
-        reseed_hand_written(&base, cx);
+        // Every key differs from this one, so each is brought to the base.
+        let other = edited(&base, |s| {
+            s.language = None;
+            s.tempo_analysis = !s.tempo_analysis;
+            s.acoustic_analysis = !s.acoustic_analysis;
+            s.acoustic_model.clear();
+        });
+        reseed_hand_written(&other, &base, cx);
         base
     }
 
@@ -2768,8 +2775,8 @@ mod hand_written {
         edited
     }
 
-    fn applies(edited: &Settings, key: &str, cx: &mut App) -> bool {
-        let applied = reseed_hand_written(edited, cx);
+    fn applies(before: &Settings, after: &Settings, key: &str, cx: &mut App) -> bool {
+        let applied = reseed_hand_written(before, after, cx);
         assert!(applied.len() <= 1, "{applied:?}");
         applied.contains(&key)
     }
@@ -2781,26 +2788,26 @@ mod hand_written {
             let base = base(cx);
 
             let on = edited(&base, |s| s.tempo_analysis = !s.tempo_analysis);
-            assert!(applies(&on, "tempo_analysis", cx));
+            assert!(applies(&base, &on, "tempo_analysis", cx));
             assert_eq!(settings::tempo_analysis(), on.tempo_analysis);
-            assert!(!applies(&on, "tempo_analysis", cx));
-            assert!(applies(&base, "tempo_analysis", cx));
+            assert!(!applies(&base, &on, "tempo_analysis", cx));
+            assert!(applies(&on, &base, "tempo_analysis", cx));
 
             let switched = cx.default_global::<settings::LanguageSwitch>().0;
             let english = edited(&base, |s| s.language = Some("en".to_string()));
-            assert!(applies(&english, "language", cx));
+            assert!(applies(&base, &english, "language", cx));
             assert_eq!(
                 cx.default_global::<settings::LanguageSwitch>().0,
                 switched + 1
             );
-            assert!(!applies(&english, "language", cx));
-            assert!(applies(&base, "language", cx));
+            assert!(!applies(&base, &english, "language", cx));
+            assert!(applies(&english, &base, "language", cx));
 
             let analysing = edited(&base, |s| s.acoustic_analysis = !s.acoustic_analysis);
-            assert!(applies(&analysing, "acoustic_analysis", cx));
+            assert!(applies(&base, &analysing, "acoustic_analysis", cx));
             assert_eq!(settings::acoustic_analysis(), analysing.acoustic_analysis);
-            assert!(!applies(&analysing, "acoustic_analysis", cx));
-            assert!(applies(&base, "acoustic_analysis", cx));
+            assert!(!applies(&base, &analysing, "acoustic_analysis", cx));
+            assert!(applies(&analysing, &base, "acoustic_analysis", cx));
         });
     }
 }

@@ -12,7 +12,7 @@ use rox_core::settings::icons;
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::roxw::{self, Drained};
 use rox_core::settings::{
-    self, Asset, LookState, NamedShader, Settings, WORKSPACE_VERSION, WorkspaceBundle,
+    self, Asset, CoreEdit, LookState, NamedShader, Settings, WORKSPACE_VERSION, WorkspaceBundle,
 };
 use rox_design::assets;
 use rox_design::palette::{self, Palette};
@@ -1874,7 +1874,6 @@ pub(crate) fn watch(cx: &mut App) {
     let mut seen = LiveSeen {
         layout: Settings::load().look.layout,
     };
-    let mut core_seen = Settings::load();
     cx.spawn(async move |cx| {
         let _hold = debouncer;
         while let Ok(touched) = events.recv().await {
@@ -1887,7 +1886,7 @@ pub(crate) fn watch(cx: &mut App) {
                     reload_live(&file, &mut seen, cx);
                 }
                 if touched.core {
-                    reload_core(&core, &mut core_seen, cx);
+                    reload_core(&core, cx);
                 }
             });
 
@@ -1900,26 +1899,23 @@ pub(crate) fn watch(cx: &mut App) {
 }
 
 /// A missing, unreadable or half-written file changes nothing: the next event brings the rest.
-fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
-    // Lands a change rox held while the file didn't parse, so the text below already has it.
-    Settings::load();
+fn reload_core(file: &Path, cx: &mut App) {
+    let (before, edited) = match Settings::take_edit() {
+        CoreEdit::Read { before, after } => (before, after),
+        CoreEdit::Unread => return,
 
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return;
+        CoreEdit::Unparsed => {
+            log::info!(
+                "settings: {} doesn't parse yet, keeping what runs",
+                file.display()
+            );
+            return;
+        }
     };
-
-    let Some(edited) = Settings::from_edit(&text) else {
-        log::info!(
-            "settings: {} doesn't parse yet, keeping what runs",
-            file.display()
-        );
-        return;
-    };
-    let before = std::mem::replace(seen, edited.clone());
     cx.default_global::<crate::settings::SettingsEdited>().0 += 1;
 
-    let mut applied = settings::declared::reseed_core(&edited, cx);
-    applied.extend(reseed_hand_written(&edited, cx));
+    let mut applied = settings::declared::reseed_core(&before, &edited, cx);
+    applied.extend(reseed_hand_written(&before, &edited, cx));
     applied.extend(reseed_playback(&before, &edited, cx));
     if applied.is_empty() {
         return;
@@ -1936,32 +1932,43 @@ fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
 
 /// The settings without a declared entry that still apply while rox runs. Each goes through the
 /// same call its Settings page row makes.
-fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+fn reseed_hand_written(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
     let mut applied = Vec::new();
 
-    if settings::set_language(edited.language.as_deref(), cx) {
+    if before.language != edited.language && settings::set_language(edited.language.as_deref(), cx)
+    {
         applied.push("language");
     }
 
-    if settings::set_tempo_analysis(edited.tempo_analysis, cx) {
+    if before.tempo_analysis != edited.tempo_analysis
+        && settings::set_tempo_analysis(edited.tempo_analysis, cx)
+    {
         applied.push("tempo_analysis");
     }
 
-    if settings::orders::reseed(&edited.saved_orders, cx) {
+    if before.saved_orders != edited.saved_orders
+        && settings::orders::reseed(&edited.saved_orders, cx)
+    {
         applied.push("saved_orders");
     }
 
-    if crate::addons::readdress(&edited.addons_listings, cx) {
+    if before.addons_listings != edited.addons_listings
+        && crate::addons::readdress(&edited.addons_listings, cx)
+    {
         applied.push("addons_listings");
     }
 
-    if crate::embeddings::set_analysis(edited.acoustic_analysis, cx) {
+    if before.acoustic_analysis != edited.acoustic_analysis
+        && crate::embeddings::set_analysis(edited.acoustic_analysis, cx)
+    {
         applied.push("acoustic_analysis");
     }
 
     let states = crate::workspace::running_states(cx);
     let library = states.first().map(|state| &state.library);
-    if crate::embeddings::use_extractor(&edited.acoustic_model, library, cx) {
+    if before.acoustic_model != edited.acoustic_model
+        && crate::embeddings::use_extractor(&edited.acoustic_model, library, cx)
+    {
         applied.push("acoustic_model");
     }
 
@@ -1975,10 +1982,6 @@ fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'
         .into_iter()
         .filter(|value| value.differs(before, edited))
         .collect();
-    if changed.is_empty() {
-        return Vec::new();
-    }
-
     let mut applied = Vec::new();
     for state in crate::workspace::running_states(cx) {
         state.player.update(cx, |player, cx| {
@@ -1987,6 +1990,7 @@ fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'
                     applied.push(value.key());
                 }
             }
+            player.took_file(edited);
         });
     }
     applied
@@ -2088,9 +2092,6 @@ impl Playback {
             Playback::CrossfadeAlbums => moved(player, cx, Player::crossfade_albums, |p, cx| {
                 p.set_crossfade_albums(edited.crossfade_albums, cx)
             }),
-            // The file is read well after a save, when a held step or a glide has moved past it.
-            Playback::Speed if player.saved_speed() == Some(edited.speed) => false,
-
             Playback::Speed => moved(player, cx, Player::speed, |p, cx| {
                 p.set_speed(edited.speed, cx)
             }),

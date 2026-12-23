@@ -22,6 +22,7 @@ pub mod openers;
 pub mod peaks;
 mod pending_play;
 pub mod player;
+mod player_file;
 pub mod plugin_actions;
 pub mod plugin_counts;
 pub mod plugin_criteria;

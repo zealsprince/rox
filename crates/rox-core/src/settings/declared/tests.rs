@@ -121,6 +121,11 @@ fn only_a_value_that_moved_differs() {
 
     settings.fold_case = true;
     assert!(PROBE.differs(&settings), "a hand edit moved it");
+    assert!(PROBE.edited(&Settings::default(), &settings));
+    assert!(
+        !PROBE.edited(&settings, &settings),
+        "the running copy is ahead of a save of rox's own"
+    );
 }
 
 #[test]

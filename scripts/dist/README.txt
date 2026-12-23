@@ -130,8 +130,8 @@ the next line answers its last call:
 
   event.track      The track's full tags when playback turns over; null
                    when it stops.
-  event.playback   The player status when play state, volume, mute, or
-                   the A-B section changes.
+  event.playback   The player status when play state, volume, mute,
+                   speed, or the A-B section changes.
   event.queue      {"queue_rev": n} when the queue changes; fetch
                    queue.list for the contents.
 
@@ -142,12 +142,14 @@ Reconnect and subscribe again for a fresh one.
 Methods. Transport verbs return the full player status, so a caller sees
 what its command did without a second round trip:
 
-  transport.status       Playing, position, duration, volume, mute, A-B
-                         section, queue revision, current track.
+  transport.status       Playing, position, duration, volume, mute,
+                         speed, A-B section, queue revision, current
+                         track.
   transport.toggle       Also .play .pause .next .prev .stop; all return
                          status.
   transport.seek         {"to": secs} or {"by": secs}
   transport.set_volume   {"volume": 0..2}
+  transport.set_speed    {"speed": 0.5..2}; 1 is normal speed.
   transport.ab           {"action": "mark"/"clear"} steps or clears the
                          A-B repeat; {"a": secs, "b": secs} sets a
                          section outright.
@@ -340,8 +342,9 @@ The tools:
 
   now_playing      The playing track's tags, its position, and whether
                    audio is playing.
-  transport        action: toggle, play, pause, next, prev, or stop.
-                   Returns the resulting player state.
+  transport        action: toggle, play, pause, next, prev, stop, or
+                   set_speed (with speed, 0.5 to 2). Returns the
+                   resulting player state.
   ab_repeat        action: mark, clear, or set (with a and b in track
                    seconds). Marks, clears, or sets the A-B section.
   search_library   query, optional limit (1..500). Matching tracks with

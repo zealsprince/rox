@@ -7,6 +7,7 @@ use rox_ipc::{Request, Responder, RpcError};
 use rox_library::cue::TrackKey;
 use rox_panel_api::panel::AppState;
 use rox_playback::Shift;
+use rox_playback::pace::{SPEED_MAX, SPEED_MIN};
 use rox_plugins::Kind;
 use rox_services::player::AbState;
 
@@ -59,6 +60,7 @@ struct Snapshot {
     active: bool,
     volume: f32,
     muted: bool,
+    speed: f32,
     queue_rev: Option<u64>,
     track: Option<TrackKey>,
     ab: AbState,
@@ -72,6 +74,7 @@ impl Snapshot {
             active: player.is_active(),
             volume: player.volume(),
             muted: player.muted(),
+            speed: player.speed(),
             queue_rev: player.queue_rev(),
             track: player.now_playing().map(|now| now.key),
             ab: player.ab_state(),
@@ -90,6 +93,7 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
         }
         if (now.playing, now.active, now.muted) != (seen.playing, seen.active, seen.muted)
             || now.volume != seen.volume
+            || now.speed != seen.speed
             || now.ab != seen.ab
         {
             events.emit("event.playback", status(&state, cx));
@@ -243,6 +247,18 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             state
                 .player
                 .update(cx, |player, cx| player.set_volume(volume as f32, cx));
+            Ok(status(state, cx))
+        }
+
+        "transport.set_speed" => {
+            let speed = params.get("speed").and_then(Value::as_f64).ok_or_else(|| {
+                RpcError::invalid_params(format!(
+                    "set_speed takes {{\"speed\": {SPEED_MIN}..{SPEED_MAX}}}"
+                ))
+            })?;
+            state
+                .player
+                .update(cx, |player, cx| player.set_speed(speed as f32, cx));
             Ok(status(state, cx))
         }
 
@@ -923,6 +939,7 @@ fn status(state: &AppState, cx: &App) -> Value {
         "duration_secs": now.as_ref().and_then(|n| n.duration_secs),
         "volume": player.volume(),
         "muted": player.muted(),
+        "speed": player.speed(),
         "stop_after": player.stop_after(),
         "queue_rev": player.queue_rev(),
         "ab": ab_json(player.ab_state()),

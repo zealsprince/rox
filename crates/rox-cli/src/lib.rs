@@ -76,6 +76,7 @@ commands:
   seek live [secs]           a station only: jump to the live edge, or that
                              many seconds behind it
   volume <0..1>               up to 2 with Volume Boost on
+  speed <0.5..2>             1 is normal speed. A station always plays at 1
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids
@@ -294,6 +295,9 @@ fn run(
             let volume: f64 = arg.parse().map_err(|_| format!("not a level: {arg}"))?;
             ("transport.set_volume".into(), json!({ "volume": volume }))
         }
+
+        "speed" => ("transport.set_speed".into(), speed_params(args)?),
+
         "ab" => match args {
             [] => ("transport.ab".into(), json!({ "action": "mark" })),
             [word] if word == "mark" || word == "clear" => {
@@ -607,9 +611,8 @@ fn run(
 
     shown::one_line_strings(&mut result);
     match command {
-        "status" | "toggle" | "play" | "pause" | "next" | "prev" | "stop" | "seek" | "volume" => {
-            print_status(&result)
-        }
+        "status" | "toggle" | "play" | "pause" | "next" | "prev" | "stop" | "seek" | "volume"
+        | "speed" => print_status(&result),
         "queue" => print_queue(&result),
         "search" => print_search(&result),
         "now" => print_now(&result),
@@ -878,6 +881,22 @@ fn add_arg(what: &str) -> String {
     absolute(what)
 }
 
+/// The speed is left out at normal speed.
+fn clock_line(status: &Value) -> String {
+    let mut line = format!(
+        "{} / {}  volume {:.2}",
+        clock(status["position_secs"].as_f64()),
+        clock(status["duration_secs"].as_f64()),
+        status["volume"].as_f64().unwrap_or_default(),
+    );
+
+    let speed = format!("{:.2}", status["speed"].as_f64().unwrap_or(1.0));
+    if speed != "1.00" {
+        line.push_str(&format!("  speed {speed}"));
+    }
+    line
+}
+
 fn print_status(status: &Value) {
     let state = match (
         status["active"].as_bool().unwrap_or(false),
@@ -899,12 +918,7 @@ fn print_status(status: &Value) {
                 format!("{artist} - {title}")
             };
             outln!("{state}  {line}");
-            outln!(
-                "        {} / {}  volume {:.2}",
-                clock(status["position_secs"].as_f64()),
-                clock(status["duration_secs"].as_f64()),
-                status["volume"].as_f64().unwrap_or_default(),
-            );
+            outln!("        {}", clock_line(status));
 
             print_shift(&status["shift"], "        ");
             let ab = &status["ab"];
@@ -1110,6 +1124,13 @@ fn search_params(args: &[String]) -> Result<Value, String> {
         params["limit"] = json!(limit);
     }
     Ok(params)
+}
+
+fn speed_params(args: &[String]) -> Result<Value, String> {
+    let arg = args.first().ok_or("speed takes a number, 0.5 to 2")?;
+    let speed: f64 = arg.parse().map_err(|_| format!("not a speed: {arg}"))?;
+
+    Ok(json!({ "speed": speed }))
 }
 
 fn track_params(args: &[String]) -> Result<Value, String> {
@@ -1474,6 +1495,37 @@ mod tests {
 
         let here = std::env::current_dir().expect("a working directory");
         assert_eq!(add_arg("."), here.to_string_lossy());
+    }
+
+    #[test]
+    fn speed_takes_one_number() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+
+        assert_eq!(
+            speed_params(&args(&["1.5"])).unwrap(),
+            json!({ "speed": 1.5 })
+        );
+        assert!(speed_params(&args(&[])).is_err());
+
+        let err = speed_params(&args(&["fast"])).unwrap_err();
+        assert!(err.contains("fast"), "{err}");
+    }
+
+    #[test]
+    fn the_status_clock_names_the_speed_only_away_from_normal() {
+        let mut status = json!({
+            "position_secs": 65.0,
+            "duration_secs": 200.0,
+            "volume": 0.5,
+        });
+        let normal = "1:05 / 3:20  volume 0.50";
+        assert_eq!(clock_line(&status), normal);
+
+        status["speed"] = json!(1.0);
+        assert_eq!(clock_line(&status), normal);
+
+        status["speed"] = json!(1.25);
+        assert_eq!(clock_line(&status), format!("{normal}  speed 1.25"));
     }
 
     #[test]

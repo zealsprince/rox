@@ -4101,6 +4101,56 @@ smart-playlist-sort-default = Ordine predefinito
 smart-playlist-sort-added = Data di aggiunta
 smart-playlist-sort-label = Ordinamento
 smart-playlist-unknown-field = "{ $field }:" non è un campo, quindi il termine corrisponde come testo semplice
+smart-playlist-any-text = Qualsiasi testo
+smart-playlist-face-rules = Regole
+smart-playlist-face-text = Testo
+smart-playlist-find-by = Trova brani con
+smart-playlist-more-tags = Altri tag
+smart-playlist-no-rule = Le regole non possono mostrare "{ $term }", quindi questa query resta testo
+smart-playlist-op-at-least = è almeno
+smart-playlist-op-at-most = è al massimo
+smart-playlist-op-empty = è vuoto
+smart-playlist-op-has = contiene
+smart-playlist-op-has-not = non contiene
+smart-playlist-op-in = è in
+smart-playlist-op-is = è
+smart-playlist-op-is-not = non è
+smart-playlist-op-less = è meno di
+smart-playlist-op-more = è più di
+smart-playlist-op-never = mai
+smart-playlist-op-not-in = non è in
+smart-playlist-op-not-within = non negli ultimi
+smart-playlist-op-older = più di
+smart-playlist-op-within = negli ultimi
+smart-playlist-rule-add = Aggiungi regola
+smart-playlist-rule-blank = Una regola senza valore viene ignorata
+smart-playlist-rule-every = Un brano deve rispettare ogni regola
+smart-playlist-rule-never-in = Include i brani mai ascoltati
+smart-playlist-rule-never-out = Esclude i brani mai ascoltati
+smart-playlist-rule-number = Scrivi un numero intero
+smart-playlist-rule-path = Scrivi il percorso completo, come /Music/Jazz
+smart-playlist-rule-quote = La ricerca non trova le virgolette, quindi vengono tolte
+smart-playlist-rule-subfolders = Contano anche le sottocartelle
+smart-playlist-rule-value = Valore
+smart-playlist-rule-value-number = Numero
+smart-playlist-slip-and = "{ $word }" viene cercato come testo. Ogni termine deve già corrispondere, quindi toglilo
+smart-playlist-slip-days = "{ $term }" non è un numero di giorni. Scrivilo come lastplayed:<200d
+smart-playlist-slip-folder = Per una sola cartella scrivi il percorso completo dopo il segno uguale, come folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = "{ $term }" viene cercato come testo. Il trattino esclude solo su un campo, come -title:live
+smart-playlist-slip-not = "{ $word }" viene cercato come testo. Per escludere, metti un trattino su un campo, come -genre:rock
+smart-playlist-slip-number = "{ $term }" non è un numero. Scrivilo come { $field }:>=4
+smart-playlist-slip-or = Non c'è un O, quindi "{ $word }" viene cercato come testo. Ogni termine deve corrispondere
+smart-playlist-slip-stars = I voti vanno da 0 a 5
+smart-playlist-slip-unit = "{ $word }" viene cercato come testo. I giorni si scrivono con una d senza spazio, come lastplayed:<200d
+smart-playlist-slip-year = Gli anni non si possono confrontare. year:199 trova gli anni novanta
+smart-playlist-unit-days = { $count ->
+    [one] giorno
+   *[other] giorni
+}
+smart-playlist-unit-days-ago = { $count ->
+    [one] giorno fa
+   *[other] giorni fa
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -4422,6 +4472,46 @@ quick-play-syntax-numeric = Confronta un numero; plays:0 e added:<90d funzionano
 quick-play-syntax-title = Sintassi di ricerca
 quick-play-syntax-year = Sono cifre, quindi un prefisso prende tutto il decennio
     .example = year:199
+quick-play-hint-folder = una cartella e il suo contenuto
+quick-play-hint-not-within = { $count ->
+    [one] non nell'ultimo giorno
+   *[other] non negli ultimi { $count } giorni
+}
+quick-play-hint-not-within-or-never = { $count ->
+    [one] non nell'ultimo giorno, o mai
+   *[other] non in { $count } giorni, o mai
+}
+quick-play-hint-older = { $count ->
+    [one] più di un giorno fa
+   *[other] più di { $count } giorni fa
+}
+quick-play-hint-played = ascoltato almeno una volta
+quick-play-hint-played-more = { $count ->
+    [one] ascoltato più di una volta
+   *[other] ascoltato più di { $count } volte
+}
+quick-play-hint-stars = { $count ->
+    [one] 1 stella
+   *[other] { $count } stelle
+}
+quick-play-hint-stars-up = { $count ->
+    [one] 1 stella o più
+   *[other] { $count } stelle o più
+}
+quick-play-hint-unplayed = mai ascoltato
+quick-play-hint-unrated = senza voto
+quick-play-hint-within = { $count ->
+    [one] nell'ultimo giorno
+   *[other] negli ultimi { $count } giorni
+}
+quick-play-syntax-folder = Una cartella e il suo contenuto, da qualsiasi parte del percorso
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = Solo quella cartella e il suo contenuto, dal percorso completo
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = Ascoltato negli ultimi 30 giorni
+    .example = lastplayed:<30d
+quick-play-syntax-stale = Non ascoltato negli ultimi 200 giorni, o mai
+    .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artista
 

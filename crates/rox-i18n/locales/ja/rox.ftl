@@ -3915,6 +3915,54 @@ smart-playlist-sort-default = 既定の順
 smart-playlist-sort-added = 追加日
 smart-playlist-sort-label = 並べ替え
 smart-playlist-unknown-field = "{ $field }:" は項目名ではないので、この語は普通のテキストとして扱われます
+smart-playlist-any-text = すべてのテキスト
+smart-playlist-face-rules = ルール
+smart-playlist-face-text = テキスト
+smart-playlist-find-by = 曲の探し方
+smart-playlist-more-tags = その他のタグ
+smart-playlist-no-rule = "{ $term }" はルールで表せないため、このクエリはテキストのままです
+smart-playlist-op-at-least = 以上
+smart-playlist-op-at-most = 以下
+smart-playlist-op-empty = 空である
+smart-playlist-op-has = を含む
+smart-playlist-op-has-not = を含まない
+smart-playlist-op-in = の中にある
+smart-playlist-op-is = と等しい
+smart-playlist-op-is-not = と等しくない
+smart-playlist-op-less = より少ない
+smart-playlist-op-more = より多い
+smart-playlist-op-never = 一度もない
+smart-playlist-op-not-in = の中にない
+smart-playlist-op-not-within = 次の日数以内でない
+smart-playlist-op-older = 次の日数より前
+smart-playlist-op-within = 次の日数以内
+smart-playlist-rule-add = ルールを追加
+smart-playlist-rule-blank = 値のないルールは使われません
+smart-playlist-rule-every = すべてのルールに一致する曲だけが入ります
+smart-playlist-rule-never-in = 一度も再生していない曲も含みます
+smart-playlist-rule-never-out = 一度も再生していない曲は含みません
+smart-playlist-rule-number = 整数を入力してください
+smart-playlist-rule-path = /Music/Jazz のようにフルパスを入力してください
+smart-playlist-rule-quote = 引用符は検索できないため、取り除かれます
+smart-playlist-rule-subfolders = サブフォルダーも含みます
+smart-playlist-rule-value = 値
+smart-playlist-rule-value-number = 数値
+smart-playlist-slip-and = "{ $word }" はテキストとして検索されます。もともとすべての語が一致する必要があるので、外してください
+smart-playlist-slip-days = "{ $term }" は日数になっていません。lastplayed:<200d のように書いてください
+smart-playlist-slip-folder = 1 つのフォルダーを指定するには、folder:="/Music/Jazz" のように等号の後にフルパスを書いてください
+smart-playlist-slip-hyphen = "{ $term }" はテキストとして検索されます。ハイフンで除外できるのは -title:live のような項目だけです
+smart-playlist-slip-not = "{ $word }" はテキストとして検索されます。除外するには -genre:rock のように項目の前にハイフンを付けます
+smart-playlist-slip-number = "{ $term }" は数値になっていません。{ $field }:>=4 のように書いてください
+smart-playlist-slip-or = OR 検索はないため、"{ $word }" はテキストとして検索されます。すべての語が一致する必要があります
+smart-playlist-slip-stars = 評価は 0 から 5 までです
+smart-playlist-slip-unit = "{ $word }" はテキストとして検索されます。日数は lastplayed:<200d のように空白なしの d で書きます
+smart-playlist-slip-year = 年は比較できません。year:199 で1990年代が見つかります
+smart-playlist-unit-days = { $count ->
+   *[other] 日
+}
+smart-playlist-unit-days-ago = { $count ->
+   *[other] 日
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -4222,6 +4270,25 @@ quick-play-syntax-numeric = 数値を比較。plays:0 や added:<90d も同じ�
 quick-play-syntax-title = 検索構文
 quick-play-syntax-year = 数字なので、前方一致でその年代がまとめて取れる
     .example = year:199
+quick-play-hint-folder = 1 つのフォルダーとその中身
+quick-play-hint-not-within = 過去 { $count } 日以内でない
+quick-play-hint-not-within-or-never = 過去 { $count } 日以内になし、または一度もなし
+quick-play-hint-older = { $count } 日より前
+quick-play-hint-played = 一度以上再生
+quick-play-hint-played-more = { $count } 回より多く再生
+quick-play-hint-stars = 星 { $count } つ
+quick-play-hint-stars-up = 星 { $count } つ以上
+quick-play-hint-unplayed = 一度も再生していない
+quick-play-hint-unrated = 評価なし
+quick-play-hint-within = 過去 { $count } 日以内
+quick-play-syntax-folder = フォルダーとその中身。パスの一部で指定
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = そのフォルダーとその中身だけ。フルパスで指定
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = 過去 30 日以内に再生
+    .example = lastplayed:<30d
+quick-play-syntax-stale = 過去 200 日以内に再生なし、または一度もなし
+    .example = -lastplayed:<200d
 quick-play-tag-album = アルバム
 quick-play-tag-artist = アーティスト
 

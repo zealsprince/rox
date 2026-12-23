@@ -3914,6 +3914,54 @@ smart-playlist-sort-default = 默认顺序
 smart-playlist-sort-added = 添加日期
 smart-playlist-sort-label = 排序
 smart-playlist-unknown-field = “{ $field }:”不是字段，所以这一项按纯文本匹配
+smart-playlist-any-text = 任意文本
+smart-playlist-face-rules = 规则
+smart-playlist-face-text = 文本
+smart-playlist-find-by = 查找方式
+smart-playlist-more-tags = 更多标签
+smart-playlist-no-rule = 规则无法表示“{ $term }”，所以此查询保持为文本
+smart-playlist-op-at-least = 至少为
+smart-playlist-op-at-most = 至多为
+smart-playlist-op-empty = 为空
+smart-playlist-op-has = 包含
+smart-playlist-op-has-not = 不包含
+smart-playlist-op-in = 位于
+smart-playlist-op-is = 等于
+smart-playlist-op-is-not = 不等于
+smart-playlist-op-less = 少于
+smart-playlist-op-more = 多于
+smart-playlist-op-never = 从未
+smart-playlist-op-not-in = 不位于
+smart-playlist-op-not-within = 不在最近
+smart-playlist-op-older = 早于
+smart-playlist-op-within = 在最近
+smart-playlist-rule-add = 添加规则
+smart-playlist-rule-blank = 没有值的规则会被忽略
+smart-playlist-rule-every = 曲目必须符合每条规则
+smart-playlist-rule-never-in = 包括从未播放过的曲目
+smart-playlist-rule-never-out = 不包括从未播放过的曲目
+smart-playlist-rule-number = 请输入整数
+smart-playlist-rule-path = 请输入完整路径，例如 /Music/Jazz
+smart-playlist-rule-quote = 搜索无法匹配引号，所以会将其去掉
+smart-playlist-rule-subfolders = 也包括其中的子文件夹
+smart-playlist-rule-value = 值
+smart-playlist-rule-value-number = 数字
+smart-playlist-slip-and = “{ $word }”按文本搜索。每一项本来就都要匹配，去掉它即可
+smart-playlist-slip-days = “{ $term }”不是天数。请写成 lastplayed:<200d
+smart-playlist-slip-folder = 要指定一个文件夹，请在等号后写完整路径，例如 folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = “{ $term }”按文本搜索。连字符只能对字段排除，例如 -title:live
+smart-playlist-slip-not = “{ $word }”按文本搜索。要排除，请在字段前加连字符，例如 -genre:rock
+smart-playlist-slip-number = “{ $term }”不是数字。请写成 { $field }:>=4
+smart-playlist-slip-or = 没有“或”，所以“{ $word }”按文本搜索。每一项都要匹配
+smart-playlist-slip-stars = 评分范围是 0 到 5
+smart-playlist-slip-unit = “{ $word }”按文本搜索。天数用 d 表示且不加空格，例如 lastplayed:<200d
+smart-playlist-slip-year = 年份不能比较大小。year:199 可以找到 90 年代
+smart-playlist-unit-days = { $count ->
+   *[other] 天内
+}
+smart-playlist-unit-days-ago = { $count ->
+   *[other] 天前
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -4221,6 +4269,25 @@ quick-play-syntax-numeric = 比较数字；plays:0 和 added:<90d 用法相同
 quick-play-syntax-title = 搜索语法
 quick-play-syntax-year = 就是数字，所以前缀能取到整个年代
     .example = year:199
+quick-play-hint-folder = 一个文件夹及其中内容
+quick-play-hint-not-within = 不在最近 { $count } 天内
+quick-play-hint-not-within-or-never = 最近 { $count } 天内没有，或从未
+quick-play-hint-older = { $count } 天以前
+quick-play-hint-played = 至少播放过一次
+quick-play-hint-played-more = 播放超过 { $count } 次
+quick-play-hint-stars = { $count } 星
+quick-play-hint-stars-up = { $count } 星及以上
+quick-play-hint-unplayed = 从未播放
+quick-play-hint-unrated = 未评分
+quick-play-hint-within = 最近 { $count } 天内
+quick-play-syntax-folder = 文件夹及其中内容，可用路径的任意部分
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = 仅该文件夹及其中内容，使用完整路径
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = 最近 30 天内播放过
+    .example = lastplayed:<30d
+quick-play-syntax-stale = 最近 200 天内没播放过，或从未播放
+    .example = -lastplayed:<200d
 quick-play-tag-album = 专辑
 quick-play-tag-artist = 艺术家
 

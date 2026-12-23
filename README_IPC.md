@@ -186,8 +186,14 @@ shader's approval.
 
 Search uses the panels' query language: free terms match title, artist, album artist,
 album, and genre, while a pin like `artist:name` or `year:1990` narrows one field. The
-fields that take a pin are title, artist, albumartist, album, genre, year, folder,
-codec, rating, plays, and added. `limit` defaults to 50 and caps at 500.
+fields that take a pin are title, artist, albumartist, album, genre, year,
+originalyear, folder, codec, source, comment, composer, rating, plays, lastplayed,
+added, releasetype, label, media, releasecountry, work, grouping, conductor, lyricist,
+arranger, and remixer. `rating`, `plays`, `lastplayed` and `added` compare a number, the
+last two in days: `rating:>=4`, `lastplayed:<30d`. A hyphen excludes, so
+`-lastplayed:<200d` finds what hasn't been played in 200 days, tracks never played
+included. `folder:` matches any part of a path, and an equals sign with a full path takes
+one folder and what's inside it: `folder:="/Music/Jazz"`. `limit` defaults to 50 and caps at 500.
 
 ## Track rows
 

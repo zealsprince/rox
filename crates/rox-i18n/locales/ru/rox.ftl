@@ -4120,6 +4120,60 @@ smart-playlist-sort-default = Порядок по умолчанию
 smart-playlist-sort-added = Добавлено
 smart-playlist-sort-label = Сортировка
 smart-playlist-unknown-field = «{ $field }:» — это не поле, поэтому оно ищется как обычный текст
+smart-playlist-any-text = Любой текст
+smart-playlist-face-rules = Правила
+smart-playlist-face-text = Текст
+smart-playlist-find-by = Искать по
+smart-playlist-more-tags = Другие теги
+smart-playlist-no-rule = Правила не могут показать «{ $term }», поэтому запрос остаётся текстом
+smart-playlist-op-at-least = не меньше
+smart-playlist-op-at-most = не больше
+smart-playlist-op-empty = пусто
+smart-playlist-op-has = содержит
+smart-playlist-op-has-not = не содержит
+smart-playlist-op-in = находится в
+smart-playlist-op-is = равно
+smart-playlist-op-is-not = не равно
+smart-playlist-op-less = меньше
+smart-playlist-op-more = больше
+smart-playlist-op-never = никогда
+smart-playlist-op-not-in = не находится в
+smart-playlist-op-not-within = не за последние
+smart-playlist-op-older = более
+smart-playlist-op-within = за последние
+smart-playlist-rule-add = Добавить правило
+smart-playlist-rule-blank = Правило без значения не учитывается
+smart-playlist-rule-every = Трек должен подходить под каждое правило
+smart-playlist-rule-never-in = Включает ни разу не игравшие треки
+smart-playlist-rule-never-out = Без ни разу не игравших треков
+smart-playlist-rule-number = Введите целое число
+smart-playlist-rule-path = Введите полный путь, например /Music/Jazz
+smart-playlist-rule-quote = Поиск не находит кавычки, поэтому они убираются
+smart-playlist-rule-subfolders = Вложенные папки тоже учитываются
+smart-playlist-rule-value = Значение
+smart-playlist-rule-value-number = Число
+smart-playlist-slip-and = «{ $word }» ищется как текст. Все условия и так должны совпасть, уберите его
+smart-playlist-slip-days = «{ $term }» не задаёт число дней. Пишите так: lastplayed:<200d
+smart-playlist-slip-folder = Чтобы выбрать одну папку, укажите полный путь после знака равенства, например folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = «{ $term }» ищется как текст. Дефис исключает только с полем, например -title:live
+smart-playlist-slip-not = «{ $word }» ищется как текст. Чтобы исключить, поставьте дефис перед полем, например -genre:rock
+smart-playlist-slip-number = «{ $term }» не задаёт число. Пишите так: { $field }:>=4
+smart-playlist-slip-or = Условия ИЛИ нет, поэтому «{ $word }» ищется как текст. Совпасть должно всё
+smart-playlist-slip-stars = Оценки идут от 0 до 5
+smart-playlist-slip-unit = «{ $word }» ищется как текст. Дни пишутся буквой d без пробела, например lastplayed:<200d
+smart-playlist-slip-year = Годы нельзя сравнивать. year:199 находит 1990-е
+smart-playlist-unit-days = { $count ->
+    [one] день
+    [few] дня
+    [many] дней
+   *[other] дня
+}
+smart-playlist-unit-days-ago = { $count ->
+    [one] дня назад
+    [few] дней назад
+    [many] дней назад
+   *[other] дня назад
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -4441,6 +4495,60 @@ quick-play-syntax-numeric = Сравнение числа; plays:0 и added:<90d
 quick-play-syntax-title = Синтаксис поиска
 quick-play-syntax-year = Это цифры, поэтому префикс берёт всё десятилетие
     .example = year:199
+quick-play-hint-folder = одна папка со всем содержимым
+quick-play-hint-not-within = { $count ->
+    [one] не за последний { $count } день
+    [few] не за последние { $count } дня
+    [many] не за последние { $count } дней
+   *[other] не за последние { $count } дня
+}
+quick-play-hint-not-within-or-never = { $count ->
+    [one] не за { $count } день или никогда
+    [few] не за { $count } дня или никогда
+    [many] не за { $count } дней или никогда
+   *[other] не за { $count } дня или никогда
+}
+quick-play-hint-older = { $count ->
+    [one] более { $count } дня назад
+    [few] более { $count } дней назад
+    [many] более { $count } дней назад
+   *[other] более { $count } дня назад
+}
+quick-play-hint-played = играл хотя бы раз
+quick-play-hint-played-more = { $count ->
+    [one] играл более { $count } раза
+    [few] играл более { $count } раз
+    [many] играл более { $count } раз
+   *[other] играл более { $count } раза
+}
+quick-play-hint-stars = { $count ->
+    [one] { $count } звезда
+    [few] { $count } звезды
+    [many] { $count } звёзд
+   *[other] { $count } звезды
+}
+quick-play-hint-stars-up = { $count ->
+    [one] { $count } звезда и больше
+    [few] { $count } звезды и больше
+    [many] { $count } звёзд и больше
+   *[other] { $count } звезды и больше
+}
+quick-play-hint-unplayed = ни разу не играл
+quick-play-hint-unrated = без оценки
+quick-play-hint-within = { $count ->
+    [one] за последний { $count } день
+    [few] за последние { $count } дня
+    [many] за последние { $count } дней
+   *[other] за последние { $count } дня
+}
+quick-play-syntax-folder = Папка со всем содержимым, по любой части пути
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = Только эта папка со всем содержимым, по полному пути
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = Играло за последние 30 дней
+    .example = lastplayed:<30d
+quick-play-syntax-stale = Не играло за последние 200 дней или никогда
+    .example = -lastplayed:<200d
 quick-play-tag-album = Альбом
 quick-play-tag-artist = Исполнитель
 

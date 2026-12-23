@@ -1,3 +1,5 @@
+mod rules;
+
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
     SharedString, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px,
@@ -13,14 +15,17 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::order::{Kind, Order, Sort, choices, keys, row_values};
 use rox_library::playlists::{SmartDef, Stored};
-use rox_library::projection::{QUERY_FIELDS, SortKey};
+use rox_library::projection::{Slip, SortKey, slip};
 use rox_panel_api::order::{self as order_ui, PreviewValue};
 use rox_panel_api::panel::{AppState, Captions, arrange_editor_captioned};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
+use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
 use rox_panel_api::suggest;
-use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section, small_button};
+use rox_panel_kit::{PlaceholderKey as _, choices_shared};
 use rox_services::backdrop::WindowBackdrop;
+
+use rules::{Face, RuleRow, note};
 
 const CONTROLS_W: Pixels = px(340.);
 
@@ -69,26 +74,30 @@ actions!(smart_playlist, [Save]);
 
 const CONTEXT: &str = "SmartPlaylist";
 
+/// Enter saves except from a button, where it presses the button.
+const SAVE_CONTEXT: &str = "SmartPlaylist && !FocusedControl";
+
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
+    vec![KeyBinding::new("enter", Save, Some(SAVE_CONTEXT))]
 }
 
+/// What's wrong with the query, when it says something the language doesn't take.
 fn query_note(query: &str) -> Option<SharedString> {
-    let unknown = query
-        .split_whitespace()
-        .filter(|token| !token.contains('"'))
-        .find_map(|token| {
-            let (name, _) = token.split_once(':')?;
-
-            let name = name.to_lowercase();
-            let bare = name.strip_prefix('-').unwrap_or(&name);
-            let known = QUERY_FIELDS.iter().any(|(field, _)| *field == bare);
-            (!bare.is_empty() && !known).then(|| name.clone())
-        })?;
-    Some(rox_i18n::t!(
-        "smart-playlist-unknown-field",
-        field = unknown
-    ))
+    Some(match slip(query)? {
+        Slip::Unknown(field) => rox_i18n::t!("smart-playlist-unknown-field", field = field),
+        Slip::Days(term) => rox_i18n::t!("smart-playlist-slip-days", term = term),
+        Slip::Number { term, field } => {
+            rox_i18n::t!("smart-playlist-slip-number", term = term, field = field)
+        }
+        Slip::Stars => rox_i18n::t!("smart-playlist-slip-stars"),
+        Slip::Year => rox_i18n::t!("smart-playlist-slip-year"),
+        Slip::Folder => rox_i18n::t!("smart-playlist-slip-folder"),
+        Slip::Unit(word) => rox_i18n::t!("smart-playlist-slip-unit", word = word),
+        Slip::Or(word) => rox_i18n::t!("smart-playlist-slip-or", word = word),
+        Slip::And(word) => rox_i18n::t!("smart-playlist-slip-and", word = word),
+        Slip::Not(word) => rox_i18n::t!("smart-playlist-slip-not", word = word),
+        Slip::Hyphen(term) => rox_i18n::t!("smart-playlist-slip-hyphen", term = term),
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -165,6 +174,12 @@ struct SmartPlaylistWindow {
     name: Entity<InputState>,
     query: Entity<SearchBox>,
     limit: Entity<InputState>,
+    face: Face,
+    rows: Vec<RuleRow>,
+    next_row: usize,
+    /// The term that keeps the query from showing as rules, from the last try until an edit.
+    stuck: Option<SharedString>,
+    show_syntax: bool,
     /// The order of the matched tracks, the library's own when empty.
     sorts: Vec<Sort>,
     filter: rox_library::projection::FilterSet,
@@ -234,7 +249,10 @@ impl SmartPlaylistWindow {
             &query,
             window,
             |this: &mut Self, _, event: &SearchEvent, window, cx| match event {
-                SearchEvent::Changed => this.requery(cx),
+                SearchEvent::Changed => {
+                    this.stuck = None;
+                    this.requery(cx);
+                }
                 SearchEvent::Submitted => this.commit(window, cx),
                 _ => {}
             },
@@ -267,6 +285,11 @@ impl SmartPlaylistWindow {
             name,
             query,
             limit,
+            face: Face::Text,
+            rows: Vec::new(),
+            next_row: 0,
+            stuck: None,
+            show_syntax: false,
             sorts: def.sort.sorts().to_vec(),
             filter: def.filter,
             extra: def.extra,
@@ -281,6 +304,9 @@ impl SmartPlaylistWindow {
             _limit_events,
             _backdrop_changed,
         };
+        if this.locked.is_none() {
+            this.show_rules(window, cx);
+        }
         this.requery(cx);
         this
     }
@@ -376,8 +402,110 @@ impl SmartPlaylistWindow {
             )
     }
 
+    /// The query, as rules or as text, under the switch between the two.
+    fn query_block(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let faces = [
+            (rox_i18n::t!("smart-playlist-face-rules"), Face::Rules),
+            (rox_i18n::t!("smart-playlist-face-text"), Face::Text),
+        ];
+        let host = window.window_handle();
+
+        let head = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(tokens::SPACE_SM)
+            .child(
+                div()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("smart-playlist-find-by")),
+            )
+            .child(
+                choices_shared(
+                    &faces,
+                    self.face,
+                    move |this: &mut Self, face, cx| {
+                        if face == this.face {
+                            return;
+                        }
+
+                        if face == Face::Text {
+                            this.face = face;
+                            cx.notify();
+                            return;
+                        }
+
+                        // Rows hold inputs, which take a window to build, and a pick comes
+                        // without one.
+                        let this = cx.entity();
+                        cx.defer(move |cx| {
+                            host.update(cx, |_, window, cx| {
+                                this.update(cx, |this, cx| this.show_rules(window, cx))
+                            })
+                            .ok();
+                        });
+                    },
+                    cx,
+                )
+                .text_xs(),
+            );
+
+        let query = self.query.read(cx).query();
+        let slip = query_note(query).map(|text| note(text, palette::tone_warn()));
+        let stuck = self.stuck.clone().map(|term| {
+            note(
+                rox_i18n::t!("smart-playlist-no-rule", term = term.to_string()),
+                palette::text_muted(),
+            )
+        });
+
+        let body = match self.face {
+            Face::Rules => self.rules_block(cx),
+            Face::Text => self.text_block(cx),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(head)
+            .child(body)
+            .children(slip)
+            .children(stuck)
+    }
+
+    fn text_block(&self, cx: &mut Context<Self>) -> Div {
+        let help = syntax_button(
+            self.show_syntax,
+            cx.listener(|this, _, _, cx| {
+                this.show_syntax = !this.show_syntax;
+                cx.notify();
+            }),
+        );
+        let entry = self
+            .query
+            .update(cx, |query, cx| query.element(cx))
+            .flex_1()
+            .min_w_0();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_XS)
+                    .child(entry)
+                    .child(help),
+            )
+            .when(self.show_syntax, |d| d.child(syntax_sheet(&self.query)))
+    }
+
     fn controls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let note = query_note(self.query.read(cx).query());
         let heading = if self.id.is_some() {
             rox_i18n::t!("smart-playlist-edit-title")
         } else {
@@ -397,21 +525,7 @@ impl SmartPlaylistWindow {
         }
 
         let fields = fields
-            .child(Self::field(
-                rox_i18n::t!("smart-playlist-query-label"),
-                self.query
-                    .update(cx, |query, cx| query.element(cx))
-                    .w_full(),
-            ))
-            .when_some(note, |d, note| {
-                d.child(
-                    div()
-                        .pl(LABEL_W + tokens::SPACE_SM)
-                        .text_xs()
-                        .text_color(palette::tone_warn())
-                        .child(note),
-                )
-            })
+            .child(self.query_block(window, cx))
             .child(self.sort_block(cx))
             .child(Self::field(
                 rox_i18n::t!("smart-playlist-limit-label"),
@@ -523,7 +637,9 @@ impl SmartPlaylistWindow {
                     .p(tokens::SPACE_MD)
                     .overflow_y_scroll()
                     .track_scroll(&self.fields_scroll)
-                    .child(section(heading, None, fields)),
+                    // Once the column scrolls, an input filling a width that isn't stated
+                    // collapses to its padding.
+                    .child(section(heading, None, fields).w(CONTROLS_W - tokens::SPACE_MD * 2.)),
             )
             .child(
                 div()
@@ -826,6 +942,26 @@ mod tests {
         assert!(query_note("year:1997 rating:>=4 added:<90d folder:live").is_none());
         assert!(query_note("artist:\"ac:dc\"").is_none());
         assert!(query_note("composer:bach -composer:telemann -composer").is_none());
+    }
+
+    #[test]
+    fn a_mistake_is_named_in_the_words_that_made_it() {
+        for (query, word) in [
+            ("lastplayed:<200w", "lastplayed:<200w"),
+            ("rating:great", "rating:>=4"),
+            ("plays:many", "plays:>=4"),
+            ("lastplayed:<200 days", "\"days\""),
+            ("genre:rock OR genre:jazz", "\"OR\""),
+            ("genre:rock AND plays:0", "\"AND\""),
+            ("NOT genre:rock", "-genre:rock"),
+            ("-live", "\"-live\""),
+            ("year:>1990", "year:199"),
+            ("rating:>7", "5"),
+            ("folder:=Jazz", "folder:=\"/Music/Jazz\""),
+        ] {
+            let note = query_note(query).unwrap_or_else(|| panic!("{query} earns a note"));
+            assert!(note.contains(word), "{query}: {note}");
+        }
     }
 
     #[test]

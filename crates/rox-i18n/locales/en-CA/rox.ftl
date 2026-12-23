@@ -4105,6 +4105,56 @@ smart-playlist-sort-default = Default order
 smart-playlist-sort-added = Added
 smart-playlist-sort-label = Sort
 smart-playlist-unknown-field = "{ $field }:" isn't a field, so the term matches as plain text
+smart-playlist-any-text = Any text
+smart-playlist-face-rules = Rules
+smart-playlist-face-text = Text
+smart-playlist-find-by = Find tracks by
+smart-playlist-more-tags = More tags
+smart-playlist-no-rule = Rules can't show "{ $term }", so this query stays as text
+smart-playlist-op-at-least = is at least
+smart-playlist-op-at-most = is at most
+smart-playlist-op-empty = is empty
+smart-playlist-op-has = contains
+smart-playlist-op-has-not = doesn't contain
+smart-playlist-op-in = is in
+smart-playlist-op-is = is
+smart-playlist-op-is-not = isn't
+smart-playlist-op-less = is less than
+smart-playlist-op-more = is more than
+smart-playlist-op-never = never
+smart-playlist-op-not-in = isn't in
+smart-playlist-op-not-within = not in the last
+smart-playlist-op-older = more than
+smart-playlist-op-within = in the last
+smart-playlist-rule-add = Add Rule
+smart-playlist-rule-blank = A rule with no value is left out
+smart-playlist-rule-every = A track has to match every rule
+smart-playlist-rule-never-in = Includes tracks never played
+smart-playlist-rule-never-out = Leaves out tracks never played
+smart-playlist-rule-number = Type a whole number
+smart-playlist-rule-path = Type the full path, like /Music/Jazz
+smart-playlist-rule-quote = Search can't match a quote mark, so it's left out
+smart-playlist-rule-subfolders = Folders inside it count too
+smart-playlist-rule-value = Value
+smart-playlist-rule-value-number = Number
+smart-playlist-slip-and = "{ $word }" is searched as text. Every term already has to match, so leave it out
+smart-playlist-slip-days = "{ $term }" isn't a number of days. Write it like lastplayed:<200d
+smart-playlist-slip-folder = One folder takes its full path after the equals sign, like folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = "{ $term }" is searched as text. A hyphen only excludes on a field, like -title:live
+smart-playlist-slip-not = "{ $word }" is searched as text. To exclude, put a hyphen on a field, like -genre:rock
+smart-playlist-slip-number = "{ $term }" isn't a number. Write it like { $field }:>=4
+smart-playlist-slip-or = There's no OR, so "{ $word }" is searched as text. Every term has to match
+smart-playlist-slip-stars = Ratings run from 0 to 5
+smart-playlist-slip-unit = "{ $word }" is searched as text. Write days as a d with no space, like lastplayed:<200d
+smart-playlist-slip-year = Years can't be compared. year:199 finds the 1990s
+smart-playlist-unit-days = { $count ->
+    [one] day
+   *[other] days
+}
+smart-playlist-unit-days-ago = { $count ->
+    [one] day ago
+   *[other] days ago
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -4428,6 +4478,46 @@ quick-play-syntax-numeric = Compare a number; plays:0 and added:<90d work the sa
 quick-play-syntax-title = Search Syntax
 quick-play-syntax-year = Digits, so a prefix takes the whole decade
     .example = year:199
+quick-play-hint-folder = one folder and what's inside it
+quick-play-hint-not-within = { $count ->
+    [one] not in the last day
+   *[other] not in the last { $count } days
+}
+quick-play-hint-not-within-or-never = { $count ->
+    [one] not in the last day, or never
+   *[other] not in { $count } days, or never
+}
+quick-play-hint-older = { $count ->
+    [one] more than a day ago
+   *[other] more than { $count } days ago
+}
+quick-play-hint-played = played at least once
+quick-play-hint-played-more = { $count ->
+    [one] played more than once
+   *[other] played more than { $count } times
+}
+quick-play-hint-stars = { $count ->
+    [one] 1 star
+   *[other] { $count } stars
+}
+quick-play-hint-stars-up = { $count ->
+    [one] 1 star or more
+   *[other] { $count } stars or more
+}
+quick-play-hint-unplayed = never played
+quick-play-hint-unrated = not rated
+quick-play-hint-within = { $count ->
+    [one] in the last day
+   *[other] in the last { $count } days
+}
+quick-play-syntax-folder = A folder and what's inside it, by any part of its path
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = Only that folder and what's inside it, by its full path
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = Played in the last 30 days
+    .example = lastplayed:<30d
+quick-play-syntax-stale = Not played in the last 200 days, or never
+    .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artist
 

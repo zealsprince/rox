@@ -187,6 +187,13 @@ impl SearchBox {
                     cx.propagate();
                 }
             }))
+            // The input's own handler lets an Enter its menu took go on to the window, where it
+            // would save a dialog the pick was meant to fill in.
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                if this.menu_action(Box::new(Enter { secondary: false }), window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // The input only hands up/down to its menu on a multi-line box, so do it here.
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if !this.menu_action(Box::new(MoveUp), window, cx) {
@@ -221,8 +228,8 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::{
-        Axis, EntityId, KeyBinding, Render, TestAppContext, VisualTestContext, WeakEntity, div,
-        prelude::*,
+        Axis, EntityId, KeyBinding, Render, TestAppContext, VisualTestContext, WeakEntity, actions,
+        div, prelude::*,
     };
     use rox_dock::{DockArea, DockItem, Panel, PanelEvent, PanelView, TabPanel};
 
@@ -377,6 +384,66 @@ mod tests {
         cx.run_until_parked();
 
         (made.expect("the window was built"), cx)
+    }
+
+    actions!(search_box_tests, [Confirm]);
+
+    // Stands in for a dialog that saves on Enter.
+    struct Dialog {
+        search: Entity<SearchBox>,
+        confirmed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Dialog {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("Dialog")
+                .on_action(cx.listener(|this, _: &Confirm, _, _| {
+                    this.confirmed.set(this.confirmed.get() + 1);
+                }))
+                .child(self.search.update(cx, |search, cx| search.element(cx)))
+        }
+    }
+
+    #[gpui::test]
+    fn enter_on_an_open_menu_picks_and_goes_no_further(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.bind_keys([KeyBinding::new("enter", Confirm, Some("Dialog"))]);
+        });
+
+        let confirmed = Rc::new(Cell::new(0));
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let search = cx.new(|cx| SearchBox::new("source-browser-search", "", window, cx));
+            search.update(cx, |search, cx| {
+                search.set_completions(Some(crate::suggest::criteria_provider()), cx)
+            });
+            made = Some(search.clone());
+
+            let confirmed = confirmed.clone();
+            let dialog = cx.new(|_| Dialog { search, confirmed });
+            gpui_component::Root::new(dialog, window, cx)
+        });
+        let search = made.expect("the window was built");
+        let handle = cx.update(|_, cx| search.read(cx).focus_handle(cx));
+        cx.update(|window, _| window.focus(&handle));
+        cx.run_until_parked();
+
+        cx.simulate_input("art");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let query = cx.update(|_, cx| search.read(cx).query().to_string());
+        assert_eq!(query, "artist:", "the menu took the press");
+        assert_eq!(confirmed.get(), 0, "and the dialog never saw it");
+
+        cx.simulate_keystrokes("enter");
+        assert!(
+            confirmed.get() > 0,
+            "with no menu the press is the dialog's"
+        );
     }
 
     fn focus(panel: &Entity<Boxed>, cx: &mut VisualTestContext) {

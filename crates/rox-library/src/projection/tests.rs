@@ -216,6 +216,160 @@ fn numeric_pins_compare_the_projection_columns() {
     );
     assert_eq!(titles("-lastplayed:<7d"), ["Loved", "Plain"]);
     assert_eq!(titles("-lastplayed"), ["Loved", "Plain"]);
+
+    for query in [
+        "-lastplayed:<200d",
+        "lastplayed:<200d",
+        "lastplayed:>7d",
+        "-added:<90d rating:>=4",
+        "-lastplayed rating:=5",
+        "-plays:0",
+        r#"folder:"/m" -title:plain"#,
+    ] {
+        let printed = print_rules(&rules_of(query).unwrap());
+        assert_eq!(titles(query), titles(&printed), "{query} as {printed}");
+    }
+    assert_eq!(titles("-lastplayed:<200d"), ["Loved", "Plain"]);
+    assert!(titles("lastplayed:>=200d").is_empty());
+}
+
+#[test]
+fn the_control_docs_list_every_field_a_search_takes() {
+    let docs = [
+        ("README_IPC.md", include_str!("../../../../README_IPC.md")),
+        ("rox-mcp", include_str!("../../../rox-mcp/src/main.rs")),
+    ];
+    let starts = ["fields that take a pin are", "Fields: "];
+
+    for ((name, text), start) in docs.into_iter().zip(starts) {
+        let at = text.find(start).expect("the list of fields") + start.len();
+        let list = text[at..].split('.').next().unwrap_or_default();
+        let listed: Vec<&str> = list
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty() && *word != "and")
+            .collect();
+        let known: Vec<&str> = QUERY_FIELDS.iter().map(|(field, _)| *field).collect();
+
+        assert_eq!(listed, known, "{name}");
+    }
+}
+
+/// `folder` is joined with a slash, which is what splits a path on the system the tests run on.
+fn in_folders(folders: &[(&str, &str)]) -> Projection {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    let rows: Vec<TrackRow> = folders
+        .iter()
+        .enumerate()
+        .map(|(i, (title, folder))| track_no(&format!("{folder}/{i}.mp3"), title, "", i as u16))
+        .collect();
+    store::insert_batch(&mut conn, &rows).unwrap();
+
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+#[test]
+fn a_whole_folder_takes_what_is_inside_it_and_no_sibling() {
+    let slashed = in_folders(&[
+        ("Direct", "/Music/Jazz"),
+        ("Nested", "/Music/Jazz/Miles Davis/Kind of Blue"),
+        ("Fusion", "/Music/Jazz Fusion"),
+        ("Joined", "/Music/JazzHop/Tapes"),
+        ("Copy", "/Backup/Music/Jazz"),
+        ("Loose", "/Music"),
+    ]);
+    let found = |query: &str| {
+        let mut titles = titles_for(&slashed, query);
+        titles.sort();
+        titles
+    };
+
+    for query in [
+        "folder:=/Music/Jazz",
+        "folder:=/Music/Jazz/",
+        r#"folder:="/Music/Jazz""#,
+        "FOLDER:=/music/jazz",
+    ] {
+        assert_eq!(found(query), ["Direct", "Nested"], "{query}");
+    }
+    assert_eq!(found(r#"folder:="/Music/Jazz Fusion""#), ["Fusion"]);
+    assert_eq!(
+        found("-folder:=/Music/Jazz"),
+        ["Copy", "Fusion", "Joined", "Loose"]
+    );
+    assert_eq!(
+        found(r#"folder:=/Music -folder:=/Music/Jazz -folder:="/Music/Jazz Fusion""#),
+        ["Joined", "Loose"]
+    );
+    assert_eq!(found("folder:=/").len(), 6);
+    assert!(found("folder:=/Music/Ja").is_empty());
+
+    let drives = in_folders(&[
+        ("Direct", r"D:\Music\Jazz"),
+        ("Nested", r"D:\Music\Jazz\Miles Davis"),
+        ("Fusion", r"D:\Music\Jazz Fusion"),
+        ("Other", r"E:\Music\Jazz"),
+        ("Share", r"\\nas\music\Jazz"),
+    ]);
+    let found = |query: &str| {
+        let mut titles = titles_for(&drives, query);
+        titles.sort();
+        titles
+    };
+
+    for query in [
+        r"folder:=D:\Music\Jazz",
+        r"folder:=D:\Music\Jazz\",
+        r#"folder:="d:\music\jazz\""#,
+        "folder:=D:/Music/Jazz",
+    ] {
+        assert_eq!(found(query), ["Direct", "Nested"], "{query}");
+    }
+    assert_eq!(found(r#"folder:="D:\Music\Jazz Fusion\""#), ["Fusion"]);
+    assert_eq!(found(r"folder:=D:\"), ["Direct", "Fusion", "Nested"]);
+    assert_eq!(found("folder:=D:"), ["Direct", "Fusion", "Nested"]);
+    assert_eq!(found(r"folder:=\\nas\music"), ["Share"]);
+}
+
+#[test]
+fn a_folder_without_the_sign_or_the_full_path_still_matches_loosely() {
+    let p = in_folders(&[
+        ("Direct", "/Music/Jazz"),
+        ("Fusion", "/Music/Jazz Fusion"),
+        ("Signed", "/Music/mood=calm"),
+    ]);
+
+    assert_eq!(titles_for(&p, "folder:/Music/Jazz"), ["Direct", "Fusion"]);
+    assert_eq!(titles_for(&p, "folder:Jazz"), ["Direct", "Fusion"]);
+    assert_eq!(titles_for(&p, "folder:=calm"), ["Signed"]);
+    assert_eq!(titles_for(&p, r#"folder:"=calm""#), ["Signed"]);
+    assert!(titles_for(&p, r#"folder:"=/Music/Jazz""#).is_empty());
+}
+
+#[test]
+fn a_track_outside_the_library_is_in_a_whole_folder_too() {
+    let fields = |path: &'static str| TrackFields {
+        db_id: None,
+        title: "",
+        artist: "",
+        album_artist: "",
+        album: "",
+        genre: "",
+        year: 0,
+        codec: "",
+        path,
+        source: crate::cue::LOCAL,
+    };
+    let terms = parse_query("folder:=/Music/Jazz");
+
+    assert!(track_matches(&terms, &fields("/Music/Jazz/a.mp3")));
+    assert!(track_matches(&terms, &fields("/Music/Jazz/Miles/a.mp3")));
+    assert!(!track_matches(&terms, &fields("/Music/Jazz Fusion/a.mp3")));
+    assert!(track_matches(
+        &parse_query("-folder:=/Music/Jazz"),
+        &fields("/Music/Jazz Fusion/a.mp3")
+    ));
+    assert!(!track_matches(&parse_query("folder:=/"), &fields("stream")));
 }
 
 #[test]

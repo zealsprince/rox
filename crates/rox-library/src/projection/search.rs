@@ -199,6 +199,15 @@ impl Projection {
                             column: &self.genre,
                             mask: hit(&self.genres, &t.needle),
                         },
+                        Some(QueryField::Folder) if t.whole => Hits::Sym {
+                            column: &self.folder,
+                            mask: self
+                                .folders
+                                .lower
+                                .par_iter()
+                                .map(|folder| in_folder(folder, &t.needle))
+                                .collect(),
+                        },
                         Some(QueryField::Folder) => Hits::Sym {
                             column: &self.folder,
                             mask: hit(&self.folders, &t.needle),

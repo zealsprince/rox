@@ -22,6 +22,7 @@ use rox_design::{palette, tokens};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
+use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
 use rox_panel_api::suggest;
 use rox_panel_api::track_ui::track_columns;
 use rox_services::catalog::LibraryEvent;
@@ -49,15 +50,6 @@ const ABSENCE_FIELDS: &[&str] = &[
     "rating",
     "plays",
     "lastplayed",
-];
-
-const SYNTAX_KEYS: &[&str] = &[
-    "quick-play-syntax-free",
-    "quick-play-syntax-field",
-    "quick-play-syntax-numeric",
-    "quick-play-syntax-year",
-    "quick-play-syntax-absent",
-    "quick-play-syntax-exclude",
 ];
 
 #[derive(Clone, Copy)]
@@ -817,7 +809,13 @@ impl QuickPlay {
             .gap(tokens::SPACE_XS)
             .text_xs()
             .text_color(palette::text_muted())
-            .child(self.syntax_button(cx))
+            .child(syntax_button(
+                self.show_syntax,
+                cx.listener(|this, _, _, cx| {
+                    this.show_syntax = !this.show_syntax;
+                    cx.notify();
+                }),
+            ))
             .children(
                 QUERY_FIELDS
                     .iter()
@@ -828,73 +826,6 @@ impl QuickPlay {
                     .iter()
                     .map(|name| self.hint_chip(SharedString::from(format!("-{name} ")), cx)),
             )
-    }
-
-    fn syntax_button(&self, cx: &mut Context<Self>) -> Div {
-        let on = self.show_syntax;
-        div()
-            .flex_none()
-            .p(px(2.))
-            .rounded(tokens::RADIUS)
-            .cursor_pointer()
-            .when(on, |d| d.bg(palette::bg_control_active()))
-            .when(!on, |d| d.hover(|d| d.bg(palette::bg_control())))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.show_syntax = !this.show_syntax;
-                    cx.notify();
-                }),
-            )
-            .child(svg().path(icons::INFO).size(px(13.)).text_color(if on {
-                palette::text()
-            } else {
-                palette::text_muted()
-            }))
-    }
-
-    fn syntax_sheet(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .px(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
-            .border_t_1()
-            .border_color(palette::border())
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(rox_i18n::t!("quick-play-syntax-title"))
-            .children(SYNTAX_KEYS.iter().map(|key| {
-                let example = rox_i18n::t!(&format!("{key}.example"));
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let example = example.clone();
-                            move |this, _, window, cx| {
-                                this.search.update(cx, |search, cx| {
-                                    search.append_term(&example, window, cx)
-                                });
-                            }
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(tokens::SPACE_XS)
-                            .rounded(tokens::RADIUS)
-                            .bg(palette::bg_control())
-                            .text_color(palette::text())
-                            .child(example),
-                    )
-                    .child(div().flex_1().min_w_0().child(rox_i18n::t!(*key)))
-            }))
     }
 
     fn seed_chip(&self, label: SharedString, cx: &mut Context<Self>) -> Div {
@@ -1190,7 +1121,15 @@ impl Render for QuickPlay {
                     .when(self.show_config, |d| d.child(self.config_panel(cx))),
             )
             .child(list)
-            .when(self.show_syntax, |d| d.child(self.syntax_sheet(cx)))
+            .when(self.show_syntax, |d| {
+                d.child(
+                    syntax_sheet(&self.search)
+                        .px(tokens::SPACE_SM)
+                        .py(tokens::SPACE_XS)
+                        .border_t_1()
+                        .border_color(palette::border()),
+                )
+            })
             .child(self.hint_row(cx))
             .when_some(self.error.clone(), |d, error| {
                 d.child(

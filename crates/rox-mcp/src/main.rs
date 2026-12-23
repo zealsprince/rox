@@ -179,8 +179,18 @@ fn base_tools() -> Value {
             "description": "Search the music library. Free terms match title, artist, \
                             album artist, album, and genre; a field: prefix narrows to \
                             one, as in artist:name or year:1990. Fields: title, artist, \
-                            albumartist, album, genre, year, folder, codec, rating, \
-                            plays, added. Each hit is the stored row track_info \
+                            albumartist, album, genre, year, originalyear, folder, \
+                            codec, source, comment, composer, rating, plays, \
+                            lastplayed, added, releasetype, label, media, \
+                            releasecountry, work, grouping, conductor, lyricist, \
+                            arranger, remixer. rating, plays, lastplayed and added \
+                            compare a number, the last two in days: rating:>=4, \
+                            lastplayed:<30d. A hyphen excludes, so \
+                            -lastplayed:<200d finds what hasn't been played in 200 \
+                            days, tracks never played included. folder: matches \
+                            any part of a path, and an equals sign with a full \
+                            path takes one folder and what's inside it: \
+                            folder:=\"/Music/Jazz\". Each hit is the stored row track_info \
                             gives, and its key field is the string add_to_queue and \
                             track_info take for that exact track. Radio stations \
                             match by name and come last, with source set to radio, \

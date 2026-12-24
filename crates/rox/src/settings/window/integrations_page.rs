@@ -39,6 +39,38 @@ fn connect_phase_line(phase: &AuthPhase, service: &SharedString) -> SharedString
     }
 }
 
+/// Laid out as a setting row, with a status that wraps beside the buttons: some run past a line.
+fn account_row(status: SharedString, intro: SharedString, actions: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_MD)
+                .child(div().flex_1().min_w_0().child(status.clone()))
+                .child(
+                    div()
+                        .id(ElementId::Name(status))
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .children(actions),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(intro),
+        )
+}
+
 impl SettingsWindow {
     fn set_discord_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         Settings::update(move |s| s.accounts.discord.enabled = on);
@@ -210,7 +242,8 @@ impl SettingsWindow {
                                     .into_any_element()
                             },
                         )
-                        .custom(
+                        .labelled(
+                            rox_i18n::t!("settings-integrations-discord-first-line").as_ref(),
                             &["discord", "line", "pattern", "title", "artist", "template"],
                             move || {
                                 presence_line_block(
@@ -224,7 +257,8 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .custom(
+                        .labelled(
+                            rox_i18n::t!("settings-integrations-discord-second-line").as_ref(),
                             &["discord", "line", "pattern", "album", "template"],
                             move || {
                                 presence_line_block(
@@ -238,7 +272,8 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .custom(
+                        .labelled(
+                            rox_i18n::t!("settings-integrations-discord-hover-line").as_ref(),
                             &[
                                 "discord", "hover", "tooltip", "artwork", "cover", "quality",
                                 "template",
@@ -332,17 +367,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(tokens::SPACE_MD)
             .children(fields)
-            .child(panel::setting_row(
-                status,
-                Some(intro),
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .children(actions),
-            ));
+            .child(account_row(status, intro, actions));
         let mut terms: Vec<&str> = vec![name.as_ref(), "account", "connect", "login", "scrobble"];
         terms.extend_from_slice(keywords);
         Section::new(q, icon, name.clone(), trailing, |rows| {
@@ -687,7 +712,7 @@ impl SettingsWindow {
         )
         .into_any_element();
 
-        let token_field = panel::setting_row(
+        let token_field = panel::setting_row_wrap(
             rox_i18n::t!("settings-integrations-listenbrainz-token-row"),
             None,
             div()
@@ -824,9 +849,11 @@ impl SettingsWindow {
                             .child(Input::new(&self.broadcast_user).w(px(104.)))
                             .child(Input::new(&self.broadcast_password).w(px(140.))),
                     )
-                    .custom(&["bitrate", "kbps", "quality", "encoder", "mp3"], || {
-                        self.broadcast_bitrate_row(cx).into_any_element()
-                    })
+                    .labelled(
+                        rox_i18n::t!("settings-audio-broadcast-bitrate").as_ref(),
+                        &["bitrate", "kbps", "quality", "encoder", "mp3"],
+                        || self.broadcast_bitrate_row(cx).into_any_element(),
+                    )
                 })
             },
         )

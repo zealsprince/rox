@@ -311,6 +311,9 @@ pub struct WindowsState {
     pub milkdrop_picker: Option<MilkdropPickerWindowState>,
     #[serde(deserialize_with = "lenient::option")]
     pub icons: Option<IconsWindowState>,
+    /// How Settings > Workspace shows the workspace's files.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub assets: IconsView,
     #[serde(deserialize_with = "lenient::option")]
     pub signals: Option<SignalsWindowState>,
     #[serde(deserialize_with = "lenient::option")]

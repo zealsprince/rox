@@ -74,6 +74,7 @@ use rox_viz::signal::Route;
 mod analysis;
 mod appearance_page;
 mod application_page;
+mod asset_previews;
 mod audio_page;
 mod icon_editor;
 mod integrations_page;
@@ -469,6 +470,7 @@ struct SettingsWindow {
     workspace_name: Entity<InputState>,
     workspace_card: Option<workspace_page::CardEditor>,
     workspace_authors: BTreeMap<String, String>,
+    asset_previews: Entity<asset_previews::AssetPreviews>,
     primary_layout: Option<String>,
     layout_lists: layout_page::LayoutLists,
     mini_layout: Option<String>,
@@ -1143,6 +1145,11 @@ impl SettingsWindow {
             }),
             workspace_card: None,
             workspace_authors: crate::workspaces::saved_authors(),
+            asset_previews: {
+                let previews = cx.new(asset_previews::AssetPreviews::new);
+                cx.observe(&previews, |_, _, cx| cx.notify()).detach();
+                previews
+            },
             primary_layout: settings.look.bundle.primary_layout.clone(),
             layout_lists: Default::default(),
             mini_layout: settings.look.bundle.mini_layout.clone(),
@@ -1736,6 +1743,10 @@ impl Render for SettingsWindow {
 
         self.sync_layout_lists(self.page == Page::Layout || (q.active() && !scoped));
         self.sync_dictionary_disk(self.page == Page::Library || (q.active() && !scoped), cx);
+        if self.page == Page::Workspace || (q.active() && !scoped) {
+            self.asset_previews
+                .update(cx, |previews, cx| previews.sync(cx));
+        }
 
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()

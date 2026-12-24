@@ -239,6 +239,11 @@ fn the_icons_window_opens_as_a_list_until_it_was_left_as_a_grid() {
         windows.icons.is_none(),
         "an unknown view reads as no saved state"
     );
+
+    let windows: WindowsState = serde_json::from_str(r#"{"assets": "grid"}"#).unwrap();
+    assert_eq!(windows.assets, IconsView::Grid);
+    let windows: WindowsState = serde_json::from_str(r#"{"assets": "tiles"}"#).unwrap();
+    assert_eq!(windows.assets, IconsView::List);
 }
 
 #[test]

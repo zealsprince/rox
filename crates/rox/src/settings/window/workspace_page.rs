@@ -3,8 +3,10 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rox_core::settings::assets;
-use rox_core::settings::{Asset, AssetKind};
+use rox_core::settings::{Asset, AssetKind, IconsView};
 use rox_panel_kit::PlaceholderKey as _;
+
+use super::asset_previews::Preview;
 
 pub(crate) struct CardEditor {
     name: String,
@@ -72,6 +74,78 @@ impl Capture {
                 rox_package::text::plain(typed.trim(), rox_package::preview::CAPTION_MAX, false);
         }
         pictures
+    }
+}
+
+/// An asset's picture in the list.
+const ASSET_ICON: Pixels = px(24.);
+const ASSET_TILE_MIN_W: Pixels = px(136.);
+const ASSET_TILE_PAD: Pixels = px(4.);
+
+/// How the tiles fill a page.
+#[derive(Clone, Copy)]
+struct AssetGrid {
+    columns: usize,
+    tile_w: Pixels,
+    thumb_h: Pixels,
+}
+
+fn asset_grid(page_w: Pixels) -> AssetGrid {
+    let gap = tokens::SPACE_SM;
+    let columns = ((page_w + gap) / (ASSET_TILE_MIN_W + gap)).floor().max(1.);
+    let tile_w = ((page_w - gap * (columns - 1.)) / columns).floor();
+
+    let thumb_h = ((tile_w - ASSET_TILE_PAD * 2.) * (9. / 16.)).max(px(0.));
+    AssetGrid {
+        columns: columns as usize,
+        tile_w,
+        thumb_h: thumb_h.round(),
+    }
+}
+
+/// A picture's size in pixels, or a font's family.
+fn asset_detail(preview: &Preview) -> Option<SharedString> {
+    match preview {
+        Preview::Picture { size: [w, h], .. } => Some(rox_i18n::t!(
+            "cover-inspector-pixels",
+            width = w.to_string(),
+            height = h.to_string()
+        )),
+        Preview::Font { family } => Some(family.clone()),
+        Preview::Pending | Preview::Failed => None,
+    }
+}
+
+/// The caller gives it its width.
+fn asset_thumb(kind: AssetKind, preview: Preview, height: Pixels, sample: gpui::Rems) -> Div {
+    let slot = div()
+        .h(height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control());
+
+    match preview {
+        Preview::Picture { image, .. } => slot.child(
+            gpui::img(image)
+                .size_full()
+                .object_fit(gpui::ObjectFit::Contain),
+        ),
+        Preview::Font { family } => slot
+            .font_family(family)
+            .text_size(sample)
+            .text_color(palette::text())
+            .child("Aa"),
+        Preview::Pending => slot,
+        Preview::Failed => {
+            let icon = match kind {
+                AssetKind::Font => icons::A_LARGE_SMALL,
+                _ => icons::IMAGE,
+            };
+            slot.child(svg().path(icon).size_4().text_color(palette::text_faint()))
+        }
     }
 }
 
@@ -164,7 +238,7 @@ impl SettingsWindow {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
             .section(self.workspaces_section(q, live, page_w, window, cx))
-            .section(self.assets_section(q, cx))
+            .section(self.assets_section(q, page_w, cx))
             .section(self.icons_section(q, cx))
     }
 
@@ -630,10 +704,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn assets_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
+    fn assets_section(&self, q: &Query, page_w: Pixels, cx: &mut Context<Self>) -> Section {
         let table = assets::all();
         let adding = ADDING_ASSETS.load(Ordering::Acquire);
         let dir = assets::dir();
+        let view = self.asset_previews.read(cx).view;
+        let shown = |asset: &Asset| ASSET_GROUPS.iter().any(|(kind, ..)| *kind == asset.kind);
 
         let add_label = if adding {
             rox_i18n::t!("settings-workspace-assets-adding")
@@ -647,6 +723,20 @@ impl SettingsWindow {
             .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
+            .when(table.iter().any(shown), |controls| {
+                controls.child(panel::choices_icons(
+                    &[
+                        (icons::ROWS_3, IconsView::List),
+                        (icons::LAYOUT_GRID, IconsView::Grid),
+                    ],
+                    view,
+                    |this: &mut Self, view, cx| {
+                        this.asset_previews
+                            .update(cx, |previews, cx| previews.set_view(view, cx));
+                    },
+                    cx,
+                ))
+            })
             .child(
                 small_button(
                     add_label,
@@ -709,10 +799,13 @@ impl SettingsWindow {
                                 .child(svg().path(icon).size_3().text_color(palette::text_muted()))
                                 .child(rox_i18n::t!(heading)),
                         );
-                        list =
-                            list.child(div().flex().flex_col().children(
-                                group.into_iter().map(|asset| self.asset_row(asset, cx)),
-                            ));
+                        list = list.child(match view {
+                            IconsView::List => div()
+                                .flex()
+                                .flex_col()
+                                .children(group.iter().map(|asset| self.asset_row(asset, cx))),
+                            IconsView::Grid => self.asset_tiles(&group, page_w, cx),
+                        });
                     }
 
                     list.into_any_element()
@@ -722,15 +815,21 @@ impl SettingsWindow {
     }
 
     fn asset_row(&self, asset: &Asset, cx: &mut Context<Self>) -> AnyElement {
-        let id = asset.id.clone();
+        let preview = self.asset_previews.read(cx).get(asset);
+        let detail = asset_detail(&preview);
 
         div()
-            .id(ElementId::Name(format!("asset-row:{id}").into()))
+            .id(ElementId::Name(format!("asset-row:{}", asset.id).into()))
             .flex()
             .flex_row()
             .items_center()
             .gap(tokens::SPACE_SM)
             .py(tokens::SPACE_XS)
+            .child(
+                asset_thumb(asset.kind, preview, ASSET_ICON, rems(0.75))
+                    .flex_none()
+                    .w(ASSET_ICON),
+            )
             .child(
                 div()
                     .flex_1()
@@ -738,23 +837,109 @@ impl SettingsWindow {
                     .truncate()
                     .child(SharedString::from(asset.file.clone())),
             )
+            .children(detail.map(|detail| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(palette::text_faint())
+                    .child(detail)
+            }))
             .child(
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(palette::text_muted())
                     .child(rox_core::fmt::fmt_bytes(asset.bytes)),
             )
-            .child(icon_button(icons::TRASH, false, {
-                let file = asset.file.clone();
-                cx.listener(move |this, _, _, cx| {
-                    this.pending = Some(Pending::RemoveAsset {
-                        id: id.clone(),
-                        file: file.clone(),
-                    });
-                    cx.notify();
-                })
-            }))
+            .child(self.asset_trash(asset, cx))
             .into_any_element()
+    }
+
+    fn asset_tile(&self, asset: &Asset, grid: AssetGrid, cx: &mut Context<Self>) -> AnyElement {
+        let preview = self.asset_previews.read(cx).get(asset);
+        let detail = asset_detail(&preview);
+        let file = SharedString::from(asset.file.clone());
+
+        div()
+            .id(ElementId::Name(format!("asset-tile:{}", asset.id).into()))
+            .flex_none()
+            .w(grid.tile_w)
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .p(ASSET_TILE_PAD)
+            .rounded(tokens::RADIUS)
+            .text_xs()
+            .hover(|tile| tile.bg(palette::bg_menu_hover()))
+            .child(asset_thumb(asset.kind, preview, grid.thumb_h, rems(2.)).w_full())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_XS)
+                    .child(
+                        div()
+                            .id("name")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(file.clone())
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(file.clone())
+                                    .build(window, cx)
+                            }),
+                    )
+                    .child(self.asset_trash(asset, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(tokens::SPACE_XS)
+                    .text_color(palette::text_muted())
+                    .child(div().flex_1().min_w_0().truncate().children(detail))
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(rox_core::fmt::fmt_bytes(asset.bytes)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn asset_tiles(&self, group: &[&Asset], page_w: Pixels, cx: &mut Context<Self>) -> Div {
+        let grid = asset_grid(page_w);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .children(group.chunks(grid.columns).map(|row| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(tokens::SPACE_SM)
+                    .children(row.iter().map(|asset| self.asset_tile(asset, grid, cx)))
+            }))
+    }
+
+    fn asset_trash(&self, asset: &Asset, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (id, file) = (asset.id.clone(), asset.file.clone());
+
+        icon_button(
+            icons::TRASH,
+            false,
+            cx.listener(move |this, _, _, cx| {
+                this.pending = Some(Pending::RemoveAsset {
+                    id: id.clone(),
+                    file: file.clone(),
+                });
+                cx.notify();
+            }),
+        )
+        .keyed(SharedString::from(format!("asset-trash-{}", asset.id)))
     }
 
     fn add_assets(&mut self, window: &mut Window, cx: &mut Context<Self>) {

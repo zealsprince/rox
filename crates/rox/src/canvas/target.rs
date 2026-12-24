@@ -808,6 +808,14 @@ impl Source {
         self.send(|out| out.name_tags(tags));
     }
 
+    fn corners(&self, corners: Corners) {
+        if self.shared.lock().out.corners == corners {
+            return;
+        }
+
+        self.send(|out| out.name_corners(corners));
+    }
+
     fn point(&self, pointer: Pointer) {
         self.send(|out| out.point(pointer));
     }
@@ -1789,6 +1797,8 @@ struct Outbox {
     pool_due: bool,
     palette: Option<String>,
     palette_due: bool,
+    corners: Corners,
+    corners_due: bool,
     cover: Option<CoverAsk>,
     cover_due: bool,
     tempo: Option<Tempo>,
@@ -1827,6 +1837,13 @@ impl Outbox {
         if self.palette.as_deref() != Some(line) {
             self.palette = Some(line.to_string());
             self.palette_due = self.wants.palette;
+        }
+    }
+
+    fn name_corners(&mut self, corners: Corners) {
+        if self.corners != corners {
+            self.corners = corners;
+            self.corners_due = true;
         }
     }
 
@@ -1881,6 +1898,8 @@ impl Outbox {
         self.wants = wants;
         self.pool_due = self.pool.is_some();
         self.palette_due = wants.palette && self.palette.is_some();
+        // A renderer takes a window it hears nothing about for a square one.
+        self.corners_due = self.corners != Corners::default();
         self.cover_due = wants.cover && self.cover.is_some();
         self.tempo_due = wants.tempo && self.tempo.is_some();
         self.tags_due = wants.tags && self.tags.is_some();
@@ -1928,6 +1947,11 @@ impl Outbox {
         {
             self.palette_due = false;
             return Ok(palette.clone());
+        }
+
+        if self.corners_due {
+            self.corners_due = false;
+            return Ok(self.corners.line());
         }
 
         if self.tempo_due
@@ -2271,6 +2295,13 @@ impl Target {
     pub(crate) fn point(&self, pointer: Pointer) {
         match &self.inner {
             Inner::Renderer { source, .. } => source.point(pointer),
+            Inner::Share(_) => {}
+        };
+    }
+
+    pub(crate) fn corners(&self, corners: Corners) {
+        match &self.inner {
+            Inner::Renderer { source, .. } => source.corners(corners),
             Inner::Share(_) => {}
         };
     }

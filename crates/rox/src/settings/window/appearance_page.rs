@@ -13,6 +13,7 @@ pub(super) struct Running {
     backdrop_strength: f32,
     frame: Frame,
     slider: tokens::SliderLook,
+    window_rounding: f32,
     /// Dark, then light.
     palettes: [BTreeMap<String, String>; 2],
 }
@@ -25,6 +26,7 @@ impl Running {
             backdrop_strength: palette::app_backdrop_strength(),
             frame: settings::app_frame(),
             slider: tokens::app_slider_look(),
+            window_rounding: tokens::window_rounding(),
             palettes: [palette::Mode::Dark, palette::Mode::Light]
                 .map(|mode| palette::theme_palette(mode).to_map()),
         }
@@ -48,6 +50,11 @@ impl Running {
         );
         settings::lay_changes(&mut look.frame, &was.frame, &self.frame);
         settings::lay_changes(&mut look.slider, &was.slider, &self.slider);
+        settings::lay_changes(
+            &mut look.window_rounding,
+            &was.window_rounding,
+            &self.window_rounding,
+        );
 
         let [dark, light] = &self.palettes;
         settings::lay_changes(&mut bundle.palette_dark, &was.palettes[0], dark);
@@ -536,6 +543,13 @@ impl SettingsWindow {
         self.frame_edited(cx);
     }
 
+    fn set_window_rounding(&mut self, rounding: f32, cx: &mut Context<Self>) {
+        self.look_edit_begins();
+        declared::WINDOW_ROUNDING.apply(rounding, cx);
+        self.persist_appearance_soon(cx);
+        cx.notify();
+    }
+
     fn set_slider_rounding(&mut self, rounding: f32, cx: &mut Context<Self>) {
         let look = tokens::SliderLook {
             rounding,
@@ -801,6 +815,22 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.toggle(&declared::OS_DECORATIONS, cx)
+                        .when(
+                            cfg!(target_os = "linux") && !settings::os_decorations(),
+                            |rows| {
+                                rows.keyed(
+                                    declared::WINDOW_ROUNDING.label,
+                                    declared::WINDOW_ROUNDING.search,
+                                    self.frame_row(
+                                        &self.window_rounding_scrub,
+                                        tokens::window_rounding(),
+                                        tokens::WINDOW_ROUNDING_MAX,
+                                        Self::set_window_rounding,
+                                        cx,
+                                    ),
+                                )
+                            },
+                        )
                         .keyed(
                             "settings-appearance-bare-child-windows",
                             &["title bar", "chrome", "frameless", "settings", "popout"],
@@ -1929,6 +1959,7 @@ mod tests {
             backdrop_strength: 0.8,
             frame: Frame::DEFAULT,
             slider: tokens::SliderLook::DEFAULT,
+            window_rounding: 0.0,
             palettes: [
                 Palette::default().to_map(),
                 BTreeMap::from([("accent".to_string(), "#111111".to_string())]),
@@ -1937,6 +1968,7 @@ mod tests {
         let mut now = was.clone();
         now.surface_opacity = 0.7;
         now.frame.rounding = 4.0;
+        now.window_rounding = 12.0;
         now.palettes[1].insert("accent".into(), "#222222".into());
 
         // Edited by hand while the page's save waited.
@@ -1951,6 +1983,7 @@ mod tests {
         let bundle = &file.look.bundle;
         let look = &bundle.appearance;
         assert_eq!((look.surface_opacity, look.frame.rounding), (0.7, 4.0));
+        assert_eq!(look.window_rounding, 12.0);
         assert_eq!(bundle.palette_light["accent"], "#222222");
 
         assert_eq!((file.app_font_size, look.backdrop_strength), (20.0, 0.3));

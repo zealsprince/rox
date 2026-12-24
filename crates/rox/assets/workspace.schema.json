@@ -165,6 +165,7 @@
           "rescan": true
         },
         "os_decorations": true,
+        "window_rounding": 0.0,
         "bare_child_windows": false,
         "child_titlebar": true,
         "chrome_style": "icons",
@@ -1009,6 +1010,12 @@
           "description": "Whether the main windows get the OS's own titlebar and borders.",
           "type": "boolean",
           "default": true
+        },
+        "window_rounding": {
+          "description": "How far the corners of every window round where rox draws the frame,\nin px, up to 24. Linux only, while `os_decorations` is off.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
         },
         "bare_child_windows": {
           "description": "Whether child windows go bare too while `os_decorations` is off.",

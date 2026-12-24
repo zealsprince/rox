@@ -936,6 +936,17 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
   slower and darker and Bars drawing its bars at half strength.
 - It's sent no pointer. A backdrop sits under every panel, and what the pointer does over
   the window is theirs. Its session never gets a `pointer` line.
+- It can be told how round the window's corners are, in a `corners` line. A look can round
+  the windows rox draws the frame of (Window Rounding, Linux only), and rox cuts the
+  picture along with everything else, so nothing has to be done about it. The line is for
+  a picture that follows the window's outline, the way a rim or a glow along the edge does.
+  It holds four radii in the picture's pixels, to one decimal: top left, top right, bottom
+  right, bottom left. They're the picture's own curve, a pixel of the window tighter than
+  the frame's (`cut`, `rox/src/backdrop_renderer.rs`). A corner on a tiled edge is 0, and
+  all four are in a maximised or fullscreen window. The line comes once the session runs
+  and the window draws, then again whenever a radius changes, which a new size or Render
+  Scale can do too. It needs no grant. A renderer that has been sent none is in a window
+  with square corners, so one that doesn't know the line loses nothing but the curve.
 - Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and not
   its `background`, while song theming is off and no Milkdrop backdrop runs under it. rox
   paints that floor under the picture then, solid whatever Surface Opacity is
@@ -1417,7 +1428,7 @@ starts the next. Read each line as JSON. Key order and number spelling aren't pa
 the contract, and a line or key a renderer doesn't know should be skipped.
 
 These are every line rox writes (`hello` in `rox-services/src/renderers/hello.rs`; `pause_line`, `pool_line`, `signals_line`, `Pointer::line`, `palette_line`,
-`cover_line`, `Tempo::line`, `size_line`, `settings_line` and `max_fps_line` in `target.rs`, and `Tags::line` in `target/wire.rs`):
+`cover_line`, `Tempo::line`, `size_line`, `settings_line` and `max_fps_line` in `target.rs`, and `Tags::line` and `Corners::line` in `target/wire.rs`):
 
 ```json
 {"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
@@ -1431,6 +1442,7 @@ These are every line rox writes (`hello` in `rox-services/src/renderers/hello.rs
 {"tempo":null}
 {"tags":{"title":"Lanterns Over Kettle Bay","artist":"Marrow Vale","album":"Low Tide Almanac","album_artist":"Marrow Vale","genre":"Ambient","date":"2019-04","year":2019,"disc_no":1,"track_no":3,"duration_ms":241500}}
 {"tags":{}}
+{"corners":[11.0,11.0,11.0,11.0]}
 {"size":{"width":1600,"height":896}}
 {"settings":{"look":"ember","rate":60}}
 {"max_fps":30}
@@ -1451,8 +1463,8 @@ write it in that language. A language switch doesn't restart a session, so the n
 reaches a renderer at its next start, and a renderer treats a missing `locale` as
 unknown. The settings rows rox draws for it follow a switch at once
 ([Settings](#settings)). The lines that follow are the same for every host, but a
-backdrop is sent no pointer and names the window's floor as its stage
-([The backdrop](#the-backdrop)). A renderer whose manifest says
+backdrop is sent no pointer, names the window's floor as its stage and can be told the
+window's corners ([The backdrop](#the-backdrop)). A renderer whose manifest says
 `resizes` finds the mapping's own size under `frames`, the same as
 `ROX_FRAMES_WIDTH` and `ROX_FRAMES_HEIGHT`: the most it can draw at. One that doesn't
 gets no `frames` key, and its `width` and `height` are the mapping's. A renderer whose
@@ -1667,7 +1679,8 @@ What follows comes with the canvas's next paint of the target, as it would have 
 the pause: the `pool`
 line if the pool changed while it was paused, ahead of anything else, then the
 `palette` line if a colour changed, the `tempo` line if the tempo or the track changed,
-the `tags` line if the tags or the track changed, the cover written again with its `cover` line if the track changed, and `signals` lines
+the `tags` line if the tags or the track changed, a backdrop's `corners` line if they
+changed, the cover written again with its `cover` line if the track changed, and `signals` lines
 again once music plays (`Outbox` and `Source::feed`,
 `target.rs`). A pool, palette, tempo, tags or cover that didn't change isn't sent again, and
 neither is `hello`. Pointer events and a `signals` line from playing music that were waiting when

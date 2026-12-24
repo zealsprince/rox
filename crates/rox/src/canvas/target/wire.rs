@@ -18,6 +18,22 @@ pub(crate) struct Feed {
     pub(super) tags: Option<Tags>,
 }
 
+/// The radii the window cuts the picture's corners to, in the picture's pixels: top left, top
+/// right, bottom right, bottom left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Corners([f32; 4]);
+
+impl Corners {
+    pub(crate) fn new(radii: [f32; 4]) -> Corners {
+        Corners(radii.map(|radius| (radius * 10.).round() / 10.))
+    }
+
+    pub(super) fn line(&self) -> String {
+        let radii = self.0.map(|radius| rounded(f64::from(radius), 1));
+        format!("{}\n", serde_json::json!({ "corners": radii }))
+    }
+}
+
 /// The path never leaves rox: the renderer gets pixels.
 #[derive(Clone, Default)]
 pub(crate) struct CoverAsk {

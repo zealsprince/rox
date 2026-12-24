@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 
 use gpui::App;
 use rox_design::palette::{self, ArtTint};
+use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
@@ -130,6 +131,25 @@ pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static WINDOW_ROUNDING: Range<AppearanceBundle> = Range {
+    name: "window_rounding",
+    label: "settings-appearance-window-rounding",
+    search: &["corner radius", "rounded", "corners", "frameless"],
+    shape: Bounds {
+        min: 0.0,
+        max: tokens::WINDOW_ROUNDING_MAX,
+    },
+    get: |a| a.window_rounding,
+    put: |a, rounding| a.window_rounding = rounding,
+    live: Live::Elsewhere {
+        load: tokens::window_rounding,
+        store: tokens::set_window_rounding,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static CHROME_STYLE: Choice<AppearanceBundle, ChromeStyle> = Choice {
     name: "chrome_style",
     label: "settings-appearance-chrome-style",
@@ -179,6 +199,7 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &RATING_DOTS,
     &HIDE_MENUBAR,
     &OS_DECORATIONS,
+    &WINDOW_ROUNDING,
     &CHROME_STYLE,
     &CHROME_SIDE,
     &RESIZE_BORDER,

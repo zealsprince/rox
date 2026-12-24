@@ -382,6 +382,9 @@ pub struct AppearanceBundle {
     pub menubar_buttons: MenubarButtons,
     /// Whether the main windows get the OS's own titlebar and borders.
     pub os_decorations: bool,
+    /// How far the corners of every window round where rox draws the frame,
+    /// in px, up to 24. Linux only, while `os_decorations` is off.
+    pub window_rounding: f32,
     /// Whether child windows go bare too while `os_decorations` is off.
     pub bare_child_windows: bool,
     /// Whether those bare child windows draw the fallback titlebar.
@@ -418,6 +421,7 @@ impl Default for AppearanceBundle {
             hide_menubar: false,
             menubar_buttons: MenubarButtons::default(),
             os_decorations: true,
+            window_rounding: 0.0,
             bare_child_windows: false,
             child_titlebar: true,
             chrome_style: ChromeStyle::default(),

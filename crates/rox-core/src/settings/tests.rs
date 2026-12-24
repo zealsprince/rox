@@ -1917,6 +1917,38 @@ fn shader_approved_trusts_what_the_build_ships() {
 }
 
 #[test]
+fn window_rounding_rides_the_look_whether_or_not_anything_draws_it() {
+    let old: WorkspaceBundle =
+        serde_json::from_value(serde_json::json!({ "appearance": { "os_decorations": false } }))
+            .unwrap();
+    assert_eq!(old.appearance.window_rounding, 0.0);
+
+    // The system draws the frame here, as it does wherever the rounding has no effect.
+    let carried: WorkspaceBundle = serde_json::from_value(serde_json::json!({
+        "appearance": { "os_decorations": true, "window_rounding": 14.0 }
+    }))
+    .unwrap();
+    let mut settings = Settings::default();
+    carried.apply_to(&mut settings);
+    assert!(!declared::bound_all(&mut settings, &Settings::default()));
+
+    let saved = WorkspaceBundle::from_settings("kept".to_string(), &settings);
+    let written = serde_json::to_value(&saved).unwrap();
+    assert_eq!(written["appearance"]["window_rounding"], 14.0);
+    assert_eq!(written["appearance"]["os_decorations"], true);
+}
+
+#[test]
+fn window_rounding_is_held_to_its_ceiling() {
+    for (written, held) in [(80.0, 24.0), (-3.0, 0.0), (f32::NAN, 0.0)] {
+        let mut settings = Settings::default();
+        declared::WINDOW_ROUNDING.write(&mut settings, written);
+        assert!(declared::bound_all(&mut settings, &Settings::default()));
+        assert_eq!(declared::WINDOW_ROUNDING.read(&settings), held);
+    }
+}
+
+#[test]
 fn frame_clamps_each_knob_to_its_ceiling() {
     let clamped = Frame {
         margin: Sides::all(MARGIN_MAX + 100.0),

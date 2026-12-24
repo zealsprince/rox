@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -28,7 +28,7 @@ use rox_playback::Shift;
 use rox_playback::StationInfo;
 use rox_playback::StreamState;
 use rox_playback::continuation::{self, Pick};
-use rox_playback::convolver::{self, Convolver, ConvolverParams};
+use rox_playback::convolver::{self, Convolver, ConvolverParams, WavIr};
 pub use rox_playback::convolver::{
     BuiltinHesuviProfile, ConvolverMode, IrLayout, POINT_BL, POINT_BR, POINT_FC, POINT_FL,
     POINT_FR, POINT_SL, POINT_SR, SURROUND_POINTS,
@@ -46,7 +46,7 @@ use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
-use crate::player_file::OnFile;
+use crate::player_file::{self, Kept, OnFile};
 use crate::queue_context::QueueContext;
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::resume::{self, Resume};
@@ -962,7 +962,7 @@ impl Player {
             open_ids: 0,
             error: None,
             feed: Arc::new(AudioFeed::new()),
-            on_file: OnFile::new(&settings),
+            on_file: OnFile::new(player_file::PLAYBACK, &settings),
             settings,
             pump: None,
             glide: None,
@@ -4709,17 +4709,69 @@ fn why_line(why: &Why) -> SharedString {
     }
 }
 
-fn eq_params() -> &'static Arc<EqParams> {
-    static EQ: OnceLock<Arc<EqParams>> = OnceLock::new();
+/// Process-wide values, with what the file held of them when they were last read or written.
+struct ProcessWide<P> {
+    params: Arc<P>,
+    on_file: Mutex<OnFile>,
+}
+
+impl<P> ProcessWide<P> {
+    fn new(params: P, kept: &'static [Kept], settings: &Settings) -> ProcessWide<P> {
+        ProcessWide {
+            params: Arc::new(params),
+            on_file: Mutex::new(OnFile::new(kept, settings)),
+        }
+    }
+
+    fn on_file(&self) -> MutexGuard<'_, OnFile> {
+        self.on_file.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn shared_eq() -> &'static ProcessWide<EqParams> {
+    static EQ: OnceLock<ProcessWide<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
-        let saved = Settings::load().eq;
-        Arc::new(EqParams::new(
-            saved.enabled,
-            &saved.gains,
-            &saved.freqs,
-            &saved.qs,
-        ))
+        let settings = Settings::load();
+        let saved = &settings.eq;
+        let params = EqParams::new(saved.enabled, &saved.gains, &saved.freqs, &saved.qs);
+        ProcessWide::new(params, player_file::EQ, &settings)
     })
+}
+
+fn eq_params() -> &'static Arc<EqParams> {
+    &shared_eq().params
+}
+
+fn save_eq() {
+    let eq = shared_eq();
+    eq.on_file().save(&player_file::running_eq(&eq.params));
+}
+
+/// Applies what a hand edit to the settings file changed of the equalizer and the convolver, and
+/// names it.
+pub fn reseed_eq(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    if before.eq == edited.eq {
+        return Vec::new();
+    }
+
+    let eq = shared_eq();
+    let mut applied = player_file::apply_eq(&before.eq, &edited.eq, &eq.params);
+    eq.on_file().took(edited);
+
+    let (was, now) = (&before.eq.convolver, &edited.eq.convolver);
+    if was != now {
+        applied.extend(player_file::apply_convolver(was, now, &CONVOLVER.params));
+        if (&was.profile, &was.ir_path) != (&now.profile, &now.ir_path) {
+            CONVOLVER.params.set_ir(saved_ir(now));
+            applied.push("eq.convolver.profile");
+        }
+        CONVOLVER.on_file().took(edited);
+    }
+
+    if !applied.is_empty() {
+        eq_changed(cx);
+    }
+    applied
 }
 
 #[derive(Default)]
@@ -4759,8 +4811,7 @@ pub fn set_eq_gain(band: usize, db: f32, cx: &mut App) {
 
 pub fn flatten_eq(cx: &mut App) {
     eq_params().flatten();
-    let gains = eq_params().gains();
-    Settings::update(move |s| s.eq.gains = gains);
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4789,34 +4840,20 @@ pub fn reset_eq_band(band: usize, cx: &mut App) {
     params.set_freq(band, rox_playback::eq::BAND_HZ[band]);
     params.set_gain(band, 0.0);
     params.set_q(band, rox_playback::eq::Q_DEFAULT);
-    let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
 pub fn reset_eq_shape(cx: &mut App) {
     eq_params().reset_shape();
-    let (freqs, qs) = (eq_params().freqs(), eq_params().qs());
-    Settings::update(move |s| {
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
 pub fn apply_graphic_eq(gains: &[f32; rox_playback::eq::BANDS], cx: &mut App) {
     let params = eq_params();
     params.apply_graphic_curve(gains);
-    let (gains_vec, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains_vec;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4828,12 +4865,7 @@ pub fn apply_eq_bands(bands: &[(f32, f32, f32)], cx: &mut App) {
         params.set_q(band, q);
     }
 
-    let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4847,20 +4879,13 @@ fn persist_eq_soon(cx: &mut App) {
         if GEN.load(Ordering::Relaxed) != mine {
             return;
         }
-        let params = eq_params();
-        let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-        Settings::update(move |s| {
-            s.eq.gains = gains;
-            s.eq.freqs = freqs;
-            s.eq.qs = qs;
-        });
+        save_eq();
     })
     .detach();
 }
 
-static CONVOLVER: std::sync::LazyLock<Arc<ConvolverParams>> = std::sync::LazyLock::new(|| {
-    let saved = Settings::load().eq.convolver;
-    let ir = saved.profile.load_ir().or_else(|| {
+fn saved_ir(saved: &ConvolverSettings) -> Option<WavIr> {
+    saved.profile.load_ir().or_else(|| {
         let path = std::path::Path::new(saved.ir_path.as_ref()?);
         let name = path
             .file_name()
@@ -4868,21 +4893,28 @@ static CONVOLVER: std::sync::LazyLock<Arc<ConvolverParams>> = std::sync::LazyLoc
             .unwrap_or("ir.wav");
         let file = std::fs::File::open(path).ok()?;
         convolver::parse_wav_reader(name, std::io::BufReader::new(file)).ok()
+    })
+}
+
+static CONVOLVER: std::sync::LazyLock<ProcessWide<ConvolverParams>> =
+    std::sync::LazyLock::new(|| {
+        let settings = Settings::load();
+        let saved = &settings.eq.convolver;
+        let params = ConvolverParams::new(
+            saved.enabled,
+            saved.wet,
+            saved.gain_db,
+            saved.mode,
+            saved.stereo_width,
+            saved.crossfeed,
+            Some(&saved.channel_gains_db),
+            saved_ir(saved),
+        );
+        ProcessWide::new(params, player_file::CONVOLVER, &settings)
     });
-    Arc::new(ConvolverParams::new(
-        saved.enabled,
-        saved.wet,
-        saved.gain_db,
-        saved.mode,
-        saved.stereo_width,
-        saved.crossfeed,
-        Some(&saved.channel_gains_db),
-        ir,
-    ))
-});
 
 pub fn convolver_params() -> &'static Arc<ConvolverParams> {
-    &CONVOLVER
+    &CONVOLVER.params
 }
 
 pub fn convolver_enabled() -> bool {
@@ -5035,21 +5067,8 @@ fn persist_convolver_soon(cx: &mut App) {
         if GEN.load(Ordering::Relaxed) != mine {
             return;
         }
-        let params = convolver_params();
-        let wet = params.wet();
-        let gain_db = params.gain_db();
-        let width = params.stereo_width();
-        let crossfeed = params.crossfeed();
-        let channel_gains: Vec<f32> = (0..SURROUND_POINTS)
-            .map(|ch| params.channel_gain_db(ch))
-            .collect();
-        Settings::update(move |s| {
-            s.eq.convolver.wet = wet;
-            s.eq.convolver.gain_db = gain_db;
-            s.eq.convolver.stereo_width = width;
-            s.eq.convolver.crossfeed = crossfeed;
-            s.eq.convolver.channel_gains_db = channel_gains;
-        });
+        let running = player_file::running_convolver(&CONVOLVER.params);
+        CONVOLVER.on_file().save(&running);
     })
     .detach();
 }

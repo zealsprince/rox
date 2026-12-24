@@ -937,7 +937,7 @@ impl BackdropVisualConfig {
 }
 
 /// Last.fm binds a session to the api key that authorized it.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastfmSession {
     pub key: String,
@@ -950,7 +950,7 @@ impl LastfmSession {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lastfm {
     pub api_key: String,
@@ -1031,7 +1031,7 @@ impl Lastfm {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListenBrainz {
     pub token: String,

@@ -1970,6 +1970,8 @@ fn reload_core(file: &Path, cx: &mut App) {
     let mut applied = settings::declared::reseed_core(&before, &edited, cx);
     applied.extend(reseed_hand_written(&before, &edited, cx));
     applied.extend(reseed_playback(&before, &edited, cx));
+    applied.extend(rox_services::player::reseed_eq(&before, &edited, cx));
+    applied.extend(reseed_scrobbling(&before, &edited, cx));
     if applied.is_empty() {
         return;
     }
@@ -2045,6 +2047,16 @@ fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'
             }
             player.took_file(edited);
         });
+    }
+    applied
+}
+
+fn reseed_scrobbling(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    let mut applied = Vec::new();
+    for state in crate::workspace::running_states(cx) {
+        applied = state
+            .scrobbler
+            .update(cx, |scrobbler, cx| scrobbler.reseed(before, edited, cx));
     }
     applied
 }

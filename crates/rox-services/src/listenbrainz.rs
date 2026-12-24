@@ -1,9 +1,9 @@
 use gpui::{Context, Entity, Subscription};
 
-use rox_core::settings::Settings;
+use rox_core::settings::{self, Settings};
 use rox_net::listenbrainz::{self, Listen};
 
-use crate::lastfm::{Crossed, Scrobbler, Started};
+use crate::lastfm::{Crossed, Scrobbler, Started, save_account};
 
 const BACKLOG_CAP: usize = 100;
 
@@ -17,7 +17,8 @@ pub enum Status {
 }
 
 pub struct ListenBrainz {
-    config: rox_core::settings::ListenBrainz,
+    config: settings::ListenBrainz,
+    on_file: settings::ListenBrainz,
     backlog: Vec<Listen>,
     validation: u64,
     sending: bool,
@@ -44,6 +45,7 @@ impl ListenBrainz {
             }
         };
         let mut this = ListenBrainz {
+            on_file: config.clone(),
             config,
             backlog: Vec::new(),
             validation: 0,
@@ -59,7 +61,7 @@ impl ListenBrainz {
         this
     }
 
-    pub fn config(&self) -> &rox_core::settings::ListenBrainz {
+    pub fn config(&self) -> &settings::ListenBrainz {
         &self.config
     }
 
@@ -75,9 +77,13 @@ impl ListenBrainz {
         !self.config.token.is_empty()
     }
 
-    fn persist(&self) {
-        let config = self.config.clone();
-        Settings::update(move |s| s.accounts.listenbrainz = config);
+    fn persist(&mut self) {
+        save_account(
+            &mut self.on_file,
+            &self.config,
+            |s| &mut s.accounts.listenbrainz,
+            settings::lay_changes,
+        );
     }
 
     pub fn settled(&self, url: &str, token: &str) -> bool {
@@ -265,6 +271,22 @@ fn landed(backlog: &mut Vec<Listen>, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_validated_name_leaves_a_hand_edited_token_alone() {
+        let was = settings::ListenBrainz {
+            token: "first".into(),
+            ..Default::default()
+        };
+        let mut now = was.clone();
+        now.username = Some("listener".into());
+
+        let mut file = was.clone();
+        file.token = "second".into();
+        settings::lay_changes(&mut file, &was, &now);
+        assert_eq!(file.token, "second");
+        assert_eq!(file.username, now.username);
+    }
 
     fn listen(title: &str) -> Listen {
         Listen::new(

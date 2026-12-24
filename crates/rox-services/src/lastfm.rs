@@ -8,11 +8,12 @@ use rox_library::listen_time::Context as ListenContext;
 use rox_library::store::TrackMeta;
 use rox_playback::IcyTitle;
 
-use rox_core::settings::{Lastfm, LastfmSession, PluginRecord, Settings, clamp_threshold};
+use rox_core::settings::{self, Lastfm, LastfmSession, PluginRecord, Settings, clamp_threshold};
 use rox_plugins::Kind;
 
 use crate::catalog::{Library, LibraryEvent};
 use crate::player::Player;
+use crate::player_file::{self, OnFile};
 use crate::radio::{Radio, TitleChanged, live_tags};
 
 pub use rox_net::lastfm::{ApiError, AuthPhase, call, has_builtin_keys, keys};
@@ -42,6 +43,45 @@ pub(crate) fn reply_missing(field: &str) -> String {
         field = field.to_string()
     )
     .to_string()
+}
+
+/// Saves what changed in an account since `on_file`, and brings `on_file` along once the file
+/// shows it: a write that failed is tried again by the next.
+pub(crate) fn save_account<T: Clone + PartialEq>(
+    on_file: &mut T,
+    now: &T,
+    slot: fn(&mut Settings) -> &mut T,
+    lay: fn(&mut T, &T, &T),
+) {
+    let mut laid = None;
+    Settings::update(|s| {
+        let file = slot(s);
+        lay(file, on_file, now);
+        laid = Some(file.clone());
+    });
+
+    if laid.as_ref() == Some(&*slot(&mut Settings::load())) {
+        on_file.clone_from(now);
+    }
+}
+
+/// A session taken out of the file by hand stays out: the move to the api key it belongs to
+/// would write it back.
+fn lay_lastfm(file: &mut Lastfm, was: &Lastfm, now: &Lastfm) {
+    let mut now = now.clone();
+    let moved = was
+        .sessions
+        .iter()
+        .find(|(key, _)| !now.sessions.contains_key(*key));
+
+    if let Some((key, session)) = moved
+        && !file.sessions.contains_key(key)
+    {
+        now.sessions
+            .retain(|key, held| was.sessions.contains_key(key) || held != session);
+    }
+
+    settings::lay_changes(file, was, &now);
 }
 
 /// A scrobbler that signs in through a browser approval, the flow both scrobblers share.
@@ -444,8 +484,10 @@ impl SignIn for Scrobbler {
 pub struct Scrobbler {
     library: Entity<Library>,
     config: Lastfm,
+    config_on_file: Lastfm,
     scrobbling: bool,
     threshold: f32,
+    on_file: OnFile,
     phase: AuthPhase,
     watch: Option<Watch>,
     filed: VecDeque<(TrackKey, IcyTitle)>,
@@ -504,6 +546,8 @@ impl Scrobbler {
         let settings = Settings::load();
         Scrobbler {
             library: library.clone(),
+            on_file: OnFile::new(player_file::SCROBBLING, &settings),
+            config_on_file: settings.accounts.lastfm.clone(),
             config: settings.accounts.lastfm,
             scrobbling: settings.scrobbling,
             threshold: settings.scrobble_threshold,
@@ -601,18 +645,49 @@ impl Scrobbler {
         self.config.love_favourites && self.connected()
     }
 
-    fn persist(&self) {
-        let lastfm = self.config.clone();
-        let scrobbling = self.scrobbling;
-        let threshold = self.threshold;
-        Settings::update(move |s| {
-            s.accounts.lastfm = lastfm;
-            s.scrobbling = scrobbling;
-            s.scrobble_threshold = threshold;
-        });
+    fn persist_account(&mut self) {
+        save_account(
+            &mut self.config_on_file,
+            &self.config,
+            |s| &mut s.accounts.lastfm,
+            lay_lastfm,
+        );
     }
 
-    fn persist_soon(&self, cx: &mut Context<Self>) {
+    fn persist_scrobbling(&mut self) {
+        let mut running = Settings::default();
+        running.scrobbling = self.scrobbling;
+        running.scrobble_threshold = self.threshold;
+        self.on_file.save(&running);
+    }
+
+    /// Applies what a hand edit to the settings file changed here, and names it.
+    pub fn reseed(
+        &mut self,
+        before: &Settings,
+        edited: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Vec<&'static str> {
+        let mut applied = Vec::new();
+
+        if before.scrobbling != edited.scrobbling {
+            self.scrobbling = edited.scrobbling;
+            applied.push("scrobbling");
+        }
+
+        if before.scrobble_threshold != edited.scrobble_threshold {
+            self.threshold = clamp_threshold(edited.scrobble_threshold);
+            applied.push("scrobble_threshold");
+        }
+
+        self.on_file.took(edited);
+        if !applied.is_empty() {
+            cx.notify();
+        }
+        applied
+    }
+
+    fn persist_scrobbling_soon(&self, cx: &mut Context<Self>) {
         static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mine = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         cx.spawn(async move |this, cx| {
@@ -622,32 +697,32 @@ impl Scrobbler {
             if GEN.load(std::sync::atomic::Ordering::Relaxed) != mine {
                 return;
             }
-            this.update(cx, |this, _| this.persist()).ok();
+            this.update(cx, |this, _| this.persist_scrobbling()).ok();
         })
         .detach();
     }
 
     pub fn set_api_key(&mut self, key: String, cx: &mut Context<Self>) {
         self.config.api_key = key;
-        self.persist();
+        self.persist_account();
         cx.notify();
     }
 
     pub fn set_api_secret(&mut self, secret: String, cx: &mut Context<Self>) {
         self.config.api_secret = secret;
-        self.persist();
+        self.persist_account();
         cx.notify();
     }
 
     pub fn set_scrobbling(&mut self, on: bool, cx: &mut Context<Self>) {
         self.scrobbling = on;
-        self.persist();
+        self.persist_scrobbling();
         cx.notify();
     }
 
     pub fn set_love_favourites(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.love_favourites = on;
-        self.persist();
+        self.persist_account();
         if on {
             self.seed_favourites(cx);
         } else {
@@ -661,7 +736,7 @@ impl Scrobbler {
     pub fn set_threshold(&mut self, threshold: f32, cx: &mut Context<Self>) {
         self.threshold = clamp_threshold(threshold);
 
-        self.persist_soon(cx);
+        self.persist_scrobbling_soon(cx);
         cx.notify();
     }
 
@@ -696,7 +771,7 @@ impl Scrobbler {
             |this, session_key, username, cx| {
                 let api_key = this.api_key().to_string();
                 this.config.connect(&api_key, session_key, username);
-                this.persist();
+                this.persist_account();
 
                 this.seed_favourites(cx);
             },
@@ -721,14 +796,14 @@ impl Scrobbler {
         self.favourites = None;
         self.loves.clear();
         self.love_error = None;
-        self.persist();
+        self.persist_account();
         cx.notify();
     }
 
     fn call_landed(&mut self, cx: &mut Context<Self>) {
         let api_key = self.api_key().to_string();
         if self.config.attribute(&api_key) {
-            self.persist();
+            self.persist_account();
             cx.notify();
         }
     }
@@ -1182,6 +1257,76 @@ fn back_to_the_top(delta: f64, position: f64, duration: Option<f64>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{Lastfm, lay_lastfm};
+
+    fn signed_in(api_key: &str) -> Lastfm {
+        let mut account = Lastfm {
+            api_key: "app-key".into(),
+            api_secret: "app-secret".into(),
+            ..Lastfm::default()
+        };
+        account.connect(api_key, "session".into(), "listener".into());
+        account
+    }
+
+    #[test]
+    fn a_save_leaves_what_the_file_gained_alone() {
+        let was = signed_in("app-key");
+        let mut now = was.clone();
+        now.love_favourites = true;
+
+        let mut file = was.clone();
+        file.api_secret = "edited".into();
+        file.note_import("listener", 42);
+        file.connect("other-key", "other".into(), "other".into());
+        let mut expected = file.clone();
+
+        lay_lastfm(&mut file, &was, &now);
+        expected.love_favourites = true;
+        assert_eq!(file, expected);
+    }
+
+    #[test]
+    fn an_account_removed_from_the_file_stays_removed() {
+        let was = signed_in("app-key");
+        let mut now = was.clone();
+        now.love_favourites = true;
+
+        let mut file = Lastfm::default();
+        lay_lastfm(&mut file, &was, &now);
+        assert!(file.sessions.is_empty() && file.love_favourites);
+
+        // A landed call moves a session with no api key to the key it answered for.
+        let was = signed_in("");
+        let mut now = was.clone();
+        assert!(now.attribute("app-key"));
+
+        let mut file = Lastfm::default();
+        lay_lastfm(&mut file, &was, &now);
+        assert!(file.sessions.is_empty());
+    }
+
+    #[test]
+    fn signing_in_and_out_reach_the_file() {
+        let was = signed_in("");
+        let mut now = was.clone();
+        assert!(now.attribute("app-key"));
+        let mut file = was.clone();
+        lay_lastfm(&mut file, &was, &now);
+        assert_eq!(file, now);
+
+        let was = now.clone();
+        now.clear_session("app-key");
+        lay_lastfm(&mut file, &was, &now);
+        assert!(file.session("app-key").is_none());
+
+        // Signing in again after the entry was taken out by hand.
+        let was = now.clone();
+        now.connect("app-key", "second".into(), "listener".into());
+        file.sessions.clear();
+        lay_lastfm(&mut file, &was, &now);
+        assert_eq!(file.session("app-key").unwrap().key, "second");
+    }
 
     #[test]
     fn sign_in_failures_read_as_localised_lines() {

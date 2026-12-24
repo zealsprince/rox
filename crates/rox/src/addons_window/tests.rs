@@ -1023,6 +1023,26 @@ fn the_view_menu_opens_as_it_was_saved() {
 }
 
 #[test]
+fn a_view_pick_saves_only_what_it_changed() {
+    let was = Shows::default();
+    let mut file = Settings::default();
+    file.addons_runs_here_only = true;
+
+    let picked = Shows {
+        sort: Sort::Stars,
+        descending: true,
+        ..was
+    };
+    picked.put(was, &mut file);
+
+    let expected = Shows {
+        other_systems: false,
+        ..picked
+    };
+    assert_eq!(Shows::saved(&file), expected);
+}
+
+#[test]
 fn the_pictures_sit_beside_the_words_on_a_wide_pane() {
     assert_eq!(beside(799.), None);
 

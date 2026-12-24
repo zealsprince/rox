@@ -926,14 +926,28 @@ impl Shows {
         }
     }
 
-    fn save(self) {
-        Settings::update(move |s| {
-            s.addons_sandboxed_only = !self.unsandboxed;
-            s.addons_runs_here_only = !self.other_systems;
-            s.addons_hide_local = !self.only_here;
-            s.addons_sort = self.sort.stored().into();
-            s.addons_descending = self.descending;
-        });
+    /// Only what the pick changed from `was` goes in, so the file keeps an edit to the others
+    /// made since the window opened.
+    fn put(self, was: Shows, file: &mut Settings) {
+        if self.unsandboxed != was.unsandboxed {
+            file.addons_sandboxed_only = !self.unsandboxed;
+        }
+
+        if self.other_systems != was.other_systems {
+            file.addons_runs_here_only = !self.other_systems;
+        }
+
+        if self.only_here != was.only_here {
+            file.addons_hide_local = !self.only_here;
+        }
+
+        if self.sort != was.sort {
+            file.addons_sort = self.sort.stored().into();
+        }
+
+        if self.descending != was.descending {
+            file.addons_descending = self.descending;
+        }
     }
 
     fn filtered(self) -> bool {
@@ -3526,8 +3540,10 @@ fn pick(
         .checked(checked)
         .on_click(move |_, _, cx| {
             this.update(cx, |this, cx| {
+                let was = this.shows;
                 change(&mut this.shows);
-                this.shows.save();
+                let shows = this.shows;
+                Settings::update(move |s| shows.put(was, s));
                 this.refilter(cx);
             })
             .ok();

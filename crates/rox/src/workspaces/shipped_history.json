@@ -1171,6 +1171,19 @@
       "parts": {
         "appearance/window_background": "c6f6be19cbb7ad2c353e1a0ef280c2fe1fe43630ee7e2d9bf9f3295657dd8ac0"
       }
+    },
+    {
+      "print": "4bd937b8861da725e39271762452afaea8d1a8572580db7f4bf5311df7866c7f",
+      "layouts": [
+        [
+          "Diffuse",
+          "9722589f11965fdcba862f5070a31679e3d520c3317c66b81c82a970ee72e879"
+        ]
+      ],
+      "parts": {
+        "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "appearance/window_rounding": "e38e216cb55bf07f1b4188684ef9d47945ad0247c1bb6314fe03f2b99a0c7145"
+      }
     }
   ],
   "Evergreen": [

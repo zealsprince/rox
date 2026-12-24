@@ -3396,3 +3396,29 @@ fn a_staged_canvas_saved_before_pivots_writes_back_what_it_read() {
     let again: rox_canvas::CanvasState = serde_json::from_str(&written).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), written);
 }
+
+#[test]
+fn every_shipped_layout_without_the_systems_frame_can_be_closed() {
+    for (stem, bytes) in rox_design::assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+        // A menu bar that's always there has the buttons a layout lacks.
+        if bundle.appearance.os_decorations || !bundle.appearance.hide_menubar {
+            continue;
+        }
+
+        // Mini layouts are left out: Metro's has none, and its menu bar slides in on Alt.
+        let mini = bundle.mini_layout.as_deref();
+        for layout in &bundle.layouts {
+            if mini == Some(layout.name.as_str()) {
+                continue;
+            }
+
+            let dump = serde_json::to_string(&layout.dump).unwrap();
+            assert!(
+                dump.contains(r#""panel_name":"window controls""#),
+                "{stem}: {} has no window buttons",
+                layout.name
+            );
+        }
+    }
+}

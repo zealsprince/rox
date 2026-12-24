@@ -179,7 +179,7 @@ const HEIGHT: f32 = 300.;
 const LOGO: f32 = 112.;
 
 /// The page's own heading says what's wrong, so the title bar only says whose window it is.
-pub(super) const WINDOW_TITLE: &str = "rox v2";
+pub(super) const WINDOW_TITLE: &str = "rox";
 
 /// Root and the tooltips draw from gpui-component's theme, which takes rox's stock colours here.
 /// None of this reads a file.

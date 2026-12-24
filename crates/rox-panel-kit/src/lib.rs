@@ -53,6 +53,9 @@ pub use gesture::*;
 mod motif;
 pub use motif::motif;
 
+mod nav_width;
+pub use nav_width::nav_width;
+
 mod one_line;
 pub use one_line::one_line;
 

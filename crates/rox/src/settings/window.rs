@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, ElementId, Entity, EntityId,
     FocusHandle, Global, Hsla, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
     ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity, Window, WindowHandle,
-    div, prelude::*, px, size, svg,
+    div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -50,11 +50,11 @@ use rox_panel_api::panel::{self, AppState, PatternNote};
 use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource, source_note};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::signal_ui::{self, routes::RouteEditState};
-use rox_panel_kit::ScrubState;
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, Rows, SECTION_GAP, Section, Seg, SidesScrub,
     dialog_button, dialog_card, grid_columns, icon_button, kbd, kbd_line, sidebar, small_button,
 };
+use rox_panel_kit::{ScrubState, nav_width};
 use rox_playback::continuation;
 use rox_playback::engine;
 use rox_playback::output;
@@ -1525,10 +1525,51 @@ impl SettingsWindow {
                 svg()
                     .path(icon)
                     .size(px(12.))
+                    .flex_none()
                     .text_color(palette::text_muted()),
             )
-            .child(label)
+            .child(div().min_w_0().child(label))
     }
+}
+
+/// A saved item's line: its name, then its actions, which drop below the name when both don't fit.
+fn table_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_y(tokens::SPACE_XS)
+        .py(tokens::SPACE_XS)
+}
+
+fn row_name() -> Div {
+    div().flex_1().min_w(rems(7.5))
+}
+
+fn row_actions() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(tokens::SPACE_SM)
+        .min_w_0()
+        .ml_auto()
+        // Padding rather than a column gap: taffy counts the gap against a wrapped line too.
+        .pl(tokens::SPACE_SM)
+}
+
+/// Two actions that wrap as one, so a lone trash can never gets a line to itself.
+fn button_pair() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(tokens::SPACE_SM)
 }
 
 fn action_cell(actions: impl IntoElement) -> Div {
@@ -1615,6 +1656,10 @@ impl Render for SettingsWindow {
             .copied()
             .filter(|&(page, ..)| self.ai_enabled || !matches!(page, Page::Mcp | Page::MlModels))
             .collect();
+        let labels: Vec<SharedString> = pages
+            .iter()
+            .map(|&(_, label, _)| rox_i18n::t!(label))
+            .collect();
         let results: Option<Vec<_>> = (q.active() && !scoped).then(|| {
             pages
                 .iter()
@@ -1636,6 +1681,7 @@ impl Render for SettingsWindow {
 
         panel::window_body(player, || {
             let sidebar = sidebar()
+                .w(nav_width(&labels, settings::app_font(), window))
                 .child(
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {

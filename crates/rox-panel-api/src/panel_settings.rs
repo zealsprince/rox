@@ -33,6 +33,7 @@ use rox_core::settings::panel_presets::{PresetEntry, PresetScope, SaveScope};
 use rox_core::settings::{BORDER_MAX, MARGIN_MAX, PADDING_MAX, PanelPreset, ROUNDING_MAX};
 use rox_dock::{PanelState, PanelView, TabPanel};
 use rox_panel_kit::PlaceholderKey as _;
+use rox_panel_kit::nav_width;
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, SECTION_GAP, Section, Seg, SidesScrub, grid_columns,
     kbd_line, section, sidebar, small_button,
@@ -3733,6 +3734,10 @@ impl Render for PanelSettingsWindow {
                                 move |col| col.children(rows),
                             ),
                         );
+
+                        let labels: Vec<_> =
+                            entries.iter().map(|(_, label, _)| label.clone()).collect();
+                        let nav = nav.w(nav_width(&labels, settings::app_font(), window));
 
                         let body = match results {
                             Some(results) => Self::search_results(&text, &entries, results, cx),

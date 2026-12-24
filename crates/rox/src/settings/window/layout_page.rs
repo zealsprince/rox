@@ -278,20 +278,7 @@ impl SettingsWindow {
         let is_primary = self.primary_layout.as_deref() == Some(preset.name.as_str());
         let is_mini = self.mini_layout.as_deref() == Some(preset.name.as_str());
         let name = preset.name.clone();
-        div()
-            .id(ElementId::Name(format!("preset-row:{name}").into()))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(preset.name.clone())),
-            )
+        let actions = row_actions()
             .child(role_chip(
                 rox_i18n::t_static("settings-workspace-role-primary"),
                 is_primary,
@@ -334,25 +321,32 @@ impl SettingsWindow {
                     cx.listener(move |this, _, _, cx| this.export_preset(&name, cx))
                 },
             ))
-            .child(small_button(
-                rox_i18n::t!("workspace-dialog-overwrite"),
-                icons::REFRESH_CW,
-                !live,
-                {
-                    let name = name.clone();
-                    cx.listener(move |this, _, _, cx| {
-                        this.pending = Some(Pending::OverwritePreset(name.clone()));
-                        cx.notify();
-                    })
-                },
-            ))
-            .child(icon_button(icons::TRASH, false, {
-                let name = name.clone();
-                cx.listener(move |this, _, _, cx| {
-                    this.pending = Some(Pending::DeletePreset(name.clone()));
-                    cx.notify();
-                })
-            }))
+            .child(
+                button_pair()
+                    .child(small_button(
+                        rox_i18n::t!("workspace-dialog-overwrite"),
+                        icons::REFRESH_CW,
+                        !live,
+                        {
+                            let name = name.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.pending = Some(Pending::OverwritePreset(name.clone()));
+                                cx.notify();
+                            })
+                        },
+                    ))
+                    .child(icon_button(icons::TRASH, false, {
+                        let name = name.clone();
+                        cx.listener(move |this, _, _, cx| {
+                            this.pending = Some(Pending::DeletePreset(name.clone()));
+                            cx.notify();
+                        })
+                    })),
+            );
+
+        table_row(ElementId::Name(format!("preset-row:{name}").into()))
+            .child(row_name().truncate().child(SharedString::from(name)))
+            .child(actions)
             .into_any_element()
     }
 

@@ -242,7 +242,6 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = entry.name.clone();
-        let title = entry.title.clone();
         let author = entry
             .author
             .clone()
@@ -261,14 +260,13 @@ impl SettingsWindow {
             })
         };
 
-        div()
-            .id(ElementId::Name(format!("workspace-row:{name}").into()))
-            .group(WORKSPACE_ROW)
+        // The chevron takes its share of the name's room.
+        let title = row_name()
+            .min_w(rems(9.5))
             .flex()
             .flex_row()
             .items_center()
             .gap(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
             .child(icon_button(
                 if open {
                     icons::CHEVRON_DOWN
@@ -293,7 +291,7 @@ impl SettingsWindow {
                     .child(settings_ui::card_name(
                         ElementId::Name(format!("workspace-card-name:{name}").into()),
                         WORKSPACE_ROW,
-                        title.clone(),
+                        entry.title.clone(),
                         rox_i18n::t!("settings-common-show-card"),
                         show_card,
                     ))
@@ -306,7 +304,9 @@ impl SettingsWindow {
                                 .child(rox_i18n::t!("workspace-byline-author", author = author)),
                         )
                     }),
-            )
+            );
+
+        let actions = row_actions()
             .when(entry.builtin, |d| d.child(shipped_tag()))
             .when_some(
                 entry
@@ -350,27 +350,37 @@ impl SettingsWindow {
                 },
             ))
             .when(!entry.builtin, |d| {
-                d.child(small_button(
-                    rox_i18n::t!("workspace-dialog-overwrite"),
-                    icons::REFRESH_CW,
-                    !live,
-                    {
-                        let name = name.clone();
-                        cx.listener(move |this, _, _, cx| {
-                            this.pending = Some(Pending::OverwriteWorkspace(name.clone()));
-                            cx.notify();
-                        })
-                    },
-                ))
-                .child(icon_button(icons::TRASH, false, {
-                    let name = name.clone();
-                    cx.listener(move |this, _, _, cx| {
-                        this.pending = Some(Pending::DeleteWorkspace(name.clone()));
-                        cx.notify();
-                    })
-                }))
-            })
-            .into_any_element()
+                d.child(
+                    button_pair()
+                        .child(small_button(
+                            rox_i18n::t!("workspace-dialog-overwrite"),
+                            icons::REFRESH_CW,
+                            !live,
+                            {
+                                let name = name.clone();
+                                cx.listener(move |this, _, _, cx| {
+                                    this.pending = Some(Pending::OverwriteWorkspace(name.clone()));
+                                    cx.notify();
+                                })
+                            },
+                        ))
+                        .child(icon_button(icons::TRASH, false, {
+                            let name = name.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.pending = Some(Pending::DeleteWorkspace(name.clone()));
+                                cx.notify();
+                            })
+                        })),
+                )
+            });
+
+        table_row(ElementId::Name(
+            format!("workspace-row:{}", entry.name).into(),
+        ))
+        .group(WORKSPACE_ROW)
+        .child(title)
+        .child(actions)
+        .into_any_element()
     }
 
     fn restore_row(&self, previous: &str, live: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -468,9 +478,7 @@ impl SettingsWindow {
 
                 // The save sits under the fields it writes, with what the card says on its own
                 // beside it.
-                let said = div()
-                    .flex_1()
-                    .min_w_0()
+                let said = row_name()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -480,16 +488,17 @@ impl SettingsWindow {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
-                        .gap(tokens::SPACE_MD)
+                        .gap_y(tokens::SPACE_XS)
                         .pl(CARD_LABEL_WIDTH + tokens::SPACE_MD)
                         .child(said)
-                        .child(small_button(
+                        .child(row_actions().child(small_button(
                             rox_i18n::t!("settings-workspace-card-save"),
                             icons::CHECK,
                             false,
                             cx.listener(|this, _, _, cx| this.save_workspace_card(cx)),
-                        )),
+                        ))),
                 );
 
                 return body.child(form).into_any_element();

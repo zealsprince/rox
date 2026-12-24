@@ -936,7 +936,10 @@ impl PanelSurface {
             Some((seen, shader)) if seen == key.1 => Some(shader),
             _ => {
                 let last_good = last_good.map(|(_, shader)| shader);
-                match FAILED.read().unwrap().get(&key).cloned() {
+                // Read out here: a guard in the match head lives through the arms, and the failing
+                // one takes the write lock.
+                let failed = FAILED.read().unwrap().get(&key).cloned();
+                match failed {
                     Some(message) => {
                         note_error(panel, Some(message));
                         last_good

@@ -15,10 +15,7 @@ fn shader_fault(error: String) -> ShaderFault {
             title: rox_i18n::t!("settings-shader-unapproved-title"),
             lines: vec![
                 rox_i18n::t!("shader-unapproved-post"),
-                rox_i18n::t!(
-                    "settings-shader-unapproved-note",
-                    key = settings_ui::chord("Enter").to_string()
-                ),
+                rox_i18n::t!("settings-shader-unapproved-note"),
             ],
             keywords: &["shader", "approve", "approval", "pending"],
         };

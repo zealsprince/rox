@@ -1,4 +1,4 @@
-//! Nothing compiles an unapproved source until the first edit vouches for it.
+//! Nothing compiles an unapproved source until the first edit or an apply vouches for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -201,6 +201,12 @@ impl ShaderEditor {
 
     fn dirty(&self, cx: &App) -> bool {
         self.text(cx).trim() != self.applied.trim()
+    }
+
+    /// Whether the source on screen is still held at the approval gate. An edited one isn't: the
+    /// apply it waits for approves what was typed.
+    fn awaits_approval(&self, dirty: bool, cx: &App) -> bool {
+        !dirty && !surface::approved(&self.text(cx))
     }
 
     fn check_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -494,6 +500,14 @@ impl ShaderEditor {
     }
 
     fn footer(&self, dirty: bool, cx: &mut Context<Self>) -> Div {
+        // Trust: a source from someone else's workspace runs only once the user, with its code on
+        // screen here, says so. The button names that.
+        let pending = self.awaits_approval(dirty, cx);
+        let apply = match pending {
+            true => rox_i18n::t!("workspace-dialog-approve-apply"),
+            false => rox_i18n::t!("shader-editor-apply"),
+        };
+
         let hint = kbd_line([
             Seg::Text(rox_i18n::t!("shader-editor-hint-press")),
             Seg::Key(settings_ui::chord("Enter")),
@@ -521,9 +535,9 @@ impl ShaderEditor {
                     .gap(tokens::SPACE_SM)
                     .child(hint)
                     .child(settings_ui::small_button(
-                        rox_i18n::t!("shader-editor-apply"),
+                        apply,
                         icons::CHECK,
-                        !dirty,
+                        !dirty && !pending,
                         cx.listener(|this, _, window, cx| this.apply(window, cx)),
                     ))
                     .child(settings_ui::small_button(

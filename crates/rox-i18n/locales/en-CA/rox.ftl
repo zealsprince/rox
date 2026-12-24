@@ -6723,6 +6723,7 @@ addons-rows-tip = Cozy or compact rows
 addons-website-tip = Open the add-ons website, with the steps to add your own
 addons-no-build-why = No build for { $platform }. It runs on { $platforms }.
 addons-no-build-none = No build for { $platform }.
+addons-unstable = Unstable on { $platform }: { $note }
 addons-update-wider-mark = Asks for more
 addons-update-wider = This update asks for more than the version you have:
 addons-wider-hosts = More hosts than the version you have

@@ -6362,6 +6362,7 @@ addons-rows-tip = 宽松或紧凑的行
 addons-website-tip = 打开附加组件网站，其中有添加你自己的附加组件的步骤
 addons-no-build-why = 没有适用于 { $platform } 的版本。适用于 { $platforms }。
 addons-no-build-none = 没有适用于 { $platform } 的版本。
+addons-unstable = 在 { $platform } 上不稳定：{ $note }
 addons-update-wider-mark = 要求更多
 addons-update-wider = 这个更新比你现有的版本要求更多：
 addons-wider-hosts = 比你现有的版本更多的主机

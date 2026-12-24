@@ -6698,6 +6698,7 @@ addons-rows-tip = Filas amplias o compactas
 addons-website-tip = Abrir el sitio web de complementos, con los pasos para añadir los tuyos
 addons-no-build-why = No hay versión para { $platform }. Funciona en { $platforms }.
 addons-no-build-none = No hay versión para { $platform }.
+addons-unstable = Inestable en { $platform }: { $note }
 addons-update-wider-mark = Pide más
 addons-update-wider = Esta actualización pide más que la versión que tienes:
 addons-wider-hosts = Más hosts que la versión que tienes

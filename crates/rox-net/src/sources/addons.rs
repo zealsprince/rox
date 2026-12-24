@@ -1,6 +1,7 @@
 //! Everything here is a stranger's bytes: every read is capped, no redirect is
 //! followed, and a served path only resolves under the origin.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -318,6 +319,9 @@ pub struct Summary {
     pub programs: Vec<String>,
     #[serde(skip_deserializing)]
     pub platforms: Option<Vec<String>>,
+    /// The platforms it runs on but doesn't work well on, each with what goes wrong there.
+    #[serde(skip_deserializing)]
+    pub unstable: BTreeMap<String, String>,
     #[serde(skip_deserializing)]
     pub source: String,
     #[serde(skip_deserializing)]
@@ -625,6 +629,28 @@ fn extras(entry: &Value, summary: &mut Summary, notes: &mut Vec<String>) {
             }),
         );
     }
+
+    if let Some(listed) = entry.get("unstable") {
+        summary.unstable = unstable(listed).unwrap_or_else(|| {
+            notes.push("unstable isn't a line of text for each platform key".into());
+            BTreeMap::new()
+        });
+    }
+}
+
+fn unstable(value: &Value) -> Option<BTreeMap<String, String>> {
+    let listed = value.as_object()?;
+    if listed.len() > PLATFORMS_MAX {
+        return None;
+    }
+
+    listed
+        .iter()
+        .map(|(key, note)| {
+            let note = note.as_str().filter(|note| !note.trim().is_empty())?;
+            is_platform(key).then(|| (key.clone(), note.to_string()))
+        })
+        .collect()
 }
 
 fn tier(entry: &Value, notes: &mut Vec<String>) -> Tier {
@@ -1532,6 +1558,34 @@ mod tests {
 
         let (read, _) = one(plugin());
         assert!(builds_for(&read, "windows-aarch64"));
+    }
+
+    #[test]
+    fn unstable_is_a_line_for_each_platform() {
+        let glass = |unstable: Value| {
+            one(with(
+                entry("glass", "renderer", "files/glass.roxr"),
+                serde_json::json!({ "unstable": unstable }),
+            ))
+        };
+
+        let (read, dropped) = glass(serde_json::json!({ "windows-x86_64": "It flickers." }));
+        assert_eq!(
+            read.unstable.get("windows-x86_64").map(String::as_str),
+            Some("It flickers.")
+        );
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        for wrong in [
+            serde_json::json!(["windows-x86_64"]),
+            serde_json::json!({ "Windows": "It flickers." }),
+            serde_json::json!({ "windows-x86_64": " " }),
+            serde_json::json!({ "windows-x86_64": true }),
+        ] {
+            let (read, dropped) = glass(wrong);
+            assert!(read.unstable.is_empty());
+            assert_eq!(dropped.len(), 1, "{dropped:?}");
+        }
     }
 
     #[test]

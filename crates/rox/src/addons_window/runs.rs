@@ -118,6 +118,18 @@ pub(super) fn row_marks(ix: usize, entry: &Entry, listing: &Listing) -> Option<D
             },
         ));
     }
+    if let Some(words) = unstable_words(entry, &listing.platform) {
+        marks = marks.child(icon_mark(
+            ("addons-unstable", ix),
+            icons::ALERT,
+            palette::tone_warn(),
+            move |window, cx| {
+                let words = words.clone();
+                Tooltip::element(move |_, _| div().w(RUNS_TIP_W).child(words.clone()))
+                    .build(window, cx)
+            },
+        ));
+    }
 
     Some(
         marks
@@ -497,6 +509,21 @@ pub(super) fn no_build_words(here: &str, builds: &[String]) -> SharedString {
         platform = here,
         platforms = builds.join(", ")
     )
+}
+
+/// What to know before running it here. None where it works, and where it has no build at all.
+pub(super) fn unstable_words(entry: &Entry, here: &str) -> Option<SharedString> {
+    let note = entry
+        .unstable
+        .get(here)
+        .filter(|_| builds_here(entry, here))?;
+    let system = here.split('-').next().unwrap_or(here);
+
+    Some(rox_i18n::t!(
+        "addons-unstable",
+        platform = system_name(system).to_string(),
+        note = note.clone()
+    ))
 }
 
 pub(super) fn platform_name(key: &str) -> String {

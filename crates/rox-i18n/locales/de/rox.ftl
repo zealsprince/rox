@@ -6593,6 +6593,7 @@ addons-rows-tip = Geräumige oder kompakte Zeilen
 addons-website-tip = Die Add-on-Website öffnen, mit den Schritten, um eigene hinzuzufügen
 addons-no-build-why = Kein Build für { $platform }. Es läuft auf { $platforms }.
 addons-no-build-none = Kein Build für { $platform }.
+addons-unstable = Instabil unter { $platform }: { $note }
 addons-update-wider-mark = Will mehr
 addons-update-wider = Dieses Update will mehr als die Version, die du hast:
 addons-wider-hosts = Mehr Hosts als die Version, die du hast

@@ -6658,6 +6658,7 @@ addons-rows-tip = Righe ampie o compatte
 addons-website-tip = Apri il sito dei componenti aggiuntivi, con i passaggi per aggiungere i tuoi
 addons-no-build-why = Nessuna versione per { $platform }. Funziona su { $platforms }.
 addons-no-build-none = Nessuna versione per { $platform }.
+addons-unstable = Instabile su { $platform }: { $note }
 addons-update-wider-mark = Chiede di più
 addons-update-wider = Questo aggiornamento chiede più della versione che hai:
 addons-wider-hosts = Più host della versione che hai

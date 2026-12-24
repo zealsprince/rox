@@ -6363,6 +6363,7 @@ addons-rows-tip = 行をゆったり、またはコンパクトに
 addons-website-tip = アドオンのウェブサイトを開く (自分のアドオンを追加する手順もあります)
 addons-no-build-why = { $platform } には対応していません。対応しているのは { $platforms } です。
 addons-no-build-none = { $platform } には対応していません。
+addons-unstable = { $platform } では動作が不安定です: { $note }
 addons-update-wider-mark = 求めるものが増える
 addons-update-wider = この更新は、今あるバージョンより多くを求めます:
 addons-wider-hosts = 今あるバージョンより多いホスト

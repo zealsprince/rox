@@ -1108,3 +1108,24 @@ fn either_order_keeps_what_has_no_count_last() {
     assert_eq!(a_first, ["busy", "ember", "loved", "quiet", "elsewhere"]);
     assert_eq!(z_first, ["quiet", "loved", "ember", "busy", "elsewhere"]);
 }
+
+#[test]
+fn an_unstable_note_shows_only_where_it_applies() {
+    let mut glass = summary("glass", "renderer", serde_json::json!({}));
+    glass.platforms = Some(vec!["linux-x86_64".into(), "windows-x86_64".into()]);
+    glass.unstable = [("windows-x86_64", "It flickers."), ("macos-aarch64", "No.")]
+        .map(|(key, note)| (key.to_string(), note.to_string()))
+        .into();
+    let glass = entry(&glass);
+
+    let words = unstable_words(&glass, "windows-x86_64").expect("a note for Windows");
+    assert!(
+        words.contains("Windows") && words.contains("It flickers."),
+        "{words}"
+    );
+    assert!(unstable_words(&glass, "linux-x86_64").is_none());
+    assert!(
+        unstable_words(&glass, "macos-aarch64").is_none(),
+        "the missing build is what's said there"
+    );
+}

@@ -6735,6 +6735,7 @@ addons-rows-tip = Просторные или компактные строки
 addons-website-tip = Открыть сайт дополнений с инструкцией, как добавить свои
 addons-no-build-why = Нет сборки для { $platform }. Работает на { $platforms }.
 addons-no-build-none = Нет сборки для { $platform }.
+addons-unstable = Нестабильно на { $platform }: { $note }
 addons-update-wider-mark = Просит больше
 addons-update-wider = Это обновление просит больше, чем ваша версия:
 addons-wider-hosts = Больше хостов, чем у вашей версии

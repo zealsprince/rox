@@ -1,6 +1,6 @@
 //! Every entry is a stranger's text and pictures: text is cleaned and capped, pictures capped.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -349,6 +349,8 @@ struct Entry {
     tier: Option<Tier>,
     programs: Vec<String>,
     platforms: Option<Vec<String>>,
+    /// What goes wrong on each platform it doesn't work well on.
+    unstable: BTreeMap<String, String>,
     source: String,
     source_url: Option<Link>,
     downloads: Option<u64>,
@@ -420,6 +422,11 @@ fn entry(summary: &Summary) -> Entry {
             .map(|program| line(program, PROGRAM_MAX))
             .collect(),
         platforms,
+        unstable: summary
+            .unstable
+            .iter()
+            .map(|(key, note)| (key.clone(), line(note, SUMMARY_MAX)))
+            .collect(),
         source: line(&summary.source, SOURCE_MAX),
         source_url: summary.source_url.clone(),
         downloads: summary.downloads,
@@ -509,6 +516,7 @@ fn local_entry(folder: &Loaded) -> Option<Entry> {
             .map(|program| line(program, PROGRAM_MAX))
             .collect(),
         platforms,
+        unstable: BTreeMap::new(),
         source: String::new(),
         source_url: None,
         downloads: None,
@@ -2981,6 +2989,10 @@ impl AddonsWindow {
         };
         let muted = palette::text_muted();
         let mut lines: Vec<AnyElement> = Vec::new();
+
+        if let Some(words) = listing.and_then(|l| unstable_words(entry, &l.platform)) {
+            lines.push(said(words, palette::tone_warn()));
+        }
 
         match &running {
             Some((key, progress)) if *key == entry.key => {

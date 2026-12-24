@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_kit::axis::{fmt_axis_hz, fmt_hz};
 use serde::{Deserialize, Serialize};
@@ -2057,6 +2057,7 @@ impl Panel for SpectrumPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
+        let menu = self.config_menu(menu, window, cx);
         let menu = panel_settings::rename_item(
             menu,
             &cx.entity(),
@@ -2097,6 +2098,61 @@ impl Render for SpectrumPanel {
 }
 
 impl SpectrumPanel {
+    fn config_menu(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        type ConfigToggle = (
+            SharedString,
+            fn(&SpectrumPanel) -> bool,
+            fn(&mut SpectrumPanel),
+        );
+        let toggles: Vec<ConfigToggle> = vec![
+            (
+                rox_i18n::t!("spectrum-peak-caps"),
+                |this| this.config.caps,
+                |this| this.config.caps = !this.config.caps,
+            ),
+            (
+                rox_i18n::t!("spectrum-level-marks"),
+                |this| this.config.level_marks,
+                |this| this.config.level_marks = !this.config.level_marks,
+            ),
+        ];
+        let panel = cx.entity();
+        let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
+            panel::follow_panel(&panel, cx);
+
+            for (label, style) in style_choices() {
+                submenu = submenu.item(panel::check_row(
+                    label,
+                    None,
+                    move |this: &SpectrumPanel| this.config.style == style,
+                    move |this, _| this.config.style = style,
+                    &panel,
+                ));
+            }
+            submenu = submenu.separator();
+
+            for (label, is_on, set) in toggles {
+                submenu = submenu.item(panel::check_row(
+                    label,
+                    None,
+                    is_on,
+                    move |this, _| set(this),
+                    &panel,
+                ));
+            }
+            submenu
+        });
+        menu.item(PopupMenuItem::submenu(
+            rox_i18n::t!("library-menu-display"),
+            submenu,
+        ))
+    }
+
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();

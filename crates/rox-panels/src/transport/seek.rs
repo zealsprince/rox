@@ -268,8 +268,39 @@ impl From<SeekConfigDump> for SeekConfig {
     }
 }
 
+/// When the strip asks for a draw. The clock ticks far more often than the strip has anything new
+/// to show, and it ticks while the strip is off screen too.
+struct Ticks<K = StripKey> {
+    shown: Option<K>,
+    drawn: bool,
+}
+
+impl<K> Default for Ticks<K> {
+    fn default() -> Self {
+        Ticks {
+            shown: None,
+            drawn: false,
+        }
+    }
+}
+
+impl<K: PartialEq> Ticks<K> {
+    /// `now` is None when every tick draws differently. A strip that hasn't drawn since the last
+    /// ask needs no other: its next draw reads the player as it is by then.
+    fn wake(&mut self, now: Option<K>) -> bool {
+        if !self.drawn || (now.is_some() && now == self.shown) {
+            return false;
+        }
+
+        self.shown = now;
+        self.drawn = false;
+        true
+    }
+}
+
 pub struct SeekStripPanel {
     state: AppState,
+    ticks: Ticks,
     config: SeekConfig,
     scrub: ScrubState,
     thickness_scrub: ScrubState,
@@ -305,12 +336,10 @@ struct StripKey {
 
 impl SeekStripPanel {
     pub fn new(state: AppState, config: SeekConfig, cx: &mut Context<Self>) -> Self {
-        let mut shown = None;
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, move |this: &mut Self, player, cx| {
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, player, cx| {
                 let now = this.strip_key(player.read(cx));
-                if now.is_none() || now != shown {
-                    shown = now;
+                if this.ticks.wake(now) {
                     cx.notify();
                 }
             });
@@ -339,6 +368,7 @@ impl SeekStripPanel {
         );
         SeekStripPanel {
             state,
+            ticks: Ticks::default(),
             config,
             scrub: ScrubState::default(),
             thickness_scrub: ScrubState::default(),
@@ -1571,6 +1601,8 @@ impl Render for SeekStripPanel {
 
 impl SeekStripPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.ticks.drawn = true;
+
         let player = self.state.player.read(cx);
         let now = player.now_playing();
         let ab = player.ab_state();
@@ -1923,8 +1955,8 @@ transport_panel!(
 mod tests {
     use super::{
         Chapter, DividerStyle, GapLength, LeadIn, LiveMark, SeekConfig, SeekItem, Shift, Sweep,
-        behind_clock, chapter_marks, editor_rows, insert_position_ms, shift_behind, shift_held,
-        shift_progress, split_rows, tape_marks,
+        Ticks, behind_clock, chapter_marks, editor_rows, insert_position_ms, shift_behind,
+        shift_held, shift_progress, split_rows, tape_marks,
     };
 
     fn tape(behind_secs: f64, window_secs: f64, cap_secs: f64) -> Shift {
@@ -1935,6 +1967,45 @@ mod tests {
             bytes_per_sec: 16_000.0,
             song_secs: None,
             song_len_secs: None,
+        }
+    }
+
+    #[test]
+    fn a_strip_that_never_draws_never_asks() {
+        let mut ticks = Ticks::<i64>::default();
+
+        for head in 0..5 {
+            assert!(!ticks.wake(Some(head)));
+            assert!(!ticks.wake(None));
+        }
+    }
+
+    #[test]
+    fn a_strip_on_screen_asks_when_it_moves() {
+        let mut ticks = Ticks {
+            shown: Some(3),
+            drawn: true,
+        };
+
+        assert!(!ticks.wake(Some(3)));
+        assert!(ticks.wake(Some(4)));
+        assert!(
+            !ticks.wake(Some(5)),
+            "the draw it asked for is still to come"
+        );
+
+        ticks.drawn = true;
+        assert!(ticks.wake(Some(5)));
+    }
+
+    #[test]
+    fn a_live_strip_asks_once_a_draw() {
+        let mut ticks = Ticks::<i64>::default();
+
+        for _ in 0..3 {
+            ticks.drawn = true;
+            assert!(ticks.wake(None));
+            assert!(!ticks.wake(None));
         }
     }
 

@@ -679,7 +679,7 @@ impl CanvasPanel {
             |this: &mut Self, player, cx| {
                 let player = player.read(cx);
                 let running = routes::playback_running(player.is_playing(), player.queue_ended());
-                if routes::running(&this.config.routes) && this.motion.wants(running) {
+                if routes::running(&this.config.routes) && this.motion.ask(running) {
                     cx.notify();
                 }
             },

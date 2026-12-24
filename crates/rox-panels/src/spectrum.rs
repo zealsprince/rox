@@ -11,6 +11,7 @@ use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerSta
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_kit::axis::{fmt_axis_hz, fmt_hz};
+use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
 use rox_viz::AudioFeed;
@@ -406,6 +407,8 @@ pub struct SpectrumConfig {
     pub release_ms: f32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub level_marks: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub level_lines: bool,
 
     /// The most frames a second it draws. None leaves it to the application's limits.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -470,6 +473,7 @@ impl Default for SpectrumConfig {
             attack_ms: ATTACK_MS,
             release_ms: RELEASE_MS,
             level_marks: false,
+            level_lines: true,
             max_fps: None,
         }
     }
@@ -848,7 +852,7 @@ impl Bars {
         };
 
         // The level marks overlay draws its own rules.
-        if !config.level_marks {
+        if config.level_lines && !config.level_marks {
             let (floor, ceil) = config.db_window();
             for db in DB_MARKS {
                 let t = (db - floor) / (ceil - floor);
@@ -1211,16 +1215,23 @@ fn level_overlay(config: &SpectrumConfig) -> Div {
         } else {
             format!("{db:.0}")
         };
-        overlay = overlay.child(level_mark(config.orientation, frac, text));
+        overlay = overlay.child(level_mark(
+            config.orientation,
+            frac,
+            text,
+            config.level_lines,
+        ));
     }
     overlay
 }
 
 /// A rule across the bands at `frac` of the panel's depth, labeled at the low end of the axis.
-fn level_mark(orientation: Orientation, frac: f32, text: String) -> Div {
+/// With `line` off the rule is clear but still there, so the label keeps its place.
+fn level_mark(orientation: Orientation, frac: f32, text: String, line: bool) -> Div {
+    let strength = if line { 0x28 } else { 0x00 };
     let rule = div()
         .absolute()
-        .border_color(palette::alpha(palette::gridline(), 0x28));
+        .border_color(palette::alpha(palette::gridline(), strength));
     let label = div()
         .text_xs()
         .text_color(palette::text_faint())
@@ -1956,6 +1967,18 @@ impl PanelSettings for SpectrumPanel {
                         ),
                     )
                     .keyed(
+                        "spectrum-level-lines",
+                        &["db", "gridlines", "grid"],
+                        toggle(
+                            self.config.level_lines,
+                            |this: &mut Self, on, cx| {
+                                this.config.level_lines = on;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
                         "spectrum-level-marks",
                         &["db", "dbfs", "gridlines"],
                         toggle(
@@ -2114,6 +2137,11 @@ impl SpectrumPanel {
                 rox_i18n::t!("spectrum-peak-caps"),
                 |this| this.config.caps,
                 |this| this.config.caps = !this.config.caps,
+            ),
+            (
+                rox_i18n::t!("spectrum-level-lines"),
+                |this| this.config.level_lines,
+                |this| this.config.level_lines = !this.config.level_lines,
             ),
             (
                 rox_i18n::t!("spectrum-level-marks"),
@@ -2335,6 +2363,7 @@ mod tests {
         assert_eq!(config.db_window(), (-66.0, -12.0));
         assert_eq!(config.ease_rates(), (40.0, 10.0));
         assert!(!config.level_marks);
+        assert!(config.level_lines);
 
         assert_eq!(serde_json::to_string(&config).unwrap(), SAVED_BEFORE);
         // The layout node is a `Value`, which widens every f32, so it's the keys that have to match there.
@@ -2357,6 +2386,7 @@ mod tests {
             "attack_ms",
             "release_ms",
             "level_marks",
+            "level_lines",
         ] {
             assert!(defaults.get(key).is_none(), "{key} saved at its default");
         }
@@ -2435,6 +2465,7 @@ mod tests {
             attack_ms: 5.0,
             release_ms: 400.0,
             level_marks: true,
+            level_lines: false,
             ..SpectrumConfig::default()
         };
         let json = serde_json::to_string(&config).unwrap();
@@ -2445,6 +2476,7 @@ mod tests {
             r#""attack_ms":5.0"#,
             r#""release_ms":400.0"#,
             r#""level_marks":true"#,
+            r#""level_lines":false"#,
         ] {
             assert!(json.contains(key), "{key} missing from {json}");
         }
@@ -2457,6 +2489,7 @@ mod tests {
         assert_eq!(back.attack_ms, 5.0);
         assert_eq!(back.release_ms, 400.0);
         assert!(back.level_marks);
+        assert!(!back.level_lines);
 
         let linear = SpectrumConfig {
             freq_scale: FreqScale::Linear,
@@ -2606,6 +2639,23 @@ mod tests {
             bars.step(&feed, 512.0, &config, false);
             assert!(bars.targets.iter().all(|t| (0.0..=1.0).contains(t)));
             assert!(bars.levels.iter().all(|l| l.is_finite()));
+        }
+    }
+
+    #[test]
+    fn a_level_mark_without_its_line_keeps_only_the_label() {
+        for orientation in [
+            Orientation::Bottom,
+            Orientation::Top,
+            Orientation::Left,
+            Orientation::Right,
+        ] {
+            let ink = |line| {
+                let mut mark = level_mark(orientation, 0.5, "-40".into(), line);
+                mark.style().border_color.expect("a rule has a color").a
+            };
+            assert!(ink(true) > 0.0);
+            assert_eq!(ink(false), 0.0);
         }
     }
 

@@ -1231,8 +1231,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let current = settings::menubar_buttons();
-        type Field = fn(&mut MenubarButtons) -> &mut bool;
-        let rows: [(&str, Field); 3] = [
+        let rows: [(&str, ButtonField); 3] = [
             ("menubar-button-tasks", |b| &mut b.tasks),
             ("menubar-button-sleep", |b| &mut b.sleep),
             ("menubar-button-rescan", |b| &mut b.rescan),
@@ -1245,13 +1244,12 @@ impl Workspace {
                     gpui_component::menu::PopupMenuItem::new(rox_i18n::t_static(label))
                         .checked(checked)
                         .on_click(move |_, _, cx| {
-                            let mut next = settings::menubar_buttons();
-                            let slot = field(&mut next);
-                            *slot = !*slot;
-                            settings::set_menubar_buttons(next, cx);
-                            Settings::update(move |s| {
-                                s.look.bundle.appearance.menubar_buttons = next
+                            let mut running = settings::menubar_buttons();
+                            Settings::update(|s| {
+                                let file = &mut s.look.bundle.appearance.menubar_buttons;
+                                flip_button(field, &mut running, file);
                             });
+                            settings::set_menubar_buttons(running, cx);
                         }),
                 );
             }
@@ -2618,6 +2616,41 @@ fn menu_row(on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
+}
+
+type ButtonField = fn(&mut MenubarButtons) -> &mut bool;
+
+/// The file takes this one button only, so an edit to the others waits there for the watch.
+fn flip_button(field: ButtonField, running: &mut MenubarButtons, file: &mut MenubarButtons) {
+    let on = !*field(running);
+    *field(running) = on;
+    *field(file) = on;
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    #[test]
+    fn a_flipped_button_leaves_the_others_in_the_file_alone() {
+        let mut running = MenubarButtons::default();
+        let start = running;
+        let mut file = running;
+        file.rescan = !start.rescan;
+
+        for sleep in [!start.sleep, start.sleep] {
+            flip_button(|b| &mut b.sleep, &mut running, &mut file);
+            assert_eq!(running, MenubarButtons { sleep, ..start });
+            assert_eq!(
+                file,
+                MenubarButtons {
+                    sleep,
+                    rescan: !start.rescan,
+                    ..start
+                }
+            );
+        }
+    }
 }
 
 #[cfg(test)]

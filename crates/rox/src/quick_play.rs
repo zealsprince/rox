@@ -16,7 +16,7 @@ use rox_library::cue::Origin;
 use rox_library::projection::{FilterSet, Projection, QUERY_FIELDS};
 use rox_playback::engine::shuffle_slice;
 
-use rox_core::settings::{QuickPlayConfig, Settings};
+use rox_core::settings::{QuickPlayConfig, Settings, lay_changes};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
@@ -327,9 +327,9 @@ impl QuickPlay {
     }
 
     fn edit_config(&mut self, edit: impl FnOnce(&mut QuickPlayConfig), cx: &mut Context<Self>) {
+        let was = self.config.clone();
         edit(&mut self.config);
-        let config = self.config.clone();
-        Settings::update(move |s| s.look.bundle.appearance.quick_play = config);
+        Settings::update(|s| save_config(s, &was, &self.config));
         cx.notify();
     }
 
@@ -942,6 +942,11 @@ impl QuickPlay {
     }
 }
 
+/// The copy here is as old as the window, so only the option just flipped goes in.
+fn save_config(file: &mut Settings, was: &QuickPlayConfig, now: &QuickPlayConfig) {
+    lay_changes(&mut file.look.bundle.appearance.quick_play, was, now);
+}
+
 impl Render for QuickPlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let len = self.len();
@@ -1150,6 +1155,25 @@ mod tests {
     use super::*;
     use rox_library::rusqlite::Connection;
     use rox_library::{TrackRow, store};
+
+    #[test]
+    fn an_option_flipped_here_leaves_the_others_in_the_file_alone() {
+        let was = QuickPlayConfig::default();
+        let mut now = was.clone();
+        now.show_cover = !was.show_cover;
+
+        let mut file = Settings::default();
+        file.look.bundle.appearance.quick_play.show_duration = !was.show_duration;
+        file.look.bundle.appearance.quick_play.comfortable = !was.comfortable;
+
+        for (was, now) in [(&was, &now), (&now, &was)] {
+            save_config(&mut file, was, now);
+            let saved = &file.look.bundle.appearance.quick_play;
+            assert_eq!(saved.show_cover, now.show_cover);
+            assert_eq!(saved.show_duration, !now.show_duration);
+            assert_eq!(saved.comfortable, !now.comfortable);
+        }
+    }
 
     fn track(path: &str, album_artist: &str, album: &str) -> TrackRow {
         TrackRow {

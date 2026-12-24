@@ -26,6 +26,7 @@ pub mod resample;
 mod rt;
 pub mod shared;
 pub mod tape;
+pub mod wavpack;
 
 pub use icy::IcyTitle;
 

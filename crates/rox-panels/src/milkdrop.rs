@@ -458,7 +458,10 @@ pub struct MilkdropPanel {
 impl MilkdropPanel {
     pub fn new(state: AppState, mut config: MilkdropConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                let fps = rox_panel_api::share::fps(cx.entity_id(), Some(this.config.fps));
+                this.pace.borrow_mut().notify(fps, cx)
+            });
         // gpui doesn't drop its entities when the app loop returns, so without this the worker
         // still renders while glibc runs Mesa's exit handlers and segfaults in the driver.
         let _quit = cx.on_app_quit(|panel: &mut Self, _| {

@@ -2,12 +2,12 @@
 //! `zxdg_decoration_manager_v1` (GNOME's mutter).
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EntityId, MouseButton, MouseDownEvent, Render,
-    SharedString, Window, WindowDecorations, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Entity, EntityId, MouseDownEvent, Render, SharedString,
+    Window, WindowDecorations, div, prelude::*, px,
 };
 use rox_core::settings::{self, ChromeSide, ChromeStyle};
 use rox_design::{palette, tokens};
-use rox_panel_kit::{chrome_missing, icon_controls, resize_grips, titlebar_press, traffic_lights};
+use rox_panel_kit::{chrome_missing, icon_controls, resize_grips, traffic_lights};
 
 use crate::actions::CloseWindow;
 
@@ -68,7 +68,7 @@ fn titlebar(
 
     // gpui hands a mouse down to every hitbox under it, so a strip handler would start a move on a
     // click on close.
-    let label = div()
+    let label = rox_panel_kit::titlebar(div())
         .flex_1()
         .min_w_0()
         .h_full()
@@ -77,7 +77,6 @@ fn titlebar(
         .text_sm()
         .text_color(palette::text_muted())
         .truncate()
-        .on_mouse_down(MouseButton::Left, titlebar_press)
         .child(title);
 
     div()

@@ -15,7 +15,7 @@ pub(super) fn pack_gain(db: Option<f32>) -> i16 {
 }
 
 pub fn unpack_gain(cdb: i16) -> Option<f32> {
-    (cdb != NO_GAIN).then(|| cdb as f32 / 100.)
+    (cdb != NO_GAIN).then_some(cdb as f32 / 100.)
 }
 
 pub const NO_BPM: u16 = 0;
@@ -30,7 +30,7 @@ pub(super) fn pack_bpm(bpm: Option<f32>) -> u16 {
 }
 
 pub fn unpack_bpm(cbpm: u16) -> Option<f32> {
-    (cbpm != NO_BPM).then(|| cbpm as f32 / 100.)
+    (cbpm != NO_BPM).then_some(cbpm as f32 / 100.)
 }
 
 /// A date with no year packs to 0, the same as no date.

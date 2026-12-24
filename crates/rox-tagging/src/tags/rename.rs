@@ -252,12 +252,20 @@ fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
     }
 }
 
+/// What goes by a track's own name: its lyrics, and the `.wvc` that makes a hybrid WavPack
+/// lossless.
+fn sidecars(track: &Path) -> Vec<PathBuf> {
+    let mut out = lyrics::sidecar_candidates(track);
+    let ext = track.extension().and_then(|ext| ext.to_str());
+    if ext.is_some_and(|ext| ext.eq_ignore_ascii_case("wv")) {
+        out.push(track.with_extension("wvc"));
+    }
+    out
+}
+
 fn move_sidecars(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut moved = Vec::new();
-    for (side_from, side_to) in lyrics::sidecar_candidates(from)
-        .into_iter()
-        .zip(lyrics::sidecar_candidates(to))
-    {
+    for (side_from, side_to) in sidecars(from).into_iter().zip(sidecars(to)) {
         if !side_from.exists() || side_to.exists() {
             continue;
         }
@@ -985,6 +993,25 @@ mod tests {
         assert!(left.is_empty(), "the hop file doesn't survive the move");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_correction_file_follows_its_wavpack_track_and_no_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [flac, wv, wvc] = ["song.flac", "song.wv", "song.wvc"].map(|n| tmp.path().join(n));
+        for file in [&flac, &wv, &wvc] {
+            fs::write(file, b"audio").unwrap();
+        }
+
+        assert_eq!(move_sidecars(&flac, &tmp.path().join("new.flac")), vec![]);
+        assert!(wvc.exists());
+
+        let moved = tmp.path().join("new.wvc");
+        assert_eq!(
+            move_sidecars(&wv, &tmp.path().join("new.wv")),
+            vec![(wvc.clone(), moved.clone())]
+        );
+        assert!(moved.exists() && !wvc.exists());
     }
 
     #[test]

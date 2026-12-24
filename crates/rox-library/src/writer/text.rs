@@ -1,6 +1,7 @@
 //! Writes for the shown text tags. A write replaces every key the scanner reads the tag from,
 //! so the value a reader finds afterwards is the one written.
 
+use lofty::ape::ApeTag;
 use lofty::file::FileType;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::mp4::{Atom, AtomData, Ilst};
@@ -160,6 +161,10 @@ pub(super) fn read_ilst(tag: &Ilst, generic: &Tag) -> TextTags {
 
 pub(super) fn read_vorbis(tag: &lofty::ogg::VorbisComments, generic: &Tag) -> TextTags {
     text_tags::read(Some(generic), &text_tags::raw_vorbis(tag))
+}
+
+pub(super) fn read_ape(tag: &ApeTag, generic: &Tag) -> TextTags {
+    text_tags::read(Some(generic), &text_tags::raw_ape(tag))
 }
 
 /// What a reader finds after writing `value`: the scanner trims it, joins a list's names and

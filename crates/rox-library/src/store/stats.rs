@@ -130,7 +130,7 @@ pub fn bpm_breakdown(conn: &Connection) -> rusqlite::Result<BpmCoverage> {
     )
 }
 
-pub const WRITABLE_EXTENSIONS: &[&str] = &["flac", "m4a", "m4b", "mp3", "mp4", "opus"];
+pub const WRITABLE_EXTENSIONS: &[&str] = &["flac", "m4a", "m4b", "mp3", "mp4", "opus", "wv"];
 
 const EXT_EXPR: &str = "CASE WHEN tail = path OR instr(tail, '/') > 0 OR instr(tail, '\\') > 0
                              THEN '' ELSE lower(tail) END";

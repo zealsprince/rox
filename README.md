@@ -4,7 +4,7 @@
 
 <h1 align="center">rox</h1>
 
-<p align="center"><em>If Foobar2000 was made in the current year.</em></p>
+[<img width="1830" height="1008" alt="Splash" src="https://github.com/user-attachments/assets/f733e6fe-f2be-47a7-b3d3-60f28243dbf3" />](https://rox.music/)
 
 rox is a desktop music player for people with large, carefully tagged local libraries.
 The UI is panels you compose yourself, duplicate with independent configs, and pop out
@@ -12,8 +12,6 @@ into real OS windows. Themes are token sets a person can share. Tagging is deep 
 to trust with a real collection, and the whole thing stays fast at tens of thousands of
 tracks. Rust, built on gpui, with Linux, Mac, and Windows all first-class. If it doesn't
 start in under a second, it isn't rox.
-
-![rox](docs/screenshots/Preview_Dark.png)
 
 <details>
 <summary><strong>The feature rundown</strong></summary>

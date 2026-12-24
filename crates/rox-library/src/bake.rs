@@ -241,7 +241,7 @@ fn has_stored_sheet(path: &Path, lyrics_dir: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::writer::{flac_file, mp3_file, scratch};
+    use crate::writer::{flac_file, mp3_file, scratch, wavpack_file};
 
     fn library(rows: &[(&Path, u16)]) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -317,6 +317,54 @@ mod tests {
         assert_eq!(counts(&again, Source::Lyrics).writes, 0);
         assert_eq!(counts(&again, Source::Lyrics).skipped, 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wavpack_file_takes_every_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = wavpack_file(&scratch(&tmp, "bake-wavpack"), "track.wv");
+        let gain = ReplayGain {
+            track_db: Some(-7.35),
+            track_peak: Some(0.987654),
+            ..Default::default()
+        };
+        let mut found = [
+            Value::Lyrics("the first line\nthe second".into()),
+            Value::Gain(gain),
+            Value::Acoustic {
+                model: "builtin-v1".into(),
+                vec: vec![0.5, -1.25, 3.0],
+            },
+            Value::Tempo(127.6),
+        ]
+        .map(|value| Candidate {
+            path: path.clone(),
+            value,
+            skip: refusal(&path, 0),
+        });
+        for candidate in &mut found {
+            examine(candidate);
+            assert_eq!(candidate.skip, None, "{candidate:?}");
+        }
+
+        let items = merge(&found, &Source::ALL);
+        assert_eq!(items.len(), 1);
+        apply(&items[0]).unwrap();
+
+        for candidate in &mut found {
+            examine(candidate);
+            let kept = candidate.source() != Source::Gain;
+            assert_eq!(
+                candidate.skip,
+                kept.then_some(Skip::Present),
+                "{candidate:?}"
+            );
+        }
+        let read = crate::scanner::read_one(&path).unwrap().replay_gain;
+        assert_eq!(
+            (read.track_db, read.track_peak),
+            (Some(-7.35), Some(0.987654))
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ use lofty::tag::{ItemKey, ItemValue, Tag};
 use super::mp4::{atom_text, atom_unknown, ilst_key, ilst_label, is_fmps_atom, split_ilst};
 use super::opus::parse_opus;
 use super::vorbis::vorbis_comments;
-use super::{Field, PicKind, field_of, file_type, parse_flac, parse_mp4, parse_mpeg};
+use super::{Field, PicKind, field_of, file_type, parse_ape, parse_flac, parse_mp4, parse_mpeg};
 use crate::{art, embed_tag, genre, rating};
 
 pub fn read(path: &Path) -> Result<Vec<(Field, String)>, String> {
@@ -143,6 +143,26 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
                 }
                 for text in atom.data().filter_map(atom_text) {
                     out.push((Field::Custom(key.clone()), text));
+                }
+            }
+        }
+        FileType::WavPack => {
+            let tag = parse_ape(path)?;
+            let generic = crate::ape::generic(tag.clone());
+            text_fields(super::text::read_ape(&tag, &generic), &mut out);
+            named_fields(generic, &mut out);
+            for item in &tag {
+                let key = item.key();
+                if crate::ape::mapped(key).is_some()
+                    || key.eq_ignore_ascii_case(rating::FMPS_KEY)
+                    || embed_tag::is_key(key)
+                {
+                    continue;
+                }
+                if let Some(text) = item.value().text() {
+                    for value in text.split('\0') {
+                        out.push((Field::Custom(key.to_string()), value.to_string()));
+                    }
                 }
             }
         }
@@ -288,6 +308,41 @@ pub(super) fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValu
                 let key = ilst_key(atom.ident());
                 for value in atom.data().filter_map(atom_unknown) {
                     push_unknown(&mut out, key.clone(), value);
+                }
+            }
+        }
+        FileType::WavPack => {
+            for item in &parse_ape(path)? {
+                let key = item.key();
+                let mapped = crate::ape::mapped(key);
+                let named = mapped
+                    .is_some_and(|item| field_of(item).is_some() || unknown_item_excluded(item));
+                if named || crate::ape::cover_type(key).is_some() {
+                    continue;
+                }
+
+                match item.value() {
+                    ItemValue::Binary(bytes) => {
+                        let value = UnknownValue::Binary(bytes.len());
+                        push_unknown(&mut out, key.to_string(), value);
+                    }
+
+                    // The number is a named field, so only the total is left for this row.
+                    ItemValue::Text(text)
+                        if matches!(mapped, Some(ItemKey::TrackTotal | ItemKey::DiscTotal)) =>
+                    {
+                        if let Some((_, total)) = text.split_once('/').filter(|t| !t.1.is_empty()) {
+                            let value = UnknownValue::Text(total.to_string());
+                            push_unknown(&mut out, key.to_string(), value);
+                        }
+                    }
+
+                    ItemValue::Text(text) | ItemValue::Locator(text) => {
+                        for value in text.split('\0') {
+                            let value = UnknownValue::Text(value.to_string());
+                            push_unknown(&mut out, key.to_string(), value);
+                        }
+                    }
                 }
             }
         }
@@ -443,6 +498,11 @@ pub(super) fn embedded_pictures(
         // MP4 has no picture type: every `covr` reads back as `Other`, which the front slot owns.
         FileType::Mp4 => split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default())
             .1
+            .pictures()
+            .iter()
+            .map(pic_tuple)
+            .collect(),
+        FileType::WavPack => crate::ape::generic(parse_ape(path)?)
             .pictures()
             .iter()
             .map(pic_tuple)

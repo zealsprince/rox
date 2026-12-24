@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+use lofty::ape::ApeTag;
 use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::{Frame, Id3v2Tag};
@@ -8,6 +9,7 @@ use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4File};
 use lofty::mpeg::MpegFile;
 use lofty::ogg::{OpusFile, VorbisComments};
 use lofty::probe::Probe;
+use lofty::wavpack::WavPackFile;
 
 pub const FMPS_KEY: &str = "FMPS_Rating";
 
@@ -120,6 +122,11 @@ fn read_inner(path: &Path, kind: FileType) -> Option<u8> {
             let opus = OpusFile::read_from(&mut source, opts).ok()?;
             from_vorbis(opus.vorbis_comments())
         }
+        FileType::WavPack => {
+            let mut source = std::fs::File::open(path).ok()?;
+            let file = WavPackFile::read_from(&mut source, opts).ok()?;
+            from_ape(file.ape()?)
+        }
         _ => None,
     }
 }
@@ -161,6 +168,13 @@ pub fn from_vorbis(tag: &VorbisComments) -> Option<u8> {
         }
     }
     popm
+}
+
+pub fn from_ape(tag: &ApeTag) -> Option<u8> {
+    let text = |key| tag.get(key).and_then(|item| item.value().text());
+    text(FMPS_KEY)
+        .and_then(parse_fmps)
+        .or_else(|| text("Rating").and_then(parse_popm_text))
 }
 
 /// FMPS atom only: `rate` holds no stars and `rtng` is Apple's content advisory, so reading either

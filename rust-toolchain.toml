@@ -1,0 +1,6 @@
+# The Rust that CI, release builds and the Nix dev shell use. Every new clippy can bring lints
+# that fail the build, so a newer version comes in through a PR that raises this.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

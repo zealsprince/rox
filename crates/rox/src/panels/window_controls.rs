@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::menu::PopupMenu;
 use rox_core::settings::ChromeStyle;
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_panel_kit::{icon_controls, traffic_lights};
+use rox_panel_kit::{bar_control, icon_controls, traffic_lights};
 use serde::{Deserialize, Serialize};
 
 use crate::integrations::placement;
@@ -372,13 +372,17 @@ impl WindowControlsPanel {
             .filter_map(|item| match item {
                 ControlItem::Pin => self
                     .pin_button(window, cx)
-                    .map(IntoElement::into_any_element),
+                    .map(|b| bar_control(b).into_any_element()),
 
-                ControlItem::Mini => self.mini_button(cx).map(IntoElement::into_any_element),
+                ControlItem::Mini => self
+                    .mini_button(cx)
+                    .map(|b| bar_control(b).into_any_element()),
 
                 ControlItem::Minimize | ControlItem::Maximize | ControlItem::Close => {
                     let slot = platform_order(style).iter().position(|o| *o == item)?;
-                    buttons[slot].take().map(IntoElement::into_any_element)
+                    buttons[slot]
+                        .take()
+                        .map(|b| bar_control(b).into_any_element())
                 }
 
                 ControlItem::Spacer(length) => Some(panel::spacer(length).into_any_element()),
@@ -497,7 +501,7 @@ impl PanelSettings for WindowControlsPanel {
 impl Render for WindowControlsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        panel::themed(&chrome, || self.body(window, cx))
+        panel::themed_bar(&chrome, || self.body(window, cx))
     }
 }
 

@@ -7,7 +7,7 @@ use lofty::tag::{ItemKey, Tag};
 
 use super::mp4::{mapped_key, split_ilst};
 use super::vorbis::vorbis_raw;
-use super::{Change, Field, file_type, parse_mp4, parse_mpeg};
+use super::{Change, Field, file_type, parse_ape, parse_mp4, parse_mpeg};
 
 /// TRCK and TPOS hold the total beside the number, so a total left alone would write `0/12`,
 /// which reads back as track 0.
@@ -131,6 +131,14 @@ pub(super) fn numbers(path: &Path) -> Result<Vec<(ItemKey, Option<String>)>, Str
             ]
         }
 
+        FileType::WavPack => {
+            let tag = parse_ape(path)?;
+            ["Track", "Disc"].map(|key| {
+                let text = tag.get(key).and_then(|item| item.value().text());
+                text.map_or((None, None), split_pair)
+            })
+        }
+
         _ => unreachable!("file_type only passes writable formats"),
     };
 
@@ -155,6 +163,7 @@ pub(super) fn verify_numbers(
     let tag_type = match kind {
         FileType::Mpeg => lofty::tag::TagType::Id3v2,
         FileType::Mp4 => lofty::tag::TagType::Mp4Ilst,
+        FileType::WavPack => lofty::tag::TagType::Ape,
         _ => lofty::tag::TagType::VorbisComments,
     };
 

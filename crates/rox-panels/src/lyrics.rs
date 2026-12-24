@@ -279,6 +279,8 @@ pub struct LyricsPanel {
     resolved: ResolvedTrack,
     display: Option<((usize, u64), Arc<Lyrics>)>,
     active_line: Option<usize>,
+    asked: Option<Ask>,
+    drawn: bool,
     faded_line: Option<usize>,
     active_fade: f32,
     turn: Turn,
@@ -353,6 +355,8 @@ impl LyricsPanel {
             resolved: ResolvedTrack::default(),
             display: None,
             active_line: None,
+            asked: None,
+            drawn: false,
             faded_line: None,
             active_fade: 1.0,
             turn: Turn::default(),
@@ -630,36 +634,45 @@ impl LyricsPanel {
     }
 
     fn tick_wakes(&mut self, cx: &mut Context<Self>) -> bool {
+        let want = self.tick_wants(cx);
+        ask_once(&mut self.asked, &mut self.drawn, want)
+    }
+
+    fn tick_wants(&mut self, cx: &mut Context<Self>) -> Option<Ask> {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
-            return self.loaded.is_some() || self.pending.is_some();
+            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
         };
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
-            return self.loaded.is_some() || self.pending.is_some();
+            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
         };
 
         if self.loaded.as_ref().map(|(s, ..)| s) != Some(&subject) {
-            return self.pending.as_ref() != Some(&subject);
+            return (self.pending.as_ref() != Some(&subject)).then_some((
+                Some(subject),
+                None,
+                None,
+            ));
         }
-        let Some(lyrics) = self.lyrics_for(&subject).cloned() else {
-            return false;
-        };
+        let lyrics = self.lyrics_for(&subject).cloned()?;
         if !lyrics.synced || !self.can_sync(&key, cx) {
-            return false;
+            return None;
         }
 
         let lyrics = self.display_lyrics(&lyrics);
         let position = self.playback_position(&key, cx);
         let active = position.and_then(|secs| active_line(&lyrics, secs));
-        if active != self.active_line {
-            return true;
-        }
 
         // A paused sheet asks for no frames, so a resume or a seek inside the line wakes the head here.
-        let (true, Some(pos), Some(ix)) = (self.config.word_by_word, position, active) else {
-            return false;
+        let head = match (self.config.word_by_word, position, active) {
+            (true, Some(pos), Some(ix)) => {
+                let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
+                Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
+            }
+            _ => None,
         };
-        let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
-        self.head != Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
+        let behind = active != self.active_line || (head.is_some() && head != self.head);
+
+        behind.then_some((Some(subject), active, head))
     }
 
     /// Nothing is written until the user confirms a pick.
@@ -1439,6 +1452,26 @@ impl Panel for LyricsPanel {
     }
 }
 
+type Ask = (Option<Subject>, Option<usize>, Option<usize>);
+
+fn ask_once(asked: &mut Option<Ask>, drawn: &mut bool, want: Option<Ask>) -> bool {
+    let Some(want) = want else {
+        *asked = None;
+        return false;
+    };
+    let fresh = match asked {
+        Some((subject, line, head)) if *subject == want.0 && *line == want.1 => {
+            *head != want.2 && *drawn
+        }
+        _ => true,
+    };
+    if fresh {
+        *asked = Some(want);
+        *drawn = false;
+    }
+    fresh
+}
+
 impl Render for LyricsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
@@ -1450,6 +1483,7 @@ impl Render for LyricsPanel {
 
 impl LyricsPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.drawn = true;
         div()
             .size_full()
             .flex()
@@ -2833,6 +2867,37 @@ fn loading() -> Div {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_panel_that_never_draws_asks_once_per_change() {
+        let line = |ix| Some((None, Some(ix), None));
+        let (mut asked, mut drawn) = (None, false);
+
+        assert!(ask_once(&mut asked, &mut drawn, line(1)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, line(1)),
+            "the same line again"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, None),
+            "drawn and up to date"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)), "behind again");
+    }
+
+    #[test]
+    fn a_hidden_panel_asks_once_per_line_not_per_character() {
+        let at = |line, head| Some((None, Some(line), Some(head)));
+        let (mut asked, mut drawn) = (None, false);
+
+        assert!(ask_once(&mut asked, &mut drawn, at(1, 0)));
+        assert!(!ask_once(&mut asked, &mut drawn, at(1, 1)));
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 0)));
+
+        drawn = true;
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 1)));
+    }
 
     #[test]
     fn builtin_presets_round_trip_through_the_dump() {

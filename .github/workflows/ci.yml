@@ -28,9 +28,10 @@ jobs:
             libxkbcommon-x11-dev libx11-dev libxcb1-dev libvulkan-dev \
             libssl-dev cmake
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # Reads rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
       # vendor/ rides along in the cache so its mtimes survive between runs:
       # a freshly re-extracted vendor tree looks dirty to cargo's fingerprints
       # and forces a full gpui rebuild even when nothing changed.

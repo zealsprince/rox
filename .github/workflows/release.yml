@@ -158,7 +158,10 @@ jobs:
             sudo xcodebuild -downloadComponent MetalToolchain
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Reads rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
       - uses: Swatinem/rust-cache@v2
         with:
           # macOS packaging deletes target/ to fit the DMG, so there's nothing

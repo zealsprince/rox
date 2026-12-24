@@ -1357,8 +1357,9 @@ impl PanelSettings for QueuePanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            let rows = rows.labelled(
+            let rows = rows.described(
                 &rox_i18n::t!("library-columns"),
+                &rox_i18n::t!("panel-columns-description"),
                 &["columns", "fields"],
                 || {
                     panel::setting_block(

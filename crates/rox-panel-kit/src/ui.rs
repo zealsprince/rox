@@ -558,6 +558,31 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// `keyed` with notes under the row. The two show together, and a word from either finds both.
+    pub fn keyed_noted(
+        mut self,
+        key: &'static str,
+        keywords: &[&str],
+        control: impl IntoElement,
+        notes: Vec<SharedString>,
+        draw: impl FnOnce(Vec<SharedString>) -> AnyElement,
+    ) -> Self {
+        let mut terms = keywords.to_vec();
+        terms.extend(notes.iter().map(|note| note.as_ref()));
+
+        if let Some((label, description)) = self.keep_key(key, &terms) {
+            self.body = self
+                .body
+                .child(crate::setting_row_dyn(label, description, control));
+            self.hits += 1;
+
+            if !notes.is_empty() {
+                self.body = self.body.child(draw(notes));
+            }
+        }
+        self
+    }
+
     pub fn block(
         mut self,
         key: &'static str,
@@ -609,7 +634,7 @@ impl<'a> Rows<'a> {
         control: impl IntoElement,
     ) -> Self {
         let label = label.into();
-        if self.keep(keywords, &label, None) {
+        if self.keep(keywords, &label, description.as_ref().map(|d| d.as_ref())) {
             self.body = self
                 .body
                 .child(crate::setting_row_dyn(label, description, control));
@@ -2297,5 +2322,47 @@ mod search_tests {
         assert_eq!(count("which fields"), 1);
         assert_eq!(count("table show"), 1);
         assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_dynamic_row_matches_its_description() {
+        let count = |text: &str| {
+            Section::bare(&Query::parse(text), |rows| {
+                rows.row_dyn(
+                    &["table"],
+                    "Columns",
+                    Some("Which fields to show".into()),
+                    div(),
+                )
+            })
+            .hits
+        };
+        assert_eq!(count("colu"), 1);
+        assert_eq!(count("which fields"), 1);
+        assert_eq!(count("table show"), 1);
+        assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_noted_row_matches_its_title_and_its_note() {
+        let drawn = |text: &str| {
+            let mut drawn = false;
+            let section = Section::bare(&Query::parse(text), |rows| {
+                rows.keyed_noted(
+                    "panel-max-fps",
+                    &["fps"],
+                    div(),
+                    vec!["Held by the application".into()],
+                    |_| {
+                        drawn = true;
+                        div().into_any_element()
+                    },
+                )
+            });
+            (section.hits, drawn)
+        };
+        assert_eq!(drawn("maximum"), (1, true));
+        assert_eq!(drawn("held by"), (1, true));
+        assert_eq!(drawn("stripes"), (0, false));
     }
 }

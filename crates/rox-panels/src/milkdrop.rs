@@ -1750,8 +1750,9 @@ impl MilkdropPanel {
                         );
                     }
 
-                    rows.labelled(
+                    rows.described(
                         &rox_i18n::t!("milkdrop-current"),
+                        &showing.clone(),
                         &["preset", "now playing", "current"],
                         || {
                             panel::setting_block(

@@ -191,19 +191,17 @@ impl VisualRows for Rows<'_> {
         control: impl IntoElement,
         panel: Option<u32>,
     ) -> Self {
-        let notes = limit_notes(panel);
-
-        self.keyed(key, keywords, control)
-            .when(!notes.is_empty(), |rows| {
-                rows.custom(keywords, || note(notes).into_any_element())
-            })
+        self.keyed_noted(key, keywords, control, limit_notes(panel), |lines| {
+            note(lines).into_any_element()
+        })
     }
 
     fn scale_row(self, key: &'static str, keywords: &[&str], control: impl IntoElement) -> Self {
-        self.keyed(key, keywords, control)
-            .when_some(scale_note(), |rows, line| {
-                rows.custom(keywords, || note(vec![line]).into_any_element())
-            })
+        let notes = scale_note().into_iter().collect();
+
+        self.keyed_noted(key, keywords, control, notes, |lines| {
+            note(lines).into_any_element()
+        })
     }
 }
 

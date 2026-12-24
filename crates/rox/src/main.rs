@@ -210,6 +210,7 @@ fn open_workspace_window(
 
         window.activate_window();
         window.set_resize_border(resize_border());
+        window.set_background_appearance(palette::window_appearance(true));
         // The platform's appearance read borrows the Wayland client, already borrowed here.
         note_os_appearance(window.appearance(), cx);
         window
@@ -655,6 +656,7 @@ fn lend_settings() {
 fn hook_settings() {
     declared::OS_DECORATIONS.on_change(workspace::apply_decorations);
     declared::RESIZE_BORDER.on_change(workspace::apply_resize_border);
+    declared::WINDOW_BACKGROUND.on_change(workspace::apply_window_background);
     // The palette repaints through each window's handle, which misses a window mid-update. On the
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());

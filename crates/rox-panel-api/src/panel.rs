@@ -1547,6 +1547,7 @@ fn child_titlebar(title: SharedString) -> TitlebarOptions {
 
 fn settle_child_chrome(window: &mut Window, cx: &mut App) {
     window.set_resize_border(rox_core::settings::resize_border());
+    window.set_background_appearance(palette::window_appearance(false));
 
     // macOS still shows traffic lights under a transparent titlebar. Deferred: the style mask
     // change can fire a resize back into the window this closure is building.

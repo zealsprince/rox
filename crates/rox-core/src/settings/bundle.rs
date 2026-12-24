@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use rox_design::palette::ArtTint;
+use rox_design::palette::{ArtTint, WindowBackground};
 use rox_design::tokens::SliderLook;
 use rox_package::kind::Kind;
 use rox_viz::signal::Signal;
@@ -339,6 +339,10 @@ pub struct AppearanceBundle {
     pub surface_opacity: f32,
     /// How strongly the backdrop shows behind the surfaces, 0 to 1.
     pub backdrop_strength: f32,
+    /// What's behind the backdrop and the surfaces: the theme's own color, the
+    /// desktop, or the desktop blurred. Blur needs a system that offers it.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub window_background: WindowBackground,
     /// Whether child windows paint the cover backdrop too.
     pub backdrop_all_windows: bool,
     /// The frame defaults every panel inherits, in px.
@@ -404,6 +408,7 @@ impl Default for AppearanceBundle {
         AppearanceBundle {
             surface_opacity: 1.0,
             backdrop_strength: 1.0,
+            window_background: WindowBackground::Solid,
             backdrop_all_windows: true,
             frame: Frame::DEFAULT,
             seams: true,

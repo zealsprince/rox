@@ -422,7 +422,8 @@ impl BackdropRenderer {
             .then(|| palette::seed(self.state.player.entity_id()))
             .flatten();
         let colours = palette::settled();
-        let line = target::palette_line(&colours, art.as_ref(), stage(&colours, self.bare));
+        let floored = self.bare && !palette::shows_desktop();
+        let line = target::palette_line(&colours, art.as_ref(), stage(&colours, floored));
 
         let player = self.state.player.read(cx);
         let running =

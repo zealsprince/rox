@@ -947,12 +947,14 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
   and the window draws, then again whenever a radius changes, which a new size or Render
   Scale can do too. It needs no grant. A renderer that has been sent none is in a window
   with square corners, so one that doesn't know the line loses nothing but the curve.
-- Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and not
-  its `background`, while song theming is off and no Milkdrop backdrop runs under it. rox
-  paints that floor under the picture then, solid whatever Surface Opacity is
-  (`BackdropRenderer`), so it's what shows wherever the picture is see-through or faded by
-  Strength. With song theming on the blurred cover sits there instead, and with the
-  Milkdrop backdrop its picture. Neither is one colour, so `stage` is left out.
+- Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and
+  not its `background`, while song theming is off, no Milkdrop backdrop runs under it
+  and Window Background is Solid. rox paints that floor under the picture then, solid
+  whatever Surface Opacity is (`BackdropRenderer`), so it's what shows wherever the
+  picture is see-through or faded by Strength. With song theming on the blurred cover
+  sits there instead, and with the Milkdrop backdrop its picture. With Window Background
+  at Clear or Frosted it's the desktop, so a picture that's see-through shows the
+  desktop there. None of them is one colour, so `stage` is left out.
 - It pauses when its window isn't drawn, minimised or out of sight, after the untaken
   frame's 500 ms, as a target does. It doesn't pause because panels cover it: rox draws
   the backdrop whatever covers it, as it draws the Milkdrop backdrop and the backdrop

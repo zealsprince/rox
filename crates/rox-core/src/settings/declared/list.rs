@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 
 use gpui::App;
-use rox_design::palette::{self, ArtTint};
+use rox_design::palette::{self, ArtTint, WindowBackground};
 use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
@@ -70,6 +70,30 @@ pub static ART_TINT: Choice<AppearanceBundle, ArtTint> = Choice {
     live: Live::Elsewhere {
         load: palette::art_tint,
         store: palette::set_art_tint,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static WINDOW_BACKGROUND: Choice<AppearanceBundle, WindowBackground> = Choice {
+    name: "window_background",
+    label: "settings-appearance-window-background",
+    search: &[
+        "transparent",
+        "see-through",
+        "desktop",
+        "glass",
+        "blur",
+        "frosted",
+        "acrylic",
+    ],
+    shape: (),
+    get: |a| a.window_background,
+    put: |a, background| a.window_background = background,
+    live: Live::Elsewhere {
+        load: palette::window_background,
+        store: palette::set_window_background,
     },
     after: nothing,
     socket: true,
@@ -195,6 +219,7 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &SEAMS,
     &ART_THEMING,
     &ART_TINT,
+    &WINDOW_BACKGROUND,
     &RATING_STYLE,
     &RATING_DOTS,
     &HIDE_MENUBAR,

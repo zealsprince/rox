@@ -1939,6 +1939,31 @@ fn window_rounding_rides_the_look_whether_or_not_anything_draws_it() {
 }
 
 #[test]
+fn the_window_background_rides_the_look_and_an_unknown_one_is_solid() {
+    let read = |appearance: serde_json::Value| -> WorkspaceBundle {
+        serde_json::from_value(serde_json::json!({ "appearance": appearance })).unwrap()
+    };
+
+    let old = read(serde_json::json!({}));
+    assert_eq!(
+        old.appearance.window_background,
+        rox_design::palette::WindowBackground::Solid
+    );
+    let newer = read(serde_json::json!({ "window_background": "prism", "seams": false }));
+    assert_eq!(
+        newer.appearance.window_background,
+        rox_design::palette::WindowBackground::Solid
+    );
+    assert!(!newer.appearance.seams, "the rest of the look still loads");
+
+    let mut settings = Settings::default();
+    read(serde_json::json!({ "window_background": "frosted" })).apply_to(&mut settings);
+    let saved = WorkspaceBundle::from_settings("kept".to_string(), &settings);
+    let written = serde_json::to_value(&saved).unwrap();
+    assert_eq!(written["appearance"]["window_background"], "frosted");
+}
+
+#[test]
 fn window_rounding_is_held_to_its_ceiling() {
     for (written, held) in [(80.0, 24.0), (-3.0, 0.0), (f32::NAN, 0.0)] {
         let mut settings = Settings::default();

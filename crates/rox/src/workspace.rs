@@ -270,6 +270,26 @@ pub(crate) fn apply_resize_border(cx: &mut App) {
     });
 }
 
+pub(crate) fn apply_window_background(cx: &mut App) {
+    cx.defer(|cx| {
+        let workspaces = workspace_handles(cx);
+        for handle in cx.windows() {
+            if rox_panel_api::share::mirror_window(handle.window_id()) {
+                continue;
+            }
+
+            let appearance = palette::window_appearance(workspaces.contains(&handle));
+            handle
+                .update(cx, |_, window, _| {
+                    window.set_background_appearance(appearance)
+                })
+                .ok();
+        }
+
+        cx.refresh_windows();
+    });
+}
+
 struct CaptureService(#[allow(dead_code)] Entity<Capture>);
 
 impl Global for CaptureService {}

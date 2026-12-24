@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use rox_core::settings::visuals;
-use rox_design::palette::ArtTint;
+use rox_design::palette::{ArtTint, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
 
 /// What this page's sliders and swatches write once they settle, as it runs.
@@ -195,6 +195,11 @@ impl SettingsWindow {
 
     fn set_chrome_side(&mut self, side: ChromeSide, cx: &mut Context<Self>) {
         declared::CHROME_SIDE.set(side, cx);
+        cx.notify();
+    }
+
+    fn set_window_background(&mut self, background: WindowBackground, cx: &mut Context<Self>) {
+        declared::WINDOW_BACKGROUND.set(background, cx);
         cx.notify();
     }
 
@@ -1031,6 +1036,29 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.keyed(
+                        declared::WINDOW_BACKGROUND.label,
+                        declared::WINDOW_BACKGROUND.search,
+                        panel::choices_shared(
+                            &[
+                                (
+                                    rox_i18n::t!("settings-appearance-window-background-solid"),
+                                    WindowBackground::Solid,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-appearance-window-background-clear"),
+                                    WindowBackground::Clear,
+                                ),
+                                (
+                                    rox_i18n::t!("settings-appearance-window-background-frosted"),
+                                    WindowBackground::Frosted,
+                                ),
+                            ],
+                            palette::window_background(),
+                            Self::set_window_background,
+                            cx,
+                        ),
+                    )
+                    .keyed(
                         "settings-appearance-surface-opacity",
                         &["transparency", "translucent", "blur"],
                         settings_ui::slider_edit(

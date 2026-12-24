@@ -196,8 +196,8 @@ fn backdrop_allowed(window: &Window, cx: &App) -> bool {
 pub(crate) fn set_backdrop_all_windows(on: bool, cx: &mut App) {
     rox_design::palette::set_backdrop_all_windows(on, cx);
     Settings::update(move |s| s.look.bundle.appearance.backdrop_all_windows = on);
-    // The palette repaints by handle, which misses a window mid-update.
-    cx.refresh_windows();
+    // Repaints them all, a window mid-update included, which the palette misses.
+    super::apply_window_background(cx);
 }
 
 fn workspace_window(window: &Window, cx: &App) -> bool {

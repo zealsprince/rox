@@ -127,6 +127,7 @@
       "default": {
         "surface_opacity": 1.0,
         "backdrop_strength": 1.0,
+        "window_background": "solid",
         "backdrop_all_windows": true,
         "frame": {
           "margin": 0.0,
@@ -894,6 +895,11 @@
           "format": "float",
           "default": 1.0
         },
+        "window_background": {
+          "description": "What's behind the backdrop and the surfaces: the theme's own color, the\ndesktop, or the desktop blurred. Blur needs a system that offers it.",
+          "$ref": "#/$defs/WindowBackground",
+          "default": "solid"
+        },
         "backdrop_all_windows": {
           "description": "Whether child windows paint the cover backdrop too.",
           "type": "boolean",
@@ -1043,6 +1049,26 @@
           "default": true
         }
       }
+    },
+    "WindowBackground": {
+      "description": "What a window shows behind the backdrop and every surface.",
+      "oneOf": [
+        {
+          "description": "The theme's own color.",
+          "type": "string",
+          "const": "solid"
+        },
+        {
+          "description": "The desktop.",
+          "type": "string",
+          "const": "clear"
+        },
+        {
+          "description": "The desktop, blurred by the system where it can.",
+          "type": "string",
+          "const": "frosted"
+        }
+      ]
     },
     "Frame": {
       "description": "The frame knobs in px, the defaults every panel's `PanelTheme` can\noverride.",

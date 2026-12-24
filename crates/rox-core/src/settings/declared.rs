@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use gpui::App;
-use rox_design::palette::ArtTint;
+use rox_design::palette::{ArtTint, WindowBackground};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -261,6 +261,14 @@ impl Pick for ArtTint {
     const NAMES: &'static [(Self, &'static str)] = &[
         (ArtTint::Palette, "palette"),
         (ArtTint::Surfaces, "surfaces"),
+    ];
+}
+
+impl Pick for WindowBackground {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (WindowBackground::Solid, "solid"),
+        (WindowBackground::Clear, "clear"),
+        (WindowBackground::Frosted, "frosted"),
     ];
 }
 

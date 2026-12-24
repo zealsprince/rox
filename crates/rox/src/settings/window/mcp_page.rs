@@ -50,19 +50,23 @@ impl SettingsWindow {
                 &["mcp", "plugins", "actions", "browse"],
                 plugins,
             )
-            .custom(&["mcp", "client", "config", "claude", "agent"], move || {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tokens::SPACE_XS)
-                    .child(panel::setting_row(
-                        rox_i18n::t!("settings-mcp-client-config"),
-                        Some(rox_i18n::t!("settings-mcp-client-config.description")),
-                        copy.unwrap_or_else(|| div().into_any_element()),
-                    ))
-                    .child(block)
-                    .into_any_element()
-            })
+            .labelled(
+                rox_i18n::t!("settings-mcp-client-config").as_ref(),
+                &["mcp", "client", "config", "claude", "agent"],
+                move || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tokens::SPACE_XS)
+                        .child(panel::setting_row(
+                            rox_i18n::t!("settings-mcp-client-config"),
+                            Some(rox_i18n::t!("settings-mcp-client-config.description")),
+                            copy.unwrap_or_else(|| div().into_any_element()),
+                        ))
+                        .child(block)
+                        .into_any_element()
+                },
+            )
         }))
     }
 }

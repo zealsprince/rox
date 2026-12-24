@@ -959,7 +959,8 @@ impl SettingsWindow {
                         ),
                     )
                     .when(self.cjk_fonts_missing, |rows| {
-                        rows.custom(
+                        rows.labelled(
+                            rox_i18n::t!("settings-appearance-cjk-fonts-title").as_ref(),
                             &[
                                 "cjk", "japanese", "chinese", "korean", "noto", "slow", "scroll",
                             ],
@@ -1258,21 +1259,29 @@ impl SettingsWindow {
                 }
 
                 if let Some(error) = error {
-                    rows = rows.custom(&["milkdrop", "visual", "error"], || {
+                    rows = rows.labelled(
                         match panel::shader::unsupported(&error) {
-                            true => panel::banner(
-                                panel::Tone::Bad,
-                                panel::shader::no_pipeline_title(),
-                                vec![panel::shader::no_pipeline_note()],
-                            ),
-                            false => panel::banner(
-                                panel::Tone::Bad,
-                                rox_i18n::t!("settings-appearance-milkdrop-error-title"),
-                                vec![error.into()],
-                            ),
+                            true => panel::shader::no_pipeline_title(),
+                            false => rox_i18n::t!("settings-appearance-milkdrop-error-title"),
                         }
-                        .into_any_element()
-                    });
+                        .as_ref(),
+                        &["milkdrop", "visual", "error"],
+                        || {
+                            match panel::shader::unsupported(&error) {
+                                true => panel::banner(
+                                    panel::Tone::Bad,
+                                    panel::shader::no_pipeline_title(),
+                                    vec![panel::shader::no_pipeline_note()],
+                                ),
+                                false => panel::banner(
+                                    panel::Tone::Bad,
+                                    rox_i18n::t!("settings-appearance-milkdrop-error-title"),
+                                    vec![error.into()],
+                                ),
+                            }
+                            .into_any_element()
+                        },
+                    );
                 }
                 rows = rows
                     .keyed(
@@ -1366,17 +1375,25 @@ impl SettingsWindow {
                         },
                     )
                     .when_some(failed, |rows, (path, reason)| {
-                        rows.custom(&["milkdrop", "preset", "failed", "error"], || {
-                            panel::banner(
-                                panel::Tone::Warn,
-                                rox_i18n::t!(
-                                    "milkdrop-preset-failed",
-                                    name = rox_panel_api::preset_browser::preset_label(&path)
-                                ),
-                                vec![reason.into()],
+                        rows.labelled(
+                            rox_i18n::t!(
+                                "milkdrop-preset-failed",
+                                name = rox_panel_api::preset_browser::preset_label(&path)
                             )
-                            .into_any_element()
-                        })
+                            .as_ref(),
+                            &["milkdrop", "preset", "failed", "error"],
+                            || {
+                                panel::banner(
+                                    panel::Tone::Warn,
+                                    rox_i18n::t!(
+                                        "milkdrop-preset-failed",
+                                        name = rox_panel_api::preset_browser::preset_label(&path)
+                                    ),
+                                    vec![reason.into()],
+                                )
+                                .into_any_element()
+                            },
+                        )
                     });
                 rows = Self::milkdrop_folders(rows, cx);
                 rows = rows

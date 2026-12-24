@@ -130,7 +130,8 @@ impl SettingsWindow {
                     return rows;
                 }
                 rows = rows
-                    .custom(
+                    .labelled(
+                        rox_i18n::t!("shader-source").as_ref(),
                         &[
                             "shader",
                             "wgsl",
@@ -162,21 +163,29 @@ impl SettingsWindow {
                         panel::toggle(run_idle, Self::set_post_shader_run_idle, cx),
                     );
                 rows = match error {
-                    Some(error) => rows.custom(&["shader", "error", "compile"], || {
+                    Some(error) => rows.labelled(
                         match panel::shader::unsupported(&error) {
-                            true => panel::banner(
-                                panel::Tone::Bad,
-                                panel::shader::no_pipeline_title(),
-                                vec![panel::shader::no_pipeline_note()],
-                            ),
-                            false => panel::banner(
-                                panel::Tone::Bad,
-                                rox_i18n::t!("settings-shader-compile-error-title"),
-                                vec![error.into()],
-                            ),
+                            true => panel::shader::no_pipeline_title(),
+                            false => rox_i18n::t!("settings-shader-compile-error-title"),
                         }
-                        .into_any_element()
-                    }),
+                        .as_ref(),
+                        &["shader", "error", "compile"],
+                        || {
+                            match panel::shader::unsupported(&error) {
+                                true => panel::banner(
+                                    panel::Tone::Bad,
+                                    panel::shader::no_pipeline_title(),
+                                    vec![panel::shader::no_pipeline_note()],
+                                ),
+                                false => panel::banner(
+                                    panel::Tone::Bad,
+                                    rox_i18n::t!("settings-shader-compile-error-title"),
+                                    vec![error.into()],
+                                ),
+                            }
+                            .into_any_element()
+                        },
+                    ),
                     None => rows,
                 };
                 rows.custom(
@@ -876,7 +885,8 @@ impl SettingsWindow {
                     return rows;
                 }
                 rows = rows
-                    .custom(
+                    .labelled(
+                        rox_i18n::t!("shader-source").as_ref(),
                         &[
                             "shader",
                             "wgsl",
@@ -906,21 +916,29 @@ impl SettingsWindow {
                         panel::toggle(run_idle, Self::set_backdrop_run_idle, cx),
                     );
                 rows = match error {
-                    Some(error) => rows.custom(&["shader", "error", "compile"], || {
+                    Some(error) => rows.labelled(
                         match panel::shader::unsupported(&error) {
-                            true => panel::banner(
-                                panel::Tone::Bad,
-                                panel::shader::no_pipeline_title(),
-                                vec![panel::shader::no_pipeline_note()],
-                            ),
-                            false => panel::banner(
-                                panel::Tone::Bad,
-                                rox_i18n::t!("settings-shader-compile-error-title"),
-                                vec![error.into()],
-                            ),
+                            true => panel::shader::no_pipeline_title(),
+                            false => rox_i18n::t!("settings-shader-compile-error-title"),
                         }
-                        .into_any_element()
-                    }),
+                        .as_ref(),
+                        &["shader", "error", "compile"],
+                        || {
+                            match panel::shader::unsupported(&error) {
+                                true => panel::banner(
+                                    panel::Tone::Bad,
+                                    panel::shader::no_pipeline_title(),
+                                    vec![panel::shader::no_pipeline_note()],
+                                ),
+                                false => panel::banner(
+                                    panel::Tone::Bad,
+                                    rox_i18n::t!("settings-shader-compile-error-title"),
+                                    vec![error.into()],
+                                ),
+                            }
+                            .into_any_element()
+                        },
+                    ),
                     None => rows,
                 };
                 rows.custom(

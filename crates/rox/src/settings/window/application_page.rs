@@ -392,9 +392,11 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-application-section-data"),
                 None,
                 |rows| {
-                    rows.custom(&["portable mode", "usb", "folder", "executable"], || {
-                        portable_row.into_any_element()
-                    })
+                    rows.labelled(
+                        rox_i18n::t!("settings-application-portable-mode").as_ref(),
+                        &["portable mode", "usb", "folder", "executable"],
+                        || portable_row.into_any_element(),
+                    )
                 },
             ))
             .section(self.conversion_section(q, cx))
@@ -405,49 +407,59 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     let rows = rows.toggle(&declared::CTL_ENABLED, cx);
-                    rows.custom(&["socket", "ipc", "control", "roxctl", "mcp"], || {
-                        let path = crate::integrations::ipc::listening_at();
-                        let text = path.display().to_string();
-                        let copy = text.clone();
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(tokens::SPACE_XS)
-                            .child(panel::setting_row(
-                                rox_i18n::t!("settings-application-socket-path"),
-                                Some(rox_i18n::t!("settings-application-socket-path.description")),
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(tokens::SPACE_SM)
-                                    .child(small_button(
-                                        rox_i18n::t!("settings-common-copy"),
-                                        icons::COPY,
-                                        false,
-                                        move |_, window, cx| {
-                                            rox_panel_api::toast::copy(copy.clone(), window, cx);
-                                        },
-                                    ))
-                                    .when(!cfg!(windows), |d| {
-                                        d.child(small_button(
-                                            rox_i18n::t!("settings-common-reveal"),
-                                            icons::FOLDER,
+                    rows.labelled(
+                        rox_i18n::t!("settings-application-socket-path").as_ref(),
+                        &["socket", "ipc", "control", "roxctl", "mcp"],
+                        || {
+                            let path = crate::integrations::ipc::listening_at();
+                            let text = path.display().to_string();
+                            let copy = text.clone();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(tokens::SPACE_XS)
+                                .child(panel::setting_row(
+                                    rox_i18n::t!("settings-application-socket-path"),
+                                    Some(rox_i18n::t!(
+                                        "settings-application-socket-path.description"
+                                    )),
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(tokens::SPACE_SM)
+                                        .child(small_button(
+                                            rox_i18n::t!("settings-common-copy"),
+                                            icons::COPY,
                                             false,
-                                            move |_, _, cx| {
-                                                rox_core::desktop::reveal_path(
+                                            move |_, window, cx| {
+                                                rox_panel_api::toast::copy(
+                                                    copy.clone(),
+                                                    window,
                                                     cx,
-                                                    "settings application: reveal control socket",
-                                                    &path,
                                                 );
                                             },
                                         ))
-                                    })
-                                    .into_any_element(),
-                            ))
-                            .child(readout(text))
-                            .into_any_element()
-                    })
+                                        .when(!cfg!(windows), |d| {
+                                            d.child(small_button(
+                                                rox_i18n::t!("settings-common-reveal"),
+                                                icons::FOLDER,
+                                                false,
+                                                move |_, _, cx| {
+                                                    rox_core::desktop::reveal_path(
+                                                        cx,
+                                                        "settings application: reveal control socket",
+                                                        &path,
+                                                    );
+                                                },
+                                            ))
+                                        })
+                                        .into_any_element(),
+                                ))
+                                .child(readout(text))
+                                .into_any_element()
+                        },
+                    )
                 },
             ))
             .when(rox_core::install::appimage().is_some(), |page| {
@@ -594,14 +606,18 @@ impl SettingsWindow {
                         } else {
                             rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
                         };
-                        rows.custom(&["ffmpeg", "convert", "missing"], || {
-                            panel::banner(
-                                panel::Tone::Warn,
-                                rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
-                                vec![note],
-                            )
-                            .into_any_element()
-                        })
+                        rows.labelled(
+                            rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
+                            &["ffmpeg", "convert", "missing"],
+                            || {
+                                panel::banner(
+                                    panel::Tone::Warn,
+                                    rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
+                                    vec![note],
+                                )
+                                .into_any_element()
+                            },
+                        )
                     },
                 )
                 .when(flatpak, |rows| {

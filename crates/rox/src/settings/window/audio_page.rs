@@ -429,19 +429,26 @@ impl SettingsWindow {
                     &["bit perfect", "wasapi", "asio", "hog"],
                     exclusive,
                 )
-                .custom(
+                .labelled(
+                    rox_i18n::t!("settings-audio-output-device").as_ref(),
                     &["device", "soundcard", "headphones", "interface", "rescan"],
                     || self.output_devices_block(cx).into_any_element(),
                 )
-                .custom(&["sample rate", "hz", "khz", "resample"], || {
-                    self.output_rate_row(cx).into_any_element()
-                })
-                .custom(&["format", "bit depth", "float", "integer"], || {
-                    self.output_format_row(cx).into_any_element()
-                })
-                .custom(&["buffer", "latency", "period", "underrun"], || {
-                    self.output_period_row(cx).into_any_element()
-                })
+                .labelled(
+                    rox_i18n::t!("settings-audio-output-sample-rate").as_ref(),
+                    &["sample rate", "hz", "khz", "resample"],
+                    || self.output_rate_row(cx).into_any_element(),
+                )
+                .labelled(
+                    rox_i18n::t!("settings-audio-output-format").as_ref(),
+                    &["format", "bit depth", "float", "integer"],
+                    || self.output_format_row(cx).into_any_element(),
+                )
+                .labelled(
+                    rox_i18n::t!("settings-audio-output-buffer").as_ref(),
+                    &["buffer", "latency", "period", "underrun"],
+                    || self.output_period_row(cx).into_any_element(),
+                )
                 .custom(&["status", "negotiated", "stream", "fallback"], || {
                     self.output_status_block(cx).into_any_element()
                 })

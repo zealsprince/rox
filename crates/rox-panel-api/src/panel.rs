@@ -1815,6 +1815,8 @@ fn themed_root(
     build: impl FnOnce() -> Div,
 ) -> AnyElement {
     let theme = &chrome.theme;
+    let scope = theme.scope();
+    let scoped = scope.is_some();
     let anchor = chrome.anchor;
     let probe = chrome.send.clone();
 
@@ -1838,6 +1840,12 @@ fn themed_root(
             // Always set, even off: the shadow cascades, and a panel nested in a shadowed one
             // keeps its own setting.
             let mut body = build().text_shadow(shadow.text_shadow());
+            // The window root's text color is set outside the scope, so text that inherits it
+            // would miss the panel's own.
+            if scoped {
+                let text = body.text_style().get_or_insert_default();
+                text.color.get_or_insert(palette::text_bright().into());
+            }
             if let Some(font) = font {
                 body = body.font_family(font);
             }
@@ -1889,7 +1897,6 @@ fn themed_root(
             root.into_any_element()
         }
     };
-    let scope = theme.scope();
 
     let rem_scale = theme
         .font_scale
@@ -2346,9 +2353,18 @@ mod naming_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyText, Lines, PillSide, artist_and_album, copy_lines, pill_side};
-    use gpui::{Bounds, point, px, size};
+    use super::{
+        CopyText, Lines, PanelChrome, PillSide, artist_and_album, copy_lines, pill_side, themed,
+    };
+    use gpui::{
+        Bounds, Context, Div, Hsla, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div, point, px, size,
+    };
+    use rox_design::palette;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::path::PathBuf;
+    use std::rc::Rc;
 
     #[test]
     fn artist_and_album_copy_as_one_line_and_a_lone_half_stands_alone() {
@@ -2445,5 +2461,83 @@ mod tests {
         changed.sort();
         assert_eq!(changed, [lyrics, docked]);
         assert!(!under_inspector(lyrics));
+    }
+
+    type Seen = Rc<RefCell<HashMap<&'static str, Hsla>>>;
+
+    /// Draws nothing and notes the text color it would have inherited.
+    fn probe(name: &'static str, seen: &Seen) -> impl IntoElement + use<> {
+        let seen = seen.clone();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                seen.borrow_mut().insert(name, window.text_style().color);
+            },
+        )
+        .size(px(10.))
+    }
+
+    fn panel(colors: &[(&str, u32)], body: impl FnOnce() -> Div) -> gpui::AnyElement {
+        let mut chrome = PanelChrome::default();
+        for (role, color) in colors {
+            chrome.theme.set_color(role, Some(gpui::rgb(*color)));
+        }
+        themed(&chrome, body)
+    }
+
+    struct Inherits {
+        seen: Seen,
+    }
+
+    impl Render for Inherits {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let seen = &self.seen;
+            let own = ("text_bright", 0x112233);
+
+            // The window's own color is one no role holds, so an inherited one can't be mistaken.
+            div()
+                .size_full()
+                .text_color(gpui::rgb(0xabcdef))
+                .child(panel(&[], || div().child(probe("plain", seen))))
+                .child(panel(&[own], || {
+                    div().child(probe("title", seen)).child(
+                        div()
+                            .text_color(gpui::rgb(0x445566))
+                            .child(probe("playing", seen)),
+                    )
+                }))
+                .child(panel(&[own], || {
+                    div()
+                        .text_color(gpui::rgb(0x778899))
+                        .child(probe("body", seen))
+                }))
+                .child(panel(&[own], || {
+                    div()
+                        .child(panel(&[], || div().child(probe("nested", seen))))
+                        .child(panel(&[("accent", 0x665544)], || {
+                            div().child(probe("nested own", seen))
+                        }))
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn text_with_no_color_of_its_own_takes_the_panels(cx: &mut TestAppContext) {
+        let seen = Seen::default();
+        let (_, cx) = cx.add_window_view(|_, _| Inherits { seen: seen.clone() });
+        cx.run_until_parked();
+
+        let seen = seen.borrow();
+        let hex = |color: u32| Hsla::from(gpui::rgb(color));
+        assert_eq!(seen["plain"], hex(0xabcdef), "no overrides, no color set");
+        assert_eq!(seen["title"], hex(0x112233));
+        assert_eq!(seen["playing"], hex(0x445566), "a nearer color wins");
+        assert_eq!(seen["body"], hex(0x778899), "so does the body's own");
+        assert_eq!(seen["nested"], hex(0x112233), "a group's color cascades");
+        assert_eq!(
+            seen["nested own"],
+            Hsla::from(palette::text_bright()),
+            "a panel with colors of its own starts from the app's, as its palette does"
+        );
     }
 }

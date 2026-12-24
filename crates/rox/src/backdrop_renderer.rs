@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, Render, Rgba, Subscription, Window,
-    WindowId, div, prelude::*,
+    AnyElement, App, AppContext as _, Context, Edges, Entity, Global, Pixels, Render, Rgba, Size,
+    Subscription, Window, WindowId, div, prelude::*, px,
 };
+use gpui_component::window_paddings;
 use rox_canvas::{ImageFit, Projected};
 use rox_core::settings::{self, BackdropRendererConfig, Settings};
 use rox_design::palette;
@@ -259,6 +260,23 @@ impl Layer {
     }
 }
 
+/// The room inside the shadow and the 1px line a window draws for itself. The viewport counts
+/// both in, and a tiled edge has neither.
+fn inside(viewport: Size<Pixels>, shadow: Edges<Pixels>) -> [f32; 2] {
+    let edge = |shadow: Pixels| {
+        if shadow > px(0.) {
+            f32::from(shadow) + 1.
+        } else {
+            0.
+        }
+    };
+
+    [
+        f32::from(viewport.width) - edge(shadow.left) - edge(shadow.right),
+        f32::from(viewport.height) - edge(shadow.top) - edge(shadow.bottom),
+    ]
+}
+
 fn opacity(strength: f32, fade: f32) -> f32 {
     let strength = strength.clamp(0.0, 1.0).max(0.0);
     (strength * fade::mix(fade)).clamp(0.0, 1.0).max(0.0)
@@ -411,8 +429,7 @@ impl Render for BackdropRenderer {
             layer.max_fps = config.max_fps;
         }
 
-        let viewport = window.viewport_size();
-        let size = [f32::from(viewport.width), f32::from(viewport.height)];
+        let size = inside(window.viewport_size(), window_paddings(window));
         if size[0] <= 0. || size[1] <= 0. || !self.holding() {
             return div().into_any_element();
         }
@@ -482,6 +499,22 @@ mod tests {
         assert!(opacity(1.0, 0.5) < 0.5, "shaped, as the Milkdrop fade is");
         assert_eq!(opacity(f32::NAN, f32::NAN), 0.0);
         assert_eq!(opacity(3.0, 1.0), 1.0);
+    }
+
+    #[test]
+    fn the_picture_fits_inside_the_windows_own_shadow() {
+        let viewport = gpui::size(px(1384.), px(884.));
+        let floating = Edges::all(px(12.));
+        assert_eq!(inside(viewport, floating), [1358., 858.]);
+
+        let docked_left = Edges {
+            top: px(0.),
+            bottom: px(0.),
+            left: px(0.),
+            right: px(12.),
+        };
+        assert_eq!(inside(viewport, docked_left), [1371., 884.]);
+        assert_eq!(inside(viewport, Edges::default()), [1384., 884.]);
     }
 
     #[test]

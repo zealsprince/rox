@@ -1350,6 +1350,22 @@
       "parts": {
         "appearance/window_background": "c6f6be19cbb7ad2c353e1a0ef280c2fe1fe43630ee7e2d9bf9f3295657dd8ac0"
       }
+    },
+    {
+      "print": "341b3b99a8142e6b4c1120253b84c4a53f7a82000928207391597bb9f0b9a3be",
+      "layouts": [
+        [
+          "Evergreen",
+          "3c63b839c993c13d559c0cc76484587ac1d2a248218296fd97bb93dea6b30a7f"
+        ],
+        [
+          "Evergreen Mini",
+          "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
+        ]
+      ],
+      "parts": {
+        "appearance/window_rounding": "e38e216cb55bf07f1b4188684ef9d47945ad0247c1bb6314fe03f2b99a0c7145"
+      }
     }
   ],
   "Foobar": [

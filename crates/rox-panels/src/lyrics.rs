@@ -280,6 +280,7 @@ pub struct LyricsPanel {
     display: Option<((usize, u64), Arc<Lyrics>)>,
     active_line: Option<usize>,
     asked: Option<Ask>,
+    drawn: bool,
     faded_line: Option<usize>,
     active_fade: f32,
     turn: Turn,
@@ -355,6 +356,7 @@ impl LyricsPanel {
             display: None,
             active_line: None,
             asked: None,
+            drawn: false,
             faded_line: None,
             active_fade: 1.0,
             turn: Turn::default(),
@@ -633,7 +635,7 @@ impl LyricsPanel {
 
     fn tick_wakes(&mut self, cx: &mut Context<Self>) -> bool {
         let want = self.tick_wants(cx);
-        ask_once(&mut self.asked, want)
+        ask_once(&mut self.asked, &mut self.drawn, want)
     }
 
     fn tick_wants(&mut self, cx: &mut Context<Self>) -> Option<Ask> {
@@ -1452,9 +1454,21 @@ impl Panel for LyricsPanel {
 
 type Ask = (Option<Subject>, Option<usize>, Option<usize>);
 
-fn ask_once(asked: &mut Option<Ask>, want: Option<Ask>) -> bool {
-    let fresh = want.is_some() && want != *asked;
-    *asked = want;
+fn ask_once(asked: &mut Option<Ask>, drawn: &mut bool, want: Option<Ask>) -> bool {
+    let Some(want) = want else {
+        *asked = None;
+        return false;
+    };
+    let fresh = match asked {
+        Some((subject, line, head)) if *subject == want.0 && *line == want.1 => {
+            *head != want.2 && *drawn
+        }
+        _ => true,
+    };
+    if fresh {
+        *asked = Some(want);
+        *drawn = false;
+    }
     fresh
 }
 
@@ -1469,6 +1483,7 @@ impl Render for LyricsPanel {
 
 impl LyricsPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.drawn = true;
         div()
             .size_full()
             .flex()
@@ -2856,13 +2871,32 @@ mod tests {
     #[test]
     fn a_panel_that_never_draws_asks_once_per_change() {
         let line = |ix| Some((None, Some(ix), None));
-        let mut asked = None;
+        let (mut asked, mut drawn) = (None, false);
 
-        assert!(ask_once(&mut asked, line(1)));
-        assert!(!ask_once(&mut asked, line(1)), "the same line again");
-        assert!(ask_once(&mut asked, line(2)));
-        assert!(!ask_once(&mut asked, None), "drawn and up to date");
-        assert!(ask_once(&mut asked, line(2)), "behind again");
+        assert!(ask_once(&mut asked, &mut drawn, line(1)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, line(1)),
+            "the same line again"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, None),
+            "drawn and up to date"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)), "behind again");
+    }
+
+    #[test]
+    fn a_hidden_panel_asks_once_per_line_not_per_character() {
+        let at = |line, head| Some((None, Some(line), Some(head)));
+        let (mut asked, mut drawn) = (None, false);
+
+        assert!(ask_once(&mut asked, &mut drawn, at(1, 0)));
+        assert!(!ask_once(&mut asked, &mut drawn, at(1, 1)));
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 0)));
+
+        drawn = true;
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 1)));
     }
 
     #[test]

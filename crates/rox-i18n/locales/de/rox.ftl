@@ -3079,11 +3079,21 @@ about-major-update = Auf v{ $version } aktualisieren
 about-notice-lead = Diesem Programm sollte eine Kopie der Lizenz beiliegen. Falls nicht, siehe
 about-release-notes = Versionshinweise
 about-restart-now = Jetzt neu starten
+about-third-party = Lizenzen Dritter
 about-up-to-date = Du hast die neueste Version
 about-update-failed = Das Update ist fehlgeschlagen: { $error }
 about-version-available = Version { $version } ist verfügbar
 about-version-ready = Version { $version } ist bereit
 about-window-title = rox - Über
+
+## Licenses window
+
+licenses-none-match = Nichts passt zur Suche.
+licenses-repository = Repository
+licenses-search = Nach Name oder Lizenz suchen
+licenses-source = Quelle
+licenses-unnamed = Keine Lizenz angegeben
+licenses-window-title = rox - Lizenzen
 
 ## Launch failures
 launch-window-failed = rox konnte sein Fenster nicht öffnen: { $reason }. Prüfe, ob rox in einer Desktop-Sitzung gestartet wurde.

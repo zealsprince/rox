@@ -3156,11 +3156,21 @@ about-major-update = Обновить до v{ $version }
 about-notice-lead = Копия лицензии должна была прийти вместе с программой. Если нет, смотрите
 about-release-notes = Заметки о выпуске
 about-restart-now = Перезапустить сейчас
+about-third-party = Лицензии компонентов
 about-up-to-date = У вас последняя версия
 about-update-failed = Обновление не удалось: { $error }
 about-version-available = Доступна версия { $version }
 about-version-ready = Версия { $version } готова
 about-window-title = rox - О программе
+
+## Licenses window
+
+licenses-none-match = Ничего не найдено.
+licenses-repository = Репозиторий
+licenses-search = Поиск по названию или лицензии
+licenses-source = Источник
+licenses-unnamed = Лицензия не указана
+licenses-window-title = rox - Лицензии
 
 ## Launch failures
 launch-window-failed = rox не удалось открыть окно: { $reason }. Проверьте, что rox запущен внутри сеанса рабочего стола.

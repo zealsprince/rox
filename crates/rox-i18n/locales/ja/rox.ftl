@@ -3004,11 +3004,21 @@ about-major-update = v{ $version } に更新
 about-notice-lead = このプログラムにはライセンスの写しが同梱されているはずです。無ければこちらを
 about-release-notes = リリースノート
 about-restart-now = 今すぐ再起動
+about-third-party = 第三者のライセンス
 about-up-to-date = 最新のバージョンです
 about-update-failed = 更新に失敗しました: { $error }
 about-version-available = バージョン { $version } が利用できます
 about-version-ready = バージョン { $version } の準備ができました
 about-window-title = rox - バージョン情報
+
+## Licenses window
+
+licenses-none-match = 条件に合うものがありません。
+licenses-repository = リポジトリ
+licenses-search = 名前、ライセンスで検索
+licenses-source = ソース
+licenses-unnamed = ライセンスの記載なし
+licenses-window-title = rox - ライセンス
 
 ## Launch failures
 launch-window-failed = rox はウィンドウを開けませんでした: { $reason }。rox をデスクトップセッション内で起動したか確認してください。

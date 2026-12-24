@@ -3003,11 +3003,21 @@ about-major-update = 更新到 v{ $version }
 about-notice-lead = 你应该随本程序收到一份许可证副本。如果没有，请见
 about-release-notes = 发行说明
 about-restart-now = 立即重启
+about-third-party = 第三方许可证
 about-up-to-date = 你用的已经是最新版本
 about-update-failed = 更新失败：{ $error }
 about-version-available = 有新版本 { $version }
 about-version-ready = 版本 { $version } 已就绪
 about-window-title = rox - 关于
+
+## Licenses window
+
+licenses-none-match = 没有匹配的内容。
+licenses-repository = 仓库
+licenses-search = 按名称或许可证搜索
+licenses-source = 来源
+licenses-unnamed = 未注明许可证
+licenses-window-title = rox - 许可证
 
 ## Launch failures
 launch-window-failed = rox 无法打开窗口：{ $reason }。请确认 rox 是在桌面会话中启动的。

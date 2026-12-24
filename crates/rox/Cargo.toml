@@ -19,6 +19,9 @@ recommends = "mesa-vulkan-drivers | vulkan-icd"
 # ROX-Filer also installs /usr/bin/rox on Debian 12 and Ubuntu 22.04, so
 # without this dpkg stops midway on the overwrite instead of apt asking.
 conflicts = "rox-filer"
+# These two become usr/share/doc/rox/copyright.
+copyright = "2026 Andrew Lake, and the authors named in /usr/share/doc/rox/licenses"
+license-file = ["../../LICENSE", "0"]
 assets = [
     ["target/release/rox", "usr/bin/", "755"],
     ["target/release/rox-mcp", "usr/bin/", "755"],
@@ -27,6 +30,7 @@ assets = [
     ["assets/app/rox.png", "usr/share/pixmaps/rox.png", "644"],
     ["assets/app/rox.metainfo.xml", "usr/share/metainfo/", "644"],
     ["assets/app/com.zealsprince.rox.xml", "usr/share/mime/packages/", "644"],
+    ["../../licenses/*", "usr/share/doc/rox/licenses/", "644"],
 ]
 
 [dependencies]

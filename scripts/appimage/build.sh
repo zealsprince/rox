@@ -37,6 +37,38 @@ for bin in rox rox-mcp; do
     fi
 done
 
+mkdir -p "$APPDIR/licenses"
+cp licenses/* "$APPDIR/licenses/"
+
+# The notices of the Ubuntu package a bundled library comes from. Debian's copyright files name the
+# common licenses by path, so the texts they point at come along.
+notices() {
+    local path=$1 owner="" package notice text candidate
+    # On a merged /usr dpkg knows a library by only one of its two paths.
+    for candidate in "$path" "/usr$path" "${path#/usr}" "$(readlink -f "$path")"; do
+        if owner=$(dpkg -S "$candidate" 2>/dev/null | grep -v '^diversion' | head -n 1) \
+            && [ -n "$owner" ]; then
+            break
+        fi
+        owner=""
+    done
+
+    package=${owner%%[:,]*}
+    notice="/usr/share/doc/$package/copyright"
+    if [ -z "$package" ] || [ ! -f "$notice" ]; then
+        echo "no copyright file for $path (package '$package')" >&2
+        exit 1
+    fi
+    cp -L "$notice" "$APPDIR/licenses/$package.txt"
+
+    # The path often ends a sentence, so a full stop after it isn't part of it.
+    for text in $(grep -oE '/usr/share/common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$notice" | sort -u); do
+        if [ -f "$text" ]; then
+            cp -L "$text" "$APPDIR/licenses/$(basename "$text").txt"
+        fi
+    done
+}
+
 mkdir -p "$APPDIR/usr/bin"
 cp target/release/rox target/release/rox-mcp "$APPDIR/usr/bin/"
 install -m 755 scripts/appimage/AppRun "$APPDIR/AppRun"
@@ -52,6 +84,7 @@ for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     fi
 
     cp -L "$path" "$APPDIR/usr/lib/$lib"
+    notices "$path"
     patchelf --set-rpath '$ORIGIN' "$APPDIR/usr/lib/$lib"
 done
 patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/rox"
@@ -78,6 +111,7 @@ for path in "$LVP_SRC" $(ldd "$LVP_SRC" | awk '$3 ~ /^\// { print $3 }'); do
     esac
 
     cp -L "$path" "$LVP_DIR/$lib"
+    notices "$path"
     patchelf --set-rpath '$ORIGIN' "$LVP_DIR/$lib"
 done
 

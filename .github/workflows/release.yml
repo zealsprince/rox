@@ -221,6 +221,7 @@ jobs:
           cp crates/rox/assets/app/com.zealsprince.rox.xml "$staging/"
           cp scripts/dist/README.txt "$staging/"
           cp LICENSE "$staging/"
+          cp -r licenses "$staging/"
           tar czf "$staging.tar.gz" "$staging"
 
       # Prebuilt binary instead of `cargo install`, which would compile
@@ -258,6 +259,9 @@ jobs:
           # Beside the app binary, where the MCP settings page says it is.
           cp target/release/rox-mcp rox.app/Contents/MacOS/
           cp crates/rox/assets/app/rox.icns rox.app/Contents/Resources/
+          # Before the signature below, which covers everything in Resources.
+          cp -r licenses rox.app/Contents/Resources/
+          cp LICENSE rox.app/Contents/Resources/licenses/
           sed "s/__VERSION__/$VERSION/" crates/rox/assets/app/Info.plist \
             > rox.app/Contents/Info.plist
           # The arm64 runner only has ~14 GB of disk and the release build
@@ -344,7 +348,7 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path target/release/rox.exe, target/release/rox-mcp.exe, `
-            scripts/dist/README.txt, LICENSE `
+            scripts/dist/README.txt, LICENSE, licenses `
             -DestinationPath "rox-$env:VERSION-${{ matrix.artifact }}.zip"
 
       # Inno Setup wizard around the same binaries: Start Menu shortcut,

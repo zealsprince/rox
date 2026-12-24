@@ -636,6 +636,44 @@ mod tests {
         assert_eq!(expected_sum(manifest, "rox-v1.2.0-macos-aarch64.dmg"), None);
     }
 
+    /// The updater looks for the binaries by file name anywhere in the tarball.
+    #[test]
+    fn no_shipped_license_file_has_a_binarys_name() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../licenses");
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let name = entry.unwrap().file_name();
+            let binaries = ["rox", "rox-mcp", "rox.exe", "rox-mcp.exe"];
+            assert!(!binaries.iter().any(|binary| name == *binary), "{name:?}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_binaries_stage_from_a_tarball_with_the_licenses_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("rox.tar.gz");
+        let file = std::fs::File::create(&archive).unwrap();
+        let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (path, body) in [
+            ("rox-9.0.0-linux-x86_64/licenses/THIRD-PARTY.txt", "text"),
+            ("rox-9.0.0-linux-x86_64/rox-mcp", "the server"),
+            ("rox-9.0.0-linux-x86_64/rox", "the app"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            tar.append_data(&mut header, path, body.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+
+        for (name, body) in [("rox", "the app"), ("rox-mcp", "the server")] {
+            let staged = dir.path().join(name);
+            assert_eq!(stage(&archive, name, &staged), Ok(true));
+            assert_eq!(std::fs::read_to_string(&staged).unwrap(), body);
+        }
+    }
+
     #[test]
     fn the_artifact_name_follows_the_releases_major() {
         assert_eq!(

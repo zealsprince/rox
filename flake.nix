@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # nixpkgs 26.11 dropped x86_64-darwin and refuses to evaluate for it; 26.05 still builds it.
     nixpkgs-x86_64-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-    # The overlay ships rustup's latest stable, so an upstream clippy lint fails here before CI.
+    # Has the Rust version rust-toolchain.toml names. Raising it there can need this input updated.
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -260,11 +260,14 @@
           # One fetch per table entry, as a space-separated list of store paths.
           storePaths = fetch: table: toString (map (fetch pkgs) (lib.attrNames table));
           rustToolchain =
-            (pkgs.extend rust-overlay.overlays.default).rust-bin.stable.latest.default.override
+            ((pkgs.extend rust-overlay.overlays.default).rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
+            .override
               {
                 extensions = [
+                  "clippy"
                   "rust-analyzer"
                   "rust-src"
+                  "rustfmt"
                 ];
               };
         in

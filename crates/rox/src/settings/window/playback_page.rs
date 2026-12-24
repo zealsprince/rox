@@ -426,7 +426,8 @@ impl SettingsWindow {
                         .into_any_element()
                     },
                 )
-                .custom(
+                .labelled(
+                    rox_i18n::t!("settings-playback-speed").as_ref(),
                     &[
                         "speed",
                         "tempo",

@@ -851,15 +851,21 @@ impl Workspace {
             })
             .child(div().flex_1().h_full())
             .child(self.library_status(window, cx))
-            .children(revealed.then(|| self.window_buttons(window, cx)).flatten())
+            .children(self.window_buttons(revealed, window, cx))
     }
 
+    /// A bar that slides in covers the layout's own buttons, so it always has them. One that's
+    /// always there has them when nothing in the layout can close the window.
     fn window_buttons(
         &self,
+        revealed: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         if cfg!(target_os = "macos") || settings::os_decorations() {
+            return None;
+        }
+        if !revealed && self.layout_closes(cx) {
             return None;
         }
 

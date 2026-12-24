@@ -1190,6 +1190,36 @@ impl Workspace {
         let root = self.dock.read(cx).items().view();
         node_empty(&root, cx)
     }
+
+    /// Whether a Window Controls panel anywhere in the layout can close the window.
+    pub(crate) fn layout_closes(&self, cx: &App) -> bool {
+        fn walk(node: &Arc<dyn PanelView>, cx: &App) -> bool {
+            let view = node.view();
+            if let Ok(stack) = view.clone().downcast::<StackPanel>() {
+                return stack.read(cx).panels().iter().any(|child| walk(child, cx));
+            }
+            if let Ok(tabs) = view.clone().downcast::<TabPanel>() {
+                return tabs.read(cx).panels().iter().any(|child| walk(child, cx));
+            }
+            if let Ok(controls) = view.clone().downcast::<WindowControlsPanel>() {
+                return controls.read(cx).closes();
+            }
+            if let Ok(canvas) = view.downcast::<crate::panels::canvas::CanvasPanel>() {
+                let grids = canvas.read(cx).grids();
+                return grids
+                    .iter()
+                    .any(|grid| walk(&grid.read(cx).items().view(), cx));
+            }
+
+            crate::composite::hosted_children(node, cx)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|child| walk(&child, cx))
+        }
+
+        walk(&self.dock.read(cx).items().view(), cx)
+    }
 }
 
 /// `serde_json::to_value` widens f32 to f64 with expansion noise; f32's Display undoes it.

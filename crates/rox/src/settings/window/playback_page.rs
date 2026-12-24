@@ -439,7 +439,8 @@ impl SettingsWindow {
                     ],
                     || self.speed_row(cx).into_any_element(),
                 )
-                .custom(
+                .labelled(
+                    rox_i18n::t!("settings-playback-keep-pitch").as_ref(),
                     &["speed", "tempo", "pitch", "stretch", "faster", "slower"],
                     || self.keep_pitch_row(cx).into_any_element(),
                 )

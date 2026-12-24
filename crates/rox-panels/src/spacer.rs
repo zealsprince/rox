@@ -61,7 +61,7 @@ impl Render for SpacerPanel {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body().track_focus(&focus))
+        panel::themed_bar(&chrome, || self.body().track_focus(&focus))
     }
 }
 

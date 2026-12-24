@@ -16,10 +16,8 @@ use rox_library::peaks::{PeakBin, PeakLanes};
 use rtrb::Producer;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
+use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
@@ -2479,14 +2477,9 @@ pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<P
             Box::new(std::io::Cursor::new(Arc::clone(&bytes))),
             Default::default(),
         );
-        let mut probe_hint = Hint::new();
-        if !hint.is_empty() {
-            probe_hint.with_extension(hint);
-        }
-
         Source::build(
             mss,
-            probe_hint,
+            hint,
             String::new(),
             "buffered stream".into(),
             rate,
@@ -2550,14 +2543,9 @@ pub fn decode_peaks_trailing(
 ) -> Result<(), String> {
     let source = crate::download::Trailing::new(Arc::clone(&buffered), Arc::clone(&stop));
     let mss = MediaSourceStream::new(Box::new(source), Default::default());
-    let mut hint = Hint::new();
-    if !buffered.hint().is_empty() {
-        hint.with_extension(buffered.hint());
-    }
-
     let (src, info) = Source::build(
         mss,
-        hint,
+        buffered.hint(),
         String::new(),
         "trailing download".into(),
         48000,
@@ -2806,14 +2794,9 @@ impl Source {
                     LocalPlan::Failed(e) => return Err(e),
                 };
 
-                let mut hint = Hint::new();
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    hint.with_extension(ext);
-                }
-
                 (
                     mss,
-                    hint,
+                    crate::codecs::extension(path).to_string(),
                     path.display().to_string(),
                     None,
                     None,
@@ -2829,12 +2812,12 @@ impl Source {
                 }
                 let mss = MediaSourceStream::new(opened.source, Default::default());
 
-                let mut hint = Hint::new();
-                if !remote.hint.is_empty() {
-                    hint.with_extension(&remote.hint);
-                } else if let Some(ext) = crate::http::extension_for(&station.content_type) {
-                    hint.with_extension(ext);
-                }
+                let hint = match remote.hint.is_empty() {
+                    true => crate::http::extension_for(&station.content_type)
+                        .unwrap_or("")
+                        .to_string(),
+                    false => remote.hint.clone(),
+                };
 
                 (
                     mss,
@@ -2853,7 +2836,7 @@ impl Source {
                     opener.ok_or_else(|| format!("{}: no plugin opener", stream.source))?;
 
                 let opened = opener(stream).map_err(|e| format!("{}: {e}", stream.source))?;
-                let ext = opened.hint.clone();
+                let hint = opened.hint.clone();
 
                 log::info!(
                     "{}: the opener held the decode thread {:?}{}",
@@ -2864,11 +2847,6 @@ impl Source {
                         false => "",
                     }
                 );
-
-                let mut hint = Hint::new();
-                if !ext.is_empty() {
-                    hint.with_extension(&ext);
-                }
 
                 let origin = format!("{} {}", stream.source, stream.key);
 
@@ -2883,7 +2861,7 @@ impl Source {
                     )?;
                     let mss = MediaSourceStream::new(Box::new(source), Default::default());
 
-                    (mss, hint, origin, None, Some(tape), ext)
+                    (mss, hint.clone(), origin, None, Some(tape), hint)
                 } else {
                     let (length, seekable) = (opened.length, opened.seekable);
                     stated_secs = opened
@@ -2914,7 +2892,7 @@ impl Source {
 
         let (source, info) = Source::build(
             mss,
-            hint,
+            &hint,
             locator.label(),
             origin,
             device_rate,
@@ -2932,17 +2910,12 @@ impl Source {
         Ok((source, info, station))
     }
 
-    fn reopen_live(&self, at: u64, hint_ext: &str) -> Result<(Source, TrackInfo), String> {
+    fn reopen_live(&self, at: u64, hint: &str) -> Result<(Source, TrackInfo), String> {
         let tape = self.tape.clone().ok_or("not a live stream")?;
         let mss = MediaSourceStream::new(
             Box::new(crate::http::live_source(&tape, at)),
             Default::default(),
         );
-
-        let mut hint = Hint::new();
-        if !hint_ext.is_empty() {
-            hint.with_extension(hint_ext);
-        }
 
         let (mut source, info) = Source::build(
             mss,
@@ -2965,7 +2938,7 @@ impl Source {
     #[allow(clippy::too_many_arguments)]
     fn build(
         mss: MediaSourceStream<'static>,
-        hint: Hint,
+        hint: &str,
         name: String,
         origin: String,
         device_rate: u32,
@@ -2977,15 +2950,8 @@ impl Source {
         tape: Option<Arc<Tape>>,
     ) -> Result<(Source, TrackInfo), OpenError> {
         let probe_began = Instant::now();
-        let format = guard_decode("probe", &origin, || {
-            symphonia::default::get_probe().probe(
-                &hint,
-                mss,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-        })?
-        .map_err(|e| OpenError::decode("probe", e))?;
+        let format = guard_decode("probe", &origin, || crate::codecs::open(hint, mss))?
+            .map_err(|e| OpenError::decode("probe", e))?;
 
         if remote {
             log::debug!(

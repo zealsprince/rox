@@ -21,6 +21,9 @@ use crate::ogg;
 use crate::rating;
 use crate::replaygain::{self, ReplayGain};
 
+mod ape;
+use self::ape::{parse_ape, write_ape};
+
 mod commit;
 pub(crate) use self::commit::tmp_path;
 pub use self::commit::{
@@ -336,7 +339,7 @@ fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, Wr
 
             let key = match kind {
                 FileType::Mpeg => "TBPM",
-                FileType::Flac | FileType::Opus => "BPM",
+                FileType::Flac | FileType::Opus | FileType::WavPack => "BPM",
                 other => {
                     return Err(WriteError::refused(
                         Refusal::Tempo,
@@ -487,6 +490,7 @@ fn write_tags(
             mp4.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}").into())
         }
+        FileType::WavPack => Ok(write_ape(tmp, &mut file, changes, pictures)?),
         _ => unreachable!("file_type only passes writable formats"),
     }
 }
@@ -798,6 +802,19 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             let texts = text::read_ilst(&tag, &generic);
             (generic, customs, texts)
         }
+        FileType::WavPack => {
+            let tag = parse_ape(tmp)?;
+            let customs = custom_keys
+                .map(|key| {
+                    let value = tag.get(&key).and_then(|item| item.value().text());
+                    let value = value.map(str::to_string);
+                    (key, value)
+                })
+                .collect();
+            let generic = crate::ape::generic(tag.clone());
+            let texts = text::read_ape(&tag, &generic);
+            (generic, customs, texts)
+        }
         _ => unreachable!("file_type only passes writable formats"),
     };
     let tag_type = kind.primary_tag_type();
@@ -934,7 +951,7 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
         })?;
     let kind = crate::tag_source::settled(path, kind);
     match kind {
-        FileType::Mpeg | FileType::Flac | FileType::Opus => Ok(kind),
+        FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack => Ok(kind),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
         // never a sidx, so verify would pass a silently unplayable file.
         FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => {
@@ -964,6 +981,7 @@ pub fn readable(path: &Path) -> Result<(), String> {
             FileType::Flac => parse_flac(path).map(drop),
             FileType::Mp4 => parse_mp4(path).map(drop),
             FileType::Opus => parse_opus(path).map(drop),
+            FileType::WavPack => parse_ape(path).map(drop),
             _ => Ok(()),
         }
     }))
@@ -990,7 +1008,7 @@ fn parse_mp4(path: &Path) -> Result<Mp4File, String> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{flac_file, m4a_file, mp3_file, opus_file, scratch};
+pub(crate) use tests::{flac_file, m4a_file, mp3_file, opus_file, scratch, wavpack_file};
 
 #[cfg(test)]
 mod tests;

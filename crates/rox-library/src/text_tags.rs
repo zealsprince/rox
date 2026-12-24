@@ -5,6 +5,7 @@
 //! The ladder step that made the columns is spelled out on its own and never follows this table:
 //! a tag added here needs a step of its own.
 
+use lofty::ape::ApeTag;
 use lofty::id3::v2::{Frame, Id3v2Tag};
 use lofty::mp4::{AtomData, AtomIdent, Ilst};
 use lofty::ogg::VorbisComments;
@@ -376,6 +377,20 @@ pub(crate) fn raw_vorbis(tag: &VorbisComments) -> RawValues {
     for (key, value) in tag.items() {
         for found in matching(key, |raw| raw.vorbis) {
             out.push((found, value.to_string()));
+        }
+    }
+    out
+}
+
+/// APE keys no reader maps are spelled as in Vorbis.
+pub(crate) fn raw_ape(tag: &ApeTag) -> RawValues {
+    let mut out = Vec::new();
+    for item in tag {
+        let Some(text) = item.value().text() else {
+            continue;
+        };
+        for found in matching(item.key(), |raw| raw.vorbis) {
+            out.extend(text.split('\0').map(|value| (found, value.to_string())));
         }
     }
     out

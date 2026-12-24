@@ -128,3 +128,58 @@ allocates, it has a real `reset_state` for seeks, and it ships a decoder
 conformance suite pinned against libopus 1.6.1 output. Its own test suite,
 about 320 tests, passes clean. opuscule and ruopus measured nearly as well but
 neither exposes a reset, and ruopus returns a fresh `Vec` per packet.
+
+## triangles-*.wv and triangles-16.mka
+
+Triangle waves in whole numbers, a different period per channel. The tests
+compute the same waves, so a lossless file has to decode to them exactly.
+`triangles.py`:
+
+```python
+import struct
+
+def write(name, channels, bits, rate, frames, floats=False):
+    data = bytearray()
+    for frame in range(frames):
+        for channel in range(channels):
+            period = 400 + 100 * channel
+            half, at = period // 2, frame % period
+            rise = at * 2 - half if at < half else 3 * half - 2 * at
+            sample = (1 << (bits - 3)) * rise // half
+            if floats:
+                data += struct.pack("<f", sample / 8388608)
+            else:
+                # A WAV keeps 8-bit samples unsigned.
+                sample += 128 if bits == 8 else 0
+                data += sample.to_bytes(bits // 8, "little", signed=bits > 8)
+    size = 4 if floats else bits // 8
+    mask = {1: 0x4, 2: 0x3, 6: 0x3F}[channels]
+    head = struct.pack("<HHIIHHHHI", 0xFFFE, channels, rate, rate * channels * size,
+                       channels * size, size * 8, 22, size * 8, mask)
+    head += struct.pack("<H", 3 if floats else 1)
+    head += bytes.fromhex("000000001000800000aa00389b71")
+    body = b"WAVEfmt " + struct.pack("<I", len(head)) + head
+    body += b"data" + struct.pack("<I", len(data)) + data
+    open(name, "wb").write(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+write("triangles-16.wav", 2, 16, 44100, 22050)
+write("triangles-8-mono.wav", 1, 8, 22050, 5000)
+write("triangles-32.wav", 2, 32, 96000, 6000)
+write("triangles-24-surround.wav", 6, 24, 48000, 2400)
+write("triangles-float.wav", 2, 24, 44100, 6000, floats=True)
+```
+
+```
+python3 triangles.py
+wavpack --blocksize=4096 triangles-16.wav -o triangles-16.wv
+wavpack --blocksize=1000 triangles-8-mono.wav -o triangles-8-mono.wv
+wavpack -h --blocksize=2000 triangles-32.wav -o triangles-32.wv
+wavpack -h --blocksize=1000 triangles-24-surround.wav -o triangles-24-surround.wv
+wavpack -h --blocksize=2000 triangles-float.wav -o triangles-float.wv
+wavpack -b256 --blocksize=4096 triangles-16.wav -o triangles-hybrid.wv
+ffmpeg -i triangles-16.wv -t 0.1 -c copy -fflags +bitexact triangles-16.mka
+```
+
+Made with wavpack 5.6.0. The blocks are far shorter than the encoder's usual
+half second, so a small file still has several to seek between. The Matroska
+file holds the first two of them without their headers, which rox refuses.

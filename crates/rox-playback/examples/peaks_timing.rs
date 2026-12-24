@@ -3,10 +3,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 fn probe_scan() {
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::formats::probe::Hint;
+    use rox_playback::codecs;
     use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
 
     let stdin = std::io::stdin();
     let mut total = 0u64;
@@ -24,16 +22,7 @@ fn probe_scan() {
             }
         };
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
-        }
-        let probe = symphonia::default::get_probe().probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        );
+        let probe = codecs::open(codecs::extension(&path), mss);
         if let Err(e) = probe {
             failed += 1;
             println!("FAIL {}: probe: {e}", path.display());

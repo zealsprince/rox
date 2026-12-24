@@ -1784,53 +1784,7 @@ pub trait PanelSettings: Panel {
     }
 }
 
-const ANCHOR_SLOP: Pixels = px(6.);
-
 const LINK_MAX: usize = 8;
-
-thread_local! {
-    static ANCHOR_ARM: std::cell::Cell<Option<(gpui::WindowId, Point<Pixels>)>> =
-        const { std::cell::Cell::new(None) };
-}
-
-fn arm_window_move(root: Div) -> Div {
-    root.cursor_grab()
-        .capture_any_mouse_down(|event, window, _| {
-            if event.button == MouseButton::Left {
-                rox_panel_kit::forget_press_scrub();
-                ANCHOR_ARM.set(Some((window.window_handle().window_id(), event.position)));
-            }
-        })
-        .on_mouse_move(|event, window, cx| {
-            let Some((id, start)) = ANCHOR_ARM.get() else {
-                return;
-            };
-
-            if id != window.window_handle().window_id()
-                || event.pressed_button != Some(MouseButton::Left)
-            {
-                ANCHOR_ARM.set(None);
-                return;
-            }
-
-            if rox_panel_kit::press_scrubs() {
-                ANCHOR_ARM.set(None);
-                return;
-            }
-
-            if (event.position.x - start.x).abs() < ANCHOR_SLOP
-                && (event.position.y - start.y).abs() < ANCHOR_SLOP
-            {
-                return;
-            }
-            ANCHOR_ARM.set(None);
-
-            cx.stop_propagation();
-            window.start_window_move();
-        })
-        .capture_any_mouse_up(|_, _, _| ANCHOR_ARM.set(None))
-        .on_mouse_up_out(MouseButton::Left, |_, _, _| ANCHOR_ARM.set(None))
-}
 
 const CHROME_BAR_MAX: Pixels = px(48.);
 
@@ -1846,6 +1800,20 @@ pub fn chrome_bar(bar: Div) -> Div {
 /// Building under the scope covers eager style reads; the wrapper re-enters it for layout, prepaint
 /// and paint. The radius sits on the body's quad: gpui content masks are rectangular.
 pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
+    themed_root(chrome, rox_panel_kit::arm_window_move, build)
+}
+
+/// [`themed`] for a panel that is mostly bare bar: anchored, a double-click on it zooms the window.
+pub fn themed_bar(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
+    let anchored = |root| rox_panel_kit::zoom_on_second_press(rox_panel_kit::arm_window_move(root));
+    themed_root(chrome, anchored, build)
+}
+
+fn themed_root(
+    chrome: &PanelChrome,
+    anchored: impl FnOnce(Div) -> Div,
+    build: impl FnOnce() -> Div,
+) -> AnyElement {
     let theme = &chrome.theme;
     let anchor = chrome.anchor;
     let probe = chrome.send.clone();
@@ -1913,7 +1881,7 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
                 body
             };
             if anchor {
-                root = arm_window_move(root);
+                root = anchored(root);
             }
             if let Some(key) = probe {
                 root = root.relative().child(crate::share::size_probe(&key));

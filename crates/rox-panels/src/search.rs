@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Subscription, WeakEntity,
-    Window, div, prelude::*,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
+    Subscription, WeakEntity, Window, div, prelude::*,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -329,6 +331,22 @@ impl Render for SearchPanel {
 }
 
 impl SearchPanel {
+    /// The box fills the panel and its own right-click menu wins over the panel's, so in design
+    /// mode a right press opens the panel's menu and never reaches the box.
+    fn on_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Right || !rox_core::settings::design_mode() {
+            return;
+        }
+
+        // Popped out, there's no dock to open the menu.
+        let Some(tabs) = self.tab_panel.clone() else {
+            return;
+        };
+
+        cx.stop_propagation();
+        TabPanel::offer_panel_menu(tabs, Arc::new(cx.entity()), event.position, window, cx);
+    }
+
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.resync_box {
             self.resync_box = false;
@@ -340,6 +358,7 @@ impl SearchPanel {
         let chips = crate::query::shared_query::filter_chips(&self.state.query, cx);
         let base = div()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(Self::on_press))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 crate::query::search::focus_own(true, &this.search, window, cx)
             }))

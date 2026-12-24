@@ -210,7 +210,7 @@ impl SearchPanel {
 
         menu.item(panel::check_row(
             rox_i18n::t!("search-opens-quick-play"),
-            None,
+            Some(rox_design::assets::icons::KEYBOARD),
             |this: &Self| this.config.quick_play,
             |this, _| this.config.quick_play = !this.config.quick_play,
             &cx.entity(),

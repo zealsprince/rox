@@ -503,6 +503,30 @@ fn wants_frames(mode: LiveMode, streaming: bool, playing: bool, settling: bool) 
     !playing && settling
 }
 
+fn strip_of(player: &Player) -> Strip {
+    let now = player.now_playing();
+
+    let opening = player.opening().is_some();
+    let stream = now.as_ref().and_then(|now| now.stream);
+    let label = stream.filter(|_| now.as_ref().is_some_and(|now| now.live) && player.is_playing());
+
+    Strip {
+        stream,
+        behind: now.is_some_and(|now| seek::behind_live(now.shift.as_ref())),
+        opening,
+        pulsing: pulses(opening, label, rox_core::settings::reduce_motion()),
+    }
+}
+
+fn pulses(opening: bool, label: Option<StreamState>, reduce_motion: bool) -> bool {
+    let waiting = matches!(
+        label,
+        Some(StreamState::Opening | StreamState::Reconnecting | StreamState::Waiting)
+    );
+
+    (opening || waiting) && !reduce_motion
+}
+
 struct LiveTrace {
     secs: f32,
     width: usize,
@@ -592,12 +616,18 @@ impl LiveTrace {
     }
 }
 
-/// What the clock compares to tell whether the strip has moved.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Strip {
+    stream: Option<StreamState>,
+    behind: bool,
+    opening: bool,
+    pulsing: bool,
+}
+
 struct Ticks<V = PlayerView> {
     view: Option<V>,
-    /// The playhead's pixel at the last draw asked for.
+    strip: Strip,
     head: i64,
-    /// Set by a draw. A panel off screen never sets it, so it isn't asked for again.
     drawn: bool,
 }
 
@@ -605,6 +635,7 @@ impl<V> Default for Ticks<V> {
     fn default() -> Self {
         Ticks {
             view: None,
+            strip: Strip::default(),
             head: 0,
             drawn: false,
         }
@@ -612,15 +643,15 @@ impl<V> Default for Ticks<V> {
 }
 
 impl<V: PartialEq> Ticks<V> {
-    /// Whether this tick calls for a draw. `busy` is a strip changing under a still playhead.
-    fn wake(&mut self, view: V, head: i64, busy: bool) -> bool {
-        let changed = self.view.as_ref() != Some(&view);
-        let moved = self.drawn && (busy || head != self.head);
+    fn wake(&mut self, view: V, head: i64, strip: Strip, busy: bool) -> bool {
+        let changed = self.view.as_ref() != Some(&view) || strip != self.strip;
+        let moved = self.drawn && (busy || strip.pulsing || head != self.head);
         if !changed && !moved {
             return false;
         }
 
         self.view = Some(view);
+        self.strip = strip;
         self.head = head;
         self.drawn = false;
         true
@@ -679,7 +710,8 @@ impl WaveformPanel {
                 let player = player.read(cx);
                 let head = this.head_pixel(player);
                 let view = player.view();
-                if this.ticks.wake(view, head, this.changing()) {
+                let strip = strip_of(player);
+                if this.ticks.wake(view, head, strip, this.changing()) {
                     cx.notify();
                 }
             });
@@ -761,7 +793,6 @@ impl WaveformPanel {
         (now.position_secs / duration * width).round() as i64
     }
 
-    /// The bars are still arriving, or easing from one shape to the next.
     fn changing(&self) -> bool {
         matches!(
             self.peaks,

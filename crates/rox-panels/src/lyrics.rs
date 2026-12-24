@@ -279,8 +279,6 @@ pub struct LyricsPanel {
     resolved: ResolvedTrack,
     display: Option<((usize, u64), Arc<Lyrics>)>,
     active_line: Option<usize>,
-    /// What the clock last asked a draw for. A panel that isn't on screen never draws, so
-    /// comparing against the last draw alone would have it ask again on every tick.
     asked: Option<Ask>,
     faded_line: Option<usize>,
     active_fade: f32,
@@ -638,7 +636,6 @@ impl LyricsPanel {
         ask_once(&mut self.asked, want)
     }
 
-    /// The draw the panel is behind on, None while it's up to date.
     fn tick_wants(&mut self, cx: &mut Context<Self>) -> Option<Ask> {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
             return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
@@ -1453,10 +1450,8 @@ impl Panel for LyricsPanel {
     }
 }
 
-/// The track, line and read head a draw would show.
 type Ask = (Option<Subject>, Option<usize>, Option<usize>);
 
-/// Whether to ask for a draw that would show `want`, None while the panel is up to date.
 fn ask_once(asked: &mut Option<Ask>, want: Option<Ask>) -> bool {
     let fresh = want.is_some() && want != *asked;
     *asked = want;

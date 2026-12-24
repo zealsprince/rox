@@ -521,8 +521,13 @@ impl WindowBackdrop {
 
         let mut root = div().absolute().inset_0().overflow_hidden();
         let overscan = overscan(window);
-        // Over the desktop the wash would be a floor of its own, so the art thins instead.
         let desktop = palette::shows_desktop();
+        // A shade can be see-through, and so is art that's still fading in.
+        if !desktop {
+            root = root.child(div().absolute().inset_0().bg(palette::backdrop_floor()));
+        }
+
+        // Over the desktop the wash would be a floor of its own, so the art thins instead.
         let strength = if desktop {
             1.0 - palette::backdrop_wash().a
         } else {

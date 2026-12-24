@@ -1,5 +1,47 @@
 use super::*;
 
+/// Why a window shader isn't drawing, as its banner shows it.
+struct ShaderFault {
+    tone: panel::Tone,
+    title: SharedString,
+    lines: Vec<SharedString>,
+    keywords: &'static [&'static str],
+}
+
+fn shader_fault(error: String) -> ShaderFault {
+    if crate::workspace::unapproved_shader(&error) {
+        return ShaderFault {
+            tone: panel::Tone::Warn,
+            title: rox_i18n::t!("settings-shader-unapproved-title"),
+            lines: vec![
+                rox_i18n::t!("shader-unapproved-post"),
+                rox_i18n::t!(
+                    "settings-shader-unapproved-note",
+                    key = settings_ui::chord("Enter").to_string()
+                ),
+            ],
+            keywords: &["shader", "approve", "approval", "pending"],
+        };
+    }
+
+    let (title, line) = match panel::shader::unsupported(&error) {
+        true => (
+            panel::shader::no_pipeline_title(),
+            panel::shader::no_pipeline_note(),
+        ),
+        false => (
+            rox_i18n::t!("settings-shader-compile-error-title"),
+            error.into(),
+        ),
+    };
+    ShaderFault {
+        tone: panel::Tone::Bad,
+        title,
+        lines: vec![line],
+        keywords: &["shader", "error", "compile"],
+    }
+}
+
 impl SettingsWindow {
     pub(super) fn sync_post_shader(&mut self) {
         let generation = crate::workspace::post_shader_gen();
@@ -163,29 +205,13 @@ impl SettingsWindow {
                         panel::toggle(run_idle, Self::set_post_shader_run_idle, cx),
                     );
                 rows = match error {
-                    Some(error) => rows.labelled(
-                        match panel::shader::unsupported(&error) {
-                            true => panel::shader::no_pipeline_title(),
-                            false => rox_i18n::t!("settings-shader-compile-error-title"),
-                        }
-                        .as_ref(),
-                        &["shader", "error", "compile"],
-                        || {
-                            match panel::shader::unsupported(&error) {
-                                true => panel::banner(
-                                    panel::Tone::Bad,
-                                    panel::shader::no_pipeline_title(),
-                                    vec![panel::shader::no_pipeline_note()],
-                                ),
-                                false => panel::banner(
-                                    panel::Tone::Bad,
-                                    rox_i18n::t!("settings-shader-compile-error-title"),
-                                    vec![error.into()],
-                                ),
-                            }
-                            .into_any_element()
-                        },
-                    ),
+                    Some(error) => {
+                        let fault = shader_fault(error);
+                        rows.labelled(fault.title.as_ref(), fault.keywords, || {
+                            panel::banner(fault.tone, fault.title.clone(), fault.lines)
+                                .into_any_element()
+                        })
+                    }
                     None => rows,
                 };
                 rows.custom(
@@ -916,29 +942,13 @@ impl SettingsWindow {
                         panel::toggle(run_idle, Self::set_backdrop_run_idle, cx),
                     );
                 rows = match error {
-                    Some(error) => rows.labelled(
-                        match panel::shader::unsupported(&error) {
-                            true => panel::shader::no_pipeline_title(),
-                            false => rox_i18n::t!("settings-shader-compile-error-title"),
-                        }
-                        .as_ref(),
-                        &["shader", "error", "compile"],
-                        || {
-                            match panel::shader::unsupported(&error) {
-                                true => panel::banner(
-                                    panel::Tone::Bad,
-                                    panel::shader::no_pipeline_title(),
-                                    vec![panel::shader::no_pipeline_note()],
-                                ),
-                                false => panel::banner(
-                                    panel::Tone::Bad,
-                                    rox_i18n::t!("settings-shader-compile-error-title"),
-                                    vec![error.into()],
-                                ),
-                            }
-                            .into_any_element()
-                        },
-                    ),
+                    Some(error) => {
+                        let fault = shader_fault(error);
+                        rows.labelled(fault.title.as_ref(), fault.keywords, || {
+                            panel::banner(fault.tone, fault.title.clone(), fault.lines)
+                                .into_any_element()
+                        })
+                    }
                     None => rows,
                 };
                 rows.custom(

@@ -3,12 +3,12 @@ use super::*;
 static POST_SHADER_ERROR: RwLock<Option<String>> = RwLock::new(None);
 
 pub(crate) fn post_shader_error() -> Option<String> {
-    let error = POST_SHADER_ERROR.read().unwrap().clone()?;
-    if error == UNAPPROVED_POST_SHADER {
-        return Some(rox_i18n::t!("shader-unapproved-post").to_string());
-    }
+    POST_SHADER_ERROR.read().unwrap().clone()
+}
 
-    Some(error)
+/// Whether the error is a source the approval gate held back, which never got as far as compiling.
+pub(crate) fn unapproved_shader(error: &str) -> bool {
+    error == UNAPPROVED_POST_SHADER
 }
 
 pub(crate) fn note_post_shader_error(message: String) {
@@ -114,7 +114,16 @@ pub(crate) fn post_shader_source(config: &PostShaderConfig) -> Result<Option<Str
 static BACKDROP_SHADER_ERROR: LazyLock<RwLock<Option<String>>> =
     LazyLock::new(|| RwLock::new(None));
 
+/// A backdrop the gate holds back never paints, so the paint can't note it.
 pub(crate) fn backdrop_shader_error() -> Option<String> {
+    let held = settings::backdrop_shader()
+        .filter(|config| config.enabled)
+        .and_then(|config| panel::shader::resolve_source(config.name.as_deref(), &config.source))
+        .is_some_and(|source| !panel::shader::approved(&source));
+    if held {
+        return Some(UNAPPROVED_POST_SHADER.to_string());
+    }
+
     BACKDROP_SHADER_ERROR.read().unwrap().clone()
 }
 

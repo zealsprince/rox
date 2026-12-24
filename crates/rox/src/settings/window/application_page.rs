@@ -392,8 +392,9 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-application-section-data"),
                 None,
                 |rows| {
-                    rows.labelled(
+                    rows.described(
                         rox_i18n::t!("settings-application-portable-mode").as_ref(),
+                        rox_i18n::t!("settings-application-portable-mode.description").as_ref(),
                         &["portable mode", "usb", "folder", "executable"],
                         || portable_row.into_any_element(),
                     )
@@ -407,8 +408,9 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     let rows = rows.toggle(&declared::CTL_ENABLED, cx);
-                    rows.labelled(
+                    rows.described(
                         rox_i18n::t!("settings-application-socket-path").as_ref(),
+                        rox_i18n::t!("settings-application-socket-path.description").as_ref(),
                         &["socket", "ipc", "control", "roxctl", "mcp"],
                         || {
                             let path = crate::integrations::ipc::listening_at();
@@ -606,8 +608,9 @@ impl SettingsWindow {
                         } else {
                             rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
                         };
-                        rows.labelled(
+                        rows.described(
                             rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
+                            &note.clone(),
                             &["ffmpeg", "convert", "missing"],
                             || {
                                 panel::banner(

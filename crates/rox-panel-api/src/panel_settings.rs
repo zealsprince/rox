@@ -684,6 +684,23 @@ fn shader_groups(overlays_only: bool) -> Vec<(bool, SharedString, SharedString)>
     }
 }
 
+/// The line under a shader's Source row.
+pub fn source_note(choice: &shader::Pick) -> SharedString {
+    match choice {
+        shader::Pick::Empty => rox_i18n::t!("shader-note-empty"),
+        shader::Pick::Example(index) => shader::pick_blurb(*index),
+        shader::Pick::Named {
+            name,
+            missing: true,
+        } => rox_i18n::t!("shader-note-missing", name = name.clone()),
+        shader::Pick::Named { .. } => rox_i18n::t!("shader-note-shared"),
+        shader::Pick::File(path) => {
+            rox_i18n::t!("shader-note-file", path = path.display().to_string())
+        }
+        shader::Pick::Custom => rox_i18n::t!("shader-note-custom"),
+    }
+}
+
 pub struct ShaderSource<'a, P: 'static> {
     pub id: &'static str,
     pub name: Option<&'a str>,
@@ -809,19 +826,7 @@ impl<P: 'static> ShaderSource<'_, P> {
             menu
         });
 
-        let note: SharedString = match &choice {
-            shader::Pick::Empty => rox_i18n::t!("shader-note-empty"),
-            shader::Pick::Example(index) => shader::pick_blurb(*index),
-            shader::Pick::Named {
-                name,
-                missing: true,
-            } => rox_i18n::t!("shader-note-missing", name = name.clone()),
-            shader::Pick::Named { .. } => rox_i18n::t!("shader-note-shared"),
-            shader::Pick::File(path) => {
-                rox_i18n::t!("shader-note-file", path = path.display().to_string())
-            }
-            shader::Pick::Custom => rox_i18n::t!("shader-note-custom"),
-        };
+        let note = source_note(&choice);
 
         let empty = matches!(choice, shader::Pick::Empty);
         let named = matches!(choice, shader::Pick::Named { .. });
@@ -2340,6 +2345,11 @@ impl PanelSettingsWindow {
             let label = facts.label();
             shader::eject_name(&label, &shader.source)
         };
+        let picked_note = source_note(&shader::pick(
+            shader.name.as_deref(),
+            shader.path.as_deref(),
+            resolved.as_deref(),
+        ));
         let picked = ShaderSource {
             id: "panel-shader",
             name: shader.name.as_deref(),
@@ -2432,7 +2442,9 @@ impl PanelSettingsWindow {
                         cx,
                     ),
                 )
-                .custom(
+                .described(
+                    &rox_i18n::t!("shader-source"),
+                    &picked_note,
                     &[
                         "shader",
                         "wgsl",

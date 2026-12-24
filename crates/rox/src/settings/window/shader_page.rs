@@ -97,6 +97,11 @@ impl SettingsWindow {
             None => None,
         };
         let path = file_mode.then(|| self.post_shader_path.clone()).flatten();
+        let picked_note = source_note(&panel::shader::pick(
+            name.as_deref(),
+            path.as_deref(),
+            resolved.as_deref(),
+        ));
         let picked = ShaderSource {
             id: "screen-shader",
             name: name.as_deref(),
@@ -172,8 +177,9 @@ impl SettingsWindow {
                     return rows;
                 }
                 rows = rows
-                    .labelled(
+                    .described(
                         rox_i18n::t!("shader-source").as_ref(),
+                        &picked_note,
                         &[
                             "shader",
                             "wgsl",
@@ -850,6 +856,11 @@ impl SettingsWindow {
         };
         let labels = panel::shader::slot_labels(resolved.as_deref().unwrap_or_default());
         let path = config.name.is_none().then(|| config.path.clone()).flatten();
+        let picked_note = source_note(&panel::shader::pick(
+            config.name.as_deref(),
+            path.as_deref(),
+            resolved.as_deref(),
+        ));
         let picked = ShaderSource {
             id: "backdrop-shader",
             name: config.name.as_deref(),
@@ -911,8 +922,9 @@ impl SettingsWindow {
                     return rows;
                 }
                 rows = rows
-                    .labelled(
+                    .described(
                         rox_i18n::t!("shader-source").as_ref(),
+                        &picked_note,
                         &[
                             "shader",
                             "wgsl",

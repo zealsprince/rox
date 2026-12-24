@@ -586,6 +586,21 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// `labelled` for a row that shows a description, so a word from it finds the row too.
+    pub fn described(
+        mut self,
+        label: &str,
+        description: &str,
+        keywords: &[&str],
+        build: impl FnOnce() -> AnyElement,
+    ) -> Self {
+        if self.keep(keywords, label, Some(description)) {
+            self.body = self.body.child(build());
+            self.hits += 1;
+        }
+        self
+    }
+
     pub fn row_dyn(
         mut self,
         keywords: &[&str],
@@ -2265,6 +2280,22 @@ mod search_tests {
         };
         assert_eq!(count("colu"), 1);
         assert_eq!(count("field"), 1);
+        assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_described_row_matches_its_description_too() {
+        let count = |text: &str| {
+            Section::bare(&Query::parse(text), |rows| {
+                rows.described("Columns", "Which fields to show", &["table"], || {
+                    div().into_any_element()
+                })
+            })
+            .hits
+        };
+        assert_eq!(count("colu"), 1);
+        assert_eq!(count("which fields"), 1);
+        assert_eq!(count("table show"), 1);
         assert_eq!(count("stripes"), 0);
     }
 }

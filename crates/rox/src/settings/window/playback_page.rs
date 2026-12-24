@@ -84,13 +84,15 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-playback-section-transitions"),
                 None,
                 |rows| {
-                    rows.labelled(
+                    rows.described(
                         rox_i18n::t!("settings-audio-crossfade").as_ref(),
+                        rox_i18n::t!("settings-audio-crossfade.description").as_ref(),
                         &["crossfade", "fade", "gapless", "overlap", "transition"],
                         || self.crossfade_row(cx).into_any_element(),
                     )
-                    .labelled(
+                    .described(
                         rox_i18n::t!("settings-audio-fade-inside-albums").as_ref(),
+                        rox_i18n::t!("settings-audio-fade-inside-albums.description").as_ref(),
                         &["crossfade", "fade", "gapless", "album", "splice"],
                         || self.crossfade_albums_row(cx).into_any_element(),
                     )
@@ -137,13 +139,15 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-playback-section-stepping"),
                 None,
                 |rows| {
-                    rows.labelled(
+                    rows.described(
                         rox_i18n::t!("settings-playback-step").as_ref(),
+                        rox_i18n::t!("settings-playback-step.description").as_ref(),
                         &["step", "frame", "nudge", "comma", "dot", "fine", "seek"],
                         || self.step_row(cx).into_any_element(),
                     )
-                    .labelled(
+                    .described(
                         rox_i18n::t!("settings-playback-step-preview").as_ref(),
+                        rox_i18n::t!("settings-playback-step-preview.description").as_ref(),
                         &["step", "preview", "audition", "blip", "hear", "paused"],
                         || self.step_preview_row(cx).into_any_element(),
                     )
@@ -370,8 +374,9 @@ impl SettingsWindow {
             rox_i18n::t!("settings-playback-section-queue"),
             None,
             move |rows| {
-                rows.labelled(
+                rows.described(
                     rox_i18n::t!("settings-playback-play-order").as_ref(),
+                    rox_i18n::t!("settings-playback-play-order.description").as_ref(),
                     &[
                         "shuffle",
                         "order",
@@ -401,8 +406,9 @@ impl SettingsWindow {
                         .into_any_element()
                     },
                 )
-                .labelled(
+                .described(
                     rox_i18n::t!("settings-playback-keep-playing").as_ref(),
+                    rox_i18n::t!("settings-playback-keep-playing.description").as_ref(),
                     &[
                         "continue",
                         "continuation",
@@ -433,8 +439,9 @@ impl SettingsWindow {
                         .into_any_element()
                     },
                 )
-                .labelled(
+                .described(
                     rox_i18n::t!("settings-playback-speed").as_ref(),
+                    rox_i18n::t!("settings-playback-speed.description").as_ref(),
                     &[
                         "speed",
                         "tempo",
@@ -447,8 +454,9 @@ impl SettingsWindow {
                     ],
                     || self.speed_row(cx).into_any_element(),
                 )
-                .labelled(
+                .described(
                     rox_i18n::t!("settings-playback-keep-pitch").as_ref(),
+                    rox_i18n::t!("settings-playback-keep-pitch.description").as_ref(),
                     &["speed", "tempo", "pitch", "stretch", "faster", "slower"],
                     || self.keep_pitch_row(cx).into_any_element(),
                 )

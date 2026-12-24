@@ -369,20 +369,22 @@ impl SettingsWindow {
                 .when(
                     enabled && buffer < settings::DEFAULT_LIVE_BUFFER_SECS,
                     |rows| {
-                        rows.labelled(
+                        let note = rox_i18n::t!(
+                            "settings-playback-capture-buffer-note",
+                            buffer = settings_ui::fmt_duration_secs(buffer as f32),
+                            default = settings_ui::fmt_duration_secs(
+                                settings::DEFAULT_LIVE_BUFFER_SECS as f32
+                            ),
+                        );
+                        rows.described(
                             rox_i18n::t!("settings-playback-capture-buffer-title").as_ref(),
+                            &note.clone(),
                             &["capture", "buffer", "short", "length"],
                             || {
                                 panel::banner(
                                     panel::Tone::Warn,
                                     rox_i18n::t!("settings-playback-capture-buffer-title"),
-                                    vec![rox_i18n::t!(
-                                        "settings-playback-capture-buffer-note",
-                                        buffer = settings_ui::fmt_duration_secs(buffer as f32),
-                                        default = settings_ui::fmt_duration_secs(
-                                            settings::DEFAULT_LIVE_BUFFER_SECS as f32
-                                        ),
-                                    )],
+                                    vec![note],
                                 )
                                 .into_any_element()
                             },
@@ -480,8 +482,9 @@ impl SettingsWindow {
                             control,
                         )
                     })
-                    .labelled(
+                    .described(
                         rox_i18n::t!("settings-playback-capture-pattern").as_ref(),
+                        rox_i18n::t!("settings-playback-capture-pattern.description").as_ref(),
                         &[
                             "capture",
                             "pattern",
@@ -519,8 +522,9 @@ impl SettingsWindow {
                             .into_any_element()
                         },
                     )
-                    .labelled(
+                    .described(
                         rox_i18n::t!("settings-playback-capture-album").as_ref(),
+                        rox_i18n::t!("settings-playback-capture-album.description").as_ref(),
                         &["capture", "album", "tag", "station", "singles", "radio"],
                         move || {
                             panel::setting_block(

@@ -959,8 +959,9 @@ impl SettingsWindow {
                         ),
                     )
                     .when(self.cjk_fonts_missing, |rows| {
-                        rows.labelled(
+                        rows.described(
                             rox_i18n::t!("settings-appearance-cjk-fonts-title").as_ref(),
+                            rox_i18n::t!("settings-appearance-cjk-fonts-note").as_ref(),
                             &[
                                 "cjk", "japanese", "chinese", "korean", "noto", "slow", "scroll",
                             ],

@@ -47,7 +47,7 @@ use rox_net::sources::stream_probe::Probe;
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::LibraryWait;
 use rox_panel_api::panel::{self, AppState, PatternNote};
-use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource};
+use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource, source_note};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::signal_ui::{self, routes::RouteEditState};
 use rox_panel_kit::ScrubState;

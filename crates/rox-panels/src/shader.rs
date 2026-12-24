@@ -558,6 +558,11 @@ impl ShaderPanel {
             let label = self.config.chrome.title.clone().unwrap_or_default();
             surface::eject_name(&label, &self.config.source)
         };
+        let picked_note = panel_settings::source_note(&surface::pick(
+            named.as_deref(),
+            path.as_deref(),
+            resolved.as_deref(),
+        ));
         let picked = panel_settings::ShaderSource {
             id: "shader-panel",
             name: named.as_deref(),
@@ -578,21 +583,24 @@ impl ShaderPanel {
         }
         .render(window, cx);
 
-        let error_banner = error.map(|error| match surface::unsupported(&error) {
-            true => panel::banner(
-                panel::Tone::Bad,
-                surface::no_pipeline_title(),
-                vec![surface::no_pipeline_note()],
-            ),
-            false => panel::banner(
-                panel::Tone::Bad,
-                rox_i18n::t!("shader-panel-compile-title"),
-                error
-                    .lines()
-                    .take(ERROR_LINES)
-                    .map(|line| SharedString::from(line.to_string()))
-                    .collect(),
-            ),
+        let error_banner = error.map(|error| {
+            let (title, lines) = match surface::unsupported(&error) {
+                true => (
+                    surface::no_pipeline_title(),
+                    vec![surface::no_pipeline_note()],
+                ),
+                false => (
+                    rox_i18n::t!("shader-panel-compile-title"),
+                    error
+                        .lines()
+                        .take(ERROR_LINES)
+                        .map(|line| SharedString::from(line.to_string()))
+                        .collect(),
+                ),
+            };
+
+            let banner = panel::banner(panel::Tone::Bad, title.clone(), lines);
+            (title, banner)
         });
 
         let max_fps = self.config.max_fps;
@@ -641,7 +649,9 @@ impl ShaderPanel {
                         cx,
                     ),
                 )
-                .custom(
+                .described(
+                    &rox_i18n::t!("shader-source"),
+                    &picked_note,
                     &[
                         "shader",
                         "wgsl",
@@ -654,8 +664,8 @@ impl ShaderPanel {
                     ],
                     || picked.into_any_element(),
                 )
-                .when_some(error_banner, |rows, banner| {
-                    rows.custom(&["shader", "error", "compile"], || {
+                .when_some(error_banner, |rows, (title, banner)| {
+                    rows.labelled(&title, &["shader", "error", "compile"], || {
                         banner.into_any_element()
                     })
                 })

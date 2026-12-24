@@ -210,8 +210,10 @@ impl SettingsWindow {
                                     .into_any_element()
                             },
                         )
-                        .labelled(
+                        .described(
                             rox_i18n::t!("settings-integrations-discord-first-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-first-line.description")
+                                .as_ref(),
                             &["discord", "line", "pattern", "title", "artist", "template"],
                             move || {
                                 presence_line_block(
@@ -225,8 +227,10 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .labelled(
+                        .described(
                             rox_i18n::t!("settings-integrations-discord-second-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-second-line.description")
+                                .as_ref(),
                             &["discord", "line", "pattern", "album", "template"],
                             move || {
                                 presence_line_block(
@@ -240,8 +244,10 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .labelled(
+                        .described(
                             rox_i18n::t!("settings-integrations-discord-hover-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-hover-line.description")
+                                .as_ref(),
                             &[
                                 "discord", "hover", "tooltip", "artwork", "cover", "quality",
                                 "template",
@@ -826,8 +832,9 @@ impl SettingsWindow {
                             .child(Input::new(&self.broadcast_user).w(px(104.)))
                             .child(Input::new(&self.broadcast_password).w(px(140.))),
                     )
-                    .labelled(
+                    .described(
                         rox_i18n::t!("settings-audio-broadcast-bitrate").as_ref(),
+                        rox_i18n::t!("settings-audio-broadcast-bitrate.description").as_ref(),
                         &["bitrate", "kbps", "quality", "encoder", "mp3"],
                         || self.broadcast_bitrate_row(cx).into_any_element(),
                     )

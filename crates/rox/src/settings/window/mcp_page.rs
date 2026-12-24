@@ -50,8 +50,9 @@ impl SettingsWindow {
                 &["mcp", "plugins", "actions", "browse"],
                 plugins,
             )
-            .labelled(
+            .described(
                 rox_i18n::t!("settings-mcp-client-config").as_ref(),
+                rox_i18n::t!("settings-mcp-client-config.description").as_ref(),
                 &["mcp", "client", "config", "claude", "agent"],
                 move || {
                     div()

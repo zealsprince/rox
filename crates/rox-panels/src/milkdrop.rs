@@ -1716,9 +1716,12 @@ impl MilkdropPanel {
                         ],
                         || folders.into_any_element(),
                     )
-                    .custom(&["folder", "packs", "download"], || {
-                        packs.into_any_element()
-                    })
+                    .described(
+                        &rox_i18n::t!("milkdrop-packs-title"),
+                        &rox_i18n::t!("milkdrop-packs-hint"),
+                        &["folder", "packs", "download"],
+                        || packs.into_any_element(),
+                    )
                 },
             ))
             .section(Section::new(
@@ -1739,9 +1742,12 @@ impl MilkdropPanel {
                         });
                     }
                     if total == 0 {
-                        return rows.custom(&["empty", "none"], || {
-                            self.empty_presets().into_any_element()
-                        });
+                        return rows.described(
+                            &rox_i18n::t!("milkdrop-empty"),
+                            &rox_i18n::t!("milkdrop-empty.description"),
+                            &["empty", "none"],
+                            || self.empty_presets().into_any_element(),
+                        );
                     }
 
                     rows.labelled(

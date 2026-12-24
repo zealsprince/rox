@@ -20,8 +20,8 @@ pub mod edit;
 
 pub use chain::{
     AssetImage, AssetRef, COVER_SOURCE, ChainSpec, PassSpec, ProgramCtx, fallback_cover,
-    parse_chain, register_program, resolve_assets, uses_cover, uses_mask, validate_frame_pass,
-    validate_program,
+    image_fault, parse_chain, register_program, resolve_assets, uses_cover, uses_mask,
+    validate_frame_pass, validate_program,
 };
 pub use cursor::{CURSOR_FADE, CURSOR_HOLD, cursor_presence, reads_cursor, watch_cursor};
 

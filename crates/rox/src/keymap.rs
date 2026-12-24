@@ -476,7 +476,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[","],
             StepBackward,
             "keymap-step-backward.description"
-        ),
+        )
+        .repeating(),
         command!(
             "step_forward",
             "keymap-step-forward",
@@ -2760,6 +2761,7 @@ mod tests {
             "seek_forward",
             "speed_down",
             "speed_up",
+            "step_backward",
             "step_forward",
             "volume_down",
             "volume_up",

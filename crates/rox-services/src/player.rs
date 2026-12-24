@@ -33,7 +33,7 @@ pub use rox_playback::convolver::{
     BuiltinHesuviProfile, ConvolverMode, IrLayout, POINT_BL, POINT_BR, POINT_FC, POINT_FL,
     POINT_FR, POINT_SL, POINT_SR, SURROUND_POINTS,
 };
-use rox_playback::engine::{self, Cmd, StartQueue, shuffle_head, shuffle_slice};
+use rox_playback::engine::{self, Cmd, StartQueue, seek_in_loop, shuffle_head, shuffle_slice};
 use rox_playback::eq::{Eq, EqParams};
 use rox_playback::failure::{Failure, Why};
 use rox_playback::gain;
@@ -662,6 +662,10 @@ fn answers_now(cmd: &Cmd) -> bool {
     )
 }
 
+// The ring holds the whole of the longest preview.
+const _: () =
+    assert!(rox_core::settings::STEP_PREVIEW_MS_MAX as usize <= rox_playback::latency::AUDITION_MS);
+
 const FADE_STEPS: u8 = 64;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -706,19 +710,6 @@ fn ab_section(a: f64, b: f64) -> Option<(f64, f64)> {
     }
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     (b - a >= engine::AB_MIN_SECS).then_some((a, b))
-}
-
-/// Past B it carries on from A, as playback would. Before A it stops at A.
-fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
-    let len = b - a;
-    if len <= 0.0 || target < a {
-        return a;
-    }
-    if target < b {
-        return target;
-    }
-
-    a + (target - b) % len
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -4174,12 +4165,32 @@ impl Player {
         session.post(Cmd::Seek(target));
     }
 
+    /// Paused, the step is counted from the last one's landing and a preview plays from where
+    /// this one lands. Playing, or on a station, it's a seek like any other.
     pub fn step_by(&self, back: bool) {
         let step = self.step_ms() as f64 / 1000.0;
-        self.seek_by(if back { -step } else { step });
-        if !self.is_playing() {
-            self.send(Cmd::Audition(self.step_preview_ms() as f64 / 1000.0));
+        let by = if back { -step } else { step };
+
+        if self.is_playing() {
+            self.seek_by(by);
+            return;
         }
+
+        match self.on_station() {
+            true => self.seek_by(by),
+            false => self.send(Cmd::Step(by)),
+        }
+        self.send(Cmd::Audition(self.step_preview_ms() as f64 / 1000.0));
+    }
+
+    fn on_station(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session
+                .shared
+                .position(session.device_rate)
+                .and_then(|(track, _)| session.live.get(track).copied())
+                .unwrap_or(false)
+        })
     }
 
     pub fn step_ms(&self) -> f32 {
@@ -5173,26 +5184,6 @@ mod tests {
             AbStep::Send(None)
         );
         assert_eq!(ab_step(AbState::Off, 3.0), AbStep::Pending(3.0));
-    }
-
-    #[test]
-    fn a_relative_seek_stays_inside_a_looping_section() {
-        assert_eq!(seek_in_loop(14.0, 12.0, 18.0), 14.0);
-
-        assert_eq!(seek_in_loop(9.0, 12.0, 18.0), 12.0, "before A stops at A");
-        assert_eq!(seek_in_loop(12.0, 12.0, 18.0), 12.0);
-
-        assert_eq!(seek_in_loop(18.0, 12.0, 18.0), 12.0, "B is the wrap point");
-        assert_eq!(
-            seek_in_loop(20.0, 12.0, 18.0),
-            14.0,
-            "past B carries on from A"
-        );
-        assert_eq!(
-            seek_in_loop(27.0, 12.0, 18.0),
-            15.0,
-            "more than a lap past B"
-        );
     }
 
     #[test]

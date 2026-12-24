@@ -112,7 +112,11 @@ pub struct TrackInfo {
 
 pub struct Shared {
     pub playing: AtomicBool,
-    pub audition_left: AtomicU64,
+    /// How many frames from the front of the ring to play through a pause. None of them count as
+    /// consumed, so the position stays at the front and a play starts there. The decode thread
+    /// writes this one and the callback the next, so neither loses the other's word.
+    pub audition_len: AtomicU64,
+    pub audition_at: AtomicU64,
     /// An epoch, not a flag: a flag's clear races the callback and eats the new track's first samples.
     pub flush_seq: AtomicU64,
     pub flush_ack: AtomicU64,
@@ -164,7 +168,8 @@ impl Shared {
     pub fn new(queue_len: usize) -> Self {
         Shared {
             playing: AtomicBool::new(true),
-            audition_left: AtomicU64::new(0),
+            audition_len: AtomicU64::new(0),
+            audition_at: AtomicU64::new(0),
             flush_seq: AtomicU64::new(0),
             flush_ack: AtomicU64::new(0),
             fade_at: AtomicU64::new(0),

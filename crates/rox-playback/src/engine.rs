@@ -43,6 +43,10 @@ pub enum Cmd {
     TogglePause,
     Seek(f64),
     SeekLive(f64),
+    /// By this much from where the last seek or step lands, to the frame. One sent before that
+    /// has landed counts from its target.
+    Step(f64),
+    /// Plays this long through a pause and leaves the position where it is.
     Audition(f64),
     Next,
     Prev,
@@ -168,6 +172,20 @@ struct Source {
     ahead: Option<Ahead>,
     /// A seek a command called off while its bytes were on a stalled disk, tried again after.
     owed_seek: Option<f64>,
+    /// How that seek lands.
+    landing: Landing,
+    /// The file's frame a step landed on. What's decoded before it is dropped.
+    start_at: u64,
+}
+
+/// Where a seek comes down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Landing {
+    /// At the start of the packet holding the target, or a few before it. A FLAC packet is
+    /// around 90 ms, longer than a small step.
+    Packet,
+    /// On the target's own frame.
+    Frame,
 }
 
 /// The next local track, read into memory on its own thread while this one plays, so the gapless
@@ -229,6 +247,19 @@ struct AbLoop {
 
 pub const AB_MIN_SECS: f64 = 0.25;
 
+/// Past B it carries on from A, as playback would. Before A it stops at A.
+pub fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
+    let len = b - a;
+    if len <= 0.0 || target < a {
+        return a;
+    }
+    if target < b {
+        return target;
+    }
+
+    a + (target - b) % len
+}
+
 pub struct Engine {
     queue: Vec<Locator>,
     groups: Vec<Option<u64>>,
@@ -276,6 +307,8 @@ pub struct Engine {
     marks_rev: u64,
     marks_at: Instant,
     paused_since: Option<Instant>,
+    /// A preview asked for in this pass, held until the flush it follows.
+    audition: Option<f64>,
     roots: Vec<PathBuf>,
     halt: Option<Halt>,
 }
@@ -399,13 +432,42 @@ impl Engine {
             marks_rev: 0,
             marks_at: Instant::now(),
             paused_since: None,
+            audition: None,
             roots,
             halt: None,
         }
     }
 
-    fn cancel_audition(&self) {
-        self.shared.audition_left.store(0, Ordering::Relaxed);
+    fn cancel_audition(&mut self) {
+        self.audition = None;
+        self.shared.audition_len.store(0, Ordering::Relaxed);
+    }
+
+    fn start_audition(&self, secs: f64) {
+        let frames = (secs.max(0.0) * self.device_rate as f64).round() as u64;
+        let most = (self.producer.buffer().capacity() / 2) as u64;
+
+        self.shared.audition_at.store(0, Ordering::Relaxed);
+        self.shared
+            .audition_len
+            .store(frames.clamp(1, most.max(1)), Ordering::Release);
+    }
+
+    /// With nothing left to decode a preview ends where the ring does. One left waiting would
+    /// play the head of whatever is queued next.
+    fn clip_audition(&self) {
+        let ringed = (self.producer.buffer().capacity() - self.producer.slots()) / 2;
+        self.shared
+            .audition_len
+            .fetch_min(ringed as u64, Ordering::Relaxed);
+    }
+
+    /// Room for the whole of a running preview, which plays without making any.
+    fn audition_room(&self) -> usize {
+        let len = self.shared.audition_len.load(Ordering::Relaxed) as usize;
+        let ringed = self.producer.buffer().capacity() - self.producer.slots();
+
+        (len * 2).saturating_sub(ringed)
     }
 
     pub fn run(mut self) {
@@ -452,17 +514,10 @@ impl Engine {
                             self.shared.playing.store(!now, Ordering::Relaxed);
                         }
                     }
-                    Cmd::Audition(secs) => {
-                        if source.is_some() && !self.shared.playing.load(Ordering::Relaxed) {
-                            let frames = (secs.max(0.0) * self.device_rate as f64).round() as u64;
-                            self.shared
-                                .audition_left
-                                .store(frames.max(1), Ordering::Relaxed);
-                        }
-                    }
+                    Cmd::Audition(secs) => self.audition = Some(secs),
                     Cmd::SetSpeed(speed) => self.speed = pace::clamp_speed(speed),
                     Cmd::SetKeepPitch(keep) => self.keep_pitch = keep,
-                    Cmd::Scratch => {}
+                    Cmd::Scratch => self.cancel_audition(),
                     Cmd::Volume(v) => {
                         let v = v.clamp(0.0, 2.0);
                         self.shared
@@ -477,6 +532,23 @@ impl Engine {
                             .then_some(FlushAction::Seek(secs.max(0.0)));
                         nav = None;
                         nav_at = None;
+                    }
+                    Cmd::Step(by) => {
+                        self.cancel_audition();
+
+                        let from = match flush_to {
+                            Some(FlushAction::Seek(secs) | FlushAction::Step(secs)) => Some(secs),
+                            _ => self.step_from(source.as_ref()),
+                        };
+                        if let Some(from) = from.filter(|_| !self.live_at(self.audible_pos())) {
+                            let target = match self.shared.ab() {
+                                Some((a, b)) => seek_in_loop(from + by, a, b),
+                                None => (from + by).max(0.0),
+                            };
+                            flush_to = Some(FlushAction::Step(target));
+                            nav = None;
+                            nav_at = None;
+                        }
                     }
                     Cmd::SeekLive(behind) => {
                         self.cancel_audition();
@@ -643,6 +715,9 @@ impl Engine {
                     FlushAction::Seek(secs) => {
                         source = self.seek_to(source.take(), secs);
                     }
+                    FlushAction::Step(secs) => {
+                        source = self.seek_landing(source.take(), secs, Landing::Frame);
+                    }
                     FlushAction::SeekLive(behind) => {
                         source = self.seek_live_to(source.take(), behind);
                     }
@@ -655,12 +730,23 @@ impl Engine {
                 self.shared.playing.store(true, Ordering::Relaxed);
             }
 
+            // After the flush, or it would start on what the flush is about to throw away.
+            if let Some(secs) = self.audition.take()
+                && source.is_some()
+                && !self.shared.playing.load(Ordering::Relaxed)
+            {
+                self.start_audition(secs);
+            }
+
             if flushed {
                 continue;
             }
 
-            if let Some(secs) = source.as_ref().and_then(|src| src.owed_seek) {
-                source = self.seek_to(source.take(), secs);
+            let owed = source
+                .as_ref()
+                .and_then(|src| Some((src.owed_seek?, src.landing)));
+            if let Some((secs, landing)) = owed {
+                source = self.seek_landing(source.take(), secs, landing);
                 if source.as_ref().is_some_and(|src| src.owed_seek.is_some()) {
                     self.nap(GATE_NAP);
                 }
@@ -697,7 +783,8 @@ impl Engine {
 
             let capacity = self.producer.buffer().capacity();
             let deep = held || self.fills_deep(source.as_ref());
-            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep);
+            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep)
+                .max(self.audition_room());
             let stop = self.pending.len().min(self.pending_pos + room);
 
             if let Ok(chunk) = self.producer.write_chunk_uninit(stop - self.pending_pos) {
@@ -730,6 +817,10 @@ impl Engine {
                 self.chain.process(&mut self.pending);
                 crate::broadcast::feed(&self.pending, self.device_rate);
                 continue;
+            }
+
+            if source.is_none() {
+                self.clip_audition();
             }
 
             match source.as_mut() {
@@ -1487,7 +1578,23 @@ impl Engine {
         Some(src)
     }
 
-    fn seek_to(&mut self, mut source: Option<Source>, secs: f64) -> Option<Source> {
+    /// Where a step counts from.
+    fn step_from(&self, source: Option<&Source>) -> Option<f64> {
+        let owed = source.and_then(|src| src.owed_seek);
+
+        owed.or_else(|| self.shared.position(self.device_rate).map(|(_, secs)| secs))
+    }
+
+    fn seek_to(&mut self, source: Option<Source>, secs: f64) -> Option<Source> {
+        self.seek_landing(source, secs, Landing::Packet)
+    }
+
+    fn seek_landing(
+        &mut self,
+        mut source: Option<Source>,
+        secs: f64,
+        landing: Landing,
+    ) -> Option<Source> {
         let ap = self
             .navigated
             .and_then(|idx| self.order.iter().position(|e| e.idx == idx))
@@ -1499,8 +1606,10 @@ impl Engine {
         }
 
         let landed = match reopened.as_mut() {
-            Some((src, _, _)) => src.seek_owing(secs),
-            None => source.as_mut().and_then(|src| src.seek_owing(secs)),
+            Some((src, _, _)) => src.seek_owing(secs, landing),
+            None => source
+                .as_mut()
+                .and_then(|src| src.seek_owing(secs, landing)),
         };
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
@@ -2238,6 +2347,7 @@ fn skip_fade_discard(owed: u64, short: i64, device_rate: u32) -> Option<u64> {
 
 enum FlushAction {
     Seek(f64),
+    Step(f64),
     SeekLive(f64),
     Track {
         pos: usize,
@@ -3003,6 +3113,8 @@ impl Source {
             live_ext: String::new(),
             ahead: None,
             owed_seek: None,
+            landing: Landing::Packet,
+            start_at: 0,
         };
 
         if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
@@ -3103,6 +3215,15 @@ impl Source {
                 continue;
             }
 
+            // A packet the decoder gives nothing for, as some do right after a seek, still
+            // moves the count.
+            if self.src_frame < self.start_at
+                && let Some(at) = self.time_base.and_then(|tb| tb.calc_time(packet.pts))
+            {
+                let at = at.as_secs_f64().max(0.0) * self.resampler.src_rate() as f64;
+                self.src_frame = self.src_frame.max(at.round() as u64);
+            }
+
             let decoded = {
                 let (origin, decoder, scratch) =
                     (&self.origin, &mut self.decoder, &mut self.scratch);
@@ -3168,9 +3289,8 @@ impl Source {
                 }
             };
 
-            if let Some(start) = self.span.map(|s| s.start)
-                && self.src_frame < start
-            {
+            let start = self.span.map_or(0, |s| s.start).max(self.start_at);
+            if self.src_frame < start {
                 let skip = ((start - self.src_frame) as usize).min(frames);
                 stereo.drain(..skip * 2);
                 self.src_frame += skip as u64;
@@ -3230,16 +3350,36 @@ impl Source {
     }
 
     /// A seek a command calls off is owed rather than lost, so it lands once the bytes come in.
-    fn seek_owing(&mut self, secs: f64) -> Option<f64> {
-        let landed = self.seek(secs);
+    fn seek_owing(&mut self, secs: f64, landing: Landing) -> Option<f64> {
+        let landed = match landing {
+            Landing::Packet => self.seek(secs),
+            Landing::Frame => self.seek_to_frame(secs),
+        };
 
         let called_off = self
             .ahead
             .as_ref()
             .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed));
         self.owed_seek = (landed.is_none() && called_off).then_some(secs);
+        self.landing = landing;
 
         landed
+    }
+
+    /// The decoder comes down on a packet before the target, and what it decodes up to the
+    /// target is dropped.
+    fn seek_to_frame(&mut self, secs: f64) -> Option<f64> {
+        let landed = self.seek(secs)?;
+        let target = self.inside_track(secs);
+        if target <= landed {
+            return Some(landed);
+        }
+
+        let start = self.span.map_or(0, |span| span.start);
+        self.start_at = start + (target * self.resampler.src_rate() as f64).round() as u64;
+        self.pos_frames = (target * self.device_rate as f64).round() as u64;
+
+        Some(target)
     }
 
     fn seek(&mut self, secs: f64) -> Option<f64> {
@@ -3290,6 +3430,8 @@ impl Source {
     }
 
     fn seek_file(&mut self, secs: f64) -> Option<f64> {
+        self.start_at = 0;
+
         let time = Time::try_from_secs_f64(secs).unwrap_or(Time::ZERO);
 
         let seeked = {
@@ -3771,6 +3913,26 @@ mod tests {
 
         e.clear_ab();
         assert_eq!(e.shared.ab(), None, "and clearing it is heard downstream");
+    }
+
+    #[test]
+    fn a_relative_seek_stays_inside_a_looping_section() {
+        assert_eq!(seek_in_loop(14.0, 12.0, 18.0), 14.0);
+
+        assert_eq!(seek_in_loop(9.0, 12.0, 18.0), 12.0, "before A stops at A");
+        assert_eq!(seek_in_loop(12.0, 12.0, 18.0), 12.0);
+
+        assert_eq!(seek_in_loop(18.0, 12.0, 18.0), 12.0, "B is the wrap point");
+        assert_eq!(
+            seek_in_loop(20.0, 12.0, 18.0),
+            14.0,
+            "past B carries on from A"
+        );
+        assert_eq!(
+            seek_in_loop(27.0, 12.0, 18.0),
+            15.0,
+            "more than a lap past B"
+        );
     }
 
     #[test]
@@ -7525,7 +7687,7 @@ mod tests {
 
         let began = Instant::now();
         let (mut src, landed) = within("the called-off seek", move || {
-            let landed = src.seek_owing(3.5);
+            let landed = src.seek_owing(3.5, Landing::Packet);
             (src, landed)
         });
         assert_eq!(landed, None, "called off");
@@ -7537,7 +7699,7 @@ mod tests {
         e.shared.yield_seek.store(false, Ordering::Relaxed);
         released.store(true, Ordering::Relaxed);
         let (src, landed) = within("the owed seek", move || {
-            let landed = src.seek_owing(3.5);
+            let landed = src.seek_owing(3.5, Landing::Packet);
             (src, landed)
         });
         let landed = landed.expect("it lands once the bytes come in");
@@ -8126,6 +8288,256 @@ mod tests {
         let within = ((f64::from(r) * 32_768.0).round() as i64 + 8_192) / 4;
 
         block * 4_096 + within
+    }
+
+    /// A paused queue behind the real callback, ten milliseconds a block. `heard` holds the
+    /// frames of `numbered_wav` that came out of it, silence left out.
+    struct PausedDeck {
+        shared: Arc<Shared>,
+        tx: mpsc::Sender<Cmd>,
+        ring: rtrb::Consumer<f32>,
+        tap: Producer<f32>,
+        heard: Vec<i64>,
+        decode: std::thread::JoinHandle<()>,
+    }
+
+    impl PausedDeck {
+        fn at(secs: f64, locators: Vec<Locator>) -> PausedDeck {
+            let shared = Arc::new(Shared::new(locators.len()));
+            shared.playing.store(false, Ordering::Relaxed);
+            let (producer, ring) = rtrb::RingBuffer::<f32>::new(FULL_RING * 5);
+            let (tap, _) = rtrb::RingBuffer::<f32>::new(64);
+            let (tx, rx) = mpsc::channel::<Cmd>();
+            let queue = StartQueue {
+                locators,
+                ..StartQueue::default()
+            };
+            let engine = Engine::new(queue, Arc::clone(&shared), producer, 48_000, rx);
+
+            let mut deck = PausedDeck {
+                shared,
+                tx,
+                ring,
+                tap,
+                heard: Vec::new(),
+                decode: std::thread::spawn(move || engine.run()),
+            };
+            deck.send([Cmd::Step(secs)]);
+            deck.rest_at(secs);
+            deck
+        }
+
+        fn send<const N: usize>(&self, cmds: [Cmd; N]) {
+            for cmd in cmds {
+                self.tx.send(cmd).expect("the engine is listening");
+            }
+        }
+
+        fn step(&self, by: f64, preview: f64) {
+            self.send([Cmd::Step(by), Cmd::Audition(preview)]);
+        }
+
+        fn block(&mut self) {
+            let mut block = [0.0f32; 960];
+            crate::output::fill::<f32>(&mut block, 2, &self.shared, &mut self.ring, &mut self.tap);
+            self.heard.extend(
+                block
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .filter(|frame| **frame != [0.0, 0.0])
+                    .map(|frame| numbered(frame[0], frame[1])),
+            );
+        }
+
+        fn secs(&self) -> f64 {
+            self.shared.position(48_000).map_or(-1.0, |(_, secs)| secs)
+        }
+
+        fn rest_at(&mut self, secs: f64) {
+            wait_for(&format!("a landing at {secs}"), || {
+                self.block();
+                (self.secs() - secs).abs() < 1e-4
+            });
+        }
+
+        fn auditioning(&self) -> bool {
+            self.shared.audition_at.load(Ordering::Relaxed)
+                < self.shared.audition_len.load(Ordering::Relaxed)
+        }
+
+        /// Runs until `frames` have been heard since the last time `heard` was emptied.
+        fn hear(&mut self, frames: usize) {
+            wait_for("the preview", || {
+                self.block();
+                self.heard.len() >= frames
+            });
+        }
+
+        fn quit(self) {
+            self.tx.send(Cmd::Quit).expect("the engine is listening");
+            self.decode.join().expect("the decode thread ends cleanly");
+        }
+    }
+
+    #[test]
+    fn a_paused_step_previews_from_its_landing_and_rests_there() {
+        let fx = Fixtures::new("step-preview");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+
+        for (step, preview) in [(0.025, 0.1), (0.001, 0.01), (0.04, 1.5), (5.0, 5.0)] {
+            let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+            let mut at = 30.0;
+
+            for by in [-step, -step, -step, step, step, step, step] {
+                deck.heard.clear();
+                deck.step(by, preview);
+                at += by;
+                let frames = (preview * 48_000.0) as usize;
+                deck.hear(frames);
+                for _ in 0..5 {
+                    deck.block();
+                }
+
+                let from = (at * 48_000.0).round() as i64;
+                assert_eq!(deck.heard.len(), frames, "{preview} s is heard once");
+                assert_eq!(deck.heard[0], from, "from the landing");
+                assert!(deck.heard.windows(2).all(|pair| pair[1] == pair[0] + 1));
+                assert!((deck.secs() - at).abs() < 1e-4, "it rests at {at}");
+            }
+
+            deck.quit();
+        }
+    }
+
+    #[test]
+    fn a_step_during_a_preview_counts_from_the_landing_before_it() {
+        let fx = Fixtures::new("step-interrupts");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(2_000);
+        assert!(deck.auditioning(), "partway through");
+
+        deck.heard.clear();
+        deck.step(-0.025, 0.1);
+        deck.rest_at(29.95);
+        deck.heard.clear();
+        deck.hear(4_000);
+        assert_eq!(*deck.heard.last().unwrap(), 1_437_600 + 4_799);
+
+        // Faster than any of them can land.
+        for _ in 0..20 {
+            deck.step(0.025, 0.1);
+        }
+        deck.rest_at(30.45);
+        deck.quit();
+    }
+
+    #[test]
+    fn play_during_a_preview_starts_from_the_landing() {
+        let fx = Fixtures::new("step-play");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(2_000);
+        deck.send([Cmd::TogglePause]);
+        let shared = Arc::clone(&deck.shared);
+        wait_for("the play", || shared.playing.load(Ordering::Relaxed));
+
+        deck.heard.clear();
+        deck.hear(9_600);
+        assert_eq!(deck.heard[0], 1_438_800);
+        assert!(deck.heard.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_step_stays_inside_the_section() {
+        let fx = Fixtures::new("step-section");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(12.0, vec![local(&path)]);
+        deck.send([Cmd::SetAbLoop(Some((12.0, 13.0)))]);
+        let shared = Arc::clone(&deck.shared);
+        wait_for("the section", || {
+            deck.block();
+            shared.ab().is_some()
+        });
+        let (a, b) = shared.ab().unwrap();
+        deck.rest_at(a);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(4_800);
+        assert_eq!(deck.secs(), a);
+
+        deck.step(b - a - 0.01, 0.1);
+        deck.rest_at(b - 0.01);
+        deck.step(0.025, 0.1);
+        deck.rest_at(a + 0.015);
+        assert_eq!(shared.ab(), Some((a, b)));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_preview_past_the_end_of_the_queue_leaves_it_there() {
+        let fx = Fixtures::new("step-end");
+        let path = numbered_wav(&fx, "numbered.wav", 10);
+        let mut deck = PausedDeck::at(9.875, vec![local(&path)]);
+
+        deck.step(0.025, 1.0);
+        deck.hear(4_800);
+        wait_for("the preview to give up", || {
+            deck.block();
+            !deck.auditioning()
+        });
+        assert!((deck.secs() - 9.9).abs() < 1e-4);
+        assert!(!deck.shared.ended.load(Ordering::Relaxed));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_step_on_a_paused_station_is_dropped_and_its_preview_plays() {
+        let fx = Fixtures::new("step-station");
+        let (mut run, _fake) = hung_up_station(&fx);
+        let shared = Arc::clone(&run.shared);
+
+        run.tx.send(Cmd::TogglePause).unwrap();
+        wait_for("the station to come through", || {
+            run.pump();
+            run.samples > 0
+        });
+        run.tx.send(Cmd::TogglePause).unwrap();
+        wait_for("the pause", || !shared.playing.load(Ordering::Relaxed));
+
+        let cuts = run.cuts();
+        run.send_in_one_drain(vec![Cmd::Step(-0.025), Cmd::Audition(0.01)]);
+        wait_for("the preview", || {
+            shared.audition_len.load(Ordering::Relaxed) == 480
+        });
+        assert_eq!(run.cuts(), cuts, "the ring was left alone");
+        run.quit();
+    }
+
+    #[test]
+    fn a_step_lands_on_its_frame_inside_a_packet() {
+        let fx = Fixtures::new("step-frame");
+        let path = flac_fixture(&fx, "tone.flac", 3.0);
+        let whole = decode_all(&path, None);
+
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        for secs in [1.5, 1.475, 0.001, 2.0] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+            let from = (secs * 48_000.0).round() as usize;
+            assert_eq!(src.pos_frames, from as u64);
+            assert_eq!(drain_source(&mut src), whole[from * 2..]);
+        }
+
+        let part = span(500, Some(2_500));
+        let (mut src, _) = Source::open(&local(&path), 48_000, Some(part)).expect("it opens");
+        assert_eq!(src.seek_to_frame(1.0), Some(1.0));
+        assert_eq!(drain_source(&mut src), whole[72_000 * 2..120_000 * 2]);
     }
 
     #[test]

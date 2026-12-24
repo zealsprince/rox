@@ -21,9 +21,10 @@ mod wasapi;
 
 pub use owned::{Hold, Opened, Opening, Released, open_owned};
 
-/// Room for the deepest fill target. How full it gets is the decode thread's call
-/// (`latency::fill_limit`), so the allocation alone changes nothing that's heard.
-const RING_SECS: f64 = crate::latency::DEEP_MS as f64 / 1000.0;
+/// Room for the longest preview, the deepest the ring is ever filled. How full it gets is the
+/// decode thread's call (`latency::fill_limit`), so the allocation alone changes nothing that's
+/// heard.
+const RING_SECS: f64 = crate::latency::AUDITION_MS as f64 / 1000.0;
 /// Right after exclusive releases a device, CoreAudio refuses queries while it relocks the clock
 /// (OSStatus 56), so a shared open retries for a second instead of failing on a transient.
 const OPEN_TRIES: u32 = 20;
@@ -340,8 +341,10 @@ pub(crate) fn fill<T>(
         return;
     }
 
-    let mut blip = shared.audition_left.load(Ordering::Relaxed);
-    let auditioning = blip > 0;
+    // A preview reads on from the front of the ring and leaves everything in it.
+    let len = shared.audition_len.load(Ordering::Acquire);
+    let at = shared.audition_at.load(Ordering::Relaxed);
+    let auditioning = !playing && at < len;
 
     if !playing && !auditioning {
         data.fill(T::from_sample(0.0f32));
@@ -353,19 +356,21 @@ pub(crate) fn fill<T>(
     // Whole frames only, so interleaving can't slip; a dry ring is an underrun, silence and not counted.
     // One chunk off the ring rather than a pop per sample: a fence per callback, not two per frame.
     let mut frames = data.chunks_exact_mut(device_channels);
-    let want = if auditioning {
-        frames
-            .len()
-            .min(usize::try_from(blip).unwrap_or(usize::MAX))
+    let (skip, want) = if auditioning {
+        let left = usize::try_from(len - at).unwrap_or(usize::MAX);
+        (at as usize, frames.len().min(left))
     } else {
-        frames.len()
+        (0, frames.len())
     };
-    let take = want.min(ring.slots() / 2);
-    let Ok(chunk) = ring.read_chunk(take * 2) else {
+    let take = want.min((ring.slots() / 2).saturating_sub(skip));
+    let skip = if take == 0 { 0 } else { skip };
+    let Ok(chunk) = ring.read_chunk((skip + take) * 2) else {
         data.fill(silence);
         return;
     };
     let (head, tail) = chunk.as_slices();
+    let in_head = head.len().min(skip * 2);
+    let (head, tail) = (&head[in_head..], &tail[skip * 2 - in_head..]);
     let mut samples = head.iter().chain(tail).copied();
 
     // Lossy tap: drop, never wait. Whole frames, or a single free slot would misalign the tap for good.
@@ -375,7 +380,7 @@ pub(crate) fn fill<T>(
         room.fill_from_iter(samples.clone().take(tapped * 2));
     }
 
-    if let Some(scratch) = scratch {
+    if let Some(scratch) = scratch.filter(|_| !auditioning) {
         let from = shared.frames_consumed.load(Ordering::Relaxed);
         scratch.keep(from, samples.clone());
     }
@@ -389,21 +394,28 @@ pub(crate) fn fill<T>(
         put(frame, l, r, volume);
         frames_out += 1;
     }
-    chunk.commit_all();
 
     for frame in frames.by_ref() {
         frame.fill(silence);
     }
     frames.into_remainder().fill(silence);
-    blip = blip.saturating_sub(frames_out);
 
+    if auditioning {
+        // Lost to a preview that began meanwhile, which counts from zero.
+        let _ = shared.audition_at.compare_exchange(
+            at,
+            at + frames_out,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        return;
+    }
+
+    chunk.commit_all();
     if frames_out > 0 {
         shared
             .frames_consumed
             .fetch_add(frames_out, Ordering::Relaxed);
-    }
-    if auditioning {
-        shared.audition_left.store(blip, Ordering::Relaxed);
     }
 }
 
@@ -621,46 +633,73 @@ mod tests {
     }
 
     #[test]
-    fn an_audition_blip_plays_its_length_through_the_pause() {
-        let (shared, mut ring, mut tap_tx, _tap) = primed(4);
+    fn an_audition_plays_its_length_through_the_pause_and_leaves_the_ring() {
+        let (shared, mut ring, mut tap_tx, mut tap) = primed(4);
         shared.playing.store(false, Ordering::Relaxed);
-        shared.audition_left.store(2, Ordering::Relaxed);
+        shared.audition_len.store(2, Ordering::Relaxed);
+
         let mut data = [9.0f32; 8];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
         assert_eq!(data, [1.0, -1.0, 2.0, -2.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(shared.frames_consumed.load(Ordering::Relaxed), 2);
-        assert_eq!(shared.audition_left.load(Ordering::Relaxed), 0);
+        assert_eq!(drain(&mut tap), vec![1.0, -1.0, 2.0, -2.0]);
         assert!(!shared.playing.load(Ordering::Relaxed), "still paused");
-        assert_eq!(ring.slots(), 4);
+
         let mut data = [9.0f32; 2];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
-        assert_eq!(data, [0.0, 0.0]);
-        assert_eq!(ring.slots(), 4);
+        assert_eq!(data, [0.0, 0.0], "it plays once");
+        assert_eq!(ring.slots(), 8);
+        assert_eq!(shared.frames_consumed.load(Ordering::Relaxed), 0);
     }
 
     #[test]
-    fn a_long_audition_carries_across_callbacks() {
+    fn a_long_audition_carries_across_callbacks_and_the_rings_seam() {
+        let (shared, mut ring, mut tap_tx, _tap) = primed(4);
+        let (mut feed, mut wrapped) = RingBuffer::<f32>::new(8);
+        for _ in 0..6 {
+            feed.push(0.0).unwrap();
+        }
+        wrapped.read_chunk(6).unwrap().commit_all();
+        while let Ok(sample) = ring.pop() {
+            feed.push(sample).unwrap();
+        }
+
+        shared.playing.store(false, Ordering::Relaxed);
+        shared.audition_len.store(3, Ordering::Relaxed);
+        let mut data = [9.0f32; 4];
+        fill(&mut data, 2, &shared, &mut wrapped, &mut tap_tx);
+        assert_eq!(data, [1.0, -1.0, 2.0, -2.0]);
+
+        fill(&mut data, 2, &shared, &mut wrapped, &mut tap_tx);
+        assert_eq!(data, [3.0, -3.0, 0.0, 0.0]);
+        assert_eq!(shared.frames_consumed.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn play_during_an_audition_starts_at_the_front_of_the_ring() {
         let (shared, mut ring, mut tap_tx, _tap) = primed(4);
         shared.playing.store(false, Ordering::Relaxed);
-        shared.audition_left.store(3, Ordering::Relaxed);
+        shared.audition_len.store(4, Ordering::Relaxed);
         let mut data = [9.0f32; 4];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
-        assert_eq!(shared.audition_left.load(Ordering::Relaxed), 1);
-        assert_eq!(shared.frames_consumed.load(Ordering::Relaxed), 2);
+
+        shared.playing.store(true, Ordering::Relaxed);
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
-        assert_eq!(data, [3.0, -3.0, 0.0, 0.0]);
-        assert_eq!(shared.audition_left.load(Ordering::Relaxed), 0);
+        assert_eq!(data, [1.0, -1.0, 2.0, -2.0]);
+        assert_eq!(shared.frames_consumed.load(Ordering::Relaxed), 2);
     }
 
     #[test]
-    fn an_underrun_doesnt_spend_the_blip() {
-        let (shared, mut ring, mut tap_tx, _tap) = primed(0);
+    fn an_underrun_doesnt_spend_the_audition() {
+        let (shared, mut ring, mut tap_tx, _tap) = primed(1);
         shared.playing.store(false, Ordering::Relaxed);
-        shared.audition_left.store(2, Ordering::Relaxed);
+        shared.audition_len.store(2, Ordering::Relaxed);
         let mut data = [9.0f32; 4];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
+        assert_eq!(data, [1.0, -1.0, 0.0, 0.0]);
+
+        fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
         assert_eq!(data, [0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(shared.audition_left.load(Ordering::Relaxed), 2);
+        assert_eq!(shared.audition_at.load(Ordering::Relaxed), 1);
     }
 
     #[test]

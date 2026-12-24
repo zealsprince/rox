@@ -4616,8 +4616,6 @@ oscilloscope-preset-zoom = ズーム
 oscilloscope-preset-stereo = ステレオ
 
 ## Shader panel
-shader-panel-compile-error = このシェーダーはコンパイルできませんでした:
-shader-panel-compile-title = このシェーダーはコンパイルできませんでした
 shader-panel-enable = 有効にする
 shader-panel-inspect = 中身を見る
 shader-panel-note-empty-body = サンプルを選ぶか、fs_user(uv) を定義した .wgsl ファイルをパネルに指定してください。

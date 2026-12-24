@@ -20,6 +20,7 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Root, Sizable as _};
 
 use crate::openers::{PresetApply, Rebuilt};
+use crate::panel::shader::{ShaderError, ShaderFault};
 use crate::panel::{self, AppState, PanelChrome, PanelSettings, ScrubState, shader};
 use crate::query::search::{SearchBox, SearchEvent};
 use rox_core::settings;
@@ -483,6 +484,9 @@ pub fn requested_app_page(cx: &mut App) -> Option<AppPage> {
 }
 
 const PENDING_LINES: usize = 400;
+
+/// How much of a shader error its banner shows.
+const ERROR_LINES: usize = 8;
 
 /// Layouts and bundles carry shaders as plain WGSL, so a person reads the code here first.
 pub fn pending_shader(
@@ -2335,9 +2339,14 @@ impl PanelSettingsWindow {
             )
         });
 
-        let error = (enabled && shader.runnable())
-            .then(|| shader::error(self.panel.entity_id()))
-            .flatten();
+        let id = self.panel.entity_id();
+        let fault = shader::action_error(id)
+            .or_else(|| {
+                (enabled && shader.runnable())
+                    .then(|| shader::error(id))
+                    .flatten()
+            })
+            .map(|error| ShaderFault::from(error).clipped(ERROR_LINES));
 
         let labels = shader::slot_labels(&running);
         self.shader_routes.sync(&shader.routes);
@@ -2463,8 +2472,10 @@ impl PanelSettingsWindow {
                         note(rox_i18n::t!("panel-shader-is-scene"))
                     })
                 })
-                .when_some(error, |rows, error| {
-                    rows.custom(&["shader", "error", "compile"], || note(error.into()))
+                .when_some(fault, |rows, fault| {
+                    rows.labelled(&fault.title, fault.keywords, || {
+                        fault.banner().into_any_element()
+                    })
                 })
                 .keyed(
                     "panel-run-when-idle",
@@ -2533,7 +2544,7 @@ impl PanelSettingsWindow {
         if !self.panel.alive() {
             return;
         }
-        shader::note_error(self.panel.entity_id(), None);
+        shader::clear_errors(self.panel.entity_id());
         self.panel.edit(
             Edit::Chrome(Box::new(move |chrome| {
                 edit(
@@ -2578,7 +2589,7 @@ impl PanelSettingsWindow {
                             return;
                         }
 
-                        shader::note_error(weak.entity_id(), None);
+                        shader::clear_errors(weak.entity_id());
                         weak.edit(
                             Edit::Chrome(Box::new(move |chrome| {
                                 let shader = chrome
@@ -2664,6 +2675,7 @@ impl PanelSettingsWindow {
         };
         match ejected {
             Ok(path) => {
+                shader::note_action(self.panel.entity_id(), None);
                 if shader.name.is_none() {
                     let bookmark = path.clone();
                     self.edit_shader(move |shader| shader.path = Some(bookmark), cx);
@@ -2675,11 +2687,9 @@ impl PanelSettingsWindow {
                 );
             }
             Err(error) => {
-                shader::note_error(
+                shader::note_action(
                     self.panel.entity_id(),
-                    Some(
-                        rox_i18n::t!("shader-eject-failed", error = error.to_string()).to_string(),
-                    ),
+                    Some(ShaderError::Eject(error.to_string())),
                 );
                 cx.notify();
             }
@@ -2779,9 +2789,12 @@ impl PanelSettingsWindow {
             ),
             Err(error) => {
                 if self.panel.alive() {
-                    shader::note_error(
+                    shader::note_action(
                         self.panel.entity_id(),
-                        Some(format!("reading {}: {error}", path.display())),
+                        Some(ShaderError::Unread {
+                            path,
+                            error: error.to_string(),
+                        }),
                     );
                 }
                 cx.notify();

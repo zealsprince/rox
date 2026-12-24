@@ -4855,8 +4855,6 @@ oscilloscope-preset-stereo = Stereo
 
 ## Shader panel
 
-shader-panel-compile-error = This shader didn't compile:
-shader-panel-compile-title = This shader didn't compile
 shader-panel-enable = Enable
 shader-panel-inspect = Inspect
 shader-panel-note-empty-body = Pick an example, or point the panel at a .wgsl file defining fs_user(uv).

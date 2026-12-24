@@ -15,7 +15,7 @@ use rox_viz::signal::Route;
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
-use crate::panel::shader::{self as surface, SlotTargets, SourceWatch};
+use crate::panel::shader::{self as surface, ShaderError, ShaderFault, SlotTargets, SourceWatch};
 use rox_panel_api::pace::{self, Pace, VisualRows as _};
 
 use crate::panel::{
@@ -192,6 +192,7 @@ impl ShaderPanel {
 
     fn set_source(&mut self, source: String, path: Option<PathBuf>, cx: &mut Context<Self>) {
         surface::approve(&source);
+        surface::clear_errors(cx.entity_id());
         let cleared = source.trim().is_empty();
 
         self.config.enabled = true;
@@ -246,6 +247,7 @@ impl ShaderPanel {
     fn approve(&mut self, cx: &mut Context<Self>) {
         // Approve the text the pool holds, not the inline copy.
         surface::approve(&self.running());
+        surface::clear_errors(cx.entity_id());
         self.config.enabled = true;
         self.config.path = None;
         self.watch = SourceWatch::default();
@@ -280,6 +282,7 @@ impl ShaderPanel {
         };
         match ejected {
             Ok(path) => {
+                surface::note_action(cx.entity_id(), None);
                 if self.config.name.is_none() {
                     self.config.path = Some(path.clone());
 
@@ -289,12 +292,8 @@ impl ShaderPanel {
                 cx.notify();
             }
             Err(error) => {
-                *self.compiled.lock().unwrap() = Compiled {
-                    error: Some(
-                        rox_i18n::t!("shader-eject-failed", error = error.to_string()).to_string(),
-                    ),
-                    ..Compiled::default()
-                };
+                let failed = ShaderError::Eject(error.to_string());
+                surface::note_action(cx.entity_id(), Some(failed));
                 cx.notify();
             }
         }
@@ -333,6 +332,7 @@ impl ShaderPanel {
     }
 
     fn apply_edit(&mut self, source: String, cx: &mut Context<Self>) {
+        surface::clear_errors(cx.entity_id());
         self.config.enabled = true;
         self.config.source = source;
         self.watch = SourceWatch::seeded(self.config.path.as_deref());
@@ -353,6 +353,7 @@ impl ShaderPanel {
 
     /// Nothing is approved on the way: a bundle's pool shader still has to be read first.
     fn use_pool_name(&mut self, name: String, cx: &mut Context<Self>) {
+        surface::clear_errors(cx.entity_id());
         self.config.enabled = true;
         self.config.name = Some(name);
         self.config.source = String::new();
@@ -369,6 +370,7 @@ impl ShaderPanel {
         }
 
         surface::save_to_pool(&name, &self.config.source, self.config.path.clone());
+        surface::clear_errors(cx.entity_id());
         self.config.name = Some(name);
         self.config.source = String::new();
         self.config.path = None;
@@ -381,10 +383,8 @@ impl ShaderPanel {
         match std::fs::read_to_string(&path) {
             Ok(source) => self.set_source(source, Some(path), cx),
             Err(error) => {
-                *self.compiled.lock().unwrap() = Compiled {
-                    error: Some(format!("reading {}: {error}", path.display())),
-                    ..Compiled::default()
-                };
+                let error = error.to_string();
+                surface::note_action(cx.entity_id(), Some(ShaderError::Unread { path, error }));
                 cx.notify();
             }
         }
@@ -483,9 +483,11 @@ impl ShaderPanel {
             );
         }
 
+        let fault = ShaderFault::from(ShaderError::Program(error)).clipped(ERROR_LINES);
         Some(BodyNote {
-            lines: std::iter::once(rox_i18n::t!("shader-panel-compile-error").to_string())
-                .chain(error.lines().take(ERROR_LINES).map(str::to_string))
+            lines: std::iter::once(&fault.title)
+                .chain(&fault.lines)
+                .map(ToString::to_string)
                 .collect(),
             actions: vec![NoteAction::Inspect],
             raw: true,
@@ -541,7 +543,11 @@ impl ShaderPanel {
 
         let resolved = self.resolved();
         let running = resolved.clone().unwrap_or_default();
-        let error = self.compiled.lock().unwrap().error.clone();
+        let error = surface::action_error(cx.entity_id()).or_else(|| {
+            let compiled = self.compiled.lock().unwrap();
+            compiled.error.clone().map(ShaderError::Program)
+        });
+        let fault = error.map(|error| ShaderFault::from(error).clipped(ERROR_LINES));
         let run_when_idle = self.config.run_when_idle;
         let enabled = self.config.enabled;
         let pending = self.pending().then(|| {
@@ -582,26 +588,6 @@ impl ShaderPanel {
             fallback: &fallback,
         }
         .render(window, cx);
-
-        let error_banner = error.map(|error| {
-            let (title, lines) = match surface::unsupported(&error) {
-                true => (
-                    surface::no_pipeline_title(),
-                    vec![surface::no_pipeline_note()],
-                ),
-                false => (
-                    rox_i18n::t!("shader-panel-compile-title"),
-                    error
-                        .lines()
-                        .take(ERROR_LINES)
-                        .map(|line| SharedString::from(line.to_string()))
-                        .collect(),
-                ),
-            };
-
-            let banner = panel::banner(panel::Tone::Bad, title.clone(), lines);
-            (title, banner)
-        });
 
         let max_fps = self.config.max_fps;
         let rate = pace::max_fps_control(
@@ -664,9 +650,9 @@ impl ShaderPanel {
                     ],
                     || picked.into_any_element(),
                 )
-                .when_some(error_banner, |rows, (title, banner)| {
-                    rows.labelled(&title, &["shader", "error", "compile"], || {
-                        banner.into_any_element()
+                .when_some(fault, |rows, fault| {
+                    rows.labelled(&fault.title, fault.keywords, || {
+                        fault.banner().into_any_element()
                     })
                 })
                 .max_fps_row(

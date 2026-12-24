@@ -10,7 +10,7 @@ use gpui::{
 };
 use rox_canvas::{CanvasItem, CanvasState, Content, Projected};
 use rox_design::palette::{self, Sides};
-use rox_panel_api::panel::shader::{self as surface, PanelSurface};
+use rox_panel_api::panel::shader::{self as surface, PanelSurface, ShaderError};
 use rox_panel_api::panel::{PanelChrome, PanelSettings, PanelShader, ScrubState};
 use rox_panel_api::panel_settings::ShaderNameField;
 use rox_panel_api::signal_ui::routes::RouteEditState;
@@ -262,7 +262,7 @@ fn edit_source(
     cx: &mut Context<CanvasPanel>,
 ) {
     if let Some(view) = this.selected.primary().and_then(|id| this.shaders.get(id)) {
-        surface::note_error(view.entity_id(), None);
+        surface::clear_errors(view.entity_id());
     }
     edit_selected(this, key, edit, cx);
 }
@@ -273,9 +273,9 @@ fn selected_shader(this: &CanvasPanel) -> Option<(String, PanelShader)> {
     Some((id, shader))
 }
 
-fn note(this: &CanvasPanel, id: &str, message: String, cx: &mut Context<CanvasPanel>) {
+fn note(this: &CanvasPanel, id: &str, failed: Option<ShaderError>, cx: &mut Context<CanvasPanel>) {
     if let Some(view) = this.shaders.get(id) {
-        surface::note_error(view.entity_id(), Some(message));
+        surface::note_action(view.entity_id(), failed);
     }
     cx.notify();
 }
@@ -417,7 +417,7 @@ fn load_file(this: &mut CanvasPanel, id: &str, path: PathBuf, cx: &mut Context<C
         Ok(source) => {
             surface::approve(&source);
             if let Some(view) = this.shaders.get(id) {
-                surface::note_error(view.entity_id(), None);
+                surface::clear_errors(view.entity_id());
             }
 
             edit_item(
@@ -434,7 +434,10 @@ fn load_file(this: &mut CanvasPanel, id: &str, path: PathBuf, cx: &mut Context<C
             );
         }
 
-        Err(e) => note(this, id, format!("reading {}: {e}", path.display()), cx),
+        Err(e) => {
+            let error = e.to_string();
+            note(this, id, Some(ShaderError::Unread { path, error }), cx);
+        }
     }
 }
 
@@ -459,6 +462,7 @@ pub(crate) fn eject(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
 
     match ejected {
         Ok(path) => {
+            note(this, &id, None, cx);
             if shader.name.is_none() {
                 let bookmark = path.clone();
                 edit_selected(
@@ -471,10 +475,7 @@ pub(crate) fn eject(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
             rox_core::desktop::open_with_system(cx, "canvas shader: open ejected shader", &path);
         }
 
-        Err(e) => {
-            let message = rox_i18n::t!("shader-eject-failed", error = e.to_string()).to_string();
-            note(this, &id, message, cx);
-        }
+        Err(e) => note(this, &id, Some(ShaderError::Eject(e.to_string())), cx),
     }
 }
 
@@ -548,7 +549,7 @@ pub(crate) fn open_editor(
                 ctx: surface::ProgramCtx::of(None, shader.path.as_deref()),
                 path: shader.path.clone(),
                 write: Arc::new(move |source, cx| {
-                    surface::note_error(view, None);
+                    surface::clear_errors(view);
                     me.update(cx, |this, cx| {
                         edit_item(
                             this,

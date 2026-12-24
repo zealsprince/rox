@@ -4863,8 +4863,6 @@ oscilloscope-preset-zoom = Zoom
 oscilloscope-preset-stereo = Stéréo
 
 ## Shader panel
-shader-panel-compile-error = Ce shader n'a pas compilé :
-shader-panel-compile-title = Ce shader n'a pas compilé
 shader-panel-enable = Activer
 shader-panel-inspect = Inspecter
 shader-panel-note-empty-body = Choisis un exemple, ou pointe le panneau vers un fichier .wgsl qui définit fs_user(uv).

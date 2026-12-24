@@ -4615,8 +4615,6 @@ oscilloscope-preset-zoom = 放大
 oscilloscope-preset-stereo = 立体声
 
 ## Shader panel
-shader-panel-compile-error = 这个着色器没编译过：
-shader-panel-compile-title = 这个着色器没编译过
 shader-panel-enable = 启用
 shader-panel-inspect = 查看
 shader-panel-note-empty-body = 选一个示例，或者给面板指一个定义了 fs_user(uv) 的 .wgsl 文件。

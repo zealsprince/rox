@@ -4876,8 +4876,6 @@ oscilloscope-preset-zoom = Крупно
 oscilloscope-preset-stereo = Стерео
 
 ## Shader panel
-shader-panel-compile-error = Этот шейдер не скомпилировался:
-shader-panel-compile-title = Этот шейдер не скомпилировался
 shader-panel-enable = Включить
 shader-panel-inspect = Осмотреть
 shader-panel-note-empty-body = Выберите пример или укажите панели файл .wgsl, определяющий fs_user(uv).

@@ -1,50 +1,19 @@
 use super::*;
 
-/// Why a window shader isn't drawing, or what stopped a file action on it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum WindowShaderError {
-    /// The approval gate held the source back, so it never got as far as compiling.
-    Unapproved,
+use panel::shader::ShaderError;
 
-    Unread {
-        path: PathBuf,
-        error: String,
-    },
-
-    Eject(String),
-
-    /// Registration turned the program down, for its code, one of its images or the renderer.
-    Program(String),
-}
-
-impl std::fmt::Display for WindowShaderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unapproved => f.write_str(
-                "this shader arrived with a workspace and hasn't been approved on this machine",
-            ),
-
-            Self::Unread { path, error } => write!(f, "reading {}: {error}", path.display()),
-
-            Self::Eject(error) => write!(f, "ejecting: {error}"),
-
-            Self::Program(error) => f.write_str(error),
-        }
-    }
-}
-
-static POST_SHADER_ERROR: RwLock<Option<WindowShaderError>> = RwLock::new(None);
+static POST_SHADER_ERROR: RwLock<Option<ShaderError>> = RwLock::new(None);
 
 /// A failed file action on the overlay. It stands until the next one, or until the overlay changes.
-static POST_SHADER_NOTE: RwLock<Option<WindowShaderError>> = RwLock::new(None);
+static POST_SHADER_NOTE: RwLock<Option<ShaderError>> = RwLock::new(None);
 
-pub(crate) fn post_shader_error() -> Option<WindowShaderError> {
+pub(crate) fn post_shader_error() -> Option<ShaderError> {
     let note = POST_SHADER_NOTE.read().unwrap().clone();
 
     note.or_else(|| POST_SHADER_ERROR.read().unwrap().clone())
 }
 
-pub(crate) fn note_post_shader_action(failed: Option<WindowShaderError>) {
+pub(crate) fn note_post_shader_action(failed: Option<ShaderError>) {
     *POST_SHADER_NOTE.write().unwrap() = failed;
 }
 
@@ -113,12 +82,12 @@ pub(crate) fn note_confirm_window(handle: Option<AnyWindowHandle>, cx: &mut App)
 /// The pool and inline sources go through the approval gate; a picked file is its own agreement.
 pub(crate) fn post_shader_program(
     config: &PostShaderConfig,
-) -> Result<Option<(String, panel::shader::ProgramCtx)>, WindowShaderError> {
+) -> Result<Option<(String, panel::shader::ProgramCtx)>, ShaderError> {
     use panel::shader::ProgramCtx;
 
     let gated = |source: String| match panel::shader::approved(&source) {
         true => Ok((!source.trim().is_empty()).then_some(source)),
-        false => Err(WindowShaderError::Unapproved),
+        false => Err(ShaderError::Unapproved),
     };
     if let Some(name) = config.name.as_deref() {
         return match settings::shader_pool_get(name) {
@@ -134,24 +103,22 @@ pub(crate) fn post_shader_program(
     };
     std::fs::read_to_string(path)
         .map(|source| Some((source, ProgramCtx::file(path))))
-        .map_err(|e| WindowShaderError::Unread {
+        .map_err(|e| ShaderError::Unread {
             path: path.clone(),
             error: e.to_string(),
         })
 }
 
-pub(crate) fn post_shader_source(
-    config: &PostShaderConfig,
-) -> Result<Option<String>, WindowShaderError> {
+pub(crate) fn post_shader_source(config: &PostShaderConfig) -> Result<Option<String>, ShaderError> {
     Ok(post_shader_program(config)?.map(|(source, _)| source))
 }
 
 /// Every backdrop paint writes this one, so a failed file action has its own beside it.
-static BACKDROP_SHADER_ERROR: RwLock<Option<WindowShaderError>> = RwLock::new(None);
+static BACKDROP_SHADER_ERROR: RwLock<Option<ShaderError>> = RwLock::new(None);
 
-static BACKDROP_SHADER_NOTE: RwLock<Option<WindowShaderError>> = RwLock::new(None);
+static BACKDROP_SHADER_NOTE: RwLock<Option<ShaderError>> = RwLock::new(None);
 
-pub(crate) fn backdrop_shader_error() -> Option<WindowShaderError> {
+pub(crate) fn backdrop_shader_error() -> Option<ShaderError> {
     let note = BACKDROP_SHADER_NOTE.read().unwrap().clone();
     if note.is_some() {
         return note;
@@ -163,13 +130,13 @@ pub(crate) fn backdrop_shader_error() -> Option<WindowShaderError> {
         .and_then(|config| panel::shader::resolve_source(config.name.as_deref(), &config.source))
         .is_some_and(|source| !panel::shader::approved(&source));
     if held {
-        return Some(WindowShaderError::Unapproved);
+        return Some(ShaderError::Unapproved);
     }
 
     BACKDROP_SHADER_ERROR.read().unwrap().clone()
 }
 
-pub(crate) fn note_backdrop_shader_action(failed: Option<WindowShaderError>) {
+pub(crate) fn note_backdrop_shader_action(failed: Option<ShaderError>) {
     *BACKDROP_SHADER_NOTE.write().unwrap() = failed;
 }
 
@@ -272,8 +239,7 @@ fn backdrop_shader_layer() -> Option<AnyElement> {
                         surface.paint(bounds, window, cx);
 
                         *BACKDROP_SHADER_ERROR.write().unwrap() =
-                            panel::shader::error(window.current_view())
-                                .map(WindowShaderError::Program);
+                            panel::shader::error(window.current_view());
                     },
                 )
                 .size_full(),
@@ -535,7 +501,7 @@ impl Workspace {
             }
             Err(error) => {
                 log::warn!("post shader: {error}");
-                *POST_SHADER_ERROR.write().unwrap() = Some(WindowShaderError::Program(error));
+                *POST_SHADER_ERROR.write().unwrap() = Some(ShaderError::Program(error));
             }
         }
         self.post_shader = Some(driver);
@@ -811,7 +777,7 @@ mod post_shader_program_tests {
         assert!(
             matches!(
                 post_shader_program(&file),
-                Err(WindowShaderError::Unread { path: gone, .. }) if gone == path
+                Err(ShaderError::Unread { path: gone, .. }) if gone == path
             ),
             "a file that's gone says so"
         );

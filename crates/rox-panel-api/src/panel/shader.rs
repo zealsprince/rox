@@ -17,13 +17,16 @@ use super::{AppState, PanelChrome};
 mod chain;
 mod cursor;
 pub mod edit;
+mod fault;
 
+use chain::image_fault;
 pub use chain::{
     AssetImage, AssetRef, COVER_SOURCE, ChainSpec, PassSpec, ProgramCtx, fallback_cover,
-    image_fault, parse_chain, register_program, resolve_assets, uses_cover, uses_mask,
-    validate_frame_pass, validate_program,
+    parse_chain, register_program, resolve_assets, uses_cover, uses_mask, validate_frame_pass,
+    validate_program,
 };
 pub use cursor::{CURSOR_FADE, CURSOR_HOLD, cursor_presence, reads_cursor, watch_cursor};
+pub use fault::{ShaderError, ShaderFault};
 
 pub const SLOTS: usize = 16;
 
@@ -776,23 +779,50 @@ pub fn no_pipeline_title() -> gpui::SharedString {
     rox_i18n::t!("shader-no-pipeline-title")
 }
 
-static ERRORS: LazyLock<RwLock<HashMap<EntityId, String>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+type Errors = LazyLock<RwLock<HashMap<EntityId, ShaderError>>>;
 
-pub fn error(panel: EntityId) -> Option<String> {
-    ERRORS.read().unwrap().get(&panel).cloned()
-}
+/// Every paint of a shader that doesn't register writes this one, so a failed file action has its
+/// own beside it.
+static ERRORS: Errors = LazyLock::new(|| RwLock::new(HashMap::new()));
 
-pub fn note_error(panel: EntityId, message: Option<String>) {
-    let mut errors = ERRORS.write().unwrap();
-    match message {
-        Some(message) => {
-            errors.insert(panel, message);
+static ACTIONS: Errors = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn note(errors: &Errors, panel: EntityId, error: Option<ShaderError>) {
+    let mut errors = errors.write().unwrap();
+    match error {
+        Some(error) => {
+            errors.insert(panel, error);
         }
+
         None => {
             errors.remove(&panel);
         }
     }
+}
+
+/// What the last paint ran into.
+pub fn error(panel: EntityId) -> Option<ShaderError> {
+    ERRORS.read().unwrap().get(&panel).cloned()
+}
+
+fn note_error(panel: EntityId, message: Option<String>) {
+    note(&ERRORS, panel, message.map(ShaderError::Program));
+}
+
+/// A failed file action on a panel's shader. It stands until the next one, or until the shader
+/// changes.
+pub fn action_error(panel: EntityId) -> Option<ShaderError> {
+    ACTIONS.read().unwrap().get(&panel).cloned()
+}
+
+pub fn note_action(panel: EntityId, failed: Option<ShaderError>) {
+    note(&ACTIONS, panel, failed);
+}
+
+/// For an edit: neither error is about the shader that runs next.
+pub fn clear_errors(panel: EntityId) {
+    note(&ERRORS, panel, None);
+    note(&ACTIONS, panel, None);
 }
 
 /// gpui caches successes but re-runs naga on every rejection, and the wrapper registers from paint.

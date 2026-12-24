@@ -1,69 +1,6 @@
 use super::*;
 
-use crate::workspace::WindowShaderError;
-
-/// Why a window shader isn't drawing, as its banner shows it.
-struct ShaderFault {
-    tone: panel::Tone,
-    title: SharedString,
-    lines: Vec<SharedString>,
-    keywords: &'static [&'static str],
-}
-
-fn shader_fault(error: WindowShaderError) -> ShaderFault {
-    let bad = |title, line, keywords| ShaderFault {
-        tone: panel::Tone::Bad,
-        title,
-        lines: vec![line],
-        keywords,
-    };
-
-    match error {
-        WindowShaderError::Unapproved => ShaderFault {
-            tone: panel::Tone::Warn,
-            title: rox_i18n::t!("settings-shader-unapproved-title"),
-            lines: vec![
-                rox_i18n::t!("shader-unapproved-post"),
-                rox_i18n::t!("settings-shader-unapproved-note"),
-            ],
-            keywords: &["shader", "approve", "approval", "pending"],
-        },
-
-        WindowShaderError::Unread { path, error } => bad(
-            rox_i18n::t!("settings-shader-unread-title"),
-            rox_i18n::t!(
-                "shader-read-error",
-                path = path.display().to_string(),
-                error = error
-            ),
-            &["shader", "error", "file", "read"],
-        ),
-
-        WindowShaderError::Eject(error) => bad(
-            rox_i18n::t!("settings-shader-eject-error-title"),
-            rox_i18n::t!("shader-eject-failed", error = error),
-            &["shader", "error", "file", "write", "eject"],
-        ),
-
-        WindowShaderError::Program(error) if panel::shader::unsupported(&error) => bad(
-            panel::shader::no_pipeline_title(),
-            panel::shader::no_pipeline_note(),
-            &["shader", "error", "compile"],
-        ),
-
-        WindowShaderError::Program(error) if panel::shader::image_fault(&error) => bad(
-            rox_i18n::t!("settings-shader-image-error-title"),
-            error.into(),
-            &["shader", "error", "image", "asset"],
-        ),
-
-        WindowShaderError::Program(error) => bad(
-            rox_i18n::t!("settings-shader-compile-error-title"),
-            error.into(),
-            &["shader", "error", "compile"],
-        ),
-    }
-}
+use rox_panel_api::panel::shader::{ShaderError, ShaderFault};
 
 impl SettingsWindow {
     pub(super) fn sync_post_shader(&mut self) {
@@ -235,10 +172,9 @@ impl SettingsWindow {
                     );
                 rows = match error {
                     Some(error) => {
-                        let fault = shader_fault(error);
+                        let fault = ShaderFault::from(error);
                         rows.labelled(fault.title.as_ref(), fault.keywords, || {
-                            panel::banner(fault.tone, fault.title.clone(), fault.lines)
-                                .into_any_element()
+                            fault.banner().into_any_element()
                         })
                     }
                     None => rows,
@@ -498,7 +434,7 @@ impl SettingsWindow {
                 );
             }
             Err(error) => {
-                crate::workspace::note_post_shader_action(Some(WindowShaderError::Eject(
+                crate::workspace::note_post_shader_action(Some(ShaderError::Eject(
                     error.to_string(),
                 )));
                 cx.notify();
@@ -518,7 +454,7 @@ impl SettingsWindow {
             match std::fs::read_to_string(path) {
                 Ok(source) => source,
                 Err(error) => {
-                    crate::workspace::note_post_shader_action(Some(WindowShaderError::Unread {
+                    crate::workspace::note_post_shader_action(Some(ShaderError::Unread {
                         path: path.clone(),
                         error: error.to_string(),
                     }));
@@ -705,7 +641,7 @@ impl SettingsWindow {
                     );
                 }
                 Err(error) => {
-                    crate::workspace::note_backdrop_shader_action(Some(WindowShaderError::Eject(
+                    crate::workspace::note_backdrop_shader_action(Some(ShaderError::Eject(
                         error.to_string(),
                     )));
                     cx.notify();
@@ -728,9 +664,9 @@ impl SettingsWindow {
                         );
                     }
                     Err(error) => {
-                        crate::workspace::note_backdrop_shader_action(Some(
-                            WindowShaderError::Eject(error.to_string()),
-                        ));
+                        crate::workspace::note_backdrop_shader_action(Some(ShaderError::Eject(
+                            error.to_string(),
+                        )));
                         cx.notify();
                     }
                 }
@@ -780,7 +716,7 @@ impl SettingsWindow {
                 self.edit_backdrop_source(None, source, Some(path), cx);
             }
             Err(error) => {
-                crate::workspace::note_backdrop_shader_action(Some(WindowShaderError::Unread {
+                crate::workspace::note_backdrop_shader_action(Some(ShaderError::Unread {
                     path,
                     error: error.to_string(),
                 }));
@@ -973,10 +909,9 @@ impl SettingsWindow {
                     );
                 rows = match error {
                     Some(error) => {
-                        let fault = shader_fault(error);
+                        let fault = ShaderFault::from(error);
                         rows.labelled(fault.title.as_ref(), fault.keywords, || {
-                            panel::banner(fault.tone, fault.title.clone(), fault.lines)
-                                .into_any_element()
+                            fault.banner().into_any_element()
                         })
                     }
                     None => rows,
@@ -1025,34 +960,4 @@ fn save_backdrop_shader(
     Settings::update(move |s| {
         settings::lay_changes(&mut s.look.bundle.backdrop_shader, &was, &Some(config))
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_kind_of_shader_fault_has_its_own_headline() {
-        let faults = [
-            WindowShaderError::Unapproved,
-            WindowShaderError::Unread {
-                path: "/gone.wgsl".into(),
-                error: "no such file".to_string(),
-            },
-            WindowShaderError::Eject("not a directory".to_string()),
-            WindowShaderError::Program("unsupported".to_string()),
-            WindowShaderError::Program("asset 'plate': not found".to_string()),
-            WindowShaderError::Program("main: unknown identifier".to_string()),
-        ];
-
-        let titles: std::collections::HashSet<_> = faults
-            .into_iter()
-            .map(|fault| shader_fault(fault).title)
-            .collect();
-        assert_eq!(titles.len(), 6);
-        assert_eq!(
-            shader_fault(WindowShaderError::Program("main: oops".to_string())).title,
-            rox_i18n::t!("settings-shader-compile-error-title")
-        );
-    }
 }

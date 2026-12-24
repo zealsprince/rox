@@ -149,7 +149,7 @@ impl CanvasPanel {
             self.shapes
                 .iter()
                 .filter(|shape| shape.groups == marquee.scope && !shape.locked)
-                .filter(|shape| selection::touches(&shape.corners, rect))
+                .filter(|shape| shape.touches(rect))
                 .map(|shape| shape.id.clone()),
         );
         self.selected.replace(ids);

@@ -318,7 +318,48 @@ pub(super) fn aspect_row(
             Some(rox_i18n::t!("canvas-place-aspect.description")),
             control.child(lock),
         ))
+        .when(locked.is_some(), |d| {
+            d.child(rox_panel_kit::ui::nested(sizing_row(item, cx)).mt(tokens::SPACE_SM))
+        })
         .into_any_element()
+}
+
+/// Whether a held shape sits inside its width and height or covers them.
+fn sizing_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> Div {
+    let id = item.id.clone();
+    let current = item.place.fill;
+    let choices = [
+        (rox_i18n::t!("canvas-place-sizing-fit"), false),
+        (rox_i18n::t!("canvas-place-sizing-fill"), true),
+    ];
+
+    let control = panel::choices_shared(
+        &choices,
+        current,
+        move |this: &mut CanvasPanel, fill: bool, cx| {
+            if fill == current {
+                return;
+            }
+
+            let id = id.clone();
+            this.change_later(
+                "place.fill",
+                move |canvas| {
+                    if let Some(item) = canvas.find_mut(&id) {
+                        item.place.fill = fill;
+                    }
+                },
+                cx,
+            )
+        },
+        cx,
+    );
+
+    panel::setting_row(
+        rox_i18n::t!("canvas-place-sizing"),
+        Some(rox_i18n::t!("canvas-place-sizing.description")),
+        control,
+    )
 }
 
 /// Which sides the item's own stack hugs. A hugged side follows the group's items.

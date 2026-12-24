@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, NavigationDirection, ScrollDelta, ScrollWheelEvent, Window, canvas, prelude::*,
 };
-use rox_canvas::{CanvasItem, CanvasState, Content, inside, unit_point};
+use rox_canvas::{CanvasItem, CanvasState, Content, unit_point};
 
 use super::{CanvasPanel, Shape, ShapeKind, local_point, pinned};
 use crate::canvas;
@@ -31,7 +31,7 @@ pub(crate) fn hit(shapes: &[Shape], canvas: &CanvasState, point: [f32; 2]) -> Hi
         .filter(|shape| shape.kind != ShapeKind::Group && !shape.hidden)
         .filter(|shape| canvas.find(&shape.id).is_some_and(|item| item.visible))
         .find(|shape| {
-            inside(&shape.corners, point)
+            shape.holds(point)
                 && shape
                     .pictures
                     .as_ref()

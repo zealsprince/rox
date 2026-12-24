@@ -7,8 +7,8 @@ mod state;
 pub use mat::Mat4;
 pub use place::{LengthKind, PlaceOverride, Position};
 pub use project::{
-    Frame, Live, Projected, Viewport, box_size, child_frame, child_frames, inside, paint_order,
-    project, project_points, quad_point, rest_size, unit_point, unproject_delta,
+    Frame, Live, Projected, Viewport, box_size, child_frame, child_frames, frame_corners, inside,
+    paint_order, project, project_points, quad_point, rest_size, unit_point, unproject_delta,
 };
 pub use stack::{Stack, StackAlign, StackAxis, StackCell, StackHug, StackJustify};
 pub use state::{

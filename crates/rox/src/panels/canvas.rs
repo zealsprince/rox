@@ -18,7 +18,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{
     Anchor, Camera, CanvasItem, CanvasState, Content, Frame, Length, Live, Place, Position,
-    Viewport, inside, project,
+    Viewport, inside,
 };
 use rox_core::settings::AssetKind;
 use rox_core::settings::assets;
@@ -136,6 +136,9 @@ pub(crate) struct Shape {
     pub own: [[f32; 2]; 4],
     /// The point the item turns and scales about, as a fraction of `own`.
     pub pivot: [f32; 2],
+    /// Left, top, right and bottom of what cuts the item off, which is where a filled item's
+    /// parent ends.
+    pub clip: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,6 +166,33 @@ impl Shape {
             origin[0] + extent[0],
             origin[1] + extent[1],
         ]
+    }
+
+    /// Whether the part of the item that shows is under `point`.
+    fn holds(&self, point: [f32; 2]) -> bool {
+        let cut = self.clip.is_some_and(|[left, top, right, bottom]| {
+            point[0] < left || point[0] > right || point[1] < top || point[1] > bottom
+        });
+        !cut && inside(&self.corners, point)
+    }
+
+    /// Whether the part of the item that shows touches `rect`.
+    fn touches(&self, rect: [f32; 4]) -> bool {
+        let Some(clip) = self.clip else {
+            return canvas::selection::touches(&self.corners, rect);
+        };
+
+        let shared = canvas::shared(clip, rect);
+        shared[0] <= shared[2]
+            && shared[1] <= shared[3]
+            && canvas::selection::touches(&self.corners, shared)
+    }
+
+    fn cut_to(&mut self, clip: [f32; 4]) {
+        self.clip = Some(match self.clip {
+            Some(own) => canvas::shared(own, clip),
+            None => clip,
+        });
     }
 
     fn pivot_spot(&self) -> Option<[f32; 2]> {
@@ -2213,7 +2243,7 @@ impl CanvasPanel {
             .iter()
             .rev()
             .filter(|shape| shape.kind != ShapeKind::Group)
-            .find(|shape| inside(&shape.corners, local))
+            .find(|shape| shape.holds(local))
             .cloned();
 
         // Ahead of the panel hand-off: a grid over the selection would otherwise keep it.
@@ -2276,7 +2306,7 @@ impl CanvasPanel {
             .iter()
             .rev()
             .filter(|shape| self.selected.contains(&shape.id))
-            .find(|shape| !shape.hidden && !shape.locked && inside(&shape.corners, local))
+            .find(|shape| !shape.hidden && !shape.locked && shape.holds(local))
             .map(|shape| shape.id.clone())
     }
 
@@ -2491,25 +2521,9 @@ impl CanvasPanel {
         let mut xs = Vec::new();
         let mut ys = Vec::new();
 
-        let parent_box = CanvasItem {
-            place: Place {
-                anchor: Anchor::TopLeft,
-                size: [Length::Units(parent.size[0]), Length::Units(parent.size[1])],
-                ..Place::default()
-            },
-            ..CanvasItem::default()
-        };
         let camera = self.config.canvas.camera;
-        if let Some(projected) = project(
-            &parent_box,
-            &parent.without_cell(),
-            &camera,
-            viewport,
-            None,
-            false,
-            &Live::default(),
-        ) {
-            let (origin, extent) = canvas::bbox(&projected.corners);
+        if let Some(corners) = rox_canvas::frame_corners(parent, &camera, viewport, None) {
+            let (origin, extent) = canvas::bbox(&corners);
             xs.extend([origin[0], origin[0] + extent[0] / 2., origin[0] + extent[0]]);
             ys.extend([origin[1], origin[1] + extent[1] / 2., origin[1] + extent[1]]);
         }

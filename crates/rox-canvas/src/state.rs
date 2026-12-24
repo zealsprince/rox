@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::place::{
-    CENTRE, PlaceOverride, Position, centred, no_growth, no_limits, no_link, no_margin,
+    CENTRE, PlaceOverride, Position, centred, is_off, no_growth, no_limits, no_margin,
 };
 use crate::stack::{Stack, StackAlign};
 
@@ -413,9 +413,13 @@ pub struct Place {
     pub max_size: [Option<f32>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f32>,
+    /// A held shape covers its width and height instead of sitting inside them. Read it through
+    /// `Place::fills`.
+    #[serde(skip_serializing_if = "is_off")]
+    pub fill: bool,
     /// Width and height edit together at their current ratio. An editing aid, unlike `aspect`,
     /// which holds the drawn shape.
-    #[serde(skip_serializing_if = "no_link")]
+    #[serde(skip_serializing_if = "is_off")]
     pub linked: bool,
     pub rotation: [f32; 3],
     pub scale: f32,
@@ -440,6 +444,7 @@ impl Default for Place {
             min_size: [None; 2],
             max_size: [None; 2],
             aspect: None,
+            fill: false,
             linked: false,
             rotation: [0.; 3],
             scale: 1.,

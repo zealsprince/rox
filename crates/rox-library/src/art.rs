@@ -133,19 +133,22 @@ pub fn complete(bytes: &[u8]) -> bool {
 }
 
 fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
-    if let Some(art) = unsync_apic(path, kind) {
+    // lofty's generic tag has none of an APE tag's covers, which hide those of an ID3v2 one.
+    let ape =
+        FileType::from_path(path).filter(|kind| matches!(kind, FileType::WavPack | FileType::Ape));
+    if ape.is_none()
+        && let Some(art) = unsync_apic(path, kind)
+    {
         return Some(art);
     }
-    let file = catch_unwind(AssertUnwindSafe(|| {
-        let probe = lofty::probe::Probe::open(path)?.options(crate::parse_opts());
-        match probe.file_type() {
-            // lofty's generic tag has none of an APE tag's covers.
-            Some(FileType::WavPack) => {
-                crate::ape::read_wavpack(&mut probe.into_inner(), crate::parse_opts())
-                    .map(|(file, _)| file)
-            }
-            _ => probe.read(),
+    let file = catch_unwind(AssertUnwindSafe(|| match ape {
+        Some(kind) => {
+            let mut source = crate::tag_source::open(path)?;
+            crate::ape::read_file(&mut source, kind, crate::parse_opts()).map(|(file, _)| file)
         }
+        None => lofty::probe::Probe::open(path)?
+            .options(crate::parse_opts())
+            .read(),
     }))
     .ok()?
     .ok()?;

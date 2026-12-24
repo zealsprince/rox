@@ -116,14 +116,14 @@ compute the same waves, so a lossless file has to decode to them exactly.
 ```python
 import struct
 
-def write(name, channels, bits, rate, frames, floats=False):
+def write(name, channels, bits, rate, frames, floats=False, quiet=0):
     data = bytearray()
     for frame in range(frames):
         for channel in range(channels):
-            period = 400 + 100 * channel
+            period = 400 + 100 * (0 if quiet else channel)
             half, at = period // 2, frame % period
             rise = at * 2 - half if at < half else 3 * half - 2 * at
-            sample = (1 << (bits - 3)) * rise // half
+            sample = 0 if frame < quiet else (1 << (bits - 3)) * rise // half
             if floats:
                 data += struct.pack("<f", sample / 8388608)
             else:
@@ -131,7 +131,7 @@ def write(name, channels, bits, rate, frames, floats=False):
                 sample += 128 if bits == 8 else 0
                 data += sample.to_bytes(bits // 8, "little", signed=bits > 8)
     size = 4 if floats else bits // 8
-    mask = {1: 0x4, 2: 0x3, 6: 0x3F}[channels]
+    mask = {1: 0x4, 2: 0x3, 4: 0x33, 6: 0x3F, 8: 0x63F}[channels]
     head = struct.pack("<HHIIHHHHI", 0xFFFE, channels, rate, rate * channels * size,
                        channels * size, size * 8, 22, size * 8, mask)
     head += struct.pack("<H", 3 if floats else 1)
@@ -161,3 +161,46 @@ ffmpeg -i triangles-16.wv -t 0.1 -c copy -fflags +bitexact triangles-16.mka
 Made with wavpack 5.6.0. The blocks are far shorter than the encoder's usual
 half second, so a small file still has several to seek between. The Matroska
 file holds the first two of them without their headers, which rox refuses.
+
+## triangles-*.ape
+
+The same waves for Monkey's Audio, with two longer ones, since most of its frames hold
+73,728 blocks and a seek needs two of them, and with the depths and layouts that go
+through code of their own:
+
+```python
+write("triangles-long.wav", 2, 16, 44100, 80000)
+write("triangles-mono.wav", 1, 8, 8000, 160000)
+write("triangles-4.wav", 4, 16, 44100, 1000)
+write("triangles-8.wav", 8, 24, 48000, 800)
+write("triangles-quiet.wav", 2, 16, 44100, 76000, quiet=73728)
+```
+
+The last one is a frame of silence, then one whose sides are the same. The encoder has a
+flag for either.
+
+```
+mac triangles-long.wav triangles-16.ape -c2000
+mac triangles-24-surround.wav triangles-24-surround.ape -c4000
+mac triangles-float.wav triangles-float.ape -c5000
+mac triangles-mono.wav triangles-mono.ape -c1000
+mac triangles-32.wav triangles-32.ape -c3000
+mac triangles-4.wav triangles-4.ape -c2000
+mac triangles-8.wav triangles-8.ape -c3000
+mac triangles-quiet.wav triangles-quiet.ape -c2000
+```
+
+Made with the Monkey's Audio 13.72 SDK, built from
+https://monkeysaudio.com/files/MAC_1372_SDK.zip.
+
+Two more hold what no program writes any more. They come from the test encoder in
+`crates/rox-ape/src/tests/encoder.rs`, and a test there makes them again:
+
+- `triangles-old.ape` is the first 6,000 blocks of the 16-bit wave as version 3.97,
+  the one of 2002.
+- `squares-24.ape` is a square wave near full scale, computed the way versions 5.01 to
+  8.43 did for 24 bits.
+
+The encoder leans on the decoder's own code, so what it writes was checked elsewhere.
+Music in versions 3.93 to 3.99, at every level, in 8, 16 and 24 bits, decodes to its
+source in both `mac` 13.72 and FFmpeg 6.1.1, and `mac` decodes the squares.

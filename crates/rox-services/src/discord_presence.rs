@@ -599,7 +599,7 @@ pub fn format_quality(codec: &str, bitrate_kbps: u16) -> String {
     }
     let codec_upper = codec.to_uppercase();
     match codec_upper.as_str() {
-        "FLAC" | "ALAC" | "WAV" | "AIFF" | "PCM" => {
+        "FLAC" | "ALAC" | "APE" | "WAV" | "AIFF" | "PCM" => {
             format!("{codec_upper} Lossless")
         }
         "MP3" | "AAC" | "OGG" | "OPUS" | "M4A" | "VORBIS" => {

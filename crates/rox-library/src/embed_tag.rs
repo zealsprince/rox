@@ -24,7 +24,7 @@ pub fn is_key(key: &str) -> bool {
 
 pub fn writable(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["mp3", "flac", "opus", "wv"]
+        ["mp3", "flac", "opus", "wv", "ape"]
             .iter()
             .any(|ok| e.eq_ignore_ascii_case(ok))
     })
@@ -111,10 +111,10 @@ fn read_value(path: &Path, key: &str) -> Option<String> {
                 .find(|(k, _)| k.eq_ignore_ascii_case(key))
                 .map(|(_, v)| v.to_string())
         }
-        FileType::WavPack => {
+        FileType::WavPack | FileType::Ape => {
             let tail = crate::ape::Tail::read(path).ok()?;
             let item = (tail.items.iter()).find(|item| item.key.eq_ignore_ascii_case(key))?;
-            item.as_text().map(str::to_string)
+            item.as_text()
         }
         _ => None,
     }
@@ -176,6 +176,7 @@ mod tests {
         assert!(writable(Path::new("/m/track.mp3")));
         assert!(writable(Path::new("/m/track.FLAC")));
         assert!(writable(Path::new("/m/track.wv")));
+        assert!(writable(Path::new("/m/track.ape")));
         assert!(!writable(Path::new("/m/track.ogg")));
         assert!(!writable(Path::new("/m/track.m4a")));
         assert!(!writable(Path::new("/m/track.wav")));

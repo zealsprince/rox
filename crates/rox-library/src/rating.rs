@@ -9,7 +9,6 @@ use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4File};
 use lofty::mpeg::MpegFile;
 use lofty::ogg::{OpusFile, VorbisComments};
 use lofty::probe::Probe;
-use lofty::wavpack::WavPackFile;
 
 pub const FMPS_KEY: &str = "FMPS_Rating";
 
@@ -122,10 +121,10 @@ fn read_inner(path: &Path, kind: FileType) -> Option<u8> {
             let opus = OpusFile::read_from(&mut source, opts).ok()?;
             from_vorbis(opus.vorbis_comments())
         }
-        FileType::WavPack => {
+        FileType::WavPack | FileType::Ape => {
             let mut source = std::fs::File::open(path).ok()?;
-            let file = WavPackFile::read_from(&mut source, opts).ok()?;
-            from_ape(file.ape()?)
+            let (_, tag) = crate::ape::read_file(&mut source, kind, opts).ok()?;
+            from_ape(&tag?)
         }
         _ => None,
     }

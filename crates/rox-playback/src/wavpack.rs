@@ -119,7 +119,9 @@ pub(crate) fn starts(source: &mut MediaSourceStream<'_>) -> bool {
 
     let (head, behind) = raw.split_first_chunk().unwrap();
     let sound = Header::checks(head).into_iter().filter(|ok| *ok).count();
-    whole && (sound >= 3 || behind.windows(16).any(is_source_header))
+    // Monkey's Audio keeps that header too, behind bytes that can look like a sub-block's.
+    let ape = raw.starts_with(b"MAC ");
+    whole && !ape && (sound >= 3 || behind.windows(16).any(is_source_header))
 }
 
 /// A sub-block that keeps the start of a WAV, an AIFF or a CAF, the ones another reader takes: its
@@ -266,7 +268,8 @@ fn codec_params(first: &[u8], head: &Header) -> Result<AudioCodecParameters> {
     Ok(params)
 }
 
-fn layout(count: usize, mask: u32) -> Channels {
+/// The speakers `mask` names, or the usual ones for as many channels.
+pub(crate) fn layout(count: usize, mask: u32) -> Channels {
     let stated = Position::from_wave_channel_mask(mask);
     let usual = || Position::from_wave_channel_count(count as u32);
     stated
@@ -541,7 +544,7 @@ impl WavPackDecoder {
 
 /// Spreads interleaved samples over the planes. Blocks keep one length but the last, so the buffer
 /// is only replaced when a longer one comes.
-fn fill<S: symphonia::core::audio::sample::Sample>(
+pub(crate) fn fill<S: symphonia::core::audio::sample::Sample>(
     buf: &mut AudioBuffer<S>,
     spec: &AudioSpec,
     samples: &[i32],
@@ -623,14 +626,14 @@ impl RegisterableAudioDecoder for WavPackDecoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
 
     use super::*;
 
-    type Reader = Box<dyn FormatReader>;
-    type Decoder = Box<dyn AudioDecoder>;
+    pub(crate) type Reader = Box<dyn FormatReader>;
+    pub(crate) type Decoder = Box<dyn AudioDecoder>;
 
     const LOSSLESS: [&str; 5] = [
         "triangles-16.wv",
@@ -640,12 +643,12 @@ mod tests {
         "triangles-32.wv",
     ];
 
-    fn path(name: &str) -> PathBuf {
+    pub(crate) fn path(name: &str) -> PathBuf {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         fixtures.join(name)
     }
 
-    fn bytes(name: &str) -> Vec<u8> {
+    pub(crate) fn bytes(name: &str) -> Vec<u8> {
         std::fs::read(path(name)).unwrap()
     }
 
@@ -653,7 +656,7 @@ mod tests {
         open_as("wv", bytes)
     }
 
-    fn open_as(extension: &str, bytes: Vec<u8>) -> Result<(Reader, Decoder)> {
+    pub(crate) fn open_as(extension: &str, bytes: Vec<u8>) -> Result<(Reader, Decoder)> {
         let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let format = crate::codecs::open(extension, source)?;
         let decoder = crate::codecs::registry()
@@ -661,13 +664,13 @@ mod tests {
         Ok((format, decoder))
     }
 
-    fn params(format: &Reader) -> AudioCodecParameters {
+    pub(crate) fn params(format: &Reader) -> AudioCodecParameters {
         let params = format.tracks()[0].codec_params.as_ref();
         params.and_then(|params| params.audio()).unwrap().clone()
     }
 
     /// The next packet's first frame and its samples, floats as their bits.
-    fn next(format: &mut Reader, decoder: &mut Decoder) -> Option<(usize, Vec<i32>)> {
+    pub(crate) fn next(format: &mut Reader, decoder: &mut Decoder) -> Option<(usize, Vec<i32>)> {
         let packet = format.next_packet().unwrap()?;
         let decoded = decoder.decode(&packet).unwrap();
         let mut samples = Vec::new();
@@ -682,7 +685,10 @@ mod tests {
     }
 
     fn decode(bytes: Vec<u8>) -> Vec<i32> {
-        let (mut format, mut decoder) = open(bytes).unwrap();
+        play(open(bytes).unwrap())
+    }
+
+    pub(crate) fn play((mut format, mut decoder): (Reader, Decoder)) -> Vec<i32> {
         let channels = params(&format).channels.unwrap().count();
         let mut out = Vec::new();
         while let Some((at, samples)) = next(&mut format, &mut decoder) {
@@ -694,7 +700,7 @@ mod tests {
     }
 
     /// The waves the fixtures were made from. README.md has the same lines in Python.
-    fn triangles(frames: i64, channels: i64, bits: u32) -> impl Iterator<Item = i32> {
+    pub(crate) fn triangles(frames: i64, channels: i64, bits: u32) -> impl Iterator<Item = i32> {
         let peak = 1i64 << (bits - 3);
         (0..frames).flat_map(move |frame| {
             (0..channels).map(move |channel| {

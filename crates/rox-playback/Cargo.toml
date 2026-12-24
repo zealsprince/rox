@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 rox-library = { path = "../rox-library" }
+# Monkey's Audio frames. src/ape.rs finds them.
+rox-ape = { path = "../rox-ape" }
 # `realtime` promotes cpal's own worker thread on Windows (MMCSS). On Linux the
 # feature is a no-op without libdbus, so src/rt.rs promotes that thread itself.
 cpal = { version = "0.18", features = ["realtime"] }

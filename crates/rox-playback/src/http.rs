@@ -256,6 +256,8 @@ pub fn extension_for(content_type: &str) -> Option<&'static str> {
 
         "audio/x-wavpack" | "audio/wavpack" => Some("wv"),
 
+        "audio/x-ape" | "audio/ape" | "audio/x-monkeys-audio" => Some("ape"),
+
         _ => None,
     }
 }
@@ -1749,6 +1751,13 @@ mod tests {
         assert_eq!(extension_for("audio/x-wavpack"), Some("wv"));
         assert_eq!(extension_for("audio/wavpack"), Some("wv"));
         assert_eq!(extension_for("application/octet-stream"), None);
+    }
+
+    #[test]
+    fn monkeys_audio_goes_by_several_types() {
+        for kind in ["audio/x-ape", "audio/ape", "audio/x-monkeys-audio"] {
+            assert_eq!(extension_for(kind), Some("ape"), "{kind}");
+        }
     }
 
     #[test]

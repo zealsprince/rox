@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lofty::file::FileType;
 
-use super::ape::verify_ape;
+use super::ape::{stored, verify_ape};
 use super::id3::{id3_frames, mpeg_tail, verify_id3};
 use super::layout::{audio_span, hash_span};
 use super::mp4::verify_mp4;
@@ -21,7 +21,6 @@ use super::{
     Change, Edit, Field, PicChange, Touched, expand_rating, file_type, r128_changes,
     replay_gain_changes, resolve_tempo, verify_fields, write_tags,
 };
-use crate::ape::Tail;
 use crate::replaygain::ReplayGain;
 use crate::{art, embed_tag};
 
@@ -487,8 +486,8 @@ fn commit_inner(
         FileType::Mp4 => crate::mp4::ilst_children(path),
         _ => None,
     };
-    let tail_of_wavpack = match kind {
-        FileType::WavPack => Some(Tail::read(path)?),
+    let ape_before = match kind {
+        FileType::WavPack | FileType::Ape => Some(stored(path, kind)?),
         _ => None,
     };
     let id3_in_front = match kind {
@@ -582,7 +581,7 @@ fn commit_inner(
     if let Some(before) = &ilst_before {
         verify_mp4(before, tmp, &touched, !pictures.is_empty())?;
     }
-    if let Some(before) = &tail_of_wavpack {
+    if let Some(before) = &ape_before {
         verify_ape(before, tmp, changes, pictures)?;
     }
 

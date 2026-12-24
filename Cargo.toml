@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/rox",
     "crates/rox-acoustic",
+    "crates/rox-ape",
     "crates/rox-core",
     "crates/rox-design",
     "crates/rox-dock",
@@ -76,6 +77,11 @@ opt-level = 3
 # 7.1 takes 2.6s to process one second of audio, so playback stutters under
 # `cargo run`. Optimized it's 23ms.
 [profile.dev.package.rox-playback]
+opt-level = 3
+
+# Same for the Monkey's Audio frames, which are the heaviest codec rox has: at the
+# Insane level, one second of audio takes 5s unoptimized and 16ms optimized.
+[profile.dev.package.rox-ape]
 opt-level = 3
 
 # Symbols and debug info are a third of the binary (287 MB down to 197 MB at

@@ -131,8 +131,8 @@ pub(super) fn numbers(path: &Path) -> Result<Vec<(ItemKey, Option<String>)>, Str
             ]
         }
 
-        FileType::WavPack => {
-            let tag = parse_ape(path)?;
+        FileType::WavPack | FileType::Ape => {
+            let tag = parse_ape(path, kind)?;
             ["Track", "Disc"].map(|key| {
                 let text = tag.get(key).and_then(|item| item.value().text());
                 text.map_or((None, None), split_pair)
@@ -163,7 +163,7 @@ pub(super) fn verify_numbers(
     let tag_type = match kind {
         FileType::Mpeg => lofty::tag::TagType::Id3v2,
         FileType::Mp4 => lofty::tag::TagType::Mp4Ilst,
-        FileType::WavPack => lofty::tag::TagType::Ape,
+        FileType::WavPack | FileType::Ape => lofty::tag::TagType::Ape,
         _ => lofty::tag::TagType::VorbisComments,
     };
 

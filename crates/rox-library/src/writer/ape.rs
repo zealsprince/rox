@@ -1,85 +1,118 @@
-//! Writes for the APE tag of a WavPack file. Items are edited where they stand, so every item a
-//! commit doesn't own keeps its bytes and its place.
+//! Writes for the APE tag of a WavPack or a Monkey's Audio file. Items are edited where they stand,
+//! so every item a commit doesn't own keeps its bytes and its place.
 
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use lofty::ape::ApeTag;
-use lofty::file::{AudioFile, FileType};
+use lofty::file::FileType;
 use lofty::tag::{ItemKey, TagType};
-use lofty::wavpack::WavPackFile;
 
 use super::numbers::total_row;
 use super::text::{self, Home};
 use super::{Change, Field, PicChange, Touched, item_key, list_values, parse_opts};
-use crate::ape::{Item, Tail, cover_type, key_for, mapped};
+use crate::ape::{Item, Tail, cover_type, key_for, mapped, valid_key};
 use crate::{genre, rating};
 
 /// The tag as lofty reads it, which is what checks this module's own writes.
-pub(super) fn parse_ape(path: &Path) -> Result<ApeTag, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    WavPackFile::read_from(&mut file, parse_opts())
-        .map(|file| file.ape().cloned().unwrap_or_default())
+pub(super) fn parse_ape(path: &Path, kind: FileType) -> Result<ApeTag, String> {
+    let mut source = crate::tag_source::open(path).map_err(|e| format!("open: {e}"))?;
+    crate::ape::read_file(&mut source, kind, parse_opts())
+        .map(|(_, tag)| tag.unwrap_or_default())
         .map_err(|e| format!("parse: {e}"))
+}
+
+/// What an edit starts from. An APE tag hides the other kinds, so a file's first one takes over
+/// what they say.
+pub(super) fn stored(path: &Path, kind: FileType) -> Result<Tail, String> {
+    let mut tail = Tail::read(path)?;
+    if !tail.found {
+        tail.items = (&parse_ape(path, kind)?)
+            .into_iter()
+            .map(Item::of)
+            .collect();
+    }
+    Ok(tail)
 }
 
 pub(super) fn write_ape(
     tmp: &Path,
+    kind: FileType,
     file: &mut fs::File,
     changes: &[Change],
     pictures: &[PicChange],
 ) -> Result<(), String> {
-    let mut tail = Tail::read(tmp)?;
+    let mut tail = stored(tmp, kind)?;
     for change in changes {
-        apply(&mut tail.items, change);
+        apply(&mut tail.items, change)?;
     }
     for change in pictures {
         apply_cover(&mut tail.items, change);
     }
+    // An empty tag still hides the others.
+    let mut front = [0; 3];
+    file.rewind()
+        .and_then(|()| file.read_exact(&mut front))
+        .map_err(|e| format!("read: {e}"))?;
+    tail.found = !tail.items.is_empty() || !tail.id3v1.is_empty() || &front == b"ID3";
     tail.write(file)
 }
 
-fn apply(items: &mut Vec<Item>, change: &Change) {
+fn apply(items: &mut Vec<Item>, change: &Change) -> Result<(), String> {
     let value = change.value.as_deref();
     match &change.field {
         Field::Unknown(key) if total_row(TagType::Ape, key).is_some() => {
             set_total(items, key, value);
         }
 
-        Field::Custom(key) | Field::Unknown(key) => put(
-            items,
-            |item| item.key.eq_ignore_ascii_case(key),
-            value.map(|value| Item::text(key, value)),
-        ),
+        Field::Custom(key) | Field::Unknown(key) => {
+            if value.is_some() && !valid_key(key) {
+                return Err(format!("an APE tag can't hold a key like {key:?}"));
+            }
+            put(
+                items,
+                |item| item.key.eq_ignore_ascii_case(key),
+                value.map(|value| Item::text(key, value)),
+            );
+        }
 
         field => {
             let touched = Touched::new(std::slice::from_ref(change));
             let owned = |item: &Item| owns(&touched, &item.key);
 
             // The file's own spelling of the key stays.
-            let stored = items.iter().find(|item| owned(item));
-            let key = stored.map(|item| item.key.clone());
+            let key = items.iter().find(|item| owned(item));
+            let key = key.map(|item| item.key.clone());
             let Some(key) = key.or_else(|| home(field).map(str::to_string)) else {
-                return;
+                return Ok(());
             };
             let value = value
-                .map(|value| text_for(field, value, stored.and_then(Item::as_text)))
+                .map(|value| text_for(field, value, text_of(items, &key).as_deref()))
                 .filter(|value| !value.is_empty());
             put(items, owned, value.map(|value| Item::text(&key, &value)));
         }
     }
+    Ok(())
 }
 
 fn home(field: &Field) -> Option<&'static str> {
     match field {
         Field::Rating => key_for(ItemKey::Popularimeter),
         Field::Lyrics => key_for(ItemKey::Lyrics),
+        // Either type, since both keep the same tag.
         Field::Text(tag) => match text::home(*tag, FileType::WavPack)? {
             Home::Item(item) => key_for(item),
             _ => None,
         },
         field => key_for(item_key(field)?),
     }
+}
+
+/// The text readers show: of the items with one key, the last that isn't empty.
+fn text_of(items: &[Item], key: &str) -> Option<String> {
+    let named = |item: &&Item| item.key.eq_ignore_ascii_case(key) && !item.value.is_empty();
+    items.iter().rfind(named).and_then(Item::as_text)
 }
 
 /// How a field's value is stored. Several values share one item, split on NUL.
@@ -109,8 +142,8 @@ fn text_for(field: &Field, value: &str, stored: Option<&str>) -> String {
 /// `Track` and `Disc` hold `3/12`, so a total goes beside the number that's there.
 fn set_total(items: &mut Vec<Item>, key: &str, total: Option<&str>) {
     let same = |item: &Item| item.key.eq_ignore_ascii_case(key);
-    let stored = items.iter().find(|item| same(item)).and_then(Item::as_text);
-    let number = stored.map_or("", |text| text.split('/').next().unwrap_or(text));
+    let text = text_of(items, key).unwrap_or_default();
+    let number = text.split('/').next().unwrap_or_default();
     let value = match total {
         Some(total) => format!("{number}/{total}"),
         None => number.to_string(),

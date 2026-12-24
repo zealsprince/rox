@@ -402,7 +402,7 @@ pub fn writes_to_file(sub: u16) -> bool {
 pub fn takes_tempo(path: &Path) -> bool {
     matches!(
         file_type(path),
-        Ok(FileType::Mpeg | FileType::Flac | FileType::Opus)
+        Ok(FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack)
     )
 }
 

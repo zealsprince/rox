@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::super::{
     Failure, GainKind, PicKind, UnknownValue, commit, commit_with, picture_kinds, read,
-    read_pictures, read_unknown, scratch, tempo_change, tmp_path, wavpack_file,
+    read_pictures, read_unknown, scratch, takes_tempo, tempo_change, tmp_path, wavpack_file,
 };
 use super::*;
 use crate::text_tags::TextTag;
@@ -185,6 +185,7 @@ fn a_scan_reads_what_a_commit_wrote_beside_the_streams_own_facts() {
     let mut changes: Vec<Change> = (every_field().into_iter())
         .map(|(field, value)| set(field, value))
         .collect();
+    assert!(takes_tempo(&track.path));
     changes.push(tempo_change(127.6));
     track.commit(&changes);
 

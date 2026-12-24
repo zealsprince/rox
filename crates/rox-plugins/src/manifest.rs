@@ -146,6 +146,7 @@ pub enum SignalKind {
     Beat,
     Trigger,
     Aggregate,
+    Track,
 }
 
 impl SignalKind {
@@ -163,6 +164,7 @@ impl WantedSignal {
             "beat" => Some(SignalKind::Beat),
             "trigger" => Some(SignalKind::Trigger),
             "aggregate" => Some(SignalKind::Aggregate),
+            "track" => Some(SignalKind::Track),
             _ => None,
         }
     }
@@ -2655,12 +2657,13 @@ mod tests {
                 { "kind": "level" },
                 { "kind": "trigger", "low": 2000, "high": 8000, "threshold": 60 },
                 { "kind": "aggregate", "of": 0, "rate": 2.5 },
-                { "kind": "sparkle", "whatever": 1 }
+                { "kind": "sparkle", "whatever": 1 },
+                { "kind": "track", "response": 80 }
             ]"#,
         )
         .unwrap();
 
-        assert_eq!(cap.signals.len(), 5);
+        assert_eq!(cap.signals.len(), 6);
         assert_eq!(cap.signals[0].kind(), Some(SignalKind::Band));
         assert_eq!(cap.signals[0].given_name(), Some("Kick"));
         assert_eq!(
@@ -2676,6 +2679,7 @@ mod tests {
             None,
             "a kind this rox doesn't know is skipped"
         );
+        assert_eq!(cap.signals[5].kind(), Some(SignalKind::Track));
     }
 
     #[test]

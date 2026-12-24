@@ -733,6 +733,34 @@ fn sleep_step(now: Instant, sleep: Option<Instant>, stop_after: bool) -> SleepSt
 }
 
 /// Stop After is one-shot: once its stop lands, nothing is armed for the next track or session.
+/// Numbers the tracks as they're heard. A queue entry's own id won't do: every session counts
+/// them from 0, and a rebuild gives the track that's playing another one.
+#[derive(Default)]
+struct TracksHeard {
+    last: Option<EntryRef>,
+    count: u64,
+}
+
+impl TracksHeard {
+    /// The number of the track at `entry`, which stays the same for as long as that entry plays.
+    fn note(&mut self, entry: Option<EntryRef>) -> Option<u64> {
+        let entry = entry?;
+        if self.last.replace(entry) != Some(entry) {
+            self.count += 1;
+        }
+
+        Some(self.count)
+    }
+
+    fn remap(&mut self, remap: &HashMap<EntryRef, EntryRef>) {
+        if let Some(last) = self.last.as_mut()
+            && let Some(now) = remap.get(last)
+        {
+            *last = *now;
+        }
+    }
+}
+
 fn armed_after(armed: bool, fired: bool) -> bool {
     armed && !fired
 }
@@ -894,6 +922,7 @@ pub struct Player {
     open_ids: u64,
     error: Option<SharedString>,
     feed: Arc<AudioFeed>,
+    tracks_heard: TracksHeard,
     settings: Settings,
     pump: Option<Task<()>>,
     glide: Option<Glide>,
@@ -962,6 +991,7 @@ impl Player {
             open_ids: 0,
             error: None,
             feed: Arc::new(AudioFeed::new()),
+            tracks_heard: TracksHeard::default(),
             on_file: OnFile::new(player_file::PLAYBACK, &settings),
             settings,
             pump: None,
@@ -2436,7 +2466,8 @@ impl Player {
                         return false;
                     }
                     let entry = this.playing_entry();
-                    this.feed.set_track(entry);
+                    let heard = entry.map(|id| this.entry_ref(id));
+                    this.feed.set_track(this.tracks_heard.note(heard));
                     this.tick_sleep(cx);
 
                     this.continue_if_dry(cx);
@@ -2929,6 +2960,7 @@ impl Player {
             .map(|(id, was)| (was, self.entry_ref(id as u64)))
             .collect();
         self.remap_queue_steps(&remap);
+        self.tracks_heard.remap(&remap);
 
         if was_playing {
             if self.session.is_some() {
@@ -5146,6 +5178,34 @@ pub fn observe_output<V: 'static>(player: &Entity<Player>, cx: &mut Context<V>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_keeps_its_number_until_another_is_heard() {
+        let at = |session, id| Some(EntryRef::new(session, id));
+        let mut heard = TracksHeard::default();
+
+        let first = heard.note(at(1, 0));
+        assert!(first.is_some());
+        assert_eq!(heard.note(None), None);
+        assert_eq!(heard.note(at(1, 0)), first, "a gap isn't a new track");
+        assert_ne!(heard.note(at(1, 1)), first);
+
+        let last = heard.note(at(1, 0));
+        assert_ne!(
+            heard.note(at(2, 0)),
+            last,
+            "a new queue counts from 0 again"
+        );
+    }
+
+    #[test]
+    fn a_rebuilt_session_keeps_the_number_of_the_track_it_was_playing() {
+        let mut heard = TracksHeard::default();
+        let playing = heard.note(Some(EntryRef::new(1, 7)));
+
+        heard.remap(&HashMap::from([(EntryRef::new(1, 7), EntryRef::new(2, 3))]));
+        assert_eq!(heard.note(Some(EntryRef::new(2, 3))), playing);
+    }
 
     use rox_library::rusqlite::{Connection, params};
 

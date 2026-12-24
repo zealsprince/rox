@@ -48,12 +48,13 @@ query-source-selection = Seleção
 
 ## Signals and routes
 signal-source = Fonte
-    .description = O que o sinal segue: Banda acompanha uma faixa de frequência, Nível a mistura inteira, Onset pulsa a cada batida na faixa, Batida pulsa em cada tempo da faixa mesmo quando a música é densa e alta, Gatilho dispara um pulso quando a faixa atinge seu limiar, Total soma outro sinal ao longo do tempo
+    .description = O que o sinal segue: Banda acompanha uma faixa de frequência, Nível a mistura inteira, Onset pulsa a cada batida na faixa, Batida pulsa em cada tempo da faixa mesmo quando a música é densa e alta, Gatilho dispara um pulso quando a faixa atinge seu limiar, Total soma outro sinal ao longo do tempo, Nova faixa pulsa quando uma nova faixa começa
 signal-kind-band = Banda
 signal-kind-level = Nível
 signal-kind-onset = Onset
 signal-kind-trigger = Gatilho
 signal-kind-total = Total
+signal-kind-track = Nova faixa
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

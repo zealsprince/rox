@@ -48,12 +48,13 @@ query-source-selection = Selezione
 
 ## Signals and routes
 signal-source = Sorgente
-    .description = Cosa ascolta il segnale: Banda segue un intervallo di frequenze, Livello tutto il mix, Attacco pulsa a ogni colpo nell'intervallo, Battito pulsa a ogni battito nell'intervallo anche quando la musica è densa e forte, Trigger lancia un impulso quando l'intervallo raggiunge la soglia, Totale somma un altro segnale nel tempo
+    .description = Cosa ascolta il segnale: Banda segue un intervallo di frequenze, Livello tutto il mix, Attacco pulsa a ogni colpo nell'intervallo, Battito pulsa a ogni battito nell'intervallo anche quando la musica è densa e forte, Trigger lancia un impulso quando l'intervallo raggiunge la soglia, Totale somma un altro segnale nel tempo, Nuova traccia pulsa quando inizia una nuova traccia
 signal-kind-band = Banda
 signal-kind-level = Livello
 signal-kind-onset = Attacco
 signal-kind-trigger = Trigger
 signal-kind-total = Totale
+signal-kind-track = Nuova traccia
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

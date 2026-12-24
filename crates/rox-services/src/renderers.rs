@@ -1273,6 +1273,7 @@ fn wanted_source(wanted: &WantedSignal) -> Option<Source> {
         SignalKind::Beat => band().map(|(lo, hi)| Source::Beat { lo, hi }),
         SignalKind::Trigger => band().map(|(lo, hi)| Source::Trigger { lo, hi }),
         SignalKind::Level => Some(Source::Level),
+        SignalKind::Track => Some(Source::Track),
         SignalKind::Aggregate => None,
     }
 }
@@ -2453,5 +2454,28 @@ done
         forgive(mine);
         assert_eq!(due(mine), Some(Duration::ZERO));
         assert_eq!(due(other), None, "another renderer's count stands");
+    }
+
+    #[test]
+    fn a_renderer_that_asks_for_a_new_track_gets_the_pools_or_its_own() {
+        let wanted: Vec<WantedSignal> =
+            serde_json::from_value(json!([{ "kind": "track", "response": 90 }])).unwrap();
+
+        let has = [Signal {
+            id: 3,
+            source: Source::Track,
+            ..Signal::default()
+        }];
+        assert!(missing_signals(&wanted, &has).is_empty());
+
+        let level = [Signal {
+            id: 3,
+            source: Source::Level,
+            ..Signal::default()
+        }];
+        let added = signals_to_add(&wanted, &level);
+        assert_eq!(added.len(), 1);
+        assert!(matches!(added[0].source, Source::Track));
+        assert_eq!((added[0].id, added[0].smooth), (4, 0.9));
     }
 }

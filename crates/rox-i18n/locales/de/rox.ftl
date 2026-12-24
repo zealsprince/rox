@@ -47,12 +47,13 @@ query-source-selection = Auswahl
 
 ## Signals and routes
 signal-source = Quelle
-    .description = Worauf das Signal reagiert: Band folgt einem Frequenzbereich, Pegel der ganzen Mischung, Onset pulst bei jedem Schlag im Bereich, Beat pulst auf jedem Beat im Bereich, auch wenn die Musik dicht und laut ist, Trigger löst einen Impuls aus, wenn der Bereich seinen Schwellwert erreicht, Summe zählt ein anderes Signal über die Zeit zusammen
+    .description = Worauf das Signal reagiert: Band folgt einem Frequenzbereich, Pegel der ganzen Mischung, Onset pulst bei jedem Schlag im Bereich, Beat pulst auf jedem Beat im Bereich, auch wenn die Musik dicht und laut ist, Trigger löst einen Impuls aus, wenn der Bereich seinen Schwellwert erreicht, Summe zählt ein anderes Signal über die Zeit zusammen, Neuer Titel pulst, wenn ein neuer Titel beginnt
 signal-kind-band = Band
 signal-kind-level = Pegel
 signal-kind-onset = Onset
 signal-kind-trigger = Trigger
 signal-kind-total = Summe
+signal-kind-track = Neuer Titel
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

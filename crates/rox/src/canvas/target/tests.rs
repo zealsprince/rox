@@ -1687,8 +1687,19 @@ fn the_lines_say_only_what_the_card_names() {
         ..Signal::default()
     };
 
-    let pool = pool_line(&[named, level.clone(), long, onset, total, beat]);
+    let track = Signal {
+        id: 9,
+        source: SignalSource::Track,
+        ..Signal::default()
+    };
+
+    let pool = pool_line(&[named, level.clone(), long, onset, total, beat, track]);
     let read: serde_json::Value = serde_json::from_str(&pool).expect("json");
+
+    assert_eq!(
+        read["pool"][6],
+        serde_json::json!({ "id": 9, "name": "track", "kind": "track" })
+    );
 
     assert_eq!(
         read["pool"][0],

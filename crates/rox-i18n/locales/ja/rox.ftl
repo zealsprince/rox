@@ -48,12 +48,13 @@ query-source-selection = 選択
 
 ## Signals and routes
 signal-source = ソース
-    .description = シグナルが何を追うか。バンドは一つの周波数帯、レベルはミックス全体、オンセットはその帯域の打点ごとにパルスを出し、ビートは音が密で大きくてもその帯域の拍ごとにパルスを出し、トリガーは帯域がしきい値に達したときにパルスを出し、トータルは別のシグナルを時間で積み上げる
+    .description = シグナルが何を追うか。バンドは一つの周波数帯、レベルはミックス全体、オンセットはその帯域の打点ごとにパルスを出し、ビートは音が密で大きくてもその帯域の拍ごとにパルスを出し、トリガーは帯域がしきい値に達したときにパルスを出し、トータルは別のシグナルを時間で積み上げる、新しいトラックは次のトラックが始まったときにパルスを出す
 signal-kind-band = バンド
 signal-kind-level = レベル
 signal-kind-onset = オンセット
 signal-kind-trigger = トリガー
 signal-kind-total = トータル
+signal-kind-track = 新しいトラック
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

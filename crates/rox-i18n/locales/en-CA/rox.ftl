@@ -53,12 +53,13 @@ query-source-selection = Selection
 ## Signals and routes
 
 signal-source = Source
-    .description = What the signal follows: Band tracks one frequency range, Level the whole mix, Onset pulses on each hit in the range, Beat pulses on each beat in the range even when the music is dense and loud, Trigger fires a pulse when the range reaches its threshold, Total adds up another signal over time
+    .description = What the signal follows: Band tracks one frequency range, Level the whole mix, Onset pulses on each hit in the range, Beat pulses on each beat in the range even when the music is dense and loud, Trigger fires a pulse when the range reaches its threshold, Total adds up another signal over time, New Track pulses when a new track starts
 signal-kind-band = Band
 signal-kind-level = Level
 signal-kind-onset = Onset
 signal-kind-trigger = Trigger
 signal-kind-total = Total
+signal-kind-track = New Track
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

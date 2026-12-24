@@ -46,12 +46,13 @@ query-source-selection = Selección
 
 ## Signals and routes
 signal-source = Origen
-    .description = Qué sigue la señal: Banda rastrea un rango de frecuencias, Nivel toda la mezcla, Ataque pulsa en cada golpe del rango, Beat pulsa en cada tiempo del rango aunque la música sea densa y fuerte, Disparo lanza un pulso cuando el rango alcanza su umbral, Total suma otra señal a lo largo del tiempo
+    .description = Qué sigue la señal: Banda rastrea un rango de frecuencias, Nivel toda la mezcla, Ataque pulsa en cada golpe del rango, Beat pulsa en cada tiempo del rango aunque la música sea densa y fuerte, Disparo lanza un pulso cuando el rango alcanza su umbral, Total suma otra señal a lo largo del tiempo, Pista nueva pulsa cuando empieza otra pista
 signal-kind-band = Banda
 signal-kind-level = Nivel
 signal-kind-onset = Ataque
 signal-kind-trigger = Disparo
 signal-kind-total = Total
+signal-kind-track = Pista nueva
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

@@ -264,7 +264,7 @@
           }
         },
         "smooth": {
-          "description": "Smoothing, 0 snaps to the music and 1 drifts. On onset, beat and trigger, the pulse decay.",
+          "description": "Smoothing, 0 snaps to the music and 1 drifts. On onset, beat, trigger and track, the pulse decay.",
           "type": "number",
           "format": "float",
           "default": 0.30000001192092896
@@ -412,6 +412,19 @@
             "kind",
             "of",
             "rate"
+          ]
+        },
+        {
+          "description": "A pulse when a new track starts. One that repeats is the same track and doesn't fire it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "track"
+            }
+          },
+          "required": [
+            "kind"
           ]
         }
       ]

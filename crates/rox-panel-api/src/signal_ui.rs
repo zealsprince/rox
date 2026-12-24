@@ -245,7 +245,7 @@ pub fn open_bands<P: SignalHost>(host: &P) -> Vec<BandMark> {
                 | Source::Onset { lo, hi }
                 | Source::Beat { lo, hi }
                 | Source::Trigger { lo, hi } => (lo, hi),
-                Source::Level | Source::Aggregate { .. } => return None,
+                Source::Level | Source::Aggregate { .. } | Source::Track => return None,
             };
             let scrubs = ui.signal_scrubs.get(&signal.id);
             Some(BandMark {
@@ -315,6 +315,7 @@ pub fn signal_label(signal: &Signal) -> String {
             rox_i18n::t!("signal-label-trigger", range = hz_range(lo, hi))
         }
         Source::Level => rox_i18n::t!("signal-kind-level"),
+        Source::Track => rox_i18n::t!("signal-kind-track"),
         Source::Aggregate { rate, .. } => rox_i18n::t!(
             "signal-label-total",
             rate = rox_i18n::format::format_float(rate as f64, 2)
@@ -331,6 +332,7 @@ enum SourceKind {
     Beat,
     Trigger,
     Aggregate,
+    Track,
 }
 
 fn source_choices() -> Vec<(SharedString, SourceKind)> {
@@ -341,6 +343,7 @@ fn source_choices() -> Vec<(SharedString, SourceKind)> {
         (rox_i18n::t!("signal-kind-beat"), SourceKind::Beat),
         (rox_i18n::t!("signal-kind-trigger"), SourceKind::Trigger),
         (rox_i18n::t!("signal-kind-total"), SourceKind::Aggregate),
+        (rox_i18n::t!("signal-kind-track"), SourceKind::Track),
     ]
 }
 
@@ -756,6 +759,7 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
         Source::Trigger { lo, hi } => (SourceKind::Trigger, lo, hi),
         Source::Level => (SourceKind::Level, 30.0, 120.0),
         Source::Aggregate { .. } => (SourceKind::Aggregate, 30.0, 120.0),
+        Source::Track => (SourceKind::Track, 30.0, 120.0),
     };
     let smooth = signal.smooth.clamp(0.0, 1.0);
     let threshold = signal.threshold();
@@ -763,7 +767,11 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
     let spectral = kind != SourceKind::Aggregate;
     let pulse = matches!(
         kind,
-        SourceKind::Onset | SourceKind::Beat | SourceKind::Trigger
+        SourceKind::Onset | SourceKind::Beat | SourceKind::Trigger | SourceKind::Track
+    );
+    let banded = !matches!(
+        kind,
+        SourceKind::Level | SourceKind::Aggregate | SourceKind::Track
     );
     div()
         .flex()
@@ -792,7 +800,9 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                                 | Source::Onset { lo, hi }
                                 | Source::Beat { lo, hi }
                                 | Source::Trigger { lo, hi } => (lo, hi),
-                                Source::Level | Source::Aggregate { .. } => (30.0, 120.0),
+                                Source::Level | Source::Aggregate { .. } | Source::Track => {
+                                    (30.0, 120.0)
+                                }
                             };
                             let (of, rate) = match signal.source {
                                 Source::Aggregate { of, rate } => (of, rate),
@@ -805,6 +815,7 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                                 SourceKind::Trigger => Source::Trigger { lo, hi },
                                 SourceKind::Level => Source::Level,
                                 SourceKind::Aggregate => Source::Aggregate { of, rate },
+                                SourceKind::Track => Source::Track,
                             };
                             if kind == SourceKind::Trigger && signal.threshold <= 0.0 {
                                 signal.threshold = TRIGGER_SEED;
@@ -822,7 +833,7 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
             .gap_y(px(1.)),
         ))
         .when(!spectral, |d| aggregate_rows(d, host, id, cx))
-        .when(spectral && kind != SourceKind::Level, |d| {
+        .when(banded, |d| {
             d.child(panel::setting_row_wrap(
                 rox_i18n::t!("signal-low-bound"),
                 None,
@@ -915,7 +926,10 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                     cx,
                 ),
             ))
-            .child(panel::setting_row_wrap(
+        })
+        // A track either starts or it doesn't, so there's no level to hold it to.
+        .when(spectral && kind != SourceKind::Track, |d| {
+            d.child(panel::setting_row_wrap(
                 rox_i18n::t!("signal-threshold"),
                 Some(match kind {
                     SourceKind::Trigger => rox_i18n::t!("signal-threshold-trigger"),

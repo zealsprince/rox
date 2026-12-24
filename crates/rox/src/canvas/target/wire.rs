@@ -353,6 +353,7 @@ fn wire_kind(source: &SignalSource) -> &'static str {
         SignalSource::Beat { .. } => "beat",
         SignalSource::Trigger { .. } => "trigger",
         SignalSource::Aggregate { .. } => "aggregate",
+        SignalSource::Track => "track",
     }
 }
 

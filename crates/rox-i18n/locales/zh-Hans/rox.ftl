@@ -47,12 +47,13 @@ query-source-selection = 选中
 
 ## Signals and routes
 signal-source = 来源
-    .description = 信号跟随什么：频段跟一段频率范围，电平跟整个混音，起音在这段范围内每次击打时脉冲一下，节拍在音乐密集响亮时也会在这段范围内的每一拍脉冲一下，触发在范围达到阈值时发出脉冲，累加把另一个信号随时间加起来
+    .description = 信号跟随什么：频段跟一段频率范围，电平跟整个混音，起音在这段范围内每次击打时脉冲一下，节拍在音乐密集响亮时也会在这段范围内的每一拍脉冲一下，触发在范围达到阈值时发出脉冲，累加把另一个信号随时间加起来，新曲目在新曲目开始时脉冲一下
 signal-kind-band = 频段
 signal-kind-level = 电平
 signal-kind-onset = 起音
 signal-kind-trigger = 触发
 signal-kind-total = 累加
+signal-kind-track = 新曲目
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends

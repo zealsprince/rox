@@ -363,7 +363,7 @@ Each entry under `signals` is one signal the renderer follows:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `band`, `level`, `onset`, `beat`, `trigger` or `aggregate`, the kinds on the [pool line](#the-pool). A kind this rox doesn't know is skipped, so a renderer written for a later rox still loads. Required. |
+| `kind` | `band`, `level`, `onset`, `beat`, `trigger`, `aggregate` or `track`, the kinds on the [pool line](#the-pool). A kind this rox doesn't know is skipped, so a renderer written for a later rox still loads. Required. |
 | `low`, `high` | The band in Hz, for `band`, `onset`, `beat` and `trigger`, required for those and refused on the others. From 20 to 20,000, `low` below `high`. |
 | `name` | What the signal is called if it's added. At most 32 characters, with no control character and no bidi mark, embedding, override or isolate. Optional. |
 | `response` | The Signals window's Response, a whole number from 0 to 100, for the added signal. Optional: 30, the pool's own default. |
@@ -1488,11 +1488,11 @@ only while a limit holds, and a line of its own says when it moves or, with `nul
 
 `pool` describes the signal pool by id, in pool order. A name is the user's, trimmed
 and cut at 64 characters, or one worded in English from the signal's source: `band
-30-120 Hz`, `onset 30-120 Hz`, `beat 30-120 Hz`, `trigger 30-120 Hz`, `level`, or
-`total of <id>` (`wire_name`, `target.rs`). Read what a signal is from `kind`, since
+30-120 Hz`, `onset 30-120 Hz`, `beat 30-120 Hz`, `trigger 30-120 Hz`, `level`,
+`track`, or `total of <id>` (`wire_name`, `target.rs`). Read what a signal is from `kind`, since
 a renamed one says nothing about it in its name: `band`, `level`, `onset`, `beat`,
-`trigger` or `aggregate`, a running total of another signal that wraps at 1
-(`wire_signal`, `target.rs`). A `band`, `onset`, `beat` or `trigger` also has `low`
+`trigger`, `aggregate`, a running total of another signal that wraps at 1, or `track`, a
+pulse when a new track starts (`wire_signal`, `target.rs`). A `band`, `onset`, `beat` or `trigger` also has `low`
 and `high`, the frequency range it listens to in whole hertz, kept between 20 and 20,000
 (`Source::band`, `rox-viz/src/signal.rs`). Past the name an entry holds only those
 fixed words and numbers, and nothing about how rox shapes the value. The line comes once
@@ -1837,11 +1837,17 @@ Every kind but a total reads one FFT, the hub's (`Hub::advance` and
   wrapped, so add 1. A smaller fall is a drain to 0, from Reset on Track at a new song or
   from Flush, at 8 a second until it's under 0.002 (`FLUSH_DRAIN`, `FLUSH_DONE`), so it
   takes a moment and doesn't snap.
+- `track`, New Track in the Signals window, listens to the player and not to the audio. It
+  goes to 1 when a different entry of the queue is heard, the first one included, and
+  decays as an onset does. A track that repeats or goes on after a pause is the same entry
+  and doesn't fire it. One that's stopped and played again is a new one. At Response 100 it
+  takes about two seconds to fall to 0.05, which suits a scene that changes over from one
+  track to the next.
 
 The gate is a smoothstep. With the threshold `t`, `x = (value - t) / (1 - t)` held
 between 0 and 1, and the output is `x * x * (3 - 2 * x)`. A threshold of 0 passes the
-value as it is. The gate applies to every kind but the trigger and the beat, a total
-included.
+value as it is. The gate applies to every kind but the trigger, the beat and the track, a
+total included.
 
 Once no fresh audio has reached the visualizers for 0.15 s (`SILENT_AFTER`), as when
 playback pauses or stops, a band and the level fall to 0 at their falling rate, an onset's average falls at 2 a second and it re-arms, a
@@ -2691,7 +2697,7 @@ that paint, from audio the player hands the visualizers every 16 ms (`PUMP_INTER
 that steps faster than lines arrive steps more than once on the same values. One that
 steps slower gets several lines between steps.
 
-An onset, a beat or a trigger is a pulse: it jumps on a hit and falls back at the rate
+An onset, a beat, a trigger or a track is a pulse: it jumps on a hit and falls back at the rate
 its Response sets. Keep the highest value of each since the last step, and start again from
 0 after the step, or a pulse that came and went between two steps is lost. A band, the
 level and a total can take the newest value. The `kind` on the pool line says which is

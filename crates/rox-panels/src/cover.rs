@@ -302,13 +302,57 @@ impl Slide {
 
 type LoadedArt = Option<(Arc<Image>, f32, Option<Arc<RenderImage>>)>;
 
+/// Why a track without a cover gets no search. A pick is saved into the album's files, so there
+/// has to be one that takes it.
+#[derive(Clone, Debug, PartialEq)]
+enum Blocked {
+    Remote,
+    /// A local file the library doesn't list.
+    Unlisted,
+    Missing,
+    /// The file's extension, as the tooltip shows it.
+    Format(String),
+    Offline,
+}
+
+impl Blocked {
+    fn reason(&self) -> SharedString {
+        match self {
+            Blocked::Remote => rox_i18n::t!("cover-search-blocked-remote"),
+            Blocked::Unlisted => rox_i18n::t!("cover-search-blocked-unlisted"),
+            Blocked::Missing => rox_i18n::t!("cover-search-blocked-missing"),
+            Blocked::Format(format) => {
+                rox_i18n::t!("cover-search-blocked-format", format = format.clone())
+            }
+            Blocked::Offline => rox_i18n::t!(
+                "cover-search-blocked-offline",
+                page = rox_i18n::t!("settings-page-providers").to_string()
+            ),
+        }
+    }
+}
+
+/// Whether a cover could be saved for the album. Reads the files.
+fn takes_cover(album: &Album) -> Result<(), Blocked> {
+    if album.takes_cover() {
+        return Ok(());
+    }
+
+    let there = album.tracks.iter().find(|track| track.path.exists());
+    let Some(track) = there else {
+        return Err(Blocked::Missing);
+    };
+    let format = track.path.extension().unwrap_or_default();
+    Err(Blocked::Format(format.to_string_lossy().to_uppercase()))
+}
+
 /// What the panel can do about an album without a cover.
 struct Offer {
     album: Album,
     /// Whether this one searches by itself.
     auto: bool,
-    /// Whether any of the album's files takes a cover. False until they've been read.
-    takes: bool,
+    /// Whether any of the album's files takes a cover. None until they've been read.
+    takes: Option<Result<(), Blocked>>,
     found: Option<Found>,
     writing: bool,
     /// Dropped with the offer, so an album that leaves the panel is no longer searched for.
@@ -327,7 +371,7 @@ impl Offer {
         Offer {
             album,
             auto,
-            takes: false,
+            takes: None,
             found: None,
             writing: false,
             _search: None,
@@ -397,6 +441,8 @@ pub struct CoverArtPanel {
     offer: Option<Offer>,
     /// The track `offer` was last checked against. None asks for another check.
     offered: Option<TrackKey>,
+    /// Whether the track showing no cover comes from a server or a plugin.
+    remote: bool,
     generation: u64,
     from: Slide,
     to: Slide,
@@ -471,6 +517,7 @@ impl CoverArtPanel {
             resolved: ResolvedTrack::default(),
             offer: None,
             offered: None,
+            remote: false,
             generation: 0,
             from: Slide::Blank,
             to: Slide::Blank,
@@ -651,17 +698,18 @@ impl CoverArtPanel {
                 .background_executor()
                 .spawn({
                     let album = album.clone();
-                    async move { album.takes_cover() }
+                    async move { takes_cover(&album) }
                 })
                 .await;
+            let refused = takes.is_err();
             this.update(cx, |this, cx| {
                 if let Some(offer) = &mut this.offer {
-                    offer.takes = takes;
+                    offer.takes = Some(takes);
                     cx.notify();
                 }
             })
             .ok();
-            if !takes || !auto {
+            if refused || !auto {
                 return;
             }
 
@@ -697,8 +745,30 @@ impl CoverArtPanel {
 
     fn can_search(&self) -> bool {
         matches!(self.to, Slide::Disc | Slide::Suggested(..))
-            && self.offer.as_ref().is_some_and(|offer| offer.takes)
+            && self
+                .offer
+                .as_ref()
+                .is_some_and(|offer| offer.takes == Some(Ok(())))
             && providers::art_online()
+    }
+
+    /// What stops a search on a track showing no cover. None while its files are being read.
+    fn search_blocked(&self) -> Option<Blocked> {
+        if !matches!(self.to, Slide::Disc) {
+            return None;
+        }
+        if self.remote {
+            return Some(Blocked::Remote);
+        }
+
+        self.offered.as_ref()?;
+        match &self.offer {
+            None => Some(Blocked::Unlisted),
+            Some(offer) => match offer.takes.as_ref()? {
+                Err(blocked) => Some(blocked.clone()),
+                Ok(()) => (!providers::art_online()).then_some(Blocked::Offline),
+            },
+        }
     }
 
     fn search_online(&mut self, cx: &mut Context<Self>) {
@@ -1540,6 +1610,7 @@ impl CoverArtPanel {
                     Some((cached, art)) if *cached == path => Some(art.is_none()),
                     _ => None,
                 };
+                self.remote = bare == Some(true) && !key.is_local();
                 match bare {
                     Some(true) if key.is_local() => self.check_offer(&key, cx),
 
@@ -1656,8 +1727,10 @@ impl CoverArtPanel {
         let fit = self.config.fit;
         // Absolute insets resolve against the container minus its border only, so the theme's
         // padding on the root would never apply to them.
-        let overlay = (self.to.inspectable() || self.can_search() || self.suggesting())
-            .then(|| self.face_overlay(cx));
+        let blocked = self.search_blocked();
+        let overlay =
+            (self.to.inspectable() || self.can_search() || self.suggesting() || blocked.is_some())
+                .then(|| self.face_overlay(blocked, cx));
         let inner = div().size_full().relative();
         let inner = if u >= 1.0 {
             inner.child(layer(&self.to, angle, 1.0, align, rounding, fit, overlay))
@@ -1698,7 +1771,7 @@ impl CoverArtPanel {
 
     /// Covers the art's box: it measures that box for the next frame, and holds the buttons in
     /// its bottom corners while the box has room for them.
-    fn face_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn face_overlay(&self, blocked: Option<Blocked>, cx: &mut Context<Self>) -> AnyElement {
         let room = |art: Size<Pixels>| (inspect_fits(art), art.width >= px(CONFIRM_LABEL_MIN));
         let drawn = self.art_size.get().map_or((false, false), room);
         let (roomy, wide) = drawn;
@@ -1740,6 +1813,16 @@ impl CoverArtPanel {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.search_online(cx)))
         });
 
+        let blocked = blocked.filter(|_| roomy).map(|blocked| {
+            corner_button("cover-search-blocked", icons::SEARCH)
+                .right(tokens::SPACE_SM)
+                .w(px(INSPECT_BUTTON))
+                .cursor_default()
+                .opacity(0.)
+                .group_hover(COVER_GROUP, |d| d.opacity(0.5))
+                .tooltip(move |window, cx| Tooltip::new(blocked.reason()).build(window, cx))
+        });
+
         let hold = self.to.disc_base().is_some().then(|| self.disc_hold(cx));
         let confirm = (roomy && self.suggesting()).then(|| self.confirm_button(wide, cx));
         div()
@@ -1749,6 +1832,7 @@ impl CoverArtPanel {
             .children(hold)
             .children(inspect)
             .children(search)
+            .children(blocked)
             .children(confirm)
             .into_any_element()
     }
@@ -1969,6 +2053,22 @@ mod tests {
             image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())),
             ratio: 1.0,
         }
+    }
+
+    #[test]
+    fn a_file_that_takes_no_cover_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let on = |name: &str| Album {
+            tracks: vec![TrackKey::from(tmp.path().join(name))],
+            ..album("Moon Safari")
+        };
+
+        std::fs::write(tmp.path().join("a.wav"), b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+        assert_eq!(
+            takes_cover(&on("a.wav")),
+            Err(Blocked::Format("WAV".to_string()))
+        );
+        assert_eq!(takes_cover(&on("gone.flac")), Err(Blocked::Missing));
     }
 
     #[test]

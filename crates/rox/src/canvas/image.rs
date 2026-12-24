@@ -616,7 +616,10 @@ fn layer_element(
     cx: &mut Context<CanvasPanel>,
 ) {
     let Content::Image {
-        fit: how, slice, ..
+        fit: how,
+        slice,
+        pixelated,
+        ..
     } = &item.content
     else {
         return;
@@ -705,10 +708,23 @@ fn layer_element(
             }
 
             drawn.elements.push(match cut {
-                Some((_, slices, points)) => {
-                    nine(slices, points, texels, image, index, projected.opacity)
-                }
-                None => quad(projected.corners, image, index, source, projected.opacity),
+                Some((_, slices, points)) => nine(
+                    slices,
+                    points,
+                    texels,
+                    image,
+                    index,
+                    projected.opacity,
+                    *pixelated,
+                ),
+                None => quad(
+                    projected.corners,
+                    image,
+                    index,
+                    source,
+                    projected.opacity,
+                    *pixelated,
+                ),
             });
         }
 
@@ -730,6 +746,7 @@ fn quad(
     frame: usize,
     source: Bounds<f32>,
     opacity: f32,
+    pixelated: bool,
 ) -> AnyElement {
     let (origin, extent) = bbox(&corners);
     let local = corners.map(|[x, y]| [x - origin[0], y - origin[1]]);
@@ -740,7 +757,7 @@ fn quad(
             let corners =
                 local.map(|[x, y]| point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
             window
-                .paint_image_quad(
+                .paint_image_patch(
                     corners,
                     source,
                     image,
@@ -748,6 +765,8 @@ fn quad(
                     false,
                     [opacity; 4],
                     gpui::transparent_black(),
+                    [false; 4],
+                    pixelated,
                 )
                 .ok();
         },
@@ -767,6 +786,7 @@ fn nine(
     image: Arc<RenderImage>,
     frame: usize,
     opacity: f32,
+    pixelated: bool,
 ) -> AnyElement {
     let (origin, extent) = bbox(&[points[0], points[3], points[15], points[12]]);
     let local = points.map(|[x, y]| [x - origin[0], y - origin[1]]);
@@ -798,6 +818,7 @@ fn nine(
                         [opacity; 4],
                         gpui::transparent_black(),
                         patch.inner,
+                        pixelated,
                     )
                     .ok();
             }

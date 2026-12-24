@@ -85,6 +85,7 @@ pub(crate) fn made(what: &NewItem, name: String, canvas: &CanvasState) -> Canvas
                 asset: asset.clone(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             },
             Some([400., 300.]),
         ),

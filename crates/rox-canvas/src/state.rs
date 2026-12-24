@@ -565,6 +565,10 @@ pub enum Content {
         fit: ImageFit,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slice: Option<[u32; 4]>,
+        /// Hard pixel edges at any size, for every picture the item shows, its cases and looks
+        /// included.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pixelated: bool,
     },
     Text {
         text: String,
@@ -949,6 +953,7 @@ mod tests {
                             asset: "a1b2".into(),
                             fit: ImageFit::Cover,
                             slice: None,
+                            pixelated: false,
                         },
                         ..CanvasItem::default()
                     }],
@@ -1067,8 +1072,34 @@ mod tests {
                 asset: "x".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             }
         );
+    }
+
+    #[test]
+    fn a_pixelated_image_saves_the_switch_and_a_smooth_one_writes_nothing() {
+        let smooth = r#"{"kind":"image","asset":"x","fit":"cover","slice":[1,2,3,4]}"#;
+        let content: Content = serde_json::from_str(smooth).unwrap();
+        assert!(matches!(
+            content,
+            Content::Image {
+                pixelated: false,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&content).unwrap(), smooth);
+
+        let hard = r#"{"kind":"image","asset":"x","fit":"contain","pixelated":true}"#;
+        let content: Content = serde_json::from_str(hard).unwrap();
+        assert!(matches!(
+            content,
+            Content::Image {
+                pixelated: true,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&content).unwrap(), hard);
     }
 
     #[test]
@@ -1368,6 +1399,7 @@ mod tests {
                 asset: "play".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             },
             cases: vec![
                 Case {
@@ -1445,6 +1477,7 @@ mod tests {
                 asset: "play".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             },
             hover: Some(Look {
                 asset: "lit".into(),
@@ -1653,6 +1686,7 @@ mod tests {
             asset: "a".into(),
             fit: ImageFit::Stretch,
             slice: None,
+            pixelated: false,
         };
 
         assert_eq!(image.asset(), Some("a"));
@@ -1661,6 +1695,7 @@ mod tests {
                 asset: String::new(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             }
             .asset(),
             None

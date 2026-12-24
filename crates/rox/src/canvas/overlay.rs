@@ -1883,9 +1883,14 @@ fn content_rows(
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
     match &item.content {
-        Content::Image { asset, fit, slice } => {
+        Content::Image {
+            asset,
+            fit,
+            slice,
+            pixelated,
+        } => {
             let drawn = panel.drawn_asset(item).unwrap_or(asset);
-            image_rows(panel, &item.id, asset, drawn, *fit, *slice, cx)
+            image_rows(panel, &item.id, asset, drawn, *fit, *slice, *pixelated, cx)
         }
         Content::Shader { .. } => shader_rows(panel, item, window, cx),
         Content::Text {

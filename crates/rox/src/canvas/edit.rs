@@ -1471,6 +1471,7 @@ mod tests {
                 asset: "a".into(),
                 fit: Default::default(),
                 slice: None,
+                pixelated: false,
             },
             ..CanvasItem::default()
         }

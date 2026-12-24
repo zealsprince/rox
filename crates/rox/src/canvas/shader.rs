@@ -648,6 +648,7 @@ mod tests {
             asset: String::new(),
             fit: rox_canvas::ImageFit::Contain,
             slice: None,
+            pixelated: false,
         };
         assert!(!sits_flat(&image, Some(true)));
     }

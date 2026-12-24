@@ -366,11 +366,13 @@ fn write_tags(
         .map_err(|e| format!("open for write: {e}"))?;
     match kind {
         FileType::Mpeg => {
+            // A tag this can't walk goes through lofty alone, without the frame check. The fold
+            // below can leave audio bytes in the padding, which reads as such a tag.
+            let before = id3_frames(tmp).ok().flatten();
+
             // Padding past the tag's declared size makes lofty's write probe miss the audio.
             fold_tag_gap(&mut file)?;
 
-            // A tag this can't walk goes through lofty alone, without the frame check.
-            let before = id3_frames(tmp).ok().flatten();
             let owned_pictures = !pictures.is_empty() || rescue.is_some();
 
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
@@ -930,6 +932,7 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
                 format!("unrecognized format: {}", path.display()),
             )
         })?;
+    let kind = crate::tag_source::settled(path, kind);
     match kind {
         FileType::Mpeg | FileType::Flac | FileType::Opus => Ok(kind),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and

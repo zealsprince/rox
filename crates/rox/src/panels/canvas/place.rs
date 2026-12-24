@@ -39,7 +39,7 @@ pub(super) fn place(
             .filter(|(id, _)| *id == item.id)
             .map(|(_, case)| case);
         let applied = states::resolve(item, draw.cases, preview);
-        let length = states::ease_length(item, draw.still);
+        let length = states::ease_length(item, draw.turn);
         let faded = draw.fades.step(&item.id, &applied, length, draw.now);
 
         let own = item;
@@ -132,14 +132,14 @@ pub(super) fn place(
 
             (Body::Group(children), Content::Group { items }) => {
                 let parent = &canvas::stack::placed_in(
-                    item, items, parent, draw.cases, at.design, draw.still, draw.rooms, draw.now,
+                    item, items, parent, draw.cases, at.design, draw.turn, draw.rooms, draw.now,
                 );
                 let frame = child_frame(item, parent, &live);
                 let center = [frame.size[0] / 2., frame.size[1] / 2., 0.];
                 let depth = frame.transform.point(center)[2];
                 let laid = states::placed_children(items, draw.cases, draw.preview);
                 let frames = canvas::stack::frames(
-                    item, &frame, &laid, items, draw.cases, at.design, draw.still, draw.rooms,
+                    item, &frame, &laid, items, draw.cases, at.design, draw.turn, draw.rooms,
                     draw.now,
                 );
 
@@ -159,7 +159,7 @@ pub(super) fn place(
                     fades: &mut *draw.fades,
                     rooms: &mut *draw.rooms,
                     now: draw.now,
-                    still: draw.still,
+                    turn: draw.turn,
                     images: &mut *draw.images,
                     shaders: &mut *draw.shaders,
                     textures: &mut *draw.textures,

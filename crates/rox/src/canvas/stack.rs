@@ -4,13 +4,13 @@ use std::time::Instant;
 use rox_canvas::{CanvasItem, Content, Frame, Length, child_frames, stack};
 
 use crate::canvas::fades::Fades;
-use crate::canvas::states::{self, Applied, Cases};
+use crate::canvas::states::{self, Applied, Cases, Turn};
 
 fn room(
     child: &CanvasItem,
     cases: &Cases,
     design: bool,
-    still: bool,
+    turn: Turn,
     rooms: &mut Fades,
     now: Instant,
 ) -> f32 {
@@ -26,7 +26,7 @@ fn room(
         ..Applied::default()
     };
     rooms
-        .step(&child.id, &room, states::ease_length(child, still), now)
+        .step(&child.id, &room, states::ease_length(child, turn), now)
         .opacity
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn frames(
     held: &[CanvasItem],
     cases: &Cases,
     design: bool,
-    still: bool,
+    turn: Turn,
     rooms: &mut Fades,
     now: Instant,
 ) -> Vec<Frame> {
@@ -46,7 +46,7 @@ pub(crate) fn frames(
         return vec![*frame; children.len()];
     }
 
-    let mut presence = |child: &CanvasItem| room(child, cases, design, still, rooms, now);
+    let mut presence = |child: &CanvasItem| room(child, cases, design, turn, rooms, now);
     let children = hugging(group, frame, children, held, &mut presence);
 
     child_frames(group, frame, &children, presence)
@@ -59,7 +59,7 @@ pub(crate) fn placed_in(
     parent: &Frame,
     cases: &Cases,
     design: bool,
-    still: bool,
+    turn: Turn,
     rooms: &mut Fades,
     now: Instant,
 ) -> Frame {
@@ -67,7 +67,7 @@ pub(crate) fn placed_in(
         return *parent;
     };
 
-    let mut presence = |child: &CanvasItem| room(child, cases, design, still, rooms, now);
+    let mut presence = |child: &CanvasItem| room(child, cases, design, turn, rooms, now);
     stack::hug_frame(stack, &item.place, held, parent, &mut presence)
 }
 

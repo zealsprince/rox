@@ -1327,6 +1327,8 @@ impl CanvasPanel {
             Cases::new()
         };
 
+        let turn = states::Turn::between(&was, &self.cases, still || design);
+
         if self.cases != was && states::moves_any(&self.config.canvas) {
             self.settle.set(2);
         }
@@ -1366,7 +1368,7 @@ impl CanvasPanel {
             fades: &mut self.fades,
             rooms: &mut self.rooms,
             now: Instant::now(),
-            still: still || design,
+            turn,
             images: &mut self.images,
             shaders: &mut self.shaders,
             textures: &mut self.textures,
@@ -1622,14 +1624,9 @@ impl CanvasPanel {
             return view;
         };
 
-        if item.state == states::SHAPE {
-            let named = case.split(':').next().unwrap_or(case);
-            let known = states::spec(states::SHAPE)
-                .and_then(|spec| spec.cases.iter().find(|known| known.id == named));
-            if let Some(known) = known {
-                view.cases.insert(states::SHAPE.into(), known.id);
-                view.across = Some(states::SHAPE);
-            }
+        if let Some(shape) = states::shape_of(item, case) {
+            view.cases.insert(states::SHAPE.into(), shape);
+            view.across = Some(states::SHAPE);
         }
         if self.selected.primary() == Some(id) {
             view.preview = Some((id.to_string(), case.to_string()));
@@ -1648,13 +1645,14 @@ impl CanvasPanel {
     pub(crate) fn previewing(&self, item: &CanvasItem, case: &str) -> bool {
         match self.inspector.preview() {
             Some((id, held)) if id == item.id => held == case,
-            Some((id, held)) if item.state == states::SHAPE => {
-                held == case
-                    && self
-                        .config
-                        .canvas
-                        .find(id)
-                        .is_some_and(|other| other.state == states::SHAPE)
+            Some((id, held)) if !held.contains(':') => {
+                let shape = self
+                    .config
+                    .canvas
+                    .find(id)
+                    .and_then(|other| states::shape_of(other, held));
+
+                shape.is_some() && states::shape_of(item, case) == shape
             }
             _ => false,
         }
@@ -1700,7 +1698,7 @@ struct Draw<'a> {
     fades: &'a mut Fades,
     rooms: &'a mut Fades,
     now: Instant,
-    still: bool,
+    turn: states::Turn,
     images: &'a mut Images,
     shaders: &'a mut Shaders,
     textures: &'a mut HashMap<String, Entity<TextureView>>,

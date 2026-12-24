@@ -168,6 +168,8 @@ impl SettingsWindow {
         let controls = div()
             .flex()
             .flex_row()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
             .child(Input::new(&self.workspace_name).small().w(px(150.)))
@@ -599,6 +601,8 @@ impl SettingsWindow {
         let controls = div()
             .flex()
             .flex_row()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
             .child(

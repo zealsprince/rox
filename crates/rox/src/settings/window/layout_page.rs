@@ -80,6 +80,8 @@ impl SettingsWindow {
         let save = div()
             .flex()
             .flex_row()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
             .child(Input::new(&self.layout_name).small().w(px(150.)))

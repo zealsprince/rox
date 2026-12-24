@@ -39,38 +39,6 @@ fn connect_phase_line(phase: &AuthPhase, service: &SharedString) -> SharedString
     }
 }
 
-/// Laid out as a setting row, with a status that wraps beside the buttons: some run past a line.
-fn account_row(status: SharedString, intro: SharedString, actions: Vec<AnyElement>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(tokens::SPACE_MD)
-                .child(div().flex_1().min_w_0().child(status.clone()))
-                .child(
-                    div()
-                        .id(ElementId::Name(status))
-                        .flex()
-                        .flex_row()
-                        .flex_none()
-                        .items_center()
-                        .gap(tokens::SPACE_SM)
-                        .children(actions),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(intro),
-        )
-}
-
 impl SettingsWindow {
     fn set_discord_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         Settings::update(move |s| s.accounts.discord.enabled = on);
@@ -367,7 +335,16 @@ impl SettingsWindow {
             .flex_col()
             .gap(tokens::SPACE_MD)
             .children(fields)
-            .child(account_row(status, intro, actions));
+            .child(panel::setting_row(
+                status,
+                Some(intro),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .children(actions),
+            ));
         let mut terms: Vec<&str> = vec![name.as_ref(), "account", "connect", "login", "scrobble"];
         terms.extend_from_slice(keywords);
         Section::new(q, icon, name.clone(), trailing, |rows| {

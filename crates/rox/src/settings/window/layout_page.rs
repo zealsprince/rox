@@ -51,10 +51,16 @@ impl SettingsWindow {
         };
     }
 
-    pub(crate) fn layout_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
+    pub(crate) fn layout_page(
+        &self,
+        q: &Query,
+        page_w: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> PageBody {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
-            .section(self.presets_section(q, live, cx))
+            .section(self.presets_section(q, live, page_w, window, cx))
             .section(Section::new(
                 q,
                 icons::LAYOUT_DASHBOARD,
@@ -74,7 +80,15 @@ impl SettingsWindow {
             .section(self.global_presets_section(q, cx))
     }
 
-    fn presets_section(&self, q: &Query, live: bool, cx: &mut Context<Self>) -> Section {
+    fn presets_section(
+        &self,
+        q: &Query,
+        live: bool,
+        page_w: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Section {
+        let fit = RowFit::new(page_w, window);
         let presets = &self.layout_lists.layouts;
 
         let save = div()
@@ -84,7 +98,11 @@ impl SettingsWindow {
             .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
-            .child(Input::new(&self.layout_name).small().w(px(150.)))
+            .child(name_field(
+                &self.layout_name,
+                rox_i18n::t!("settings-workspace-layout-name-placeholder"),
+                window,
+            ))
             .child(small_button(
                 rox_i18n::t!("workspace-save-current"),
                 icons::FOLDER_PLUS,
@@ -120,13 +138,12 @@ impl SettingsWindow {
                                     .child(rox_i18n::t!("settings-workspace-layouts-empty")),
                             );
                         } else {
-                            list = list.child(
-                                div().flex().flex_col().children(
-                                    presets
-                                        .iter()
-                                        .map(|preset| self.preset_row(preset, live, cx)),
-                                ),
-                            );
+                            list =
+                                list.child(div().flex().flex_col().children(
+                                    presets.iter().map(|preset| {
+                                        self.preset_row(preset, live, fit, window, cx)
+                                    }),
+                                ));
                         }
                         list.into_any_element()
                     },
@@ -274,11 +291,19 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn preset_row(&self, preset: &Preset, live: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn preset_row(
+        &self,
+        preset: &Preset,
+        live: bool,
+        fit: RowFit,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let is_primary = self.primary_layout.as_deref() == Some(preset.name.as_str());
         let is_mini = self.mini_layout.as_deref() == Some(preset.name.as_str());
         let name = preset.name.clone();
-        let actions = row_actions()
+        let roles = row_actions()
+            .gap(tokens::SPACE_XS)
             .child(role_chip(
                 rox_i18n::t_static("settings-workspace-role-primary"),
                 is_primary,
@@ -302,7 +327,9 @@ impl SettingsWindow {
                     let name = name.clone();
                     cx.listener(move |this, _, _, cx| this.toggle_window_size(&name, cx))
                 },
-            ))
+            ));
+
+        let actions = row_actions()
             .child(small_button(
                 rox_i18n::t!("workspace-dialog-apply"),
                 icons::CHECK,
@@ -312,15 +339,10 @@ impl SettingsWindow {
                     cx.listener(move |this, _, _, cx| this.apply_preset(&name, cx))
                 },
             ))
-            .child(small_button(
-                rox_i18n::t!("workspace-dialog-export"),
-                icons::UPLOAD,
-                false,
-                {
-                    let name = name.clone();
-                    cx.listener(move |this, _, _, cx| this.export_preset(&name, cx))
-                },
-            ))
+            .child(fit.export(format!("preset-export:{name}"), {
+                let name = name.clone();
+                cx.listener(move |this, _, _, cx| this.export_preset(&name, cx))
+            }))
             .child(
                 button_pair()
                     .child(small_button(
@@ -344,8 +366,17 @@ impl SettingsWindow {
                     })),
             );
 
+        let text = text_width(name.clone(), BODY_TEXT, settings::app_font(), window);
+        let floor = fit.name_floor(text, window.rem_size());
+
         table_row(ElementId::Name(format!("preset-row:{name}").into()))
-            .child(row_name().truncate().child(SharedString::from(name)))
+            .child(
+                row_name()
+                    .min_w(floor)
+                    .truncate()
+                    .child(SharedString::from(name)),
+            )
+            .child(roles)
             .child(actions)
             .into_any_element()
     }

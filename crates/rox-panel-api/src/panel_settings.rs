@@ -37,7 +37,7 @@ use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::nav_width;
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, SECTION_GAP, Section, Seg, SidesScrub, grid_columns,
-    kbd_line, section, sidebar, small_button,
+    kbd_line, page_width, section, sidebar, small_button,
 };
 use rox_viz::signal::Route;
 
@@ -3644,8 +3644,6 @@ impl PanelSettingsWindow {
 
 impl Render for PanelSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let columns = grid_columns(window);
-
         if self.panel.alive()
             && let Some((page, section)) = cx
                 .default_global::<RequestedPage>()
@@ -3709,6 +3707,11 @@ impl Render for PanelSettingsWindow {
                                 .map(|(i, &(label, icon))| (i + 3, panel::page_label(label), icon)),
                         );
 
+                        let labels: Vec<_> =
+                            entries.iter().map(|(_, label, _)| label.clone()).collect();
+                        let nav_w = nav_width(&labels, settings::app_font(), window);
+                        let columns = grid_columns(page_width(nav_w, window));
+
                         let results: Option<Vec<PageBody>> = q.active().then(|| {
                             entries
                                 .iter()
@@ -3748,9 +3751,7 @@ impl Render for PanelSettingsWindow {
                             ),
                         );
 
-                        let labels: Vec<_> =
-                            entries.iter().map(|(_, label, _)| label.clone()).collect();
-                        let nav = nav.w(nav_width(&labels, settings::app_font(), window));
+                        let nav = nav.w(nav_w);
 
                         let body = match results {
                             Some(results) => Self::search_results(&text, &entries, results, cx),

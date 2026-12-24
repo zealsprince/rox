@@ -63,8 +63,13 @@ pub const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     height: px(400.),
 };
 
-pub fn grid_columns(window: &Window) -> usize {
-    let page_w = window.viewport_size().width - SIDEBAR_W - tokens::SPACE_MD * 2.;
+/// The room a page's rows have beside a sidebar drawn `sidebar_w` wide.
+pub fn page_width(sidebar_w: Pixels, window: &Window) -> Pixels {
+    window.viewport_size().width - sidebar_w - tokens::SPACE_MD * 2.
+}
+
+/// How many color cells fit side by side on a page `page_w` wide.
+pub fn grid_columns(page_w: Pixels) -> usize {
     usize::clamp((page_w / COLOR_CELL_MIN_W) as usize, 2, 4)
 }
 
@@ -2117,8 +2122,18 @@ pub fn role_grid(columns: usize, mut cell: impl FnMut(usize) -> AnyElement) -> D
 #[cfg(test)]
 mod tests {
     use super::{
-        OVER, Query, ceiling, fmt_duration_secs, parse_duration_secs, role_label, span, span_secs,
+        COLOR_CELL_MIN_W, OVER, Query, ceiling, fmt_duration_secs, grid_columns,
+        parse_duration_secs, role_label, span, span_secs,
     };
+
+    #[test]
+    fn a_color_grid_adds_a_column_only_when_the_page_has_room_for_it() {
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 2.9), 2);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 3.), 3);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 3.9), 3);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 1.), 2);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 9.), 4);
+    }
 
     #[test]
     fn a_role_label_comes_from_the_locale() {

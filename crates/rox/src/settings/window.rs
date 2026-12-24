@@ -52,9 +52,10 @@ use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::signal_ui::{self, routes::RouteEditState};
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, Rows, SECTION_GAP, Section, Seg, SidesScrub,
-    dialog_button, dialog_card, grid_columns, icon_button, kbd, kbd_line, sidebar, small_button,
+    dialog_button, dialog_card, grid_columns, icon_button, kbd, kbd_line, page_width, sidebar,
+    small_button,
 };
-use rox_panel_kit::{ScrubState, nav_width};
+use rox_panel_kit::{ScrubState, nav_width, text_width};
 use rox_playback::continuation;
 use rox_playback::engine;
 use rox_playback::output;
@@ -1391,12 +1392,12 @@ impl SettingsWindow {
         &mut self,
         page: Page,
         q: &Query,
-        columns: usize,
+        page_w: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
         match page {
-            Page::Appearance => self.appearance_page(q, columns, cx),
+            Page::Appearance => self.appearance_page(q, grid_columns(page_w), cx),
             Page::Audio => self.audio_page(q, cx),
             Page::Application => self.application_page(q, cx),
             Page::Integrations => self.integrations_page(q, cx),
@@ -1411,8 +1412,8 @@ impl SettingsWindow {
             Page::Radio => self.radio_page(q, cx),
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
-            Page::Workspace => self.workspace_page(q, cx),
-            Page::Layout => self.layout_page(q, cx),
+            Page::Workspace => self.workspace_page(q, page_w, window, cx),
+            Page::Layout => self.layout_page(q, page_w, window, cx),
         }
     }
 
@@ -1545,7 +1546,94 @@ fn table_row(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 fn row_name() -> Div {
-    div().flex_1().min_w(rems(7.5))
+    div().flex_1().min_w(rems(NAME_FLOOR))
+}
+
+/// The least room a saved item's name keeps, in rems, before its actions drop below it.
+const NAME_FLOOR: f32 = 7.5;
+
+/// How a saved item's line fits the page.
+#[derive(Clone, Copy)]
+struct RowFit {
+    /// The four labelled buttons don't fit on one line, so Export shows its icon alone.
+    tight: bool,
+}
+
+impl RowFit {
+    fn new(page_w: Pixels, window: &Window) -> Self {
+        /// A small button's padding, icon and gap.
+        const BUTTON: Pixels = px(8. * 2. + 12. + 4.);
+
+        let labels = [
+            rox_i18n::t!("workspace-dialog-apply"),
+            rox_i18n::t!("workspace-dialog-export"),
+            rox_i18n::t!("workspace-dialog-overwrite"),
+        ];
+        let buttons = labels
+            .into_iter()
+            .map(|label| {
+                let text = text_width(label, SMALL_TEXT, settings::app_font(), window);
+                text.ceil() + BUTTON + tokens::SPACE_SM
+            })
+            .fold(tokens::SPACE_SM + TRASH_W, |sum, width| sum + width);
+
+        RowFit {
+            tight: buttons > page_w,
+        }
+    }
+
+    /// The name's own width, up to a cap past which it's cut with an ellipsis. A tight row caps it
+    /// lower, so the first group of actions stays beside it.
+    fn name_floor(self, name: Pixels, rem: Pixels) -> Pixels {
+        let cap = if self.tight { 5.5 } else { NAME_FLOOR };
+        name.ceil().min(rem * cap)
+    }
+
+    fn export(
+        self,
+        id: String,
+        on_click: impl Fn(&settings_ui::Press, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let label = rox_i18n::t!("workspace-dialog-export");
+        if !self.tight {
+            return small_button(label, icons::UPLOAD, false, on_click).into_any_element();
+        }
+
+        let id = SharedString::from(id);
+        div()
+            .id(id.clone())
+            .child(
+                icon_button(icons::UPLOAD, false, on_click)
+                    .keyed(SharedString::from(format!("{id}-button"))),
+            )
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            })
+            .into_any_element()
+    }
+}
+
+/// `text_sm` and `text_xs`, in rems.
+const BODY_TEXT: f32 = 0.875;
+const SMALL_TEXT: f32 = 0.75;
+
+/// An icon button: its icon and the padding around it.
+const TRASH_W: Pixels = px(22.);
+
+/// The field a new saved item is named in, wide enough for its placeholder on one line.
+fn name_field(
+    input: &Entity<InputState>,
+    placeholder: SharedString,
+    window: &Window,
+) -> impl IntoElement {
+    /// The input's padding and border, and the caret's room.
+    const CHROME: Pixels = px(8. * 2. + 2. + 6.);
+
+    let text = text_width(placeholder, BODY_TEXT, settings::app_font(), window);
+    Input::new(input)
+        .small()
+        .w((text + CHROME).ceil().max(px(150.)))
+        .max_w_full()
 }
 
 fn row_actions() -> Div {
@@ -1621,8 +1709,6 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::integrations::frames::frame_begins(window, cx);
 
-        let columns = grid_columns(window);
-
         let player = self.player;
         palette::note_focus(player, window.is_window_active(), cx);
 
@@ -1660,6 +1746,9 @@ impl Render for SettingsWindow {
             .iter()
             .map(|&(_, label, _)| rox_i18n::t!(label))
             .collect();
+        let nav_w = nav_width(&labels, settings::app_font(), window);
+        let page_w = page_width(nav_w, window);
+
         let results: Option<Vec<_>> = (q.active() && !scoped).then(|| {
             pages
                 .iter()
@@ -1668,7 +1757,7 @@ impl Render for SettingsWindow {
                         page,
                         label,
                         icon,
-                        self.build_page(page, &q, columns, window, cx),
+                        self.build_page(page, &q, page_w, window, cx),
                     )
                 })
                 .collect()
@@ -1681,7 +1770,7 @@ impl Render for SettingsWindow {
 
         panel::window_body(player, || {
             let sidebar = sidebar()
-                .w(nav_width(&labels, settings::app_font(), window))
+                .w(nav_w)
                 .child(
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -1745,7 +1834,7 @@ impl Render for SettingsWindow {
             let page = match results {
                 Some(results) => self.search_results(&text, results, cx),
                 None => {
-                    let body = self.build_page(self.page, &q, columns, window, cx);
+                    let body = self.build_page(self.page, &q, page_w, window, cx);
                     if q.active() && body.hits() == 0 {
                         Self::no_matches(&text)
                     } else {
@@ -1830,8 +1919,21 @@ impl ToggleRow for Rows<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PAGES, Page};
+    use super::{NAME_FLOOR, PAGES, Page, RowFit};
+    use gpui::px;
     use rox_design::assets::icons;
+
+    #[test]
+    fn a_row_name_keeps_its_own_width_up_to_a_cap() {
+        let rem = px(16.);
+        let roomy = RowFit { tight: false };
+        let tight = RowFit { tight: true };
+
+        assert_eq!(roomy.name_floor(px(29.4), rem), px(30.));
+        assert_eq!(roomy.name_floor(px(900.), rem), rem * NAME_FLOOR);
+        assert_eq!(tight.name_floor(px(29.4), rem), px(30.));
+        assert!(tight.name_floor(px(900.), rem) < roomy.name_floor(px(900.), rem));
+    }
 
     fn label(page: Page) -> &'static str {
         match page {

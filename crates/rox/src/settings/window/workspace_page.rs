@@ -154,15 +154,29 @@ impl CardEditor {
 }
 
 impl SettingsWindow {
-    pub(crate) fn workspace_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
+    pub(crate) fn workspace_page(
+        &self,
+        q: &Query,
+        page_w: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> PageBody {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
-            .section(self.workspaces_section(q, live, cx))
+            .section(self.workspaces_section(q, live, page_w, window, cx))
             .section(self.assets_section(q, cx))
             .section(self.icons_section(q, cx))
     }
 
-    fn workspaces_section(&self, q: &Query, live: bool, cx: &mut Context<Self>) -> Section {
+    fn workspaces_section(
+        &self,
+        q: &Query,
+        live: bool,
+        page_w: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Section {
+        let fit = RowFit::new(page_w, window);
         let entries = crate::workspaces::all();
 
         let controls = div()
@@ -172,7 +186,11 @@ impl SettingsWindow {
             .justify_end()
             .items_center()
             .gap(tokens::SPACE_XS)
-            .child(Input::new(&self.workspace_name).small().w(px(150.)))
+            .child(name_field(
+                &self.workspace_name,
+                rox_i18n::t!("settings-workspace-name-placeholder"),
+                window,
+            ))
             .child(small_button(
                 rox_i18n::t!("workspace-save-current"),
                 icons::DOWNLOAD,
@@ -221,7 +239,8 @@ impl SettingsWindow {
                                                 .workspace_card
                                                 .as_ref()
                                                 .is_some_and(|card| card.name == entry.name);
-                                            let row = self.workspace_row(entry, live, cx);
+                                            let row =
+                                                self.workspace_row(entry, live, fit, window, cx);
                                             [Some(row), open.then(|| self.workspace_card_body(cx))]
                                         })
                                         .flatten(),
@@ -239,6 +258,8 @@ impl SettingsWindow {
         &self,
         entry: crate::workspaces::Entry,
         live: bool,
+        fit: RowFit,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = entry.name.clone();
@@ -260,9 +281,26 @@ impl SettingsWindow {
             })
         };
 
-        // The chevron takes its share of the name's room.
+        // A shipped workspace has no Overwrite or trash, so its buttons fit with their labels.
+        let fit = RowFit {
+            tight: fit.tight && !entry.builtin,
+        };
+
+        /// The chevron and the gap after it.
+        const CHEVRON: Pixels = px(22. + 8.);
+        /// The gap and the info glyph after the name, which hold their room while hidden.
+        const GLYPH: Pixels = px(4. + 12.);
+
+        let byline = author.map(|author| rox_i18n::t!("workspace-byline-author", author = author));
+        let measure =
+            |text: SharedString, size| text_width(text, size, settings::app_font(), window);
+        let text = measure(entry.title.clone(), BODY_TEXT) + GLYPH;
+        let text = byline
+            .clone()
+            .map_or(text, |byline| text.max(measure(byline, SMALL_TEXT)));
+
         let title = row_name()
-            .min_w(rems(9.5))
+            .min_w(CHEVRON + fit.name_floor(text, window.rem_size()))
             .flex()
             .flex_row()
             .items_center()
@@ -295,13 +333,13 @@ impl SettingsWindow {
                         rox_i18n::t!("settings-common-show-card"),
                         show_card,
                     ))
-                    .when_some(author, |d, author| {
+                    .when_some(byline, |d, byline| {
                         d.child(
                             div()
                                 .truncate()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(rox_i18n::t!("workspace-byline-author", author = author)),
+                                .child(byline),
                         )
                     }),
             );
@@ -340,15 +378,10 @@ impl SettingsWindow {
                     })
                 },
             ))
-            .child(small_button(
-                rox_i18n::t!("workspace-dialog-export"),
-                icons::UPLOAD,
-                false,
-                {
-                    let name = name.clone();
-                    cx.listener(move |this, _, window, cx| this.export_workspace(&name, window, cx))
-                },
-            ))
+            .child(fit.export(format!("workspace-export:{name}"), {
+                let name = name.clone();
+                cx.listener(move |this, _, window, cx| this.export_workspace(&name, window, cx))
+            }))
             .when(!entry.builtin, |d| {
                 d.child(
                     button_pair()

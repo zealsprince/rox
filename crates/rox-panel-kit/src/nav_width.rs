@@ -9,6 +9,34 @@ const TEXT: f32 = 0.875;
 /// own padding, its icon and the gap after it.
 const CHROME: Pixels = px(8. * 2. + 1. + 12. * 2. + 14. + 8.);
 
+/// How wide `text` draws on one line, at a size in rems. A line break in it is measured as a space.
+pub fn text_width(
+    text: impl Into<SharedString>,
+    size: f32,
+    family: impl Into<SharedString>,
+    window: &Window,
+) -> Pixels {
+    let mut text: SharedString = text.into();
+    // gpui shapes one line at a time and asserts on a break.
+    if text.contains('\n') {
+        text = text.replace('\n', " ").into();
+    }
+
+    let run = TextRun {
+        len: text.len(),
+        font: font(family),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+
+    window
+        .text_system()
+        .shape_line(text, window.rem_size() * size, &[run], None)
+        .width
+}
+
 /// A sidebar wide enough for its longest page label, up to half the window. An entry's label
 /// stays on one line, and a name like "Рабочее пространство" doesn't fit [`SIDEBAR_W`].
 pub fn nav_width(
@@ -16,26 +44,11 @@ pub fn nav_width(
     family: impl Into<SharedString>,
     window: &Window,
 ) -> Pixels {
-    let font = font(family);
-    let size = window.rem_size() * TEXT;
+    let family = family.into();
 
     let longest = labels
         .iter()
-        .map(|label| {
-            let run = TextRun {
-                len: label.len(),
-                font: font.clone(),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window
-                .text_system()
-                .shape_line(label.clone(), size, &[run], None);
-
-            line.width
-        })
+        .map(|label| text_width(label.clone(), TEXT, family.clone(), window))
         .fold(Pixels::ZERO, Pixels::max);
 
     (longest + CHROME)

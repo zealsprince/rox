@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::workspaces::part_moved;
+
 impl Workspace {
     pub(crate) fn dock_is_one_canvas(&self, cx: &App) -> bool {
         fn leaves(node: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Arc<dyn PanelView>>) {
@@ -383,8 +385,8 @@ impl Workspace {
         Settings::update(move |s| s.look = look);
 
         let look = Settings::load().look;
-        crate::workspaces::show_live_look(&look, cx);
-        self.reload_live_look(&look, true, window, cx);
+        crate::workspaces::show_live_look(&look, None, cx);
+        self.reload_live_look(&look, None, window, cx);
     }
 
     /// Puts back the look from before this launch's refresh of a shipped workspace. Only on the
@@ -402,8 +404,8 @@ impl Workspace {
         }
 
         let look = Settings::load().look;
-        crate::workspaces::show_live_look(&look, cx);
-        self.reload_live_look(&look, true, window, cx);
+        crate::workspaces::show_live_look(&look, None, cx);
+        self.reload_live_look(&look, None, window, cx);
         apply_post_shader(cx);
     }
 
@@ -524,16 +526,18 @@ impl Workspace {
     pub(crate) fn reload_live_look(
         &mut self,
         look: &rox_core::settings::LookState,
-        dock_moved: bool,
+        was: Option<&rox_core::settings::LookState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.signals.set_pool(look.bundle.signals.clone());
-        rox_panel_api::signal_ui::pool_changed(cx);
+        if part_moved(was, look, |look| &look.bundle.signals) {
+            self.state.signals.set_pool(look.bundle.signals.clone());
+            rox_panel_api::signal_ui::pool_changed(cx);
+        }
         self.primary_layout = look.bundle.primary_layout.clone();
         self.mini_layout = look.bundle.mini_layout.clone();
 
-        if dock_moved {
+        if part_moved(was, look, |look| &look.layout) {
             self.active_layout = None;
 
             let dump = look

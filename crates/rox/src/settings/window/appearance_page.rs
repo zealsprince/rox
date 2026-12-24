@@ -5,6 +5,56 @@ use rox_core::settings::visuals;
 use rox_design::palette::ArtTint;
 use rox_panel_api::pace::{self, VisualRows as _};
 
+/// What this page's sliders and swatches write once they settle, as it runs.
+#[derive(Clone)]
+pub(super) struct Running {
+    font_size: f32,
+    surface_opacity: f32,
+    backdrop_strength: f32,
+    frame: Frame,
+    slider: tokens::SliderLook,
+    /// Dark, then light.
+    palettes: [BTreeMap<String, String>; 2],
+}
+
+impl Running {
+    fn now() -> Running {
+        Running {
+            font_size: palette::app_font_size(),
+            surface_opacity: palette::app_surface_opacity(),
+            backdrop_strength: palette::app_backdrop_strength(),
+            frame: settings::app_frame(),
+            slider: tokens::app_slider_look(),
+            palettes: [palette::Mode::Dark, palette::Mode::Light]
+                .map(|mode| palette::theme_palette(mode).to_map()),
+        }
+    }
+
+    /// Writes only what changed since `was`, so a hand edit to anything else stands.
+    fn save(&self, was: &Running, s: &mut Settings) {
+        settings::lay_changes(&mut s.app_font_size, &was.font_size, &self.font_size);
+
+        let bundle = &mut s.look.bundle;
+        let look = &mut bundle.appearance;
+        settings::lay_changes(
+            &mut look.surface_opacity,
+            &was.surface_opacity,
+            &self.surface_opacity,
+        );
+        settings::lay_changes(
+            &mut look.backdrop_strength,
+            &was.backdrop_strength,
+            &self.backdrop_strength,
+        );
+        settings::lay_changes(&mut look.frame, &was.frame, &self.frame);
+        settings::lay_changes(&mut look.slider, &was.slider, &self.slider);
+
+        let [dark, light] = &self.palettes;
+        settings::lay_changes(&mut bundle.palette_dark, &was.palettes[0], dark);
+        settings::lay_changes(&mut bundle.palette_light, &was.palettes[1], light);
+    }
+}
+
 impl SettingsWindow {
     pub(super) fn role_edited(
         &mut self,
@@ -23,9 +73,9 @@ impl SettingsWindow {
                 picker.update(cx, |picker, cx| picker.set_value(default, window, cx));
             }
         }
+        self.look_edit_begins();
         palette::set(self.base, cx);
 
-        self.persist_palette = true;
         self.persist_appearance_soon(cx);
     }
 
@@ -65,26 +115,51 @@ impl SettingsWindow {
         }
     }
 
-    fn persist_palette_now(&self) {
+    fn persist_palette_now(&mut self) {
+        self.palette_saved();
         let mode = self.editor_mode;
         let map = self.base.to_map();
         Settings::update(move |s| *s.palette_map_mut(mode) = map);
     }
 
     pub(super) fn sync_editor_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor_mode == palette::mode() {
+        let mode = palette::mode();
+        let running = palette::theme_palette(mode);
+        let shown = ROLES
+            .iter()
+            .all(|role| (role.get)(&running) == (role.get)(&self.base));
+        if self.editor_mode == mode && shown {
             return;
         }
-        self.editor_mode = palette::mode();
-        self.base = palette::theme_palette(self.editor_mode);
+
+        self.editor_mode = mode;
+        self.base = running;
         for (role, picker) in ROLES.iter().zip(&self.pickers) {
             let color = (role.get)(&self.base);
             picker.update(cx, |picker, cx| picker.set_value(color, window, cx));
         }
     }
 
-    pub(super) fn sync_font_size(&mut self) {
+    /// Every edit here runs at once, so what runs is what to show, a hand edit to the files
+    /// included.
+    pub(super) fn sync_running_look(&mut self) {
         self.font_size = palette::app_font_size();
+        self.surface_opacity = palette::app_surface_opacity();
+        self.backdrop_strength = palette::app_backdrop_strength();
+        self.keep_theme = palette::keep_theme();
+        self.frame = settings::app_frame();
+    }
+
+    /// Called before an edit runs. The save writes what changed from here.
+    fn look_edit_begins(&mut self) {
+        self.look_was.get_or_insert_with(Running::now);
+    }
+
+    /// The palette just went to the file whole, so a save still waiting leaves it alone.
+    fn palette_saved(&mut self) {
+        if let Some(was) = &mut self.look_was {
+            was.palettes = Running::now().palettes;
+        }
     }
 
     fn set_reduce_motion(&mut self, choice: ReduceMotion, cx: &mut Context<Self>) {
@@ -151,6 +226,7 @@ impl SettingsWindow {
     }
 
     fn set_font_size(&mut self, value: f32, cx: &mut Context<Self>) {
+        self.look_edit_begins();
         self.font_size = value;
         declared::APP_FONT_SIZE.apply(self.font_size, cx);
         self.persist_appearance_soon(cx);
@@ -291,6 +367,10 @@ impl SettingsWindow {
         config: settings::BackdropVisualConfig,
         cx: &mut Context<Self>,
     ) {
+        let was = self
+            .backdrop_visual_was
+            .get_or_insert_with(settings::backdrop_visual)
+            .clone();
         settings::note_backdrop_visual(config.clone());
         crate::backdrop_visual::wake(cx);
         self.backdrop_visual_persist_gen += 1;
@@ -303,7 +383,9 @@ impl SettingsWindow {
                 .update(cx, |this, _| this.backdrop_visual_persist_gen)
                 .unwrap_or(generation);
             if latest == generation {
-                Settings::update(move |s| crate::backdrop_visual::persist(s, config));
+                this.update(cx, |this, _| this.backdrop_visual_was = None)
+                    .ok();
+                Settings::update(move |s| crate::backdrop_visual::persist(s, &was, &config));
             }
         })
         .detach();
@@ -327,6 +409,10 @@ impl SettingsWindow {
         edit: impl FnOnce(&mut settings::BackdropRendererConfig),
     ) {
         let mut config = crate::backdrop_renderer::config();
+        let was = self
+            .backdrop_renderer_was
+            .get_or_insert_with(|| config.clone())
+            .clone();
         edit(&mut config);
         crate::backdrop_renderer::note(config, cx);
 
@@ -340,8 +426,10 @@ impl SettingsWindow {
                 .update(cx, |this, _| this.backdrop_renderer_persist_gen)
                 .unwrap_or(generation);
             if latest == generation {
+                this.update(cx, |this, _| this.backdrop_renderer_was = None)
+                    .ok();
                 let config = crate::backdrop_renderer::config();
-                Settings::update(move |s| crate::backdrop_renderer::persist(s, config));
+                Settings::update(move |s| crate::backdrop_renderer::persist(s, was, config));
             }
         })
         .detach();
@@ -404,6 +492,7 @@ impl SettingsWindow {
     }
 
     fn scalars_edited(&mut self, cx: &mut Context<Self>) {
+        self.look_edit_begins();
         palette::set_scalars(self.surface_opacity, self.backdrop_strength, cx);
         self.persist_appearance_soon(cx);
         cx.notify();
@@ -412,37 +501,21 @@ impl SettingsWindow {
     fn persist_appearance_soon(&mut self, cx: &mut Context<Self>) {
         self.persist_gen += 1;
         let generation = self.persist_gen;
-        let (surface, backdrop, frame) = (self.surface_opacity, self.backdrop_strength, self.frame);
-        let palette = self
-            .persist_palette
-            .then(|| (self.editor_mode, self.base.to_map()));
+        let was = self.look_was.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
 
-            let (latest, palette) = this
-                .update(cx, |this, _| {
-                    (
-                        this.persist_gen,
-                        this.persist_palette
-                            .then(|| (this.editor_mode, this.base.to_map())),
-                    )
-                })
-                .unwrap_or((generation, palette));
-            if latest == generation {
-                let font_size = palette::app_font_size();
-                let slider = tokens::app_slider_look();
-                Settings::update(move |s| {
-                    s.look.bundle.appearance.surface_opacity = surface;
-                    s.look.bundle.appearance.backdrop_strength = backdrop;
-                    s.look.bundle.appearance.frame = frame;
-                    s.look.bundle.appearance.slider = slider;
-                    s.app_font_size = font_size;
-                    if let Some((mode, palette)) = palette {
-                        *s.palette_map_mut(mode) = palette;
-                    }
-                });
+            let latest = this
+                .update(cx, |this, _| this.persist_gen)
+                .unwrap_or(generation);
+            if latest == generation
+                && let Some(was) = was
+            {
+                this.update(cx, |this, _| this.look_was = None).ok();
+                let now = Running::now();
+                Settings::update(move |s| now.save(&was, s));
             }
         })
         .detach();
@@ -468,6 +541,7 @@ impl SettingsWindow {
             rounding,
             ..tokens::app_slider_look()
         };
+        self.look_edit_begins();
         tokens::set_slider_look(look, cx);
         self.persist_appearance_soon(cx);
         cx.notify();
@@ -479,7 +553,7 @@ impl SettingsWindow {
             ..tokens::app_slider_look()
         };
         tokens::set_slider_look(look, cx);
-        Settings::update(move |s| s.look.bundle.appearance.slider = look);
+        Settings::update(move |s| s.look.bundle.appearance.slider.knob = knob);
         cx.notify();
     }
 
@@ -513,6 +587,7 @@ impl SettingsWindow {
     }
 
     fn frame_edited(&mut self, cx: &mut Context<Self>) {
+        self.look_edit_begins();
         settings::set_app_frame(self.frame, cx);
         self.persist_appearance_soon(cx);
         cx.notify();
@@ -576,7 +651,7 @@ impl SettingsWindow {
     fn reset_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_palette(self.side_anchor(), window, cx);
 
-        self.persist_palette = false;
+        self.palette_saved();
         let mode = self.editor_mode;
         Settings::update(move |s| s.palette_map_mut(mode).clear());
     }
@@ -1821,5 +1896,48 @@ impl SettingsWindow {
                 )
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_leaves_what_the_page_didnt_change_to_the_file() {
+        let was = Running {
+            font_size: 16.0,
+            surface_opacity: 0.6,
+            backdrop_strength: 0.8,
+            frame: Frame::DEFAULT,
+            slider: tokens::SliderLook::DEFAULT,
+            palettes: [
+                Palette::default().to_map(),
+                BTreeMap::from([("accent".to_string(), "#111111".to_string())]),
+            ],
+        };
+        let mut now = was.clone();
+        now.surface_opacity = 0.7;
+        now.frame.rounding = 4.0;
+        now.palettes[1].insert("accent".into(), "#222222".into());
+
+        // Edited by hand while the page's save waited.
+        let mut file = Settings::default();
+        file.app_font_size = 20.0;
+        let look = &mut file.look.bundle.appearance;
+        look.backdrop_strength = 0.3;
+        look.frame.margin = Sides::all(6.0);
+        look.slider.knob = !was.slider.knob;
+        now.save(&was, &mut file);
+
+        let bundle = &file.look.bundle;
+        let look = &bundle.appearance;
+        assert_eq!((look.surface_opacity, look.frame.rounding), (0.7, 4.0));
+        assert_eq!(bundle.palette_light["accent"], "#222222");
+
+        assert_eq!((file.app_font_size, look.backdrop_strength), (20.0, 0.3));
+        assert_eq!(look.frame.margin, Sides::all(6.0));
+        assert_eq!(look.slider.knob, !was.slider.knob);
+        assert!(bundle.palette_dark.is_empty());
     }
 }

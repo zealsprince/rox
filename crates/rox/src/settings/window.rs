@@ -336,12 +336,15 @@ struct SettingsWindow {
     backdrop_visual_sensitivity_scrub: ScrubState,
     backdrop_visual_fade_scrub: ScrubState,
     backdrop_visual_persist_gen: u64,
+    /// What ran before the edits still waiting to be saved. The save writes what changed from it.
+    backdrop_visual_was: Option<settings::BackdropVisualConfig>,
     backdrop_renderer_strength_scrub: ScrubState,
     backdrop_renderer_fps_scrub: ScrubState,
     visuals_fps_scrub: ScrubState,
     visuals_background_scrub: ScrubState,
     backdrop_renderer_scrubs: std::cell::RefCell<std::collections::HashMap<String, ScrubState>>,
     backdrop_renderer_persist_gen: u64,
+    backdrop_renderer_was: Option<settings::BackdropRendererConfig>,
     font_size: f32,
     frame: Frame,
     restore_last_track: bool,
@@ -527,10 +530,11 @@ struct SettingsWindow {
     backdrop_save_name: ShaderNameField,
     backdrop_route_persist_gen: u64,
     backdrop_manual_persist_gen: u64,
+    backdrop_shader_was: Option<Option<settings::PostShaderConfig>>,
     route_persist_gen: u64,
     manual_persist_gen: u64,
     persist_gen: u64,
-    persist_palette: bool,
+    look_was: Option<appearance_page::Running>,
     _picker_changes: Vec<Subscription>,
     _lastfm_changes: Vec<Subscription>,
     typed: TypedFields,
@@ -1002,12 +1006,14 @@ impl SettingsWindow {
             backdrop_visual_sensitivity_scrub: ScrubState::default(),
             backdrop_visual_fade_scrub: ScrubState::default(),
             backdrop_visual_persist_gen: 0,
+            backdrop_visual_was: None,
             backdrop_renderer_strength_scrub: ScrubState::default(),
             backdrop_renderer_fps_scrub: ScrubState::default(),
             visuals_fps_scrub: ScrubState::default(),
             visuals_background_scrub: ScrubState::default(),
             backdrop_renderer_scrubs: Default::default(),
             backdrop_renderer_persist_gen: 0,
+            backdrop_renderer_was: None,
             font_size: settings.app_font_size,
             frame: appearance_frame,
             restore_last_track: settings.restore_last_track,
@@ -1201,10 +1207,11 @@ impl SettingsWindow {
             backdrop_save_name: ShaderNameField::default(),
             backdrop_route_persist_gen: 0,
             backdrop_manual_persist_gen: 0,
+            backdrop_shader_was: None,
             route_persist_gen: 0,
             manual_persist_gen: 0,
             persist_gen: 0,
-            persist_palette: false,
+            look_was: None,
             keymap: settings.keymap.clone(),
             keymap_undo: None,
             recording: None,
@@ -1580,7 +1587,7 @@ impl Render for SettingsWindow {
 
         self.sync_editor_side(window, cx);
 
-        self.sync_font_size();
+        self.sync_running_look();
 
         self.sync_post_shader();
 

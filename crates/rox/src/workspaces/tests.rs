@@ -2601,32 +2601,27 @@ fn a_very_large_look_is_not_kept_to_restore() {
 }
 
 #[test]
-fn the_live_watch_skips_its_own_write() {
-    let text = r##"{"bundle":{"palette_dark":{"accent":"#112233"}}}"##;
+fn a_look_edit_shows_only_what_it_changed_over_what_runs() {
+    use rox_core::settings::AppearanceBundle;
+    use rox_design::palette::Sides;
 
-    assert!(matches!(read_live(text, |_| true), LiveChange::Own(_)));
-    match read_live(text, |_| false) {
-        LiveChange::Edited(look) => assert_eq!(
-            look.bundle.palette_dark.get("accent").map(String::as_str),
-            Some("#112233")
-        ),
-        _ => panic!("an outside edit should re-apply"),
-    }
-}
+    let was = AppearanceBundle::default();
+    let mut edited = was.clone();
+    edited.frame.margin = Sides::all(6.0);
 
-#[test]
-fn the_live_watch_leaves_a_half_saved_or_newer_file_alone() {
-    let half = r##"{"bundle":{"palette_dark":{"accent":"#1122"##;
-    assert!(matches!(
-        read_live(half, |_| false),
-        LiveChange::Unreadable(_)
-    ));
+    // The rounding is a slider ahead of its save.
+    let mut running = was.frame;
+    running.rounding = 9.0;
 
-    let newer = format!(r#"{{"bundle":{{"version":{}}}}}"#, WORKSPACE_VERSION + 1);
-    match read_live(&newer, |_| false) {
-        LiveChange::Unreadable(e) => assert!(e.contains("newer"), "{e}"),
-        _ => panic!("a newer look should be refused"),
-    }
+    let frame = part_laid(Some(&was), &edited, |a| &a.frame, || running).unwrap();
+    assert_eq!((frame.margin, frame.rounding), (Sides::all(6.0), 9.0));
+
+    assert!(part_laid(Some(&was), &edited, |a| &a.slider, || was.slider).is_none());
+    assert!(!part_moved(Some(&was), &edited, |a| &a.surface_opacity));
+    assert!(
+        part_moved(None, &edited, |a| &a.surface_opacity),
+        "all of it"
+    );
 }
 
 #[test]

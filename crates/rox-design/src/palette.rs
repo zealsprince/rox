@@ -1609,6 +1609,14 @@ pub fn app_surface_opacity() -> f32 {
     BASE.read().unwrap().surface_opacity
 }
 
+pub fn app_backdrop_strength() -> f32 {
+    BASE.read().unwrap().backdrop_strength
+}
+
+pub fn keep_theme() -> bool {
+    BASE.read().unwrap().keep_theme
+}
+
 pub fn resolved() -> Palette {
     if let Some(tint) = TINT_STACK.with(|stack| stack.borrow().last().copied()) {
         return tint.target;

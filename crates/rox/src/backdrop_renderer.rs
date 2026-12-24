@@ -34,8 +34,9 @@ pub(crate) fn config() -> BackdropRendererConfig {
 }
 
 pub(crate) fn write(config: BackdropRendererConfig, cx: &mut App) {
+    let was = self::config();
     note(config.clone(), cx);
-    Settings::update(move |s| persist(s, config));
+    Settings::update(move |s| persist(s, was, config));
 }
 
 pub(crate) fn note(config: BackdropRendererConfig, cx: &mut App) {
@@ -43,8 +44,14 @@ pub(crate) fn note(config: BackdropRendererConfig, cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub(crate) fn persist(s: &mut Settings, config: BackdropRendererConfig) {
-    s.look.bundle.backdrop_renderer = stored(config);
+/// Saves what changed from `was`, so a hand edit to the rest stands.
+pub(crate) fn persist(
+    s: &mut Settings,
+    was: BackdropRendererConfig,
+    config: BackdropRendererConfig,
+) {
+    let saved = &mut s.look.bundle.backdrop_renderer;
+    settings::lay_changes(saved, &stored(was), &stored(config));
 }
 
 fn stored(config: BackdropRendererConfig) -> Option<BackdropRendererConfig> {

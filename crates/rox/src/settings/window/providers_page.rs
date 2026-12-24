@@ -4,71 +4,62 @@ impl SettingsWindow {
     fn set_lrclib(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.lrclib = on;
         providers::set_lyrics_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.lrclib = on);
         cx.notify();
     }
 
     fn set_lyrics_on_start(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.lyrics_on_start = on;
         providers::set_lyrics_on_start(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.lyrics_on_start = on);
         cx.notify();
     }
 
     fn set_lyrics_save(&mut self, save: LyricsSave, cx: &mut Context<Self>) {
         self.providers.lyrics_save = save;
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.lyrics_save = save);
         cx.notify();
     }
 
     fn set_musicbrainz(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.musicbrainz = on;
         providers::set_metadata_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.musicbrainz = on);
         cx.notify();
     }
 
     fn set_acoustid(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.acoustid = on;
         providers::set_acoustid_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.acoustid = on);
         cx.notify();
     }
 
     fn set_itunes(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.itunes = on;
         providers::set_itunes_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.itunes = on);
         cx.notify();
     }
 
     fn set_deezer(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.deezer = on;
         providers::set_deezer_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.deezer = on);
         cx.notify();
     }
 
     fn set_lastfm_art(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.lastfm_art = on;
         providers::set_lastfm_art_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.lastfm_art = on);
         cx.notify();
     }
 
     fn set_suggest_covers(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.suggest_covers = on;
         providers::set_suggest_covers(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.suggest_covers = on);
         // With nothing playing, no Cover Art panel would draw again to pick this up.
         cx.refresh_windows();
     }
@@ -76,8 +67,7 @@ impl SettingsWindow {
     fn set_artist(&mut self, on: bool, cx: &mut Context<Self>) {
         self.providers.artist = on;
         providers::set_artist_online(on);
-        let config = self.providers.clone();
-        Settings::update(move |s| s.accounts.providers = config);
+        Settings::update(move |s| s.accounts.providers.artist = on);
         cx.notify();
     }
 

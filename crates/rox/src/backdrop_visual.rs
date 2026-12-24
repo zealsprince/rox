@@ -404,14 +404,17 @@ pub(crate) fn set_locked(on: bool, cx: &mut App) {
 }
 
 pub(crate) fn switch(config: BackdropVisualConfig, cx: &mut App) {
+    let was = settings::backdrop_visual();
     settings::note_backdrop_visual(config.clone());
-    Settings::update(move |s| persist(s, config));
+    Settings::update(move |s| persist(s, &was, &config));
     wake(cx);
 }
 
-pub(crate) fn persist(s: &mut Settings, config: BackdropVisualConfig) {
-    s.look.bundle.appearance.milkdrop = config.look();
-    s.backdrop_visual = config;
+/// Saves what changed from `was`, so a hand edit to the rest stands.
+pub(crate) fn persist(s: &mut Settings, was: &BackdropVisualConfig, config: &BackdropVisualConfig) {
+    let milkdrop = &mut s.look.bundle.appearance.milkdrop;
+    settings::lay_changes(milkdrop, &was.look(), &config.look());
+    settings::lay_changes(&mut s.backdrop_visual, was, config);
 }
 
 pub(crate) fn presets() -> Vec<PathBuf> {
@@ -501,10 +504,11 @@ impl PresetHost for BackdropHost {
 }
 
 pub(crate) fn pick_preset(path: PathBuf, cx: &mut App) {
-    let mut config = settings::backdrop_visual();
+    let was = settings::backdrop_visual();
+    let mut config = was.clone();
     config.preset = Some(path.clone());
     settings::note_backdrop_visual(config.clone());
-    Settings::update(move |s| s.backdrop_visual = config);
+    Settings::update(move |s| persist(s, &was, &config));
     {
         let mut guard = visual();
         if let Some(visual) = guard.as_mut() {
@@ -1026,7 +1030,8 @@ fn drain(visual: &mut Visual, engine: &Engine, config: &BackdropVisualConfig, cx
                     let mut noted = config.clone();
                     noted.preset = Some(path.clone());
                     settings::note_backdrop_visual(noted.clone());
-                    cx.defer(move |_| Settings::update(move |s| s.backdrop_visual = noted));
+                    let was = config.clone();
+                    cx.defer(move |_| Settings::update(move |s| persist(s, &was, &noted)));
                 }
                 rox_panels::milkdrop::thumbnails().loaded(&path);
 
@@ -1052,7 +1057,8 @@ fn drain(visual: &mut Visual, engine: &Engine, config: &BackdropVisualConfig, cx
                     let mut noted = config.clone();
                     noted.preset = showing.clone();
                     settings::note_backdrop_visual(noted.clone());
-                    cx.defer(move |_| Settings::update(move |s| s.backdrop_visual = noted));
+                    let was = config.clone();
+                    cx.defer(move |_| Settings::update(move |s| persist(s, &was, &noted)));
                 }
                 visual.current = showing;
 

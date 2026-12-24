@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -92,6 +93,47 @@ pub(crate) fn apply(value: &mut Value, patch: &Patch) {
     }
 }
 
+/// Writes only what changed between `was` and `now`, so a save keeps the file's own value for
+/// everything it didn't touch, a hand edit included.
+pub fn lay_changes<T: Clone + Serialize + DeserializeOwned>(file: &mut T, was: &T, now: &T) {
+    let value = |held: &T| serde_json::to_value(held).unwrap_or_default();
+    let (was, now_value) = (value(was), value(now));
+    if was == now_value {
+        return;
+    }
+
+    let mut laid = value(file);
+    lay(&mut laid, &was, &now_value);
+    *file = serde_json::from_value(laid).unwrap_or_else(|_| now.clone());
+}
+
+/// Unlike `apply`, a value that isn't an object in the file takes the whole of `now`: a frame
+/// knob prints as one number while its sides match, and one side laid on that would lose three.
+fn lay(file: &mut Value, was: &Value, now: &Value) {
+    if was == now {
+        return;
+    }
+
+    let (Value::Object(file), Value::Object(was), Value::Object(now)) = (&mut *file, was, now)
+    else {
+        *file = now.clone();
+        return;
+    };
+
+    for (key, value) in now {
+        match (file.get_mut(key), was.get(key)) {
+            (Some(held), Some(was)) => lay(held, was, value),
+            (_, was) if was != Some(value) => {
+                file.insert(key.clone(), value.clone());
+            }
+            _ => {}
+        }
+    }
+    for key in was.keys().filter(|key| !now.contains_key(*key)) {
+        file.remove(key);
+    }
+}
+
 /// Where a shard's held change waits.
 pub(crate) fn sidecar(path: &Path) -> PathBuf {
     path.with_extension("held.json")
@@ -173,6 +215,7 @@ pub(crate) fn overlay(settings: &mut Settings, index: usize, patch: &Patch) {
 
 #[cfg(test)]
 mod tests {
+    use rox_design::palette;
     use serde_json::json;
 
     use super::*;
@@ -226,6 +269,45 @@ mod tests {
 
         remove_sidecar(&path);
         assert_eq!(read_sidecar(&path), None);
+    }
+
+    #[test]
+    fn a_save_lays_down_only_what_it_changed() {
+        #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        struct Page {
+            opacity: f32,
+            size: f32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            name: Option<String>,
+        }
+        let page = |opacity, size, name: Option<&str>| Page {
+            opacity,
+            size,
+            name: name.map(str::to_string),
+        };
+
+        // The size was edited in the file while the page moved its opacity and cleared its name.
+        let mut file = page(0.6, 20.0, Some("old"));
+        lay_changes(
+            &mut file,
+            &page(0.6, 16.0, Some("old")),
+            &page(0.7, 16.0, None),
+        );
+        assert_eq!(file, page(0.7, 20.0, None));
+
+        let sides = |top, left| palette::Sides {
+            top,
+            left,
+            ..palette::Sides::all(5.0)
+        };
+        let mut linked = palette::Sides::all(8.0);
+        lay_changes(&mut linked, &sides(1.0, 2.0), &sides(1.0, 3.0));
+        assert_eq!(linked, sides(1.0, 3.0), "the file holds one number");
+
+        let mut absent: Option<Page> = None;
+        lay_changes(&mut absent, &None, &Some(page(0.7, 16.0, None)));
+        assert_eq!(absent, Some(page(0.7, 16.0, None)));
     }
 
     #[test]

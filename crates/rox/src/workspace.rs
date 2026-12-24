@@ -436,7 +436,7 @@ pub(crate) fn apply_workspace_to_front(name: &str, cx: &mut App) {
 
 pub(crate) fn reload_live_look_in_front(
     look: &rox_core::settings::LookState,
-    dock_moved: bool,
+    was: &rox_core::settings::LookState,
     cx: &mut App,
 ) {
     let found = cx
@@ -447,7 +447,7 @@ pub(crate) fn reload_live_look_in_front(
     if let Some((handle, ws)) = found {
         let _ = handle.update(cx, |_, window, cx| {
             ws.update(cx, |ws, cx| {
-                ws.reload_live_look(look, dock_moved, window, cx)
+                ws.reload_live_look(look, Some(was), window, cx)
             });
         });
     }

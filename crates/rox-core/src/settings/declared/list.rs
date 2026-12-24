@@ -649,6 +649,14 @@ pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {
     }
 }
 
+/// After the look's file changed on disk. A value the edit left alone may be running ahead of its
+/// save, so it stays.
+pub fn reseed_look(before: &AppearanceBundle, after: &AppearanceBundle, cx: &mut App) {
+    for declared in LOOK.iter().filter(|look| look.edited(before, after)) {
+        declared.seed(after, cx);
+    }
+}
+
 pub fn seed_early(settings: &Settings, cx: &mut App) {
     for declared in EARLY {
         declared.seed(settings, cx);

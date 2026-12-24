@@ -47,7 +47,8 @@ pub use files::*;
 use legacy::*;
 pub use live::*;
 pub use paths::*;
-pub use snapshot::CoreEdit;
+pub use pending::lay_changes;
+pub use snapshot::FileEdit;
 pub use state::*;
 
 pub const MIN_WINDOW_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
@@ -1474,6 +1475,20 @@ impl Default for DiscordSettings {
     }
 }
 
+/// A look from its file's text. One from a newer format is refused.
+pub fn read_look(text: &str) -> Result<LookState, String> {
+    let look: LookState = serde_json::from_str(text).map_err(|e| e.to_string())?;
+
+    if look.bundle.version > WORKSPACE_VERSION {
+        return Err(format!(
+            "the look is version {}, newer than this build reads ({WORKSPACE_VERSION})",
+            look.bundle.version
+        ));
+    }
+
+    Ok(look)
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookState {
@@ -1837,9 +1852,26 @@ impl Settings {
         Some(settings)
     }
 
+    /// The text of workspace.json as a load would read it, with everything else at its default.
+    fn from_look_edit(text: &str, paths: &snapshot::Paths) -> Result<Settings, String> {
+        let mut settings = Settings {
+            look: read_look(text)?,
+            ..Settings::default()
+        };
+
+        Self::drain_v1_look(&mut settings.look, paths);
+        settings.normalize();
+        Ok(settings)
+    }
+
     /// What was changed in settings.json by hand since the last call.
-    pub fn take_edit() -> CoreEdit {
+    pub fn take_edit() -> FileEdit {
         snapshot::STORE.take_core_edit(&data_dir_unmade())
+    }
+
+    /// The same for workspace.json.
+    pub fn take_look_edit() -> FileEdit {
+        snapshot::STORE.take_look_edit(&data_dir_unmade())
     }
 
     pub fn load() -> Settings {

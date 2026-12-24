@@ -736,6 +736,13 @@ impl SettingsWindow {
         }
     }
 
+    /// The shader as it ran before the edits still waiting to be saved.
+    fn backdrop_shader_begins(&mut self) -> Option<settings::PostShaderConfig> {
+        self.backdrop_shader_was
+            .get_or_insert_with(settings::backdrop_shader)
+            .clone()
+    }
+
     fn edit_backdrop_routes(
         &mut self,
         edit: &mut dyn FnMut(&mut Vec<Route>),
@@ -743,6 +750,7 @@ impl SettingsWindow {
     ) {
         let mut config = Self::backdrop_config();
         edit(&mut config.routes);
+        let was = self.backdrop_shader_begins();
         settings::note_backdrop_shader(Some(config.clone()));
         crate::workspace::refresh_backdrop(cx);
         self.backdrop_route_persist_gen += 1;
@@ -755,7 +763,9 @@ impl SettingsWindow {
                 .update(cx, |this, _| this.backdrop_route_persist_gen)
                 .unwrap_or(generation);
             if latest == generation {
-                Settings::update(move |s| s.look.bundle.backdrop_shader = Some(config));
+                this.update(cx, |this, _| this.backdrop_shader_was = None)
+                    .ok();
+                save_backdrop_shader(was, config);
             }
         })
         .detach();
@@ -765,6 +775,7 @@ impl SettingsWindow {
     fn set_backdrop_manual(&mut self, slot: usize, value: f32, cx: &mut Context<Self>) {
         let mut config = Self::backdrop_config();
         panel::shader::set_manual_value(&mut config.manual, slot, value);
+        let was = self.backdrop_shader_begins();
         settings::note_backdrop_shader(Some(config.clone()));
         crate::workspace::refresh_backdrop(cx);
         self.backdrop_manual_persist_gen += 1;
@@ -777,7 +788,9 @@ impl SettingsWindow {
                 .update(cx, |this, _| this.backdrop_manual_persist_gen)
                 .unwrap_or(generation);
             if latest == generation {
-                Settings::update(move |s| s.look.bundle.backdrop_shader = Some(config));
+                this.update(cx, |this, _| this.backdrop_shader_was = None)
+                    .ok();
+                save_backdrop_shader(was, config);
             }
         })
         .detach();
@@ -945,4 +958,13 @@ impl SettingsWindow {
             },
         )
     }
+}
+
+fn save_backdrop_shader(
+    was: Option<settings::PostShaderConfig>,
+    config: settings::PostShaderConfig,
+) {
+    Settings::update(move |s| {
+        settings::lay_changes(&mut s.look.bundle.backdrop_shader, &was, &Some(config))
+    });
 }

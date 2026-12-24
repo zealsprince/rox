@@ -136,8 +136,11 @@ pub(crate) fn backdrop_shader_config() -> PostShaderConfig {
 pub(crate) fn write_backdrop_shader(config: PostShaderConfig, cx: &mut App) {
     let config = (config.configured() || !config.routes.is_empty() || !config.manual.is_empty())
         .then_some(config);
+    let was = settings::backdrop_shader();
     settings::note_backdrop_shader(config.clone());
-    Settings::update(move |s| s.look.bundle.backdrop_shader = config);
+    Settings::update(move |s| {
+        settings::lay_changes(&mut s.look.bundle.backdrop_shader, &was, &config)
+    });
     refresh_backdrop(cx);
 }
 

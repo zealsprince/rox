@@ -2339,6 +2339,8 @@ impl Render for MilkdropPanel {
 
 impl MilkdropPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.pace.borrow_mut().drawn();
+
         if self._focus_wake.is_none() {
             let panel = cx.entity_id();
             self._focus_wake = Some(window.on_focus_in(&self.focus.clone(), cx, move |_, cx| {

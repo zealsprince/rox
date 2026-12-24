@@ -425,7 +425,7 @@ pub(super) struct PostShaderDriver {
     uses_cover: bool,
     pub(super) reads_cursor: bool,
     cover: u64,
-    pace: rox_panel_api::pace::Pace,
+    pub(super) pace: rox_panel_api::pace::Pace,
 }
 
 impl Workspace {
@@ -561,13 +561,12 @@ impl Workspace {
                 }
             }
         }
-        if !self
-            .post_shader
-            .as_ref()
-            .is_some_and(|driver| driver.active)
-        {
+        let Some(driver) = self.post_shader.as_mut().filter(|driver| driver.active) else {
             return;
-        }
+        };
+        // Noted here, since a new cover above swaps in a new driver.
+        driver.pace.drawn();
+
         let run_when_idle = self
             .post_shader
             .as_ref()

@@ -901,8 +901,8 @@ impl Workspace {
 
         let _clock_ticked =
             rox_services::player::observe_clock(&state.player, cx, |this, _, cx| {
-                if this.post_shader.as_ref().is_some_and(|d| d.active) {
-                    cx.notify();
+                if let Some(driver) = this.post_shader.as_mut().filter(|d| d.active) {
+                    driver.pace.notify(rox_panel_api::pace::fps(None), cx);
                 }
             });
         let _history_changed = cx.subscribe(&state.history, |this, _, event: &HistoryEvent, cx| {

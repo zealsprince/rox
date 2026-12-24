@@ -679,6 +679,10 @@ impl ShaderPanel {
     }
 
     fn bindings_page(&mut self, q: &Query, cx: &mut Context<Self>) -> PageBody {
+        // The settings window redraws with the panel, so without this the signal meters here
+        // would stand still while the panel is off screen.
+        self.pace.borrow_mut().drawn();
+
         let running = self.running();
         let labels = surface::slot_labels(&running);
         self.routes_ui.sync(&self.config.routes);
@@ -849,6 +853,8 @@ impl Render for ShaderPanel {
 
 impl ShaderPanel {
     fn body(&mut self, cx: &mut Context<Self>) -> Div {
+        self.pace.borrow_mut().drawn();
+
         self.poll_reload(cx);
         let note = self.body_note().map(|note| self.note_overlay(note, cx));
 

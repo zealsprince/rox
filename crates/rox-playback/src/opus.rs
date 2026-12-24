@@ -123,6 +123,11 @@ impl OpusDecoder {
     }
 }
 
+/// The frames of encoder delay at the front of the stream.
+pub fn pre_skip(params: &AudioCodecParameters) -> usize {
+    parse_head(params.extra_data.as_deref().unwrap_or(&[])).0
+}
+
 /// Pre-skip (u16 at byte 10) and output gain (Q7.8 dB i16 at byte 16), RFC 7845 5.1.
 fn parse_head(head: &[u8]) -> (usize, Option<f32>) {
     let pre_skip = head

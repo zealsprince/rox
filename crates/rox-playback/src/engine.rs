@@ -23,6 +23,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
+use crate::codecs::LeadIn;
 use crate::failure::{Failure, OpenError, RUN_STOPS_AT};
 use crate::gain;
 use crate::http::StationInfo;
@@ -129,6 +130,9 @@ const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
 const SEEK_END_MARGIN_SECS: f64 = 0.1;
 
+/// How far back a seek that came down late tries first. It doubles from there.
+const LATE_BACK_SECS: f64 = 0.25;
+
 /// How far past the decoder's next read a read-ahead track must be loaded before it decodes.
 /// Several packets of any codec here, so a packet never straddles bytes still on the disk.
 const GATE_BYTES: u64 = 128 * 1024;
@@ -172,20 +176,9 @@ struct Source {
     ahead: Option<Ahead>,
     /// A seek a command called off while its bytes were on a stalled disk, tried again after.
     owed_seek: Option<f64>,
-    /// How that seek lands.
-    landing: Landing,
-    /// The file's frame a step landed on. What's decoded before it is dropped.
+    /// The file's frame an exact seek landed on. What's decoded before it is dropped.
     start_at: u64,
-}
-
-/// Where a seek comes down.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Landing {
-    /// At the start of the packet holding the target, or a few before it. A FLAC packet is
-    /// around 90 ms, longer than a small step.
-    Packet,
-    /// On the target's own frame.
-    Frame,
+    lead_in: LeadIn,
 }
 
 /// The next local track, read into memory on its own thread while this one plays, so the gapless
@@ -537,7 +530,7 @@ impl Engine {
                         self.cancel_audition();
 
                         let from = match flush_to {
-                            Some(FlushAction::Seek(secs) | FlushAction::Step(secs)) => Some(secs),
+                            Some(FlushAction::Seek(secs)) => Some(secs),
                             _ => self.step_from(source.as_ref()),
                         };
                         if let Some(from) = from.filter(|_| !self.live_at(self.audible_pos())) {
@@ -545,7 +538,7 @@ impl Engine {
                                 Some((a, b)) => seek_in_loop(from + by, a, b),
                                 None => (from + by).max(0.0),
                             };
-                            flush_to = Some(FlushAction::Step(target));
+                            flush_to = Some(FlushAction::Seek(target));
                             nav = None;
                             nav_at = None;
                         }
@@ -715,9 +708,6 @@ impl Engine {
                     FlushAction::Seek(secs) => {
                         source = self.seek_to(source.take(), secs);
                     }
-                    FlushAction::Step(secs) => {
-                        source = self.seek_landing(source.take(), secs, Landing::Frame);
-                    }
                     FlushAction::SeekLive(behind) => {
                         source = self.seek_live_to(source.take(), behind);
                     }
@@ -742,11 +732,8 @@ impl Engine {
                 continue;
             }
 
-            let owed = source
-                .as_ref()
-                .and_then(|src| Some((src.owed_seek?, src.landing)));
-            if let Some((secs, landing)) = owed {
-                source = self.seek_landing(source.take(), secs, landing);
+            if let Some(secs) = source.as_ref().and_then(|src| src.owed_seek) {
+                source = self.seek_to(source.take(), secs);
                 if source.as_ref().is_some_and(|src| src.owed_seek.is_some()) {
                     self.nap(GATE_NAP);
                 }
@@ -1570,7 +1557,7 @@ impl Engine {
 
         let (mut src, pos, info) = opened?;
 
-        let landed = at.and_then(|secs| src.seek(secs)).unwrap_or(0.0);
+        let landed = at.and_then(|secs| src.seek_to_frame(secs)).unwrap_or(0.0);
         let midpoint = self.install_skip_fade(leaving, cut, back);
         let start = (landed * self.device_rate as f64).round() as u64;
         self.adopt(pos, info, start, midpoint);
@@ -1585,16 +1572,7 @@ impl Engine {
         owed.or_else(|| self.shared.position(self.device_rate).map(|(_, secs)| secs))
     }
 
-    fn seek_to(&mut self, source: Option<Source>, secs: f64) -> Option<Source> {
-        self.seek_landing(source, secs, Landing::Packet)
-    }
-
-    fn seek_landing(
-        &mut self,
-        mut source: Option<Source>,
-        secs: f64,
-        landing: Landing,
-    ) -> Option<Source> {
+    fn seek_to(&mut self, mut source: Option<Source>, secs: f64) -> Option<Source> {
         let ap = self
             .navigated
             .and_then(|idx| self.order.iter().position(|e| e.idx == idx))
@@ -1606,14 +1584,14 @@ impl Engine {
         }
 
         let landed = match reopened.as_mut() {
-            Some((src, _, _)) => src.seek_owing(secs, landing),
-            None => source
-                .as_mut()
-                .and_then(|src| src.seek_owing(secs, landing)),
+            Some((src, _, _)) => src.seek_owing(secs),
+            None => source.as_mut().and_then(|src| src.seek_owing(secs)),
         };
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
-            self.adopt(at, info, 0, 0);
+            // On the clock at the landing from the start, or the position reads 0 in between.
+            let start = landed.map_or(0, |secs| (secs * self.device_rate as f64).round() as u64);
+            self.adopt(at, info, start, 0);
 
             self.shared.ended.store(false, Ordering::Relaxed);
             source = Some(src);
@@ -1621,12 +1599,11 @@ impl Engine {
         if let Some(landed) = landed {
             self.register_segment(landed);
 
-            // By the position asked for. The decoder can land a frame or a packet before A, which
-            // is where every pass of the loop lands too.
-            let rate = self.device_rate as f64;
-            let outside = self.ab.is_some_and(|ab| {
-                ab.track != self.idx || secs < ab.a as f64 / rate || secs > ab.b as f64 / rate
-            });
+            // In whole frames, or a mark that rounded up would leave its own time outside.
+            let at = (secs * self.device_rate as f64).round() as u64;
+            let outside = self
+                .ab
+                .is_some_and(|ab| ab.track != self.idx || at < ab.a || at > ab.b);
             if outside {
                 self.clear_ab();
             }
@@ -1765,7 +1742,7 @@ impl Engine {
         let at = self.shared.frames_consumed.load(Ordering::Relaxed);
         let (_, secs) = self.shared.position_at(at, self.device_rate)?;
 
-        let landed = old.seek(secs)?;
+        let landed = old.seek_to_frame(secs)?;
         let short = ((secs - landed) * self.device_rate as f64).round() as i64;
         Some(Wound {
             src: old,
@@ -2347,7 +2324,6 @@ fn skip_fade_discard(owed: u64, short: i64, device_rate: u32) -> Option<u64> {
 
 enum FlushAction {
     Seek(f64),
-    Step(f64),
     SeekLive(f64),
     Track {
         pos: usize,
@@ -3050,6 +3026,9 @@ impl Source {
         let file_frames =
             stated_frames.or_else(|| file_secs.map(|s| (s * sample_rate as f64).round() as u64));
 
+        let matroska = format.format_info().short_name == "matroska";
+        let lead_in = LeadIn::of(params, track.delay.unwrap_or(0), sample_rate, matroska);
+
         let decoder = guard_decode("decoder setup", &origin, || {
             crate::codecs::registry().make_audio_decoder(params, &AudioDecoderOptions::default())
         })?
@@ -3113,11 +3092,22 @@ impl Source {
             live_ext: String::new(),
             ahead: None,
             owed_seek: None,
-            landing: Landing::Packet,
             start_at: 0,
+            lead_in,
         };
 
-        if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
+        // A Matroska track with an encoder's delay doesn't start at zero.
+        if matroska
+            && source.tape.is_none()
+            && let Some(first) = source.seek_reader(0.0)
+            && let Some(at) = time_base.and_then(|tb| tb.calc_time(first))
+        {
+            source.lead_in.first_stamped(at.as_secs_f64());
+        }
+
+        if let Some(start) = span_frames.map(|sf| sf.start).filter(|start| *start > 0)
+            && source.seek_file_to_frame(start).is_none()
+        {
             return Err(format!("seek to span start {start_secs}s failed").into());
         }
 
@@ -3218,9 +3208,9 @@ impl Source {
             // A packet the decoder gives nothing for, as some do right after a seek, still
             // moves the count.
             if self.src_frame < self.start_at
-                && let Some(at) = self.time_base.and_then(|tb| tb.calc_time(packet.pts))
+                && let Some(at) = self.secs_of(packet.pts)
             {
-                let at = at.as_secs_f64().max(0.0) * self.resampler.src_rate() as f64;
+                let at = at * self.resampler.src_rate() as f64;
                 self.src_frame = self.src_frame.max(at.round() as u64);
             }
 
@@ -3328,7 +3318,7 @@ impl Source {
         }
         let over = self.pos_frames.saturating_sub(b) as usize * 2;
         out.truncate(out.len().saturating_sub(over));
-        self.seek(a as f64 / self.device_rate as f64)
+        self.seek_to_frame(a as f64 / self.device_rate as f64)
     }
 
     /// False while the decoder's next read would wait on the disk, or a seek is still owed.
@@ -3350,47 +3340,63 @@ impl Source {
     }
 
     /// A seek a command calls off is owed rather than lost, so it lands once the bytes come in.
-    fn seek_owing(&mut self, secs: f64, landing: Landing) -> Option<f64> {
-        let landed = match landing {
-            Landing::Packet => self.seek(secs),
-            Landing::Frame => self.seek_to_frame(secs),
-        };
+    fn seek_owing(&mut self, secs: f64) -> Option<f64> {
+        let landed = self.seek_to_frame(secs);
 
-        let called_off = self
-            .ahead
-            .as_ref()
-            .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed));
-        self.owed_seek = (landed.is_none() && called_off).then_some(secs);
-        self.landing = landing;
+        self.owed_seek = (landed.is_none() && self.called_off()).then_some(secs);
 
         landed
     }
 
-    /// The decoder comes down on a packet before the target, and what it decodes up to the
-    /// target is dropped.
-    fn seek_to_frame(&mut self, secs: f64) -> Option<f64> {
-        let landed = self.seek(secs)?;
-        let target = self.inside_track(secs);
-        if target <= landed {
-            return Some(landed);
-        }
-
-        let start = self.span.map_or(0, |span| span.start);
-        self.start_at = start + (target * self.resampler.src_rate() as f64).round() as u64;
-        self.pos_frames = (target * self.device_rate as f64).round() as u64;
-
-        Some(target)
+    fn called_off(&self) -> bool {
+        self.ahead
+            .as_ref()
+            .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed))
     }
 
+    /// Lands on the frame at `secs`. The decoder comes down on a packet before it, and what it
+    /// decodes up to there is dropped.
+    fn seek_to_frame(&mut self, secs: f64) -> Option<f64> {
+        let target = self.inside_track(secs).max(0.0);
+        let rate = self.resampler.src_rate() as f64;
+        let start = self.span.map_or(0, |span| span.start);
+        let at = start + (target * rate).round() as u64;
+
+        self.unless_called_off(|src| src.seek_file_to_frame(at))?;
+
+        // Later than asked only when the decoder couldn't come down before the target.
+        let landed = match self.src_frame > at {
+            true => (self.src_frame - start) as f64 / rate,
+            false => target,
+        };
+        self.pos_frames = (landed * self.device_rate as f64).round() as u64;
+
+        Some(landed)
+    }
+
+    fn seek_file_to_frame(&mut self, at: u64) -> Option<f64> {
+        let secs = at as f64 / self.resampler.src_rate() as f64;
+        let landed = self.seek_file(self.lead_in.before(secs))?;
+        self.start_at = at;
+
+        Some(landed)
+    }
+
+    /// Lands at the start of the packet holding `secs`, or a few before it, for a caller that
+    /// works from wherever it comes down.
     fn seek(&mut self, secs: f64) -> Option<f64> {
-        // Only a seek may be called off by a command: a packet read cut short would leave the
-        // decoder mid-frame.
+        self.unless_called_off(|src| src.seek_packet(secs))
+    }
+
+    /// Only a seek may be called off by a command: a packet read cut short would leave the
+    /// decoder mid-frame.
+    fn unless_called_off(&mut self, seek: impl FnOnce(&mut Self) -> Option<f64>) -> Option<f64> {
         if let Some(ahead) = &self.ahead {
             ahead.called_off.store(false, Ordering::Relaxed);
             ahead.armed.store(true, Ordering::Relaxed);
         }
 
-        let landed = self.seek_unarmed(secs);
+        let landed = seek(self);
 
         if let Some(ahead) = &self.ahead {
             ahead.armed.store(false, Ordering::Relaxed);
@@ -3399,7 +3405,7 @@ impl Source {
         landed
     }
 
-    fn seek_unarmed(&mut self, secs: f64) -> Option<f64> {
+    fn seek_packet(&mut self, secs: f64) -> Option<f64> {
         let secs = self.inside_track(secs);
         let Some(span) = self.span else {
             let landed = self.seek_file(secs)?;
@@ -3429,47 +3435,88 @@ impl Source {
         secs.min(end.max(0.0))
     }
 
+    /// Where in the audio a container's timestamp is.
+    fn secs_of(&self, ts: Timestamp) -> Option<f64> {
+        let at = self.time_base?.calc_time(ts)?.as_secs_f64();
+
+        Some(self.lead_in.heard(at))
+    }
+
     fn seek_file(&mut self, secs: f64) -> Option<f64> {
         self.start_at = 0;
 
+        let mut from = secs;
+        let mut back = LATE_BACK_SECS;
+        if self.lead_in.from_the_start(secs) {
+            from = 0.0;
+        } else if self.lead_in.matroska {
+            from -= back;
+        }
+        let half_frame = 0.5 / self.resampler.src_rate() as f64;
+
+        // Matroska comes down on the packet after the one asked for. Asked for anything but a
+        // cluster's start, it goes on to the next cluster, and fails in the last one.
+        let landed = loop {
+            // The Matroska reader holds on to the packet its last seek found, and finds it again.
+            if self.lead_in.matroska {
+                let (origin, format) = (&self.origin, &mut self.format);
+                let _ = guard_decode("packet read", origin, || format.next_packet());
+            }
+
+            let landed = self
+                .seek_reader(self.lead_in.stamp(from))
+                .map(|stamp| self.secs_of(stamp).unwrap_or(from.max(0.0)));
+            let in_time = landed.is_some_and(|at| at <= secs.max(0.0) + half_frame);
+            let final_try = !self.lead_in.matroska || self.poisoned || self.called_off();
+            if in_time || final_try || from <= 0.0 {
+                let Some(landed) = landed else {
+                    log::warn!("seek to {secs:.3} s failed");
+                    return None;
+                };
+
+                break landed;
+            }
+
+            from = (secs - back).max(0.0);
+            back *= 2.0;
+        };
+
+        let (origin, decoder) = (&self.origin, &mut self.decoder);
+        if guard_decode("decoder reset", origin, || decoder.reset()).is_err() {
+            self.poisoned = true;
+            return None;
+        }
+
+        // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays this every pass.
+        self.resampler.reset();
+        self.src_frame = (landed * self.resampler.src_rate() as f64).round() as u64;
+
+        Some(landed)
+    }
+
+    /// The timestamp of the packet the reader comes down on.
+    fn seek_reader(&mut self, secs: f64) -> Option<Timestamp> {
         let time = Time::try_from_secs_f64(secs).unwrap_or(Time::ZERO);
 
-        let seeked = {
-            let (origin, format, track_id) = (&self.origin, &mut self.format, self.track_id);
-            guard_decode("seek", origin, || {
-                format.seek(
-                    SeekMode::Accurate,
-                    SeekTo::Time {
-                        time,
-                        track_id: Some(track_id),
-                    },
-                )
-            })
-        };
+        let (origin, format, track_id) = (&self.origin, &mut self.format, self.track_id);
+        let seeked = guard_decode("seek", origin, || {
+            format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(track_id),
+                },
+            )
+        });
         let Ok(seeked) = seeked else {
             self.poisoned = true;
             return None;
         };
-        match seeked {
-            Ok(seeked) => {
-                let (origin, decoder) = (&self.origin, &mut self.decoder);
-                if guard_decode("decoder reset", origin, || decoder.reset()).is_err() {
-                    self.poisoned = true;
-                    return None;
-                }
-                // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays this every pass.
-                self.resampler.reset();
-                let landed = self
-                    .time_base
-                    .and_then(|tb| tb.calc_time(seeked.actual_ts))
-                    .map(|t| t.as_secs_f64().max(0.0))
-                    .unwrap_or(secs);
 
-                self.src_frame = (landed * self.resampler.src_rate() as f64).round() as u64;
-                Some(landed)
-            }
+        match seeked {
+            Ok(seeked) => Some(seeked.actual_ts),
             Err(e) => {
-                log::warn!("seek failed: {e}");
+                log::debug!("seek to {secs:.3} s failed: {e}");
 
                 None
             }
@@ -3810,7 +3857,7 @@ mod tests {
         let b = rate as u64;
 
         let (mut probe, _) = Source::open(&local(&path), rate, None).expect("the fixture opens");
-        probe.seek(a_secs).expect("the probe lands on A");
+        probe.seek_to_frame(a_secs).expect("the probe lands on A");
         let mut want = Vec::new();
         while want.len() < 128 {
             assert!(
@@ -3833,10 +3880,7 @@ mod tests {
                 Some(landed) => {
                     wraps += 1;
                     cut.get_or_insert(played.len() / 2 + out.len() / 2);
-                    assert!(
-                        (landed - a_secs).abs() < 0.05,
-                        "the wrap lands on A, got {landed}"
-                    );
+                    assert_eq!(landed, a_secs, "the wrap lands on A");
                 }
                 None => assert!(more, "a loop set means the source never runs out"),
             }
@@ -5147,10 +5191,7 @@ mod tests {
             .expect("the second fixture opens");
 
         let landed = src.pos_frames;
-        assert!(
-            (landed as i64 - 72_000).abs() < 4_800,
-            "the source stands about a second and a half in, got {landed}"
-        );
+        assert_eq!(landed, 72_000, "a second and a half in");
         let segments = e.shared.segments.lock().unwrap();
         let last = segments.last().expect("the skip registered its track");
         assert_eq!(last.track, 1);
@@ -7687,7 +7728,7 @@ mod tests {
 
         let began = Instant::now();
         let (mut src, landed) = within("the called-off seek", move || {
-            let landed = src.seek_owing(3.5, Landing::Packet);
+            let landed = src.seek_owing(3.5);
             (src, landed)
         });
         assert_eq!(landed, None, "called off");
@@ -7699,7 +7740,7 @@ mod tests {
         e.shared.yield_seek.store(false, Ordering::Relaxed);
         released.store(true, Ordering::Relaxed);
         let (src, landed) = within("the owed seek", move || {
-            let landed = src.seek_owing(3.5, Landing::Packet);
+            let landed = src.seek_owing(3.5);
             (src, landed)
         });
         let landed = landed.expect("it lands once the bytes come in");
@@ -8518,6 +8559,294 @@ mod tests {
         });
         assert_eq!(run.cuts(), cuts, "the ring was left alone");
         run.quit();
+    }
+
+    /// The numbered audio in Matroska, in 20 ms packets and five second clusters with cues to them,
+    /// as the usual muxers lay it out.
+    fn numbered_mka(fx: &Fixtures, name: &str, secs: u32) -> PathBuf {
+        const PACKET_MS: u32 = 20;
+        const CLUSTER_MS: u32 = 5_000;
+
+        fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+            let mut out = id.to_vec();
+            out.extend((body.len() as u32 | 0x1000_0000).to_be_bytes());
+            out.extend_from_slice(body);
+            out
+        }
+
+        fn uint(id: &[u8], value: u32) -> Vec<u8> {
+            element(id, &value.to_be_bytes())
+        }
+
+        let wav = std::fs::read(numbered_wav(fx, "source.wav", secs)).expect("the numbered audio");
+        let audio = [
+            element(&[0xb5], &48_000f32.to_be_bytes()),
+            uint(&[0x9f], 2),
+            uint(&[0x62, 0x64], 16),
+        ];
+        let track = [
+            uint(&[0xd7], 1),
+            uint(&[0x73, 0xc5], 1),
+            uint(&[0x83], 2),
+            element(&[0x86], b"A_PCM/INT/LIT"),
+            element(&[0xe1], &audio.concat()),
+        ];
+
+        let info = [
+            uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
+            element(&[0x4d, 0x80], b"rox"),
+            element(&[0x57, 0x41], b"rox"),
+        ];
+        let index = |cues_at: u32| {
+            let seek = [
+                element(&[0x53, 0xab], &[0x1c, 0x53, 0xbb, 0x6b]),
+                uint(&[0x53, 0xac], cues_at),
+            ];
+            element(
+                &[0x11, 0x4d, 0x9b, 0x74],
+                &element(&[0x4d, 0xbb], &seek.concat()),
+            )
+        };
+
+        let mut segment = index(0);
+        segment.extend(element(&[0x15, 0x49, 0xa9, 0x66], &info.concat()));
+        segment.extend(element(
+            &[0x16, 0x54, 0xae, 0x6b],
+            &element(&[0xae], &track.concat()),
+        ));
+
+        let mut cues = Vec::new();
+        let packets: Vec<&[u8]> = wav[44..].chunks(PACKET_MS as usize * 48 * 4).collect();
+        for (n, blocks) in packets
+            .chunks((CLUSTER_MS / PACKET_MS) as usize)
+            .enumerate()
+        {
+            let at = n as u32 * CLUSTER_MS;
+            let mut cluster = uint(&[0xe7], at);
+            let place = [
+                uint(&[0xf7], 1),
+                uint(&[0xf1], segment.len() as u32),
+                uint(&[0xf0], cluster.len() as u32),
+            ];
+            cues.extend(element(
+                &[0xbb],
+                &[uint(&[0xb3], at), element(&[0xb7], &place.concat())].concat(),
+            ));
+
+            for (n, packet) in blocks.iter().enumerate() {
+                let stamp = (n as u32 * PACKET_MS) as i16;
+                let mut block = vec![0x81];
+                block.extend(stamp.to_be_bytes());
+                block.push(0x80);
+                block.extend_from_slice(packet);
+                cluster.extend(element(&[0xa3], &block));
+            }
+            segment.extend(element(&[0x1f, 0x43, 0xb6, 0x75], &cluster));
+        }
+        let index = index(segment.len() as u32);
+        segment[..index.len()].copy_from_slice(&index);
+        segment.extend(element(&[0x1c, 0x53, 0xbb, 0x6b], &cues));
+
+        let head = element(&[0x42, 0x82], b"matroska");
+        let mut out = element(&[0x1a, 0x45, 0xdf, 0xa3], &head);
+        out.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+        let path = fx.0.join(name);
+        std::fs::write(&path, out).expect("writing the fixture");
+        path
+    }
+
+    #[test]
+    fn a_matroska_seek_lands_on_its_frame() {
+        let fx = Fixtures::new("mka-seek");
+        let path = numbered_mka(&fx, "numbered.mka", 22);
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+
+        // Forwards and back, either side of a cluster's start, and inside the first and the last.
+        for secs in [
+            10.123, 10.1, 3.0, 4.995, 5.01, 0.0, 14.999, 15.0, 7.0, 21.5, 20.01, 21.0,
+        ] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs), "the landing at {secs}");
+
+            let mut out = Vec::new();
+            assert!(src.next_chunk(48_000, &mut out));
+            let from = (secs * 48_000.0).round() as i64;
+            assert_eq!(numbered(out[0], out[1]), from, "the audio at {secs}");
+        }
+    }
+
+    #[test]
+    fn an_opus_seek_gives_what_a_straight_decode_gives() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+
+        let path = fixtures.join("dense-transients.opus");
+        let whole = decode_all(&path, None);
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        for secs in [1.234, 0.0, 0.003, 0.7, 1.5] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+
+            let from = (secs * 48_000.0).round() as usize;
+            let got = drain_source(&mut src);
+            assert_eq!(got.len(), whole.len() - from * 2);
+            assert!(
+                got.iter()
+                    .zip(&whole[from * 2..])
+                    .all(|(got, want)| (got - want).abs() < 1e-4),
+                "the audio at {secs}"
+            );
+        }
+
+        // Matroska's timestamps are whole milliseconds, so the audio is within one of the target.
+        let path = fixtures.join("dense-transients.mka");
+        let whole = decode_all(&path, None);
+        for secs in [0.1, 0.25, 0.4] {
+            let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+
+            let got = drain_source(&mut src);
+            let from = (secs * 48_000.0).round() as usize;
+            assert!(
+                (from - 48..=from + 48).any(|at| {
+                    got.iter()
+                        .take(960)
+                        .zip(&whole[at * 2..])
+                        .all(|(got, want)| (got - want).abs() < 1e-4)
+                }),
+                "the audio at {secs}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_seek_lands_on_its_frame_paused_and_playing() {
+        let fx = Fixtures::new("seek-frame");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+
+        deck.send([Cmd::Seek(30.0123)]);
+        deck.rest_at(30.0123);
+
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        deck.hear(9_600);
+        assert_eq!(deck.heard[0], 1_440_590, "it plays from the landing");
+
+        for target in [41.0077, 12.5001, 0.1009] {
+            let from = (target * 48_000.0_f64).round() as i64;
+            let left_at = deck.secs();
+            deck.heard.clear();
+            deck.send([Cmd::Seek(target)]);
+
+            wait_for("the landing", || {
+                deck.block();
+                let at = deck.secs();
+                assert!(
+                    (left_at..left_at + 5.0).contains(&at)
+                        || (from as f64 / 48_000.0..target + 5.0).contains(&at),
+                    "the position goes to {target} with nothing in between, got {at}"
+                );
+                deck.heard
+                    .last()
+                    .is_some_and(|last| (from + 4_800..from + 240_000).contains(last))
+            });
+            let landed = deck
+                .heard
+                .iter()
+                .position(|frame| *frame == from)
+                .expect("the target's own frame is heard");
+            assert!(
+                deck.heard[landed..]
+                    .windows(2)
+                    .all(|pair| pair[1] == pair[0] + 1)
+            );
+        }
+
+        deck.quit();
+    }
+
+    #[test]
+    fn a_drag_of_seeks_rests_on_the_last() {
+        let fx = Fixtures::new("seek-drag");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+
+        for n in 0..120 {
+            deck.send([Cmd::Seek(10.0 + f64::from(n) * 0.3337)]);
+            deck.block();
+        }
+        let last = 10.0 + 119.0 * 0.3337;
+        deck.rest_at(last);
+
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        deck.hear(4_800);
+        assert_eq!(deck.heard[0], (last * 48_000.0).round() as i64);
+
+        deck.quit();
+    }
+
+    #[test]
+    fn a_loop_is_the_same_frames_every_pass() {
+        const PASSES: usize = 50;
+
+        let fx = Fixtures::new("ab-passes");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let (a, b) = (30.0123, 30.6234);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+        deck.send([Cmd::SetAbLoop(Some((a, b)))]);
+        deck.rest_at(a);
+
+        let (first, end) = (1_440_590, 1_469_923);
+        let marks = deck.shared.ab().expect("the section is set");
+        assert!((marks.0 - a).abs() < 1e-4 && (marks.1 - b).abs() < 1e-4);
+
+        let pass = (end - first) as usize;
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        while deck.heard.len() < PASSES * pass {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(60),
+                "it keeps going"
+            );
+            deck.block();
+            std::thread::yield_now();
+        }
+
+        for (n, frame) in deck.heard[..PASSES * pass].iter().enumerate() {
+            assert_eq!(*frame, first + (n % pass) as i64, "frame {n}");
+        }
+
+        deck.quit();
+    }
+
+    #[test]
+    fn an_output_swap_keeps_the_frame() {
+        let fx = Fixtures::new("swap-frame");
+        let mut e = engine_over(vec![local(numbered_wav(&fx, "numbered.wav", 5))]);
+        let source = ready_to_skip(&mut e, 0);
+        let source = e.seek_to(source, 2.3456);
+
+        let (producer, _ring) = rtrb::RingBuffer::<f32>::new(FULL_RING * 5);
+        let source = e.swap_output(producer, source).expect("it stays open");
+        assert_eq!(source.pos_frames, 112_589);
+    }
+
+    #[test]
+    fn a_wind_and_a_decode_window_keep_the_packets_start() {
+        let fx = Fixtures::new("packet-landing");
+        let path = flac_fixture(&fx, "tone.flac", 3.0);
+        let whole = decode_all(&path, None);
+
+        // 1.5 s is 2,368 frames into its packet.
+        let packet = 17 * 4_096;
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        src.seek(1.5).expect("it lands");
+        assert_eq!(src.pos_frames, packet as u64);
+        assert_eq!(drain_source(&mut src), whole[packet * 2..]);
+
+        let window = decode_window(&local(&path), 1.5, 48_000, 4_800).expect("it decodes");
+        assert_eq!(window[..4_800], whole[packet * 2..][..4_800]);
     }
 
     #[test]

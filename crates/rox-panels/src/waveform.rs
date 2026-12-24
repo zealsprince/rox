@@ -790,7 +790,7 @@ impl WaveformPanel {
         };
         let width = f64::from(self.scrub.width().unwrap_or(0.0));
 
-        (now.position_secs / duration * width).round() as i64
+        (now.position_secs / duration * width * 2.0).round() as i64
     }
 
     fn changing(&self) -> bool {

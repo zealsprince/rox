@@ -21,7 +21,7 @@ use crate::store;
 /// Shared by the scan and external opens. No video containers: a scan must not swallow films.
 pub const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "aifc", "mka",
-    "caf",
+    "caf", "wv",
 ];
 
 pub const CUE_EXTENSION: &str = "cue";
@@ -784,7 +784,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
 
 /// Isolated per file: a parser error or panic costs that file its tags, never the scan.
 fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
-    use crate::text_tags::{raw_id3v2, raw_ilst, raw_vorbis};
+    use crate::text_tags::{raw_ape, raw_id3v2, raw_ilst, raw_vorbis};
 
     let source = crate::tag_source::open(path).ok()?;
     let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
@@ -860,6 +860,17 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 Some((TaggedFile::from(mp4), reads))
             }
 
+            Some(lofty::file::FileType::WavPack) => {
+                let mut reader = probe.into_inner();
+                let (file, tag) = crate::ape::read_wavpack(&mut reader, opts).ok()?;
+                let reads = FormatReads {
+                    rating: tag.as_ref().and_then(crate::rating::from_ape),
+                    raw: tag.as_ref().map(raw_ape).unwrap_or_default(),
+                    ..FormatReads::default()
+                };
+                Some((file, reads))
+            }
+
             Some(lofty::file::FileType::Wav) => {
                 let mut reader = probe.into_inner();
                 let wav = WavFile::read_from(&mut reader, opts).ok()?;
@@ -900,6 +911,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         lofty::file::FileType::Opus => Some("opus"),
         lofty::file::FileType::Aiff => Some("aiff"),
         lofty::file::FileType::Aac => Some("aac"),
+        lofty::file::FileType::WavPack => Some("wavpack"),
         _ => None,
     } {
         row.codec = codec.to_string();

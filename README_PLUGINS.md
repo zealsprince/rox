@@ -2019,9 +2019,9 @@ signal that reaches a plugin on every OS when rox goes away without a shutdown.
 ## Streams
 
 The plugin hands rox container bytes, and rox decodes them with the same decoder it
-uses for files. It reads CAF, MP4, Matroska, Ogg, AIFF, WAV, and raw ADTS AAC and MP3.
-There's no MPEG-TS reader, so a segmented upstream is the plugin's to join into one
-continuous stream in one of those containers.
+uses for files. It reads CAF, MP4, Matroska, Ogg, AIFF, WAV, WavPack, and raw ADTS AAC
+and MP3. There's no MPEG-TS reader, so a segmented upstream is the plugin's to join into
+one continuous stream in one of those containers.
 
 How rox reads depends on what `source.open` said:
 

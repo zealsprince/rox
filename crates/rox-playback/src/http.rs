@@ -254,6 +254,8 @@ pub fn extension_for(content_type: &str) -> Option<&'static str> {
 
         "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("m4a"),
 
+        "audio/x-wavpack" | "audio/wavpack" => Some("wv"),
+
         _ => None,
     }
 }
@@ -1744,6 +1746,8 @@ mod tests {
     fn a_content_type_with_parameters_still_maps() {
         assert_eq!(extension_for("audio/mpeg; charset=UTF-8"), Some("mp3"));
         assert_eq!(extension_for("AUDIO/FLAC"), Some("flac"));
+        assert_eq!(extension_for("audio/x-wavpack"), Some("wv"));
+        assert_eq!(extension_for("audio/wavpack"), Some("wv"));
         assert_eq!(extension_for("application/octet-stream"), None);
     }
 

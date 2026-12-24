@@ -358,7 +358,7 @@ impl ToastStack {
             .flex()
             .flex_col()
             .gap(tokens::SPACE_SM)
-            .bg(palette::bg_menu())
+            .bg(palette::bg_menu_opaque())
             .border_1()
             .border_color(palette::border())
             .rounded(tokens::RADIUS)

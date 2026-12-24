@@ -6,6 +6,7 @@ use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
 use rox_core::settings::declared;
 use rox_core::settings::panel_presets::PresetEntry;
+use rox_panel_kit::bar_control;
 
 pub(crate) type NavSlot = (usize, Option<usize>);
 
@@ -807,7 +808,7 @@ impl Workspace {
 
     pub(crate) fn menubar(&self, revealed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let native_menus = cfg!(target_os = "macos");
-        div()
+        rox_panel_kit::titlebar(div())
             .relative()
             .flex()
             .flex_row()
@@ -818,7 +819,6 @@ impl Workspace {
             .border_b_1()
             .border_color(palette::border())
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_press)
             .when(!native_menus, |d| d.child(self.menubar_capture(cx)))
             .children(self.traffic_lights(window, cx))
             .children(self.mini_button(cx).map(bar_control))
@@ -2467,14 +2467,6 @@ fn chip_close(tip: Option<panel::Tip>, on_press: impl Fn(&mut App) + 'static) ->
         Some(tip) => tip.apply(close).into_any_element(),
         None => close.into_any_element(),
     }
-}
-
-/// gpui hands a press to every hitbox under it, so an unwrapped control drags the window.
-fn bar_control(control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(control)
 }
 
 #[derive(Default)]

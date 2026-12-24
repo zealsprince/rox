@@ -1,10 +1,18 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+use gpui::{
+    Context, FocusHandle, IntoElement, Modifiers, Render, TestAppContext, Window, div, point,
+    prelude::*, px,
+};
 
 use super::{
     CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-    RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, icons, opening_alpha, reveal_alphas,
-    row_bits,
+    RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, heart, icons, opening_alpha,
+    reveal_alphas, row_bits,
 };
+use crate::marks::Marks;
 use crate::panel::Align;
 
 fn texts() -> PieceTexts {
@@ -559,5 +567,48 @@ fn the_opening_line_leaves_before_the_track_arrives() {
     for step in 0..=20 {
         let (track, line) = reveal_alphas(step as f32 / 20.0);
         assert!(track == 0.0 || line == 0.0, "both show at step {step}");
+    }
+}
+
+struct HeartBar {
+    marks: Marks,
+    focus: FocusHandle,
+    toggles: Rc<Cell<usize>>,
+}
+
+impl Render for HeartBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let toggles = self.toggles.clone();
+        let toggle = self
+            .marks
+            .id
+            .map(|_| move |_: &_, _: &mut _, _: &mut _| toggles.set(toggles.get() + 1));
+        div().track_focus(&self.focus).size(px(200.)).child(heart(
+            self.marks,
+            1.,
+            &self.focus,
+            toggle,
+        ))
+    }
+}
+
+#[gpui::test]
+fn a_press_on_the_heart_still_focuses_its_panel(cx: &mut TestAppContext) {
+    for id in [Some(1), None] {
+        let toggles = Rc::new(Cell::new(0));
+        let (bar, cx) = cx.add_window_view(|_, cx| HeartBar {
+            marks: Marks {
+                id,
+                ..Marks::default()
+            },
+            focus: cx.focus_handle(),
+            toggles: toggles.clone(),
+        });
+        let focus = bar.read_with(cx, |bar, _| bar.focus.clone());
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+
+        cx.simulate_click(point(px(8.), px(8.)), Modifiers::none());
+        assert!(cx.update(|window, _| focus.is_focused(window)));
+        assert_eq!(toggles.get(), usize::from(id.is_some()));
     }
 }

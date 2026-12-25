@@ -29,7 +29,7 @@ use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
     BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
-    EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, ImportWorkspace,
+    EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp, ImportWorkspace,
     IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack,
     OpenAbout, OpenAddons, OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer,
     OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenRecap,
@@ -438,7 +438,7 @@ mod defaults {
 }
 
 pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    vec![
+    let mut commands = vec![
         command!(
             "toggle_playback",
             "keymap-toggle-playback",
@@ -1846,7 +1846,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "canvas-key-select-all.description",
             Reach::Panel
         ),
-    ]
+    ];
+
+    // The other systems have no such thing as a hidden app, so the Keymap page there leaves it out.
+    if cfg!(target_os = "macos") {
+        commands.push(command!(
+            "hide_app",
+            "keymap-hide-app",
+            Group::Windows,
+            None,
+            &["cmd-h"],
+            HideApp,
+            "keymap-hide-app.description"
+        ));
+    }
+
+    commands
 });
 
 const SET_SPEED: &str = "set_speed";

@@ -17,6 +17,7 @@ actions!(
         DecreaseFontSize,
         ResetFontSize,
         TogglePostShader,
+        HideApp,
         Quit,
         NewWindow,
         OpenConsole,
@@ -140,6 +141,7 @@ pub fn init(cx: &mut App) {
     rox_dock::on_panel_dropped(cx, launcher::panel_dropped);
     crate::composite::init(cx);
     crate::panels::navigation::steer::init(cx);
+    cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {

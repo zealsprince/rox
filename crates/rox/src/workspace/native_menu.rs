@@ -47,9 +47,10 @@ fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
     menu.entries
         .iter()
         .filter_map(|entry| match entry {
-            MenuEntry::Item(item) => action_item(*item, playing),
+            MenuEntry::Item(item) => Some(item_group(*item, playing)),
             _ => None,
         })
+        .flatten()
         .chain([gpui::MenuItem::separator()])
         .chain(action_item(switch, playing))
         .collect()
@@ -61,7 +62,7 @@ pub(crate) fn rebuild(_cx: &mut App) {}
 #[cfg(target_os = "macos")]
 fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> {
     match entry {
-        MenuEntry::Item(item) => action_item(*item, playing).into_iter().collect(),
+        MenuEntry::Item(item) => item_group(*item, playing),
         MenuEntry::AddonSection(_) if !addons_show() => Vec::new(),
         MenuEntry::Section(_) | MenuEntry::AddonSection(_) => vec![gpui::MenuItem::separator()],
         MenuEntry::Panels(section) => match section.group {
@@ -134,6 +135,20 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
             items: renderer_items(PanelTarget::Open),
         })],
     }
+}
+
+/// Hide belongs above Quit in every Mac app's menu. No other system has it, so MENUS doesn't.
+#[cfg(target_os = "macos")]
+fn item_group(item: MenuItem, playing: bool) -> Vec<gpui::MenuItem> {
+    let mut items = Vec::new();
+    if matches!(item.action, MenuAction::Quit) {
+        let label = rox_i18n::t!("native-menu-hide", what = "rox");
+        items.push(gpui::MenuItem::action(label, HideApp));
+        items.push(gpui::MenuItem::separator());
+    }
+
+    items.extend(action_item(item, playing));
+    items
 }
 
 #[cfg(target_os = "macos")]

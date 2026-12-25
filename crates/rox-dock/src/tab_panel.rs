@@ -730,8 +730,11 @@ impl TabPanel {
         cx: &mut Context<Self>,
     ) {
         let view = cx.entity().clone();
-        let zoomed = self.zoomed;
-        let zoomable = self.zoomable(cx).map_or(false, |v| v.menu_visible());
+        let (zoomed, zoomable) = match crate::outer_group(&self.dock_area, window, cx) {
+            Some(outer) => (outer.read(cx).zoomed, outer.read(cx).zoomable(cx)),
+            None => (self.zoomed, self.zoomable(cx)),
+        };
+        let zoomable = zoomable.map_or(false, |v| v.menu_visible());
 
         let focus_handle = self.focus_handle(cx);
 
@@ -808,7 +811,8 @@ impl TabPanel {
             return div();
         }
 
-        let zoomed = self.zoomed;
+        let zoomed = crate::outer_group(&self.dock_area, window, cx)
+            .map_or(self.zoomed, |outer| outer.read(cx).zoomed);
         let view = cx.entity().clone();
         let zoomable_toolbar_visible = state.zoomable.map_or(false, |v| v.toolbar_visible());
 
@@ -1541,6 +1545,11 @@ impl TabPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(outer) = crate::outer_group(&self.dock_area, window, cx) {
+            outer.update(cx, |outer, cx| outer.toggle_zoom(window, cx));
+            return;
+        }
+
         if self.zoomable(cx).is_none() {
             return;
         }

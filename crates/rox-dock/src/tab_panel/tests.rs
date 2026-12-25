@@ -985,6 +985,64 @@ fn self_drop(window: &mut Window, cx: &mut App) -> SelfDrop {
 }
 
 #[gpui::test]
+fn zooming_inside_a_nested_dock_zooms_the_panel_that_holds_it(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Host);
+    let at = window
+        .update(cx, |_, window, cx| self_drop(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+
+    for group in [&at.inner, &at.deep] {
+        for zoomed in [true, false] {
+            window
+                .update(cx, |_, window, cx| {
+                    group.update(cx, |group, cx| group.toggle_zoom(window, cx));
+                })
+                .unwrap();
+            cx.run_until_parked();
+
+            cx.update(|cx| {
+                assert_eq!(at.outer.read(cx).zoomed, zoomed);
+                assert_eq!(at.root.read(cx).zoom_view.is_some(), zoomed);
+                assert!(!group.read(cx).zoomed);
+                assert!(
+                    at.grids
+                        .iter()
+                        .all(|grid| grid.read(cx).zoom_view.is_none())
+                );
+            });
+        }
+    }
+}
+
+/// A popped-out host keeps the group it left on record, and that group is in another window.
+#[gpui::test]
+fn zooming_in_a_popped_out_nested_dock_leaves_the_window_it_left_alone(
+    cx: &mut gpui::TestAppContext,
+) {
+    let window = cx.add_window(|_, _| Host);
+    let popout = cx.add_window(|_, _| Host);
+    let at = window
+        .update(cx, |_, window, cx| self_drop(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+
+    popout
+        .update(cx, |_, window, cx| {
+            at.inner
+                .update(cx, |inner, cx| inner.toggle_zoom(window, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(at.inner.read(cx).zoomed);
+        assert!(!at.outer.read(cx).zoomed);
+        assert!(at.root.read(cx).zoom_view.is_none());
+    });
+}
+
+#[gpui::test]
 fn a_panel_never_drops_into_a_group_inside_itself(cx: &mut gpui::TestAppContext) {
     let window = cx.add_window(|_, _| Host);
 

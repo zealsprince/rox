@@ -371,6 +371,44 @@ pub fn home_of(tabs: &Entity<TabPanel>, cx: &App) -> Option<Home> {
     None
 }
 
+/// The outermost tab group in `window` that `area` sits inside, when `area` is nested. Zooming
+/// acts on that one: a nested area's own zoom only fills the slot it's drawn in.
+///
+/// Doesn't read `area` unless it's nested, since a window's own dock can be mid-update here.
+pub(crate) fn outer_group(
+    area: &WeakEntity<DockArea>,
+    window: &Window,
+    cx: &App,
+) -> Option<Entity<TabPanel>> {
+    let mut area = area.clone();
+    let mut outer = None;
+    for _ in 0..64 {
+        if !is_nested_area(area.entity_id(), cx) {
+            break;
+        }
+
+        let host = area.upgrade()?.read(cx).nested?;
+        let owner = cx
+            .try_global::<PanelOwners>()
+            .and_then(|owners| owners.0.get(&host))
+            .and_then(WeakEntity::upgrade);
+        let Some(owner) = owner else {
+            break;
+        };
+
+        // A popped-out host still names the group it left, back in the other window.
+        let above = owner.read(cx).dock_area.clone();
+        if above.upgrade()?.read(cx).window != window.window_handle() {
+            break;
+        }
+
+        area = above;
+        outer = Some(owner);
+    }
+
+    outer
+}
+
 pub enum DockEvent {
     LayoutChanged,
 

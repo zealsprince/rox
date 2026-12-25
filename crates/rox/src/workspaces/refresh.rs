@@ -723,8 +723,8 @@ fn merge_map(
     out
 }
 
-/// The new arrangement of a part of the dock, with the user's settings carried into it. A
-/// split's sizes belong to the old arrangement, so the new one's stand.
+/// The new arrangement of a part of the dock, with the user's settings carried into it. A split
+/// the update rearranged takes its new sizes, and one it left alone keeps the user's.
 fn carry(base: &Value, ours: &Value, theirs: &Value) -> Value {
     let mut out = theirs.clone();
 
@@ -736,13 +736,46 @@ fn carry(base: &Value, ours: &Value, theirs: &Value) -> Value {
     let from_base = keyed(children(base));
     let from_ours = keyed(children(ours));
     let mut seen = HashMap::new();
+    let mut splits = Vec::new();
+    for (was, left) in children(base).iter().zip(children(ours)) {
+        pair_splits(was, left, &mut splits);
+    }
     if let Some(Value::Array(kids)) = out.get_mut("children") {
         for kid in kids {
             carry_into(kid, &from_base, &from_ours, &mut seen);
+            carry_sizes(kid, &splits);
         }
     }
 
     out
+}
+
+/// Every split under `base` with the user's copy of it. The two have the same shape.
+fn pair_splits<'a>(base: &'a Value, ours: &'a Value, out: &mut Vec<(&'a Value, &'a Value)>) {
+    if panel_name(base) == Some("StackPanel") {
+        out.push((base, ours));
+    }
+
+    for (was, left) in children(base).iter().zip(children(ours)) {
+        pair_splits(was, left, out);
+    }
+}
+
+/// Gives a split the user's sizes where one split of the old arrangement holds the same panels.
+/// Two that do can't be told apart, and take the new sizes.
+fn carry_sizes(node: &mut Value, splits: &[(&Value, &Value)]) {
+    if panel_name(node) == Some("StackPanel") {
+        let mut same = splits.iter().filter(|(was, _)| same_shape(was, node));
+        if let (Some((was, left)), None) = (same.next(), same.next()) {
+            merge_info(node, was.get("info"), left.get("info"));
+        }
+    }
+
+    if let Some(Value::Array(kids)) = node.get_mut("children") {
+        for kid in kids {
+            carry_sizes(kid, splits);
+        }
+    }
 }
 
 fn merge_info(node: &mut Value, base: Option<&Value>, ours: Option<&Value>) {

@@ -86,8 +86,7 @@
                         "panel": {
                           "anchor": true,
                           "max_width": 480.0,
-                          "chips": "inline",
-                          "quick_play": true
+                          "chips": "inline"
                         }
                       }
                     }

@@ -385,7 +385,7 @@ fn a_visit_to_cinema_leaves_it_without_a_size() {
 }
 
 #[test]
-fn the_shipped_cinema_button_switches_to_cinema() {
+fn the_shipped_strips_open_search_and_switch_to_cinema() {
     use crate::panels::controls::ControlsConfig;
 
     let (bundle, _) = shipped_bundle("(Default)").expect("Default ships");
@@ -409,15 +409,22 @@ fn the_shipped_cinema_button_switches_to_cinema() {
         let layout = bundle.layouts.iter().find(|l| l.name == name).unwrap();
         let mut found = Vec::new();
         controls(&layout.dump["center"], &mut found);
-        assert_eq!(
-            found.len(),
-            1,
-            "{name} carries one strip of custom controls"
-        );
+        let strips: Vec<ControlsConfig> = found
+            .into_iter()
+            .map(|config| serde_json::from_value(config).unwrap())
+            .collect();
+        let [search, cinema] = strips.as_slice() else {
+            panic!("{name} carries a strip for Search and one for Cinema");
+        };
 
-        let config: ControlsConfig = serde_json::from_value(found.remove(0)).unwrap();
-        let [button] = config.buttons.as_slice() else {
-            panic!("{name}'s strip holds one button");
+        let [search] = search.buttons.as_slice() else {
+            panic!("{name}'s search strip holds one button");
+        };
+        assert_eq!(search.action, "open_quick_play");
+        assert!(crate::keymap::dispatches(&search.action));
+
+        let [button] = cinema.buttons.as_slice() else {
+            panic!("{name}'s Cinema strip holds one button");
         };
         assert_eq!(button.action, "switch_layout:Cinema");
         assert_eq!(button.state, rox_panel_api::buttons::LAYOUT_STATE);

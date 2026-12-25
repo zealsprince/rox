@@ -244,10 +244,10 @@ fn a_1_36_5_default_look_gains_cinema_and_the_new_default() {
         );
     }
 
-    // The working copy 1.36.5 left gains Default's Cinema button.
+    // The working copy 1.36.5 left gains the Search and Cinema buttons.
     let live = look.layout.as_ref().unwrap();
     assert_eq!(panels(&working, "custom controls").len(), 0);
-    assert_eq!(panels(live, "custom controls").len(), 1);
+    assert_eq!(panels(live, "custom controls").len(), 2);
 
     // What 1.36.5 wrote out for a panel and the shipped file never named stays.
     let cover = panels(live, "cover art")[0];
@@ -291,7 +291,7 @@ fn the_pre_canvas_cinema_becomes_the_canvas_one() {
     assert_eq!(milkdrop.len(), 1);
     assert_eq!(panels(canvas[0], "milkdrop").len(), 1);
     assert_eq!(milkdrop[0]["info"]["panel"]["duration_secs"], json!(12.0));
-    assert_eq!(panels(working, "custom controls").len(), 1);
+    assert_eq!(panels(working, "custom controls").len(), 2);
 }
 
 #[test]
@@ -306,12 +306,11 @@ fn a_changed_panel_and_a_resized_split_keep_their_changes() {
     let title = columns.iter_mut().find(|c| c["key"] == "title").unwrap();
     title["width"] = json!(512.0);
 
-    let sizes = live["center"]["info"]["stack"]["sizes"]
-        .as_array_mut()
-        .unwrap();
-    let last = sizes.len() - 1;
-    sizes[last] = json!(777.0);
-    let resized = live["center"]["info"]["stack"]["sizes"].clone();
+    // The split between the art and the library. The update takes the Query box above it out of
+    // the outer split, which moves this one up a place.
+    let sizes = &mut live["center"]["children"][2]["info"]["stack"]["sizes"];
+    sizes[1] = json!(777.0);
+    let resized = sizes.clone();
 
     refreshed(&mut look);
 
@@ -322,10 +321,13 @@ fn a_changed_panel_and_a_resized_split_keep_their_changes() {
         .unwrap();
     let title = columns.iter().find(|c| c["key"] == "title").unwrap();
     assert_eq!(title["width"], json!(512.0));
-    assert_eq!(live["center"]["info"]["stack"]["sizes"], resized);
+    assert_eq!(
+        live["center"]["children"][1]["info"]["stack"]["sizes"],
+        resized
+    );
 
     // The update still landed around them.
-    assert_eq!(panels(live, "custom controls").len(), 1);
+    assert_eq!(panels(live, "custom controls").len(), 2);
 }
 
 #[test]
@@ -531,7 +533,7 @@ fn a_refreshed_layout_keeps_its_window_size_and_place() {
         edit.size.map(|z| (z.width, z.height)),
         Some((1333.0, 777.0))
     );
-    assert_eq!(panels(&edit.dump, "custom controls").len(), 1);
+    assert_eq!(panels(&edit.dump, "custom controls").len(), 2);
 
     assert_eq!(serde_json::to_value(&s.windows).unwrap(), windows);
 }

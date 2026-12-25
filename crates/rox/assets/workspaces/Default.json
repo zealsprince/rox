@@ -22,9 +22,50 @@
                         "panel": {
                           "locked": true,
                           "anchor": true,
+                          "min_width": 44.0,
                           "max_width": 24.0,
                           "max_height": 24.0,
                           "align": "left"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "custom controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 40.0,
+                          "max_height": 24.0,
+                          "buttons": [
+                            {
+                              "id": 1,
+                              "action": "open_quick_play",
+                              "state": "",
+                              "cases": [
+                                {
+                                  "when": "",
+                                  "icon": "icons/search.svg",
+                                  "color": "text",
+                                  "tip": ""
+                                }
+                              ]
+                            }
+                          ],
+                          "items": [
+                            1
+                          ],
+                          "align": "center"
                         }
                       }
                     }
@@ -142,7 +183,7 @@
                       "info": {
                         "panel": {
                           "locked": true,
-                          "max_width": 64.0,
+                          "max_width": 40.0,
                           "max_height": 24.0,
                           "open_on_click": true,
                           "always_modal": true
@@ -292,38 +333,18 @@
               "info": {
                 "stack": {
                   "sizes": [
-                    48.0,
+                    44.0,
                     40.0,
-                    450.0,
+                    40.0,
+                    417.0,
                     94.0,
                     40.0,
-                    43.0,
+                    40.0,
                     300.0,
                     44.0,
                     128.0
                   ],
                   "axis": 0
-                }
-              }
-            },
-            {
-              "panel_name": "TabPanel",
-              "children": [
-                {
-                  "panel_name": "search",
-                  "children": [],
-                  "info": {
-                    "panel": {
-                      "anchor": true,
-                      "max_height": 24.0,
-                      "chips": "inline"
-                    }
-                  }
-                }
-              ],
-              "info": {
-                "tabs": {
-                  "active_index": 0
                 }
               }
             },
@@ -945,7 +966,6 @@
             "stack": {
               "sizes": [
                 40.0,
-                30.0,
                 537.0,
                 240.0,
                 40.0
@@ -1164,9 +1184,50 @@
                         "panel": {
                           "locked": true,
                           "anchor": true,
+                          "min_width": 44.0,
                           "max_width": 24.0,
                           "max_height": 24.0,
                           "align": "left"
+                        }
+                      }
+                    }
+                  ],
+                  "info": {
+                    "tabs": {
+                      "active_index": 0
+                    }
+                  }
+                },
+                {
+                  "panel_name": "TabPanel",
+                  "children": [
+                    {
+                      "panel_name": "custom controls",
+                      "children": [],
+                      "info": {
+                        "panel": {
+                          "locked": true,
+                          "max_width": 40.0,
+                          "max_height": 24.0,
+                          "buttons": [
+                            {
+                              "id": 1,
+                              "action": "open_quick_play",
+                              "state": "",
+                              "cases": [
+                                {
+                                  "when": "",
+                                  "icon": "icons/search.svg",
+                                  "color": "text",
+                                  "tip": ""
+                                }
+                              ]
+                            }
+                          ],
+                          "items": [
+                            1
+                          ],
+                          "align": "center"
                         }
                       }
                     }
@@ -1329,7 +1390,7 @@
                       "info": {
                         "panel": {
                           "locked": true,
-                          "max_width": 64.0,
+                          "max_width": 40.0,
                           "max_height": 24.0,
                           "open_on_click": true,
                           "always_modal": true
@@ -1480,13 +1541,14 @@
               "info": {
                 "stack": {
                   "sizes": [
-                    48.0,
+                    44.0,
                     40.0,
-                    1790.0,
+                    40.0,
+                    1769.0,
                     52.0,
                     107.0,
                     40.0,
-                    55.0,
+                    40.0,
                     300.0,
                     44.0,
                     128.0

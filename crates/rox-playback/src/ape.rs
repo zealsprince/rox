@@ -2,9 +2,12 @@
 //! decodes the frames; this finds them, seeks, and fills symphonia's buffers.
 //!
 //! A frame lasts from 1.7 to 27 seconds and only shows it's intact once all of it is decoded,
-//! which takes up to half a second. So a packet is a short slice of a frame, the decoder finishes
-//! a frame before playing any of it, and it gets on with the next one a slice at a time. Only the
-//! longest frames can't wait where there was no time to prepare them: see `ApeDecoder::eager`.
+//! which can take a few tenths of a second. So a packet is a short slice of a frame, the decoder
+//! finishes a frame before playing any of it, and it gets on with the next one a slice at a time.
+//! Only the longest frames can't wait where there was no time to prepare them: see
+//! `ApeDecoder::eager`.
+//!
+//! A seek decodes a frame up to where it lands, so the decoder keeps the frames it has across one.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -447,6 +450,8 @@ impl FormatReader for ApeReader<'_> {
 struct Held {
     frame: Frame,
     index: Option<u32>,
+    /// It's from before a seek, and only plays once it's loaded again.
+    stale: bool,
     cut: bool,
     /// How many blocks of it can play. The rest of a cut frame is left out, and a damaged one
     /// plays as silence, since what comes out of it is noise.
@@ -458,6 +463,7 @@ impl Held {
         Held {
             frame: Frame::new(format),
             index: None,
+            stale: false,
             cut: false,
             good: None,
         }
@@ -465,10 +471,15 @@ impl Held {
 
     fn load(&mut self, part: &Part<'_>) {
         self.index = Some(part.frame);
+        self.stale = false;
         self.cut = part.cut;
         self.good = Some(part.blocks as usize);
         let loaded = self.frame.load(part.data, part.skip, part.blocks);
         self.note(loaded);
+    }
+
+    fn holds(&self, frame: u32) -> bool {
+        self.index == Some(frame) && !self.stale
     }
 
     fn decode_to(&mut self, block: usize) {
@@ -538,17 +549,16 @@ impl ApeDecoder {
         let Some((slice, mut rest)) = Slice::read(data) else {
             return decode_error("ape: malformed packet");
         };
-        let playing = Some(slice.frame);
         let eager = self.eager;
         let needed = |held: &Held| match eager {
             true => (held.frame.done() + (PACE * SLICE) as usize).max(slice.to as usize),
             false => usize::MAX,
         };
-        if self.now.index != playing {
+        if self.now.index != Some(slice.frame) {
             std::mem::swap(&mut self.now, &mut self.ahead);
         }
         while let Some((part, after)) = Part::read(rest) {
-            if Some(part.frame) == playing {
+            if part.frame == slice.frame {
                 self.now.load(&part);
             } else {
                 // What a frame finds out about the file saves the next one the search.
@@ -558,7 +568,7 @@ impl ApeDecoder {
             }
             rest = after;
         }
-        if self.now.index != playing {
+        if !self.now.holds(slice.frame) {
             return decode_error("ape: a packet is missing");
         }
         self.now.play_to(needed(&self.now));
@@ -570,7 +580,7 @@ impl ApeDecoder {
 
         // In step with this one, so it's ready when this one ends. Behind a seek it can be far
         // behind, and catching up at once would leave a gap.
-        if self.ahead.index.is_some() && self.ahead.index > playing {
+        if self.ahead.holds(slice.frame.saturating_add(1)) {
             let share = slice.to as usize * self.ahead.frame.blocks();
             let most = self.ahead.frame.done() + (PACE * SLICE) as usize;
             self.ahead.decode_to(share.div_ceil(blocks).min(most));
@@ -622,8 +632,8 @@ impl ApeDecoder {
 
 impl AudioDecoder for ApeDecoder {
     fn reset(&mut self) {
-        self.now.index = None;
-        self.ahead.index = None;
+        self.now.stale = true;
+        self.ahead.stale = true;
         self.clear();
     }
 

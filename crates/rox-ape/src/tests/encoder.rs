@@ -3,7 +3,7 @@
 //! other. The README of rox-playback's fixtures says how its files were checked.
 
 use crate::checksum::Checksum;
-use crate::filter::Int;
+use crate::filter::{Filter, Int, filters, undo};
 use crate::predictor::Predictor;
 use crate::range::{MODEL, OLD_MODEL, State};
 use crate::{Format, Level};
@@ -128,12 +128,19 @@ impl Writer {
 
 /// The value that comes out as `sample`: every step of the decoder adds to it, and none of what
 /// they add depends on it.
-fn residual<T: Int>(predictor: &mut Predictor<T>, sample: i32, other: i32) -> i64 {
-    let added = predictor.clone().undo(0, other);
+fn residual<T: Int>(channel: &mut Channel<T>, sample: i32, other: i32) -> i64 {
+    let decode = |channel: &mut Channel<T>, value| {
+        let mut value = [T::new(value)];
+        undo(&mut channel.0, &mut value);
+        channel.1.undo(value[0], other)
+    };
+    let added = decode(&mut channel.clone(), 0);
     let value = sample.wrapping_sub(added).into();
-    assert_eq!(predictor.undo(value, other), sample);
+    assert_eq!(decode(channel, value), sample);
     value
 }
+
+type Channel<T> = (Vec<Filter<T>>, Predictor<T>);
 
 /// One frame, interleaved.
 pub fn frame(format: Format, samples: &[i32], interim: bool) -> Vec<u8> {
@@ -145,9 +152,10 @@ pub fn frame(format: Format, samples: &[i32], interim: bool) -> Vec<u8> {
 
 fn frame_as<T: Int>(format: Format, samples: &[i32], interim: bool) -> Vec<u8> {
     let channels = usize::from(format.channels);
-    let mut predictor = Predictor::<T>::new(format);
-    predictor.set_interim(interim);
-    let mut predictors = vec![predictor; channels];
+    let mut channel = (filters::<T>(format), Predictor::new(format));
+    (channel.0.iter_mut()).for_each(|filter| filter.interim = interim);
+    channel.1.set_interim(interim);
+    let mut coded = vec![channel; channels];
     let mut states = vec![State::START; channels];
     let mut writer = Writer::new();
     let mut put = |channel: usize, value: i64| match format.version {
@@ -161,17 +169,17 @@ fn frame_as<T: Int>(format: Format, samples: &[i32], interim: bool) -> Vec<u8> {
             let y = second.wrapping_sub(first);
             let x = first.wrapping_add(y / 2);
             if format.version >= 3950 {
-                put(1, residual(&mut predictors[1], y, last));
-                put(0, residual(&mut predictors[0], x, y));
+                put(1, residual(&mut coded[1], y, last));
+                put(0, residual(&mut coded[0], x, y));
                 last = x;
             } else {
-                put(0, residual(&mut predictors[0], x, 0));
-                put(1, residual(&mut predictors[1], y, 0));
+                put(0, residual(&mut coded[0], x, 0));
+                put(1, residual(&mut coded[1], y, 0));
             }
             continue;
         }
         assert!(channels == 1, "the other layouts have files of their own");
-        put(0, residual(&mut predictors[0], block[0], 0));
+        put(0, residual(&mut coded[0], block[0], 0));
     }
 
     let mut checksum = Checksum::START;

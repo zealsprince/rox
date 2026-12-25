@@ -283,6 +283,35 @@ fn a_frame_that_cannot_be_read_ahead_takes_nothing_from_the_one_that_plays() {
 }
 
 #[test]
+fn a_seek_keeps_what_is_decoded_of_a_frame() {
+    let source = Cursor::new(bytes("triangles-16.ape"));
+    let source = MediaSourceStream::new(Box::new(source), Default::default());
+    let mut format = ApeReader::try_new(source, Default::default()).unwrap();
+    let params = codec_params(&format.info.format);
+    let mut decoder = ApeDecoder::try_new(&params, &Default::default()).unwrap();
+    decoder.eager = true;
+
+    // How much of the frame a packet leaves decoded.
+    let mut land = |block: usize| {
+        let ts = Timestamp::from(block as i64);
+        let to = SeekTo::Timestamp { ts, track_id: 0 };
+        format.seek(SeekMode::Accurate, to).unwrap();
+        decoder.reset();
+        decoder
+            .decode(&format.next_packet().unwrap().unwrap())
+            .unwrap();
+        (decoder.now.index, decoder.now.frame.done())
+    };
+    let near = 0..FRAME / 2;
+    assert!(near.contains(&land(0).1));
+    assert!(!near.contains(&land(60_000).1));
+    assert!(!near.contains(&land(1_000).1));
+    assert_eq!(land(FRAME).0, Some(1));
+    let (frame, done) = land(1_000);
+    assert!(frame == Some(0) && !near.contains(&done));
+}
+
+#[test]
 fn the_player_plays_it_and_seeks_in_it() {
     let file = rox_library::locator::Locator::Local(path("triangles-16.ape"));
     let play = |from| crate::engine::decode_window(&file, from, 44_100, 1_000_000).unwrap();

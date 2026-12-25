@@ -1,7 +1,7 @@
 //! Predicts each sample from the ones before it and from the other channel.
 
-use crate::filter::{Filter, Int};
-use crate::{Format, Level};
+use crate::Format;
+use crate::filter::Int;
 
 /// What the weights of a channel's own past start a frame at.
 const START: [i32; 4] = [360, 317, -109, 98];
@@ -10,8 +10,6 @@ const ZERO_SIGN: i32 = -1;
 
 #[derive(Clone, Debug)]
 pub struct Predictor<T: Int> {
-    /// In the order an encoder applies them.
-    filters: Vec<Filter<T>>,
     /// Before 3.95 a channel only looked at its own past.
     old: bool,
     /// Computes in 64 bits whatever `T` is.
@@ -27,19 +25,8 @@ pub struct Predictor<T: Int> {
 }
 
 impl<T: Int> Predictor<T> {
-    pub fn new(Format { level, version, .. }: Format) -> Self {
-        let filters: &[(usize, u32)] = match level {
-            Level::Fast => &[],
-            Level::Normal => &[(16, 11)],
-            Level::High => &[(64, 11)],
-            Level::ExtraHigh => &[(256, 13), (32, 10)],
-            Level::Insane => &[(1024 + 256, 15), (256, 13), (16, 11)],
-        };
-        let filters = filters.iter();
+    pub fn new(Format { version, .. }: Format) -> Self {
         let mut predictor = Predictor {
-            filters: filters
-                .map(|&(order, shift)| Filter::new(order, shift, version < 3980))
-                .collect(),
             old: version < 3950,
             interim: false,
             forked: false,
@@ -57,21 +44,15 @@ impl<T: Int> Predictor<T> {
     /// which comes out differently once loud ones overflow 32.
     pub fn set_interim(&mut self, interim: bool) {
         self.interim = interim;
-        for filter in &mut self.filters {
-            filter.interim = interim;
-        }
     }
 
     pub fn is_forked(&self) -> bool {
-        self.forked || self.filters.iter().any(|filter| filter.forked)
+        self.forked
     }
 
     /// Back to the state a frame starts in.
     pub fn reset(&mut self) {
         self.forked = false;
-        for filter in &mut self.filters {
-            filter.reset();
-        }
         self.own = Stage::default();
         self.own.weights = START.map(|weight| T::new(weight.into()));
         if self.old {
@@ -83,11 +64,9 @@ impl<T: Int> Predictor<T> {
         self.other_leak = Leak::default();
     }
 
-    /// The channel's next sample, from its value and the other channel's latest sample.
+    /// The channel's next sample, from its filtered value and the other channel's latest sample.
     #[inline]
-    pub fn undo(&mut self, value: i64, other: i32) -> i32 {
-        let residual =
-            (self.filters.iter_mut().rev()).fold(T::new(value), |value, filter| filter.undo(value));
+    pub fn undo(&mut self, residual: T, other: i32) -> i32 {
         let direction = i32::from(residual < T::default()) - i32::from(residual > T::default());
 
         self.own.push(self.last, self.old);

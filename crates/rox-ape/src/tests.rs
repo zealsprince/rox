@@ -192,6 +192,86 @@ fn what_comes_out_of_a_frame_is_right_until_it_is_in_doubt() {
     }
 }
 
+/// Going far takes threads at these levels, and small steps don't.
+#[test]
+fn a_frame_decodes_the_same_in_one_go_and_in_steps() {
+    let stereo = |blocks, bits| music(blocks, 2, bits, 0.5);
+    let twins = |blocks| {
+        let mono = music(blocks, 1, 16, 0.5);
+        mono.into_iter().flat_map(|sample| [sample; 2]).collect()
+    };
+    let mut parts = music(50_000, 2, 24, 0.05);
+    parts.extend(harsh(10_000, 2));
+    let cases = [
+        ("mono", 3990, 16, 1, false, music(60_000, 1, 16, 0.5)),
+        ("stereo", 3990, 16, 2, false, stereo(60_000, 16)),
+        ("one side twice", 3990, 16, 2, false, twins(60_000)),
+        ("an old version", 3970, 16, 2, false, stereo(60_000, 16)),
+        ("32 bits", 3990, 32, 2, false, stereo(60_000, 32)),
+        ("two ways to compute", 3990, 24, 2, true, parts),
+    ];
+    for (what, version, bits, channels, interim, source) in cases {
+        let format = format(version, Level::ExtraHigh, bits, channels);
+        let file = encoder::file(format, &source, interim);
+        assert!(decode(&file, usize::MAX).unwrap() == source, "{what}");
+        assert!(decode(&file, 5_000).unwrap() == source, "{what}");
+
+        let info = Info::read(&mut Cursor::new(&file)).unwrap();
+        let start = info.frame(0).unwrap().offset as usize;
+        for at in [start + 100, file.len() / 2, file.len() - 300] {
+            let mut bad = file.clone();
+            bad[at] ^= 0x10;
+            let after = |step: usize| {
+                let mut frame = Frame::new(info.format);
+                load(&bad, &info, 0, &mut frame).unwrap();
+                let mut result = Ok(());
+                while result.is_ok() && frame.done() < 60_000 {
+                    result = frame.decode_to(frame.done().saturating_add(step));
+                }
+                let samples = frame.samples().unwrap().to_vec();
+                (result.unwrap_err().to_string(), frame.done(), samples)
+            };
+            assert!(after(usize::MAX) == after(5_000), "{what}: damage at {at}");
+
+            let info = Info::read(&mut Cursor::new(&file[..at])).unwrap();
+            let mut frame = Frame::new(info.format);
+            load(&file[..at], &info, 0, &mut frame).unwrap();
+            let result = frame.decode_to(usize::MAX);
+            assert!(matches!(result, Err(Error::Truncated)), "{what}: {at}");
+            let sure = &frame.samples().unwrap()[..frame.sure() * usize::from(channels)];
+            assert!(sure == &source[..sure.len()], "{what}: cut at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_frame_loaded_again_keeps_what_is_decoded_of_it() {
+    let source = music(3_000, 2, 24, 0.5);
+    let file = encoder::file(format(3990, Level::High, 24, 2), &source, false);
+    let info = Info::read(&mut Cursor::new(&file)).unwrap();
+    let mut frame = Frame::new(info.format);
+    load(&file, &info, 0, &mut frame).unwrap();
+    frame.decode_to(1_000).unwrap();
+
+    load(&file, &info, 0, &mut frame).unwrap();
+    assert_eq!(frame.done(), 1_000);
+    frame.decode_to(usize::MAX).unwrap();
+    load(&file, &info, 0, &mut frame).unwrap();
+    assert!(frame.samples().unwrap() == source);
+
+    // Not when it was computed another way, nor when it failed.
+    frame.set_interim(true);
+    load(&file, &info, 0, &mut frame).unwrap();
+    assert_eq!(frame.done(), 0);
+    let mut bad = file.clone();
+    *bad.iter_mut().nth_back(200).unwrap() ^= 1;
+    for _ in 0..2 {
+        load(&bad, &info, 0, &mut frame).unwrap();
+        assert_eq!((frame.done(), frame.sure()), (0, 0));
+        assert!(frame.decode_to(usize::MAX).is_err());
+    }
+}
+
 #[test]
 fn what_one_frame_finds_out_the_next_one_can_be_told() {
     let source = harsh(3_000, 1);

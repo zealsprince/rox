@@ -3,8 +3,8 @@
 /// Written by scripts/licenses/generate.py.
 const FILE: &str = include_str!("../../../../licenses/THIRD-PARTY.txt");
 
-/// Opens each part and each text in the file, as MARK in the generator does.
-const MARK: &str = "\n=====[ ";
+/// The length of the dashed line above each part and each text, as RULE in the generator has it.
+const RULE: usize = 100;
 
 /// The generator's word for a part whose authors name no license.
 pub const UNNAMED: &str = "No license named";
@@ -40,17 +40,16 @@ fn parse(file: &'static str) -> Vec<Part> {
     let mut texts = Vec::new();
     let mut parts = Vec::new();
 
-    for block in file.split(MARK).skip(1) {
-        let Some((kind, body)) = block.split_once(" ]=====") else {
-            continue;
-        };
-
+    for block in file.split("-".repeat(RULE).as_str()).skip(1) {
         // A checkout on Windows can end its lines in \r\n.
-        let body = body.trim_matches(['\r', '\n']);
-        if kind.starts_with("Text ") {
-            texts.push(body);
-        } else {
-            parts.push(part(body));
+        let block = block.trim_matches(['\r', '\n']);
+
+        match block.split_once('\n') {
+            Some((title, text)) if title.starts_with("Text ") => {
+                texts.push(text.trim_matches(['\r', '\n']));
+            }
+
+            _ => parts.push(part(block)),
         }
     }
 
@@ -101,8 +100,9 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     const STALE: &str = "licenses/THIRD-PARTY.txt no longer matches what rox includes. Run \
-                         `direnv exec . python3 scripts/licenses/generate.py` and commit the file";
+                         `direnv exec . python3 scripts/licenses/generate.py` and commit what it writes";
 
+    const MADE_FROM: &str = include_str!("../../../../scripts/licenses/made-from.txt");
     const LOCK: &str = include_str!("../../../../Cargo.lock");
     const PROJECTM: &str = include_str!("../../../../scripts/vendor-projectm.sh");
     const TOOLCHAIN: &str = include_str!("../../../../rust-toolchain.toml");
@@ -156,11 +156,7 @@ mod tests {
 
     #[test]
     fn the_file_is_made_from_the_dependencies_in_the_lock() {
-        let made_from = FILE
-            .lines()
-            .find_map(|line| line.strip_prefix("Made from: "));
-
-        assert_eq!(made_from, Some(fingerprint(LOCK).as_str()), "\n\n{STALE}\n");
+        assert_eq!(MADE_FROM.trim(), fingerprint(LOCK), "\n\n{STALE}\n");
     }
 
     #[test]

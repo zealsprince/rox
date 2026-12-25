@@ -38,7 +38,7 @@ for bin in rox rox-mcp; do
 done
 
 mkdir -p "$APPDIR/licenses"
-cp licenses/* "$APPDIR/licenses/"
+cp licenses/THIRD-PARTY.txt "$APPDIR/"
 
 # The notices of the Ubuntu package a bundled library comes from. Debian's copyright files name the
 # common licenses by path, so the texts they point at come along.

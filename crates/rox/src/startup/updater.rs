@@ -649,14 +649,14 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_binaries_stage_from_a_tarball_with_the_licenses_folder() {
+    fn the_binaries_stage_from_a_tarball_with_the_license_list() {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("rox.tar.gz");
         let file = std::fs::File::create(&archive).unwrap();
         let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
         let mut tar = tar::Builder::new(gz);
         for (path, body) in [
-            ("rox-9.0.0-linux-x86_64/licenses/THIRD-PARTY.txt", "text"),
+            ("rox-9.0.0-linux-x86_64/THIRD-PARTY.txt", "text"),
             ("rox-9.0.0-linux-x86_64/rox-mcp", "the server"),
             ("rox-9.0.0-linux-x86_64/rox", "the app"),
         ] {

@@ -542,5 +542,5 @@ License
 -------
 
 AGPL-3.0. The LICENSE file is in this folder; the source is at
-https://github.com/zealsprince/rox. The licenses folder lists what rox includes
+https://github.com/zealsprince/rox. THIRD-PARTY.txt lists what rox includes
 and holds the license of each part. About in rox shows the same list.

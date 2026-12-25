@@ -4,7 +4,7 @@
 
 Run it after a dependency change. The dev shell has the pinned Rust and fills vendor/, and
 `cargo fetch --locked` gets the crates of every platform. The script itself needs no network.
-The result is committed: rox embeds it for the Licenses window and every package
+The result is committed, with its fingerprint in made-from.txt: rox embeds the list for the Licenses window and every package
 installs it, so no build runs this.
 
 The crates are what `cargo tree` links into rox and rox-mcp on the six targets below. Each one
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "licenses/THIRD-PARTY.txt"
+MADE_FROM = ROOT / "scripts/licenses/made-from.txt"
 ROX = "https://github.com/zealsprince/rox"
 
 TARGETS = [
@@ -35,8 +36,8 @@ TARGETS = [
     "x86_64-apple-darwin",
 ]
 
-# A line in the output that starts with this opens a part or a text. No license may hold one.
-MARK = "=====[ "
+# Goes above each part and each text. No license may hold one, and some have lines of 80.
+RULE = "-" * 100
 
 LEGAL = re.compile(r"^(li[cs]en[cs]e|copying|copyright|notice|unlicense|authors|patents|third.?party)", re.I)
 CODE = re.compile(r"\.(rs|toml|py|sh|c|h|json|ya?ml)$", re.I)
@@ -98,20 +99,15 @@ SOFTWARE."""
 
 PLACEHOLDER = re.compile(r"<year>|\[year\]|\{year\}|<copyright holders?>|\[fullname\]|<owner>", re.I)
 
-INTRO = """Third-party notices for rox
+INTRO = """Third-party licenses
 
 rox is free software under the GNU Affero General Public License, version 3.
-Its source is at https://github.com/zealsprince/rox. It includes the work
-listed here, each under its own license.
+Its source is at https://github.com/zealsprince/rox, with the build scripts
+and patches for everything rox builds.
 
-The parts come first: the ones that aren't Rust crates or that need a word of
-their own, then the crates by name. Each part names its license, says where
-its source is, and gives the numbers of its license texts. The texts follow
-the parts. A crate that only one platform uses is listed for all of them.
-
-The build scripts and patches for everything rox builds are in rox's source.
-
-scripts/licenses/generate.py writes this file. Don't edit it by hand."""
+rox includes the work below, each under its own license. The numbers after
+"Texts" are the license texts further down. Some entries are only in the
+download for one system."""
 
 
 def fail(why):
@@ -167,8 +163,8 @@ class Texts:
         text = clean(text)
         if not text:
             fail("an empty license text")
-        if any(line.startswith(MARK) for line in text.splitlines()):
-            fail(f"a license text holds a line starting with {MARK!r}")
+        if RULE in text:
+            fail(f"a license text holds the line that separates them:\n{text[:400]}")
         key = words(text)
         if key not in self.numbers:
             self.texts.append(text)
@@ -554,21 +550,21 @@ def crate_parts(packages, texts):
     return out, filled
 
 
-def write(sections, texts):
-    lines = [INTRO, "", f"Made from: {fingerprint()}"]
-    for title, listed in sections:
-        for part in listed:
-            lines += ["", f"{MARK}{title} ]====="]
-            for key, value in part.items():
-                if key == "Texts":
-                    value = " ".join(map(str, dict.fromkeys(value)))
-                if value:
-                    lines.append(f"{key}: {value}")
+def write(listed, texts):
+    lines = [INTRO]
+    for part in listed:
+        lines += ["", RULE, ""]
+        for key, value in part.items():
+            if key == "Texts":
+                value = " ".join(map(str, dict.fromkeys(value)))
+            if value:
+                lines.append(f"{key}: {value}")
     for number, text in enumerate(texts.texts, 1):
-        lines += ["", f"{MARK}Text {number} ]=====", "", text]
+        lines += ["", RULE, "", f"Text {number}", "", text]
 
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    MADE_FROM.write_text(fingerprint() + "\n", newline="\n")
 
 
 def main():
@@ -582,7 +578,7 @@ def main():
         if len(text) < 4000 and PLACEHOLDER.search(text):
             fail(f"text {number} still holds a placeholder:\n{text[:400]}")
 
-    write([("Part", main_parts), ("Crate", listed)], texts)
+    write([*main_parts, *listed], texts)
     print(f"{OUT.relative_to(ROOT)}: {len(main_parts)} parts, {len(listed)} crates, {len(texts.texts)} texts, {OUT.stat().st_size // 1024} KiB")
     print(f"standard or sibling text for {len(filled)}: {' '.join(filled)}")
 

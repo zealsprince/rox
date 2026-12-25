@@ -176,6 +176,8 @@ struct Source {
     owed_seek: Option<f64>,
     /// The file's frame an exact seek landed on. What's decoded before it is dropped.
     start_at: u64,
+    /// The chunk behind a seek, decoded before its turn, and whether more follows.
+    early: Option<(Vec<f32>, bool)>,
     lead_in: LeadIn,
 }
 
@@ -1581,10 +1583,18 @@ impl Engine {
             source = None;
         }
 
-        let landed = match reopened.as_mut() {
-            Some((src, _, _)) => src.seek_owing(secs),
-            None => source.as_mut().and_then(|src| src.seek_owing(secs)),
+        let target = match reopened.as_mut() {
+            Some((src, _, _)) => Some(src),
+            None => source.as_mut(),
         };
+        let landed = target.and_then(|src| {
+            let landed = src.seek_owing(secs)?;
+            // A command that waits, in a drag another seek, comes first.
+            if !self.shared.yield_seek.load(Ordering::Relaxed) {
+                src.decode_early(self.device_rate);
+            }
+            Some(landed)
+        });
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
             // On the clock at the landing from the start, or the position reads 0 in between.
@@ -3071,6 +3081,7 @@ impl Source {
             ahead: None,
             owed_seek: None,
             start_at: 0,
+            early: None,
             lead_in,
         };
 
@@ -3125,9 +3136,25 @@ impl Source {
         self.span?.end.map(|end| end.saturating_sub(self.src_frame))
     }
 
+    /// Decodes the first chunk behind a seek while what's in the ring still plays: a codec with
+    /// long frames can take a while to get to where it lands.
+    fn decode_early(&mut self, device_rate: u32) {
+        if self.early.is_none() && self.gate_open() {
+            let mut chunk = Vec::new();
+            let more = self.decode_chunk(device_rate, &mut chunk);
+            self.early = Some((chunk, more));
+        }
+    }
+
     fn next_chunk(&mut self, device_rate: u32, out: &mut Vec<f32>) -> bool {
         let from = out.len();
-        let more = self.decode_chunk(device_rate, out);
+        let more = match self.early.take() {
+            Some((chunk, more)) => {
+                out.extend(chunk);
+                more
+            }
+            None => self.decode_chunk(device_rate, out),
+        };
 
         if let Some(tape) = self.tape.as_ref() {
             tape.note_audio((out.len() - from) as f64 / 2.0 / device_rate as f64);
@@ -3422,6 +3449,7 @@ impl Source {
 
     fn seek_file(&mut self, secs: f64) -> Option<f64> {
         self.start_at = 0;
+        self.early = None;
 
         let mut from = secs;
         let mut back = LATE_BACK_SECS;
@@ -8789,6 +8817,29 @@ mod tests {
         }
 
         deck.quit();
+    }
+
+    #[test]
+    fn the_chunk_behind_a_seek_is_decoded_before_the_sound_is_cut() {
+        let fx = Fixtures::new("seek-early");
+        let mut e = engine_over(vec![local(numbered_wav(&fx, "numbered.wav", 5))]);
+        let source = ready_to_skip(&mut e, 0);
+        let mut src = e.seek_to(source, 2.3456).unwrap();
+        assert!(src.early.is_some());
+        assert_eq!(src.pos_frames, 112_589, "it hasn't been played yet");
+
+        let two_chunks = |src: &mut Source| {
+            let mut out = Vec::new();
+            assert!(src.next_chunk(48_000, &mut out) && src.next_chunk(48_000, &mut out));
+            (out, src.pos_frames)
+        };
+        let got = two_chunks(&mut src);
+        src.seek_to_frame(2.3456).unwrap();
+        assert!(got == two_chunks(&mut src));
+
+        src.decode_early(48_000);
+        src.seek_to_frame(1.0).unwrap();
+        assert!(src.early.is_none(), "another seek has no use for it");
     }
 
     #[test]

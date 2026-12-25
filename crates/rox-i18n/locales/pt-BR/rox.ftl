@@ -5170,13 +5170,11 @@ folder-tree-preset-now-playing = Tocando agora
 
 ## Art panel
 art-always = Manter as capas recuadas mesmo quando nada toca; só uma capa sob o mouse aparece por inteiro
-art-convert = Converter...
 art-covers-section = Capas
 art-desaturate = Deixar todas as capas menos a do álbum tocando em tons de cinza; passar o mouse traz a cor de uma capa de volta
 art-dim-while-playing = Apagar todas as capas menos a do álbum tocando; passar o mouse acende uma capa de novo
 art-disc-style = Estilo de disco
     .description = Estilizar cada capa como um CD ou como o rótulo de um disco de vinil
-art-edit-tags = Editar tags...
 art-fill-panel = Preencher o painel
     .description = Dimensionar a capa central só pela altura do painel (pela largura quando vertical); as capas laterais passam da borda em vez de encolhê-la
 art-follow-description = Centralizar o álbum que está tocando sempre que a faixa muda

@@ -5231,13 +5231,11 @@ folder-tree-preset-now-playing = Now Playing
 ## Art panel
 
 art-always = Keep the covers pushed back even when nothing plays; only a hovered cover shows in full
-art-convert = Convert...
 art-covers-section = Covers
 art-desaturate = Drain every cover but the playing album's to grayscale; hovering brings a cover's color back
 art-dim-while-playing = Fade every cover but the playing album's; hovering lights a cover back up
 art-disc-style = Disc Style
     .description = Style every cover as a CD or as a vinyl record's label
-art-edit-tags = Edit Tags...
 art-fill-panel = Fill the Panel
     .description = Size the centered cover off the panel's height alone (width when vertical); the side covers run off the edge instead of shrinking it
 art-follow-description = Center the playing album whenever the track changes

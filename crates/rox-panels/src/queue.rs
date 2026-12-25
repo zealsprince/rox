@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1344,6 +1345,7 @@ impl QueuePanel {
                             cx,
                         )
                         .when(upcoming, |d| d.opacity(UPCOMING))
+                        .on_mouse_down(MouseButton::Right, heading_menu(ix, cx))
                     }
 
                     QRow::AlbumMeta(g) => {
@@ -1360,6 +1362,7 @@ impl QueuePanel {
                             cx,
                         )
                         .when(upcoming, |d| d.opacity(UPCOMING))
+                        .on_mouse_down(MouseButton::Right, heading_menu(ix, cx))
                     }
 
                     QRow::Track(ti) => {
@@ -2094,6 +2097,33 @@ impl QueuePanel {
     }
 }
 
+/// A right press on the album heading at `ix`: it selects the album's tracks and opens their menu.
+fn heading_menu(
+    ix: usize,
+    cx: &mut Context<QueuePanel>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+        let Some(run) = heading_run(&this.rows, ix) else {
+            return;
+        };
+
+        this.menu_row = this.entry_at(run.start);
+        this.select(run.start, Modifiers::default(), cx);
+        if run.len() > 1 {
+            this.select(run.end - 1, Modifiers::shift(), cx);
+        }
+    })
+}
+
+/// The rows of the tracks under the album heading at `ix`.
+fn heading_run(rows: &[QRow], ix: usize) -> Option<Range<usize>> {
+    let is_track = |row: &QRow| matches!(row, QRow::Track(_));
+    let start = ix + rows.get(ix..)?.iter().position(is_track)?;
+    let len = rows[start..].iter().take_while(|row| is_track(row)).count();
+
+    Some(start..start + len)
+}
+
 /// The playing track's menu. Playing it again starts it over.
 fn playing_menu(
     menu: PopupMenu,
@@ -2102,29 +2132,34 @@ fn playing_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let menu = match track_id {
-        Some(id) => {
-            let state = panel.read(cx).state.clone();
-            let player = state.player.clone();
-            panel::track_actions(
-                menu,
-                state,
-                vec![id],
-                rox_i18n::t!("library-play"),
-                window,
-                cx,
-                move |_, cx| {
-                    let player = player.read(cx);
-                    if let Some(entry) = player.playing_entry() {
-                        player.jump_to(entry);
-                    }
-                },
-            )
-            .separator()
+    let state = panel.read(cx).state.clone();
+    let player = state.player.clone();
+    let start_over = move |_: &mut Window, cx: &mut App| {
+        let player = player.read(cx);
+        if let Some(entry) = player.playing_entry() {
+            player.jump_to(entry);
         }
-
-        None => menu,
     };
+
+    let menu = match track_id {
+        Some(id) => panel::track_actions(
+            menu,
+            state,
+            vec![id],
+            rox_i18n::t!("library-play"),
+            window,
+            cx,
+            start_over,
+        ),
+
+        // A file the library doesn't hold.
+        None => menu.item(
+            PopupMenuItem::new(rox_i18n::t!("library-play"))
+                .icon(Icon::default().path(icons::PLAY))
+                .on_click(move |_, window, cx| start_over(window, cx)),
+        ),
+    }
+    .separator();
 
     panel.update(cx, |panel, cx| panel.dropdown_menu(menu, window, cx))
 }
@@ -2258,6 +2293,24 @@ mod tests {
         assert_eq!(whole_rows(px(120.), px(26.25)), px(105.));
         assert_eq!(whole_rows(px(119.8), px(30.)), px(120.));
         assert_eq!(whole_rows(px(20.), px(30.)), px(20.));
+    }
+
+    #[test]
+    fn a_heading_covers_the_tracks_up_to_the_next_row_that_is_not_one() {
+        let rows = [
+            QRow::Album(0),
+            QRow::AlbumMeta(0),
+            QRow::Track(0),
+            QRow::Track(1),
+            QRow::Next(None),
+            QRow::Album(1),
+            QRow::Track(2),
+            QRow::End,
+        ];
+
+        assert_eq!(heading_run(&rows, 0), Some(2..4));
+        assert_eq!(heading_run(&rows, 1), Some(2..4), "the meta line too");
+        assert_eq!(heading_run(&rows, 5), Some(6..7));
     }
 
     #[test]

@@ -5232,13 +5232,11 @@ folder-tree-preset-now-playing = En cours
 
 ## Art panel
 art-always = Garder les pochettes en retrait même quand rien ne joue ; seule une pochette survolée s'affiche en entier
-art-convert = Convertir...
 art-covers-section = Pochettes
 art-desaturate = Passer en gris toutes les pochettes sauf celle de l'album en cours ; le survol rend sa couleur à une pochette
 art-dim-while-playing = Estomper toutes les pochettes sauf celle de l'album en cours ; le survol rallume une pochette
 art-disc-style = Style de disque
     .description = Donner à chaque pochette l'aspect d'un CD ou de l'étiquette d'un vinyle
-art-edit-tags = Modifier les tags...
 art-fill-panel = Remplir le panneau
     .description = Dimensionner la pochette centrée sur la seule hauteur du panneau (la largeur en vertical) ; les pochettes latérales débordent du bord au lieu de la rétrécir
 art-follow-description = Centrer l'album en cours à chaque changement de morceau

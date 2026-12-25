@@ -5146,13 +5146,11 @@ folder-tree-preset-now-playing = Läuft gerade
 
 ## Art panel
 art-always = Die Cover auch dann zurücknehmen, wenn nichts läuft; nur ein überfahrenes Cover zeigt sich ganz
-art-convert = Umwandeln...
 art-covers-section = Cover
 art-desaturate = Jedes Cover außer dem des laufenden Albums in Graustufen bringen; beim Überfahren kehrt die Farbe eines Covers zurück
 art-dim-while-playing = Jedes Cover außer dem des laufenden Albums verblassen lassen; beim Überfahren leuchtet ein Cover wieder auf
 art-disc-style = CD-Stil
     .description = Jedes Cover als CD oder als Etikett einer Schallplatte darstellen
-art-edit-tags = Tags bearbeiten...
 art-fill-panel = Panel füllen
     .description = Das zentrierte Cover allein an der Höhe des Panels bemessen (an der Breite, wenn vertikal); die seitlichen Cover laufen über die Kante hinaus, statt es zu schrumpfen
 art-follow-description = Das laufende Album zentrieren, sobald der Titel wechselt

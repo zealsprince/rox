@@ -191,3 +191,75 @@ pub(super) fn float_modal(modal: impl IntoElement, window: &Window) -> Div {
         .pt(modal_top(window))
         .child(modal)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::TestAppContext;
+    use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+
+    use super::*;
+
+    const CARD: f32 = 100.;
+
+    /// A card floated as the search is, with a menu that reaches past its edge.
+    struct Floated {
+        closed: Rc<Cell<u32>>,
+        picked: Rc<Cell<u32>>,
+    }
+
+    impl Render for Floated {
+        fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let (closed, picked) = (self.closed.clone(), self.picked.clone());
+            let card = div()
+                .size(px(CARD))
+                .occlude()
+                .child(div().size_full().context_menu(move |menu, _, _| {
+                    let picked = picked.clone();
+                    menu.item(
+                        PopupMenuItem::new("Play")
+                            .on_click(move |_, _, _| picked.set(picked.get() + 1)),
+                    )
+                }));
+
+            div().size_full().child(
+                float_modal(card, window)
+                    .on_any_mouse_down(move |_, _, _| closed.set(closed.get() + 1)),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_menu_past_the_edge_picks_and_a_press_outside_closes(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (closed, picked) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (_, cx) = cx.add_window_view(|_, _| Floated {
+            closed: closed.clone(),
+            picked: picked.clone(),
+        });
+        let none = gpui::Modifiers::none();
+        let (card, top) = cx.update(|window, _| {
+            let left = (frame_size(window).width - px(CARD)) / 2.;
+            (left + px(CARD), modal_top(window))
+        });
+
+        // Right at the card's edge, so the menu is over what's outside it.
+        let at = gpui::point(card - px(2.), top + px(50.));
+        cx.simulate_mouse_move(at, None, none);
+        cx.simulate_mouse_down(at, MouseButton::Right, none);
+        cx.simulate_mouse_up(at, MouseButton::Right, none);
+        cx.run_until_parked();
+
+        let item = at + gpui::point(px(30.), px(16.));
+        cx.simulate_mouse_move(item, None, none);
+        cx.simulate_click(item, none);
+        cx.run_until_parked();
+        assert_eq!(picked.get(), 1, "the item took the click");
+        assert_eq!(closed.get(), 0, "and the modal stayed for it");
+
+        cx.simulate_click(gpui::point(px(5.), px(5.)), none);
+        assert_eq!(closed.get(), 1);
+    }
+}

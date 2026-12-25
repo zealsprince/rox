@@ -4972,13 +4972,11 @@ folder-tree-preset-now-playing = 再生中
 
 ## Art panel
 art-always = 何も再生していなくてもカバーを引っ込めたままにする。カーソルを乗せたカバーだけがはっきり見える
-art-convert = 変換...
 art-covers-section = カバー
 art-desaturate = 再生中のアルバム以外のカバーをグレースケールにする。カーソルを乗せたカバーは色が戻る
 art-dim-while-playing = 再生中のアルバム以外のカバーを暗くする。カーソルを乗せたカバーは戻る
 art-disc-style = ディスクの見せ方
     .description = すべてのカバーを CD、またはレコードのレーベル面に見立てる
-art-edit-tags = タグを編集...
 art-fill-panel = パネルを埋める
     .description = 中央のカバーの大きさをパネルの高さだけで決める (縦向きのときは幅)。両側のカバーは縮まず縁からはみ出す
 art-follow-description = 曲が変わるたびに再生中のアルバムを中央に置く

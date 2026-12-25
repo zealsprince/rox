@@ -1627,8 +1627,13 @@ impl Render for Workspace {
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {
+                    // A press outside closes it from here: the modal's own `on_mouse_down_out`
+                    // would take one on a menu that reaches past its edge as well.
                     let float = float_modal(modal, window)
-                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window));
+                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
+                        .on_any_mouse_down(
+                            cx.listener(|this, _, window, cx| this.toggle_quick_play(window, cx)),
+                        );
                     d.child(overlay_phase(float))
                 })
                 .when_some(self.goto.clone(), |d, modal| {

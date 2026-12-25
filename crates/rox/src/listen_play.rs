@@ -100,7 +100,12 @@ pub(crate) fn play_name(state: &AppState, by: Rollup, name: &str, cx: &mut App) 
     let library = state.library.read(cx);
     let ids = name_ids(by, |limit| library.ids_for_rollup(by, name, limit));
 
-    let Ok(keys) = library.keys_for(&ids) else {
+    play_whole(state, &ids, name, cx);
+}
+
+/// Plays all of `ids`, an album's or an artist's, under its `name`.
+pub(crate) fn play_whole(state: &AppState, ids: &[i64], name: &str, cx: &mut App) {
+    let Ok(keys) = state.library.read(cx).keys_for(ids) else {
         return;
     };
     if keys.is_empty() {

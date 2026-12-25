@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -408,6 +409,15 @@ fn menu_tracks(rows: &[Row], selected: &HashSet<i64>, member_id: i64, track_id: 
             _ => None,
         })
         .collect()
+}
+
+/// The rows of the tracks under the album heading at `ix`.
+fn heading_run(rows: &[Row], ix: usize) -> Option<Range<usize>> {
+    let is_track = |row: &Row| matches!(row, Row::Track(_));
+    let start = ix + rows.get(ix..)?.iter().position(is_track)?;
+    let len = rows[start..].iter().take_while(|row| is_track(row)).count();
+
+    Some(start..start + len)
 }
 
 /// What a playlist's head shows where its track count sits.
@@ -2433,7 +2443,8 @@ mod tests {
     use rox_library::playlists::{SmartDef, Stored};
 
     use super::{
-        PlaylistsConfig, Row, Tally, TrackRow, fold_head_lines, menu_tracks, play_index, play_order,
+        PlaylistsConfig, Row, Tally, TrackRow, fold_head_lines, heading_run, menu_tracks,
+        play_index, play_order,
     };
     use crate::group_head::{self, HeadPiece};
     use crate::panel::{DividerStyle, GapLength};
@@ -2520,6 +2531,24 @@ mod tests {
         assert!(menu_tracks(&rows, &selected, 12, 102) == vec![100, 102]);
         assert!(menu_tracks(&rows, &selected, 11, 101) == vec![101]);
         assert!(menu_tracks(&rows, &HashSet::new(), 10, 100) == vec![100]);
+    }
+
+    #[test]
+    fn a_heading_covers_the_tracks_up_to_the_next_one() {
+        let place = super::Place::default();
+        let rows = vec![
+            Row::Album { group: 0, place },
+            Row::AlbumMeta { group: 0, place },
+            track(10, 100),
+            track(11, 101),
+            Row::Album { group: 1, place },
+            track(12, 102),
+        ];
+
+        assert_eq!(heading_run(&rows, 0), Some(2..4));
+        assert_eq!(heading_run(&rows, 1), Some(2..4), "the meta line too");
+        assert_eq!(heading_run(&rows, 4), Some(5..6));
+        assert_eq!(heading_run(&rows, 6), None);
     }
 
     #[test]

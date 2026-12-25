@@ -4971,13 +4971,11 @@ folder-tree-preset-now-playing = 正在播放
 
 ## Art panel
 art-always = 什么都没播时也让封面退到后面；只有悬停的那张完整显示
-art-convert = 转换...
 art-covers-section = 封面
 art-desaturate = 让除正在播放的专辑外每张封面都变灰；悬停能让某张恢复颜色
 art-dim-while-playing = 让除正在播放的专辑外每张封面都淡下去；悬停能把某张重新点亮
 art-disc-style = 碟片样式
     .description = 把每张封面都做成 CD 或黑胶唱片标签的样式
-art-edit-tags = 编辑标签...
 art-fill-panel = 填满面板
     .description = 只按面板高度定居中封面的大小（纵向时按宽度）；两侧的封面跑出边缘，而不是把它挤小
 art-follow-description = 每次换曲都把正在播放的专辑居中

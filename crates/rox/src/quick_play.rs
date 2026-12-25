@@ -924,17 +924,15 @@ impl QuickPlay {
                             }
                         }),
                     )
-                    .when(hosted, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                this.menu_row = Some(ix);
-                                if !this.selected.contains(&ix) {
-                                    this.select(ix, Modifiers::default(), window, cx);
-                                }
-                            }),
-                        )
-                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.menu_row = Some(ix);
+                            if !this.selected.contains(&ix) {
+                                this.select(ix, Modifiers::default(), window, cx);
+                            }
+                        }),
+                    )
                     .when(is_station, |d| d.child(station_cell()))
                     .when(show_cover && !is_station, |d| {
                         d.child(track_columns::cover_cell(
@@ -1289,21 +1287,17 @@ impl Render for QuickPlay {
         } else {
             len.clamp(1, VISIBLE_ROWS)
         };
-        let list_h: gpui::Length = if self.hosted {
-            relative(1.).into()
-        } else {
-            px(self.row_h() * shown_rows as f32).into()
-        };
+        let list_h = px(self.row_h() * shown_rows as f32);
         let this = cx.entity().downgrade();
         let list = if face == Face::Wait {
             div()
-                .h(list_h)
+                .h(relative(1.))
                 .flex()
                 .child(library_wait::wait(&self.wait))
                 .into_any_element()
         } else if face != Face::Rows {
             div()
-                .h(list_h)
+                .h(relative(1.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1321,16 +1315,19 @@ impl Render for QuickPlay {
                     .unwrap_or_default()
             })
             .track_scroll(self.scroll.clone())
-            .h(list_h)
+            .h(relative(1.))
             .w_full()
             .into_any_element()
         };
 
-        let list = if self.hosted {
+        let list = {
             let weak = cx.entity().downgrade();
             div()
-                .flex_1()
                 .min_h_0()
+                .map(|d| match self.hosted {
+                    true => d.flex_1(),
+                    false => d.h(list_h),
+                })
                 .child(list)
                 .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
                     if event.button == MouseButton::Right {
@@ -1385,8 +1382,6 @@ impl Render for QuickPlay {
                     panel::track_actions_with(menu, state, ids, label, extras, window, cx, on_play)
                 })
                 .into_any_element()
-        } else {
-            list
         };
 
         let terms = declared::SEARCH_TERMS.now();
@@ -1425,7 +1420,6 @@ impl Render for QuickPlay {
                     .border_color(palette::border_light())
                     .shadow_md()
                     .occlude()
-                    .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             })
             .key_context("SearchInput")
             // The single-line input swallows up, down and the page keys, so the list goes first.

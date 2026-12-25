@@ -5202,13 +5202,11 @@ folder-tree-preset-now-playing = In riproduzione
 
 ## Art panel
 art-always = Tieni le copertine in secondo piano anche quando non suona niente; solo la copertina sotto il puntatore si vede intera
-art-convert = Converti...
 art-covers-section = Copertine
 art-desaturate = Porta ogni copertina in scala di grigi tranne quella dell'album in riproduzione; passandoci sopra torna il colore della copertina
 art-dim-while-playing = Sfuma ogni copertina tranne quella dell'album in riproduzione; passandoci sopra la copertina si riaccende
 art-disc-style = Stile disco
     .description = Rende ogni copertina come un CD o come l'etichetta di un disco in vinile
-art-edit-tags = Modifica i tag...
 art-fill-panel = Riempi il pannello
     .description = Dimensiona la copertina centrale solo sull'altezza del pannello (la larghezza quando è verticale); le copertine laterali escono dal bordo invece di rimpicciolirla
 art-follow-description = Centra l'album in riproduzione a ogni cambio di brano

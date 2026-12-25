@@ -5239,13 +5239,11 @@ folder-tree-preset-now-playing = Sonando
 
 ## Art panel
 art-always = Mantén las carátulas atrás incluso cuando no suena nada; solo la carátula bajo el cursor se ve entera
-art-convert = Convertir...
 art-covers-section = Carátulas
 art-desaturate = Pasa a escala de grises todas las carátulas salvo la del álbum que suena; al pasar el cursor vuelve el color de una carátula
 art-dim-while-playing = Apaga todas las carátulas salvo la del álbum que suena; al pasar el cursor una carátula vuelve a encenderse
 art-disc-style = Estilo de disco
     .description = Presenta cada carátula como un CD o como la etiqueta de un vinilo
-art-edit-tags = Editar etiquetas...
 art-fill-panel = Llenar el panel
     .description = Dimensiona la carátula centrada solo por la altura del panel (por el ancho cuando está vertical); las carátulas laterales se salen del borde en vez de encogerla
 art-follow-description = Centra el álbum que suena cada vez que cambia la pista

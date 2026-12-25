@@ -649,8 +649,10 @@ impl Engine {
                     Cmd::Move { id, after } => self.move_entry(id, after),
                     Cmd::Jump { id } => {
                         self.cancel_audition();
+                        // Picking an entry plays it, paused or not.
                         if self.find(id).is_some() {
                             nav = Some(id);
+                            resume = true;
                         }
                         nav_at = None;
                         flush_to = None;
@@ -6911,6 +6913,30 @@ mod tests {
 
         assert_eq!(run.ids(), [2, 0, 1, 3]);
         assert_eq!(run.audible(), Some(2), "the jumped-to entry opened");
+
+        run.quit();
+    }
+
+    #[test]
+    fn a_jump_plays_from_a_pause_and_one_to_nothing_leaves_it() {
+        let fx = Fixtures::new("jump-paused");
+        let run = Running::start(vec![
+            local(fx.wav("a.wav", 1.0)),
+            local(fx.wav("b.wav", 1.0)),
+        ]);
+        wait_for("the first track to open", || run.audible() == Some(0));
+        run.shared.playing.store(false, Ordering::Relaxed);
+
+        run.send_in_one_drain(vec![Cmd::Jump { id: 9 }, Cmd::Volume(0.5)]);
+        wait_for("the drain", || {
+            run.shared.volume_bits.load(Ordering::Relaxed) == 0.5_f32.to_bits()
+        });
+        assert!(!run.shared.playing.load(Ordering::Relaxed), "still paused");
+
+        send_now(&run, Cmd::Jump { id: 1 });
+        wait_for("the jump to play", || {
+            run.audible() == Some(1) && run.shared.playing.load(Ordering::Relaxed)
+        });
 
         run.quit();
     }

@@ -684,12 +684,7 @@ impl SourceBrowserPanel {
     fn play_queued_entry(&mut self, entry: u64, cx: &mut Context<Self>) {
         self.queue_picked = None;
 
-        let player = self.state.player.read(cx);
-        player.play_queued(entry);
-        if !player.is_playing() {
-            player.toggle_pause();
-        }
-
+        self.state.player.read(cx).play_queued(entry);
         cx.notify();
     }
 

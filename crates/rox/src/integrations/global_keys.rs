@@ -1,5 +1,6 @@
-//! Shortcuts that work while another program has the focus. Windows registers them itself. On
-//! Linux the desktop holds them and asks the user first, through its GlobalShortcuts portal.
+//! Shortcuts that work while another program has the focus. Windows and macOS take them from rox
+//! itself. On Linux the desktop holds them and asks the user first, through its GlobalShortcuts
+//! portal.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,9 @@ use crate::workspace::with_front_workspace;
 
 #[cfg(target_os = "linux")]
 #[path = "global_keys/portal.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "global_keys/macos.rs"]
 mod platform;
 #[cfg(target_os = "windows")]
 #[path = "global_keys/windows.rs"]
@@ -26,6 +30,32 @@ const OPENS_IN_WINDOW: &[&str] = &[
     "rename_track",
     "trash_selection",
     "pick_order",
+];
+
+/// The commands that open a window of their own. macOS opens one behind the app in use unless rox
+/// comes forward too.
+#[cfg(target_os = "macos")]
+const OPENS_A_WINDOW: &[&str] = &[
+    "browse_workspaces",
+    "edit_tags",
+    "find_duplicates",
+    "import_workspace",
+    "new_empty_window",
+    "new_window",
+    "open_about",
+    "open_addons",
+    "open_composition",
+    "open_console",
+    "open_equalizer",
+    "open_health",
+    "open_power_search",
+    "open_preset_picker",
+    "open_recap",
+    "open_settings",
+    "open_signals",
+    "open_stats",
+    "open_tasks",
+    "open_welcome",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +74,10 @@ pub(crate) enum Held {
     No,
 }
 
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    allow(dead_code)
+)]
 enum Event {
     Pressed(String),
     Settled(BTreeMap<String, Held>),
@@ -57,14 +90,18 @@ struct GlobalKeys {
     wanted: Vec<Wanted>,
     held: BTreeMap<String, Held>,
     unavailable: bool,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     keeper: Option<platform::Keeper>,
 }
 
 impl Global for GlobalKeys {}
 
 pub(crate) fn supported() -> bool {
-    cfg!(any(target_os = "linux", target_os = "windows"))
+    cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))
 }
 
 /// Whether the desktop turned out to have no way to hold a key for an app.
@@ -79,7 +116,8 @@ pub(crate) fn held(id: &str, cx: &App) -> Option<Held> {
 }
 
 /// Whether a key can be taken from every other program: with a modifier other programs don't
-/// type with, or one of the F keys.
+/// type with, or one of the F keys. Option types characters on a Mac, and macOS turns down a
+/// hotkey with nothing else held.
 pub(crate) fn usable(chord: &str) -> bool {
     let mut strokes = chord.split_whitespace();
     let (Some(stroke), None) = (strokes.next(), strokes.next()) else {
@@ -90,7 +128,9 @@ pub(crate) fn usable(chord: &str) -> bool {
     };
 
     let m = key.modifiers;
-    m.control || m.alt || m.platform || function_key(&key.key).is_some()
+    let alt = m.alt && !cfg!(target_os = "macos");
+
+    m.control || alt || m.platform || function_key(&key.key).is_some()
 }
 
 fn function_key(key: &str) -> Option<u16> {
@@ -110,7 +150,7 @@ pub(crate) fn set(id: &str, chord: Option<String>, cx: &mut App) {
 }
 
 /// Asks for the keys in the settings, and gives back the ones that left them.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn sync(cx: &mut App) {
     let wanted = wanted(&Settings::load().global_keys);
     let keys = cx.default_global::<GlobalKeys>();
@@ -133,10 +173,13 @@ pub(crate) fn sync(cx: &mut App) {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn sync(_cx: &mut App) {}
 
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    allow(dead_code)
+)]
 fn wanted(saved: &BTreeMap<String, String>) -> Vec<Wanted> {
     saved
         .iter()
@@ -150,7 +193,10 @@ fn wanted(saved: &BTreeMap<String, String>) -> Vec<Wanted> {
         .collect()
 }
 
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
+    allow(dead_code)
+)]
 fn listen(inbox: async_channel::Receiver<Event>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(event) = inbox.recv().await {
@@ -192,6 +238,11 @@ fn press(id: &str, cx: &mut App) {
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    if OPENS_A_WINDOW.contains(&id) || OPENS_IN_WINDOW.contains(&id) {
+        cx.activate(true);
+    }
+
     let id = id.to_string();
     with_front_workspace(cx, move |_, window, cx| {
         if OPENS_IN_WINDOW.contains(&id.as_str()) {
@@ -227,13 +278,15 @@ mod tests {
 
     #[test]
     fn a_global_key_never_takes_plain_typing() {
-        for chord in ["ctrl-alt-p", "alt-space", "super-left", "f9", "shift-f13"] {
+        for chord in ["ctrl-alt-p", "super-left", "f9", "shift-f13"] {
             assert!(usable(chord), "{chord}");
         }
 
         for chord in ["p", "shift-p", "space", "left", "ctrl-k ctrl-p", "f25", ""] {
             assert!(!usable(chord), "{chord}");
         }
+
+        assert_eq!(usable("alt-space"), !cfg!(target_os = "macos"));
     }
 
     #[test]
@@ -262,6 +315,11 @@ mod tests {
     #[test]
     fn every_command_that_opens_in_the_window_exists() {
         for id in OPENS_IN_WINDOW {
+            assert!(keymap::dispatches(id), "{id}");
+        }
+
+        #[cfg(target_os = "macos")]
+        for id in OPENS_A_WINDOW {
             assert!(keymap::dispatches(id), "{id}");
         }
     }

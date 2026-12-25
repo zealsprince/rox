@@ -33,7 +33,7 @@ use rox_core::settings::{
     DEFAULT_PRESENCE_HOVER, DEFAULT_PRESENCE_SECOND_LINE, DiscordStatusLine, Frame,
     GainModeSetting, LayoutSize, LyricsSave, MARGIN_MAX, NamedLayout, PADDING_MAX, PluginRecord,
     Providers, ROUNDING_MAX, RatingStyle, ReadAheadSetting, ReduceMotion, ReplayGainSave, Settings,
-    ShuffleMode, Theme, WorkspaceMeta, data_dir, settings_path,
+    ShuffleMode, Theme, ToastPlace, ToastSide, WorkspaceMeta, data_dir, settings_path,
 };
 use rox_design::assets::icons;
 use rox_design::palette::{self, Palette, ROLES, Role, Side, Sides};

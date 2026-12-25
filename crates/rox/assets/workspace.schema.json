@@ -167,6 +167,7 @@
         },
         "os_decorations": true,
         "window_rounding": 0.0,
+        "toast_place": "bottom_right",
         "bare_child_windows": false,
         "child_titlebar": true,
         "chrome_style": "icons",
@@ -1036,6 +1037,11 @@
           "format": "float",
           "default": 0.0
         },
+        "toast_place": {
+          "description": "Where a window shows rox's own messages.",
+          "$ref": "#/$defs/ToastPlace",
+          "default": "bottom_right"
+        },
         "bare_child_windows": {
           "description": "Whether child windows go bare too while `os_decorations` is off.",
           "type": "boolean",
@@ -1288,6 +1294,18 @@
           "default": true
         }
       }
+    },
+    "ToastPlace": {
+      "description": "Where toasts stack in a window.",
+      "type": "string",
+      "enum": [
+        "top_left",
+        "top_center",
+        "top_right",
+        "bottom_left",
+        "bottom_center",
+        "bottom_right"
+      ]
     },
     "ChromeStyle": {
       "description": "Rox's own window buttons: flat icons or macOS traffic lights.",

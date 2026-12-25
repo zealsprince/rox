@@ -8,7 +8,7 @@ use rox_design::tokens;
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
     AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RESUME_MINUTES,
-    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, Settings, Theme,
+    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, Settings, Theme, ToastPlace,
     menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme, visuals,
 };
 
@@ -174,6 +174,20 @@ pub static WINDOW_ROUNDING: Range<AppearanceBundle> = Range {
     app: OnceLock::new(),
 };
 
+/// Bottom right is the default, the last name.
+pub static TOAST_PLACE: Choice<AppearanceBundle, ToastPlace> = Choice {
+    name: "toast_place",
+    label: "settings-appearance-toast-place",
+    search: &["toast", "message", "popup", "notification", "corner"],
+    shape: (),
+    get: |a| a.toast_place,
+    put: |a, place| a.toast_place = place,
+    live: Live::Own(AtomicU8::new(5)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static CHROME_STYLE: Choice<AppearanceBundle, ChromeStyle> = Choice {
     name: "chrome_style",
     label: "settings-appearance-chrome-style",
@@ -225,6 +239,7 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &HIDE_MENUBAR,
     &OS_DECORATIONS,
     &WINDOW_ROUNDING,
+    &TOAST_PLACE,
     &CHROME_STYLE,
     &CHROME_SIDE,
     &RESIZE_BORDER,

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::{
     AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
+    ToastPlace,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -278,6 +279,17 @@ impl Pick for WindowBackground {
         (WindowBackground::Solid, "solid"),
         (WindowBackground::Clear, "clear"),
         (WindowBackground::Frosted, "frosted"),
+    ];
+}
+
+impl Pick for ToastPlace {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (ToastPlace::TopLeft, "top_left"),
+        (ToastPlace::TopCenter, "top_center"),
+        (ToastPlace::TopRight, "top_right"),
+        (ToastPlace::BottomLeft, "bottom_left"),
+        (ToastPlace::BottomCenter, "bottom_center"),
+        (ToastPlace::BottomRight, "bottom_right"),
     ];
 }
 

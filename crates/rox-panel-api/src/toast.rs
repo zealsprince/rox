@@ -7,6 +7,7 @@ use gpui::{
     ElementId, Entity, Global, Pixels, Render, SharedString, Window, div, ease_out_quint,
     overlay_phase, prelude::*, px,
 };
+use rox_core::settings::{ToastSide, declared};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui::{icon_button, small_button};
@@ -25,6 +26,25 @@ const TICK: Duration = Duration::from_millis(100);
 const MAX_SHOWN: usize = 10;
 
 const WIDTH: Pixels = px(380.);
+
+/// Clears the title bar and its buttons for toasts at the top.
+const BAR: Pixels = px(32.);
+
+/// How far a toast stays off the window's edge for its corner to clear a rounded one, `side`
+/// being its gap to the nearer side.
+fn clearance(radius: Pixels, side: Option<Pixels>) -> Pixels {
+    let radius = f32::from(radius);
+
+    px(match side {
+        Some(side) => {
+            let short = (radius - f32::from(side)).max(0.);
+            radius - (radius * radius - short * short).max(0.).sqrt()
+        }
+
+        // In the corner itself, with the same gap to both edges.
+        None => radius * (1. - std::f32::consts::FRAC_1_SQRT_2),
+    })
+}
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -150,12 +170,31 @@ pub fn layer(window: &Window, cx: &App) -> Option<AnyElement> {
         return None;
     }
 
+    let place = declared::TOAST_PLACE.now();
+    let radii = gpui_component::window_corner_radii(window);
+    let radius = match (place.is_top(), place.side()) {
+        (true, ToastSide::Left) => radii.top_left,
+        (true, _) => radii.top_right,
+        (false, ToastSide::Left) => radii.bottom_left,
+        (false, _) => radii.bottom_right,
+    };
+    let side = (place.side() == ToastSide::Center)
+        .then(|| (window.viewport_size().width - WIDTH).max(px(0.)) / 2.);
+    let off = clearance(radius, side).max(tokens::SPACE_MD);
+
     Some(
         overlay_phase(
             div()
                 .absolute()
-                .bottom(tokens::SPACE_MD)
-                .right(tokens::SPACE_MD)
+                .map(|d| match place.is_top() {
+                    true => d.top(off.max(BAR + tokens::SPACE_SM)),
+                    false => d.bottom(off),
+                })
+                .map(|d| match place.side() {
+                    ToastSide::Left => d.left(off),
+                    ToastSide::Center => d.left_0().right_0().flex().justify_center(),
+                    ToastSide::Right => d.right(off),
+                })
                 .child(stack.clone()),
         )
         .into_any_element(),
@@ -394,6 +433,7 @@ impl ToastStack {
         }
 
         let closing = item.closing;
+        let place = declared::TOAST_PLACE.now();
         let phase = if closing { "toast-out" } else { "toast-in" };
 
         card.with_animation(
@@ -401,10 +441,18 @@ impl ToastStack {
             Animation::new(Duration::from_secs_f32(tokens::EASE_SECS))
                 .with_easing(ease_out_quint()),
             move |card, delta| {
+                // In from the edge it's at, and out to its side.
+                let out = match place.side() {
+                    ToastSide::Left => px(-48.),
+                    ToastSide::Center => px(0.),
+                    ToastSide::Right => px(48.),
+                };
+                let from = if place.is_top() { px(-24.) } else { px(24.) };
+
                 if closing {
-                    card.left(px(48.) * delta).opacity(1. - delta)
+                    card.left(out * delta).opacity(1. - delta)
                 } else {
-                    card.top(px(24.) * (1. - delta)).opacity(delta)
+                    card.top(from * (1. - delta)).opacity(delta)
                 }
             },
         )
@@ -418,7 +466,10 @@ impl Render for ToastStack {
 
         div()
             .flex()
-            .flex_col()
+            .map(|d| match declared::TOAST_PLACE.now().is_top() {
+                true => d.flex_col_reverse(),
+                false => d.flex_col(),
+            })
             .items_end()
             .gap(tokens::SPACE_SM)
             .children(cards)
@@ -466,4 +517,22 @@ fn body(tone: Tone, title: Option<SharedString>, message: SharedString) -> AnyEl
                 .child(reason)
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_clears_a_rounded_corner() {
+        assert_eq!(clearance(px(0.), None), px(0.));
+
+        // The corner of the card lands on the curve: as far from its centre as the radius.
+        let off = f32::from(clearance(px(100.), None));
+        assert!((100. - off).hypot(100. - off) - 100. < 0.01);
+
+        let off = f32::from(clearance(px(100.), Some(px(40.))));
+        assert!(((100. - off).hypot(60.) - 100.).abs() < 0.01);
+        assert_eq!(clearance(px(100.), Some(px(150.))), px(0.));
+    }
 }

@@ -9,7 +9,7 @@ use rox_viz::signal::Signal;
 
 use super::{
     Asset, BACKDROP_VISUAL_STRENGTH, ChromeSide, ChromeStyle, Frame, MenubarButtons, MilkdropTone,
-    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, lenient,
+    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, ToastPlace, lenient,
 };
 
 /// A named dock layout preset. The dump stays raw JSON so the file loads
@@ -389,6 +389,9 @@ pub struct AppearanceBundle {
     /// How far the corners of every window round where rox draws the frame,
     /// in px, up to 24. Linux only, while `os_decorations` is off.
     pub window_rounding: f32,
+    /// Where a window shows rox's own messages.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub toast_place: ToastPlace,
     /// Whether child windows go bare too while `os_decorations` is off.
     pub bare_child_windows: bool,
     /// Whether those bare child windows draw the fallback titlebar.
@@ -427,6 +430,7 @@ impl Default for AppearanceBundle {
             menubar_buttons: MenubarButtons::default(),
             os_decorations: true,
             window_rounding: 0.0,
+            toast_place: ToastPlace::default(),
             bare_child_windows: false,
             child_titlebar: true,
             chrome_style: ChromeStyle::default(),

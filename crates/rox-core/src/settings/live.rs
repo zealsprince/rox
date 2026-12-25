@@ -314,6 +314,62 @@ pub enum ChromeStyle {
     Traffic,
 }
 
+/// Where toasts stack in a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastPlace {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ToastSide {
+    Left,
+    Center,
+    Right,
+}
+
+impl ToastPlace {
+    fn of(top: bool, side: ToastSide) -> Self {
+        match (top, side) {
+            (true, ToastSide::Left) => ToastPlace::TopLeft,
+            (true, ToastSide::Center) => ToastPlace::TopCenter,
+            (true, ToastSide::Right) => ToastPlace::TopRight,
+            (false, ToastSide::Left) => ToastPlace::BottomLeft,
+            (false, ToastSide::Center) => ToastPlace::BottomCenter,
+            (false, ToastSide::Right) => ToastPlace::BottomRight,
+        }
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(
+            self,
+            ToastPlace::TopLeft | ToastPlace::TopCenter | ToastPlace::TopRight
+        )
+    }
+
+    pub fn side(self) -> ToastSide {
+        match self {
+            ToastPlace::TopLeft | ToastPlace::BottomLeft => ToastSide::Left,
+            ToastPlace::TopCenter | ToastPlace::BottomCenter => ToastSide::Center,
+            ToastPlace::TopRight | ToastPlace::BottomRight => ToastSide::Right,
+        }
+    }
+
+    pub fn at_top(self, top: bool) -> Self {
+        Self::of(top, self.side())
+    }
+
+    pub fn on_side(self, side: ToastSide) -> Self {
+        Self::of(self.is_top(), side)
+    }
+}
+
 /// Which end of the fallback titlebar the buttons sit at.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]

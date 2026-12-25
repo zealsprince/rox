@@ -198,6 +198,40 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn toast_place_row(&self, cx: &mut Context<Self>) -> Div {
+        let place = declared::TOAST_PLACE.now();
+        let set = |place: ToastPlace, cx: &mut Context<Self>| {
+            declared::TOAST_PLACE.set(place, cx);
+            cx.notify();
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(panel::choices_shared(
+                &[
+                    (rox_i18n::t!("valign-top"), true),
+                    (rox_i18n::t!("valign-bottom"), false),
+                ],
+                place.is_top(),
+                move |_: &mut Self, top, cx| set(declared::TOAST_PLACE.now().at_top(top), cx),
+                cx,
+            ))
+            .child(panel::icon_choices(
+                &[
+                    (icons::ALIGN_LEFT, ToastSide::Left),
+                    (icons::ALIGN_CENTER, ToastSide::Center),
+                    (icons::ALIGN_RIGHT, ToastSide::Right),
+                ],
+                place.side(),
+                move |_: &mut Self, side, cx| set(declared::TOAST_PLACE.now().on_side(side), cx),
+                cx,
+            ))
+    }
+
     fn set_window_background(&mut self, background: WindowBackground, cx: &mut Context<Self>) {
         declared::WINDOW_BACKGROUND.set(background, cx);
         cx.notify();
@@ -869,6 +903,11 @@ impl SettingsWindow {
                                     ),
                                 )
                             },
+                        )
+                        .keyed(
+                            declared::TOAST_PLACE.label,
+                            declared::TOAST_PLACE.search,
+                            self.toast_place_row(cx),
                         )
                         .keyed(
                             "settings-appearance-bare-child-windows",

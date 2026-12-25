@@ -17,7 +17,6 @@ pub(super) enum Line {
         id: i64,
         name: String,
         depth: usize,
-        holds: usize,
     },
     Playlist {
         /// Its index in the listed playlists.
@@ -67,7 +66,27 @@ pub(super) fn held_in(playlists: &[Option<Playlist>], folders: &Folders, folder:
         .collect()
 }
 
-/// Lists what `parent` holds and returns how many playlists are in it at any depth.
+/// How many tracks the playlists in each folder add up to, at any depth, from `counts` by
+/// playlist. A track in two of them counts twice. A folder without a playlist isn't in it.
+pub(super) fn track_totals(
+    folders: &Folders,
+    counts: impl IntoIterator<Item = (i64, u64)>,
+) -> HashMap<i64, u64> {
+    let mut totals = HashMap::new();
+    for (playlist, count) in counts {
+        let Some(folder) = folders.place(Item::Playlist(playlist)) else {
+            continue;
+        };
+
+        for above in folders.lineage(folder) {
+            *totals.entry(above.id).or_default() += count;
+        }
+    }
+
+    totals
+}
+
+/// Lists what `parent` holds.
 fn level(
     parent: Option<i64>,
     depth: usize,
@@ -75,25 +94,17 @@ fn level(
     held: &HashMap<Option<i64>, Vec<usize>>,
     folded: &[i64],
     lines: &mut Vec<Line>,
-) -> usize {
-    let mut count = 0;
+) {
     for folder in folders.children(parent) {
-        let at = lines.len();
         lines.push(Line::Folder {
             id: folder.id,
             name: folder.name.clone(),
             depth,
-            holds: 0,
         });
 
-        let inside = level(Some(folder.id), depth + 1, folders, held, folded, lines);
-        if folded.contains(&folder.id) {
-            lines.truncate(at + 1);
+        if !folded.contains(&folder.id) {
+            level(Some(folder.id), depth + 1, folders, held, folded, lines);
         }
-        if let Line::Folder { holds, .. } = &mut lines[at] {
-            *holds = inside;
-        }
-        count += inside;
     }
 
     let own = held.get(&parent).map(Vec::as_slice).unwrap_or_default();
@@ -104,8 +115,6 @@ fn level(
             depth,
         },
     }));
-
-    count + own.len()
 }
 
 impl PlaylistsPanel {
@@ -395,7 +404,7 @@ impl PlaylistsPanel {
         name: String,
         depth: usize,
         open: bool,
-        holds: usize,
+        tracks: u64,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let chevron = match open {
@@ -453,7 +462,7 @@ impl PlaylistsPanel {
                         .child(SharedString::from(name.clone())),
                 )
                 .child(div().flex_none().text_color(palette::text_muted()).child(
-                    SharedString::from(rox_i18n::format::format_int(holds as i64)),
+                    SharedString::from(rox_i18n::format::format_int(tracks as i64)),
                 ));
 
         let row = self.takes_filing(Some(id), row, cx);
@@ -589,9 +598,7 @@ mod tests {
         outline(&listed, &folders, folded)
             .into_iter()
             .map(|line| match line {
-                Line::Folder {
-                    name, depth, holds, ..
-                } => format!("{}[{name}] {holds}", "  ".repeat(depth)),
+                Line::Folder { name, depth, .. } => format!("{}[{name}]", "  ".repeat(depth)),
 
                 Line::Playlist { at, place } => {
                     let name = &listed[at].as_ref().unwrap().name;
@@ -607,9 +614,9 @@ mod tests {
             drawn(&[]),
             [
                 "Favourites",
-                "[Attic] 0",
-                "[Mood] 2",
-                "  [Calm] 1",
+                "[Attic]",
+                "[Mood]",
+                "  [Calm]",
                 "    Rain",
                 "  Glad",
                 "Loose",
@@ -618,22 +625,28 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_folder_hides_what_it_holds_and_still_counts_it() {
-        assert_eq!(
-            drawn(&[MOOD]),
-            ["Favourites", "[Attic] 0", "[Mood] 2", "Loose"]
-        );
+    fn a_folded_folder_hides_what_it_holds() {
+        assert_eq!(drawn(&[MOOD]), ["Favourites", "[Attic]", "[Mood]", "Loose"]);
         assert_eq!(
             drawn(&[CALM]),
             [
                 "Favourites",
-                "[Attic] 0",
-                "[Mood] 2",
-                "  [Calm] 1",
+                "[Attic]",
+                "[Mood]",
+                "  [Calm]",
                 "  Glad",
                 "Loose",
             ]
         );
+    }
+
+    #[test]
+    fn a_folder_counts_the_tracks_of_every_playlist_under_it() {
+        let (_, folders) = library();
+
+        // Favourites and Loose are at the top level, in no folder.
+        let totals = track_totals(&folders, [(9, 100), (12, 50), (10, 7), (11, 20)]);
+        assert_eq!(totals, HashMap::from([(MOOD, 27), (CALM, 7)]));
     }
 
     #[test]

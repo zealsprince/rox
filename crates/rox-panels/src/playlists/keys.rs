@@ -238,7 +238,7 @@ mod tests {
             name: String::new(),
             depth: 0,
             open: true,
-            holds: 0,
+            tracks: 0,
         }
     }
 

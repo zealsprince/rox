@@ -20,8 +20,8 @@ impl PlaylistsPanel {
                         name,
                         depth,
                         open,
-                        holds,
-                    } => self.folder_row(ix, *id, name.clone(), *depth, *open, *holds, cx),
+                        tracks,
+                    } => self.folder_row(ix, *id, name.clone(), *depth, *open, *tracks, cx),
 
                     Row::Head {
                         id,

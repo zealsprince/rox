@@ -443,8 +443,8 @@ enum Row {
         name: String,
         depth: usize,
         open: bool,
-        /// The playlists in it and in every folder under it.
-        holds: usize,
+        /// The tracks of the playlists in it and in every folder under it.
+        tracks: u64,
     },
     Head {
         id: i64,
@@ -883,21 +883,17 @@ impl PlaylistsPanel {
         };
         let outline = folders::outline(&playlists, &folders, folded);
         let mut unproven: Vec<(usize, Row)> = Vec::new();
+        let mut counts: HashMap<i64, u64> = HashMap::new();
 
         for line in outline {
             let (at, place) = match line {
-                folders::Line::Folder {
-                    id,
-                    name,
-                    depth,
-                    holds,
-                } => {
+                folders::Line::Folder { id, name, depth } => {
                     let row = Row::Folder {
                         id,
                         name,
                         depth,
                         open: !folded.contains(&id),
-                        holds,
+                        tracks: 0,
                     };
                     if searching {
                         unproven.retain(|(above, _)| *above < depth);
@@ -932,6 +928,7 @@ impl PlaylistsPanel {
                 (None, true) => (playlist.tracks, library.playlist_tracks(playlist.id)),
                 (None, false) => (playlist.tracks, Vec::new()),
             };
+            counts.insert(playlist.id, count);
 
             let mut visible: Vec<usize> = if searching {
                 (0..all.len())
@@ -1031,6 +1028,27 @@ impl PlaylistsPanel {
             }
             settle(&mut rows[first_track..], place, fixed);
         }
+        // What's left is in a folded folder, whose own count still takes it in.
+        for playlist in playlists.iter().flatten() {
+            let count = match playlist.kind {
+                PlaylistKind::Smart => {
+                    let def = library.playlist_stored(playlist.id).readable();
+                    reads_listens |= def.as_ref().is_some_and(|def| def.reads_listens());
+                    def.map_or(0, |def| library.smart_ids(&def).len() as u64)
+                }
+
+                PlaylistKind::Static => playlist.tracks,
+            };
+            counts.insert(playlist.id, count);
+        }
+
+        let totals = folders::track_totals(&folders, counts);
+        for row in &mut rows {
+            if let Row::Folder { id, tracks, .. } = row {
+                *tracks = totals.get(id).copied().unwrap_or(0);
+            }
+        }
+
         self.rows = rows;
         self.drag_gen += 1;
         self.albums = albums;

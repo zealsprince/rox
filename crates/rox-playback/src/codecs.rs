@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -14,7 +15,7 @@ use symphonia::core::formats::probe::{
 use symphonia::core::formats::{
     FormatId, FormatInfo, FormatOptions, FormatReader, MediaInfo, SeekMode, SeekTo, SeekedTo, Track,
 };
-use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes, ScopedStream};
+use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes, ScopedStream, SeekBuffered};
 use symphonia::core::meta::{Metadata, MetadataOptions};
 use symphonia::core::packet::Packet;
 use symphonia::core::support_format;
@@ -38,6 +39,7 @@ pub fn open<'s>(
     } else if extension.eq_ignore_ascii_case("wv") || crate::wavpack::starts(&mut source) {
         wavpack_probe()
     } else if extension.is_empty() {
+        FRONT.set(tag_len(&mut source));
         nameless_probe()
     } else {
         probe()
@@ -77,11 +79,33 @@ fn nameless_probe() -> &'static Probe {
     })
 }
 
+thread_local! {
+    /// Where the file of the stream being probed starts, for `Buried`, which only sees the stream.
+    static FRONT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How long the ID3v2 tag in front of a stream is.
+fn tag_len(source: &mut MediaSourceStream<'_>) -> u64 {
+    let start = source.pos();
+    let mut head = [0; 10];
+    source.ensure_seekback_buffer(head.len());
+    let read = source.read_buf_exact(&mut head);
+    source.seek_buffered(start);
+    match (read, head) {
+        (Ok(()), [b'I', b'D', b'3', _, _, flags, size @ ..]) => {
+            let size = (size.iter()).fold(0, |size, byte| size << 7 | u64::from(byte & 0x7f));
+            start + size + if flags & 0x10 != 0 { 20 } else { 10 }
+        }
+        _ => start,
+    }
+}
+
 /// The header of a WAV, an AIFF or a CAF inside something else. The formats above keep the one of
-/// the file they were made from, and with their own destroyed nothing else tells what they are. It
-/// describes a longer file than the one it's in, so past the start of a stream it only counts if
-/// it ends where the stream does. Refusing it here also stops the probe, which would go on through
-/// compressed audio until something looked like a frame of MP3.
+/// the file they were made from, behind a header of their own, and with that destroyed nothing else
+/// tells what they are. It describes a longer file than the one it's in, so past the start of a
+/// stream and the tag there it only counts if it ends where the stream does. Refusing it here also
+/// stops the probe, which would go on through compressed audio until something looked like a frame
+/// of MP3.
 enum Buried {}
 
 impl Scoreable for Buried {
@@ -99,7 +123,7 @@ impl Scoreable for Buried {
         let left = size.and_then(|size| len?.checked_sub(at + 8 + u64::from(size)));
         // An ID3v1 tag can follow.
         let whole = left.is_some_and(|left| left <= 128);
-        Ok(match at > 0 && !whole {
+        Ok(match at > FRONT.get() && !whole {
             true => Score::Supported(255),
             false => Score::Unsupported,
         })
@@ -355,6 +379,18 @@ mod tests {
                     assert_eq!(opened("", &bytes), Some(name));
                 }
             }
+        }
+        // Right behind a tag nothing has to be whole: a stream can't say how long it will be.
+        let [(_, wav), (_, aiff)] = files();
+        let mut endless = wav.clone();
+        endless[4..8].fill(0xff);
+        for (name, file) in [
+            ("wave", &wav[..wav.len() - 50]),
+            ("wave", &endless),
+            ("wave", &[&wav[..], &[0; 300]].concat()),
+            ("aiff", &[&aiff[..], &[0; 300]].concat()),
+        ] {
+            assert_eq!(opened("", &[&id3v2, file].concat()), Some(name));
         }
         // One cut short is still one, as is one that something names.
         let (name, file) = &files()[0];
